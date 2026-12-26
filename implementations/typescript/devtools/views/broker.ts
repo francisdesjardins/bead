@@ -1,6 +1,6 @@
 // dependencies
 
-import type { IParticipantInspection } from '../../src/transport/shared/participant-debug';
+import type { IParticipantInspection } from '../../src/debug/participant';
 import type { IParticipantRecord, ISourceRecord } from '../messages';
 import { bytesOf, clockOf } from '../model/words';
 import { keyOfRecord, currentOf, listen, factsOf, make } from './dom';
@@ -364,7 +364,7 @@ export const brokerViewOf = (options: {
     }),
     make('p', {
       className: 'note',
-      text: `Last 1,000 participant records · ${String(letGo)} let go. A publication is an attempt. Payloads, credentials and the acceptor’s half are omitted.`,
+      text: `Last 1,000 participant records · ${String(letGo)} let go. A publication is an attempt. Payloads, credentials and the acceptor's half are omitted.`,
     }),
     ...(records.length === 0
       ? [

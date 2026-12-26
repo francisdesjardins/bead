@@ -8,10 +8,10 @@
 
 import { createServer as createNodeServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { EnvelopeKind, FailureScope } from '../../router/shared/constants';
-import { createServer } from '../../server/server';
-import { joinTransports } from '../../transport/server/joined-transport-server';
-import { createMemoryTransportServer } from '../../transport/server/memory-transport-server';
+import { EnvelopeKind, FailureScope } from '../../envelope/constants';
+import { createServer } from '../../server';
+import { joinTransports } from '../../transport/joined-transport-server';
+import { createMemoryTransportServer } from '../../memory/memory-transport-server';
 import { createHTTPGateway, type IHTTPGateway, type IHTTPGatewayOptions } from '../http-gateway';
 import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from './generated/bead_http';
 import { TranscodingFailures, TranscodingServer } from './generated/transcoding_bead';
@@ -166,19 +166,13 @@ export const startTranscoding = async (
   });
   service.on('ticks', async (request, response) => {
     const { connectionHandle, payload } = request;
+    const caller = service.to(connectionHandle);
     const before = sent.get(connectionHandle)?.notifications ?? 0;
 
     await response({ ticks: payload.from });
 
     for (let remaining = payload.from - 1; remaining >= 0; remaining -= 1) {
-      await service.notify.ticks(
-        { remaining },
-        {
-          filter: (subscriber) => {
-            return subscriber.connectionHandle === connectionHandle;
-          },
-        }
-      );
+      await caller.notify.ticks({ remaining });
     }
 
     // * the subscription ends with the service's own failure, on its call id, once its
@@ -216,7 +210,7 @@ export const startTranscoding = async (
     let code = 0;
 
     try {
-      await service.command.answer({})({ connectionHandle: request.connectionHandle });
+      await service.to(request.connectionHandle).command.answer({});
     } catch (error) {
       const failed = error as { code?: number; detail?: string };
 

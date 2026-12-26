@@ -138,7 +138,7 @@ export const contentRefusals = (entries: readonly IZipEntry[], version: string):
 export const treeRefusals = (git: (args: readonly string[]) => string): string[] => {
   return git(['status', '--porcelain']).trim() === ''
     ? []
-    : ['the tree has changes not committed: a zip is a commit’s; --trial for one never uploaded'];
+    : ["the tree has changes not committed: a zip is a commit's; --trial for one never uploaded"];
 };
 
 /**

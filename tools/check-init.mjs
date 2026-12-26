@@ -7,6 +7,10 @@
 // what the server reports. On Linux each server is stopped by SIGTERM and exits 0 within 15 s.
 // Windows gives a child no SIGTERM, so there the harness ends a server's process.
 //
+// Each row of both sides over a WebSocket alone, rows 1 to 3, one a language, is then started against
+// two peers that are no Bead server. One ends every connection: the project exits 1, its last line
+// why. One never answers: on Linux, SIGTERM reaches the project amid its start, and it exits 0.
+//
 // A run starts its processes afresh: the server row's, then a row for each transport of the client
 // that the server lacks, which the client connects to all the same, then the client's. Each broker
 // kind of a run has one broker, which the compose.yaml of the first of its rows holding the kind
@@ -25,7 +29,8 @@
 //   same version never shadows them;
 // - the Rust crates by the release's git tag, from a bare repository of the run's own that holds one
 //   commit of the working tree under that tag. Git's `insteadOf` sends the tag's URL there for the
-//   run alone, so Bead is never fetched from the network.
+//   run alone, so Bead is never fetched from the network. Cargo keeps what it fetched under that URL
+//   in its cache, which other projects share, so the run takes its tag and its checkout out of it.
 //
 // The first resolution is unlocked and dated:
 //
@@ -59,12 +64,14 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { drawPassword } from './broker-fixture.mjs';
-import { freePortOf } from './free-port.mjs';
+import { freePortOf, isPortTaken } from './free-port.mjs';
 import {
   brokenOf,
   draw,
@@ -258,8 +265,8 @@ export const callsOf = (client) => {
 // whether a client's output holds its answers: each pattern on a line, the first, which every
 // server of the contract gives, and each call's line, once for each transport the client calls
 // over, so a transport a helper serves never stands in for one its server does
-// ! every transport's last call awaited: a SIGTERM sent before then lands on a process still
-// calling, which only installs its handler once its calls are made, and ends it by the signal
+// ! every transport's last call awaited: a server stopped before then leaves its client's calls
+// unanswered, and what a run holds is what they answer
 export const answeredIn = (text, client, server) => {
   const answers = answersOf(client, server);
   const lines = text.split(/\r?\n/u);
@@ -722,6 +729,13 @@ const tailOf = (log, count = 40) => {
     .join('\n');
 };
 
+// what a failure says: its message and, for a step's, its log and the log's last lines
+const saidOf = (error) => {
+  return error instanceof StepError
+    ? `${error.message}, ${error.log}:\n${tailOf(error.log)}`
+    : error.message;
+};
+
 // ── Release ────────────────────────────────────────────────────────────────────
 
 // the C# SDK's environment: no MSBuild node, MSBuild server or compiler server left running after a
@@ -818,6 +832,68 @@ const mirrorRust = (root, work, version) => {
   git(work, ['--git-dir', mirror, 'update-ref', `refs/tags/v${version}`, commit]);
 
   return { url: pathToFileURL(mirror).href, commit };
+};
+
+// the folders Cargo's git cache keeps for Bead, of `kind`: `db` or `checkouts`
+const cargoFoldersOf = (cache, kind) => {
+  const folder = join(cache, 'git', kind);
+
+  return !existsSync(folder)
+    ? []
+    : readdirSync(folder)
+        .filter((name) => {
+          return name.startsWith('bead-');
+        })
+        .map((name) => {
+          return join(folder, name);
+        });
+};
+
+const cargoTagOf = (version) => {
+  return `refs/remotes/origin/tags/v${version}`;
+};
+
+// the commit each of those databases holds under the version's tag, '' where it holds none
+export const tagsHeldByCargo = (cache, version) => {
+  return new Map(
+    cargoFoldersOf(cache, 'db').map((folder) => {
+      const held = spawnSync(
+        'git',
+        ['--git-dir', folder, 'rev-parse', '--verify', '--quiet', cargoTagOf(version)],
+        { encoding: 'utf8' }
+      );
+
+      return [folder, held.stdout.trim()];
+    })
+  );
+};
+
+// the run's tag and its checkout taken out of Cargo's git cache, which the machine's projects share,
+// and the tag the run found there, `before`, put back
+// ! a tag left on the run's commit would be taken for the release's by a later build
+export const forgottenByCargo = (cache, { before, commit, version }) => {
+  const ref = cargoTagOf(version);
+
+  for (const [folder, held] of tagsHeldByCargo(cache, version)) {
+    const found = before.get(folder) ?? '';
+
+    if (held !== commit || found === commit) {
+      continue;
+    }
+    git(
+      folder,
+      found === ''
+        ? ['--git-dir', folder, 'update-ref', '-d', ref, commit]
+        : ['--git-dir', folder, 'update-ref', ref, found, commit]
+    );
+  }
+  for (const folder of cargoFoldersOf(cache, 'checkouts')) {
+    for (const name of readdirSync(folder)) {
+      if (commit.startsWith(name)) {
+        rmSync(join(folder, name), { recursive: true, force: true });
+      }
+    }
+  }
 };
 
 // where init's Rust manifests take Bead from, builder/src/init/versions.ts's BEAD_GIT
@@ -1145,6 +1221,107 @@ export const stopped = async (process_, { windows = WINDOWS } = {}) => {
   return end.code === 0 ? undefined : `it exited ${String(end.code ?? end.signal)} after SIGTERM`;
 };
 
+// a listener that is no Bead server: `answer` is given each connection, and `reached` the first
+const peerOf = async (answer) => {
+  const sockets = new Set();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on('error', () => {});
+    answer(socket);
+  });
+  const reached = once(server, 'connection');
+
+  server.listen({ host: '127.0.0.1', port: 0 });
+  await once(server, 'listening');
+
+  return {
+    port: server.address().port,
+    reached,
+    isReached: () => {
+      return sockets.size > 0;
+    },
+    end: () => {
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+      server.close();
+    },
+  };
+};
+
+// a project of both sides over a WebSocket alone, its client's start failed, then a SIGTERM amid
+// a start its peer never answers, which Windows gives no child. What went wrong
+const endsOf = async (project) => {
+  const problems = [];
+  const playing = async (answer, play, attempt = 1) => {
+    const peer = await peerOf(answer);
+    let again = false;
+    const process_ = launch(
+      project,
+      variablesOf(project.row, {
+        listen: { websocket: await freePortOf(TAKEN) },
+        connect: { websocket: peer.port },
+      })
+    );
+
+    try {
+      const problem = await play(process_, peer);
+
+      // a port drawn and taken since is a start that fails too, and tells nothing of the peer
+      again = problem !== undefined && attempt < 3 && isPortTaken(process_.output.stderr);
+      if (problem !== undefined && !again) {
+        problems.push(
+          `${problem}\n${outputOf(`row ${String(project.number)}'s process`, process_)}`
+        );
+      }
+    } finally {
+      if (!process_.isDone()) {
+        process_.child.kill('SIGKILL');
+      }
+      peer.end();
+    }
+    if (again) {
+      await playing(answer, play, attempt + 1);
+    }
+  };
+
+  await playing(
+    (socket) => {
+      socket.destroy();
+    },
+    async (process_, peer) => {
+      const end = await process_.endedWithin(START_MS);
+      const last = process_.output.stderr.trimEnd().split(/\r?\n/u).at(-1);
+
+      return end?.code === 1 &&
+        peer.isReached() &&
+        last.startsWith(`${NAMES[project.row.contract]}: `)
+        ? undefined
+        : 'its peer cut its connect, and it did not exit 1 on a line that says why';
+    }
+  );
+  if (!WINDOWS) {
+    await playing(
+      () => {},
+      async (process_, peer) => {
+        await Promise.race([peer.reached, process_.endedWithin(START_MS)]);
+
+        const problem = await stopped(process_);
+
+        return problem === undefined ? undefined : `amid its start, ${problem}`;
+      }
+    );
+  }
+  if (problems.length > 0) {
+    return `row ${String(project.number)}, a start that does not come: ${problems.join('; ')}`;
+  }
+  console.log(
+    `init: row ${String(project.number)}, a start that does not come: ok, exit 1 where it failed${WINDOWS ? '' : ', exit 0 by SIGTERM amid it'}`
+  );
+
+  return undefined;
+};
+
 // what a process wrote, indented, for a failure's line
 const outputOf = (label, process_) => {
   return [
@@ -1168,17 +1345,27 @@ export const started = async (project, { variablesOf, redraw }) => {
       return showsAll(stdout, listensOf(project.row));
     }, START_MS);
 
-    if (
-      held ||
-      attempt === 3 ||
-      !process_.isDone() ||
-      !/\bEADDRINUSE\b|\bSocketException \((?:98|48|10048)\)|\bAddress already in use\b|\bos error (?:98|48|10048)\b/iu.test(
-        process_.output.stderr
-      )
-    ) {
+    if (held || attempt === 3 || !process_.isDone() || !isPortTaken(process_.output.stderr)) {
       return { process_, held };
     }
     await redraw();
+  }
+};
+
+// a host's images, those the machine lacks: the registry is asked three times, since it refuses or
+// drops a pull now and then, and the third failure is the run's
+const pulled = (log, { kinds, place }) => {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      runTo(log, 'docker', ['compose', 'pull', '--policy', 'missing', ...kinds], place);
+
+      return;
+    } catch (error) {
+      if (attempt === 3) {
+        throw error;
+      }
+      console.log(`init: a pull failed, asked again: ${log}:\n${tailOf(log)}`);
+    }
   }
 };
 
@@ -1191,11 +1378,25 @@ const brokersUp = (plan, options) => {
     kinds.set(host, [...(kinds.get(host) ?? []), kind]);
   }
   for (const [host, each] of kinds) {
+    const place = { cwd: options.projectOf(host).folder, env: process.env };
+
+    pulled(options.log(`pull-${String(host)}`), { kinds: each, place });
     options.up.push(host);
-    runTo(options.log(`up-${String(host)}`), 'docker', ['compose', 'up', '-d', '--wait', ...each], {
-      cwd: options.projectOf(host).folder,
-      env: process.env,
-    });
+    try {
+      runTo(
+        options.log(`up-${String(host)}`),
+        'docker',
+        ['compose', 'up', '-d', '--wait', ...each],
+        place
+      );
+    } catch (error) {
+      // ! before its brokers go down, and with them what they said: compose tells an exit's code alone
+      const said = options.log(`said-${String(host)}`);
+
+      runTo(said, 'docker', ['compose', 'logs', '--no-color', '--tail', '40', ...each], place);
+
+      throw new Error(`${saidOf(error)}\nits brokers said, ${said}:\n${tailOf(said, 90)}`);
+    }
   }
 };
 
@@ -1302,7 +1503,7 @@ const tornDown = async (plan, options) => {
         env: process.env,
       });
     } catch (error) {
-      problems.push(error instanceof StepError ? `${error.message}, ${error.log}` : error.message);
+      problems.push(saidOf(error));
     }
   }
 
@@ -1375,7 +1576,7 @@ const runOne = async (context, plan) => {
       problems.push(...(await heardOf(plan, processes)));
     }
   } catch (error) {
-    problems.push(error instanceof StepError ? `${error.message}, ${error.log}` : error.message);
+    problems.push(saidOf(error));
   } finally {
     problems.push(...(await tornDown(plan, { projectOf: context.projectOf, log, processes, up })));
   }
@@ -1453,6 +1654,17 @@ const runAll = async (context, projects) => {
 
     if (failure !== undefined) {
       failures.push(failure);
+    }
+  }
+  for (const project of projects) {
+    const { gateway, side, transports } = project.row;
+
+    if (side === 'both' && gateway === 'no' && transports.join() === 'websocket') {
+      const failure = await endsOf(project);
+
+      if (failure !== undefined) {
+        failures.push(failure);
+      }
     }
   }
 
@@ -1599,17 +1811,28 @@ const main = async () => {
   };
   const projects = [];
   const failures = [];
+  const cargo = process.env.CARGO_HOME ?? join(homedir(), '.cargo');
+  const before = tagsHeldByCargo(cargo, version);
 
-  for (const number of numbers) {
-    const row = input.rows[number - 1];
+  try {
+    for (const number of numbers) {
+      const row = input.rows[number - 1];
 
-    console.log(`init: ${titleOf(row, number)}`);
-    try {
-      projects.push(prepare(context, row, number));
-    } catch (error) {
-      const log = error instanceof StepError ? `, ${error.log}:\n${tailOf(error.log)}` : '';
-
-      failures.push(`${titleOf(row, number)}: ${error.message}${log}`);
+      console.log(`init: ${titleOf(row, number)}`);
+      try {
+        projects.push(prepare(context, row, number));
+      } catch (error) {
+        failures.push(`${titleOf(row, number)}: ${saidOf(error)}`);
+      }
+    }
+  } finally {
+    // * nothing fetches once the projects are built
+    if (
+      numbers.some((number) => {
+        return input.rows[number - 1].language === 'rust';
+      })
+    ) {
+      forgottenByCargo(cargo, { before, commit: mirror().commit, version });
     }
   }
   failures.push(...(await runAll(context, projects)));

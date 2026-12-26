@@ -10,7 +10,7 @@ use crate::broker::parcel::{
     LARGEST_BOUND, LAYOUT, LEAST_BOUND, Parcel, ParcelRead, encode_parcel, is_token, kinds,
     read_parcel, write_parcel,
 };
-use crate::failure::byte_count_of;
+use crate::failures::failure::byte_count_of;
 use crate::testing::hexadecimal;
 
 /// A parcel by its fields, as `spec/vectors.json` and `spec/transports.json` write one.

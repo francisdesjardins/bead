@@ -17,10 +17,6 @@ crate
   use broker::adapter::BrokerStart
   use broker::adapter::BrokerSubscription
   use broker::adapter::Settle
-  use broker::client::BrokerTransportClient
-  use broker::client::BrokerTransportClientConnectOptions
-  use broker::client::BrokerTransportClientOptions
-  use broker::client::MAXIMUM_UNSENT_BYTES
   use broker::memory::MemoryBroker
   use broker::memory::MemoryBrokerAdapter
   use broker::memory::MemoryBrokerAdapterOptions
@@ -38,30 +34,28 @@ crate
   use broker::participant::MINIMUM_BODY_BYTES_PER_SECOND
   use broker::participant::ParticipantErrorListener
   use broker::participant::ROOT
-  use broker::server::ACCEPT_TIMEOUT
-  use broker::server::BrokerTransportServer
-  use broker::server::BrokerTransportServerOptions
-  use broker::server::MAXIMUM_CONNECTIONS
-  use broker::server::MAXIMUM_CONNECTIONS_PER_ADDRESS
+  use broker::transport_client::BrokerTransportClient
+  use broker::transport_client::BrokerTransportClientConnectOptions
+  use broker::transport_client::BrokerTransportClientOptions
+  use broker::transport_client::MAXIMUM_UNSENT_BYTES
+  use broker::transport_server::ACCEPT_TIMEOUT
+  use broker::transport_server::BrokerTransportServer
+  use broker::transport_server::BrokerTransportServerOptions
+  use broker::transport_server::MAXIMUM_CONNECTIONS
+  use broker::transport_server::MAXIMUM_CONNECTIONS_PER_ADDRESS
   use client::Client
   use client::ClientOptions
-  use clock::Clock
-  use clock::Schedule
-  use clock::SharedClock
-  use clock::SystemClock
-  use clock::SystemClockOptions
-  use clock::Timer
-  use clock::TimerCallback
-  use constants::CredentialScheme
-  use constants::EnvelopeFlag
-  use constants::EnvelopeKind
-  use constants::EnvelopeLayout
-  use constants::FailureScope
-  use constants::ProcedureKind
-  use constants::ProtocolCode
-  use constants::RouterSide
-  use constants::SERVER_CONNECTION_HANDLE
-  use constants::SESSION_TOKEN_BYTES
+  use credentials::admissions::BeforeRequest
+  use credentials::admissions::require_credential
+  use credentials::admissions::require_session
+  use credentials::admissions::share_leg_b_session
+  use credentials::jwt_verifier::JwtAlgorithm
+  use credentials::jwt_verifier::JwtKey
+  use credentials::session_manager::Session
+  use credentials::session_manager::SessionEvent
+  use credentials::session_manager::SessionManagerOptions
+  use credentials::session_token::SessionToken
+  use credentials::session_token::SessionTokenDrawError
   use credentials::Credentials
   use credentials::ElsewhereSession
   use credentials::ElsewhereVerdict
@@ -70,26 +64,42 @@ crate
   use credentials::JwtSetKey
   use credentials::KeySetAnswer
   use credentials::KeySetAsk
+  use debug::metrics::METRICS_CONTENT_TYPE
+  use debug::metrics::METRICS_REGISTRY_DEFAULTS
+  use debug::metrics::MetricsExposition
+  use debug::metrics::MetricsRegistry
+  use debug::metrics::MetricsRegistryOptions
+  use debug::metrics::ProcedureSeries
   use debug::participant::ParcelVerdict
   use debug::participant::ParticipantDebugEvent
   use debug::participant::ParticipantDebugListener
-  use debug::CallAsked
   use debug::DebugDirection
   use debug::DebugFilter
   use debug::DebugFilterSource
   use debug::DebugType
-  use debug::EnvelopeAsked
   use debug::FilterGiven
-  use debug::FilterKeeper
   use debug::FilterRefusal
   use debug::GivenFilter
   use debug::TracedEnvelope
   use debug::filter_debug
   use debug::filter_envelope_debug
   use debug::parse_debug_filter
-  use duration::DurationRefusal
-  use duration::LONGEST_TIMER
-  use duration::NEVER
+  use envelope::constants::CredentialScheme
+  use envelope::constants::EnvelopeFlag
+  use envelope::constants::EnvelopeKind
+  use envelope::constants::EnvelopeLayout
+  use envelope::constants::FailureScope
+  use envelope::constants::ProcedureKind
+  use envelope::constants::ProtocolCode
+  use envelope::constants::RouterSide
+  use envelope::constants::SERVER_CONNECTION_HANDLE
+  use envelope::constants::SESSION_TOKEN_BYTES
+  use envelope::payloads::CodecRefusal
+  use envelope::payloads::JsonCodec
+  use envelope::payloads::JsonOf
+  use envelope::payloads::PayloadCodec
+  use envelope::payloads::RawCodec
+  use envelope::payloads::TextCodec
   use envelope::CancelHeader
   use envelope::ChunkHeader
   use envelope::Credential
@@ -100,126 +110,51 @@ crate
   use envelope::NotificationHeader
   use envelope::RequestHeader
   use envelope::ResultHeader
-  use errors::CallError
-  use errors::CapacityError
-  use errors::ConnectError
-  use errors::Disposed
-  use errors::ProgrammerError
-  use errors::ReadyStateError
-  use errors::ReconnectError
-  use errors::Refusal
-  use errors::ResolverError
-  use errors::TransportError
-  use failure::Failure
-  use failure::FailureOrigin
-  use failure::ProcedureAddress
-  use failure::escaped_of
-  use gateway::body::HttpGatewayBody #[cfg(feature = "gateway")]
-  use gateway::caller::HttpCallOptions #[cfg(feature = "gateway")]
-  use gateway::caller::HttpCaller #[cfg(feature = "gateway")]
-  use gateway::caller::HttpCallerOptions #[cfg(feature = "gateway")]
-  use gateway::caller::HttpEvent #[cfg(feature = "gateway")]
-  use gateway::caller::HttpRequester #[cfg(feature = "gateway")]
-  use gateway::caller::HttpSubscriber #[cfg(feature = "gateway")]
-  use gateway::caller::HttpSubscription #[cfg(feature = "gateway")]
-  use gateway::host::DOCUMENT_PATH #[cfg(feature = "gateway")]
-  use gateway::host::GATEWAY_TIMEOUT #[cfg(feature = "gateway")]
-  use gateway::host::GATEWAY_WINDOW #[cfg(feature = "gateway")]
-  use gateway::host::GatewayAuthorization #[cfg(feature = "gateway")]
-  use gateway::host::GatewayErrorListener #[cfg(feature = "gateway")]
-  use gateway::host::HttpGateway #[cfg(feature = "gateway")]
-  use gateway::host::HttpGatewayOptions #[cfg(feature = "gateway")]
-  use gateway::host::HttpGatewayStartOptions #[cfg(feature = "gateway")]
-  use gateway::host::MAXIMUM_EXCHANGES #[cfg(feature = "gateway")]
-  use gateway::host::MAXIMUM_EXCHANGES_PER_ADDRESS #[cfg(feature = "gateway")]
-  use generated_code::GENERATED_CODE_SUPPORTS_VERSION_5 #[cfg(feature = "gateway")]
-  use generated_code::GENERATED_CODE_SUPPORTS_VERSION_7
-  use generated_code::GENERATED_CODE_SUPPORTS_VERSION_8
-  use generated_code::GENERATED_CODE_SUPPORTS_VERSION_9
-  use generated_code::GENERATED_CODE_SUPPORTS_VERSION_10
-  use http::client::HttpTransportClient #[cfg(feature = "http")]
-  use http::client::HttpTransportClientConnectOptions #[cfg(feature = "http")]
-  use http::client::HttpTransportClientOptions #[cfg(feature = "http")]
+  use failures::error_line::error_line_of
+  use failures::errors::CallError
+  use failures::errors::CapacityError
+  use failures::errors::ConnectError
+  use failures::errors::Disposed
+  use failures::errors::ProgrammerError
+  use failures::errors::ReadyStateError
+  use failures::errors::ReconnectError
+  use failures::errors::Refusal
+  use failures::errors::ResolverError
+  use failures::errors::TransportError
+  use failures::escaped::escaped_of
+  use failures::failure::Failure
+  use failures::failure::FailureOrigin
+  use failures::failure::ProcedureAddress
+  use failures::violations::CLOSING_BYTES
+  use failures::violations::Judged
+  use failures::violations::ReadViolations
+  use failures::violations::Violation
+  use failures::violations::ViolationHolder
+  use failures::violations::detail_bound_of
+  use failures::violations::violations_detail_of
+  use failures::violations::violations_of
+  use failures::violations::words_of
   use http::facade::CONNECTION_INACTIVITY_TIMEOUT #[cfg(feature = "http")]
   use http::facade::HttpClient #[cfg(feature = "http")]
   use http::facade::HttpClientOptions #[cfg(feature = "http")]
   use http::facade::HttpServer #[cfg(feature = "http")]
   use http::facade::HttpServerOptions #[cfg(feature = "http")]
-  use http::fields::HTTP_REFUSALS #[cfg(feature = "http")]
-  use http::fields::HttpRefusals #[cfg(feature = "http")]
-  use http::server::BODY_BYTES_BUDGET #[cfg(feature = "http")]
-  use http::server::EXCHANGE_TIMEOUT #[cfg(feature = "http")]
-  use http::server::HttpTransportServer #[cfg(feature = "http")]
-  use http::server::HttpTransportServerOptions #[cfg(feature = "http")]
-  use http::server::INACTIVITY_TIMEOUT #[cfg(feature = "http")]
-  use http::server::MAXIMUM_BODY_BYTES #[cfg(feature = "http")]
-  use http::server::MAXIMUM_OUTBOX_BYTES #[cfg(feature = "http")]
-  use http::server::MAXIMUM_WAIT #[cfg(feature = "http")]
-  use http::server::MAXIMUM_WAITING_EXCHANGES #[cfg(feature = "http")]
-  use http::server::PATHNAME #[cfg(feature = "http")]
-  use http::server::TRANSPORT_HTTP #[cfg(feature = "http")]
-  use http_policy::HttpPolicy
-  use http_policy::HttpPolicyOptions
-  use identity::DeclarationWay
-  use identity::Deprecation
-  use identity::IdentityRefusal
-  use identity::Procedure
-  use joined::JoinedServerTransport
-  use judgement::handshake::WEBSOCKET_REFUSALS
-  use judgement::handshake::WebSocketRefusals
-  use jwt_verifier::JwtAgainst
-  use jwt_verifier::JwtAlgorithm
-  use jwt_verifier::JwtKey
-  use jwt_verifier::JwtRefusal
-  use jwt_verifier::JwtSessionIdentifier
-  use jwt_verifier::JwtVerdict
-  use managers::notification::NotificationKey
-  use managers::notification::PACING_DEFAULTS
-  use managers::notification::PacingLimits
-  use managers::notification::PacingLimitsOptions
-  use managers::service::CloseConnection
-  use managers::service::Command
-  use managers::service::CommandOptions
-  use managers::service::DebugEvent
-  use managers::service::DebugListener
-  use managers::service::DeprecatedListener
-  use managers::service::DroppedListener
-  use managers::service::Notification
-  use managers::service::NotificationCallback
-  use managers::service::NotificationDependencies
-  use managers::service::NotificationRegistration
-  use managers::service::NotificationResolverDependencies
-  use managers::service::NotificationResolverOf
-  use managers::service::Notifier
-  use managers::service::NotifyOptions
-  use managers::service::REQUEST_DEFAULTS
-  use managers::service::RegistrationOptions
-  use managers::service::Request
-  use managers::service::RequestDefaults
-  use managers::service::RequestDependencies
-  use managers::service::RequestOptions
-  use managers::service::RequestProps
-  use managers::service::RequestResolverDependencies
-  use managers::service::ResolverCallback
-  use managers::service::ResolverOf
-  use managers::service::Response
-  use managers::service::ServiceCall
-  use managers::service::ServiceManager
-  use managers::service::ServiceManagerClient
-  use managers::service::ServiceManagerOptions
-  use managers::service::ServiceManagerServer
-  use managers::service::ServiceRouter
-  use managers::service::Subscriber
-  use managers::service::SubscriberFilter
-  use managers::service::Traced
-  use managers::service::TracedError
-  use managers::service::TracedValue
-  use managers::service::Unsubscribe
-  use managers::service::Validate
-  use managers::service::ValidateOptions
-  use managers::sessions::Session
-  use managers::sessions::SessionEvent
-  use managers::sessions::SessionManagerOptions
+  use http::server_fields::HTTP_REFUSALS #[cfg(feature = "http")]
+  use http::server_fields::HttpRefusals #[cfg(feature = "http")]
+  use http::transport_client::HttpTransportClient #[cfg(feature = "http")]
+  use http::transport_client::HttpTransportClientConnectOptions #[cfg(feature = "http")]
+  use http::transport_client::HttpTransportClientOptions #[cfg(feature = "http")]
+  use http::transport_server::BODY_BYTES_BUDGET #[cfg(feature = "http")]
+  use http::transport_server::EXCHANGE_TIMEOUT #[cfg(feature = "http")]
+  use http::transport_server::HttpTransportServer #[cfg(feature = "http")]
+  use http::transport_server::HttpTransportServerOptions #[cfg(feature = "http")]
+  use http::transport_server::INACTIVITY_TIMEOUT #[cfg(feature = "http")]
+  use http::transport_server::MAXIMUM_BODY_BYTES #[cfg(feature = "http")]
+  use http::transport_server::MAXIMUM_OUTBOX_BYTES #[cfg(feature = "http")]
+  use http::transport_server::MAXIMUM_WAIT #[cfg(feature = "http")]
+  use http::transport_server::MAXIMUM_WAITING_EXCHANGES #[cfg(feature = "http")]
+  use http::transport_server::PATHNAME #[cfg(feature = "http")]
+  use http::transport_server::TRANSPORT_HTTP #[cfg(feature = "http")]
   use memory::MEMORY_ADDRESS
   use memory::MemoryTransportClient
   use memory::MemoryTransportClientConnectOptions
@@ -227,39 +162,19 @@ crate
   use memory::MemoryTransportServer
   use memory::MemoryTransportServerOptions
   use memory::TRANSPORT_MEMORY
-  use metrics::CallEnding
-  use metrics::METRICS_CONTENT_TYPE
-  use metrics::METRICS_REGISTRY_DEFAULTS
-  use metrics::MetricsExposition
-  use metrics::MetricsRegistry
-  use metrics::MetricsRegistryOptions
-  use metrics::NotificationSeries
-  use metrics::ProcedureSeries
-  use metrics::ResolverSeries
-  use metrics::RouterMetrics
   use mqtt::adapter::KEEP_ALIVE #[cfg(feature = "mqtt")]
   use mqtt::adapter::MQTT_CONNECT_TIMEOUT #[cfg(feature = "mqtt")]
   use mqtt::adapter::MqttBrokerAdapter #[cfg(feature = "mqtt")]
   use mqtt::adapter::MqttBrokerAdapterOptions #[cfg(feature = "mqtt")]
   use mqtt::adapter::TRANSPORT_MQTT #[cfg(feature = "mqtt")]
   use mqtt::packets::MAXIMUM_PACKET_SIZE #[cfg(feature = "mqtt")]
-  use net::bounds::HEADERS_TIMEOUT #[cfg(any(feature = "websocket", feature = "http"))]
-  use net::bounds::MINIMUM_SEND_BYTES_PER_SECOND #[cfg(any(feature = "websocket", feature = "http"))]
-  use net::bounds::SEND_GRACE_PERIOD #[cfg(any(feature = "websocket", feature = "http"))]
-  use net::bounds::MAXIMUM_MESSAGE_FRAMES #[cfg(feature = "websocket")]
-  use net::bounds::MESSAGE_BYTES_BUDGET #[cfg(feature = "websocket")]
   use net::credential::CredentialProvider #[cfg(any(feature = "websocket", feature = "mqtt"))]
   use net::credential::CredentialProviderError #[cfg(any(feature = "websocket", feature = "mqtt"))]
-  use payloads::CodecRefusal
-  use payloads::JsonCodec
-  use payloads::JsonOf
-  use payloads::PayloadCodec
-  use payloads::RawCodec
-  use payloads::TextCodec
-  use router::admissions::BeforeRequest
-  use router::admissions::require_credential
-  use router::admissions::require_session
-  use router::admissions::share_leg_b_session
+  use net::credential::CredentialSource #[cfg(any(feature = "websocket", feature = "mqtt"))]
+  use notifications::NotificationKey
+  use notifications::PACING_DEFAULTS
+  use notifications::PacingLimits
+  use notifications::PacingLimitsOptions
   use router::client::ClientActivityListener
   use router::client::ClientEnvelopeListener
   use router::client::ClientErrorListener
@@ -285,7 +200,6 @@ crate
   use router::server::Call
   use router::server::EnvelopeListener
   use router::server::ErrorListener
-  use router::server::NotifyFilter
   use router::server::RefusalListener
   use router::server::RouterServer
   use router::server::RouterServerOptions
@@ -304,6 +218,7 @@ crate
   use router::types::IntakeLimitsOptions
   use router::types::LIMIT_DEFAULTS
   use router::types::NotifyRequest
+  use router::types::Recipients
   use router::types::RequestCredential
   use router::types::ResolvedRequestOptions
   use router::types::RouterActivity
@@ -316,7 +231,23 @@ crate
   use router::types::SessionIdentifier
   use router::types::Signal
   use router::types::SignalReason
+  use router::types::Subscriber
+  use router::types::SubscriberFilter
   use router::types::TransportMessage
+  use runtime::clock::Clock
+  use runtime::clock::Schedule
+  use runtime::clock::SharedClock
+  use runtime::clock::SystemClock
+  use runtime::clock::SystemClockOptions
+  use runtime::clock::Timer
+  use runtime::clock::TimerCallback
+  use runtime::duration::DurationRefusal
+  use runtime::duration::LONGEST_TIMER
+  use runtime::duration::NEVER
+  use screening::http_policy::HttpPolicy
+  use screening::http_policy::HttpPolicyOptions
+  use screening::websocket_handshake::WEBSOCKET_REFUSALS
+  use screening::websocket_handshake::WebSocketRefusals
   use server::Health
   use server::HealthCheck
   use server::HealthStatus
@@ -327,6 +258,54 @@ crate
   use server::SessionListener
   use server::SessionManager
   use server::WARNING_RATIO
+  use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_5 #[cfg(feature = "gateway")]
+  use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_8
+  use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_11
+  use service::identity::DeclarationWay
+  use service::identity::Deprecation
+  use service::identity::IdentityRefusal
+  use service::identity::Procedure
+  use service::manager::CloseConnection
+  use service::manager::Command
+  use service::manager::CommandOptions
+  use service::manager::CommandRequester
+  use service::manager::DebugEvent
+  use service::manager::DebugListener
+  use service::manager::DeprecatedListener
+  use service::manager::DroppedListener
+  use service::manager::Notification
+  use service::manager::NotificationCallback
+  use service::manager::NotificationDependencies
+  use service::manager::NotificationRegistration
+  use service::manager::NotificationResolverDependencies
+  use service::manager::NotificationResolverOf
+  use service::manager::Notifier
+  use service::manager::NotifyOptions
+  use service::manager::REQUEST_DEFAULTS
+  use service::manager::RegistrationOptions
+  use service::manager::Request
+  use service::manager::RequestDefaults
+  use service::manager::RequestDependencies
+  use service::manager::RequestOptions
+  use service::manager::RequestProps
+  use service::manager::RequestResolverDependencies
+  use service::manager::ResolverCall
+  use service::manager::ResolverCallback
+  use service::manager::ResolverOf
+  use service::manager::Response
+  use service::manager::ServiceCall
+  use service::manager::ServiceManager
+  use service::manager::ServiceManagerClient
+  use service::manager::ServiceManagerOptions
+  use service::manager::ServiceManagerServer
+  use service::manager::ServiceRouter
+  use service::manager::Traced
+  use service::manager::TracedError
+  use service::manager::TracedValue
+  use service::manager::Unsubscribe
+  use service::manager::Validate
+  use service::manager::ValidateOptions
+  use service::manager::resolver_of
   use service::AdmissionHook
   use service::AdmissionRule
   use service::Descriptor
@@ -336,6 +315,8 @@ crate
   use service::NotifyingDescriptor
   use service::ServiceClient
   use service::ServiceClientOptions
+  use service::ServiceConnection
+  use service::ServiceConnections
   use service::ServiceProcedure
   use service::ServiceServer
   use service::ServiceServerOptions
@@ -343,21 +324,41 @@ crate
   use service::failures_of
   use service::notifying_of
   use service::request_of
-  use session_token::SessionToken
-  use session_token::SessionTokenDrawError
-  use transcoding::events::ServerSentEvent #[cfg(feature = "transcoding")]
   use transcoding::form::BindingOptions #[cfg(feature = "transcoding")]
   use transcoding::form::JsonFormError #[cfg(feature = "transcoding")]
   use transcoding::form::MessageForm #[cfg(feature = "transcoding")]
   use transcoding::form::MessageFormError #[cfg(feature = "transcoding")]
   use transcoding::form::RequestPlace #[cfg(feature = "transcoding")]
-  use transcoding::problems::OwnFailure #[cfg(feature = "transcoding")]
+  use transcoding::http_caller::HttpCallOptions #[cfg(feature = "gateway")]
+  use transcoding::http_caller::HttpCaller #[cfg(feature = "gateway")]
+  use transcoding::http_caller::HttpCallerOptions #[cfg(feature = "gateway")]
+  use transcoding::http_caller::HttpEvent #[cfg(feature = "gateway")]
+  use transcoding::http_caller::HttpRequester #[cfg(feature = "gateway")]
+  use transcoding::http_caller::HttpSubscriber #[cfg(feature = "gateway")]
+  use transcoding::http_caller::HttpSubscription #[cfg(feature = "gateway")]
+  use transcoding::http_gateway::body::HttpGatewayBody #[cfg(feature = "gateway")]
+  use transcoding::http_gateway::DOCUMENT_PATH #[cfg(feature = "gateway")]
+  use transcoding::http_gateway::GATEWAY_TIMEOUT #[cfg(feature = "gateway")]
+  use transcoding::http_gateway::GATEWAY_WINDOW #[cfg(feature = "gateway")]
+  use transcoding::http_gateway::GatewayAuthorization #[cfg(feature = "gateway")]
+  use transcoding::http_gateway::GatewayErrorListener #[cfg(feature = "gateway")]
+  use transcoding::http_gateway::HttpGateway #[cfg(feature = "gateway")]
+  use transcoding::http_gateway::HttpGatewayOptions #[cfg(feature = "gateway")]
+  use transcoding::http_gateway::HttpGatewayStartOptions #[cfg(feature = "gateway")]
+  use transcoding::http_gateway::MAXIMUM_EXCHANGES #[cfg(feature = "gateway")]
+  use transcoding::http_gateway::MAXIMUM_EXCHANGES_PER_ADDRESS #[cfg(feature = "gateway")]
   use transcoding::routes::HttpMethod #[cfg(feature = "transcoding")]
   use transcoding::routes::HttpPayload #[cfg(feature = "transcoding")]
   use transcoding::routes::HttpRoute #[cfg(feature = "transcoding")]
   use transcoding::routes::HttpRouteInit #[cfg(feature = "transcoding")]
   use transcoding::routes::HttpRouteTemplate #[cfg(feature = "transcoding")]
   use transcoding::routes::route_of #[cfg(feature = "transcoding")]
+  use transport::joined_server::JoinedTransportServer
+  use transport::server_bounds::HEADERS_TIMEOUT #[cfg(any(feature = "websocket", feature = "http"))]
+  use transport::server_bounds::MINIMUM_SEND_BYTES_PER_SECOND #[cfg(any(feature = "websocket", feature = "http"))]
+  use transport::server_bounds::SEND_GRACE_PERIOD #[cfg(any(feature = "websocket", feature = "http"))]
+  use transport::server_bounds::MAXIMUM_MESSAGE_FRAMES #[cfg(feature = "websocket")]
+  use transport::server_bounds::MESSAGE_BYTES_BUDGET #[cfg(feature = "websocket")]
   use transport::CONNECT_TIMEOUT
   use transport::ClientListener
   use transport::ClientTransport
@@ -377,28 +378,18 @@ crate
   use transport::TransportServerClient
   use transport::TransportServerRefusal
   use transport::TransportServerStartOptions
-  use transport::is_field_value
-  use violations::CLOSING_BYTES
-  use violations::Judged
-  use violations::ReadViolations
-  use violations::Violation
-  use violations::ViolationHolder
-  use violations::detail_bound_of
-  use violations::violations_detail_of
-  use violations::violations_of
-  use violations::words_of
-  use websocket::client::WebSocketTransportClient #[cfg(feature = "websocket")]
-  use websocket::client::WebSocketTransportClientConnectOptions #[cfg(feature = "websocket")]
-  use websocket::client::WebSocketTransportClientOptions #[cfg(feature = "websocket")]
   use websocket::connection::CLOSE_TIMEOUT #[cfg(feature = "websocket")]
   use websocket::connection::MAXIMUM_MESSAGE_BYTES #[cfg(feature = "websocket")]
   use websocket::facade::WebSocketClient #[cfg(feature = "websocket")]
   use websocket::facade::WebSocketClientOptions #[cfg(feature = "websocket")]
   use websocket::facade::WebSocketServer #[cfg(feature = "websocket")]
   use websocket::facade::WebSocketServerOptions #[cfg(feature = "websocket")]
-  use websocket::server::TRANSPORT_WEBSOCKET #[cfg(feature = "websocket")]
-  use websocket::server::WebSocketTransportServer #[cfg(feature = "websocket")]
-  use websocket::server::WebSocketTransportServerOptions #[cfg(feature = "websocket")]
+  use websocket::transport_client::WebSocketTransportClient #[cfg(feature = "websocket")]
+  use websocket::transport_client::WebSocketTransportClientConnectOptions #[cfg(feature = "websocket")]
+  use websocket::transport_client::WebSocketTransportClientOptions #[cfg(feature = "websocket")]
+  use websocket::transport_server::TRANSPORT_WEBSOCKET #[cfg(feature = "websocket")]
+  use websocket::transport_server::WebSocketTransportServer #[cfg(feature = "websocket")]
+  use websocket::transport_server::WebSocketTransportServerOptions #[cfg(feature = "websocket")]
   mod internal #[doc(hidden)]
 crate::broker::adapter
   enum BrokerDelivery #[non_exhaustive]
@@ -477,22 +468,6 @@ crate::broker::adapter
     fn unsubscribe(&self, topic: &[String]) -> BoxFuture<Result<(), BrokerError>>
     fn publish(&self, publication: BrokerPublication) -> BoxFuture<Result<BrokerPublished, BrokerError>>
     fn stop(&self) -> BoxFuture<()>
-crate::broker::client
-  const MAXIMUM_UNSENT_BYTES: u64
-  struct BrokerTransportClientOptions #[non_exhaustive]
-    pub maximum_unsent_bytes: Option<u64>
-    derives Clone, Debug, Default
-  struct BrokerTransportClientConnectOptions #[non_exhaustive]
-    pub server: String
-    pub signal: Option<CancellationToken>
-    pub timeout: Option<Duration>
-    fn new<S: Into<String>>(server: S) -> Self
-    derives Clone, Debug
-  struct BrokerTransportClient
-    fn new(participant: &BrokerParticipant, options: &BrokerTransportClientOptions) -> Result<Self, ProgrammerError>
-    fn connect(&self, options: &BrokerTransportClientConnectOptions) -> Connect
-    implements ClientTransport, Debug, RouterClientTransport
-    derives Clone
 crate::broker::memory
   const TRANSPORT_BROKER: &str
   struct MemoryBrokerOptions #[non_exhaustive]
@@ -588,7 +563,23 @@ crate::broker::participant
     fn incarnation(&self) -> u128
     implements Debug
     derives Clone
-crate::broker::server
+crate::broker::transport_client
+  const MAXIMUM_UNSENT_BYTES: u64
+  struct BrokerTransportClientOptions #[non_exhaustive]
+    pub maximum_unsent_bytes: Option<u64>
+    derives Clone, Debug, Default
+  struct BrokerTransportClientConnectOptions #[non_exhaustive]
+    pub server: String
+    pub signal: Option<CancellationToken>
+    pub timeout: Option<Duration>
+    fn new<S: Into<String>>(server: S) -> Self
+    derives Clone, Debug
+  struct BrokerTransportClient
+    fn new(participant: &BrokerParticipant, options: &BrokerTransportClientOptions) -> Result<Self, ProgrammerError>
+    fn connect(&self, options: &BrokerTransportClientConnectOptions) -> Connect
+    implements ClientTransport, Debug, RouterClientTransport
+    derives Clone
+crate::broker::transport_server
   const MAXIMUM_CONNECTIONS: u64
   const MAXIMUM_CONNECTIONS_PER_ADDRESS: u64
   const ACCEPT_TIMEOUT: Duration
@@ -609,7 +600,6 @@ crate::broker::server
     fn names(&self) -> &[String]
     fn ready_state(&self) -> ReadyState
     fn start(&self) -> BoxFuture<Result<TransportServerAddress, RouterError>>
-    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     fn clients(&self) -> Vec<TransportServerClient>
     implements Debug, ServerTransport
     derives Clone
@@ -633,117 +623,6 @@ crate::client
     fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     implements Debug
     derives Clone
-crate::clock
-  use native::SystemClock
-  struct SystemClockOptions #[non_exhaustive]
-    pub runtime: Option<Handle>
-    derives Clone, Debug, Default
-  enum Schedule #[non_exhaustive]
-    Once(Duration)
-    Every(Duration)
-    derives Clone, Copy, Debug, Eq, PartialEq
-  type TimerCallback = Box<dyn FnMut() + Send>
-  trait Timer: Send + Sync + fmt::Debug
-    fn cancel(&self)
-  trait Clock: Any + Send + Sync + fmt::Debug
-    fn description(&self) -> &'static str
-    fn monotonic(&self) -> Duration
-    fn wall(&self) -> SystemTime
-    fn arm(&self, schedule: Schedule, callback: TimerCallback) -> Result<Arc<dyn Timer>, ProgrammerError>
-    fn activity(&self) -> Option<Arc<crate::testing::Activity>>
-  type SharedClock = Arc<dyn Clock>
-crate::clock::native
-  struct SystemClock
-    fn new(options: &SystemClockOptions) -> Result<Self, ProgrammerError>
-    fn current() -> Result<Self, ProgrammerError>
-    implements Clock
-    derives Clone, Debug
-crate::constants
-  enum EnvelopeLayout #[non_exhaustive]
-    First
-    fn byte(self) -> u8
-    derives Clone, Copy, Debug, Eq, Hash, PartialEq
-  enum EnvelopeKind #[non_exhaustive]
-    Request
-    Result
-    Failure
-    Notification
-    Chunk
-    Credit
-    Cancel
-    const ALL: [Self; 7]
-    fn byte(self) -> u8
-    implements TryFrom
-    derives Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
-  struct EnvelopeFlag(u8);
-    const DESTINATION: Self
-    const TRANSFER: Self
-    const CREDENTIAL: Self
-    const SUBSCRIPTION: Self
-    const PACED: Self
-    const MORE: Self
-    fn bits(self) -> u8
-    derives Clone, Copy, Debug, Eq, Hash, PartialEq
-  struct CredentialScheme(u16);
-    const NONE: Self
-    const OPAQUE: Self
-    const JWT: Self
-    const ELSEWHERE: Self
-    fn new(number: u16) -> Self
-    fn get(self) -> u16
-    fn name(self) -> Option<&'static str>
-    implements Display, From
-    derives Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
-  enum ProcedureKind #[non_exhaustive]
-    Command
-    Notifies
-    Request
-    fn as_str(self) -> &'static str
-    fn named(name: &str) -> Option<Self>
-    derives Clone, Copy, Debug, Eq, Hash, PartialEq
-  enum FailureScope #[non_exhaustive]
-    Protocol
-    Application
-    fn number(self) -> u8
-    derives Clone, Copy, Debug, Eq, Hash, PartialEq
-  struct ProtocolCode(NonZeroU16);
-    const ENVELOPE_MALFORMED: Self
-    const LAYOUT_UNSUPPORTED: Self
-    const KIND_UNSUPPORTED: Self
-    const ENVELOPE_TOO_LARGE: Self
-    const DESTINATION_UNKNOWN: Self
-    const DESTINATION_UNREACHABLE: Self
-    const SERVICE_UNKNOWN: Self
-    const PROCEDURE_UNKNOWN: Self
-    const CALL_UNKNOWN: Self
-    const SUBSCRIPTION_UNKNOWN: Self
-    const SUBSCRIPTION_UNSUPPORTED: Self
-    const SESSION_REQUIRED: Self
-    const ACCESS_DENIED: Self
-    const PAYLOAD_TOO_LARGE: Self
-    const CAPACITY_EXCEEDED: Self
-    const CREDENTIAL_UNSUPPORTED: Self
-    const CHUNK_INVALID: Self
-    const CREDIT_EXCEEDED: Self
-    const PAYLOAD_UNDECODABLE: Self
-    const TRANSFER_STALLED: Self
-    const PAYLOAD_INVALID: Self
-    const PROCEDURE_FAILED: Self
-    const DESTINATION_LOST: Self
-    fn new(number: NonZeroU16) -> Self
-    fn named() -> Vec<Self>
-    fn get(self) -> NonZeroU16
-    fn name(self) -> Option<&'static str>
-    implements Display, From
-    derives Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
-  enum RouterSide #[non_exhaustive]
-    Client
-    Server
-    fn as_str(self) -> &'static str
-    implements Display
-    derives Clone, Copy, Debug, Eq, Hash, PartialEq
-  const SESSION_TOKEN_BYTES: usize
-  const SERVER_CONNECTION_HANDLE: &str
 crate::credentials
   const JWT_LIMIT_BYTES: u64
   struct JwtSetKey
@@ -773,8 +652,105 @@ crate::credentials
     pub verify: Option<ElsewhereVerifier>
     implements Debug
     derives Clone, Default
+crate::credentials::admissions
+  struct BeforeRequest
+    fn new<A: Fn(&AdmissionRequest) -> bool + Send + Sync + 'static>(admits: A, refusal: Option<Failure>) -> Self
+    fn refusal(&self) -> Option<&Failure>
+    implements Debug
+    derives Clone
+  fn require_session() -> BeforeRequest
+  fn require_credential() -> BeforeRequest
+  fn share_leg_b_session() -> BeforeRequest
+crate::credentials::jwt_verifier
+  enum JwtAlgorithm #[non_exhaustive]
+    Es256
+    Hs256
+    fn as_str(self) -> &'static str
+    fn named(name: &str) -> Option<Self>
+    derives Clone, Copy, Debug, Eq, Hash, PartialEq
+  struct JwtKey
+    pub algorithm: JwtAlgorithm
+    pub issuer: String
+    pub jwk: Map<String, Value>
+    implements Debug
+    derives Clone, Eq, PartialEq
+  enum JwtRefusal #[non_exhaustive]
+    Token
+    Crit
+    Typ
+    Kid
+    Alg
+    Key
+    Signature
+    Iss
+    Exp
+    Nbf
+    Aud
+    Sid
+    Sub
+    fn as_str(self) -> &'static str
+    implements Display, Error
+    derives Clone, Copy, Debug, Eq, Hash, PartialEq
+  enum JwtSessionIdentifier #[non_exhaustive]
+    Sid { issuer: String, sid: String }
+    Sub { issuer: String, sub: String }
+    derives Clone, Debug, Eq, Hash, PartialEq
+  enum JwtVerdict #[non_exhaustive]
+    Holds { claims: Map<String, Value>, end: i64, identifier: JwtSessionIdentifier }
+    Refused(JwtRefusal)
+    derives Clone, Debug, PartialEq
+  struct JwtAgainst<'keys>
+    pub audiences: &'keys [String]
+    pub keys: &'keys [JwtKey]
+    pub now: &'keys(dyn Fn() -> SystemTime + Send + Sync)
+    implements Debug
+  struct ReadJwt #[non_exhaustive]
+    pub header: Map<String, Value>
+    pub claims: Map<String, Value>
+    derives Clone, Debug, Eq, PartialEq
+  fn read_jwt(token: &[u8]) -> Option<ReadJwt>
+  fn verify_jwt(token: &[u8], against: &JwtAgainst<'_>) -> Result<JwtVerdict, ProgrammerError>
+crate::credentials::session_manager
+  struct Session #[non_exhaustive]
+    pub connection_handle: ConnectionHandle
+    pub connection_inactivity_timeout: Option<Duration>
+    pub data: Option<Value>
+    pub last_activity: SystemTime
+    pub session_inactivity_timeout: Option<Duration>
+    pub session_token: Option<SessionToken>
+    fn new(connection_handle: ConnectionHandle, now: SystemTime) -> Self
+    implements Debug
+    derives Clone, Eq, PartialEq
+  enum SessionEvent #[non_exhaustive]
+    Created(Session)
+    Updated(Session)
+    Deleted(Session)
+    DataChanged { session: Session, new_value: Option<Value>, old_value: Option<Value> }
+    LastActivityChanged { session: Session, new_value: SystemTime, old_value: SystemTime }
+    ConnectionInactivityTimeoutChanged { session: Session, new_value: Duration, old_value: Duration }
+    SessionInactivityTimeoutChanged { session: Session, new_value: Duration, old_value: Duration }
+    ConnectionInactivityTimeoutReached(Session)
+    SessionInactivityTimeoutReached(Session)
+    derives Clone, Debug, Eq, PartialEq
+  struct SessionManagerOptions #[non_exhaustive]
+    pub clock: Option<SharedClock>
+    pub connection_inactivity_timeout: Option<Duration>
+    pub session_inactivity_timeout: Option<Duration>
+    derives Clone, Debug, Default
+crate::credentials::session_token
+  struct SessionTokenDrawError #[non_exhaustive]
+    implements Display, Error
+    derives Clone, Copy, Debug, Eq, PartialEq
+  struct SessionToken([u8; SESSION_TOKEN_BYTES]);
+    fn new(bytes: [u8; SESSION_TOKEN_BYTES]) -> Result<Self, ProgrammerError>
+    fn from_slice(bytes: &[u8]) -> Result<Self, ProgrammerError>
+    fn draw<F: Fn(&Self) -> bool>(is_in_use: F) -> Result<Self, SessionTokenDrawError>
+    fn bytes(&self) -> &[u8; SESSION_TOKEN_BYTES]
+    fn is(&self, presented: &Self) -> bool
+    implements Debug, Display, FromStr
+    derives Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd
 crate::debug
-  fn filter_debug(listener: crate::managers::service::DebugListener, source: DebugFilterSource) -> Result<crate::managers::service::DebugListener, ProgrammerError>
+  fn filter_debug(listener: crate::service::manager::DebugListener, source: DebugFilterSource) -> Result<crate::service::manager::DebugListener, ProgrammerError>
   fn filter_envelope_debug(listener: crate::router::server::EnvelopeListener, source: DebugFilterSource) -> Result<crate::router::server::EnvelopeListener, ProgrammerError>
   enum DebugDirection #[non_exhaustive]
     Rx
@@ -833,6 +809,56 @@ crate::debug
     fn keeps_call(&self, asked: &CallAsked<'_>) -> bool
     fn keeps_envelope(&self, asked: EnvelopeAsked) -> bool
     implements Debug
+crate::debug::metrics
+  const METRICS_CONTENT_TYPE: &str
+  const METRICS_REGISTRY_DEFAULTS: MetricsRegistryOptions
+  enum CallEnding #[non_exhaustive]
+    Result
+    Timeout
+    Cancelled
+    Closed
+    Error
+    Application
+    Other
+    Failure(ProtocolCode)
+    fn of_failure(code: NonZeroU16, scope: FailureScope) -> Self
+    derives Clone, Copy, Debug, Eq, Hash, PartialEq
+  struct MetricsRegistryOptions #[non_exhaustive]
+    pub maximum_procedures: Option<usize>
+    derives Clone, Debug, Default
+  struct MetricsExposition #[non_exhaustive]
+    pub content_type: &'static str
+    pub text: String
+    derives Clone, Debug, Eq, PartialEq
+  struct MetricsRegistry
+    fn new(options: &MetricsRegistryOptions) -> Result<Self, ProgrammerError>
+    fn exposition(&self) -> MetricsExposition
+    implements Debug
+    derives Clone
+  struct ProcedureSeries
+    fn start(&self)
+    fn end(&self, ending: CallEnding, microseconds: u64)
+    implements Debug
+    derives Clone
+  struct NotificationSeries
+    fn dropped(&self, failure: Option<&Failure>)
+    fn sent(&self)
+    fn failed(&self)
+    fn heard(&self)
+    implements Debug
+    derives Clone
+  struct ResolverSeries #[non_exhaustive]
+    pub calls: ProcedureSeries
+    pub notifying: Option<NotificationSeries>
+    derives Clone, Debug
+  struct RouterMetrics
+    const fn other_client(&self) -> &ProcedureSeries
+    const fn other_server(&self) -> &ProcedureSeries
+    fn declare_requester(&self, procedure: &Procedure) -> Result<ProcedureSeries, ProgrammerError>
+    fn declare_resolver(&self, procedure: &Procedure, notifies: bool) -> Result<ResolverSeries, ProgrammerError>
+    fn declare_notification(&self, procedure: &Procedure) -> Result<NotificationSeries, ProgrammerError>
+    derives Clone, Debug
+  fn router_metrics_of(registry: &MetricsRegistry, side: RouterSide) -> RouterMetrics
 crate::debug::participant
   enum ParcelVerdict #[non_exhaustive]
     Advisory
@@ -879,20 +905,6 @@ crate::debug::participant
     pub report: Option<String>
     derives Clone, Debug, Default, Eq, PartialEq
   type ParticipantDebugListener = Arc<dyn Fn(&ParticipantDebugEvent) + Send + Sync>
-crate::duration
-  const LONGEST_TIMER: Duration
-  const NEVER: Duration
-  enum DurationRefusal #[non_exhaustive]
-    UnderTheFloor
-    PastTheCeiling
-    ZeroRefused
-    NeverRefused
-    NotANumber
-    fn as_str(self) -> &'static str
-    implements Display, Error
-    derives Clone, Copy, Debug, Eq, Hash, PartialEq
-  fn hold(name: &str, duration: Duration) -> Result<Duration, ProgrammerError>
-  fn hold_finite(name: &str, duration: Duration) -> Result<Duration, ProgrammerError>
 crate::envelope
   const MAXIMUM_DETAIL_BYTES: usize
   enum Credential #[non_exhaustive]
@@ -992,7 +1004,119 @@ crate::envelope
   fn header_bytes_of(header: &EnvelopeHeader) -> Result<usize, ProgrammerError>
   fn write_header(header: &EnvelopeHeader, bytes: &mut Vec<u8>) -> Result<usize, ProgrammerError>
   fn write_envelope(envelope: &Envelope, maximum_detail_bytes: usize) -> Result<Bytes, ProgrammerError>
-crate::errors
+crate::envelope::constants
+  enum EnvelopeLayout #[non_exhaustive]
+    First
+    fn byte(self) -> u8
+    derives Clone, Copy, Debug, Eq, Hash, PartialEq
+  enum EnvelopeKind #[non_exhaustive]
+    Request
+    Result
+    Failure
+    Notification
+    Chunk
+    Credit
+    Cancel
+    const ALL: [Self; 7]
+    fn byte(self) -> u8
+    implements TryFrom
+    derives Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+  struct EnvelopeFlag(u8);
+    const DESTINATION: Self
+    const TRANSFER: Self
+    const CREDENTIAL: Self
+    const SUBSCRIPTION: Self
+    const PACED: Self
+    const MORE: Self
+    fn bits(self) -> u8
+    derives Clone, Copy, Debug, Eq, Hash, PartialEq
+  struct CredentialScheme(u16);
+    const NONE: Self
+    const OPAQUE: Self
+    const JWT: Self
+    const ELSEWHERE: Self
+    fn new(number: u16) -> Self
+    fn get(self) -> u16
+    fn name(self) -> Option<&'static str>
+    implements Display, From
+    derives Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+  enum ProcedureKind #[non_exhaustive]
+    Command
+    Notifies
+    Request
+    fn as_str(self) -> &'static str
+    fn named(name: &str) -> Option<Self>
+    derives Clone, Copy, Debug, Eq, Hash, PartialEq
+  enum FailureScope #[non_exhaustive]
+    Protocol
+    Application
+    fn number(self) -> u8
+    derives Clone, Copy, Debug, Eq, Hash, PartialEq
+  struct ProtocolCode(NonZeroU16);
+    const ENVELOPE_MALFORMED: Self
+    const LAYOUT_UNSUPPORTED: Self
+    const KIND_UNSUPPORTED: Self
+    const ENVELOPE_TOO_LARGE: Self
+    const DESTINATION_UNKNOWN: Self
+    const DESTINATION_UNREACHABLE: Self
+    const SERVICE_UNKNOWN: Self
+    const PROCEDURE_UNKNOWN: Self
+    const CALL_UNKNOWN: Self
+    const SUBSCRIPTION_UNKNOWN: Self
+    const SUBSCRIPTION_UNSUPPORTED: Self
+    const SESSION_REQUIRED: Self
+    const ACCESS_DENIED: Self
+    const PAYLOAD_TOO_LARGE: Self
+    const CAPACITY_EXCEEDED: Self
+    const CREDENTIAL_UNSUPPORTED: Self
+    const CHUNK_INVALID: Self
+    const CREDIT_EXCEEDED: Self
+    const PAYLOAD_UNDECODABLE: Self
+    const TRANSFER_STALLED: Self
+    const PAYLOAD_INVALID: Self
+    const PROCEDURE_FAILED: Self
+    const DESTINATION_LOST: Self
+    fn new(number: NonZeroU16) -> Self
+    fn named() -> Vec<Self>
+    fn get(self) -> NonZeroU16
+    fn name(self) -> Option<&'static str>
+    implements Display, From
+    derives Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+  enum RouterSide #[non_exhaustive]
+    Client
+    Server
+    fn as_str(self) -> &'static str
+    implements Display
+    derives Clone, Copy, Debug, Eq, Hash, PartialEq
+  const SESSION_TOKEN_BYTES: usize
+  const SERVER_CONNECTION_HANDLE: &str
+crate::envelope::payloads
+  struct CodecRefusal
+    fn new<R: Into<String>>(reason: R) -> Self
+    fn caused_by(mut self, cause: Arc<dyn Error + Send + Sync>) -> Self
+    fn reason(&self) -> &str
+    implements Display, Eq, Error, From, PartialEq
+    derives Clone, Debug
+  trait PayloadCodec: Send + Sync + fmt::Debug + 'static
+    type Value: Send + 'static
+    fn decode(&self, bytes: &Bytes) -> Result<Self::Value, CodecRefusal>
+    fn encode(&self, value: &Self::Value) -> Result<Bytes, CodecRefusal>
+    fn encoding(&self) -> &'static str
+  struct RawCodec;
+    implements PayloadCodec
+    derives Clone, Copy, Debug, Default
+  struct TextCodec;
+    implements PayloadCodec
+    derives Clone, Copy, Debug, Default
+  struct JsonCodec;
+    implements PayloadCodec
+    derives Clone, Copy, Debug, Default
+  struct JsonOf<T>
+    fn new() -> Self
+    implements Clone, Debug, Default, PayloadCodec
+crate::failures::error_line
+  fn error_line_of(error: &dyn Error) -> String
+crate::failures::errors
   enum Refusal #[non_exhaustive]
     Duration(DurationRefusal)
     Identity(IdentityRefusal)
@@ -1056,7 +1180,9 @@ crate::errors
     fn cancelled_by<M: Into<String>>(message: M, source: Arc<dyn Error + Send + Sync>) -> Self
     implements Display, Error, From
     derives Clone, Debug
-crate::failure
+crate::failures::escaped
+  fn escaped_of(text: &str) -> Cow<'_, str>
+crate::failures::failure
   enum FailureOrigin #[non_exhaustive]
     Local
     Peer
@@ -1094,136 +1220,35 @@ crate::failure
     fn record(&self) -> FailureRecord
     implements Display, Error
     derives Clone, Debug
-  fn escaped_of(text: &str) -> Cow<'_, str>
-crate::gateway::body
-  struct HttpGatewayBody #[cfg(feature = "gateway")]
-    implements Body, Debug, Drop
-crate::gateway::caller
-  struct HttpCallerOptions #[non_exhaustive] #[cfg(feature = "gateway")]
-    pub authorization: Option<String> #[cfg(feature = "gateway")]
-    pub maximum_body_bytes: Option<u64> #[cfg(feature = "gateway")]
-    pub client_config: Option<Arc<ClientConfig>> #[cfg(feature = "gateway")]
-    pub runtime: Option<Handle> #[cfg(feature = "gateway")]
-    implements Debug
-    derives Clone, Default #[cfg(feature = "gateway")]
-  struct HttpCallOptions #[non_exhaustive] #[cfg(feature = "gateway")]
-    pub authorization: Option<String> #[cfg(feature = "gateway")]
-    pub without_authorization: Option<bool> #[cfg(feature = "gateway")]
-    pub signal: Option<CancellationToken> #[cfg(feature = "gateway")]
-    implements Debug
-    derives Clone, Default #[cfg(feature = "gateway")]
-  enum HttpEvent<R, N> #[cfg(feature = "gateway")]
-    Result(R) #[cfg(feature = "gateway")]
-    Notification(N) #[cfg(feature = "gateway")]
-    derives Clone, Debug, Eq, PartialEq #[cfg(feature = "gateway")]
-  struct HttpCaller #[cfg(feature = "gateway")]
-    fn new(url: &str, options: &HttpCallerOptions) -> Result<Self, ProgrammerError>
-    fn requester_of<Req: PayloadCodec, Res: PayloadCodec>(&self, route: &HttpRoute, descriptor: &Descriptor<Req, Res>) -> Result<HttpRequester<Req, Res>, ProgrammerError>
-    fn subscriber_of<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec>(&self, route: &HttpRoute, descriptor: &NotifyingDescriptor<Req, Res, Not>) -> Result<HttpSubscriber<Req, Res, Not>, ProgrammerError>
-    implements Debug
-    derives Clone #[cfg(feature = "gateway")]
-  struct HttpRequester<Req: PayloadCodec, Res: PayloadCodec> #[cfg(feature = "gateway")]
-    fn call(&self, request: &Req::Value, options: &HttpCallOptions) -> BoxFuture<Result<Res::Value, CallError>>
-    implements Clone, Debug
-  struct HttpSubscriber<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec> #[cfg(feature = "gateway")]
-    fn call(&self, request: &Req::Value, options: &HttpCallOptions) -> HttpSubscription<Res::Value, Not::Value>
-    implements Clone, Debug
-  struct HttpSubscription<R, N> #[cfg(feature = "gateway")]
-    implements Debug, Drop, Stream
-crate::gateway::host
-  const DOCUMENT_PATH: &str #[cfg(feature = "gateway")]
-  const GATEWAY_TIMEOUT: Duration #[cfg(feature = "gateway")]
-  const GATEWAY_WINDOW: u64 #[cfg(feature = "gateway")]
-  const MAXIMUM_EXCHANGES: u64 #[cfg(feature = "gateway")]
-  const MAXIMUM_EXCHANGES_PER_ADDRESS: u64 #[cfg(feature = "gateway")]
-  enum GatewayAuthorization #[non_exhaustive] #[cfg(feature = "gateway")]
-    Elsewhere #[cfg(feature = "gateway")]
-    BearerJwt #[cfg(feature = "gateway")]
-    derives Clone, Copy, Debug, Default, Eq, PartialEq #[cfg(feature = "gateway")]
-  type GatewayErrorListener = Arc<dyn Fn(&RouterError) + Send + Sync> #[cfg(feature = "gateway")]
-  struct HttpGatewayOptions #[non_exhaustive] #[cfg(feature = "gateway")]
-    pub transport: MemoryTransportServer #[cfg(feature = "gateway")]
-    pub routes: Vec<HttpRoute> #[cfg(feature = "gateway")]
-    pub authorization: Option<GatewayAuthorization> #[cfg(feature = "gateway")]
-    pub challenge: Option<String> #[cfg(feature = "gateway")]
-    pub clock: Option<SharedClock> #[cfg(feature = "gateway")]
-    pub runtime: Option<Handle> #[cfg(feature = "gateway")]
-    pub document: Option<Bytes> #[cfg(feature = "gateway")]
-    pub heartbeat: Option<Duration> #[cfg(feature = "gateway")]
-    pub limits: Option<RouterLimitsOptions> #[cfg(feature = "gateway")]
-    pub maximum_exchanges: Option<u64> #[cfg(feature = "gateway")]
-    pub maximum_exchanges_per_address: Option<u64> #[cfg(feature = "gateway")]
-    pub maximum_unsent_bytes: Option<u64> #[cfg(feature = "gateway")]
-    pub problem_types: Option<String> #[cfg(feature = "gateway")]
-    pub timeout: Option<Duration> #[cfg(feature = "gateway")]
-    pub window: Option<u64> #[cfg(feature = "gateway")]
-    pub policy: Option<HttpPolicy> #[cfg(feature = "gateway")]
-    pub body_bytes_budget: Option<u64> #[cfg(feature = "gateway")]
-    pub body_grace_period: Option<Duration> #[cfg(feature = "gateway")]
-    pub headers_timeout: Option<Duration> #[cfg(feature = "gateway")]
-    pub hosts: Option<Vec<String>> #[cfg(feature = "gateway")]
-    pub maximum_body_bytes: Option<u64> #[cfg(feature = "gateway")]
-    pub maximum_connections: Option<u64> #[cfg(feature = "gateway")]
-    pub maximum_connections_per_address: Option<u64> #[cfg(feature = "gateway")]
-    pub minimum_body_bytes_per_second: Option<u64> #[cfg(feature = "gateway")]
-    pub minimum_send_bytes_per_second: Option<u64> #[cfg(feature = "gateway")]
-    pub origins: Option<Vec<String>> #[cfg(feature = "gateway")]
-    pub send_grace_period: Option<Duration> #[cfg(feature = "gateway")]
-    pub trusted_proxies: Option<Vec<String>> #[cfg(feature = "gateway")]
-    pub unnamed_proxies: Option<u64> #[cfg(feature = "gateway")]
-    pub tls: Option<Arc<rustls::ServerConfig>> #[cfg(feature = "gateway")]
-    const fn new(transport: MemoryTransportServer, routes: Vec<HttpRoute>) -> Self
-    implements Debug
-    derives Clone #[cfg(feature = "gateway")]
-  struct HttpGatewayStartOptions #[non_exhaustive] #[cfg(feature = "gateway")]
-    pub address: Option<String> #[cfg(feature = "gateway")]
-    pub port: Option<u16> #[cfg(feature = "gateway")]
-    pub find_open_port: Option<bool> #[cfg(feature = "gateway")]
-    pub signal: Option<CancellationToken> #[cfg(feature = "gateway")]
-    derives Clone, Debug, Default #[cfg(feature = "gateway")]
-  struct HttpGateway #[cfg(feature = "gateway")]
-    fn new(options: &HttpGatewayOptions) -> Result<Self, ProgrammerError>
-    fn start(&self, options: &HttpGatewayStartOptions) -> BoxFuture<Result<TransportServerAddress, RouterError>>
-    fn stop(&self) -> BoxFuture<Result<(), RouterError>>
-    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
-    fn answer<B>(&self, request: ::http::Request<B>, peer: Option<SocketAddr>) -> BoxFuture<::http::Response<HttpGatewayBody>> where B: Body<Data = Bytes> + Send + 'static, B::Error: Into<Box<dyn Error + Send + Sync>>,
-    fn on_error(&self, listener: GatewayErrorListener) -> ListenerId
-    fn off(&self, id: ListenerId)
-    implements Debug
-    derives Clone #[cfg(feature = "gateway")]
-crate::generated_code
-  const GENERATED_CODE_SUPPORTS_VERSION_5: bool
-  const GENERATED_CODE_SUPPORTS_VERSION_7: bool
-  const GENERATED_CODE_SUPPORTS_VERSION_8: bool
-  const GENERATED_CODE_SUPPORTS_VERSION_9: bool
-  const GENERATED_CODE_SUPPORTS_VERSION_10: bool
-crate::http::client
-  struct HttpTransportClientOptions #[non_exhaustive] #[cfg(feature = "http")]
-    pub clock: Option<SharedClock> #[cfg(feature = "http")]
-    pub runtime: Option<Handle> #[cfg(feature = "http")]
-    pub exchange_timeout: Option<Duration> #[cfg(feature = "http")]
-    pub inactivity_timeout: Option<Duration> #[cfg(feature = "http")]
-    pub is_listening: Option<bool> #[cfg(feature = "http")]
-    pub maximum_body_bytes: Option<u64> #[cfg(feature = "http")]
-    pub pause: Option<Duration> #[cfg(feature = "http")]
-    pub wait: Option<Duration> #[cfg(feature = "http")]
-    pub client_config: Option<Arc<ClientConfig>> #[cfg(feature = "http")]
-    pub tls: Option<TlsOptions> #[cfg(feature = "http")]
-    derives Clone, Debug, Default #[cfg(feature = "http")]
-  struct HttpTransportClientConnectOptions #[non_exhaustive] #[cfg(feature = "http")]
-    pub host: String #[cfg(feature = "http")]
-    pub port: u16 #[cfg(feature = "http")]
-    pub pathname: Option<String> #[cfg(feature = "http")]
-    pub secured: Option<bool> #[cfg(feature = "http")]
-    pub timeout: Option<Duration> #[cfg(feature = "http")]
-    pub signal: Option<CancellationToken> #[cfg(feature = "http")]
-    fn new<H: Into<String>>(host: H, port: u16) -> Self
-    derives Clone, Debug #[cfg(feature = "http")]
-  struct HttpTransportClient #[cfg(feature = "http")]
-    fn new(options: &HttpTransportClientOptions) -> Result<Self, ProgrammerError>
-    fn connect(&self, options: &HttpTransportClientConnectOptions) -> Connect
-    implements ClientTransport, Debug, RouterClientTransport
-    derives Clone #[cfg(feature = "http")]
+crate::failures::violations
+  struct Violation
+    pub bounds: Option<Map<String, Value>>
+    pub field_path: Option<String>
+    pub for_key: bool
+    pub message: Option<String>
+    pub rule_id: String
+    pub value: Option<Value>
+    derives Clone, Debug, Default, Eq, PartialEq
+  struct Judged #[non_exhaustive]
+    pub violations: Vec<Violation>
+    pub more: u64
+    pub stopped: bool
+    derives Clone, Debug, Default, Eq, PartialEq
+  struct ReadViolations #[non_exhaustive]
+    pub violations: Vec<Violation>
+    pub more: Option<u64>
+    pub stopped: bool
+    derives Clone, Debug, Default, Eq, PartialEq
+  const CLOSING_BYTES: usize
+  fn detail_bound_of(maximum_detail_bytes: usize, maximum_envelope_bytes: usize) -> usize
+  struct ViolationHolder
+    fn new(maximum_bytes: usize) -> Self
+    fn hold(&mut self, violation: &Violation) -> bool
+    fn lines(&self) -> &[String]
+    derives Clone, Debug
+  fn violations_detail_of(judged: &Judged, maximum_bytes: usize) -> String
+  fn words_of(violation: &Violation) -> Option<String>
+  fn violations_of(failure: &Failure) -> ReadViolations
 crate::http::facade
   const CONNECTION_INACTIVITY_TIMEOUT: Duration #[cfg(feature = "http")]
   struct HttpServerOptions #[non_exhaustive] #[cfg(feature = "http")]
@@ -1258,7 +1283,7 @@ crate::http::facade
     fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     implements Debug
     derives Clone #[cfg(feature = "http")]
-crate::http::fields
+crate::http::server_fields
   struct HttpRefusals #[non_exhaustive] #[cfg(feature = "http")]
     pub busy: &'static str #[cfg(feature = "http")]
     pub call_waiting: &'static str #[cfg(feature = "http")]
@@ -1274,7 +1299,34 @@ crate::http::fields
     pub type_refused: &'static str #[cfg(feature = "http")]
     derives Clone, Copy, Debug, Eq, PartialEq #[cfg(feature = "http")]
   const HTTP_REFUSALS: HttpRefusals #[cfg(feature = "http")]
-crate::http::server
+crate::http::transport_client
+  struct HttpTransportClientOptions #[non_exhaustive] #[cfg(feature = "http")]
+    pub clock: Option<SharedClock> #[cfg(feature = "http")]
+    pub runtime: Option<Handle> #[cfg(feature = "http")]
+    pub exchange_timeout: Option<Duration> #[cfg(feature = "http")]
+    pub inactivity_timeout: Option<Duration> #[cfg(feature = "http")]
+    pub is_listening: Option<bool> #[cfg(feature = "http")]
+    pub maximum_body_bytes: Option<u64> #[cfg(feature = "http")]
+    pub pause: Option<Duration> #[cfg(feature = "http")]
+    pub wait: Option<Duration> #[cfg(feature = "http")]
+    pub client_config: Option<Arc<ClientConfig>> #[cfg(feature = "http")]
+    pub tls: Option<TlsOptions> #[cfg(feature = "http")]
+    derives Clone, Debug, Default #[cfg(feature = "http")]
+  struct HttpTransportClientConnectOptions #[non_exhaustive] #[cfg(feature = "http")]
+    pub host: String #[cfg(feature = "http")]
+    pub port: u16 #[cfg(feature = "http")]
+    pub pathname: Option<String> #[cfg(feature = "http")]
+    pub secured: Option<bool> #[cfg(feature = "http")]
+    pub timeout: Option<Duration> #[cfg(feature = "http")]
+    pub signal: Option<CancellationToken> #[cfg(feature = "http")]
+    fn new<H: Into<String>>(host: H, port: u16) -> Self
+    derives Clone, Debug #[cfg(feature = "http")]
+  struct HttpTransportClient #[cfg(feature = "http")]
+    fn new(options: &HttpTransportClientOptions) -> Result<Self, ProgrammerError>
+    fn connect(&self, options: &HttpTransportClientConnectOptions) -> Connect
+    implements ClientTransport, Debug, RouterClientTransport
+    derives Clone #[cfg(feature = "http")]
+crate::http::transport_server
   const TRANSPORT_HTTP: &str #[cfg(feature = "http")]
   const BODY_BYTES_BUDGET: u64 #[cfg(feature = "http")]
   const MAXIMUM_BODY_BYTES: u64 #[cfg(feature = "http")]
@@ -1315,79 +1367,9 @@ crate::http::server
     fn new(options: &HttpTransportServerOptions) -> Result<Self, ProgrammerError>
     fn ready_state(&self) -> ReadyState
     fn start(&self, options: &TransportServerStartOptions) -> BoxFuture<Result<TransportServerAddress, RouterError>>
-    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     fn clients(&self) -> Vec<TransportServerClient>
     implements Debug, ServerTransport
     derives Clone #[cfg(feature = "http")]
-crate::http_policy
-  struct HttpPolicyOptions #[non_exhaustive]
-    pub body_bytes_budget: Option<u64>
-    pub body_grace_period: Option<Duration>
-    pub headers_timeout: Option<Duration>
-    pub hosts: Option<Vec<String>>
-    pub maximum_body_bytes: Option<u64>
-    pub maximum_connections: Option<u64>
-    pub maximum_connections_per_address: Option<u64>
-    pub minimum_body_bytes_per_second: Option<u64>
-    pub minimum_send_bytes_per_second: Option<u64>
-    pub origins: Option<Vec<String>>
-    pub send_grace_period: Option<Duration>
-    pub trusted_proxies: Option<Vec<String>>
-    pub unnamed_proxies: Option<u64>
-    derives Clone, Debug, Default
-  struct HttpPolicy
-    fn of(options: &HttpPolicyOptions) -> Result<Self, ProgrammerError>
-    const fn body_bytes_budget(&self) -> Option<u64>
-    const fn body_grace_period(&self) -> Option<Duration>
-    const fn headers_timeout(&self) -> Option<Duration>
-    fn hosts(&self) -> Option<&[String]>
-    const fn maximum_body_bytes(&self) -> Option<u64>
-    const fn maximum_connections(&self) -> Option<u64>
-    const fn maximum_connections_per_address(&self) -> Option<u64>
-    const fn minimum_body_bytes_per_second(&self) -> Option<u64>
-    const fn minimum_send_bytes_per_second(&self) -> Option<u64>
-    fn origins(&self) -> Option<&[String]>
-    const fn send_grace_period(&self) -> Option<Duration>
-    fn trusted_proxies(&self) -> Option<&[String]>
-    const fn unnamed_proxies(&self) -> Option<u64>
-    derives Clone, Debug, Eq, PartialEq
-crate::identity
-  enum IdentityRefusal #[non_exhaustive]
-    OutOfItsRange
-    OffItsForm
-    AgainstItsKind
-    fn as_str(self) -> &'static str
-    implements Display, Error
-    derives Clone, Copy, Debug, Eq, Hash, PartialEq
-  enum DeclarationWay #[non_exhaustive]
-    ClientResolver
-    ServerResolver
-    ServerNotificationResolver
-    ClientRequester
-    ServerRequester
-    ClientNotification
-    derives Clone, Copy, Debug, Eq, Hash, PartialEq
-  struct Procedure
-    pub service_id: u16
-    pub procedure_id: u16
-    pub service_revision: u32
-    pub procedure_name: String
-    pub procedure_kind: Option<ProcedureKind>
-    pub maximum_payload_bytes: Option<u64>
-    pub deprecation: Option<Deprecation>
-    fn address(&self) -> ProcedureAddress
-    derives Clone, Debug, Eq, PartialEq
-  struct Deprecation
-    pub message: Option<String>
-    derives Clone, Debug, Default, Eq, PartialEq
-  fn is_procedure_name(name: &str) -> bool
-  fn are_one_name(one: &str, other: &str) -> bool
-crate::joined
-  struct JoinedServerTransport
-    fn new(transports: Vec<Arc<dyn ServerTransport>>) -> Result<Self, ProgrammerError>
-    fn transports(&self) -> &[Arc<dyn ServerTransport>]
-    implements Debug, ServerTransport
-    derives Clone
 crate::json
   use to_value::to_value
   const DEPTH: usize
@@ -1419,453 +1401,6 @@ crate::json
   fn to_bytes<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, JsonRefusal>
 crate::json::to_value
   fn to_value<T: Serialize + ?Sized>(value: &T) -> Result<Value, JsonRefusal>
-crate::judgement
-  mod connect_target
-  mod handshake
-  mod head
-  mod hosts
-  mod items
-  mod proxies
-  mod security
-  mod url_host
-  mod url_path
-crate::judgement::connect_target
-  struct ConnectTarget #[non_exhaustive]
-    pub host: String
-    pub bare: String
-    pub port: u16
-    pub is_loopback: bool
-    pub is_localhost_name: bool
-    derives Clone, Debug, Eq, PartialEq
-  fn connect_target_of(host: &str, port: u16) -> Result<ConnectTarget, TransportError>
-crate::judgement::handshake
-  struct WebSocketRefusals #[non_exhaustive]
-    pub busy: &'static str
-    pub host: &'static str
-    pub malformed: &'static str
-    pub method: &'static str
-    pub origin: &'static str
-    pub upgrade: &'static str
-    pub version: &'static str
-    derives Clone, Copy, Debug, Eq, PartialEq
-  const WEBSOCKET_REFUSALS: WebSocketRefusals
-  struct AnswerField #[non_exhaustive]
-    pub name: &'static str
-    pub value: &'static str
-    derives Clone, Copy, Debug, Eq, PartialEq
-  struct HandshakeRefusal #[non_exhaustive]
-    pub fields: Vec<AnswerField>
-    pub refusal: Option<&'static str>
-    pub status: u16
-    derives Clone, Debug, Eq, PartialEq
-  struct HandshakeRequest<'a> #[non_exhaustive]
-    pub http_version: &'a str
-    pub method: Option<&'a str>
-    pub raw_fields: &'a [&'a str]
-    pub target: Option<&'a str>
-    const fn new(http_version: &'a str, raw_fields: &'a [&'a str]) -> Self
-    derives Clone, Copy, Debug
-  struct HandshakeTaken<'a> #[non_exhaustive]
-    pub hosts: &'a [String]
-    pub origins: &'a [String]
-    const fn new(hosts: &'a [String], origins: &'a [String]) -> Self
-    derives Clone, Copy, Debug
-  struct HandshakeTold #[non_exhaustive]
-    pub authority: Option<String>
-    pub origin: Option<String>
-    derives Clone, Debug, Eq, PartialEq
-  fn malformed_handshake() -> HandshakeRefusal
-  fn busy_handshake() -> HandshakeRefusal
-  fn host_malformed() -> HandshakeRefusal
-  fn told_of_handshake(request: &HandshakeRequest<'_>) -> HandshakeTold
-  fn refusal_of_handshake(request: &HandshakeRequest<'_>, taken: &HandshakeTaken<'_>) -> Option<HandshakeRefusal>
-crate::judgement::head
-  const MAXIMUM_HEAD_BYTES: usize
-  const MAXIMUM_HEAD_FIELDS: usize
-  struct Head #[non_exhaustive]
-    pub method: String
-    pub target: String
-    pub http_version: &'static str
-    pub raw_fields: Vec<String>
-    pub length: usize
-    fn fields(&self) -> Vec<&str>
-    derives Clone, Debug, Eq, PartialEq
-  enum HeadRead #[non_exhaustive]
-    Partial
-    Whole(Head)
-    Refused(u16)
-    derives Clone, Debug, Eq, PartialEq
-  fn read_head(bytes: &[u8]) -> HeadRead
-crate::judgement::hosts
-  const HOST_REFUSAL: &str
-  const ORIGIN_REFUSAL: &str
-  const EVERY_HOST: &str
-  struct RequestTarget<'a> #[non_exhaustive]
-    pub authority: Option<&'a str>
-    pub path: &'a str
-    pub query: &'a str
-    derives Clone, Copy, Debug, Eq, PartialEq
-  struct TakenOrigins<'a> #[non_exhaustive]
-    pub host: Option<&'a str>
-    pub origins: &'a [String]
-    const fn new(host: Option<&'a str>, origins: &'a [String]) -> Self
-    derives Clone, Copy, Debug
-  fn is_ipv6_address(text: &str) -> bool
-  fn is_ipv4_address(value: &str) -> bool
-  fn is_ip_address(value: &str) -> bool
-  fn assert_listening_address(address: &str) -> Result<(), ProgrammerError>
-  fn is_visible_field(value: &str) -> bool
-  fn credential_of<'a>(lines: &[&'a str]) -> Option<&'a str>
-  fn has_visible_fields(raw: &[&str]) -> bool
-  fn is_visible_target(target: Option<&str>) -> bool
-  fn origin_of(lines: &[&str]) -> Option<String>
-  fn is_authority(value: &str) -> bool
-  fn host_part_of(authority: &str) -> &str
-  fn request_target_of(target: Option<&str>) -> Option<RequestTarget<'_>>
-  fn is_well_formed_host(lines: &[&str], is_required: bool) -> bool
-  struct Authority<'a> #[non_exhaustive]
-    pub authority: Option<&'a str>
-    derives Clone, Copy, Debug, Eq, PartialEq
-  struct HostRequest<'a> #[non_exhaustive]
-    pub is_required: bool
-    pub target: Option<RequestTarget<'a>>
-    const fn new(is_required: bool, target: Option<RequestTarget<'a>>) -> Self
-    derives Clone, Copy, Debug
-  fn authority_of<'a>(host_lines: &[&'a str], request: &HostRequest<'a>) -> Option<Authority<'a>>
-  fn is_taken_host(authority: Option<&str>, hosts: &[String]) -> bool
-  fn own_authority_of<'a>(authority: Option<&'a str>, hosts: &[String]) -> Option<&'a str>
-  fn is_taken_origin(origin: Option<&str>, taken: &TakenOrigins<'_>) -> bool
-  fn is_listed_origin(origin: Option<&str>, origins: &[String]) -> bool
-  fn assert_hosts(hosts: &[String]) -> Result<(), ProgrammerError>
-  fn assert_origins(origins: &[String]) -> Result<(), ProgrammerError>
-crate::judgement::items
-  enum BareItem
-    Boolean(bool)
-    ByteSequence(Vec<u8>)
-    Date(i64)
-    Decimal(f64)
-    DisplayString(String)
-    Integer(i64)
-    String(String)
-    Token(String)
-    derives Clone, Debug, PartialEq
-  struct Parameter #[non_exhaustive]
-    pub key: String
-    pub value: BareItem
-    derives Clone, Debug, PartialEq
-  struct Item #[non_exhaustive]
-    pub bare_item: BareItem
-    pub parameters: Vec<Parameter>
-    derives Clone, Debug, PartialEq
-  fn parse_item(value: &str) -> Option<Item>
-crate::judgement::proxies
-  const MAXIMUM_UNNAMED_PROXIES: u64
-  struct TrustedProxies
-    const fn unnamed(&self) -> u64
-    derives Clone, Debug, Default, Eq, PartialEq
-  struct ClientAddressOptions<'a> #[non_exhaustive]
-    pub forwarded: Option<&'a str>
-    pub trusted_proxies: Option<&'a TrustedProxies>
-    derives Clone, Debug, Default
-  fn held_address_of(address: &str) -> String
-  fn address_of_entry(entry: &str) -> Option<String>
-  fn assert_trusted_proxies(entries: &[String]) -> Result<(), ProgrammerError>
-  fn assert_unnamed_proxies(count: u64) -> Result<(), ProgrammerError>
-  fn trusted_proxies_of(entries: &[String], unnamed_proxies: Option<u64>) -> Result<TrustedProxies, ProgrammerError>
-  fn client_address_of(remote: &str, options: &ClientAddressOptions<'_>) -> String
-crate::judgement::security
-  fn is_loopback_host(host: &str) -> bool
-  fn is_secure(is_tls: bool, host: Option<&str>) -> bool
-  fn holds_user_information(url: &str) -> bool
-crate::judgement::url_host
-  fn url_host_of(input: &str) -> Option<String>
-  fn is_host_name(read: &str) -> bool
-  fn tls_server_name_of(read: &str) -> Option<&str>
-crate::judgement::url_path
-  fn pathname_of(pathname: &str) -> Option<String>
-  fn pathname_refusal_of(pathname: &str) -> String
-crate::jwt_verifier
-  enum JwtAlgorithm #[non_exhaustive]
-    Es256
-    Hs256
-    fn as_str(self) -> &'static str
-    fn named(name: &str) -> Option<Self>
-    derives Clone, Copy, Debug, Eq, Hash, PartialEq
-  struct JwtKey
-    pub algorithm: JwtAlgorithm
-    pub issuer: String
-    pub jwk: Map<String, Value>
-    implements Debug
-    derives Clone, Eq, PartialEq
-  enum JwtRefusal #[non_exhaustive]
-    Token
-    Crit
-    Typ
-    Kid
-    Alg
-    Key
-    Signature
-    Iss
-    Exp
-    Nbf
-    Aud
-    Sid
-    Sub
-    fn as_str(self) -> &'static str
-    implements Display, Error
-    derives Clone, Copy, Debug, Eq, Hash, PartialEq
-  enum JwtSessionIdentifier #[non_exhaustive]
-    Sid { issuer: String, sid: String }
-    Sub { issuer: String, sub: String }
-    derives Clone, Debug, Eq, Hash, PartialEq
-  enum JwtVerdict #[non_exhaustive]
-    Holds { claims: Map<String, Value>, end: i64, identifier: JwtSessionIdentifier }
-    Refused(JwtRefusal)
-    derives Clone, Debug, PartialEq
-  struct JwtAgainst<'keys>
-    pub audiences: &'keys [String]
-    pub keys: &'keys [JwtKey]
-    pub now: &'keys(dyn Fn() -> SystemTime + Send + Sync)
-    implements Debug
-  struct ReadJwt #[non_exhaustive]
-    pub header: Map<String, Value>
-    pub claims: Map<String, Value>
-    derives Clone, Debug, Eq, PartialEq
-  fn read_jwt(token: &[u8]) -> Option<ReadJwt>
-  fn verify_jwt(token: &[u8], against: &JwtAgainst<'_>) -> Result<JwtVerdict, ProgrammerError>
-crate::managers::notification
-  struct PacingLimits #[non_exhaustive]
-    pub maximum_queued_notification_bytes: u64
-    pub maximum_queued_notifications: u64
-    derives Clone, Copy, Debug, Eq, PartialEq
-  const PACING_DEFAULTS: PacingLimits
-  struct PacingLimitsOptions #[non_exhaustive]
-    pub maximum_queued_notification_bytes: Option<u64>
-    pub maximum_queued_notifications: Option<u64>
-    derives Clone, Debug, Default, Eq, PartialEq
-  enum NotificationKey #[non_exhaustive]
-    Number(i64)
-    Text(String)
-    derives Clone, Debug, Eq, Hash, PartialEq
-crate::managers::service
-  use notification::Notification
-  use notification::NotificationCallback
-  use notification::NotificationDependencies
-  use notification::NotificationRegistration
-  use notification::Unsubscribe
-  trait TracedValue: Any + fmt::Debug + Send + Sync
-    fn as_any(&self) -> &dyn Any
-  type Traced = Arc<dyn TracedValue>
-  type TracedError = Arc<dyn Error + Send + Sync>
-  struct DebugEvent #[non_exhaustive]
-    pub call_id: Option<u32>
-    pub connection_handle: Option<ConnectionHandle>
-    pub direction: DebugDirection
-    pub duration: Option<u64>
-    pub options: Option<ResolvedRequestOptions>
-    pub procedure_id: u16
-    pub procedure_name: String
-    pub rx: Option<Traced>
-    pub service_id: u16
-    pub service_revision: u32
-    pub started_at: i64
-    pub tx: Option<Traced>
-    pub call_type: DebugType
-    derives Clone, Debug
-  type DebugListener = Arc<dyn Fn(Option<&TracedError>, &DebugEvent) + Send + Sync>
-  type DeprecatedListener = Arc<dyn Fn(&Procedure) + Send + Sync>
-  enum ServiceRouter #[non_exhaustive]
-    Server(RouterServer)
-    Client(RouterClient)
-    derives Clone, Debug
-  const REQUEST_DEFAULTS: RequestDefaults
-  struct RequestDefaults #[non_exhaustive]
-    pub close_on_timeout: Option<bool>
-    pub timeout: Option<Duration>
-    derives Clone, Debug, Default
-  struct ServiceManagerOptions #[non_exhaustive]
-    pub clock: Option<SharedClock>
-    pub close_connection: Option<CloseConnection>
-    pub defaults: Option<RequestDefaults>
-    implements Debug
-    derives Clone, Default
-  struct RequestOptions #[non_exhaustive]
-    pub timeout: Option<Duration>
-    pub destination_id: Option<u32>
-    pub credential: Option<RequestCredential>
-    pub signal: Option<CancellationToken>
-    derives Clone, Debug, Default
-  struct CommandOptions #[non_exhaustive]
-    pub connection_handle: ConnectionHandle
-    pub close_on_timeout: Option<bool>
-    pub timeout: Option<Duration>
-    pub destination_id: Option<u32>
-    pub credential: Option<RequestCredential>
-    pub signal: Option<CancellationToken>
-    const fn new(connection_handle: ConnectionHandle) -> Self
-    derives Clone, Debug
-  struct RegistrationOptions #[non_exhaustive]
-    pub timeout: Option<Duration>
-    pub destination_id: Option<u32>
-    pub signal: Option<CancellationToken>
-    derives Clone, Debug, Default
-  struct ValidateOptions #[non_exhaustive]
-    pub fail_fast: Option<bool>
-    pub maximum_bytes: Option<usize>
-    derives Clone, Debug, Default, Eq, PartialEq
-  type Validate<T> = Arc<dyn Fn(&T, &ValidateOptions) -> Result<Judged, Box<dyn Error + Send + Sync>> + Send + Sync>
-  struct RequestDependencies<Req: PayloadCodec, Res: PayloadCodec>
-    pub request: Req
-    pub result: Res
-    pub validate: Option<Validate<Req::Value>>
-    pub fail_fast: bool
-    fn new(request: Req, result: Res) -> Self
-    implements Debug
-  type DroppedListener = Arc<dyn Fn(&Procedure, Option<&Failure>) + Send + Sync>
-  struct ServiceManager
-    fn new(router: ServiceRouter, options: &ServiceManagerOptions) -> Result<Self, ProgrammerError>
-    fn on_debug(&self, listener: DebugListener) -> ListenerId
-    fn on_deprecated(&self, listener: DeprecatedListener) -> ListenerId
-    fn on_dropped(&self, listener: DroppedListener) -> ListenerId
-    fn off(&self, listener: ListenerId)
-    fn get_notification<Req, Res, Not>(&self, procedure: &Procedure, dependencies: NotificationDependencies<Req, Res, Not>) -> Result<Notification<Req, Res, Not>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync, Not::Value: Clone + fmt::Debug + Sync,
-    fn is_debugging(&self) -> bool
-    fn router(&self) -> &ServiceRouter
-    fn get_request<Req, Res>(&self, procedure: &Procedure, dependencies: RequestDependencies<Req, Res>) -> Result<Request<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
-    fn get_command<Req, Res>(&self, procedure: &Procedure, dependencies: RequestDependencies<Req, Res>) -> Result<Command<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
-    fn get_request_resolver<Req, Res>(&self, procedure: &Procedure, dependencies: RequestResolverDependencies<Req, Res>) -> Result<ResolverOf<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec,
-    fn get_command_resolver<Req, Res>(&self, procedure: &Procedure, dependencies: RequestResolverDependencies<Req, Res>) -> Result<ResolverOf<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec,
-    fn get_notification_resolver<Req, Res, Not>(&self, procedure: &Procedure, dependencies: NotificationResolverDependencies<Req, Res, Not>) -> Result<NotificationResolverOf<Req, Res, Not>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec,
-    implements Debug
-    derives Clone
-  type CloseConnection = Arc<dyn Fn(&ConnectionHandle) + Send + Sync>
-  struct ServiceManagerClient
-    fn on_debug(&self, listener: DebugListener) -> ListenerId
-    fn on_deprecated(&self, listener: DeprecatedListener) -> ListenerId
-    fn on_dropped(&self, listener: DroppedListener) -> ListenerId
-    fn off(&self, listener: ListenerId)
-    fn is_debugging(&self) -> bool
-    fn get_request<Req, Res>(&self, procedure: &Procedure, dependencies: RequestDependencies<Req, Res>) -> Result<Request<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
-    fn get_notification<Req, Res, Not>(&self, procedure: &Procedure, dependencies: NotificationDependencies<Req, Res, Not>) -> Result<Notification<Req, Res, Not>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync, Not::Value: Clone + fmt::Debug + Sync,
-    fn get_command_resolver<Req, Res>(&self, procedure: &Procedure, dependencies: RequestResolverDependencies<Req, Res>) -> Result<ResolverOf<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec,
-    derives Clone, Debug
-  struct ServiceManagerServer
-    fn on_debug(&self, listener: DebugListener) -> ListenerId
-    fn on_deprecated(&self, listener: DeprecatedListener) -> ListenerId
-    fn off(&self, listener: ListenerId)
-    fn is_debugging(&self) -> bool
-    fn get_command<Req, Res>(&self, procedure: &Procedure, dependencies: RequestDependencies<Req, Res>) -> Result<Command<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
-    fn get_request_resolver<Req, Res>(&self, procedure: &Procedure, dependencies: RequestResolverDependencies<Req, Res>) -> Result<ResolverOf<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec,
-    fn get_notification_resolver<Req, Res, Not>(&self, procedure: &Procedure, dependencies: NotificationResolverDependencies<Req, Res, Not>) -> Result<NotificationResolverOf<Req, Res, Not>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec,
-    derives Clone, Debug
-  struct Request<Req: PayloadCodec, Res: PayloadCodec>
-    fn procedure(&self) -> &Procedure
-    fn call(&self, payload: Req::Value, options: &RequestOptions) -> Result<ServiceCall<Res::Value>, ProgrammerError>
-    implements Clone, Debug
-  struct Command<Req: PayloadCodec, Res: PayloadCodec>
-    fn procedure(&self) -> &Procedure
-    fn call(&self, payload: Req::Value, options: &CommandOptions) -> Result<ServiceCall<Res::Value>, ProgrammerError>
-    implements Clone, Debug
-  struct ServiceCall<T>
-    implements Debug, Future
-  struct RequestResolverDependencies<Req: PayloadCodec, Res: PayloadCodec>
-    pub request: Req
-    pub result: Res
-    pub before_request: Option<BeforeRequest>
-    pub validate: Option<Validate<Req::Value>>
-    pub fail_fast: bool
-    fn new(request: Req, result: Res) -> Self
-    implements Debug
-  struct NotificationResolverDependencies<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec>
-    pub request: Req
-    pub result: Res
-    pub notification: Not
-    pub before_request: Option<BeforeRequest>
-    pub validate: Option<Validate<Req::Value>>
-    pub fail_fast: bool
-    fn new(dependencies: RequestResolverDependencies<Req, Res>, notification: Not) -> Self
-    implements Debug
-  struct RequestProps<T> #[non_exhaustive]
-    pub connection_handle: ConnectionHandle
-    pub header: RequestHeader
-    pub payload: T
-    pub session: Option<Arc<CallSession>>
-    pub signal: Signal
-    derives Clone, Debug
-  struct Response<Res: PayloadCodec>
-    fn result(&self, value: Res::Value) -> BoxFuture<Result<(), ResolverError>>
-    fn failure(&self, failure: &Failure) -> BoxFuture<Result<(), ResolverError>>
-    fn register_notification(&self) -> BoxFuture<Result<u32, CallError>>
-    implements Clone, Debug
-  type ResolverCallback<Req, Res> = Arc<dyn Fn(RequestProps<<Req as PayloadCodec>::Value>, Response<Res>) -> BoxFuture<Result<(), ResolverError>> + Send + Sync,>
-  struct ResolverOf<Req: PayloadCodec, Res: PayloadCodec>
-    fn on(self, callback: ResolverCallback<Req, Res>) -> Result<(), ProgrammerError>
-    implements Debug
-  struct Subscriber #[non_exhaustive]
-    pub connection_handle: ConnectionHandle
-    pub identifier: Option<SessionIdentifier>
-    derives Clone, Debug, Eq, PartialEq
-  type SubscriberFilter = Arc<dyn Fn(&Subscriber) -> bool + Send + Sync>
-  struct NotifyOptions #[non_exhaustive]
-    pub exclude: Option<ConnectionHandle>
-    pub filter: Option<SubscriberFilter>
-    pub key: Option<NotificationKey>
-    implements Debug
-    derives Clone, Default
-  struct NotificationResolverOf<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec>
-    fn on(self, callback: ResolverCallback<Req, Res>) -> Result<Notifier<Not>, ProgrammerError>
-    implements Debug
-  struct Notifier<Not: PayloadCodec>
-    fn notify(&self, notification: Not::Value, options: &NotifyOptions) -> BoxFuture<()>
-    implements Clone, Debug
-crate::managers::service::notification
-  type NotificationCallback<T> = Arc<dyn Fn(T) -> BoxFuture<Result<(), Arc<dyn Error + Send + Sync>>> + Send + Sync>
-  type Unsubscribe<T> = Arc<dyn Fn(u32, T) -> BoxFuture<Result<(), CallError>> + Send + Sync>
-  struct NotificationDependencies<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec>
-    pub request: Req
-    pub result: Res
-    pub notification: Not
-    pub validate: Option<Validate<Req::Value>>
-    pub fail_fast: bool
-    pub unsubscribe: Option<Unsubscribe<Res::Value>>
-    pub window: Option<u64>
-    fn new(dependencies: RequestDependencies<Req, Res>, notification: Not) -> Self
-    implements Debug
-  struct NotificationRegistration
-    fn unregister(&self) -> BoxFuture<Result<(), CallError>>
-    implements Debug
-  struct Notification<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec>
-    fn procedure(&self) -> &Procedure
-    fn as_like(&self) -> Arc<dyn NotificationLike>
-    fn register(&self, payload: Req::Value, callback: NotificationCallback<Not::Value>, options: &RegistrationOptions) -> BoxFuture<Result<NotificationRegistration, CallError>>
-    implements Clone, Debug
-crate::managers::sessions
-  struct Session #[non_exhaustive]
-    pub connection_handle: ConnectionHandle
-    pub connection_inactivity_timeout: Option<Duration>
-    pub data: Option<Value>
-    pub last_activity: SystemTime
-    pub session_inactivity_timeout: Option<Duration>
-    pub session_token: Option<SessionToken>
-    fn new(connection_handle: ConnectionHandle, now: SystemTime) -> Self
-    implements Debug
-    derives Clone, Eq, PartialEq
-  enum SessionEvent #[non_exhaustive]
-    Created(Session)
-    Updated(Session)
-    Deleted(Session)
-    DataChanged { session: Session, new_value: Option<Value>, old_value: Option<Value> }
-    LastActivityChanged { session: Session, new_value: SystemTime, old_value: SystemTime }
-    ConnectionInactivityTimeoutChanged { session: Session, new_value: Duration, old_value: Duration }
-    SessionInactivityTimeoutChanged { session: Session, new_value: Duration, old_value: Duration }
-    ConnectionInactivityTimeoutReached(Session)
-    SessionInactivityTimeoutReached(Session)
-    derives Clone, Debug, Eq, PartialEq
-  struct SessionManagerOptions #[non_exhaustive]
-    pub clock: Option<SharedClock>
-    pub connection_inactivity_timeout: Option<Duration>
-    pub session_inactivity_timeout: Option<Duration>
-    derives Clone, Debug, Default
 crate::memory
   const TRANSPORT_MEMORY: &str
   const MEMORY_ADDRESS: &str
@@ -1878,7 +1413,6 @@ crate::memory
     fn new(options: &MemoryTransportServerOptions) -> Result<Self, ProgrammerError>
     fn ready_state(&self) -> ReadyState
     fn start(&self) -> BoxFuture<Result<TransportServerAddress, RouterError>>
-    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     fn clients(&self) -> Vec<TransportServerClient>
     implements Debug, ServerTransport
     derives Clone
@@ -1898,56 +1432,6 @@ crate::memory
     fn connect(&self, options: &MemoryTransportClientConnectOptions) -> Connect
     implements ClientTransport, Debug, RouterClientTransport
     derives Clone
-crate::metrics
-  const METRICS_CONTENT_TYPE: &str
-  const METRICS_REGISTRY_DEFAULTS: MetricsRegistryOptions
-  enum CallEnding #[non_exhaustive]
-    Result
-    Timeout
-    Cancelled
-    Closed
-    Error
-    Application
-    Other
-    Failure(ProtocolCode)
-    fn of_failure(code: NonZeroU16, scope: FailureScope) -> Self
-    derives Clone, Copy, Debug, Eq, Hash, PartialEq
-  struct MetricsRegistryOptions #[non_exhaustive]
-    pub maximum_procedures: Option<usize>
-    derives Clone, Debug, Default
-  struct MetricsExposition #[non_exhaustive]
-    pub content_type: &'static str
-    pub text: String
-    derives Clone, Debug, Eq, PartialEq
-  struct MetricsRegistry
-    fn new(options: &MetricsRegistryOptions) -> Result<Self, ProgrammerError>
-    fn attach(&self, side: RouterSide) -> RouterMetrics
-    fn exposition(&self) -> MetricsExposition
-    implements Debug
-    derives Clone
-  struct ProcedureSeries
-    fn start(&self)
-    fn end(&self, ending: CallEnding, microseconds: u64)
-    implements Debug
-    derives Clone
-  struct NotificationSeries
-    fn dropped(&self, failure: Option<&Failure>)
-    fn sent(&self)
-    fn failed(&self)
-    fn heard(&self)
-    implements Debug
-    derives Clone
-  struct ResolverSeries #[non_exhaustive]
-    pub calls: ProcedureSeries
-    pub notifying: Option<NotificationSeries>
-    derives Clone, Debug
-  struct RouterMetrics
-    const fn other_client(&self) -> &ProcedureSeries
-    const fn other_server(&self) -> &ProcedureSeries
-    fn declare_requester(&self, procedure: &Procedure) -> Result<ProcedureSeries, ProgrammerError>
-    fn declare_resolver(&self, procedure: &Procedure, notifies: bool) -> Result<ResolverSeries, ProgrammerError>
-    fn declare_notification(&self, procedure: &Procedure) -> Result<NotificationSeries, ProgrammerError>
-    derives Clone, Debug
 crate::mqtt::adapter
   const MQTT_CONNECT_TIMEOUT: Duration #[cfg(feature = "mqtt")]
   const KEEP_ALIVE: Duration #[cfg(feature = "mqtt")]
@@ -2057,15 +1541,32 @@ crate::mqtt::websocket
     fn new() -> Self
     fn read(&mut self, bytes: &mut BytesMut) -> Result<Option<MqttFrameEvent>, MqttFrameRefusal>
     derives Debug, Default #[cfg(feature = "mqtt")]
-crate::net::bounds
-  const MINIMUM_SEND_BYTES_PER_SECOND: u64 #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))] #[cfg(any(feature = "websocket", feature = "http"))]
-  const SEND_GRACE_PERIOD: Duration #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))] #[cfg(any(feature = "websocket", feature = "http"))]
-  const HEADERS_TIMEOUT: Duration #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))] #[cfg(any(feature = "websocket", feature = "http"))]
-  const MESSAGE_BYTES_BUDGET: u64 #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))] #[cfg(any(feature = "websocket", feature = "http"))]
-  const MAXIMUM_MESSAGE_FRAMES: u64 #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))] #[cfg(any(feature = "websocket", feature = "http"))]
+crate::net
+  mod connect_target
+  mod security
+  mod url_host
+  mod url_path
+crate::net::connect_target
+  struct ConnectTarget #[non_exhaustive]
+    pub host: String
+    pub bare: String
+    pub port: u16
+    pub is_loopback: bool
+    pub is_localhost_name: bool
+    derives Clone, Debug, Eq, PartialEq
+  fn connect_target_of(host: &str, port: u16) -> Result<ConnectTarget, TransportError>
 crate::net::credential
-  type CredentialProviderError = Box<dyn Error + Send + Sync> #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))] #[cfg(any(feature = "websocket", feature = "mqtt"))]
-  type CredentialProvider = Arc<dyn Fn(CancellationToken) -> BoxFuture<Result<String, CredentialProviderError>> + Send + Sync,> #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))] #[cfg(any(feature = "websocket", feature = "mqtt"))]
+  type CredentialProviderError = Box<dyn Error + Send + Sync> #[cfg(any(feature = "websocket", feature = "mqtt"))]
+  type CredentialProvider = Arc<dyn Fn(CancellationToken) -> BoxFuture<Result<String, CredentialProviderError>> + Send + Sync,> #[cfg(any(feature = "websocket", feature = "mqtt"))]
+  enum CredentialSource #[non_exhaustive] #[cfg(any(feature = "websocket", feature = "mqtt"))]
+    Value(String) #[cfg(any(feature = "websocket", feature = "mqtt"))]
+    Provider(CredentialProvider) #[cfg(any(feature = "websocket", feature = "mqtt"))]
+    implements Debug, From
+    derives Clone #[cfg(any(feature = "websocket", feature = "mqtt"))]
+crate::net::security
+  fn is_loopback_host(host: &str) -> bool
+  fn is_secure(is_tls: bool, host: Option<&str>) -> bool
+  fn holds_user_information(url: &str) -> bool
 crate::net::tls
   struct TlsOptions #[non_exhaustive] #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))]
     pub authorities: Option<String> #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))]
@@ -2073,39 +1574,27 @@ crate::net::tls
     pub key: Option<String> #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))]
     implements Debug
     derives Clone, Default #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))]
-crate::payloads
-  struct CodecRefusal
-    fn new<R: Into<String>>(reason: R) -> Self
-    fn caused_by(mut self, cause: Arc<dyn Error + Send + Sync>) -> Self
-    fn reason(&self) -> &str
-    implements Display, Eq, Error, From, PartialEq
-    derives Clone, Debug
-  trait PayloadCodec: Send + Sync + fmt::Debug + 'static
-    type Value: Send + 'static
-    fn decode(&self, bytes: &Bytes) -> Result<Self::Value, CodecRefusal>
-    fn encode(&self, value: &Self::Value) -> Result<Bytes, CodecRefusal>
-    fn encoding(&self) -> &'static str
-  struct RawCodec;
-    implements PayloadCodec
-    derives Clone, Copy, Debug, Default
-  struct TextCodec;
-    implements PayloadCodec
-    derives Clone, Copy, Debug, Default
-  struct JsonCodec;
-    implements PayloadCodec
-    derives Clone, Copy, Debug, Default
-  struct JsonOf<T>
-    fn new() -> Self
-    implements Clone, Debug, Default, PayloadCodec
-crate::router::admissions
-  struct BeforeRequest
-    fn new<A: Fn(&AdmissionRequest) -> bool + Send + Sync + 'static>(admits: A, refusal: Option<Failure>) -> Self
-    fn refusal(&self) -> Option<&Failure>
-    implements Debug
-    derives Clone
-  fn require_session() -> BeforeRequest
-  fn require_credential() -> BeforeRequest
-  fn share_leg_b_session() -> BeforeRequest
+crate::net::url_host
+  fn url_host_of(input: &str) -> Option<String>
+  fn is_host_name(read: &str) -> bool
+  fn tls_server_name_of(read: &str) -> Option<&str>
+crate::net::url_path
+  fn pathname_of(pathname: &str) -> Option<String>
+  fn pathname_refusal_of(pathname: &str) -> String
+crate::notifications
+  struct PacingLimits #[non_exhaustive]
+    pub maximum_queued_notification_bytes: u64
+    pub maximum_queued_notifications: u64
+    derives Clone, Copy, Debug, Eq, PartialEq
+  const PACING_DEFAULTS: PacingLimits
+  struct PacingLimitsOptions #[non_exhaustive]
+    pub maximum_queued_notification_bytes: Option<u64>
+    pub maximum_queued_notifications: Option<u64>
+    derives Clone, Debug, Default, Eq, PartialEq
+  enum NotificationKey #[non_exhaustive]
+    Number(i64)
+    Text(String)
+    derives Clone, Debug, Eq, Hash, PartialEq
 crate::router::client
   trait NotificationLike: Send + Sync + fmt::Debug
     fn procedure(&self) -> &Procedure
@@ -2153,7 +1642,7 @@ crate::router::client
     fn unregister_notification(&self, notification: &Arc<dyn NotificationLike>, options: &UnregisterNotificationOptions) -> BoxFuture<()>
     fn request(&self, payload: Bytes, request: RouterRequest) -> Result<Call, ProgrammerError>
     fn gauges(&self) -> BoxFuture<Result<Gauges, ProgrammerError>>
-    fn dispose(&self) -> BoxFuture<()>
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     fn reserve(&self, call_id: u32, timeout: Option<Duration>) -> Result<BoxFuture<()>, ProgrammerError>
     fn cancel(&self, call_id: u32, timeout: Option<Duration>) -> Result<BoxFuture<()>, ProgrammerError>
     fn is_reserved(&self, call_id: u32) -> BoxFuture<bool>
@@ -2254,7 +1743,6 @@ crate::router::server
     pub relay: Option<crate::router::relay::RelayOptions>
     implements Debug
     derives Clone, Default
-  type NotifyFilter = Arc<dyn Fn(&ConnectionHandle, Option<&SessionIdentifier>) -> bool + Send + Sync>
   struct Call
     fn refused(error: CallError) -> Self
     implements Future
@@ -2280,7 +1768,7 @@ crate::router::server
     fn register_destination(&self, target: crate::router::relay::RelayTarget, options: &crate::router::relay::DestinationOptions) -> Result<crate::router::relay::DestinationRegistration, ProgrammerError>
     fn destinations(&self) -> Vec<crate::router::relay::Destination>
     fn gauges(&self) -> BoxFuture<Result<Gauges, ProgrammerError>>
-    fn dispose(&self) -> BoxFuture<()>
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     async fn settle(&self)
     implements Debug
     derives Clone
@@ -2376,9 +1864,22 @@ crate::router::types
     pub on_sent: Option<Box<dyn FnMut(bool) + Send>>
     fn new(procedure: Procedure, options: &ResolvedRequestOptions) -> Self
     implements Debug
+  enum Recipients #[non_exhaustive]
+    Every
+    To(ConnectionHandle)
+    ToEach(Arc<[ConnectionHandle]>)
+    ToOthers(ConnectionHandle)
+    fn to_each<'handle, Handles>(connection_handles: Handles) -> Self where Handles: IntoIterator<Item = &'handle ConnectionHandle>,
+    derives Clone, Debug, Default, Eq, PartialEq
+  struct Subscriber #[non_exhaustive]
+    pub connection_handle: ConnectionHandle
+    pub session: Option<Arc<CallSession>>
+    derives Clone, Debug, Eq, PartialEq
+  type SubscriberFilter = Arc<dyn Fn(&Subscriber) -> bool + Send + Sync>
   struct NotifyRequest #[non_exhaustive]
     pub procedure: ProcedureAddress
-    pub filter: Option<NotifyFilter>
+    pub recipients: Recipients
+    pub filter: Option<SubscriberFilter>
     pub key: Option<NotificationKey>
     const fn new(procedure: ProcedureAddress) -> Self
     implements Debug
@@ -2434,6 +1935,218 @@ crate::router::types
     pub anomalies: Vec<String>
     fn new<Handles: IntoIterator<Item = ConnectionHandle>>(counts: BTreeMap<&'static str, u64>, connection_handles: Handles) -> Self
     derives Clone, Debug, Default, Eq, PartialEq
+crate::runtime::clock
+  use native::SystemClock
+  struct SystemClockOptions #[non_exhaustive]
+    pub runtime: Option<Handle>
+    derives Clone, Debug, Default
+  enum Schedule #[non_exhaustive]
+    Once(Duration)
+    Every(Duration)
+    derives Clone, Copy, Debug, Eq, PartialEq
+  type TimerCallback = Box<dyn FnMut() + Send>
+  trait Timer: Send + Sync + fmt::Debug
+    fn cancel(&self)
+  trait Clock: Any + Send + Sync + fmt::Debug
+    fn description(&self) -> &'static str
+    fn monotonic(&self) -> Duration
+    fn wall(&self) -> SystemTime
+    fn arm(&self, schedule: Schedule, callback: TimerCallback) -> Result<Arc<dyn Timer>, ProgrammerError>
+    fn activity(&self) -> Option<Arc<crate::testing::Activity>>
+  type SharedClock = Arc<dyn Clock>
+crate::runtime::clock::native
+  struct SystemClock
+    fn new(options: &SystemClockOptions) -> Result<Self, ProgrammerError>
+    fn current() -> Result<Self, ProgrammerError>
+    implements Clock
+    derives Clone, Debug
+crate::runtime::duration
+  const LONGEST_TIMER: Duration
+  const NEVER: Duration
+  enum DurationRefusal #[non_exhaustive]
+    UnderTheFloor
+    PastTheCeiling
+    ZeroRefused
+    NeverRefused
+    NotANumber
+    fn as_str(self) -> &'static str
+    implements Display, Error
+    derives Clone, Copy, Debug, Eq, Hash, PartialEq
+  fn hold(name: &str, duration: Duration) -> Result<Duration, ProgrammerError>
+  fn hold_finite(name: &str, duration: Duration) -> Result<Duration, ProgrammerError>
+crate::screening
+  mod head
+  mod hosts_and_origins
+  mod structured_fields
+  mod trusted_proxies
+  mod websocket_handshake
+crate::screening::head
+  const MAXIMUM_HEAD_BYTES: usize
+  const MAXIMUM_HEAD_FIELDS: usize
+  struct Head #[non_exhaustive]
+    pub method: String
+    pub target: String
+    pub http_version: &'static str
+    pub raw_fields: Vec<String>
+    pub length: usize
+    fn fields(&self) -> Vec<&str>
+    derives Clone, Debug, Eq, PartialEq
+  enum HeadRead #[non_exhaustive]
+    Partial
+    Whole(Head)
+    Refused(u16)
+    derives Clone, Debug, Eq, PartialEq
+  fn read_head(bytes: &[u8]) -> HeadRead
+crate::screening::hosts_and_origins
+  const HOST_REFUSAL: &str
+  const ORIGIN_REFUSAL: &str
+  const EVERY_HOST: &str
+  struct RequestTarget<'a> #[non_exhaustive]
+    pub authority: Option<&'a str>
+    pub path: &'a str
+    pub query: &'a str
+    derives Clone, Copy, Debug, Eq, PartialEq
+  struct TakenOrigins<'a> #[non_exhaustive]
+    pub host: Option<&'a str>
+    pub origins: &'a [String]
+    const fn new(host: Option<&'a str>, origins: &'a [String]) -> Self
+    derives Clone, Copy, Debug
+  fn is_ipv6_address(text: &str) -> bool
+  fn is_ipv4_address(value: &str) -> bool
+  fn is_ip_address(value: &str) -> bool
+  fn assert_listening_address(address: &str) -> Result<(), ProgrammerError>
+  fn is_visible_field(value: &str) -> bool
+  fn credential_of<'a>(lines: &[&'a str]) -> Option<&'a str>
+  fn has_visible_fields(raw: &[&str]) -> bool
+  fn is_visible_target(target: Option<&str>) -> bool
+  fn origin_of(lines: &[&str]) -> Option<String>
+  fn is_authority(value: &str) -> bool
+  fn host_part_of(authority: &str) -> &str
+  fn request_target_of(target: Option<&str>) -> Option<RequestTarget<'_>>
+  fn is_well_formed_host(lines: &[&str], is_required: bool) -> bool
+  struct Authority<'a> #[non_exhaustive]
+    pub authority: Option<&'a str>
+    derives Clone, Copy, Debug, Eq, PartialEq
+  struct HostRequest<'a> #[non_exhaustive]
+    pub is_required: bool
+    pub target: Option<RequestTarget<'a>>
+    const fn new(is_required: bool, target: Option<RequestTarget<'a>>) -> Self
+    derives Clone, Copy, Debug
+  fn authority_of<'a>(host_lines: &[&'a str], request: &HostRequest<'a>) -> Option<Authority<'a>>
+  fn is_taken_host(authority: Option<&str>, hosts: &[String]) -> bool
+  fn own_authority_of<'a>(authority: Option<&'a str>, hosts: &[String]) -> Option<&'a str>
+  fn is_taken_origin(origin: Option<&str>, taken: &TakenOrigins<'_>) -> bool
+  fn is_listed_origin(origin: Option<&str>, origins: &[String]) -> bool
+  fn assert_hosts(hosts: &[String]) -> Result<(), ProgrammerError>
+  fn assert_origins(origins: &[String]) -> Result<(), ProgrammerError>
+crate::screening::http_policy
+  struct HttpPolicyOptions #[non_exhaustive]
+    pub body_bytes_budget: Option<u64>
+    pub body_grace_period: Option<Duration>
+    pub headers_timeout: Option<Duration>
+    pub hosts: Option<Vec<String>>
+    pub maximum_body_bytes: Option<u64>
+    pub maximum_connections: Option<u64>
+    pub maximum_connections_per_address: Option<u64>
+    pub minimum_body_bytes_per_second: Option<u64>
+    pub minimum_send_bytes_per_second: Option<u64>
+    pub origins: Option<Vec<String>>
+    pub send_grace_period: Option<Duration>
+    pub trusted_proxies: Option<Vec<String>>
+    pub unnamed_proxies: Option<u64>
+    derives Clone, Debug, Default
+  struct HttpPolicy
+    fn of(options: &HttpPolicyOptions) -> Result<Self, ProgrammerError>
+    const fn body_bytes_budget(&self) -> Option<u64>
+    const fn body_grace_period(&self) -> Option<Duration>
+    const fn headers_timeout(&self) -> Option<Duration>
+    fn hosts(&self) -> Option<&[String]>
+    const fn maximum_body_bytes(&self) -> Option<u64>
+    const fn maximum_connections(&self) -> Option<u64>
+    const fn maximum_connections_per_address(&self) -> Option<u64>
+    const fn minimum_body_bytes_per_second(&self) -> Option<u64>
+    const fn minimum_send_bytes_per_second(&self) -> Option<u64>
+    fn origins(&self) -> Option<&[String]>
+    const fn send_grace_period(&self) -> Option<Duration>
+    fn trusted_proxies(&self) -> Option<&[String]>
+    const fn unnamed_proxies(&self) -> Option<u64>
+    derives Clone, Debug, Eq, PartialEq
+crate::screening::structured_fields
+  enum BareItem
+    Boolean(bool)
+    ByteSequence(Vec<u8>)
+    Date(i64)
+    Decimal(f64)
+    DisplayString(String)
+    Integer(i64)
+    String(String)
+    Token(String)
+    derives Clone, Debug, PartialEq
+  struct Parameter #[non_exhaustive]
+    pub key: String
+    pub value: BareItem
+    derives Clone, Debug, PartialEq
+  struct Item #[non_exhaustive]
+    pub bare_item: BareItem
+    pub parameters: Vec<Parameter>
+    derives Clone, Debug, PartialEq
+  fn parse_item(value: &str) -> Option<Item>
+crate::screening::trusted_proxies
+  const MAXIMUM_UNNAMED_PROXIES: u64
+  struct TrustedProxies
+    const fn unnamed(&self) -> u64
+    derives Clone, Debug, Default, Eq, PartialEq
+  struct ClientAddressOptions<'a> #[non_exhaustive]
+    pub forwarded: Option<&'a str>
+    pub trusted_proxies: Option<&'a TrustedProxies>
+    derives Clone, Debug, Default
+  fn held_address_of(address: &str) -> String
+  fn address_of_entry(entry: &str) -> Option<String>
+  fn assert_trusted_proxies(entries: &[String]) -> Result<(), ProgrammerError>
+  fn assert_unnamed_proxies(count: u64) -> Result<(), ProgrammerError>
+  fn trusted_proxies_of(entries: &[String], unnamed_proxies: Option<u64>) -> Result<TrustedProxies, ProgrammerError>
+  fn client_address_of(remote: &str, options: &ClientAddressOptions<'_>) -> String
+crate::screening::websocket_handshake
+  struct WebSocketRefusals #[non_exhaustive]
+    pub busy: &'static str
+    pub host: &'static str
+    pub malformed: &'static str
+    pub method: &'static str
+    pub origin: &'static str
+    pub upgrade: &'static str
+    pub version: &'static str
+    derives Clone, Copy, Debug, Eq, PartialEq
+  const WEBSOCKET_REFUSALS: WebSocketRefusals
+  struct AnswerField #[non_exhaustive]
+    pub name: &'static str
+    pub value: &'static str
+    derives Clone, Copy, Debug, Eq, PartialEq
+  struct HandshakeRefusal #[non_exhaustive]
+    pub fields: Vec<AnswerField>
+    pub refusal: Option<&'static str>
+    pub status: u16
+    derives Clone, Debug, Eq, PartialEq
+  struct HandshakeRequest<'a> #[non_exhaustive]
+    pub http_version: &'a str
+    pub method: Option<&'a str>
+    pub raw_fields: &'a [&'a str]
+    pub target: Option<&'a str>
+    const fn new(http_version: &'a str, raw_fields: &'a [&'a str]) -> Self
+    derives Clone, Copy, Debug
+  struct HandshakeTaken<'a> #[non_exhaustive]
+    pub hosts: &'a [String]
+    pub origins: &'a [String]
+    const fn new(hosts: &'a [String], origins: &'a [String]) -> Self
+    derives Clone, Copy, Debug
+  struct HandshakeTold #[non_exhaustive]
+    pub authority: Option<String>
+    pub origin: Option<String>
+    derives Clone, Debug, Eq, PartialEq
+  fn malformed_handshake() -> HandshakeRefusal
+  fn busy_handshake() -> HandshakeRefusal
+  fn host_malformed() -> HandshakeRefusal
+  fn told_of_handshake(request: &HandshakeRequest<'_>) -> HandshakeTold
+  fn refusal_of_handshake(request: &HandshakeRequest<'_>, taken: &HandshakeTaken<'_>) -> Option<HandshakeRefusal>
 crate::server
   type SessionListener = Arc<dyn Fn(&SessionEvent) + Send + Sync>
   struct ServerOptions #[non_exhaustive]
@@ -2490,12 +2203,12 @@ crate::server
     fn set(&self, session: Session) -> Result<BoxFuture<Result<Session, CallError>>, ProgrammerError>
     fn get_or_else_set(&self, connection_handle: ConnectionHandle) -> BoxFuture<Result<Session, CallError>>
     fn delete(&self, connection_handle: ConnectionHandle) -> BoxFuture<bool>
-    fn touch(&self, connection_handle: ConnectionHandle) -> BoxFuture<Option<Session>>
+    fn touch(&self, connection_handle: ConnectionHandle) -> BoxFuture<Result<Option<Session>, CallError>>
     fn update_data(&self, session: Session) -> BoxFuture<Option<Session>>
-    fn update_connection_inactivity_timeout(&self, session: Session) -> Result<BoxFuture<Option<Session>>, ProgrammerError>
-    fn update_session_inactivity_timeout(&self, session: Session) -> Result<BoxFuture<Option<Session>>, ProgrammerError>
-    fn reset_connection_inactivity_timeout(&self, connection_handle: ConnectionHandle, timeout: Duration) -> Result<BoxFuture<()>, ProgrammerError>
-    fn reset_session_inactivity_timeout(&self, connection_handle: ConnectionHandle, timeout: Duration) -> Result<BoxFuture<()>, ProgrammerError>
+    fn update_connection_inactivity_timeout(&self, session: Session) -> Result<BoxFuture<Result<Option<Session>, CallError>>, ProgrammerError>
+    fn update_session_inactivity_timeout(&self, session: Session) -> Result<BoxFuture<Result<Option<Session>, CallError>>, ProgrammerError>
+    fn reset_connection_inactivity_timeout(&self, connection_handle: ConnectionHandle, timeout: Duration) -> Result<BoxFuture<Result<(), CallError>>, ProgrammerError>
+    fn reset_session_inactivity_timeout(&self, connection_handle: ConnectionHandle, timeout: Duration) -> Result<BoxFuture<Result<(), CallError>>, ProgrammerError>
     fn gauges(&self) -> BoxFuture<Result<Gauges, ProgrammerError>>
     implements Debug
     derives Clone
@@ -2572,11 +2285,20 @@ crate::service
     fn on<Req, Res>(&self, descriptor: &Descriptor<Req, Res>, callback: ResolverCallback<Req, Res>) -> Result<(), ProgrammerError> where Req: PayloadCodec + Clone, Res: PayloadCodec + Clone, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
     fn on_notifying<Req, Res, Not>(&self, descriptor: &NotifyingDescriptor<Req, Res, Not>, callback: ResolverCallback<Req, Res>) -> Result<(), ProgrammerError> where Req: PayloadCodec + Clone, Res: PayloadCodec + Clone, Not: PayloadCodec + Clone, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync, Not::Value: Clone + fmt::Debug + Sync,
     fn offer(&self, server: &Server) -> Result<(), ProgrammerError>
-    fn command_of<Req, Res>(&self, descriptor: &Descriptor<Req, Res>) -> Result<Command<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec,
+    fn command_of<Req, Res>(&self, descriptor: &Descriptor<Req, Res>) -> Result<CommandRequester<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec,
     fn notifier_of<Req, Res, Not>(&self, descriptor: &NotifyingDescriptor<Req, Res, Not>) -> Result<Notifier<Not>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec,
     fn procedures_without_resolver(&self) -> Vec<Procedure>
     implements Debug
     derives Clone
+  struct ServiceConnection<Commands, Notifiers>
+    const fn new(command: Commands, notify: Notifiers) -> Self
+    const fn command(&self) -> &Commands
+    const fn notify(&self) -> &Notifiers
+    derives Clone, Debug
+  struct ServiceConnections<Notifiers>
+    const fn new(notify: Notifiers) -> Self
+    const fn notify(&self) -> &Notifiers
+    derives Clone, Debug
   struct ServiceClientOptions #[non_exhaustive]
     pub fail_fast: Option<bool>
     pub validates: Option<bool>
@@ -2589,28 +2311,254 @@ crate::service
     fn on<Req, Res>(&self, descriptor: &Descriptor<Req, Res>, callback: ResolverCallback<Req, Res>) -> Result<(), ProgrammerError> where Req: PayloadCodec + Clone, Res: PayloadCodec + Clone, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
     implements Debug
     derives Clone
-crate::session_token
-  struct SessionTokenDrawError #[non_exhaustive]
+crate::service::generated_code
+  const GENERATED_CODE_SUPPORTS_VERSION_5: bool
+  const GENERATED_CODE_SUPPORTS_VERSION_8: bool
+  const GENERATED_CODE_SUPPORTS_VERSION_11: bool
+crate::service::identity
+  enum IdentityRefusal #[non_exhaustive]
+    OutOfItsRange
+    OffItsForm
+    AgainstItsKind
+    fn as_str(self) -> &'static str
     implements Display, Error
-    derives Clone, Copy, Debug, Eq, PartialEq
-  struct SessionToken([u8; SESSION_TOKEN_BYTES]);
-    fn new(bytes: [u8; SESSION_TOKEN_BYTES]) -> Result<Self, ProgrammerError>
-    fn from_slice(bytes: &[u8]) -> Result<Self, ProgrammerError>
-    fn draw<F: Fn(&Self) -> bool>(is_in_use: F) -> Result<Self, SessionTokenDrawError>
-    fn bytes(&self) -> &[u8; SESSION_TOKEN_BYTES]
-    fn is(&self, presented: &Self) -> bool
-    implements Debug, Display, FromStr
-    derives Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd
+    derives Clone, Copy, Debug, Eq, Hash, PartialEq
+  enum DeclarationWay #[non_exhaustive]
+    ClientResolver
+    ServerResolver
+    ServerNotificationResolver
+    ClientRequester
+    ServerRequester
+    ClientNotification
+    derives Clone, Copy, Debug, Eq, Hash, PartialEq
+  struct Procedure
+    pub service_id: u16
+    pub procedure_id: u16
+    pub service_revision: u32
+    pub procedure_name: String
+    pub procedure_kind: Option<ProcedureKind>
+    pub maximum_payload_bytes: Option<u64>
+    pub deprecation: Option<Deprecation>
+    fn address(&self) -> ProcedureAddress
+    derives Clone, Debug, Eq, PartialEq
+  struct Deprecation
+    pub message: Option<String>
+    derives Clone, Debug, Default, Eq, PartialEq
+  fn is_procedure_name(name: &str) -> bool
+  fn are_one_name(one: &str, other: &str) -> bool
+crate::service::manager
+  use notification::Notification
+  use notification::NotificationCallback
+  use notification::NotificationDependencies
+  use notification::NotificationRegistration
+  use notification::Unsubscribe
+  trait TracedValue: Any + fmt::Debug + Send + Sync
+    fn as_any(&self) -> &dyn Any
+  type Traced = Arc<dyn TracedValue>
+  type TracedError = Arc<dyn Error + Send + Sync>
+  struct DebugEvent #[non_exhaustive]
+    pub call_id: Option<u32>
+    pub connection_handle: Option<ConnectionHandle>
+    pub direction: DebugDirection
+    pub duration: Option<u64>
+    pub options: Option<ResolvedRequestOptions>
+    pub procedure_id: u16
+    pub procedure_name: String
+    pub rx: Option<Traced>
+    pub service_id: u16
+    pub service_revision: u32
+    pub started_at: i64
+    pub tx: Option<Traced>
+    pub call_type: DebugType
+    derives Clone, Debug
+  type DebugListener = Arc<dyn Fn(Option<&TracedError>, &DebugEvent) + Send + Sync>
+  type DeprecatedListener = Arc<dyn Fn(&Procedure) + Send + Sync>
+  enum ServiceRouter #[non_exhaustive]
+    Server(RouterServer)
+    Client(RouterClient)
+    derives Clone, Debug
+  const REQUEST_DEFAULTS: RequestDefaults
+  struct RequestDefaults #[non_exhaustive]
+    pub close_on_timeout: Option<bool>
+    pub timeout: Option<Duration>
+    derives Clone, Debug, Default
+  struct ServiceManagerOptions #[non_exhaustive]
+    pub clock: Option<SharedClock>
+    pub close_connection: Option<CloseConnection>
+    pub defaults: Option<RequestDefaults>
+    implements Debug
+    derives Clone, Default
+  struct RequestOptions #[non_exhaustive]
+    pub timeout: Option<Duration>
+    pub destination_id: Option<u32>
+    pub credential: Option<RequestCredential>
+    pub signal: Option<CancellationToken>
+    fn timeout(mut self, timeout: Duration) -> Self
+    fn destination_id(mut self, destination_id: u32) -> Self
+    fn credential(mut self, credential: RequestCredential) -> Self
+    fn signal(mut self, signal: CancellationToken) -> Self
+    derives Clone, Debug, Default
+  struct CommandOptions #[non_exhaustive]
+    pub close_on_timeout: Option<bool>
+    pub timeout: Option<Duration>
+    pub destination_id: Option<u32>
+    pub credential: Option<RequestCredential>
+    pub signal: Option<CancellationToken>
+    fn close_on_timeout(mut self, close_on_timeout: bool) -> Self
+    fn timeout(mut self, timeout: Duration) -> Self
+    fn destination_id(mut self, destination_id: u32) -> Self
+    fn credential(mut self, credential: RequestCredential) -> Self
+    fn signal(mut self, signal: CancellationToken) -> Self
+    derives Clone, Debug, Default
+  struct RegistrationOptions #[non_exhaustive]
+    pub timeout: Option<Duration>
+    pub destination_id: Option<u32>
+    pub signal: Option<CancellationToken>
+    fn timeout(mut self, timeout: Duration) -> Self
+    fn destination_id(mut self, destination_id: u32) -> Self
+    fn signal(mut self, signal: CancellationToken) -> Self
+    derives Clone, Debug, Default
+  struct ValidateOptions #[non_exhaustive]
+    pub fail_fast: Option<bool>
+    pub maximum_bytes: Option<usize>
+    derives Clone, Debug, Default, Eq, PartialEq
+  type Validate<T> = Arc<dyn Fn(&T, &ValidateOptions) -> Result<Judged, Box<dyn Error + Send + Sync>> + Send + Sync>
+  struct RequestDependencies<Req: PayloadCodec, Res: PayloadCodec>
+    pub request: Req
+    pub result: Res
+    pub validate: Option<Validate<Req::Value>>
+    pub fail_fast: bool
+    fn new(request: Req, result: Res) -> Self
+    implements Debug
+  type DroppedListener = Arc<dyn Fn(&Procedure, Option<&Failure>) + Send + Sync>
+  struct ServiceManager
+    fn new(router: ServiceRouter, options: &ServiceManagerOptions) -> Result<Self, ProgrammerError>
+    fn on_debug(&self, listener: DebugListener) -> ListenerId
+    fn on_deprecated(&self, listener: DeprecatedListener) -> ListenerId
+    fn on_dropped(&self, listener: DroppedListener) -> ListenerId
+    fn off(&self, listener: ListenerId)
+    fn get_notification<Req, Res, Not>(&self, procedure: &Procedure, dependencies: NotificationDependencies<Req, Res, Not>) -> Result<Notification<Req, Res, Not>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync, Not::Value: Clone + fmt::Debug + Sync,
+    fn is_debugging(&self) -> bool
+    fn router(&self) -> &ServiceRouter
+    fn get_request<Req, Res>(&self, procedure: &Procedure, dependencies: RequestDependencies<Req, Res>) -> Result<Request<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
+    fn get_command<Req, Res>(&self, procedure: &Procedure, dependencies: RequestDependencies<Req, Res>) -> Result<CommandRequester<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
+    fn get_request_resolver<Req, Res>(&self, procedure: &Procedure, dependencies: RequestResolverDependencies<Req, Res>) -> Result<ResolverOf<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec,
+    fn get_command_resolver<Req, Res>(&self, procedure: &Procedure, dependencies: RequestResolverDependencies<Req, Res>) -> Result<ResolverOf<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec,
+    fn get_notification_resolver<Req, Res, Not>(&self, procedure: &Procedure, dependencies: NotificationResolverDependencies<Req, Res, Not>) -> Result<NotificationResolverOf<Req, Res, Not>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec,
+    implements Debug
+    derives Clone
+  type CloseConnection = Arc<dyn Fn(&ConnectionHandle) + Send + Sync>
+  struct ServiceManagerClient
+    fn on_debug(&self, listener: DebugListener) -> ListenerId
+    fn on_deprecated(&self, listener: DeprecatedListener) -> ListenerId
+    fn on_dropped(&self, listener: DroppedListener) -> ListenerId
+    fn off(&self, listener: ListenerId)
+    fn is_debugging(&self) -> bool
+    fn get_request<Req, Res>(&self, procedure: &Procedure, dependencies: RequestDependencies<Req, Res>) -> Result<Request<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
+    fn get_notification<Req, Res, Not>(&self, procedure: &Procedure, dependencies: NotificationDependencies<Req, Res, Not>) -> Result<Notification<Req, Res, Not>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync, Not::Value: Clone + fmt::Debug + Sync,
+    fn get_command_resolver<Req, Res>(&self, procedure: &Procedure, dependencies: RequestResolverDependencies<Req, Res>) -> Result<ResolverOf<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec,
+    derives Clone, Debug
+  struct ServiceManagerServer
+    fn on_debug(&self, listener: DebugListener) -> ListenerId
+    fn on_deprecated(&self, listener: DeprecatedListener) -> ListenerId
+    fn off(&self, listener: ListenerId)
+    fn is_debugging(&self) -> bool
+    fn get_command<Req, Res>(&self, procedure: &Procedure, dependencies: RequestDependencies<Req, Res>) -> Result<CommandRequester<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
+    fn get_request_resolver<Req, Res>(&self, procedure: &Procedure, dependencies: RequestResolverDependencies<Req, Res>) -> Result<ResolverOf<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec,
+    fn get_notification_resolver<Req, Res, Not>(&self, procedure: &Procedure, dependencies: NotificationResolverDependencies<Req, Res, Not>) -> Result<NotificationResolverOf<Req, Res, Not>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec,
+    derives Clone, Debug
+  struct Request<Req: PayloadCodec, Res: PayloadCodec>
+    fn procedure(&self) -> &Procedure
+    fn call(&self, payload: Req::Value, options: &RequestOptions) -> Result<ServiceCall<Res::Value>, ProgrammerError>
+    implements Clone, Debug
+  struct CommandRequester<Req: PayloadCodec, Res: PayloadCodec>
+    fn to(&self, connection_handle: &ConnectionHandle) -> Command<Req, Res>
+    fn procedure(&self) -> &Procedure
+    implements Clone, Debug
+  struct Command<Req: PayloadCodec, Res: PayloadCodec>
+    fn call(&self, payload: Req::Value, options: &CommandOptions) -> Result<ServiceCall<Res::Value>, ProgrammerError>
+    implements Clone, Debug
+  struct ServiceCall<T>
+    implements Debug, Future
+  struct RequestResolverDependencies<Req: PayloadCodec, Res: PayloadCodec>
+    pub request: Req
+    pub result: Res
+    pub before_request: Option<BeforeRequest>
+    pub validate: Option<Validate<Req::Value>>
+    pub fail_fast: bool
+    fn new(request: Req, result: Res) -> Self
+    implements Debug
+  struct NotificationResolverDependencies<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec>
+    pub request: Req
+    pub result: Res
+    pub notification: Not
+    pub before_request: Option<BeforeRequest>
+    pub validate: Option<Validate<Req::Value>>
+    pub fail_fast: bool
+    fn new(dependencies: RequestResolverDependencies<Req, Res>, notification: Not) -> Self
+    implements Debug
+  struct RequestProps<T> #[non_exhaustive]
+    pub connection_handle: ConnectionHandle
+    pub header: RequestHeader
+    pub payload: T
+    pub session: Option<Arc<CallSession>>
+    pub signal: Signal
+    derives Clone, Debug
+  struct Response<Res: PayloadCodec>
+    fn answer(&self, value: Res::Value) -> BoxFuture<Result<(), ResolverError>>
+    fn fail(&self, failure: &Failure) -> BoxFuture<Result<(), ResolverError>>
+    fn register_notification(&self) -> BoxFuture<Result<u32, CallError>>
+    implements Clone, Debug
+  type ResolverCallback<Req, Res> = Arc<dyn Fn(RequestProps<<Req as PayloadCodec>::Value>, Response<Res>) -> BoxFuture<Result<(), ResolverError>> + Send + Sync,>
+  struct ResolverCall<Req: PayloadCodec, Res: PayloadCodec> #[non_exhaustive]
+    pub request: RequestProps<Req::Value>
+    pub response: Response<Res>
+    implements Debug
+  fn resolver_of<Given, Req, Res, F, Fut>(given: &Given, answer: F) -> ResolverCallback<Req, Res> where Given: Clone + Send + Sync + 'static, Req: PayloadCodec, Res: PayloadCodec, F: Fn(Given, ResolverCall<Req, Res>) -> Fut + Send + Sync + 'static, Fut: Future<Output = Result<(), ResolverError>> + Send + 'static,
+  struct ResolverOf<Req: PayloadCodec, Res: PayloadCodec>
+    fn on(self, callback: ResolverCallback<Req, Res>) -> Result<(), ProgrammerError>
+    implements Debug
+  struct NotifyOptions #[non_exhaustive]
+    pub filter: Option<SubscriberFilter>
+    pub key: Option<NotificationKey>
+    fn filter(mut self, filter: SubscriberFilter) -> Self
+    fn key(mut self, key: NotificationKey) -> Self
+    implements Debug
+    derives Clone, Default
+  struct NotificationResolverOf<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec>
+    fn on(self, callback: ResolverCallback<Req, Res>) -> Result<Notifier<Not>, ProgrammerError>
+    implements Debug
+  struct Notifier<Not: PayloadCodec>
+    fn to(&self, connection_handle: &ConnectionHandle) -> Self
+    fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> Self where Handles: IntoIterator<Item = &'handle ConnectionHandle>,
+    fn to_others(&self, connection_handle: &ConnectionHandle) -> Self
+    fn addressed(&self, recipients: &Recipients) -> Self
+    fn notify(&self, notification: Not::Value, options: &NotifyOptions) -> BoxFuture<()>
+    implements Clone, Debug
+crate::service::manager::notification
+  type NotificationCallback<T> = Arc<dyn Fn(T) -> BoxFuture<Result<(), Arc<dyn Error + Send + Sync>>> + Send + Sync>
+  type Unsubscribe<T> = Arc<dyn Fn(u32, T) -> BoxFuture<Result<(), CallError>> + Send + Sync>
+  struct NotificationDependencies<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec>
+    pub request: Req
+    pub result: Res
+    pub notification: Not
+    pub validate: Option<Validate<Req::Value>>
+    pub fail_fast: bool
+    pub unsubscribe: Option<Unsubscribe<Res::Value>>
+    pub window: Option<u64>
+    fn new(dependencies: RequestDependencies<Req, Res>, notification: Not) -> Self
+    implements Debug
+  struct NotificationRegistration
+    fn unregister(&self) -> BoxFuture<Result<(), CallError>>
+    implements Debug
+  struct Notification<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec>
+    fn procedure(&self) -> &Procedure
+    fn as_like(&self) -> Arc<dyn NotificationLike>
+    fn register(&self, payload: Req::Value, callback: NotificationCallback<Not::Value>, options: &RegistrationOptions) -> BoxFuture<Result<NotificationRegistration, CallError>>
+    implements Clone, Debug
 crate::transcoding::events
   const EVENT_STREAM_MEDIA_TYPE: &str #[cfg(feature = "transcoding")]
   const HEARTBEAT_COMMENT: &str #[cfg(feature = "transcoding")]
-  struct ServerSentEvent #[non_exhaustive] #[cfg(feature = "transcoding")]
-    pub name: Option<&'static str> #[cfg(feature = "transcoding")]
-    pub id: u64 #[cfg(feature = "transcoding")]
-    pub data: String #[cfg(feature = "transcoding")]
-    const fn new(id: u64, data: String) -> Self
-    fn text(&self) -> String
-    derives Clone, Debug, Eq, PartialEq #[cfg(feature = "transcoding")]
   type Taken = BoxFuture<bool> #[cfg(feature = "transcoding")]
   trait EventSink: Send + 'static #[cfg(feature = "transcoding")]
     fn answer(&mut self, problem: Problem) #[cfg(feature = "transcoding")]
@@ -2666,6 +2614,102 @@ crate::transcoding::form
     fn read(&self, body: &[u8]) -> Result<Bytes, MessageFormError> #[cfg(feature = "transcoding")]
     fn write(&self, payload: &[u8], field: Option<&str>) -> Result<String, MessageFormError> #[cfg(feature = "transcoding")]
     fn place_of(&self, field_path: &str, route: &HttpRouteTemplate) -> Option<RequestPlace> #[cfg(feature = "transcoding")]
+crate::transcoding::http_caller
+  struct HttpCallerOptions #[non_exhaustive] #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub authorization: Option<String> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub maximum_body_bytes: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub client_config: Option<Arc<ClientConfig>> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub runtime: Option<Handle> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    implements Debug
+    derives Clone, Default #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+  struct HttpCallOptions #[non_exhaustive] #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub authorization: Option<String> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub without_authorization: Option<bool> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub signal: Option<CancellationToken> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    implements Debug
+    derives Clone, Default #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+  enum HttpEvent<R, N> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    Result(R) #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    Notification(N) #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    derives Clone, Debug, Eq, PartialEq #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+  struct HttpCaller #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    fn new(url: &str, options: &HttpCallerOptions) -> Result<Self, ProgrammerError>
+    fn requester_of<Req: PayloadCodec, Res: PayloadCodec>(&self, route: &HttpRoute, descriptor: &Descriptor<Req, Res>) -> Result<HttpRequester<Req, Res>, ProgrammerError>
+    fn subscriber_of<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec>(&self, route: &HttpRoute, descriptor: &NotifyingDescriptor<Req, Res, Not>) -> Result<HttpSubscriber<Req, Res, Not>, ProgrammerError>
+    implements Debug
+    derives Clone #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+  struct HttpRequester<Req: PayloadCodec, Res: PayloadCodec> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    fn call(&self, request: &Req::Value, options: &HttpCallOptions) -> BoxFuture<Result<Res::Value, CallError>>
+    implements Clone, Debug
+  struct HttpSubscriber<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    fn call(&self, request: &Req::Value, options: &HttpCallOptions) -> HttpSubscription<Res::Value, Not::Value>
+    implements Clone, Debug
+  struct HttpSubscription<R, N> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    implements Debug, Drop, Stream
+crate::transcoding::http_gateway
+  const DOCUMENT_PATH: &str #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+  const GATEWAY_TIMEOUT: Duration #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+  const GATEWAY_WINDOW: u64 #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+  const MAXIMUM_EXCHANGES: u64 #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+  const MAXIMUM_EXCHANGES_PER_ADDRESS: u64 #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+  enum GatewayAuthorization #[non_exhaustive] #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    Elsewhere #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    BearerJwt #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    derives Clone, Copy, Debug, Default, Eq, PartialEq #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+  type GatewayErrorListener = Arc<dyn Fn(&RouterError) + Send + Sync> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+  struct HttpGatewayOptions #[non_exhaustive] #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub transport: MemoryTransportServer #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub routes: Vec<HttpRoute> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub authorization: Option<GatewayAuthorization> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub challenge: Option<String> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub clock: Option<SharedClock> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub runtime: Option<Handle> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub document: Option<Bytes> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub heartbeat: Option<Duration> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub limits: Option<RouterLimitsOptions> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub maximum_exchanges: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub maximum_exchanges_per_address: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub maximum_unsent_bytes: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub problem_types: Option<String> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub timeout: Option<Duration> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub window: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub policy: Option<HttpPolicy> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub body_bytes_budget: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub body_grace_period: Option<Duration> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub headers_timeout: Option<Duration> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub hosts: Option<Vec<String>> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub maximum_body_bytes: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub maximum_connections: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub maximum_connections_per_address: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub minimum_body_bytes_per_second: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub minimum_send_bytes_per_second: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub origins: Option<Vec<String>> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub send_grace_period: Option<Duration> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub trusted_proxies: Option<Vec<String>> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub unnamed_proxies: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub tls: Option<Arc<rustls::ServerConfig>> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    const fn new(transport: MemoryTransportServer, routes: Vec<HttpRoute>) -> Self
+    implements Debug
+    derives Clone #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+  struct HttpGatewayStartOptions #[non_exhaustive] #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub address: Option<String> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub port: Option<u16> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub find_open_port: Option<bool> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub signal: Option<CancellationToken> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    derives Clone, Debug, Default #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+  struct HttpGateway #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    fn new(options: &HttpGatewayOptions) -> Result<Self, ProgrammerError>
+    fn start(&self, options: &HttpGatewayStartOptions) -> BoxFuture<Result<TransportServerAddress, RouterError>>
+    fn stop(&self) -> BoxFuture<Result<(), RouterError>>
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
+    fn answer<B>(&self, request: ::http::Request<B>, peer: Option<SocketAddr>) -> BoxFuture<::http::Response<HttpGatewayBody>> where B: Body<Data = Bytes> + Send + 'static, B::Error: Into<Box<dyn Error + Send + Sync>>,
+    fn on_error(&self, listener: GatewayErrorListener) -> ListenerId
+    fn off(&self, id: ListenerId)
+    implements Debug
+    derives Clone #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+crate::transcoding::http_gateway::body
+  struct HttpGatewayBody #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    implements Body, Debug, Drop
 crate::transcoding::problems
   const PROBLEM_MEDIA_TYPE: &str #[cfg(feature = "transcoding")]
   const PROTOCOL_TYPES: &str #[cfg(feature = "transcoding")]
@@ -2876,6 +2920,7 @@ crate::transport
     fn names_procedures(&self) -> bool
     fn takes_procedure(&self, _connection_handle: &ConnectionHandle, _address: ProcedureAddress) -> bool
     fn stop(&self) -> BoxFuture<Result<(), RouterError>>
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     fn gauges(&self) -> Option<Gauges>
     fn transport_type(&self) -> Option<&str>
   trait ClientListener: Send + Sync
@@ -2917,70 +2962,23 @@ crate::transport
     pub tap: Option<Arc<dyn Fn(Duration, u32) + Send + Sync>>
     implements Debug
     derives Clone, Default
-  fn is_field_value(value: &str) -> bool
   struct ListenerId(u64);
     derives Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
   struct Connect
     implements Future
     derives Debug
-crate::violations
-  struct Violation
-    pub bounds: Option<Map<String, Value>>
-    pub field_path: Option<String>
-    pub for_key: bool
-    pub message: Option<String>
-    pub rule_id: String
-    pub value: Option<Value>
-    derives Clone, Debug, Default, Eq, PartialEq
-  struct Judged #[non_exhaustive]
-    pub violations: Vec<Violation>
-    pub more: u64
-    pub stopped: bool
-    derives Clone, Debug, Default, Eq, PartialEq
-  struct ReadViolations #[non_exhaustive]
-    pub violations: Vec<Violation>
-    pub more: Option<u64>
-    pub stopped: bool
-    derives Clone, Debug, Default, Eq, PartialEq
-  const CLOSING_BYTES: usize
-  fn detail_bound_of(maximum_detail_bytes: usize, maximum_envelope_bytes: usize) -> usize
-  struct ViolationHolder
-    fn new(maximum_bytes: usize) -> Self
-    fn hold(&mut self, violation: &Violation) -> bool
-    fn lines(&self) -> &[String]
-    derives Clone, Debug
-  fn violations_detail_of(judged: &Judged, maximum_bytes: usize) -> String
-  fn words_of(violation: &Violation) -> Option<String>
-  fn violations_of(failure: &Failure) -> ReadViolations
-crate::websocket::client
-  struct WebSocketTransportClientOptions #[non_exhaustive] #[cfg(feature = "websocket")]
-    pub clock: Option<SharedClock> #[cfg(feature = "websocket")]
-    pub runtime: Option<Handle> #[cfg(feature = "websocket")]
-    pub close_timeout: Option<Duration> #[cfg(feature = "websocket")]
-    pub heartbeat: Option<Duration> #[cfg(feature = "websocket")]
-    pub maximum_message_bytes: Option<u64> #[cfg(feature = "websocket")]
-    pub maximum_message_frames: Option<u64> #[cfg(feature = "websocket")]
-    pub client_config: Option<Arc<ClientConfig>> #[cfg(feature = "websocket")]
-    pub tls: Option<TlsOptions> #[cfg(feature = "websocket")]
-    derives Clone, Debug, Default #[cfg(feature = "websocket")]
-  struct WebSocketTransportClientConnectOptions #[non_exhaustive] #[cfg(feature = "websocket")]
-    pub host: String #[cfg(feature = "websocket")]
-    pub port: u16 #[cfg(feature = "websocket")]
-    pub pathname: Option<String> #[cfg(feature = "websocket")]
-    pub secured: Option<bool> #[cfg(feature = "websocket")]
-    pub timeout: Option<Duration> #[cfg(feature = "websocket")]
-    pub signal: Option<CancellationToken> #[cfg(feature = "websocket")]
-    pub credential: Option<String> #[cfg(feature = "websocket")]
-    pub credential_provider: Option<CredentialProvider> #[cfg(feature = "websocket")]
-    pub protocols: Option<Vec<String>> #[cfg(feature = "websocket")]
-    fn new<H: Into<String>>(host: H, port: u16) -> Self
-    implements Debug
-    derives Clone #[cfg(feature = "websocket")]
-  struct WebSocketTransportClient #[cfg(feature = "websocket")]
-    fn new(options: &WebSocketTransportClientOptions) -> Result<Self, ProgrammerError>
-    fn connect(&self, options: &WebSocketTransportClientConnectOptions) -> Connect
-    implements ClientTransport, Debug, RouterClientTransport
-    derives Clone #[cfg(feature = "websocket")]
+crate::transport::joined_server
+  struct JoinedTransportServer
+    fn new(transports: Vec<Arc<dyn ServerTransport>>) -> Result<Self, ProgrammerError>
+    fn transports(&self) -> &[Arc<dyn ServerTransport>]
+    implements Debug, ServerTransport
+    derives Clone
+crate::transport::server_bounds
+  const MINIMUM_SEND_BYTES_PER_SECOND: u64 #[cfg(any(feature = "websocket", feature = "http"))]
+  const SEND_GRACE_PERIOD: Duration #[cfg(any(feature = "websocket", feature = "http"))]
+  const HEADERS_TIMEOUT: Duration #[cfg(any(feature = "websocket", feature = "http"))]
+  const MESSAGE_BYTES_BUDGET: u64 #[cfg(any(feature = "websocket", feature = "http"))]
+  const MAXIMUM_MESSAGE_FRAMES: u64 #[cfg(any(feature = "websocket", feature = "http"))]
 crate::websocket::connection
   const CLOSE_TIMEOUT: Duration #[cfg(feature = "websocket")]
   const MAXIMUM_MESSAGE_BYTES: u64 #[cfg(feature = "websocket")]
@@ -3017,7 +3015,35 @@ crate::websocket::facade
     fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     implements Debug
     derives Clone #[cfg(feature = "websocket")]
-crate::websocket::server
+crate::websocket::transport_client
+  struct WebSocketTransportClientOptions #[non_exhaustive] #[cfg(feature = "websocket")]
+    pub clock: Option<SharedClock> #[cfg(feature = "websocket")]
+    pub runtime: Option<Handle> #[cfg(feature = "websocket")]
+    pub close_timeout: Option<Duration> #[cfg(feature = "websocket")]
+    pub heartbeat: Option<Duration> #[cfg(feature = "websocket")]
+    pub maximum_message_bytes: Option<u64> #[cfg(feature = "websocket")]
+    pub maximum_message_frames: Option<u64> #[cfg(feature = "websocket")]
+    pub client_config: Option<Arc<ClientConfig>> #[cfg(feature = "websocket")]
+    pub tls: Option<TlsOptions> #[cfg(feature = "websocket")]
+    derives Clone, Debug, Default #[cfg(feature = "websocket")]
+  struct WebSocketTransportClientConnectOptions #[non_exhaustive] #[cfg(feature = "websocket")]
+    pub host: String #[cfg(feature = "websocket")]
+    pub port: u16 #[cfg(feature = "websocket")]
+    pub pathname: Option<String> #[cfg(feature = "websocket")]
+    pub secured: Option<bool> #[cfg(feature = "websocket")]
+    pub timeout: Option<Duration> #[cfg(feature = "websocket")]
+    pub signal: Option<CancellationToken> #[cfg(feature = "websocket")]
+    pub credential: Option<CredentialSource> #[cfg(feature = "websocket")]
+    pub protocols: Option<Vec<String>> #[cfg(feature = "websocket")]
+    fn new<H: Into<String>>(host: H, port: u16) -> Self
+    implements Debug
+    derives Clone #[cfg(feature = "websocket")]
+  struct WebSocketTransportClient #[cfg(feature = "websocket")]
+    fn new(options: &WebSocketTransportClientOptions) -> Result<Self, ProgrammerError>
+    fn connect(&self, options: &WebSocketTransportClientConnectOptions) -> Connect
+    implements ClientTransport, Debug, RouterClientTransport
+    derives Clone #[cfg(feature = "websocket")]
+crate::websocket::transport_server
   const TRANSPORT_WEBSOCKET: &str #[cfg(feature = "websocket")]
   struct WebSocketTransportServerOptions #[non_exhaustive] #[cfg(feature = "websocket")]
     pub clock: Option<SharedClock> #[cfg(feature = "websocket")]
@@ -3046,14 +3072,26 @@ crate::websocket::server
     fn new(options: &WebSocketTransportServerOptions) -> Result<Self, ProgrammerError>
     fn ready_state(&self) -> ReadyState
     fn start(&self, options: &TransportServerStartOptions) -> BoxFuture<Result<TransportServerAddress, RouterError>>
-    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     fn clients(&self) -> Vec<TransportServerClient>
     implements Debug, ServerTransport
     derives Clone #[cfg(feature = "websocket")]
 crate::internal
   use crate::credentials::JWT_LIMIT_BYTES
-  use crate::duration::hold
-  use crate::duration::hold_finite
+  use crate::credentials::jwt_verifier::JwtAgainst
+  use crate::credentials::jwt_verifier::JwtRefusal
+  use crate::credentials::jwt_verifier::JwtSessionIdentifier
+  use crate::credentials::jwt_verifier::JwtVerdict
+  use crate::credentials::jwt_verifier::ReadJwt
+  use crate::credentials::jwt_verifier::read_jwt
+  use crate::credentials::jwt_verifier::verify_jwt
+  use crate::debug::metrics::CallEnding
+  use crate::debug::metrics::NotificationSeries
+  use crate::debug::metrics::ResolverSeries
+  use crate::debug::metrics::RouterMetrics
+  use crate::debug::metrics::router_metrics_of
+  use crate::debug::CallAsked
+  use crate::debug::EnvelopeAsked
+  use crate::debug::FilterKeeper
   use crate::envelope::Envelope
   use crate::envelope::MAXIMUM_DETAIL_BYTES
   use crate::envelope::Prefix
@@ -3066,20 +3104,6 @@ crate::internal
   use crate::envelope::read_prefix
   use crate::envelope::write_envelope
   use crate::envelope::write_header
-  use crate::identity::are_one_name
-  use crate::identity::is_procedure_name
-  use crate::judgement::connect_target
-  use crate::judgement::handshake
-  use crate::judgement::head
-  use crate::judgement::hosts
-  use crate::judgement::items
-  use crate::judgement::proxies
-  use crate::judgement::security
-  use crate::judgement::url_host
-  use crate::judgement::url_path
-  use crate::jwt_verifier::ReadJwt
-  use crate::jwt_verifier::read_jwt
-  use crate::jwt_verifier::verify_jwt
   use crate::mqtt::packets::LARGEST_PACKET_SIZE #[cfg(feature = "mqtt")]
   use crate::mqtt::packets::LARGEST_REMAINING_LENGTH #[cfg(feature = "mqtt")]
   use crate::mqtt::packets::MqttAcknowledgement #[cfg(feature = "mqtt")]
@@ -3098,9 +3122,22 @@ crate::internal
   use crate::mqtt::websocket::MqttFrameEvent #[cfg(feature = "mqtt")]
   use crate::mqtt::websocket::MqttFrameReader #[cfg(feature = "mqtt")]
   use crate::mqtt::websocket::MqttFrameRefusal #[cfg(feature = "mqtt")]
+  use crate::net::connect_target
+  use crate::net::security
+  use crate::net::url_host
+  use crate::net::url_path
   use crate::router::types::limits_of
   use crate::router::types::session_key_of
   use crate::router::types::whole_envelope_limits_of
+  use crate::runtime::duration::hold
+  use crate::runtime::duration::hold_finite
+  use crate::screening::head
+  use crate::screening::hosts_and_origins
+  use crate::screening::structured_fields
+  use crate::screening::trusted_proxies
+  use crate::screening::websocket_handshake
+  use crate::service::identity::are_one_name
+  use crate::service::identity::is_procedure_name
   use crate::transcoding::events::EVENT_STREAM_MEDIA_TYPE #[cfg(feature = "transcoding")]
   use crate::transcoding::events::EventHeartbeat #[cfg(feature = "transcoding")]
   use crate::transcoding::events::EventSink #[cfg(feature = "transcoding")]
@@ -3115,6 +3152,7 @@ crate::internal
   use crate::transcoding::problems::CallFailure #[cfg(feature = "transcoding")]
   use crate::transcoding::problems::DEFAULT_CHALLENGE #[cfg(feature = "transcoding")]
   use crate::transcoding::problems::Encoding #[cfg(feature = "transcoding")]
+  use crate::transcoding::problems::OwnFailure #[cfg(feature = "transcoding")]
   use crate::transcoding::problems::PROBLEM_MEDIA_TYPE #[cfg(feature = "transcoding")]
   use crate::transcoding::problems::PROTOCOL_TYPES #[cfg(feature = "transcoding")]
   use crate::transcoding::problems::Problem #[cfg(feature = "transcoding")]

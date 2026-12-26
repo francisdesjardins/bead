@@ -48,7 +48,7 @@ against a pin that may only fall, so a site leaves the count by a record of the 
 it ([0006](0006-a-rule-has-its-gate.md)). The options record is a sealed record of `init`
 properties, its name ending in `Options`; a setting the record cannot be built without is
 `required`, at most two of them and never the call's operand, the record then a required parameter,
-as a connect's `Host` and `Port` make it, and a command's `ConnectionHandle` makes `CommandOptions`;
+as a connect's `Host` and `Port` make it;
 with none, the record is optional,
 `TOptions? options = null`, or an overload without it where a platform rule asks for one (CA1032's
 exception constructors) or where a member is required in some instantiations alone (a service with
@@ -89,6 +89,13 @@ whose exception ends the process; their rules that read this side's design as a 
 read once its task completed, a task posted to the router's scheduler, an `Async` suffix — are
 off, each with its reason, in `.editorconfig`.
 
+**No null-forgiving operator in `src`.** `value!` turns off the compiler's check of a null where it
+stands, as `unwrap` would on the Rust side, whose clippy table denies it. A value that is there has a
+type that says so: a field set in the constructor, a record for each case, a pattern that binds what
+it checks. Where no type can say it, for a platform's annotation or a state the code around it rules
+out, the code throws an `UnreachableException`. `Bead.Analyzers`, an analyzer each project of `src` builds under, reports the
+operator as BEAD001, which fails the build. The tests may use it.
+
 **One solution, `Bead.slnx`**, laid out as the C# side's
 [README](../../implementations/dotnet/README.md) says: a transport that needs a framework has a
 project of its own, and each transport server over HTTP or a WebSocket is a Kestrel application of
@@ -115,24 +122,24 @@ a record per kind. A value or the failure that refuses it, a transfer opened or 
 of the two inside the side, the one given and the other none, and on its surface a record
 ([0047](0047-every-side-shows-one-public-surface.md)); an outcome that may be a refusal says so among its own
 values, as `ChunkOutcome.Refused` does. A send on a connection not open throws a
-`DisconnectException`; an error's `cause` is its `InnerException`; a programmer's error is an
-`ArgumentException`, or an `InvalidOperationException` where the state, not an argument, is wrong,
-an `ObjectDisposedException`, one still, for a member used after its owner's dispose, its message
-the side's own words (the Framework Design Guidelines' Dispose pattern), and a failure a
-`FailureException`. Data alike, which the TypeScript side compares by their
-structure, is the data's own `Equals`, or the comparer `SessionManagerOptions.DataComparer` names. A
-field that may be absent, `null` or a value, as a header's credential, is a nullable `Credential`, a
-record of its `CredentialScheme` and what that scheme holds — an `OPAQUE` one's `SessionToken`, a
-`JWT`'s token, a scheme to come's bytes — where the TypeScript side's is a union of its schemes;
-both name the field `credential`, `Credential`, on a request and on an answer alike
+`DisconnectException`; an error's `cause` is its `InnerException`; a programmer's error is .NET's
+own exception, by [0047](0047-every-side-shows-one-public-surface.md)'s table, an
+`ObjectDisposedException`'s message the side's own words (the Framework Design Guidelines' Dispose
+pattern); and a failure is a `FailureException`. Data alike, which the TypeScript side compares by
+their structure, is the data's own `Equals`, or the comparer `SessionManagerOptions.DataComparer`
+names. A field that may be absent, `null` or a value, as a header's credential, is a nullable
+`Credential`, a record of its `CredentialScheme` and what that scheme holds — an `OPAQUE` one's
+`SessionToken`, a `JWT`'s token, a scheme to come's bytes — where the TypeScript side's is a union
+of its schemes; both name the field `credential`, `Credential`, on a request and on an answer alike
 ([0010](0010-a-request-presents-a-credential-of-a-scheme.md)). A TypeScript union an option carries
 is one member, a sealed record holding one of its arms, as `Credential` holds its scheme's and
 `TransportClientReconnectOptions.Delay`, a `TransportClientReconnectDelay`, a wait or a
-`TransportClientReconnectDelayResolver` ([0047](0047-every-side-shows-one-public-surface.md)). A secret
-given or asked at each attempt is two members of one name on every side, by
-[0032](0032-a-websocket-upgrade-from-no-page-carries-its-credential-beside-every-envelope.md):
-a WebSocket client's `Credential` and `CredentialProvider`, a broker adapter's `Password` and
-`PasswordProvider`
+`TransportClientReconnectDelayResolver` ([0047](0047-every-side-shows-one-public-surface.md)), and
+as a WebSocket connect's `Credential`, a `CredentialSource`, holds a credential or what gives it at
+each attempt
+([0032](0032-a-websocket-upgrade-from-no-page-carries-its-credential-beside-every-envelope.md)). A
+broker adapter's password, given or asked at each link's start, is two members of one name on every
+side, `Password` and `PasswordProvider`
 ([0040](0040-a-brokers-adapter-offers-bytes-at-topics-and-bead-keeps-its-own-credit-credential-and-heartbeat.md)).
 **A type is built by its constructor; a factory converts or derives.** That is the Framework Design
 Guidelines' "Do prefer constructors over Factories" and "Do use a Factory for conversion style
@@ -164,7 +171,7 @@ is C#'s `…Exception`, `rendered: error`. A TypeScript constant `HOLDER_NAME` i
 `Holder.Name`, a constant in PascalCase, `rendered: constant`. A static class of constants alone is
 one table where the other sides hold one, a frozen object or a Rust constant, as `LimitDefaults` is
 `LIMIT_DEFAULTS`. Where they hold its members apart, the members are their constants, as
-`GeneratedCode.SupportsVersion7` is `GENERATED_CODE_SUPPORTS_VERSION_7`. A table is one or the
+`GeneratedCode.SupportsVersion11` is `GENERATED_CODE_SUPPORTS_VERSION_11`. A table is one or the
 other, never both. A TypeScript interface that an object meets by its shape, which the other sides
 hold as a type of their own, is named `I…Like`: `IServerTransportLike` is C#'s `IServerTransport`,
 `rendered: like`. Where every side writes the word, as
@@ -204,9 +211,7 @@ held to the side's floor, then the interop ([0006](0006-a-rule-has-its-gate.md))
   constructor, a positional record's primary one among them, and delegate's `Invoke` to at most two
   parameters that are not an options record, then at most one options record, and nothing after
   it; a member the compiler writes for a record, `Deconstruct`, `Equals` and its operators, is read
-  by its record's constructor. It lists `HttpVariable`'s constructor alone, with its reason, the list
-  only shrinking: the transcoding entry's template, variable, segment and readings are read whole
-  with the names one side alone holds, and move once. Its
+  by its record's constructor. No function is excepted. Its
   `Holds_every_public_event_to_two_values_at_most` reads each public event's delegate. The
   reflection the round below refused counted every function; this one reads the public surface and
   what the compiler marks, and runs in seconds. The public
@@ -264,5 +269,5 @@ after two parameters. Its objections, each with the answer that holds:
 | For events of three values, the gate judges the listener, not the event                                     | Accepted: an event carries at most two values, a listener takes what its event carries, and the plugin judges the event maps. Reshaping the five events of three values breaks both sides, and is a decision of its own.                                                                                                                                                                                              |
 | `IRouterLike` would leave the service layer with two shapes, and a fix on the C# side alone aligns `notify` | Accepted: `notify` keeps its bag beside `request`'s; the C# side takes `NotifyRequest` of `init` properties and two overloads, and the TypeScript side is unchanged ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).                                                                                                                                                |
 | The gates before the service layer cost more than they give it                                              | Accepted, one point refused: the text before the gates, 0006's table edited once with them, by the user's choice. Refused: that the order was taken before the user chose it.                                                                                                                                                                                                                                         |
-| "The rule does not reopen the notification's call" is half true                                             | Accepted: the old count, not the call's design, forced the notification's second call; it keeps its curried shape on its own reason, one shape for the request and the notification.                                                                                                                                                                                                                                  |
+| "The rule does not reopen the notification's call" is half true                                             | Accepted: the old count, not the call's design, forced the notification's second call. The request and the notification have one shape, and a later round makes it one call, the payload, the callback of a notification, then the options ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md), On the public API made simpler).                                         |
 | "One or two parameters" leaves out a function of its options alone                                          | Accepted: at most two parameters, then at most one options object, everywhere.                                                                                                                                                                                                                                                                                                                                        |

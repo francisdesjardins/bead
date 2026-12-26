@@ -1,10 +1,10 @@
 import { createServer as createNodeServer } from 'node:http';
 import { expect, test } from '@playwright/test';
-import { createMetricsRegistry } from '../../src/router/shared/metrics-registry';
-import { createServer } from '../../src/server/server';
+import { createMetricsRegistry } from '../../src/debug/metrics-registry';
+import { createServer } from '../../src/server';
 import { createHTTPGateway } from '../../src/transcoding/http-gateway';
-import { createMemoryTransportServer } from '../../src/transport/server/memory-transport-server';
-import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from '../gen/typescript/bead_http';
+import { createMemoryTransportServer } from '../../src/memory/memory-transport-server';
+import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from '../generated/bead_http';
 import { offer } from '../offer';
 
 // helpers
@@ -110,7 +110,7 @@ test.describe("the demo's gateway", () => {
     ]);
   });
 
-  test('takes a sign-up’s guests as a JSON array, and places a guest’s violation by its index', async () => {
+  test("takes a sign-up's guests as a JSON array, and places a guest's violation by its index", async () => {
     await using demo = await mounted();
     const welcomed = await signUp(demo.origin, {
       email: 'ada@example.org',

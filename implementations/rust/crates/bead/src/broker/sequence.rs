@@ -6,13 +6,14 @@
 use core::fmt;
 use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use bytes::{Bytes, BytesMut};
 
 use crate::broker::parcel::{PREFIX_BYTES, codes};
-use crate::clock::{Schedule, SharedClock, Timer};
-use crate::failure::byte_count_of;
+use crate::failures::failure::byte_count_of;
+use crate::runtime::clock::{Schedule, SharedClock, Timer};
+use crate::runtime::lock::locked;
 
 /// What a parcel taken in one direction is to its sequence (spec 15.19).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +36,6 @@ pub(crate) struct Sequence {
 }
 
 impl Sequence {
-    /// A direction awaiting `awaited` next.
     pub(crate) const fn new(awaited: u64) -> Self {
         Self { awaited }
     }
@@ -79,7 +79,6 @@ pub(crate) struct Budget {
 }
 
 impl Budget {
-    /// A budget of `budget` bytes, nothing held.
     pub(crate) const fn new(budget: u64) -> Self {
         Self {
             budget,
@@ -107,7 +106,6 @@ impl Budget {
             .is_ok()
     }
 
-    /// Lets `bytes` go, held no more.
     pub(crate) fn release(&self, bytes: u64) {
         self.held
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |held| {
@@ -383,7 +381,7 @@ impl Parts {
 
     /// The one timer, armed at the grace first, then at the deadline the parts so far give, from
     /// now.
-    pub(crate) fn rearm(&mut self) -> Result<(), crate::errors::ProgrammerError> {
+    pub(crate) fn rearm(&mut self) -> Result<(), crate::failures::errors::ProgrammerError> {
         let Some(first) = self.first_at else {
             return Ok(());
         };
@@ -397,7 +395,7 @@ impl Parts {
         let due = deadline
             .saturating_sub(elapsed)
             .max(Duration::from_millis(1))
-            .min(crate::duration::LONGEST_TIMER);
+            .min(crate::runtime::duration::LONGEST_TIMER);
         let late = Arc::clone(&self.late);
         let fired = Arc::new(Mutex::new(Some(())));
 
@@ -408,12 +406,7 @@ impl Parts {
         let timer = self.bounds.clock.arm(
             Schedule::Once(due),
             Box::new(move || {
-                if fired
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take()
-                    .is_some()
-                {
+                if locked(&fired).take().is_some() {
                     late();
                 }
             }),

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 
 use super::{Handed, keeping, locked, token};
-use crate::constants::{CredentialScheme, EnvelopeKind, ProtocolCode, RouterSide};
 use crate::debug::DebugDirection;
+use crate::envelope::constants::{CredentialScheme, EnvelopeKind, ProtocolCode, RouterSide};
 use crate::envelope::{
     Credential, CreditHeader, Envelope, EnvelopeHeader, NotificationHeader, ResultHeader,
 };
@@ -134,7 +134,7 @@ async fn traced_credentials() {
                             forwards_credentials: false,
                             notifies: false,
                         },
-                        None,
+                        (None, &state.core.disposal),
                     ),
                 )
                 .expect("echo registered");

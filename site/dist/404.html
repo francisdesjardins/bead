@@ -194,22 +194,106 @@
   --app-lift: 0 1px 1px rgb(2 6 23 / 0.5), 0 18px 44px -28px rgb(2 6 23 / 0.9);
 }
 
-/* What the page, the demo and the not-found page add to the system half's scale; the DevTools
-   panel keeps the scale alone. The demo links it under the two base sheets, and Bead's page and
-   its not-found page inline it ahead of Bead's skin. */
+/* What Bead changes of the two base sheets, and what it adds to them: francisdesjardins.ca's violet
+   neutrals, what Bead's surfaces draw code and refusals on, and the colours of code. The demo links
+   it between the base sheets and `tokens.skin.css`, and Bead's page and its not-found page inline it
+   there; the DevTools panel takes the base sheets alone. A value that differs from the base's is
+   declared here, never in the skin. */
 
 :root {
   /* the least a control a finger reaches is, tall and wide, on a coarse pointer (WCAG 2.5.5) */
   --app-touch: 44px;
   /* a block of code, on the page and the demo alike; code inline in prose is 0.875em of its text */
   --app-text-code: var(--app-text-sm);
+
+  --app-bg: #f5f2f8;
+  --app-paper: #fdfcfe;
+  --app-text: #17111d;
+  --app-text-secondary: #4a4055;
+  --app-text-tertiary: #6d6278;
+  --app-divider: rgb(23 17 29 / 0.12);
+
+  /* the mark's disc, the mascot's own, so the bar's mark and the mascot are one Moon */
+  --mark-moon: #17111d;
+
+  /* the ground of what is code, an inset in a card; and a refusal's wash */
+  --raised: #f1ecf5;
+  --bad-soft: rgb(185 28 28 / 0.1);
+
+  /* what went well, in the green of code's strings, at 4.5:1 on its own wash over the page */
+  --app-ok: #04694c;
+  --app-ok-wash: rgb(4 105 76 / 0.1);
+
+  /* code's colours, a token's kind each, at 4.5:1 or more on a card and on an inset */
+  --tok-comment: #625770;
+  --tok-keyword: #a62b70;
+  --tok-string: #04694c;
+  --tok-number: #035f91;
 }
 
-/* Bead's skin over the two base sheets and Bead's overrides of them: francisdesjardins.ca's brand,
-   its faces and the violet neutrals it paints with, what Bead's surfaces draw code and refusals
-   on, and the colours of code. The page, the demo and the not-found page take this one copy; the
-   DevTools panel keeps its own, DevTools' look. The light scheme is the root's; the dark one
-   answers to `data-color-scheme`, or to the system where no script set it. */
+:root[data-color-scheme='dark'] {
+  --app-bg: #0c0910;
+  --app-paper: #15111c;
+  --app-text: #f2ecf5;
+  --app-text-secondary: #b2a7bf;
+  --app-text-tertiary: #8d8199;
+  --app-divider: rgb(242 236 245 / 0.14);
+  --mark-moon: #15111c;
+
+  --raised: #1c1625;
+  --bad-soft: rgb(248 113 113 / 0.12);
+
+  --tok-comment: #9d91a9;
+  --tok-keyword: #ff8bc4;
+  --tok-string: #34d399;
+  --tok-number: #38bdf8;
+}
+
+/* the system's dark, where no script chose: the not-found page runs none */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-color-scheme]) {
+    --app-bg: #0c0910;
+    --app-paper: #15111c;
+    --app-text: #f2ecf5;
+    --app-text-secondary: #b2a7bf;
+    --app-text-tertiary: #8d8199;
+    --app-divider: rgb(242 236 245 / 0.14);
+    --mark-moon: #15111c;
+
+    --raised: #1c1625;
+    --bad-soft: rgb(248 113 113 / 0.12);
+
+    --tok-comment: #9d91a9;
+    --tok-keyword: #ff8bc4;
+    --tok-string: #34d399;
+    --tok-number: #38bdf8;
+
+    /* ! base's dark values, which base keys on the attribute alone: each as its dark block has it,
+       which the DevTools panel's tests hold */
+    --app-body: #0b1120;
+    --app-body-edge: #334155;
+    --app-control-border: #7d8ba1;
+    --app-hover: rgb(238 242 248 / 0.07);
+    --app-selected: rgb(238 242 248 / 0.12);
+    --app-error: #f87171;
+    --app-error-ink: #0b1120;
+    --app-error-hover: #fca5a5;
+    --app-ok: #34d399;
+    --app-ok-wash: rgb(52 211 153 / 0.14);
+    --app-info: #38bdf8;
+    --app-info-wash: rgb(56 189 248 / 0.14);
+    --app-warn: #fbbf24;
+    --app-warn-wash: rgb(251 191 36 / 0.14);
+    --app-scrim: rgb(0 0 0 / 0.62);
+    --app-scrollbar-thumb: rgb(238 242 248 / 0.14);
+    --app-lift: 0 1px 1px rgb(2 6 23 / 0.5), 0 18px 44px -28px rgb(2 6 23 / 0.9);
+  }
+}
+
+/* Bead's skin: francisdesjardins.ca's faces and its brand, over the two base sheets and Bead's
+   overrides of them. The page, the demo and the not-found page take this one copy; the DevTools
+   panel keeps its own, DevTools' look. The light scheme is the root's; the dark one answers to
+   `data-color-scheme`, or to the system where no script set it. */
 
 /* the faces, at `/fonts/`, where beadproto.dev serves the page's: the demo's launcher and its
    static build serve the same files there */
@@ -252,30 +336,6 @@
   --app-flame-wash: rgb(193 53 132 / 0.1);
   --app-ring: #ff69b4;
   --app-glow: 0 0 0 1px rgb(255 105 180 / 0.55), 0 0 32px -10px rgb(255 105 180 / 0.4);
-
-  --app-bg: #f5f2f8;
-  --app-paper: #fdfcfe;
-  --app-text: #17111d;
-  --app-text-secondary: #4a4055;
-  --app-text-tertiary: #6d6278;
-  --app-divider: rgb(23 17 29 / 0.12);
-
-  /* the mark's disc, the mascot's own, so the bar's mark and the mascot are one Moon */
-  --mark-moon: #17111d;
-
-  /* the ground of what is code, an inset in a card; and a refusal's wash */
-  --raised: #f1ecf5;
-  --bad-soft: rgb(185 28 28 / 0.1);
-
-  /* what went well, in the green of code's strings, at 4.5:1 on its own wash over the page */
-  --app-ok: #04694c;
-  --app-ok-wash: rgb(4 105 76 / 0.1);
-
-  /* code's colours, a token's kind each, at 4.5:1 or more on a card and on an inset */
-  --tok-comment: #625770;
-  --tok-keyword: #a62b70;
-  --tok-string: #04694c;
-  --tok-number: #035f91;
 }
 
 /* the light fuchsia cannot carry white: its ink goes dark, its hover brightens */
@@ -289,22 +349,6 @@
   --app-flame-wash: rgb(255 139 196 / 0.14);
   --app-ring: #ffaed5;
   --app-glow: 0 0 0 1px rgb(255 174 213 / 0.5), 0 0 32px -8px rgb(255 174 213 / 0.35);
-
-  --app-bg: #0c0910;
-  --app-paper: #15111c;
-  --app-text: #f2ecf5;
-  --app-text-secondary: #b2a7bf;
-  --app-text-tertiary: #8d8199;
-  --app-divider: rgb(242 236 245 / 0.14);
-  --mark-moon: #15111c;
-
-  --raised: #1c1625;
-  --bad-soft: rgb(248 113 113 / 0.12);
-
-  --tok-comment: #9d91a9;
-  --tok-keyword: #ff8bc4;
-  --tok-string: #34d399;
-  --tok-number: #38bdf8;
 }
 
 /* the system's dark, where no script chose: the not-found page runs none */
@@ -319,42 +363,6 @@
     --app-flame-wash: rgb(255 139 196 / 0.14);
     --app-ring: #ffaed5;
     --app-glow: 0 0 0 1px rgb(255 174 213 / 0.5), 0 0 32px -8px rgb(255 174 213 / 0.35);
-
-    --app-bg: #0c0910;
-    --app-paper: #15111c;
-    --app-text: #f2ecf5;
-    --app-text-secondary: #b2a7bf;
-    --app-text-tertiary: #8d8199;
-    --app-divider: rgb(242 236 245 / 0.14);
-    --mark-moon: #15111c;
-
-    --raised: #1c1625;
-    --bad-soft: rgb(248 113 113 / 0.12);
-
-    --tok-comment: #9d91a9;
-    --tok-keyword: #ff8bc4;
-    --tok-string: #34d399;
-    --tok-number: #38bdf8;
-
-    /* ! base's dark values, which base keys on the attribute alone: each as its dark block has it,
-       which the DevTools panel's tests hold */
-    --app-body: #0b1120;
-    --app-body-edge: #334155;
-    --app-control-border: #7d8ba1;
-    --app-hover: rgb(238 242 248 / 0.07);
-    --app-selected: rgb(238 242 248 / 0.12);
-    --app-error: #f87171;
-    --app-error-ink: #0b1120;
-    --app-error-hover: #fca5a5;
-    --app-ok: #34d399;
-    --app-ok-wash: rgb(52 211 153 / 0.14);
-    --app-info: #38bdf8;
-    --app-info-wash: rgb(56 189 248 / 0.14);
-    --app-warn: #fbbf24;
-    --app-warn-wash: rgb(251 191 36 / 0.14);
-    --app-scrim: rgb(0 0 0 / 0.62);
-    --app-scrollbar-thumb: rgb(238 242 248 / 0.14);
-    --app-lift: 0 1px 1px rgb(2 6 23 / 0.5), 0 18px 44px -28px rgb(2 6 23 / 0.9);
   }
 }
 
@@ -547,15 +555,15 @@ body {
   </head>
   <body>
     <header class="topbar">
-      <a class="brand" href="/" title="Bead’s page"><svg class="mark" viewBox="2.6 4.7 25 25" aria-hidden="true"><circle class="moon" cx="14" cy="18" r="10.5" /><path class="rim" d="M 15.82 7.66 A 10.5 10.5 0 0 1 24.19 15.46" /><circle class="bead" cx="15.94" cy="6.97" r="1.8" /><circle class="bead" cx="21.64" cy="9.81" r="2.5" /><circle class="bead" cx="24.87" cy="15.29" r="1.5" /></svg>Bead</a>
+      <a class="brand" href="/" title="Bead's page"><svg class="mark" viewBox="2.6 4.7 25 25" aria-hidden="true"><circle class="moon" cx="14" cy="18" r="10.5" /><path class="rim" d="M 15.82 7.66 A 10.5 10.5 0 0 1 24.19 15.46" /><circle class="bead" cx="15.94" cy="6.97" r="1.8" /><circle class="bead" cx="21.64" cy="9.81" r="2.5" /><circle class="bead" cx="24.87" cy="15.29" r="1.5" /></svg>Bead</a>
     </header>
     <section>
       <h1>Not found</h1>
-      <p>No page of Bead’s is at this address. <a href="/?lng=en" hreflang="en">Bead’s page</a></p>
+      <p>No page of Bead's is at this address. <a href="/?lng=en" hreflang="en">Bead's page</a></p>
     </section>
     <section lang="fr-CA">
       <h1>Page introuvable</h1>
-      <p>Aucune page de Bead n’est à cette adresse. <a href="/?lng=fr" hreflang="fr">La page de Bead</a></p>
+      <p>Aucune page de Bead n'est à cette adresse. <a href="/?lng=fr" hreflang="fr">La page de Bead</a></p>
     </section>
   </body>
 </html>

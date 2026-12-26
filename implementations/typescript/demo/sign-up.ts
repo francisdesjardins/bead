@@ -8,10 +8,10 @@
 
 // dependencies
 
-import type { IClient } from '../src/client/types';
-import { CredentialScheme, FailureError } from '../src/client/websocket-client';
+import type { IClient } from '../src/client-types';
+import { CredentialScheme, FailureError } from '../src/websocket/websocket-client';
 import { type IReadViolations, type IViolation, violationsOf } from '../src/service/service';
-import { SignUpClient } from './gen/typescript/demo/v1/sign_up_bead';
+import { SignUpClient } from './generated/demo/v1/sign_up_bead';
 import { curlOf, openApiDocument, refusedOf, welcomedOf } from './over-http';
 
 // interfaces
@@ -317,7 +317,7 @@ export const mountSignUp = (client: IClient, { reasonOf }: ISignUpOptions): void
     showRequest();
 
     try {
-      const { welcome } = await requester.signUp(requestOf())(PUBLIC);
+      const { welcome } = await requester.signUp(requestOf(), PUBLIC);
 
       status.textContent = `signed up: ${welcome}`;
       httpAnswer.textContent = welcomedOf(welcome);

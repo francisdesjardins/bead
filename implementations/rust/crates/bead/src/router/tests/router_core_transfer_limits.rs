@@ -9,10 +9,10 @@ use bytes::Bytes;
 use super::locked;
 use super::router_core_transfer_edges::serving;
 use super::router_core_transfer_refusals::pattern;
-use crate::constants::{EnvelopeKind, ProtocolCode, RouterSide};
 use crate::envelope::Envelope;
-use crate::errors::CallError;
-use crate::failure::FailureOrigin;
+use crate::envelope::constants::{EnvelopeKind, ProtocolCode, RouterSide};
+use crate::failures::errors::CallError;
+use crate::failures::failure::FailureOrigin;
 use crate::router::core::{self as router_core, Handler};
 use crate::router::types::{RouterAnswer, RouterLimitsOptions};
 use crate::testing::core_port::{Peer, completed, request_of};
@@ -133,8 +133,11 @@ async fn ends_envelope_too_large_the_call_of_a_server_whose_chunk_bytes_is_large
         receiver
             .owner
             .run(move |state| {
-                router_core::register_resolver(&state.core.resolvers, (&echo(), handler, None))
-                    .expect("echo registered");
+                router_core::register_resolver(
+                    &state.core.resolvers,
+                    (&echo(), handler, (None, &state.core.disposal)),
+                )
+                .expect("echo registered");
             })
             .await
             .expect("the port ready");

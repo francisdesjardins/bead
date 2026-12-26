@@ -13,19 +13,19 @@ use super::{
     MemoryTransportServer, MemoryTransportServerOptions, TRANSPORT_MEMORY,
 };
 use crate::client::ClientOptions;
-use crate::clock::SharedClock;
-use crate::duration::{DurationRefusal, NEVER};
-use crate::errors::{ProgrammerError, Refusal, TransportError};
-use crate::failure::ProcedureAddress;
-use crate::identity::IdentityRefusal;
-use crate::managers::service::{
-    RequestDependencies, RequestOptions, RequestResolverDependencies, Response,
-};
-use crate::payloads::RawCodec;
+use crate::envelope::payloads::RawCodec;
+use crate::failures::errors::{ProgrammerError, Refusal, TransportError};
+use crate::failures::failure::ProcedureAddress;
 use crate::router::types::{
     BoxFuture, ConnectionHandle, RouterError, RouterLimitsOptions, TransportMessage,
 };
+use crate::runtime::clock::SharedClock;
+use crate::runtime::duration::{DurationRefusal, NEVER};
 use crate::server::ServerOptions;
+use crate::service::identity::IdentityRefusal;
+use crate::service::manager::{
+    RequestDependencies, RequestOptions, RequestResolverDependencies, Response,
+};
 use crate::testing::SteppingClock;
 use crate::testing::hexadecimal;
 use crate::testing::pair::{Pair, PairOptions, echo};
@@ -783,7 +783,7 @@ async fn carries_a_transfer_under_its_routers_credit() {
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<RawCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
     pair.client.router().on_debug(Arc::new(
@@ -1238,7 +1238,7 @@ async fn refuses_a_send_or_a_disconnect_unless_open_and_a_send_of_what_is_no_byt
         "nothing moved"
     );
 
-    // * open: a text refused before anything goes, its connection kept
+    // * open: a text refused before anything goes, ahead of its credential, its connection kept
     let connecting = client.connect(&MemoryTransportClientConnectOptions::new(
         ends.server.clone(),
     ));
@@ -1250,6 +1250,7 @@ async fn refuses_a_send_or_a_disconnect_unless_open_and_a_send_of_what_is_no_byt
     let text = client
         .send(TransportMessage {
             data: Bytes::from_static(b"hi"),
+            credential: Some(" padded".to_owned()),
             is_text: true,
             ..TransportMessage::default()
         })
@@ -2453,7 +2454,6 @@ fn message_of_bytes(bytes: &[u8]) -> TransportMessage {
 
 // ── The procedures its connections take (spec 9.11, 9.12) ────────────────────────────────────
 
-// a procedure's address
 const fn address_of(service_id: u16, procedure_id: u16) -> ProcedureAddress {
     ProcedureAddress {
         service_id,

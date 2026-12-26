@@ -3,7 +3,7 @@
 use core::num::NonZeroU16;
 
 use super::super::{EnvelopeHeader, FailureRecord, RequestHeader, write_failure, write_header};
-use crate::constants::FailureScope;
+use crate::envelope::constants::FailureScope;
 use crate::testing::surface::Consumer;
 
 #[test]

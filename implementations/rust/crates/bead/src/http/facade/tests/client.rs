@@ -4,8 +4,8 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::clock::SharedClock;
-use crate::errors::{ResolverError, TransportError};
+use crate::failures::errors::{ResolverError, TransportError};
+use crate::runtime::clock::SharedClock;
 use crate::testing::SteppingClock;
 use crate::testing::closed_port::closed_port;
 use crate::transport::{
@@ -31,7 +31,7 @@ async fn served() -> Served {
         .get_request_resolver(&echo(), text())
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("registered");
     server
@@ -115,7 +115,7 @@ async fn builds_on_an_http_transport_with_the_fetch_it_is_given_one_envelope_per
                 answer_of(
                     200,
                     (
-                        &[("content-type", crate::http::fields::BEAD_MEDIA_TYPE)],
+                        &[("content-type", crate::http::server_fields::BEAD_MEDIA_TYPE)],
                         &result_of(call_id, upper.as_bytes()),
                     ),
                 )
@@ -196,7 +196,7 @@ async fn reads_an_answer_no_larger_than_the_envelope_its_router_takes_and_closes
         answer_of(
             200,
             (
-                &[("content-type", crate::http::fields::BEAD_MEDIA_TYPE)],
+                &[("content-type", crate::http::server_fields::BEAD_MEDIA_TYPE)],
                 &[0; 1_025],
             ),
         )
@@ -337,8 +337,7 @@ async fn connects_disconnects_and_reconnects_through_its_transport_with_the_opti
     served.server.dispose().await.expect("stopped");
 }
 
-// the Rust side's own: dropping its future cancels nothing, and holds nothing once the
-// reconnection settled
+// the Rust side's own: dropping its future cancels nothing
 #[tokio::test]
 async fn a_reconnection_whose_future_is_dropped_leaves_no_task_behind_once_it_settled() {
     let served = served().await;

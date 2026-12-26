@@ -17,7 +17,7 @@ import { participantRecordOf } from '../records';
 export interface ILog {
   /** The records let go before the panel took them, as the hook counted them. */
   dropped: number;
-  /** Participant losses at the hook, during pause and past the panel’s retention. */
+  /** Participant losses at the hook, during pause and past the panel's retention. */
   droppedParticipants: number;
   /** Record kinds skipped by a reader of version 2. */
   skipped: number;
@@ -35,9 +35,6 @@ export interface ILog {
 
 /** What names a log among the JSON documents a person may pick. */
 export const LOG_FORMAT = 'bead-devtools-log';
-
-/** The version of the log's shape, which a change to it moves. */
-export const LOG_VERSION = 1;
 
 // helpers
 

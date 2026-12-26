@@ -2,16 +2,18 @@
 //! a call, each envelope a router sends or takes, and the filter that keeps some of them.
 
 use core::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
-use crate::constants::{CredentialScheme, EnvelopeKind};
+use crate::envelope::constants::{CredentialScheme, EnvelopeKind};
 use crate::envelope::{Credential, EnvelopeHeader, FailureHeader, RequestHeader, ResultHeader};
-use crate::errors::{ProgrammerError, Refusal};
+use crate::failures::errors::{ProgrammerError, Refusal};
 use crate::router::types::ConnectionHandle;
+use crate::runtime::lock::locked;
 
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod metrics;
 pub(crate) mod participant;
 
 /// Keeps the call steps `source` names, passing their error and event to `listener` as given.
@@ -20,9 +22,9 @@ pub(crate) mod participant;
 ///
 /// A [`ProgrammerError`] for a filter whose first value is not a filter.
 pub fn filter_debug(
-    listener: crate::managers::service::DebugListener,
+    listener: crate::service::manager::DebugListener,
     source: DebugFilterSource,
-) -> Result<crate::managers::service::DebugListener, ProgrammerError> {
+) -> Result<crate::service::manager::DebugListener, ProgrammerError> {
     let keeper = FilterKeeper::new(source)?;
     Ok(Arc::new(move |error, event| {
         if keeper.keeps_call(&CallAsked {
@@ -546,10 +548,14 @@ impl FilterKeeper {
     // the filter compiled now: a function asked again, its filter compiled again when it gives
     // another that holds, the last that held kept otherwise
     fn now(&self) -> Compiled {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        // ! asked with no lock held: a function that causes an event is asked again within itself
+        let next = match &self.source {
+            DebugFilterSource::Given(_) => None,
+            DebugFilterSource::Function(function) => function().ok(),
+        };
+        let mut kept = locked(&self.kept);
 
-        if let DebugFilterSource::Function(function) = &self.source
-            && let Ok(next) = function()
+        if let Some(next) = next
             && next != kept.given
         {
             // * a filter that stops holding leaves the last that held, asked again at the next event

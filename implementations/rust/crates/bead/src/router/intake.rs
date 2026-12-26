@@ -4,17 +4,14 @@
 //! paused, and resumed once both counts are at half their bound or below, as a pipe's writer pauses
 //! at one threshold and resumes at another. What the router does of its own never meets the count.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
-use crate::ordered::Ordered;
 use crate::router::types::{ConnectionHandle, IntakeLimits};
+use crate::runtime::lock::locked;
+use crate::runtime::ordered::Ordered;
 
 #[cfg(test)]
 mod tests;
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 // one connection's untaken envelopes, their bytes, and whether its transport is paused
 #[derive(Debug, Clone, Copy, Default)]

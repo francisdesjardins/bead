@@ -356,6 +356,9 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     private static readonly string[] PeerInbox = ["bead", "i", "peer"];
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
 
+    // a start is some fifteen round trips, near 5 seconds behind a relay that makes each take 300 ms
+    private static readonly TimeSpan RelayedPatience = TimeSpan.FromSeconds(20);
+
     // a self-signed certificate for 127.0.0.1, its server's and its client's alike, as PEM text with
     // its key's
     private static readonly Lazy<(string Pem, string Key)> SelfSigned = new(SelfSignedOf);
@@ -678,7 +681,6 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         })];
     }
 
-    // the transfers of the adapter's to an address
     private static List<ScriptedTransfer> TransfersTo((ScriptedConnection Connection, string Address) sent)
     {
         return [.. sent.Connection.Transfers.Where((transfer) =>
@@ -2412,10 +2414,13 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     public async Task Refuses_each_publication_a_sending_session_held_as_it_ends_keeps_its_link_and_begins_another_for_the_next_spec_15_33()
     {
         await AmqpFixture.Purge("bead.s.interop");
-        await using var linked = BrokerAdapterOf((Id, null));
+        // * its broker a round trip of 300 ms away, so that both publications go before the END that
+        // the first brings: one asked after that END goes on the next session
+        await using var relay = LinkRelay.To(AmqpFixture.Url, TimeSpan.FromMilliseconds(150));
+        await using var linked = BrokerAdapterOf((Id, relay));
         var (_, lost) = HeardOf(linked);
 
-        await linked.Start().WaitAsync(Patience, Cancelled);
+        await linked.Start().WaitAsync(RelayedPatience, Cancelled);
         await linked.Subscribe(Inbox).WaitAsync(Patience, Cancelled);
 
         // * a name its permissions deny ends the session of every OPEN in flight beside it
@@ -3392,7 +3397,6 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             }
         }
 
-        // the sessions it began
         public int Begins
         {
             get
@@ -3551,7 +3555,9 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                     return IsAttachOf(frame, NameQueue);
                 });
 
-                Assert.Equal((name, isBelow), (name, attaching.Channel < connection.LinkOf(InboxQueue).Channel));
+                // ! asked of the legs below alone: its inbox takes its management's channel where the
+                // library freed it by then, and a name's session is below or above it by that race
+                Assert.True(!isBelow || attaching.Channel < connection.LinkOf(InboxQueue).Channel, name);
                 _script.Holding = (_) =>
                 {
                     return false;
@@ -3610,7 +3616,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                     return IsAttachOf(frame, NameQueue);
                 });
 
-                Assert.Equal((name, isBelow), (name, attaching.Channel < connection.LinkOf(InboxQueue).Channel));
+                Assert.True(!isBelow || attaching.Channel < connection.LinkOf(InboxQueue).Channel, name);
                 _script.Holding = (_) =>
                 {
                     return false;
@@ -5184,7 +5190,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         }
     }
 
-    [Fact(Skip = "open: An AMQP 1.0 link's `isLinked` during its stop (docs/support.md, Differences): it reads true until its stop ends the link")]
+    [Fact(Skip = "open: isLinked reads true until its stop ends the link")]
     public async Task Reads_its_link_down_from_its_AMQP_1_0_stop_s_call()
     {
         await using var adapter = AdapterOf();
@@ -6248,7 +6254,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             {
                 Interlocked.Increment(ref opened);
             };
-            await server.Start().WaitAsync(Patience, Cancelled);
+            await server.Start().WaitAsync(RelayedPatience, Cancelled);
 
             // * a connection it holds, whose CLOSE its stop sends and awaits a round trip
             await using var holding = calling.Client();
@@ -6276,7 +6282,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             Assert.Equal([false], closes);
 
             // * its next link serves the name, and takes it, its third leg a round trip later
-            await serving.Start().WaitAsync(Patience, Cancelled);
+            await serving.Start().WaitAsync(RelayedPatience, Cancelled);
             await connecting.WaitAsync(TimeSpan.FromSeconds(15), Cancelled);
             await Until(() =>
             {

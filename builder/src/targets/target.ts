@@ -105,15 +105,6 @@ export const marksDeprecation = (service: IServiceEntry): boolean => {
   );
 };
 
-/** Whether a procedure of `service` binds a message, which the target's generator of messages writes. */
-export const bindsMessages = (service: IServiceEntry): boolean => {
-  return service.procedures.some((procedure) => {
-    return [procedure.request, procedure.result, procedure.notification].some((binding) => {
-      return binding?.encoding === 'proto';
-    });
-  });
-};
-
 /** The source a header names for a service declared in `protoFile`, or in the blueprint alone. */
 export const sourceNameOf = (sources: SourceNames, protoFile: string | undefined): string => {
   if ('blueprint' in sources) {

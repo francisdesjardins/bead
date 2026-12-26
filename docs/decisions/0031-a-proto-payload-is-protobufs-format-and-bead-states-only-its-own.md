@@ -300,7 +300,7 @@ library read it. Each library gives a map's entry that held no value its value's
 one deeper than the wire nests, so an entry 100 deep below the top one that holds no value reads,
 and the message read is refused when written back, as each library writes the value it gave. The
 `protobuf-conformance` differential found it, and every side holds it alike:
-`reads a map’s entry 100 deep that holds no value, and refuses to write the value its library gives it`.
+`reads a map's entry 100 deep that holds no value, and refuses to write the value its library gives it`.
 
 **A `proto` codec's refusal says its reason**, `not its message`, `nested past 100` or
 `a required field unset`, in 17.2's words, as
@@ -415,7 +415,7 @@ library: a string holding a surrogate alone, given to a writer.
 **Each side's tests generate `Probe` with their stock generator**: the TypeScript side with
 protoc-gen-es run by buf, both from npm (`@bufbuild/protobuf`, `@bufbuild/protoc-gen-es`,
 `@bufbuild/buf`, development dependencies), its output,
-`src/router/shared/__tests__/codecs_pb.ts`, committed and held to what buf writes by `yarn check`;
+`src/envelope/__tests__/codecs_pb.ts`, committed and held to what buf writes by `yarn check`;
 the C# side with Grpc.Tools' `<Protobuf Include>` in `Bead.Core.Tests`, beside Google.Protobuf,
 generated at each build. Each plays the rows through the runtime codec generated code calls,
 `protoCodecOf` and `ProtoCodecs.Of`, the check of the records, the bound and the required walk

@@ -7,6 +7,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -14,6 +15,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
 
@@ -647,7 +649,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         _clock = _options.Clock ?? _platform;
         _listeners = new ListenerGuard((reason, connectionHandle) =>
         {
-            ListenerGuard.TellError(Error, (reason, connectionHandle ?? ""));
+            ListenerGuard.TellError(Error, (reason, connectionHandle));
         });
         _exchange = new HttpRequestExchange<Drawn>(new HttpRequestExchange<Drawn>.Port
         {
@@ -715,14 +717,17 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     /// begun, before its unclean <see cref="Close"/>, so a listener that throws keeps nothing open; or
     /// what a listener of its events threw, as it threw, the transport going on as if it returned.
     /// Never a client gone, an exchange lost, or a connection closed past its exchange or inactivity
-    /// timeout, which its unclean <see cref="Close"/> tells. With an empty handle for a throw of a
+    /// timeout, which its unclean <see cref="Close"/> tells. With no handle for a throw of a
     /// <see cref="Refusal"/> listener alone, which names no connection; never the server's own
     /// failure, as the TypeScript side's can be: Kestrel tells a failure of its own only to its logs.
     /// </summary>
-    public event Action<Exception, string>? Error;
+    public event Action<Exception, string?>? Error;
 
     /// <summary>Each application a start builds, as it is built: the tests' way to read what it set on Kestrel.</summary>
     internal event Action<WebApplication>? Built;
+
+    /// <summary>What a start awaits once its host listens, before it settles: the tests' way to hold it there.</summary>
+    internal Func<Task>? Bound { get; set; }
 
     /// <summary>
     /// What each connection Kestrel takes goes through before its exchanges: the tests' way to stall
@@ -881,16 +886,20 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     /// <summary>
     /// Listens, and gives where. Refused with an <see cref="ObjectDisposedException"/> once disposed,
     /// its state kept; then with an <see cref="InvalidOperationException"/> unless Uninitialized or
-    /// Closed; one that fails ends Closed, ready to start again.
+    /// Closed; one that fails ends Closed, ready to start again. It takes no connection before it
+    /// settled. It fails with an <see cref="IOException"/> when a stop or a dispose comes as it
+    /// starts, once that settled, its port free.
     /// </summary>
     public Task<TransportServerAddress> Start(TransportServerStartOptions? options = null)
     {
         var start = options ?? new TransportServerStartOptions();
 
-        return _life.Start(() =>
-        {
-            return Starting((start, start.CancellationToken));
-        });
+        return _life.Start(
+            (ending) =>
+            {
+                return Starting((start, ending));
+            },
+            start.CancellationToken);
     }
 
     /// <summary>
@@ -898,7 +907,8 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     /// stops listening; it ends Closed. From its start it draws no connection and holds none: a
     /// connect is refused 503, busy, and an exchange that presents a token is answered the 404 marked
     /// connection-unknown (spec 15.7). It settles at once when Uninitialized or Closed; a second
-    /// stop shares the stop under way; one while starting is an <see cref="InvalidOperationException"/>.
+    /// stop shares the stop under way; one that comes as it starts ends that start, which fails with an
+    /// <see cref="IOException"/>.
     /// </summary>
     public Task Stop()
     {
@@ -926,6 +936,11 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         _isSecure = _options.Secure ?? TransportSecurity.IsSecure((_options.Certificate is not null, address));
         _application = application;
 
+        if (Bound is { } held)
+        {
+            await held();
+        }
+
         return new TransportServerAddress(address, port);
     }
 
@@ -939,6 +954,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         {
             var builder = WebApplication.CreateSlimBuilder();
 
+            builder.Services.AddSingleton<IHostLifetime, QuietHostLifetime>();
             builder.Logging.ClearProviders();
             builder.WebHost.ConfigureKestrel((kestrel) =>
             {
@@ -1028,7 +1044,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         return Task.FromResult(true);
     }
 
-    /// <summary>As <see cref="Stop"/>: a server's facade stops its transport with it.</summary>
+    /// <summary>As <see cref="Stop"/>, by the name every server's transport has.</summary>
     public Task Shutdown()
     {
         return Stop();
@@ -1082,16 +1098,18 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     /// it went out; anything else — a late answer too — waits in the outbox of a connection whose
     /// client listens, and is refused with an <see cref="InvalidOperationException"/> on one whose
     /// client does not, but for an answer, which goes nowhere. A connection it does not hold takes
-    /// nothing, and says nothing. Neither carries a credential.
+    /// nothing, and says nothing. A text message, or one too short for an envelope, is an
+    /// <see cref="ArgumentException"/>, whichever connection it is given for (spec 15.1). Neither carries a credential.
     /// </summary>
     public Task Send(TransportMessage message, string connectionHandle)
     {
         // neither carries a credential: its router fails a command that presents one before it goes
         var bytes = message.Bytes;
 
-        if (bytes.Length < HttpTransport.PrefixBytes)
+        // ! judged ahead of its handle, so a text is refused whether or not its peer has just gone
+        if (message.IsText || bytes.Length < HttpTransport.PrefixBytes)
         {
-            return Task.FromException(new ArgumentException("an HTTP exchange carries one envelope, as bytes", nameof(message)));
+            return Task.FromException(new ArgumentException(HttpTransport.EnvelopeRefused, nameof(message)));
         }
 
         var kind = (EnvelopeKind)bytes.Span[1];
@@ -1290,7 +1308,10 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         // linger included, whether it ends, throws or is cut
         var session = _sessions.GetValueOrDefault(context.Connection.Id);
 
+        var hold = new SessionHold(session);
+
         session?.Begin();
+        context.Features.Set(hold);
 
         try
         {
@@ -1317,7 +1338,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         }
         finally
         {
-            session?.End();
+            hold.End();
         }
     }
 
@@ -1360,13 +1381,14 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
 
     // * an answer's bytes written at its pace (spec 15.12): given the longer of its grace and its
     // bytes at the rate, judged each second on its platform's clock, since what it bounds is the
-    // platform's socket; its socket still holding them past that, its exchange is aborted, and
-    // true. A rate of 0 holds none. Kestrel drops a write to a client gone without a word, before
-    // its abort is told: a flush that finds nothing reading says the answer never went out whole,
-    // an IOException
-    private static async Task<bool> WritePaced(HttpContext context, (ReadOnlyMemory<byte> Bytes, (int BytesPerSecond, TimeSpan Grace, TimeProvider Platform) Pace) answer)
+    // platform's socket; its socket still holding them past that, its exchange is aborted, its
+    // session's timer let go and its loss told at once, and true once the write settled, which a
+    // socket that takes nothing may hold until its session ends. A rate of 0 holds none. Kestrel
+    // drops a write to a client gone without a word, before its abort is told: a flush that finds
+    // nothing reading says the answer never went out whole, an IOException
+    private static async Task<bool> WritePaced(HttpContext context, PacedAnswer answer)
     {
-        var (bytes, (bytesPerSecond, grace, platform)) = answer;
+        var bytes = answer.Bytes;
         var isLate = false;
         long unsent = bytes.Length;
 
@@ -1374,6 +1396,8 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         {
             Volatile.Write(ref isLate, true);
             context.Abort();
+            context.Features.Get<SessionHold>()?.End();
+            answer.Lost();
         }
 
         long Unsent()
@@ -1381,7 +1405,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             return Interlocked.Read(ref unsent);
         }
 
-        var pace = new SendPace((Late, Unsent), new SendPaceOptions { MinimumSendBytesPerSecond = bytesPerSecond, SendGracePeriod = grace, Clock = platform });
+        var pace = new SendPace((Late, Unsent), new SendPaceOptions { MinimumSendBytesPerSecond = answer.BytesPerSecond, SendGracePeriod = answer.Grace, Clock = answer.Platform, Queue = QueueOf(context) });
 
         pace.Hand(bytes.Length);
 
@@ -1401,10 +1425,19 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         finally
         {
             Interlocked.Exchange(ref unsent, 0);
-            pace.Stop();
+
+            // ! a drop its timer began reads the request, which Kestrel disposes of as the exchange
+            // returns: a timer that throws there ends the process
+            await pace.End();
         }
 
         return Volatile.Read(ref isLate);
+    }
+
+    // the answers its connection carries: over HTTP/1.1 Kestrel serves one at a time
+    private static SendQueue? QueueOf(HttpContext context)
+    {
+        return context.Features.Get<IConnectionItemsFeature>() is { } connection ? SendQueue.Of(connection) : null;
     }
 
     // ! a connection dropped behind a bound of its own (spec 15.9, 15.12), its exchange lost, as an
@@ -1582,9 +1615,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             return;
         }
 
-        // once its stop began it holds no connection: the token is not looked up, and nothing of the
-        // exchange is handed on, as the stop answers each listen it holds
-        if (_life.IsStopping)
+        // before its start settled and once its stop began it holds no connection: the token is not
+        // looked up, and nothing of the exchange is handed on, as the stop answers each listen it holds
+        if (!_life.IsOpen)
         {
             await Finish(context, Unknown);
 
@@ -1648,8 +1681,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         lock (_gate)
         {
             // ! judged under the lock, as a stop's snapshot of what it closes is taken under it: one
-            // drawn as a stop began is refused, busy, never left registered and never closed
-            if (!_life.IsStopping && _drawn.Count < _options.MaximumConnections && _perAddress.GetValueOrDefault(address) < _options.MaximumConnectionsPerAddress)
+            // drawn as a stop began is refused, busy, never left registered and never closed; as is
+            // one that comes before the start settled
+            if (_life.IsOpen && _drawn.Count < _options.MaximumConnections && _perAddress.GetValueOrDefault(address) < _options.MaximumConnectionsPerAddress)
             {
                 _ordinal += 1;
                 connection = new Drawn(
@@ -2218,10 +2252,13 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
 
                 // ! at its pace: past it, an answer that could not be written, its exchange lost, its
                 // connection dropped at both ends, reported (spec 15.7, 15.12)
-                if (await WritePaced(context, (ending.Bytes, (_options.MinimumSendBytesPerSecond, _options.SendGracePeriod, _platform))))
+                void Lost()
                 {
                     Drop((connection, ServerBounds.LateOf((_options.MinimumSendBytesPerSecond, _options.SendGracePeriod))));
+                }
 
+                if (await WritePaced(context, new PacedAnswer { Bytes = ending.Bytes, Lost = Lost, BytesPerSecond = _options.MinimumSendBytesPerSecond, Grace = _options.SendGracePeriod, Platform = _platform }))
+                {
                     return;
                 }
 
@@ -2550,6 +2587,21 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         // * its gate: the envelopes read whole while its router paused it, each handed on once
         // resumed, in order, or told it is gone with it (spec 15.12); under its own lock
         public TransportHold<Gated> Gate { get; } = new();
+    }
+
+    // an answer's bytes, the pace they are held to on their platform's clock, and what is told once
+    // they are past it
+    private sealed record PacedAnswer
+    {
+        public required ReadOnlyMemory<byte> Bytes { get; init; }
+
+        public required int BytesPerSecond { get; init; }
+
+        public required TimeSpan Grace { get; init; }
+
+        public required TimeProvider Platform { get; init; }
+
+        public required Action Lost { get; init; }
     }
 
     // an envelope at its connection's gate, and what its hand-on came to, once it came

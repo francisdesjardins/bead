@@ -1,8 +1,9 @@
 {
   // What a consumer of the runtime's sources must set, and nothing of the house's else: a project
-  // outside this repository compiles the runtime's `.ts` under its own options, and this is all of
-  // them. `yarn check` compiles the example under it in both message modes, so the day the runtime
-  // asks a consumer one more thing, the check fails here.
+  // that takes the package from a checkout, as this one does by its `portal:`, compiles the runtime's
+  // `.ts` under its own options, and this is all of them. A release's package holds JavaScript with
+  // its declarations. `yarn check` compiles the example under it, so the day the runtime asks a
+  // consumer one more thing, the check fails here.
   "compilerOptions": {
     // a consumer's usual strictness
     "strict": true,

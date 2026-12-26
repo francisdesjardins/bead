@@ -10,20 +10,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::client::Client;
-use crate::constants::{ProcedureKind, ProtocolCode, RouterSide};
-use crate::errors::{CallError, ProgrammerError};
-use crate::failure::{Failure, ProcedureAddress};
-use crate::identity::Procedure;
-use crate::managers::service::{
-    Command, Lookup, Notification, NotificationDependencies, NotificationResolverDependencies,
-    NotificationResolverOf, Notifier, Request, RequestDependencies, RequestResolverDependencies,
-    ResolverCallback, ServiceManagerClient, Validate,
-};
-use crate::payloads::PayloadCodec;
-use crate::router::admissions::{BeforeRequest, CALL_IN_NO_SESSION, require_session};
+use crate::credentials::admissions::{BeforeRequest, CALL_IN_NO_SESSION, require_session};
+use crate::envelope::constants::{ProcedureKind, ProtocolCode, RouterSide};
+use crate::envelope::payloads::PayloadCodec;
+use crate::failures::errors::{CallError, ProgrammerError};
+use crate::failures::failure::{Failure, ProcedureAddress};
 use crate::router::core::AdmissionRequest;
 use crate::server::Server;
+use crate::service::identity::Procedure;
+use crate::service::manager::{
+    CommandRequester, Lookup, Notification, NotificationDependencies,
+    NotificationResolverDependencies, NotificationResolverOf, Notifier, Request,
+    RequestDependencies, RequestResolverDependencies, ResolverCallback, ServiceManagerClient,
+    Validate,
+};
 
+pub(crate) mod generated_code;
+pub(crate) mod identity;
+pub(crate) mod manager;
 #[cfg(test)]
 mod tests;
 
@@ -385,7 +389,7 @@ type CommandMaker =
     Arc<dyn Fn(&Server, (bool, bool)) -> Result<Made, ProgrammerError> + Send + Sync>;
 
 // what registers a resolver on the server offered, and gives its notifier, when it notifies
-type Binder = Arc<dyn Fn(&Server, &Bound) -> Result<Option<Made>, ProgrammerError> + Send + Sync>;
+type Binder = Box<dyn FnOnce(&Server, &Bound) -> Result<Option<Made>, ProgrammerError> + Send>;
 
 // how a client side makes what calls a procedure its server answers
 #[derive(Clone, Copy)]
@@ -598,8 +602,9 @@ struct Inner {
     procedures: Vec<ServiceProcedure>,
     bound: Bound,
     validates: bool,
-    // each resolver registered, by its procedure's address, in the order registered
-    binders: Vec<(ProcedureAddress, Binder)>,
+    // each resolver registered, by its procedure's address, in the order registered. ! It is moved
+    // to the server offered, since it may hold what this service sends, which holds this service
+    binders: Vec<(ProcedureAddress, Option<Binder>)>,
     offered: Option<Server>,
     // ! by address, never by name: two procedures of one list may have one name
     commands: BTreeMap<ProcedureAddress, Made>,
@@ -743,9 +748,10 @@ impl ServiceServer {
     fn add(
         &self,
         (procedure, kind, descriptor): (&Procedure, ProcedureKind, &Made),
-        binder: &Binder,
+        binder: Binder,
     ) -> Result<(), ProgrammerError> {
         let address = procedure.address();
+        let mut binder = Some(binder);
         let (offered, bound) = {
             let mut inner = locked(&self.inner);
             let is_answered = inner.procedures.iter().any(|known| {
@@ -767,15 +773,29 @@ impl ServiceServer {
                 )));
             }
 
-            inner.binders.push((address, Arc::clone(binder)));
+            let kept = if inner.offered.is_none() {
+                binder.take()
+            } else {
+                None
+            };
+
+            inner.binders.push((address, kept));
 
             (inner.offered.clone(), inner.bound.clone())
         };
 
         if let Some(server) = offered
-            && let Some(notifier) = binder(&server, &bound)?
+            && let Some(binder) = binder
         {
-            locked(&self.inner).notifiers.insert(address, notifier);
+            let registered = binder(&server, &bound).map(|notifier| {
+                if let Some(notifier) = notifier {
+                    locked(&self.inner).notifiers.insert(address, notifier);
+                }
+            });
+
+            drop(self.unneeded_hooks());
+
+            return registered;
         }
 
         Ok(())
@@ -802,18 +822,18 @@ impl ServiceServer {
         let procedure = descriptor.procedure().clone();
         let identity: Made = Arc::<DescriptorInit<Req, Res>>::clone(&descriptor.init);
         let descriptor = descriptor.clone();
-        let binder: Binder = Arc::new(move |server: &Server, bound: &Bound| {
+        let binder: Binder = Box::new(move |server: &Server, bound: &Bound| {
             let (dependencies, listed) = dependencies_of(&descriptor, bound);
 
             server
                 .services()
                 .get_request_resolver(descriptor.procedure(), dependencies)?
-                .register((Arc::clone(&callback), Some(listed)), false)?;
+                .register((callback, Some(listed)), false)?;
 
             Ok(None)
         });
 
-        self.add((&procedure, ProcedureKind::Request, &identity), &binder)
+        self.add((&procedure, ProcedureKind::Request, &identity), binder)
     }
 
     /// Registers `callback` as the resolver of `descriptor`'s procedure that notifies.
@@ -838,7 +858,7 @@ impl ServiceServer {
         let procedure = descriptor.descriptor.procedure().clone();
         let identity: Made = Arc::<DescriptorInit<Req, Res>>::clone(&descriptor.descriptor.init);
         let descriptor = descriptor.clone();
-        let binder: Binder = Arc::new(move |server: &Server, bound: &Bound| {
+        let binder: Binder = Box::new(move |server: &Server, bound: &Bound| {
             let (dependencies, listed) = dependencies_of(&descriptor.descriptor, bound);
             let resolver: NotificationResolverOf<Req, Res, Not> =
                 server.services().get_notification_resolver(
@@ -848,15 +868,14 @@ impl ServiceServer {
                         (*descriptor.notification).clone(),
                     ),
                 )?;
-            let notifier: Notifier<Not> =
-                resolver.register((Arc::clone(&callback), Some(listed)))?;
+            let notifier: Notifier<Not> = resolver.register((callback, Some(listed)))?;
 
             let made: Made = Arc::new(notifier);
 
             Ok(Some(made))
         });
 
-        self.add((&procedure, ProcedureKind::Notifies, &identity), &binder)
+        self.add((&procedure, ProcedureKind::Notifies, &identity), binder)
     }
 
     /// Offers the service on `server`: its commands made, its resolvers registered.
@@ -878,15 +897,32 @@ impl ServiceServer {
 
             (
                 inner.procedures.clone(),
-                inner.binders.clone(),
+                inner
+                    .binders
+                    .iter_mut()
+                    .filter_map(|(address, binder)| Some((*address, binder.take()?)))
+                    .collect::<Vec<_>>(),
                 inner.bound.clone(),
                 inner.validates,
             )
         };
+        let offered = self
+            .make_commands(server, (&procedures, (validates, bound.fail_fast)))
+            .and_then(|()| self.register_all(server, (binders, &bound)));
 
-        for described in &procedures {
+        drop(self.unneeded_hooks());
+
+        offered
+    }
+
+    fn make_commands(
+        &self,
+        server: &Server,
+        (procedures, judging): (&[ServiceProcedure], (bool, bool)),
+    ) -> Result<(), ProgrammerError> {
+        for described in procedures {
             if let Some(make) = &described.command {
-                let made = make(server, (validates, bound.fail_fast))?;
+                let made = make(server, judging)?;
 
                 locked(&self.inner)
                     .commands
@@ -894,13 +930,48 @@ impl ServiceServer {
             }
         }
 
+        Ok(())
+    }
+
+    fn register_all(
+        &self,
+        server: &Server,
+        (binders, bound): (Vec<(ProcedureAddress, Binder)>, &Bound),
+    ) -> Result<(), ProgrammerError> {
         for (address, binder) in binders {
-            if let Some(notifier) = binder(server, &bound)? {
+            if let Some(notifier) = binder(server, bound)? {
                 locked(&self.inner).notifiers.insert(address, notifier);
             }
         }
 
         Ok(())
+    }
+
+    // ! the hooks no procedure left without a resolver names, taken out, since the resolvers they
+    // admit hold them: the caller drops them with this service's lock let go of, a drop being the
+    // application's code
+    fn unneeded_hooks(&self) -> BTreeMap<&'static str, AdmissionHook> {
+        let mut inner = locked(&self.inner);
+        let needed: Vec<&'static str> = inner
+            .procedures
+            .iter()
+            .filter(|described| {
+                !inner
+                    .binders
+                    .iter()
+                    .any(|(held, _)| *held == described.procedure.address())
+            })
+            .filter_map(|described| match described.admission {
+                AdmissionRule::Hook(name) => Some(name),
+                AdmissionRule::None | AdmissionRule::Session => None,
+            })
+            .collect();
+
+        inner
+            .bound
+            .hooks
+            .extract_if(.., |name, _| !needed.contains(name))
+            .collect()
     }
 
     // the lookup of what is made of `descriptor`'s procedure, a procedure of `kind` this service
@@ -948,15 +1019,18 @@ impl ServiceServer {
     pub fn command_of<Req, Res>(
         &self,
         descriptor: &Descriptor<Req, Res>,
-    ) -> Result<Command<Req, Res>, ProgrammerError>
+    ) -> Result<CommandRequester<Req, Res>, ProgrammerError>
     where
         Req: PayloadCodec,
         Res: PayloadCodec,
     {
         let looking = self.looking(descriptor, ProcedureKind::Command)?;
 
-        Ok(Lookup::<Command<Req, Res>>::current(&looking)
-            .unwrap_or_else(|| Command::looked(descriptor.procedure().clone(), Arc::new(looking))))
+        Ok(
+            Lookup::<CommandRequester<Req, Res>>::current(&looking).unwrap_or_else(|| {
+                CommandRequester::looked(descriptor.procedure().clone(), Arc::new(looking))
+            }),
+        )
     }
 
     /// The notifier of the procedure `descriptor` describes, given before the service is offered:
@@ -1000,6 +1074,56 @@ impl ServiceServer {
             })
             .map(|described| described.procedure.clone())
             .collect()
+    }
+}
+
+// ── What a service sends ─────────────────────────────────────────────────────────────────────
+
+/// What a service sends one connection: its commands and its notifications.
+#[derive(Debug, Clone)]
+pub struct ServiceConnection<Commands, Notifiers> {
+    command: Commands,
+    notify: Notifiers,
+}
+
+impl<Commands, Notifiers> ServiceConnection<Commands, Notifiers> {
+    /// The service's commands and its notifiers, each to that connection already.
+    #[must_use]
+    pub const fn new(command: Commands, notify: Notifiers) -> Self {
+        Self { command, notify }
+    }
+
+    /// The service's commands, each to that connection.
+    #[must_use]
+    pub const fn command(&self) -> &Commands {
+        &self.command
+    }
+
+    /// Notifies each procedure's subscriptions on that connection.
+    #[must_use]
+    pub const fn notify(&self) -> &Notifiers {
+        &self.notify
+    }
+}
+
+/// What a service sends several connections: its notifications, since a command waits for the
+/// answer of one.
+#[derive(Debug, Clone)]
+pub struct ServiceConnections<Notifiers> {
+    notify: Notifiers,
+}
+
+impl<Notifiers> ServiceConnections<Notifiers> {
+    /// The service's notifiers, each to those connections already.
+    #[must_use]
+    pub const fn new(notify: Notifiers) -> Self {
+        Self { notify }
+    }
+
+    /// Notifies each procedure's subscriptions on those connections.
+    #[must_use]
+    pub const fn notify(&self) -> &Notifiers {
+        &self.notify
     }
 }
 

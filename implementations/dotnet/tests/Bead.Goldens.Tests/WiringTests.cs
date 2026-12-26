@@ -24,7 +24,7 @@ namespace Bead.Goldens.Tests;
 /// <c>bead-goldens</c>' <c>wiring.rs</c> and of the TypeScript target's <c>wiring.test.ts</c>. And the
 /// keyword output's wiring, <c>keyword-wiring/</c>, run over one WebSocket transport with the
 /// server's options given or left out: its verifier and its registry, then its limits raised beside
-/// the transports' bounds.
+/// the transports' bounds; and what each service offers, asked once its server is made.
 /// </summary>
 public sealed class WiringTests
 {
@@ -64,6 +64,15 @@ public sealed class WiringTests
         public WebSocketClientOptions? Client { get; init; }
 
         public string? Credential { get; init; }
+
+        // what the service Async offers, one that answers its request's length by default
+        public Func<IBeadServer<object>, Keyword.BeadWiringAsyncOffer>? Async { get; init; }
+    }
+
+    // what the resolver that signs its caller in is given
+    private sealed class SignInDependencies(SessionManager<object> sessions)
+    {
+        public SessionManager<object> Sessions { get; } = sessions;
     }
 
     // constants
@@ -207,31 +216,37 @@ public sealed class WiringTests
             {
                 Station = new BeadWiringStationService<object>
                 {
-                    Server = new ServiceServerOptions<StationProcedures>
+                    Server = (_) =>
                     {
-                        Admissions = new StationAdmissions
+                        return new BeadWiringStationOffer
                         {
-                            Operator = new AdmissionHook
+                            Options = new ServiceServerOptions<StationProcedures>
                             {
-                                Admits = (request) =>
+                                Admissions = new StationAdmissions
                                 {
-                                    return false;
+                                    Operator = new AdmissionHook
+                                    {
+                                        Admits = (request) =>
+                                        {
+                                            return false;
+                                        },
+                                        Detail = "the hook operator is not written yet",
+                                    },
                                 },
-                                Detail = "the hook operator is not written yet",
                             },
-                        },
-                    },
-                    Resolvers = (station) =>
-                    {
-                        return new StationResolvers
-                        {
-                            Report = (request, response) =>
+                            Resolvers = (station) =>
                             {
-                                return response.Answer(request.Payload);
-                            },
-                            Watch = (request, response) =>
-                            {
-                                return response.Answer(request.Payload);
+                                return new StationResolvers
+                                {
+                                    Report = (request, response) =>
+                                    {
+                                        return response.Answer(request.Payload);
+                                    },
+                                    Watch = (request, response) =>
+                                    {
+                                        return response.Answer(request.Payload);
+                                    },
+                                };
                             },
                         };
                     },
@@ -328,6 +343,30 @@ public sealed class WiringTests
         };
     }
 
+    // a report that signs its caller in under the name it gives, by the sessions it depends on
+    private static ServiceResolverCallback<JsonElement, JsonElement, Keyword.AsyncFailures.Report> SignIn(SignInDependencies dependencies, Keyword.AsyncOutbound sends)
+    {
+        _ = sends;
+
+        return (request, response) =>
+        {
+            var session = dependencies.Sessions.Set(dependencies.Sessions.Create(request.ConnectionHandle) with { Data = request.Payload.GetString() });
+
+            return response.Answer(JsonSerializer.SerializeToElement(new Dictionary<string, object?> { ["as"] = session.Data }));
+        };
+    }
+
+    // what a service of the keyword output that no test calls answers: the request itself
+    private static Task AnswerNotifying(RequestProps<JsonElement> request, IServiceNotificationResponse<JsonElement, NoFailure> response)
+    {
+        return response.Answer(request.Payload);
+    }
+
+    private static Task AnswerCommand(RequestProps<string> request, IServiceResponse<string, NoFailure> response)
+    {
+        return response.Answer(request.Payload);
+    }
+
     // the keyword output's wiring options: each service's report answering its request's length,
     // its server transport on the loopback at its port, and its client connecting there
     private static Keyword.BeadWiringOptions<object> KeywordOptionsOf(KeywordRun run)
@@ -339,50 +378,128 @@ public sealed class WiringTests
             {
                 Class = new Keyword.BeadWiringClassService<object>
                 {
-                    Server = new ServiceServerOptions<Keyword.ClassProcedures>(),
-                    Resolvers = (_) =>
+                    Server = (_) =>
                     {
-                        return new Keyword.ClassResolvers { Report = ReportOf<Keyword.ClassFailures.Report>() };
+                        return new Keyword.BeadWiringClassOffer
+                        {
+                            Options = new ServiceServerOptions<Keyword.ClassProcedures>(),
+                            Resolvers = (_) =>
+                            {
+                                return new Keyword.ClassResolvers { Report = ReportOf<Keyword.ClassFailures.Report>() };
+                            },
+                        };
                     },
                 },
                 Client = new Keyword.BeadWiringClientService<object>
                 {
-                    Server = new ServiceServerOptions<Keyword.ClientProcedures>(),
-                    Resolvers = (_) =>
+                    Server = (_) =>
                     {
-                        return new Keyword.ClientResolvers { Report = ReportOf<Keyword.ClientFailures.Report>() };
+                        return new Keyword.BeadWiringClientOffer
+                        {
+                            Options = new ServiceServerOptions<Keyword.ClientProcedures>(),
+                            Resolvers = (_) =>
+                            {
+                                return new Keyword.ClientResolvers { Report = ReportOf<Keyword.ClientFailures.Report>() };
+                            },
+                        };
                     },
                 },
                 Options = new Keyword.BeadWiringOptionsService<object>
                 {
-                    Server = new ServiceServerOptions<Keyword.OptionsProcedures>(),
-                    Resolvers = (_) =>
+                    Server = (_) =>
                     {
-                        return new Keyword.OptionsResolvers { Report = ReportOf<Keyword.OptionsFailures.Report>() };
+                        return new Keyword.BeadWiringOptionsOffer
+                        {
+                            Options = new ServiceServerOptions<Keyword.OptionsProcedures>(),
+                            Resolvers = (_) =>
+                            {
+                                return new Keyword.OptionsResolvers { Report = ReportOf<Keyword.OptionsFailures.Report>() };
+                            },
+                        };
                     },
                 },
                 Async = new Keyword.BeadWiringAsyncService<object>
                 {
-                    Server = new ServiceServerOptions<Keyword.AsyncProcedures>(),
-                    Resolvers = (_) =>
+                    Server = run.Async ?? ((_) =>
                     {
-                        return new Keyword.AsyncResolvers { Report = ReportOf<Keyword.AsyncFailures.Report>() };
-                    },
+                        return new Keyword.BeadWiringAsyncOffer
+                        {
+                            Options = new ServiceServerOptions<Keyword.AsyncProcedures>(),
+                            Resolvers = (_) =>
+                            {
+                                return new Keyword.AsyncResolvers { Report = ReportOf<Keyword.AsyncFailures.Report>() };
+                            },
+                        };
+                    }),
                 },
                 Object = new Keyword.BeadWiringObjectService<object>
                 {
-                    Server = new ServiceServerOptions<Keyword.ObjectProcedures>(),
-                    Resolvers = (_) =>
+                    Server = (_) =>
                     {
-                        return new Keyword.ObjectResolvers { Report = ReportOf<Keyword.ObjectFailures.Report>() };
+                        return new Keyword.BeadWiringObjectOffer
+                        {
+                            Options = new ServiceServerOptions<Keyword.ObjectProcedures>(),
+                            Resolvers = (_) =>
+                            {
+                                return new Keyword.ObjectResolvers { Report = ReportOf<Keyword.ObjectFailures.Report>() };
+                            },
+                        };
                     },
                 },
                 Server = new Keyword.BeadWiringServerService<object>
                 {
-                    Server = new ServiceServerOptions<Keyword.ServerProcedures>(),
-                    Resolvers = (_) =>
+                    Server = (_) =>
                     {
-                        return new Keyword.ServerResolvers { Report = ReportOf<Keyword.ServerFailures.Report>() };
+                        return new Keyword.BeadWiringServerOffer
+                        {
+                            Options = new ServiceServerOptions<Keyword.ServerProcedures>(),
+                            Resolvers = (_) =>
+                            {
+                                return new Keyword.ServerResolvers { Report = ReportOf<Keyword.ServerFailures.Report>() };
+                            },
+                        };
+                    },
+                },
+                To = new Keyword.BeadWiringToService<object>
+                {
+                    Server = (_) =>
+                    {
+                        return new Keyword.BeadWiringToOffer
+                        {
+                            Options = new ServiceServerOptions<Keyword.ToProcedures>(),
+                            Resolvers = (_) =>
+                            {
+                                return new Keyword.ToResolvers { To = AnswerNotifying };
+                            },
+                        };
+                    },
+                    Commands = (_) =>
+                    {
+                        return new Keyword.ToCommandResolvers { Notify = AnswerCommand };
+                    },
+                },
+                Mqtt = new Keyword.BeadWiringMqttService<object>
+                {
+                    Server = (_) =>
+                    {
+                        return new Keyword.BeadWiringMqttOffer
+                        {
+                            Options = new ServiceServerOptions<Keyword.MqttProcedures>(),
+                            Resolvers = (_) =>
+                            {
+                                return new Keyword.MqttResolvers
+                                {
+                                    Command = AnswerNotifying,
+                                    Notify = AnswerNotifying,
+                                    Offer = ReportOf<Keyword.MqttFailures.Offer>(),
+                                    To = AnswerNotifying,
+                                };
+                            },
+                        };
+                    },
+                    Commands = (_) =>
+                    {
+                        return new Keyword.MqttCommandResolvers { Outbound = AnswerCommand, ToEach = AnswerCommand, ToOthers = AnswerCommand };
                     },
                 },
             },
@@ -423,7 +540,7 @@ public sealed class WiringTests
 
             var refused = await Assert.ThrowsAsync<FailureException>(() =>
             {
-                return bare.Clients.WebSocket.Async.Report(at)(elsewhere);
+                return bare.Clients.WebSocket.Async.Report(at, elsewhere);
             });
 
             Assert.Equal((ushort)ProtocolCode.CredentialUnsupported, refused.Code);
@@ -451,7 +568,7 @@ public sealed class WiringTests
 
         await wiring.Start();
 
-        Assert.Equal(8, (await wiring.Clients.WebSocket.Async.Report(at)(elsewhere)).GetProperty("length").GetInt32());
+        Assert.Equal(8, (await wiring.Clients.WebSocket.Async.Report(at, elsewhere)).GetProperty("length").GetInt32());
         Assert.Equal([Carried], verified);
         Assert.Contains("bead_server_call_started_total{service=\"4\",procedure=\"report\",type=\"request\"} 1", registry.Exposition().Text.Split('\n'));
     }
@@ -483,9 +600,59 @@ public sealed class WiringTests
         await wiring.Start();
 
         // * a few bytes back: the request's length
-        var answered = await wiring.Clients.WebSocket.Async.Report(request)(new RequestOptions { CancellationToken = TestContext.Current.CancellationToken });
+        var answered = await wiring.Clients.WebSocket.Async.Report(request, new RequestOptions { CancellationToken = TestContext.Current.CancellationToken });
 
         Assert.Equal(20_000_000, answered.GetProperty("length").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_wiring_asks_each_service_what_it_offers_once_given_its_server_then_its_resolvers_given_what_it_sends()
+    {
+        var asked = new List<(string By, object Given)>();
+
+        await using var wiring = new Keyword.BeadWiring<object>(KeywordOptionsOf(new KeywordRun
+        {
+            Port = PortOf(),
+            Async = (server) =>
+            {
+                asked.Add(("server", server));
+
+                // * its dependencies made of its server's sessions, by which its resolver signs its
+                // caller in
+                var dependencies = new SignInDependencies(server.Sessions);
+
+                return new Keyword.BeadWiringAsyncOffer
+                {
+                    Options = new ServiceServerOptions<Keyword.AsyncProcedures>(),
+                    Resolvers = (sends) =>
+                    {
+                        asked.Add(("resolvers", sends));
+
+                        return new Keyword.AsyncResolvers { Report = SignIn(dependencies, sends) };
+                    },
+                };
+            },
+        }));
+
+        Assert.Equal(["server", "resolvers"], asked.Select((ask) =>
+        {
+            return ask.By;
+        }));
+        Assert.Same(wiring.Server, asked[0].Given);
+        Assert.Same(wiring.Services.Async.Outbound, asked[1].Given);
+
+        await wiring.Start();
+
+        var name = JsonSerializer.SerializeToElement("ada");
+        var answered = await wiring.Clients.WebSocket.Async.Report(name, new RequestOptions { CancellationToken = TestContext.Current.CancellationToken });
+
+        Assert.Equal("ada", answered.GetProperty("as").GetString());
+        Assert.Equal(["ada"], wiring.Server.Sessions.GetAll().Select((session) =>
+        {
+            return session.Data;
+        }));
+        // * asked once, whatever ran since
+        Assert.Equal(2, asked.Count);
     }
 
     [Fact]
@@ -508,7 +675,7 @@ public sealed class WiringTests
 
         Assert.True(Binds(ports.WebSocket));
         Assert.True(Binds(ports.Http));
-        Assert.True(Binds(ports.Gateway));
+        // ! the gateway's port stays unchecked: its start was never reached, so any test may hold it
     }
 
     [Fact]

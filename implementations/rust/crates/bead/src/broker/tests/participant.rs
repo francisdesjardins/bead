@@ -25,22 +25,22 @@ use crate::broker::adapter::{
     BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerError, BrokerListener, BrokerMessage,
     BrokerPublication, BrokerPublished, BrokerStart, BrokerSubscription,
 };
-use crate::broker::client::{
-    BrokerTransportClient, BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
-};
 use crate::broker::memory::{
     MemoryBroker, MemoryBrokerAdapter, MemoryBrokerAdapterOptions, MemoryBrokerFault,
     MemoryBrokerFaultOptions, MemoryBrokerOptions,
 };
 use crate::broker::parcel::{Parcel, encode_parcel, flags, kinds, write_parcel};
 use crate::broker::participant::{BrokerParticipant, BrokerParticipantOptions, ParticipantState};
-use crate::broker::server::{BrokerTransportServer, BrokerTransportServerOptions};
-use crate::clock::SharedClock;
+use crate::broker::transport_client::{
+    BrokerTransportClient, BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
+};
+use crate::broker::transport_server::{BrokerTransportServer, BrokerTransportServerOptions};
 use crate::debug::DebugDirection;
 use crate::debug::participant::{ParcelVerdict, ParticipantDebugEvent};
-use crate::duration::{DurationRefusal, NEVER};
-use crate::errors::{ProgrammerError, Refusal, TransportError};
+use crate::failures::errors::{ProgrammerError, Refusal, TransportError};
 use crate::router::types::{ConnectionHandle, RouterError, TransportMessage};
+use crate::runtime::clock::SharedClock;
+use crate::runtime::duration::{DurationRefusal, NEVER};
 use crate::testing::SteppingClock;
 use crate::transport::{
     ClientListener, ClientTransport, ReadyState, RouterClientTransport, ServerListener,
@@ -4656,6 +4656,149 @@ async fn a_participant_s_stop_lets_each_name_go_and_closes_each_connection_with_
     disposing.await.expect("joined");
 }
 
+// decision 0003
+#[tokio::test]
+async fn asks_its_adapter_once_for_a_stop_or_a_dispose_its_adapter_makes_of_it_meanwhile_every_one_settling()
+ {
+    for (is_dispose, asked) in [
+        (false, &["unsubscribe bead/s/interop", "stop"][..]),
+        (true, &["unsubscribe bead/s/interop", "stop", "unlisten"]),
+    ] {
+        let broker = broker();
+        let calling = Arc::new(Calling::of(adapter_of(&broker, "ada")));
+        let participant = BrokerParticipant::new(
+            Arc::<Calling>::clone(&calling),
+            &BrokerParticipantOptions::default(),
+        )
+        .expect("a participant");
+        let server = participant
+            .server(&BrokerTransportServerOptions::new(["interop"]))
+            .expect("a server");
+        let ended = move |participant: &BrokerParticipant| {
+            if is_dispose {
+                participant.dispose()
+            } else {
+                participant.stop()
+            }
+        };
+
+        server.start().await.expect("started");
+
+        let before = calling.calls().len();
+        let within = Arc::new(Mutex::new(None));
+        let (kept, again) = (Arc::clone(&within), participant.clone());
+
+        *locked(&calling.at_let_go) = Some(AtPing(Box::new(move || {
+            let made = ended(&again);
+
+            *locked(&kept) = Some(made);
+        })));
+        crate::testing::patience(super::PATIENCE, ended(&participant))
+            .await
+            .expect("settled in time");
+
+        let made = locked(&within).take().expect("made within");
+
+        crate::testing::patience(super::PATIENCE, made)
+            .await
+            .expect("settled in time");
+        assert_eq!(calls_since(&calling, before), asked, "dispose {is_dispose}");
+        participant.dispose().await;
+    }
+}
+
+type Started = Arc<Mutex<Option<crate::router::types::BoxFuture<Result<(), BrokerError>>>>>;
+
+// a listener of a server's transport that starts its participant as a connection of it closes
+struct StartsAtClose {
+    participant: BrokerParticipant,
+    made: Started,
+}
+
+impl ServerListener for StartsAtClose {
+    fn on_close(&self, _was_clean: bool, _connection_handle: &ConnectionHandle) {
+        locked(&self.made).get_or_insert_with(|| self.participant.start());
+    }
+}
+
+// spec 15.21
+#[tokio::test]
+async fn refuses_a_start_made_within_its_stop_by_its_adapter_as_a_name_is_let_go_or_by_a_listener_told_of_a_close()
+ {
+    for is_close in [false, true] {
+        let broker = broker();
+        let calling = Arc::new(Calling::of(adapter_of(&broker, "ada")));
+        let participant = BrokerParticipant::new(
+            Arc::<Calling>::clone(&calling),
+            &BrokerParticipantOptions::default(),
+        )
+        .expect("a participant");
+        let server = participant
+            .server(&BrokerTransportServerOptions::new(["interop"]))
+            .expect("a server");
+        let peer = BrokerParticipant::new(
+            Arc::new(adapter_of(&broker, "bob")),
+            &BrokerParticipantOptions::default(),
+        )
+        .expect("a peer");
+        let client = peer
+            .client(&BrokerTransportClientOptions::default())
+            .expect("a client");
+        let made = Started::default();
+
+        server.start().await.expect("started");
+        client
+            .connect(&BrokerTransportClientConnectOptions::new("interop"))
+            .await
+            .expect("connected");
+        until(
+            || gauge_of(&server, "connections") == Some(1),
+            "its connection open",
+        )
+        .await;
+
+        let before = calling.calls().len();
+
+        if is_close {
+            server.listen(Arc::new(StartsAtClose {
+                participant: participant.clone(),
+                made: Arc::clone(&made),
+            }));
+        } else {
+            let (kept, again) = (Arc::clone(&made), participant.clone());
+
+            *locked(&calling.at_let_go) = Some(AtPing(Box::new(move || {
+                locked(&kept).get_or_insert_with(|| again.start());
+            })));
+        }
+
+        crate::testing::patience(super::PATIENCE, participant.stop())
+            .await
+            .expect("stopped in time");
+
+        let started = locked(&made).take().expect("made within");
+        let refused = crate::testing::patience(super::PATIENCE, started)
+            .await
+            .expect("settled in time")
+            .expect_err("refused");
+
+        assert!(matches!(refused, BrokerError::Refused(_)), "a misuse");
+        assert_eq!(
+            refused.to_string(),
+            "the participant ada is stopping",
+            "at a close {is_close}"
+        );
+        assert!(
+            !calls_since(&calling, before)
+                .iter()
+                .any(|call| call == "start"),
+            "at a close {is_close}"
+        );
+        participant.dispose().await;
+        peer.dispose().await;
+    }
+}
+
 // spec 15.18, 15.21
 #[tokio::test]
 async fn refuses_503_an_open_that_comes_while_its_stop_lets_its_names_go_its_adapter_up() {
@@ -5068,7 +5211,6 @@ async fn refused_503(broker: &MemoryBroker, (id, opener): (&str, u64)) {
     );
 }
 
-// how many times `calling` was asked `call`
 fn asked_of(calling: &Calling, call: &str) -> usize {
     calling
         .calls()
@@ -6179,7 +6321,6 @@ fn transitions_of(participant: &BrokerParticipant) -> Arc<Mutex<Vec<Transition>>
     told
 }
 
-// the states of `transitions`, in order
 fn states_of(transitions: &Mutex<Vec<Transition>>) -> Vec<&'static str> {
     locked(transitions)
         .iter()
@@ -6281,12 +6422,10 @@ async fn relinking_server(
     (participant, server, told)
 }
 
-// whether `told` holds `line`
 fn has_told(told: &Mutex<Vec<String>>, line: &str) -> bool {
     locked(told).iter().any(|told| told == line)
 }
 
-// how many lines of `told` are `line`
 fn count_told(told: &Mutex<Vec<String>>, line: &str) -> usize {
     locked(told).iter().filter(|told| *told == line).count()
 }
@@ -6574,7 +6713,7 @@ async fn holds_an_open_its_broker_hands_it_as_its_participant_subscribes_its_nam
 
         // * past its accept timeout and a second: a held OPEN is never forgotten by time
         clock
-            .advance(crate::broker::server::ACCEPT_TIMEOUT + Duration::from_secs(1))
+            .advance(crate::broker::transport_server::ACCEPT_TIMEOUT + Duration::from_secs(1))
             .await;
         idle(&participant).await;
         assert_eq!(gauge_of(&server, "halfOpen"), Some(1), "d: held still");
@@ -7824,7 +7963,6 @@ impl ServerListener for Labelled {
     }
 }
 
-// what `log` holds from `from` on
 fn since(log: &Mutex<Vec<String>>, from: usize) -> Vec<String> {
     locked(log).get(from..).unwrap_or_default().to_vec()
 }

@@ -54,6 +54,8 @@
   <ItemGroup>
     <!-- the clock the conformance files' harnesses give the side under test, shared with the transports' -->
     <Compile Include="../Shared/SteppingClock.cs" Link="SteppingClock.cs" />
+    <!-- the clock that refuses a timer, for what a server does of one its clock refuses -->
+    <Compile Include="../Shared/RefusingClock.cs" Link="RefusingClock.cs" />
     <!-- what reads the durations, for the twins of the assertions that hold them -->
     <Compile Include="../Shared/Durations.cs" Link="Durations.cs" />
     <!-- what reads a case of the limits and words its refusal, shared with the facades' player -->
@@ -64,6 +66,11 @@
     <Compile Include="../Shared/Addresses.cs" Link="Addresses.cs" />
     <!-- what a client transport's send gives in each state, as the TypeScript side's sendRefusalOf reads it -->
     <Compile Include="../Shared/SendRefusals.cs" Link="SendRefusals.cs" />
+    <!-- what every transport's client does alike, and one transport's client with its server, driven by it -->
+    <Compile Include="../Shared/ClientContract.cs" Link="ClientContract.cs" />
+    <Compile Include="../Shared/ClientBench.cs" Link="ClientBench.cs" />
+    <Compile Include="../Shared/HookedClock.cs" Link="HookedClock.cs" />
+    <Compile Include="../Shared/HeldContinuations.cs" Link="HeldContinuations.cs" />
     <!-- the seeded mutations of the conformance files' bytes, the other sides' generator, and what a
          broker's parcel reader and writer hold of any bytes, which the broker-parcel fuzz target shares -->
     <Compile Include="../Shared/Mutations.cs" Link="Mutations.cs" />

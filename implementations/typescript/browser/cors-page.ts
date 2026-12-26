@@ -9,7 +9,7 @@
 // dependencies
 
 import { InteropClient } from '../interop/generated/interop_bead';
-import { createHTTPClient, CredentialScheme } from '../src/client/http-client';
+import { createHTTPClient, CredentialScheme } from '../src/http/http-client';
 import { TranscodingHttpClient } from '../src/transcoding/__tests__/generated/bead_http';
 
 // interfaces
@@ -64,16 +64,16 @@ const callAcrossOrigins = async (target: ICrossOriginTarget): Promise<ICrossOrig
   }
 
   const interop = new InteropClient(client);
-  const echoed = await interop.echo({ across: 'origins' })();
-  const whoami = await interop.whoami(null)({
+  const echoed = await interop.echo({ across: 'origins' });
+  const whoami = await interop.whoami(null, {
     credential: { carried: CARRIED, scheme: CredentialScheme.ELSEWHERE },
   });
   const ticked = Promise.withResolvers<unknown>();
   const registration = await interop.notifications.ticks(null, (value) => {
     ticked.resolve(value);
-  })();
+  });
 
-  await interop.tick({ value: 1 })();
+  await interop.tick({ value: 1 });
 
   const heard = await ticked.promise;
 
@@ -119,10 +119,10 @@ const listenAcrossOrigins = async (
   const registration = await interop.notifications.ticks(null, (value) => {
     heard.push(value);
     ticked.resolve();
-  })();
+  });
 
   for (let value = 1; value <= count; value += 1) {
-    await interop.tick({ value })();
+    await interop.tick({ value });
     await ticked.promise;
     ticked = Promise.withResolvers<void>();
   }
@@ -146,7 +146,7 @@ const echoAcrossOrigins = async (target: ICrossOriginTarget): Promise<ICrossOrig
     return { connectFailure: String(error) };
   }
 
-  const echoed = await new InteropClient(client).echo({ at: target.pathname })();
+  const echoed = await new InteropClient(client).echo({ at: target.pathname });
 
   await client.transport.disconnect();
 

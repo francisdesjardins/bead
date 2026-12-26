@@ -6,10 +6,10 @@
 
 // dependencies
 
-import { CLIENT_FAILURES, LIMIT_DEFAULTS } from '../src/router/client/router-client';
-import { readEnvelope } from '../src/router/shared/envelope';
-import { readHeader } from '../src/router/shared/header';
-import { BEAD_MEDIA_TYPE } from '../src/transport/shared/constants';
+import { CLIENT_FAILURES, LIMIT_DEFAULTS } from '../src/router/router-client';
+import { readEnvelope } from '../src/envelope/envelope';
+import { readHeader } from '../src/envelope/header';
+import { BEAD_MEDIA_TYPE } from '../src/transport/constants';
 import { plainHeaderOf } from './records';
 
 // interfaces

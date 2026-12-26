@@ -47,6 +47,7 @@ import { generateMessages } from './messages.ts';
 import type { IBlueprint } from './model/blueprint.ts';
 import { formOf } from './model/form.ts';
 import { cutOf, type ICut, selectionFindingsOf } from './model/selection.ts';
+import { bindsMessages } from './model/service.ts';
 import {
   DEFAULT_PREFIX,
   DOCUMENT_PATH,
@@ -67,7 +68,6 @@ import { csharpTarget } from './targets/csharp/csharp.ts';
 import { BUFFA_HEADER, generateRustMessages, MESSAGES_FOLDER } from './targets/rust/messages.ts';
 import { rustTarget } from './targets/rust/rust.ts';
 import {
-  bindsMessages,
   type IGeneratedFile,
   type IHttpInput,
   type ITarget,

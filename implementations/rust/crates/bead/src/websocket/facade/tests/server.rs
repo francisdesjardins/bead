@@ -11,33 +11,32 @@ use tokio_util::sync::CancellationToken;
 use tungstenite::protocol::Message;
 
 use super::*;
-use crate::clock::SharedClock;
-use crate::constants::{EnvelopeKind, FailureScope, ProtocolCode, RouterSide};
-use crate::debug::{DebugDirection, TracedEnvelope};
-use crate::errors::ResolverError;
-use crate::failure::FailureOrigin;
-use crate::managers::notification::PacingLimitsOptions;
-use crate::managers::service::{
-    CommandOptions, NotificationCallback, NotificationDependencies,
-    NotificationResolverDependencies, Notifier, NotifyOptions, RegistrationOptions,
-    RequestDependencies, RequestOptions, RequestResolverDependencies,
-};
-use crate::payloads::{RawCodec, TextCodec};
-use crate::router::admissions::{
+use crate::credentials::admissions::{
     BeforeRequest, require_credential, require_session, share_leg_b_session,
 };
+use crate::debug::{DebugDirection, TracedEnvelope};
+use crate::envelope::constants::{EnvelopeKind, FailureScope, ProtocolCode, RouterSide};
+use crate::envelope::payloads::{RawCodec, TextCodec};
+use crate::failures::errors::ResolverError;
+use crate::failures::failure::FailureOrigin;
+use crate::notifications::PacingLimitsOptions;
 use crate::router::core::AdmissionRequest;
 use crate::router::relay::{DestinationOptions, RelayOptions, RelayTarget};
 use crate::router::types::{
     CallAddress, ConnectionHandle, RouterError, RouterLimitsOptions, SignalReason, TransportMessage,
 };
+use crate::runtime::clock::SharedClock;
+use crate::service::manager::{
+    CommandOptions, NotificationCallback, NotificationDependencies,
+    NotificationResolverDependencies, Notifier, NotifyOptions, RegistrationOptions,
+    RequestDependencies, RequestOptions, RequestResolverDependencies,
+};
 use crate::testing::SteppingClock;
 use crate::transport::{
     ClientListener, ReadyState, RouterClientTransport, ServerListener, ServerTransport,
 };
-use crate::websocket::server::WebSocketTransportServerOptions;
+use crate::websocket::transport_server::WebSocketTransportServerOptions;
 
-// envelopes of 1 024 bytes, a window of 8 KiB
 fn small() -> RouterLimitsOptions {
     RouterLimitsOptions {
         chunk_bytes: Some(1_024),
@@ -105,7 +104,7 @@ fn serve(server: &WebSocketServer, (procedure, answer): (&Procedure, fn(String) 
         .get_request_resolver(procedure, text())
         .expect("a resolver")
         .on(Arc::new(move |request, response| {
-            response.result(answer(request.payload))
+            response.answer(answer(request.payload))
         }))
         .expect("registered");
 }
@@ -134,7 +133,7 @@ fn open_sessions(
                 let stored = stored.await.map_err(ResolverError::other)?;
 
                 response
-                    .result(
+                    .answer(
                         stored
                             .session_token
                             .map_or_default(|token| token.to_string()),
@@ -420,11 +419,10 @@ async fn websocket_server_builds_on_a_websocket_transport_server_not_yet_started
     );
     assert_eq!(
         server.router().transport().transport_type(),
-        Some(crate::websocket::server::TRANSPORT_WEBSOCKET),
+        Some(crate::websocket::transport_server::TRANSPORT_WEBSOCKET),
         "its router on its transport"
     );
     assert!(server.sessions().all().await.is_empty(), "no session");
-    // the router is built with the server's limits
     assert_eq!(
         server.router().limits().maximum_payload_bytes,
         8,
@@ -571,7 +569,7 @@ async fn websocket_server_closes_a_client_that_lets_a_command_go_unanswered_when
                 opening.send(request.connection_handle).ok();
             }
 
-            response.result(String::new())
+            response.answer(String::new())
         }))
         .expect("registered");
     // a client that takes the command and never answers it
@@ -596,12 +594,10 @@ async fn websocket_server_closes_a_client_that_lets_a_command_go_unanswered_when
         .services()
         .get_command(&ping(), asked())
         .expect("a command")
+        .to(&handle)
         .call(
             "ping".to_owned(),
-            &CommandOptions {
-                timeout: Some(Duration::from_millis(50)),
-                ..CommandOptions::new(handle)
-            },
+            &CommandOptions::default().timeout(Duration::from_millis(50)),
         )
         .expect("a call");
 
@@ -652,7 +648,7 @@ async fn carry_20_mib_both_ways_a_request_its_result_a_command_and_its_answer_in
             }
 
             locked(&by_server).push(digest_of(&asked.payload));
-            response.result(answered_with.clone())
+            response.answer(answered_with.clone())
         }))
         .expect("registered");
 
@@ -664,7 +660,7 @@ async fn carry_20_mib_both_ways_a_request_its_result_a_command_and_its_answer_in
         .expect("a resolver")
         .on(Arc::new(move |asked, response| {
             locked(&by_client).push(digest_of(&asked.payload));
-            response.result(answering_with.clone())
+            response.answer(answering_with.clone())
         }))
         .expect("registered");
 
@@ -688,12 +684,10 @@ async fn carry_20_mib_both_ways_a_request_its_result_a_command_and_its_answer_in
         .services()
         .get_command(&ping(), bytes_asked())
         .expect("a command")
+        .to(&opened.await.expect("opened"))
         .call(
             command.clone(),
-            &CommandOptions {
-                timeout: Some(GENEROUS),
-                ..CommandOptions::new(opened.await.expect("opened"))
-            },
+            &CommandOptions::default().timeout(GENEROUS),
         )
         .expect("a call");
     let answered = outcome_of(commanded, GENEROUS).await.expect("its answer");
@@ -767,7 +761,7 @@ async fn carry_100_kib_over_envelopes_of_1_024_bytes_both_ways_credited_many_tim
         .get_request_resolver(&echo(), bytes())
         .expect("a resolver")
         .on(Arc::new(move |_, response| {
-            response.result(answered_with.clone())
+            response.answer(answered_with.clone())
         }))
         .expect("registered");
 
@@ -874,7 +868,7 @@ async fn refuse_a_transfer_at_its_opening_its_route_its_admission_its_size_its_c
             },
         )
         .expect("a resolver")
-        .on(Arc::new(|_, response| response.result(Bytes::new())))
+        .on(Arc::new(|_, response| response.answer(Bytes::new())))
         .expect("registered");
     // the server's own limit: the client's copy of the procedure has none
     ends.server
@@ -887,13 +881,13 @@ async fn refuse_a_transfer_at_its_opening_its_route_its_admission_its_size_its_c
             bytes(),
         )
         .expect("a resolver")
-        .on(Arc::new(|_, response| response.result(Bytes::new())))
+        .on(Arc::new(|_, response| response.answer(Bytes::new())))
         .expect("registered");
     ends.server
         .services()
         .get_request_resolver(&echo(), bytes())
         .expect("a resolver")
-        .on(Arc::new(|_, response| response.result(Bytes::new())))
+        .on(Arc::new(|_, response| response.answer(Bytes::new())))
         .expect("registered");
 
     let ask_of = |procedure: &Procedure| {
@@ -958,7 +952,8 @@ async fn relay_a_call_to_the_device_once_a_session_admits_it_and_bring_back_the_
     let ends = connect_relayed(&Relayed::default()).await;
     let device = ends.device.as_ref().expect("a device");
     // the scheme of the credential each envelope the device took presented, none for none
-    let presented: Arc<Mutex<Vec<Option<crate::constants::CredentialScheme>>>> = Arc::default();
+    let presented: Arc<Mutex<Vec<Option<crate::envelope::constants::CredentialScheme>>>> =
+        Arc::default();
     let presenting = Arc::clone(&presented);
 
     device
@@ -1129,7 +1124,7 @@ async fn a_before_route_that_reads_the_destination_admits_a_requester_in_a_sessi
 
             Box::pin(async move {
                 stored.await.map_err(ResolverError::other)?;
-                response.result(String::new()).await
+                response.answer(String::new()).await
             })
         }))
         .expect("registered");
@@ -1145,7 +1140,7 @@ async fn a_before_route_that_reads_the_destination_admits_a_requester_in_a_sessi
         .expect("a resolver")
         .on(Arc::new(move |request, response| {
             locked(&hearing).push(request.payload.clone());
-            response.result(request.payload.to_uppercase())
+            response.answer(request.payload.to_uppercase())
         }))
         .expect("registered");
 
@@ -1236,7 +1231,7 @@ async fn relay_100_kib_each_way_as_transfers_on_each_leg_put_together_at_the_rel
         .expect("a resolver")
         .on(Arc::new(move |asked, response| {
             locked(&hearing).push(digest_of(&asked.payload));
-            response.result(answered_with.clone())
+            response.answer(answered_with.clone())
         }))
         .expect("registered");
     ask(
@@ -1374,7 +1369,7 @@ async fn subscriptions_of(server: &WebSocketServer) -> u64 {
 // then fails
 fn stopped_on_cancel(
     reasons: &Arc<Mutex<Vec<Option<SignalReason>>>>,
-) -> crate::managers::service::ResolverCallback<TextCodec, TextCodec> {
+) -> crate::service::manager::ResolverCallback<TextCodec, TextCodec> {
     let reasons = Arc::clone(reasons);
 
     Arc::new(move |request, _| {
@@ -1389,7 +1384,6 @@ fn stopped_on_cancel(
     })
 }
 
-// the connection the server holds first
 fn first_handle(server: &WebSocketServer) -> ConnectionHandle {
     server
         .transport()
@@ -1436,14 +1430,14 @@ async fn open_a_session_by_a_request_answer_within_it_command_the_client_and_clo
         )
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(request.payload.to_uppercase())
+            response.answer(request.payload.to_uppercase())
         }))
         .expect("registered");
     ends.client
         .services()
         .get_command_resolver(&ping(), text())
         .expect("a resolver")
-        .on(Arc::new(|_, response| response.result("pong".to_owned())))
+        .on(Arc::new(|_, response| response.answer("pong".to_owned())))
         .expect("registered");
     connect(&ends.client, port).await;
 
@@ -1472,7 +1466,6 @@ async fn open_a_session_by_a_request_answer_within_it_command_the_client_and_clo
     .expect("a session");
     let handle = first_handle(&ends.server);
 
-    // the same token at both ends
     assert_eq!(
         ends.server
             .sessions()
@@ -1504,7 +1497,8 @@ async fn open_a_session_by_a_request_answer_within_it_command_the_client_and_clo
         .services()
         .get_command(&ping(), asked())
         .expect("a command")
-        .call("ping".to_owned(), &CommandOptions::new(handle))
+        .to(&handle)
+        .call("ping".to_owned(), &CommandOptions::default())
         .expect("a call");
 
     assert_eq!(
@@ -1519,16 +1513,14 @@ async fn open_a_session_by_a_request_answer_within_it_command_the_client_and_clo
         "closed once silent"
     );
 
+    let sessions = ends.server.sessions();
     let started = crate::testing::Instant::now();
 
-    while !ends.server.sessions().all().await.is_empty() && started.elapsed() < PATIENCE {
+    while !sessions.all().await.is_empty() && started.elapsed() < PATIENCE {
         rest(Duration::from_millis(10)).await;
     }
 
-    assert!(
-        ends.server.sessions().all().await.is_empty(),
-        "its session gone"
-    );
+    assert!(sessions.all().await.is_empty(), "its session gone");
     assert!(
         ends.client.router().session_token().is_none(),
         "the client's token gone"
@@ -1563,7 +1555,7 @@ async fn subscribe_get_the_notification_that_doubles_its_result_and_unsubscribe_
                         .await;
                 }
 
-                response.result(call_id.to_string()).await
+                response.answer(call_id.to_string()).await
             })
         }))
         .expect("registered");
@@ -1582,7 +1574,7 @@ async fn subscribe_get_the_notification_that_doubles_its_result_and_unsubscribe_
                 call_id: request.payload.parse().unwrap_or_default(),
             });
 
-            Box::pin(async move { response.result(unsubscribing.await.to_string()).await })
+            Box::pin(async move { response.answer(unsubscribing.await.to_string()).await })
         }))
         .expect("registered");
     connect(&ends.client, port).await;
@@ -1638,7 +1630,7 @@ async fn a_subscription_let_go_of_without_an_unsubscribe_is_cancelled_so_subscri
         .services()
         .get_notification_resolver(&news(), notified())
         .expect("a resolver")
-        .on(Arc::new(|_, response| response.result("ok".to_owned())))
+        .on(Arc::new(|_, response| response.answer("ok".to_owned())))
         .expect("registered");
 
     connect(&ends.client, port).await;
@@ -1721,12 +1713,10 @@ async fn a_command_whose_timeout_passes_is_cancelled_and_the_client_s_resolver_h
         .services()
         .get_command(&ping(), asked())
         .expect("a command")
+        .to(&first_handle(&ends.server))
         .call(
             "ping".to_owned(),
-            &CommandOptions {
-                timeout: Some(Duration::from_millis(50)),
-                ..CommandOptions::new(first_handle(&ends.server))
-            },
+            &CommandOptions::default().timeout(Duration::from_millis(50)),
         )
         .expect("a call");
 
@@ -1815,7 +1805,7 @@ async fn a_session_that_ends_ends_the_subscriptions_it_let_the_client_have_the_c
             ),
         )
         .expect("a resolver")
-        .on(Arc::new(|_, response| response.result("ok".to_owned())))
+        .on(Arc::new(|_, response| response.answer("ok".to_owned())))
         .expect("registered");
     connect(&ends.client, port).await;
     ask(
@@ -1909,7 +1899,7 @@ async fn an_ordinary_request_to_the_procedure_of_a_subscription_held_moves_nothi
                         .map_err(ResolverError::other)?;
                 }
 
-                response.result("ok".to_owned()).await
+                response.answer("ok".to_owned()).await
             })
         }))
         .expect("registered");
@@ -2013,7 +2003,6 @@ async fn answer_of(socket: &mut Raw, request: Bytes) -> Result<String, u16> {
     .expect("answered in time")
 }
 
-// a raw client's socket from `local` to `remote` on `port`, upgraded
 async fn bound_client(local: std::net::SocketAddr, (remote, port): (&str, u16)) -> Raw {
     let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
 
@@ -2084,7 +2073,7 @@ async fn keeps_two_sockets_from_one_address_and_port_to_two_of_its_addresses_as_
 
             Box::pin(async move {
                 stored.await.map_err(ResolverError::other)?;
-                response.result(String::new()).await
+                response.answer(String::new()).await
             })
         }))
         .expect("registered");
@@ -2107,7 +2096,7 @@ async fn keeps_two_sockets_from_one_address_and_port_to_two_of_its_addresses_as_
                 .cloned()
                 .unwrap_or_else(|| "nobody".to_owned());
 
-            response.result(name)
+            response.answer(name)
         }))
         .expect("registered");
     server
@@ -2121,7 +2110,7 @@ async fn keeps_two_sockets_from_one_address_and_port_to_two_of_its_addresses_as_
         )
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(request.payload.to_uppercase())
+            response.answer(request.payload.to_uppercase())
         }))
         .expect("registered");
 
@@ -2245,7 +2234,7 @@ async fn answers_leg_a_destination_lost_when_its_leg_b_over_websocket_is_dropped
         .get_command_resolver(&echo, text())
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("registered");
     connect(&device, port).await;

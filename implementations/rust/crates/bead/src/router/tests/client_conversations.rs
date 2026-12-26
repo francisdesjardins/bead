@@ -6,16 +6,16 @@ use bytes::Bytes;
 use serde_json::{Value, json};
 
 use super::{Scripted, locked, request_header_of};
-use crate::constants::{ProcedureKind, ProtocolCode, RouterSide};
 use crate::debug::DebugDirection;
+use crate::envelope::constants::{ProcedureKind, ProtocolCode, RouterSide};
+use crate::envelope::payloads::{CodecRefusal, JsonCodec, PayloadCodec, TextCodec};
 use crate::envelope::{Envelope, ResultHeader};
-use crate::errors::{CallError, ResolverError};
-use crate::failure::{FailureOrigin, ProcedureAddress};
-use crate::managers::service::{
+use crate::failures::errors::{CallError, ResolverError};
+use crate::failures::failure::{FailureOrigin, ProcedureAddress};
+use crate::router::types::RouterAnswer;
+use crate::service::manager::{
     CommandOptions, RequestDependencies, RequestOptions, RequestResolverDependencies,
 };
-use crate::payloads::{CodecRefusal, JsonCodec, PayloadCodec, TextCodec};
-use crate::router::types::RouterAnswer;
 use crate::testing::pair::{Pair, PairOptions, echo};
 
 async fn pair() -> Pair {
@@ -33,7 +33,7 @@ fn offer_echo(pair: &Pair) {
         )
         .expect("echo defined")
         .on(Arc::new(|request, response| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo offered");
 }
@@ -118,7 +118,7 @@ async fn scripted_command() {
     scripted
         .router
         .register_resolver((
-            &crate::identity::Procedure {
+            &crate::service::identity::Procedure {
                 procedure_kind: Some(ProcedureKind::Command),
                 ..echo()
             },
@@ -159,13 +159,13 @@ async fn scripted_command() {
 
 async fn command_roundtrip() {
     let pair = pair().await;
-    let clock = crate::identity::Procedure {
+    let clock = crate::service::identity::Procedure {
         procedure_id: 3,
         procedure_name: "clock".to_owned(),
         procedure_kind: Some(ProcedureKind::Command),
         ..echo()
     };
-    let ask = crate::identity::Procedure {
+    let ask = crate::service::identity::Procedure {
         procedure_id: 2,
         procedure_name: "ask".to_owned(),
         ..echo()
@@ -181,17 +181,15 @@ async fn command_roundtrip() {
         .expect("ask defined")
         .on(Arc::new(move |request, response| {
             let asked = command
+                .to(&request.connection_handle)
                 .call(
                     "now".to_owned(),
-                    &CommandOptions {
-                        timeout: Some(super::TIMEOUT),
-                        ..CommandOptions::new(request.connection_handle)
-                    },
+                    &CommandOptions::default().timeout(super::TIMEOUT),
                 )
                 .expect("the command starts");
             Box::pin(async move {
                 response
-                    .result(asked.await.map_err(ResolverError::other)?)
+                    .answer(asked.await.map_err(ResolverError::other)?)
                     .await
             })
         }))
@@ -204,7 +202,7 @@ async fn command_roundtrip() {
         )
         .expect("clock defined")
         .on(Arc::new(|_request, response| {
-            response.result("noon".to_owned())
+            response.answer("noon".to_owned())
         }))
         .expect("clock offered");
     let received = Arc::new(Mutex::new(Vec::new()));
@@ -256,7 +254,7 @@ async fn answers_the_command_its_server_asks_it_on_an_even_call_id() {
                 request.payload,
                 Value::String("What time is it where you are?".to_owned())
             );
-            response.result(Value::String("noon".to_owned()))
+            response.answer(Value::String("noon".to_owned()))
         }))
         .expect("the clock offered");
     let received = Arc::new(Mutex::new(Vec::new()));

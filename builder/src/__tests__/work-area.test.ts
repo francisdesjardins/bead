@@ -270,7 +270,7 @@ test("the sweep removes a dead process's area and an old one without a marker, n
   expect(existsSync(other)).toBe(true);
 });
 
-test('the sweep never follows a link, an area’s name or the areas’ folder’s', () => {
+test("the sweep never follows a link, an area's name or the areas' folder's", () => {
   const temporary = temporaryOfCase();
   const target = test.info().outputPath('target');
   const kept = join(target, 'kept.proto');
@@ -313,7 +313,7 @@ test('the sweep never follows a link, an area’s name or the areas’ folder’
   expect(existsSync(join(elsewhere, WORK_AREAS, 'run-old'))).toBe(true);
 });
 
-test('the sweep finds nothing where no run made the areas’ folder', () => {
+test("the sweep finds nothing where no run made the areas' folder", () => {
   const temporary = temporaryOfCase();
   const run = child(temporary, 'process.stdout.write(JSON.stringify(area.sweepWorkAreas()));');
 

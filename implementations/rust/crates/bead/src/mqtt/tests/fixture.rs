@@ -16,10 +16,12 @@ use crate::broker::adapter::{
     BrokerAdapter, BrokerListener, BrokerMessage, BrokerPublication, BrokerPublished, BrokerStart,
     BrokerSubscription,
 };
-use crate::broker::client::{BrokerTransportClientConnectOptions, BrokerTransportClientOptions};
 use crate::broker::participant::{BrokerParticipant, BrokerParticipantOptions, BrokerRefusedError};
-use crate::broker::server::BrokerTransportServerOptions;
-use crate::errors::TransportError;
+use crate::broker::transport_client::{
+    BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
+};
+use crate::broker::transport_server::BrokerTransportServerOptions;
+use crate::failures::errors::TransportError;
 use crate::mqtt::adapter::{MqttBrokerAdapter, MqttBrokerAdapterOptions};
 use crate::mqtt::link::address_of;
 use crate::testing::frame_relay::{FrameRelay, unwhole_of};

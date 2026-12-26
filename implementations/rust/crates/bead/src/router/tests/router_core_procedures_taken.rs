@@ -8,14 +8,14 @@ use bytes::Bytes;
 
 use super::server::{first, header_of, name_of, request_of};
 use super::{Handed, keeping, locked};
-use crate::clock::SharedClock;
-use crate::constants::ProtocolCode;
+use crate::envelope::constants::ProtocolCode;
 use crate::envelope::{Envelope, RequestHeader};
-use crate::failure::ProcedureAddress;
-use crate::identity::Procedure;
+use crate::failures::failure::ProcedureAddress;
 use crate::router::core::Handler;
 use crate::router::server::{RouterServer, RouterServerOptions};
 use crate::router::types::{BoxFuture, ConnectionHandle, RouterError, TransportMessage};
+use crate::runtime::clock::SharedClock;
+use crate::service::identity::Procedure;
 use crate::testing::SteppingClock;
 use crate::testing::pair::echo;
 use crate::testing::scripted::ScriptedServer;
@@ -237,7 +237,7 @@ async fn a_router_asks_its_transport_of_each_request_that_names_no_destination_a
         "refused as a destination unknown"
     );
 
-    asked.router.dispose().await;
+    asked.router.dispose().await.expect("disposed");
 }
 
 // spec 9.11: the twin of "a router whose transport names no procedures never asks"
@@ -274,5 +274,5 @@ async fn a_router_whose_transport_names_no_procedures_never_asks() {
         "an absent one answered as before"
     );
 
-    asked.router.dispose().await;
+    asked.router.dispose().await.expect("disposed");
 }

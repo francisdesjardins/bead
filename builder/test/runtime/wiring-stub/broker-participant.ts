@@ -12,15 +12,15 @@ import { disposeOf, type ILabelled } from './record.ts';
 export const createBrokerParticipant = (
   options: ILabelled
 ): {
-  readonly transportServer: () => {
+  readonly server: () => {
     readonly start: () => Promise<void>;
     readonly stop: () => Promise<void>;
   };
-  readonly transportClient: () => object;
+  readonly client: () => object;
   readonly [Symbol.asyncDispose]: () => Promise<void>;
 } => {
   return {
-    transportServer: () => {
+    server: () => {
       return {
         start: () => {
           return Promise.reject(new Error('the link ended before its CONNACK'));
@@ -31,7 +31,7 @@ export const createBrokerParticipant = (
         },
       };
     },
-    transportClient: () => {
+    client: () => {
       return {};
     },
     [Symbol.asyncDispose]: disposeOf(options.label ?? 'participant'),

@@ -499,29 +499,29 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
     private CancellationToken _stop;
 
     /// <inheritdoc/>
-    public X509Certificate2 ClientCertificate
+    public X509Certificate2? ClientCertificate
     {
         get
         {
-            return null!;
+            return null;
         }
     }
 
     /// <inheritdoc/>
-    public EndPoint RemoteEndPoint
+    public EndPoint? RemoteEndPoint
     {
         get
         {
-            return null!;
+            return null;
         }
     }
 
     /// <inheritdoc/>
-    public EndPoint LocalEndPoint
+    public EndPoint? LocalEndPoint
     {
         get
         {
-            return null!;
+            return null;
         }
     }
 
@@ -707,7 +707,7 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
                 // wait alone the token ends, or a stop would outlast its bound
                 var sending = Connected.SendAsync(KeptOf(segment), WebSocketMessageType.Binary, isEndOfPacket && left == 0, CancellationToken.None).AsTask();
 
-                Observe(sending);
+                LateFailures.Observe(sending);
                 await sending.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
         }
@@ -781,7 +781,7 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
 
             return _closing = settings.Closings.Run((ending) =>
             {
-                return Closing((ending, stop));
+                return Closing(wire, (ending, stop));
             });
         }
     }
@@ -790,7 +790,7 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
     // read and dropped to its broker's close, its writing then ended over ws, and its connection read
     // to its end; within the close bound, the adapter's dispose and, once its DISCONNECT went, its
     // stop's bound
-    private async Task Closing((CancellationToken Ending, CancellationToken Stop) bounds)
+    private async Task Closing(WebSocketWire wire, (CancellationToken Ending, CancellationToken Stop) bounds)
     {
         // ! on its own, never under the gate of what handed it its socket
         await Task.Yield();
@@ -805,7 +805,7 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
 
             if (socket.State == WebSocketState.Open)
             {
-                await Close(NormalClose, bounded.Token).ConfigureAwait(false);
+                await Close((wire, NormalClose), bounded.Token).ConfigureAwait(false);
             }
 
             // * its broker's close read through its WebSocket, by the read under way where one runs,
@@ -832,7 +832,7 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
             var answer = isDisconnecting || code is null or WebSocketCloseStatus.Empty
                 ? NormalClose
                 : (code.Value, socket.CloseStatusDescription ?? "");
-            await Close(answer, bounded.Token).ConfigureAwait(false);
+            await Close((wire, answer), bounded.Token).ConfigureAwait(false);
 
             // * both closes passed: its writing ended where it holds its TCP socket, as RFC 6455
             // §7.1.1's shutdown(SHUT_WR) does
@@ -843,7 +843,7 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
 
             // ! a WebSocket reads nothing once it read a close: the rest of its connection is read
             // off its stream
-            while (await _wire!.ReadAsync(drained, bounded.Token).ConfigureAwait(false) > 0)
+            while (await wire.ReadAsync(drained, bounded.Token).ConfigureAwait(false) > 0)
             {
                 // dropped
             }
@@ -897,13 +897,13 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
 
     // a close of its, at most one, within the close bound and the bound given: one that finds its
     // connection ended goes nowhere
-    private async Task Close((WebSocketCloseStatus Code, string Reason) close, CancellationToken cancellationToken)
+    private async Task Close((WebSocketWire Wire, (WebSocketCloseStatus Code, string Reason) Frame) close, CancellationToken cancellationToken)
     {
         try
         {
             using var bounded = CancellationTokenSource.CreateLinkedTokenSource(Bound().Token, cancellationToken);
 
-            await _wire!.WriteCloseAsync(close, bounded.Token).ConfigureAwait(false);
+            await close.Wire.WriteCloseAsync(close.Frame, bounded.Token).ConfigureAwait(false);
         }
         catch (Exception reason) when (reason is OperationCanceledException or IOException or SocketException or ObjectDisposedException)
         {
@@ -926,22 +926,9 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
         // MQTTnet cancels its reads before its disconnect, which would then send no close
         var receiving = _receiving = Connected.ReceiveAsync(buffer, CancellationToken.None).AsTask();
 
-        Observe(receiving);
+        LateFailures.Observe(receiving);
 
         return receiving;
-    }
-
-    // a task whose failure is observed though nothing may await it any more
-    private static void Observe(Task task)
-    {
-        _ = task.ContinueWith(
-            (failed) =>
-            {
-                _ = failed.Exception;
-            },
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
     }
 }
 

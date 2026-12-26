@@ -6,15 +6,18 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use super::{Client, ClientOptions};
-use crate::clock::SharedClock;
-use crate::constants::RouterSide;
-use crate::errors::TransportError;
+use crate::envelope::constants::RouterSide;
+use crate::failures::errors::TransportError;
 use crate::memory::{
     MemoryTransportClient, MemoryTransportClientConnectOptions, MemoryTransportClientOptions,
     MemoryTransportServer, MemoryTransportServerOptions,
 };
 use crate::router::types::{BoxFuture, ConnectionHandle, RouterError, TransportMessage};
+use crate::runtime::clock::SharedClock;
 use crate::testing::SteppingClock;
+use crate::testing::acting::{
+    self, ActingClient, ITS_OWN, RefusingClock, UNANSWERED, UNCLEARED, call_of_client, settled,
+};
 use crate::testing::scripted::{Disposing, ScriptedClient, envelope_of};
 use crate::transport::{
     ClientListener, ClientTransport, ReadyState, RouterClientTransport, ServerListener,
@@ -46,8 +49,8 @@ async fn runs_its_router_on_its_transports_clock_which_a_facade_is_given_through
 
 // a pair's server answers echo with its payload
 fn serve_echo(pair: &crate::testing::pair::Pair) {
-    use crate::managers::service::{RequestResolverDependencies, Response};
-    use crate::payloads::TextCodec;
+    use crate::envelope::payloads::TextCodec;
+    use crate::service::manager::{RequestResolverDependencies, Response};
     use crate::testing::pair::echo;
 
     pair.server
@@ -58,16 +61,16 @@ fn serve_echo(pair: &crate::testing::pair::Pair) {
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
 }
 
 // what echo answers `text` through `client`'s services, or the failure's detail
 async fn echoed(client: &Client, text: &str) -> Result<String, String> {
-    use crate::errors::CallError;
-    use crate::managers::service::{RequestDependencies, RequestOptions};
-    use crate::payloads::TextCodec;
+    use crate::envelope::payloads::TextCodec;
+    use crate::failures::errors::CallError;
+    use crate::service::manager::{RequestDependencies, RequestOptions};
     use crate::testing::pair::echo;
 
     let call = client
@@ -157,9 +160,9 @@ fn scripted() -> (Arc<SteppingClock>, Arc<ScriptedClient>, Client) {
 }
 
 // what a call made through `client`'s services settles with, or its failure in words
-fn echo_call(client: &Client, text: &str) -> crate::managers::service::ServiceCall<String> {
-    use crate::managers::service::{RequestDependencies, RequestOptions};
-    use crate::payloads::TextCodec;
+fn echo_call(client: &Client, text: &str) -> crate::service::manager::ServiceCall<String> {
+    use crate::envelope::payloads::TextCodec;
+    use crate::service::manager::{RequestDependencies, RequestOptions};
     use crate::testing::pair::echo;
 
     client
@@ -170,7 +173,7 @@ fn echo_call(client: &Client, text: &str) -> crate::managers::service::ServiceCa
         .expect("a call")
 }
 
-async fn outcome_of(call: crate::managers::service::ServiceCall<String>) -> Result<String, String> {
+async fn outcome_of(call: crate::service::manager::ServiceCall<String>) -> Result<String, String> {
     crate::testing::patience(core::time::Duration::from_secs(10), call)
         .await
         .expect("settled in time")
@@ -398,7 +401,7 @@ async fn a_call_made_just_before_a_client_s_dispose_within_a_telling_goes_then_i
  {
     // * the control: the same bytes, a call and no dispose, the connection kept
     let control = Served::connected().await;
-    let calls: Arc<Mutex<Vec<crate::managers::service::ServiceCall<String>>>> = Arc::default();
+    let calls: Arc<Mutex<Vec<crate::service::manager::ServiceCall<String>>>> = Arc::default();
     let calling = Arc::clone(&calls);
     let caller = control.client.clone();
 
@@ -427,7 +430,7 @@ async fn a_call_made_just_before_a_client_s_dispose_within_a_telling_goes_then_i
 
     // the same, the client disposed within the telling after its call
     let served = Served::connected().await;
-    let made: Arc<Mutex<Vec<crate::managers::service::ServiceCall<String>>>> = Arc::default();
+    let made: Arc<Mutex<Vec<crate::service::manager::ServiceCall<String>>>> = Arc::default();
     let making = Arc::clone(&made);
     let disposings: Arc<Mutex<Vec<Disposed>>> = Arc::default();
     let disposing = Arc::clone(&disposings);
@@ -758,4 +761,56 @@ async fn client_diagnostics_name_its_limits_without_its_credentials_or_transport
     let client = Client::new(ScriptedClient::new(clock), &options).expect("a client");
     assert_eq!(format!("{client:?}"), "Client { .. }");
     client.dispose().await.expect("disposed");
+}
+
+// decision 0003
+#[tokio::test]
+async fn a_client_disposes_of_all_it_holds_though_its_transport_throws_as_it_is_let_go_of_and_fails_with_it()
+ {
+    // its transport's own dispose failing too, or its clock's cancels panicking: the first failure
+    // is the one given
+    for (does_its_close_fail, is_refusing) in [(false, false), (true, false), (false, true)] {
+        let said = format!("its close failing {does_its_close_fail}, refusing {is_refusing}");
+        let clock = RefusingClock::new();
+        let transport = ActingClient::new(Arc::<RefusingClock>::clone(&clock));
+        let client = Client::new(
+            Arc::<ActingClient>::clone(&transport),
+            &ClientOptions::default(),
+        )
+        .expect("a client");
+        let heard = acting::Heard::of_client(client.router());
+        let waiting = call_of_client(client.router());
+
+        clock.stepping.settle().await;
+        transport.unlistening.panics("its own");
+        clock.refuse(is_refusing);
+
+        if does_its_close_fail {
+            transport.disposed.gives(|| {
+                Box::pin(async { Err(RouterError::Disconnected("the close".to_owned())) })
+            });
+        }
+
+        for _ in 0..2 {
+            assert_eq!(
+                settled(client.dispose()).await,
+                Err(ITS_OWN.to_owned()),
+                "{said}"
+            );
+        }
+
+        clock.stepping.settle().await;
+
+        let failed = settled(waiting).await;
+
+        if is_refusing {
+            failed.expect_err("failed as its router ended");
+            assert_eq!(heard.words(), [UNCLEARED], "{said}");
+        } else {
+            assert_eq!(failed, Err(UNANSWERED.to_owned()), "{said}");
+            assert!(heard.words().is_empty(), "{said}: {heard:?}");
+        }
+
+        assert_eq!(transport.disposed.asked(), 1, "disposed once, {said}");
+    }
 }

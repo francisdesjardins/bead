@@ -7,22 +7,22 @@ use core::pin::Pin;
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::constants::CredentialScheme;
-use crate::duration::{LONGEST_TIMER, hold_finite};
+use crate::debug::metrics::ProcedureSeries;
+use crate::envelope::constants::CredentialScheme;
 use crate::envelope::{FailureRecord, MAXIMUM_DETAIL_BYTES, MAXIMUM_ENVELOPE_BYTES, ResultHeader};
-use crate::errors::{CallError, ProgrammerError, ReadyStateError};
-use crate::failure::{Failure, ProcedureAddress, byte_count_of};
-use crate::identity::Procedure;
-use crate::managers::notification::NotificationKey;
-use crate::metrics::ProcedureSeries;
+use crate::failures::errors::{CallError, ProgrammerError, ReadyStateError};
+use crate::failures::failure::{Failure, ProcedureAddress, byte_count_of};
+use crate::notifications::NotificationKey;
 use crate::router::client::NotificationLike;
-use crate::router::server::NotifyFilter;
+use crate::runtime::duration::{LONGEST_TIMER, hold_finite};
+use crate::runtime::lock::locked;
+use crate::service::identity::Procedure;
 
 #[cfg(test)]
 mod tests;
@@ -428,6 +428,17 @@ pub struct CallSession {
     pub identifier: Option<SessionIdentifier>,
 }
 
+/// What a call presented for a credential's session (spec 13.10).
+#[derive(Debug, Clone)]
+pub(crate) struct PresentedSession {
+    /// The session the call runs in, its data the credential's own.
+    pub(crate) session: Arc<CallSession>,
+    /// The credential's own end, which may be sooner than that of the session the call runs in.
+    pub(crate) own_end: Option<i64>,
+    /// Its request's place in the order its router took them.
+    pub(crate) number: u64,
+}
+
 /// The credential a call presents, among its options.
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -483,7 +494,7 @@ impl Signal {
     /// Aborts it, saying why: the first reason stands.
     pub fn abort(&self, reason: SignalReason) {
         {
-            let mut held = self.reason.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut held = locked(&self.reason);
 
             if held.is_none() {
                 *held = Some(reason);
@@ -502,10 +513,7 @@ impl Signal {
     /// Why it was aborted.
     #[must_use]
     pub fn reason(&self) -> Option<SignalReason> {
-        self.reason
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        locked(&self.reason).clone()
     }
 
     /// The token it cancels.
@@ -594,14 +602,67 @@ impl RouterRequest {
     }
 }
 
-/// What a server's router notifies: the procedure whose subscriptions hear it, what keeps each, and
-/// the key its notifications are told apart by.
+/// Which connections a notification goes to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Recipients {
+    /// Every one.
+    #[default]
+    Every,
+    /// One.
+    To(ConnectionHandle),
+    /// Those of a list, each once: [`Recipients::to_each`] makes it.
+    ToEach(Arc<[ConnectionHandle]>),
+    /// Every one but one.
+    ToOthers(ConnectionHandle),
+}
+
+impl Recipients {
+    /// The connections of a list, copied here, each once and in the list's order; an empty one names
+    /// none.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(connection_handles: Handles) -> Self
+    where
+        Handles: IntoIterator<Item = &'handle ConnectionHandle>,
+    {
+        let mut named = BTreeSet::new();
+
+        Self::ToEach(
+            connection_handles
+                .into_iter()
+                .filter(|handle| named.insert(*handle))
+                .cloned()
+                .collect(),
+        )
+    }
+}
+
+/// Who holds a subscription, as a notification's filter reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Subscriber {
+    /// Its connection.
+    pub connection_handle: ConnectionHandle,
+    /// The session its subscription is in as the notification goes, a credential's or its
+    /// connection's; none when it is in none. Its data is the session's (spec 13.10), which may
+    /// differ from what the call that subscribed ran with, and none once the credential it came with
+    /// ended.
+    pub session: Option<Arc<CallSession>>,
+}
+
+/// Which subscriptions a notification goes to: each it keeps.
+pub type SubscriberFilter = Arc<dyn Fn(&Subscriber) -> bool + Send + Sync>;
+
+/// What a server's router notifies: the procedure whose subscriptions hear it, the connections it
+/// goes to, what keeps each subscription, and the key its notifications are told apart by.
 #[non_exhaustive]
 pub struct NotifyRequest {
     /// The procedure whose subscriptions hear it.
     pub procedure: ProcedureAddress,
+    /// The connections it goes to: every one by default.
+    pub recipients: Recipients,
     /// What keeps each subscription that hears it: every one when none.
-    pub filter: Option<NotifyFilter>,
+    pub filter: Option<SubscriberFilter>,
     /// The key a notification of its procedure is told apart by, which its subscription's window
     /// keeps the latest of.
     pub key: Option<NotificationKey>,
@@ -612,6 +673,7 @@ impl fmt::Debug for NotifyRequest {
         formatter
             .debug_struct("NotifyRequest")
             .field("procedure", &self.procedure)
+            .field("recipients", &self.recipients)
             .field("key", &self.key)
             .finish_non_exhaustive()
     }
@@ -623,6 +685,7 @@ impl NotifyRequest {
     pub const fn new(procedure: ProcedureAddress) -> Self {
         Self {
             procedure,
+            recipients: Recipients::Every,
             filter: None,
             key: None,
         }
@@ -653,7 +716,7 @@ pub enum RouterAnswer {
 #[derive(Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TransportMessage {
-    /// The envelope's bytes.
+    /// The envelope's bytes, its transport's from the call of a send on.
     pub data: Bytes,
     /// The credential its transport carried beside it, which an `ELSEWHERE` stands for.
     pub credential: Option<String>,
@@ -663,7 +726,8 @@ pub struct TransportMessage {
     pub port: Option<u16>,
     /// Whether it came by a way that keeps no order with its call's answer.
     pub may_overtake: bool,
-    /// Whether it came as a text message, which is no envelope (spec 15.2).
+    /// Whether it came as a text message, which is no envelope (spec 15.2). One given to a send as
+    /// text is refused before it goes, its connection kept (spec 15.1).
     pub is_text: bool,
 }
 
@@ -840,5 +904,5 @@ impl Gauges {
 pub(crate) fn reservation_of(timeout: Option<Duration>) -> Duration {
     timeout
         .filter(|&timeout| timeout <= LONGEST_TIMER)
-        .unwrap_or(crate::constants::RESERVATION)
+        .unwrap_or(crate::envelope::constants::RESERVATION)
 }

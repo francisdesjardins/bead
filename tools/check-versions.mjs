@@ -201,8 +201,8 @@ const CONFORMANCE = /^spec\/[^/]+\.json$/;
 // a conformance file's schema, by the file's name
 const SCHEMA = /^spec\/schemas\/([^/]+)\.schema\.json$/;
 
-// what under spec/ is tooling, of no document: its output CI holds byte for byte
-const TOOLING = /^spec\/(?:generators\/|check\.py$|requirements\.(?:in|txt)$)/;
+// what under spec/ is of no document: its tooling, whose output CI holds byte for byte, and its README
+const TOOLING = /^spec\/(?:generators\/|check\.py$|requirements\.(?:in|txt)$|README\.md$)/;
 
 // the keys a conformance file may gain without a minor: its schema's link, a comment, its version
 const UNCOUNTED_KEYS = new Set([
@@ -1081,8 +1081,8 @@ export const gatherReleases = (root, { mode, commit, refusedBy }) => {
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
-// A guide's runnable pins, and the README's Install section, name the product's release.
-// Other tools' versions and the README's X.Y.Z placeholders are not product pins.
+// A guide's runnable pins, and those of an Install section of the README, name the product's
+// release. Another tool's version and an X.Y.Z placeholder are no product pin.
 const judgeGuideVersions = (tree, product) => {
   const problems = [];
   const paths = tree.paths.filter((path) => {
@@ -1098,6 +1098,9 @@ const judgeGuideVersions = (tree, product) => {
     /\bgh release download\s+["']?v(\d+\.\d+\.\d+)\b/g,
     /\brefs\/tags\/v(\d+\.\d+\.\d+)\b/g,
     /\/releases\/download\/v(\d+\.\d+\.\d+)\b/g,
+    /\bPackageReference Include="FrancisDesjardins\.Bead\.[\w.]+" Version="(\d+\.\d+\.\d+)"/g,
+    /\bBead (\d+\.\d+\.\d+)\b/g,
+    /\bagainst the (\d+\.\d+\.\d+)(?= packages\b|$)/g,
     /\bdotnet add package FrancisDesjardins\.Bead\.[\w.]+\s+--version\s+["']?(\d+\.\d+\.\d+)\b/g,
   ];
   for (const path of paths) {

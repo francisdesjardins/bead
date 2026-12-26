@@ -11,16 +11,16 @@ use tokio_util::sync::CancellationToken;
 use super::server::{Served, first, news, request_of, second, subscribing_of};
 use super::{cancel_of, locked, result_of};
 use crate::NotificationResolverDependencies;
-use crate::constants::{ProtocolCode, RouterSide};
+use crate::credentials::admissions::BeforeRequest;
+use crate::envelope::constants::{ProtocolCode, RouterSide};
+use crate::envelope::payloads::{CodecRefusal, PayloadCodec, TextCodec};
 use crate::envelope::{Credential, Envelope, NotificationHeader, RequestHeader};
-use crate::managers::service::{RequestResolverDependencies, Response};
-use crate::payloads::{CodecRefusal, PayloadCodec, TextCodec};
-use crate::router::admissions::BeforeRequest;
 use crate::router::core::Handler;
 use crate::router::server::RouterServerOptions;
 use crate::router::types::{
     CallSession, ConnectionHandle, RouterError, RouterLimitsOptions, TransportMessage,
 };
+use crate::service::manager::{RequestResolverDependencies, Response};
 use crate::testing::pair::echo;
 use crate::testing::scripted::{ClosingOptions, Sending};
 
@@ -96,7 +96,7 @@ async fn a_session_provider_s_error_or_panic_is_reported_and_refuses_only_its_ca
             .services
             .get_request_resolver(&echo(), dependencies)
             .expect("echo resolved")
-            .on(Arc::new(|_, response| response.result("ok".to_owned())))
+            .on(Arc::new(|_, response| response.answer("ok".to_owned())))
             .expect("echo registered");
         for id in [1, 3] {
             served
@@ -183,7 +183,7 @@ async fn server_session_order(sequential: bool) {
                 request.header.call_id,
                 request.session,
             ));
-            response.result("ok".to_owned())
+            response.answer("ok".to_owned())
         }))
         .expect("echo registered");
     let [without, with, rejected] = if sequential { [1, 3, 5] } else { [31, 33, 35] };
@@ -317,7 +317,7 @@ async fn requests_are_asked_their_admission_once_on_their_header_before_their_pa
         .get_request_resolver(&echo(), dependencies)
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(format!("{}!", request.payload))
+            response.answer(format!("{}!", request.payload))
         }))
         .expect("echo registered");
     served
@@ -364,7 +364,7 @@ async fn are_asked_their_admission_once_on_their_header_before_their_payload_is_
         .get_request_resolver(&echo(), dependencies)
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(format!("{}!", request.payload))
+            response.answer(format!("{}!", request.payload))
         }))
         .expect("echo registered");
 
@@ -403,11 +403,10 @@ async fn admission_refusals() {
         .on(Arc::new(move |request, response: Response<TextCodec>| {
             locked(&reaching).push(request.payload);
             Box::pin(async move {
-                response
-                    .register_notification()
-                    .await
-                    .map_err(|error| crate::errors::ResolverError::Other(Box::new(error)))?;
-                response.result("ok".to_owned()).await
+                response.register_notification().await.map_err(|error| {
+                    crate::failures::errors::ResolverError::Other(Box::new(error))
+                })?;
+                response.answer("ok".to_owned()).await
             })
         }))
         .expect("news registered");
@@ -431,7 +430,7 @@ async fn admission_refusals() {
 // spec 9.2
 async fn routing_refusals() {
     let served = Served::new(&RouterServerOptions::default());
-    let other = crate::identity::Procedure {
+    let other = crate::service::identity::Procedure {
         procedure_id: 9,
         ..echo()
     };
@@ -439,7 +438,7 @@ async fn routing_refusals() {
         .router
         .register_resolver((&other, idle()))
         .expect("the other procedure registered");
-    let unknown_service = crate::identity::Procedure {
+    let unknown_service = crate::service::identity::Procedure {
         service_id: 99,
         ..echo()
     };
@@ -559,7 +558,7 @@ async fn duplicate_resolver() {
     assert!(served.router.register_resolver((&echo(), idle())).is_err());
     assert_eq!(served.transport.take(), Vec::new());
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]

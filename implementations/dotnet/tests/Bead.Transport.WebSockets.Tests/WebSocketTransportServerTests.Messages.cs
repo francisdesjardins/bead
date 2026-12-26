@@ -205,7 +205,7 @@ public sealed partial class WebSocketTransportServerTests
     }
 
     // what it told of a connection that ended: its one error, by its type and its message, then its close
-    private static async Task<object[]> EndedOf(ConcurrentQueue<(string Name, Exception? Reason, string ConnectionHandle)> told, string connectionHandle)
+    private static async Task<object[]> EndedOf(ConcurrentQueue<(string Name, Exception? Reason, string? ConnectionHandle)> told, string connectionHandle)
     {
         await Until(() =>
         {

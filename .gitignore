@@ -42,6 +42,11 @@ implementations/dotnet/tools/Bead.ProtobufConformance/Generated/
 implementations/typescript/tools/protovalidate-differential/generated/
 implementations/dotnet/tools/Bead.ProtovalidateDifferential/Generated/
 
+# What tools/hello-external.mjs copies, generates and builds in each half
+implementations/typescript/tools/hello-external/.work/
+implementations/dotnet/tools/Hello.External/.work/
+implementations/rust/tools/hello-external/.work/
+
 # What tools/fuzz.mjs keeps on each machine: each side's corpora, grown from the seeds it writes,
 # its findings, the TypeScript side's bundles and its install of Jazzer.js's state, beadc's alike,
 # and the C# side's fuzzer and instrumenter, fetched by their pin, with the build they instrument

@@ -5,7 +5,7 @@
 use core::fmt;
 use std::sync::Arc;
 
-use crate::errors::ProgrammerError;
+use crate::failures::errors::ProgrammerError;
 use crate::service::{ListedFailure, ServiceProcedure};
 use crate::transcoding::form::MessageForm;
 

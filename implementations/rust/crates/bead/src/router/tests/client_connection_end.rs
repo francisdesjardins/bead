@@ -6,20 +6,21 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 
 use super::{Scripted, TIMEOUT, answered, locked, request_header_of, request_of, result_of, token};
-use crate::constants::ProcedureKind;
+use crate::envelope::constants::ProcedureKind;
+use crate::envelope::payloads::JsonCodec;
 use crate::envelope::{Credential, Envelope};
-use crate::errors::CallError;
-use crate::identity::Procedure;
-use crate::managers::service::{
+use crate::failures::errors::CallError;
+use crate::service::identity::Procedure;
+use crate::service::manager::{
     RequestDependencies, RequestOptions, ServiceManager, ServiceManagerOptions, ServiceRouter,
 };
-use crate::payloads::JsonCodec;
 use crate::testing::pair::echo;
 
 #[tokio::test]
 async fn rejects_every_request_still_waiting_when_the_connection_closes() {
     let scripted = Scripted::new();
-    let announced = crate::session_token::SessionToken::new([1; 16]).expect("the TypeScript token");
+    let announced = crate::credentials::session_token::SessionToken::new([1; 16])
+        .expect("the TypeScript token");
     scripted
         .transport
         .deliver(&result_of(9, Some(Credential::Opaque(announced))));
@@ -43,7 +44,7 @@ async fn rejects_every_request_still_waiting_when_the_connection_closes() {
     ));
     assert_eq!(scripted.router.session_token(), None);
     assert_eq!(scripted.codes(), ["CALL_UNKNOWN"]);
-    scripted.router.dispose().await;
+    scripted.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -95,7 +96,7 @@ async fn rejects_what_waits_once_its_connection_closed_and_forgets_its_session()
     assert!(matches!(refused, Err(CallError::Disconnected(_))));
     assert_eq!(scripted.router.session_token(), None);
     assert_eq!(scripted.codes(), ["CALL_UNKNOWN"]);
-    scripted.router.dispose().await;
+    scripted.router.dispose().await.expect("disposed");
 }
 
 async fn wrong_parity_command() {
@@ -122,7 +123,7 @@ async fn wrong_parity_command() {
         Vec::<crate::router::types::TransportMessage>::new()
     );
     assert_eq!(scripted.codes(), ["ENVELOPE_MALFORMED"]);
-    scripted.router.dispose().await;
+    scripted.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]

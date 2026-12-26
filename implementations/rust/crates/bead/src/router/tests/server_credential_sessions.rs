@@ -5,15 +5,16 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use super::{
-    RouterServer, RouterServerOptions, ServerState, clean_tracked, gauges, held, register_tracked,
-    resolved_session, unregister_tracked,
+    RouterServer, RouterServerOptions, ServerState, clean_tracked, end_credential_session, gauges,
+    held, register_tracked, resolved_session, session_read_by, subscribe_place, unregister_tracked,
 };
-use crate::constants::ProtocolCode;
 use crate::envelope::Envelope;
-use crate::failure::ProcedureAddress;
-use crate::managers::notification::SubscribingCall;
-use crate::router::types::{CallSession, ConnectionHandle, SessionIdentifier};
+use crate::envelope::constants::ProtocolCode;
+use crate::failures::failure::ProcedureAddress;
+use crate::notifications::SubscribingCall;
+use crate::router::types::{CallSession, ConnectionHandle, PresentedSession, SessionIdentifier};
 use crate::testing::scripted::{ScriptedServer, handle_of};
+use crate::testing::sessions::presented;
 use crate::testing::{SteppingClock, instants};
 
 const NOW: i64 = 1_767_225_600_000;
@@ -24,12 +25,12 @@ async fn forwards_a_subscriptions_metrics_series_until_it_is_removed() {
     kept.router
         .owner()
         .run(|state| {
-            let registry = crate::metrics::MetricsRegistry::new(
-                &crate::metrics::MetricsRegistryOptions::default(),
+            let registry = crate::debug::metrics::MetricsRegistry::new(
+                &crate::debug::metrics::MetricsRegistryOptions::default(),
             )
             .expect("a registry");
-            let role = registry.attach(crate::constants::RouterSide::Server);
-            let procedure = crate::identity::Procedure {
+            let role = registry.attach(crate::envelope::constants::RouterSide::Server);
+            let procedure = crate::service::identity::Procedure {
                 procedure_id: 5,
                 procedure_name: "news".to_owned(),
                 service_revision: 1,
@@ -48,8 +49,7 @@ async fn forwards_a_subscriptions_metrics_series_until_it_is_removed() {
                     &SubscribingCall {
                         call_id: 1,
                         connection_handle: first(),
-                        end: None,
-                        identifier: None,
+                        presented: None,
                         paced: false,
                         series: Some(series.clone()),
                     },
@@ -85,7 +85,7 @@ async fn forwards_a_subscriptions_metrics_series_until_it_is_removed() {
         })
         .await
         .expect("series kept only while registered");
-    kept.router.dispose().await;
+    kept.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -177,7 +177,7 @@ async fn ends_every_session_of_an_issuer_by_that_issuer_on_every_connection_sid_
         })
         .await
         .expect("only the other issuer and elsewhere remain");
-    kept.router.dispose().await;
+    kept.router.dispose().await.expect("disposed");
 }
 
 fn first() -> ConnectionHandle {
@@ -200,6 +200,20 @@ fn session(end: i64) -> CallSession {
     }
 }
 
+// the session a call taken after those registered runs in
+fn resolving(
+    state: &mut ServerState,
+    (session, handle): (CallSession, &ConnectionHandle),
+) -> CallSession {
+    let presented = PresentedSession {
+        own_end: session.end,
+        session: Arc::new(session),
+        number: 2,
+    };
+
+    CallSession::clone(&resolved_session(state, (presented, handle)).0)
+}
+
 fn register(
     state: &mut ServerState,
     (id, handle, procedure, end, identifier): (
@@ -220,8 +234,7 @@ fn register(
             &SubscribingCall {
                 call_id: id,
                 connection_handle: handle,
-                end,
-                identifier,
+                presented: identifier.map(|identifier| presented(identifier, end)),
                 paced: false,
                 series: None,
             },
@@ -246,7 +259,7 @@ struct SessionManager {
 #[tokio::test]
 async fn times_an_end_past_a_timers_ceiling_in_steps_the_wall_clock_read_again_at_each_due_and_ends_it_at_once_once_reached_no_timer_armed()
  {
-    use crate::duration::LONGEST_TIMER;
+    use crate::runtime::duration::LONGEST_TIMER;
 
     let kept = SessionManager::new().await;
     let span = Duration::from_mins(30 * 24 * 60 + 1);
@@ -302,14 +315,13 @@ async fn times_an_end_past_a_timers_ceiling_in_steps_the_wall_clock_read_again_a
                     &SubscribingCall {
                         call_id: 3,
                         connection_handle: second(),
-                        end: Some(NOW),
-                        identifier: Some(grace()),
+                        presented: Some(presented(grace(), Some(NOW))),
                         paced: false,
                         series: None,
                     },
                 )
                 .expect("the answered subscription");
-            held(state, (3, &second(), Some(NOW), grace()));
+            held(state, (3, &second(), &presented(grace(), Some(NOW))));
             assert_eq!(counts(state), (1, 0));
         })
         .await
@@ -319,13 +331,13 @@ async fn times_an_end_past_a_timers_ceiling_in_steps_the_wall_clock_read_again_a
     kept.router
         .owner()
         .run(|state| {
-            held(state, (9, &second(), None, grace()));
+            held(state, (9, &second(), &presented(grace(), None)));
             assert_eq!(counts(state), (0, 0));
         })
         .await
         .expect("a failed answer keeps nothing");
     assert_eq!(kept.clock.dues(), Vec::<Duration>::new());
-    kept.router.dispose().await;
+    kept.router.dispose().await.expect("disposed");
 }
 impl SessionManager {
     async fn new() -> Self {
@@ -392,7 +404,7 @@ async fn keeps_the_latest_credential_end_across_subscriptions_and_clears_its_tim
             register(state, (5, first(), 5, None, Some(identifier.clone())));
             assert_eq!(counts(state), (2, 1));
             assert_eq!(
-                resolved_session(
+                resolving(
                     state,
                     (
                         CallSession {
@@ -424,7 +436,7 @@ async fn keeps_the_latest_credential_end_across_subscriptions_and_clears_its_tim
         })
         .await
         .expect("no credential held");
-    kept.router.dispose().await;
+    kept.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -457,14 +469,14 @@ async fn keeps_a_credentials_session_from_its_first_subscription_on_a_connection
             unregister_tracked(state, (5, &first())).expect("the last subscription gone");
             assert_eq!(counts(state), (0, 0));
             assert_eq!(
-                resolved_session(state, (session(NOW + 1_000), &first())),
+                resolving(state, (session(NOW + 1_000), &first())),
                 session(NOW + 1_000)
             );
         })
         .await
         .expect("a session not kept runs with its own end");
     assert_eq!(kept.clock.dues(), Vec::<Duration>::new());
-    kept.router.dispose().await;
+    kept.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -486,7 +498,7 @@ async fn ends_nothing_in_the_turn_after_its_end_was_reached_for_a_session_forgot
         .run(|state| {
             register(state, (3, first(), 5, Some(NOW), Some(grace())));
             assert_eq!(
-                resolved_session(state, (session(NOW + 60_000), &first())),
+                resolving(state, (session(NOW + 60_000), &first())),
                 session(NOW + 60_000)
             );
         })
@@ -495,7 +507,7 @@ async fn ends_nothing_in_the_turn_after_its_end_was_reached_for_a_session_forgot
     kept.clock.settle().await;
     assert_eq!(kept.ended(), Vec::new());
     assert_eq!(kept.clock.dues(), [Duration::from_secs(60)]);
-    kept.router.dispose().await;
+    kept.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -507,7 +519,7 @@ async fn moves_a_kept_sessions_end_to_the_later_of_the_two_in_whatever_order_cal
         .run(|state| {
             register(state, (1, first(), 5, Some(NOW + 3_660_000), Some(grace())));
             assert_eq!(
-                resolved_session(state, (session(NOW + 7_260_000), &first())),
+                resolving(state, (session(NOW + 7_260_000), &first())),
                 session(NOW + 7_260_000)
             );
         })
@@ -518,18 +530,18 @@ async fn moves_a_kept_sessions_end_to_the_later_of_the_two_in_whatever_order_cal
         .owner()
         .run(|state| {
             assert_eq!(
-                resolved_session(state, (session(NOW + 3_660_000), &first())),
+                resolving(state, (session(NOW + 3_660_000), &first())),
                 session(NOW + 7_260_000)
             );
             assert_eq!(
-                resolved_session(state, (session(NOW + 60_000), &second())),
+                resolving(state, (session(NOW + 60_000), &second())),
                 session(NOW + 60_000)
             );
         })
         .await
         .expect("an older credential moves nothing back, and another connection keeps nothing");
     assert_eq!(kept.clock.dues(), [Duration::from_mins(121)]);
-    kept.router.dispose().await;
+    kept.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -585,5 +597,61 @@ async fn ends_a_session_by_its_identifier_on_every_connection_that_keeps_it_and_
         })
         .await
         .expect("no credential held");
-    kept.router.dispose().await;
+    kept.router.dispose().await.expect("disposed");
+}
+
+// spec 13.10
+#[tokio::test]
+async fn reads_the_session_kept_for_each_subscription_in_it_with_the_end_it_keeps_and_the_own_session_of_one_whose_session_is_kept_no_more()
+ {
+    let kept = SessionManager::new().await;
+    kept.router
+        .owner()
+        .run(|state| {
+            let read = |state: &ServerState, call_id: u32| {
+                state
+                    .notifications
+                    .subscriptions(Some(&first()))
+                    .into_iter()
+                    .find(|subscription| subscription.call_id == call_id)
+                    .map(|subscription| {
+                        session_read_by(state, &subscription).map(Arc::unwrap_or_clone)
+                    })
+            };
+
+            register(state, (1, first(), 5, None, None));
+            assert_eq!(read(state, 1), Some(None), "its connection has no session");
+
+            // in flight: its session's end leaves it subscribed
+            let subscribed = subscribe_place(
+                state,
+                (
+                    &SubscribingCall {
+                        call_id: 3,
+                        connection_handle: first(),
+                        presented: Some(presented(grace(), Some(NOW + 60_000))),
+                        paced: false,
+                        series: None,
+                    },
+                    ProcedureAddress {
+                        service_id: 2,
+                        procedure_id: 6,
+                    },
+                ),
+            );
+
+            assert_eq!(subscribed.expect("a place"), 3);
+            resolving(state, (session(NOW + 120_000), &first()));
+            assert_eq!(read(state, 3), Some(Some(session(NOW + 120_000))));
+            end_credential_session(state, &grace());
+            assert_eq!(
+                read(state, 3),
+                Some(Some(CallSession {
+                    data: Some(serde_json::json!("opening")),
+                    ..session(NOW + 60_000)
+                }))
+            );
+        })
+        .await
+        .expect("each subscription read");
 }

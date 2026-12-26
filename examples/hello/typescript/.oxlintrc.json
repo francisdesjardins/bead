@@ -10,5 +10,5 @@
   },
   "env": { "browser": false, "node": true },
   // **Not inherited through `extends`**, so written out here in full
-  "ignorePatterns": ["**/node_modules/**", "dist/**", "gen/**", ".yarn/**"]
+  "ignorePatterns": ["**/node_modules/**", "dist/**", "generated/**", ".yarn/**"]
 }

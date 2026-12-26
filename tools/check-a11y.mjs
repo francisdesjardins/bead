@@ -412,7 +412,7 @@ const STOP = `${LOOK}
       const faults = [];
       const tabindex = element.getAttribute('tabindex');
       if (tabindex !== null && Number(tabindex) > 0) {
-        faults.push(['focus-order', 'a positive tabindex takes it out of the page’s order']);
+        faults.push(['focus-order', 'a positive tabindex takes it out of the page order']);
       }
       const box = element.getBoundingClientRect();
       const width = document.documentElement.clientWidth;
@@ -437,7 +437,7 @@ const STOP = `${LOOK}
         }
         if (!seen) {
           const cover = covers[0];
-          faults.push(['focus-not-obscured', 'wholly under ' + (cover === undefined ? 'the screen’s edge' : describe(cover))]);
+          faults.push(['focus-not-obscured', 'wholly under ' + (cover === undefined ? 'the edge of the screen' : describe(cover))]);
         }
       }
       const unfocused = globalThis.checkA11yLooks.get(element);
@@ -546,7 +546,7 @@ const checkKeyboard = async (page) => {
         continue;
       }
       if (Number(element.getAttribute('tabindex') ?? 0) > 0) {
-        missed.push({ rule: 'focus-order', element: describe(element), selector: selectorOf(element), message: 'a positive tabindex takes it out of the page’s order' });
+        missed.push({ rule: 'focus-order', element: describe(element), selector: selectorOf(element), message: 'a positive tabindex takes it out of the page order' });
         continue;
       }
       if (reached.has(selectorOf(element))) {

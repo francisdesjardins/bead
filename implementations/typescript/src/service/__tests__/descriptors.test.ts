@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { ProcedureKind } from '../../router/shared/constants';
-import { PAYLOAD_CODECS } from '../../router/shared/payloads';
-import { ProgrammerError } from '../../transport/shared/errors';
+import { ProcedureKind } from '../../envelope/constants';
+import { PAYLOAD_CODECS } from '../../envelope/payloads';
+import { ProgrammerError } from '../../transport/errors';
 import { commandOf, requestOf } from '../descriptors';
 
 // helpers

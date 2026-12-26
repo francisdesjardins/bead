@@ -9,11 +9,11 @@ use super::super::locked;
 use super::super::server::first;
 use super::{Relayed, RelayedOptions, admitting, cancel, failure, procedure, request};
 use crate::client::ClientOptions;
-use crate::constants::{EnvelopeKind, ProtocolCode};
+use crate::credentials::admissions::BeforeRequest;
 use crate::debug::DebugDirection;
+use crate::envelope::constants::{EnvelopeKind, ProtocolCode};
 use crate::envelope::{Envelope, ResultHeader};
-use crate::errors::ProgrammerError;
-use crate::router::admissions::BeforeRequest;
+use crate::failures::errors::ProgrammerError;
 use crate::router::relay::{DestinationOptions, RelayOptions};
 use crate::router::relay::{RelayLeg, RelayRouter, RelayTarget};
 use crate::router::server::Call;
@@ -221,7 +221,8 @@ async fn holds_a_transfer_to_the_targets_limit_at_its_opening_and_relays_one_to_
             .request(Bytes::from(vec![b'x'; length]), request)
             .expect("the request starts")
     };
-    let Err(crate::errors::CallError::Failure(refused)) = super::super::answered(ask(5_000)).await
+    let Err(crate::failures::errors::CallError::Failure(refused)) =
+        super::super::answered(ask(5_000)).await
     else {
         panic!("the opening exceeds the device's payload limit")
     };
@@ -237,7 +238,7 @@ async fn holds_a_transfer_to_the_targets_limit_at_its_opening_and_relays_one_to_
     assert_eq!(admissions.load(Ordering::SeqCst), 2);
     assert_eq!(later.asked.load(Ordering::SeqCst), 0);
     router.off(listener);
-    pair.client.router().dispose().await;
-    router.dispose().await;
+    pair.client.router().dispose().await.expect("disposed");
+    router.dispose().await.expect("disposed");
     behind.dispose().await;
 }

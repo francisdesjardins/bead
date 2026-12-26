@@ -1,17 +1,25 @@
 //! A connect and a reconnection the client's signal, tap or dispose ends, its dispose final, and a
 //! second start its server refuses, each through the in-memory transport.
 
+use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
 use tokio_util::sync::CancellationToken;
 
-use super::{Ends, FIRST, OnConnection, OnReconnect, locked, never_started, reconnecting, taken};
-use crate::errors::TransportError;
-use crate::memory::{MemoryTransportClient, MemoryTransportClientConnectOptions};
-use crate::router::types::{ConnectionHandle, RouterError};
+use super::{
+    Ends, FIRST, OnConnection, OnMessage, OnReconnect, locked, message_of, never_started,
+    reconnecting, taken,
+};
+use crate::failures::errors::TransportError;
+use crate::memory::{
+    MemoryTransportClient, MemoryTransportClientConnectOptions, MemoryTransportClientOptions,
+};
+use crate::router::types::{BoxFuture, ConnectionHandle, RouterError, TransportMessage};
+use crate::runtime::clock::SharedClock;
+use crate::testing::client_life::{self, Clients, ConnectWith, REFUSAL, TIMEOUT, ToldClock};
 use crate::transport::{
-    ClientTransport, ReadyState, RouterClientTransport, ServerTransport,
+    ClientTransport, Connect, ReadyState, RouterClientTransport, ServerListener, ServerTransport,
     TransportClientDisconnectOptions, TransportClientReconnectDelay,
     TransportClientReconnectOptions,
 };
@@ -386,14 +394,16 @@ async fn a_dispose_made_by_a_listener_of_reconnect_leaves_its_client_closed_the_
             let disposed = locked(&disposal).take().expect("listener disposes");
             disposed.await.expect("disposed");
             let at_settle = client.ready_state();
-            let outcome = match reconnecting {
-                Ok(reconnecting) => crate::testing::patience(Duration::from_secs(10), reconnecting)
-                    .await
-                    .expect("within patience"),
-                Err(reason) => Err(reason),
-            };
-            let reason = outcome.expect_err("cancelled").to_string();
-            assert!(reason.contains("cancelled"), "{reason}");
+            let outcome = crate::testing::patience(
+                Duration::from_secs(10),
+                reconnecting.expect("let through"),
+            )
+            .await
+            .expect("within patience");
+            assert!(
+                matches!(&outcome, Err(TransportError::Cancelled { message, .. }) if message == "the reconnection was cancelled"),
+                "{outcome:?}"
+            );
             crate::testing::yield_now().await;
             assert_eq!(at_settle, ReadyState::Closed, "was open: {was_open}");
             assert_eq!(client.ready_state(), ReadyState::Closed);
@@ -402,15 +412,368 @@ async fn a_dispose_made_by_a_listener_of_reconnect_leaves_its_client_closed_the_
                 .filter(|event| event.starts_with("closed "))
                 .cloned()
                 .collect::<Vec<_>>();
-            assert_eq!(
-                closes,
-                if was_open {
-                    vec!["closed true false".to_owned()]
-                } else {
-                    Vec::new()
-                }
-            );
+            assert_eq!(closes, Vec::<String>::new(), "no close, open or not");
             ends.server.stop().await.expect("stopped");
         }
     }
+}
+
+// ── What every client does alike (spec 15.15, decision 0063) ─────────────────────────────────
+
+// clients of a server started, on a clock of their own
+#[derive(Clone)]
+struct Kit {
+    ends: Arc<Ends>,
+    clock: SharedClock,
+}
+
+impl Kit {
+    async fn started() -> Self {
+        let ends = Ends::started().await;
+        let clock = Arc::clone(&ends.shared);
+
+        Self {
+            ends: Arc::new(ends),
+            clock,
+        }
+    }
+
+    // on a clock over the stepping one, which its test tells what to do
+    async fn told() -> (Self, Arc<ToldClock>) {
+        let kit = Self::started().await;
+        let clock = ToldClock::over(Arc::clone(&kit.clock));
+        let shared: SharedClock = Arc::<ToldClock>::clone(&clock);
+
+        (
+            Self {
+                clock: shared,
+                ..kit
+            },
+            clock,
+        )
+    }
+}
+
+impl Clients for Kit {
+    type Client = MemoryTransportClient;
+
+    fn client(&self) -> MemoryTransportClient {
+        MemoryTransportClient::new(&MemoryTransportClientOptions {
+            clock: Some(Arc::clone(&self.clock)),
+        })
+        .expect("a client")
+    }
+
+    fn connect(&self, client: &MemoryTransportClient, with: ConnectWith) -> Connect {
+        client.connect(&MemoryTransportClientConnectOptions {
+            signal: with.signal,
+            timeout: with.timeout,
+            ..MemoryTransportClientConnectOptions::new(self.ends.server.clone())
+        })
+    }
+
+    fn held(&self) -> usize {
+        self.ends.server.clients().len()
+    }
+
+    // two turns past what its server was told last
+    fn rested(&self) -> BoxFuture<()> {
+        let ends = Arc::clone(&self.ends);
+
+        Box::pin(async move {
+            for _ in 0..2 {
+                ends.clock.settle().await;
+                crate::testing::yield_now().await;
+            }
+        })
+    }
+}
+
+#[tokio::test]
+async fn tells_reconnect_once_its_client_is_reconnecting_a_send_a_disconnect_a_connect_and_a_second_reconnect_its_listener_asks_are_refused_and_no_close_is_told()
+ {
+    client_life::is_reconnecting_as_reconnect_is_told(&Kit::started().await).await;
+}
+
+#[tokio::test]
+async fn closes_what_the_last_attempt_of_a_reconnection_opened_as_it_was_ended_and_nothing_its_client_opened_since()
+ {
+    client_life::closes_what_its_last_attempt_opened(&Kit::started().await, (1, true)).await;
+}
+
+// a listener that closes its client's connection at the first message of the one its reconnection
+// opened, cancels that reconnection and connects again, then holds its thread as the reconnection
+// goes on
+struct ConnectsAgain {
+    kit: Kit,
+    client: MemoryTransportClient,
+    signal: CancellationToken,
+    is_told: AtomicBool,
+    again: Mutex<Option<Connect>>,
+}
+
+impl ConnectsAgain {
+    fn heard(&self) {
+        if self.is_told.swap(true, Ordering::SeqCst) {
+            return;
+        }
+
+        drop(
+            self.client
+                .disconnect(&TransportClientDisconnectOptions::default())
+                .expect("open"),
+        );
+        self.signal.cancel();
+        *locked(&self.again) = Some(self.kit.connect(&self.client, ConnectWith::default()));
+        client_life::spun(Duration::from_millis(5));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reconnection_ended_by_a_listener_that_connects_again_leaves_that_connection_open() {
+    for round in 0..50 {
+        let kit = Kit::started().await;
+        let client = kit.client();
+        let signal = CancellationToken::new();
+
+        client_life::within(kit.connect(&client, ConnectWith::default()))
+            .await
+            .expect("connected");
+        kit.rested().await;
+
+        let greeting = kit.ends.server.clone();
+
+        kit.ends
+            .server
+            .listen(Arc::new(OnConnection(move |handle: &ConnectionHandle| {
+                greeting.send(message_of(&[1], None), handle).expect("sent");
+            })));
+
+        let listening = Arc::new(ConnectsAgain {
+            kit: kit.clone(),
+            client: client.clone(),
+            signal: signal.clone(),
+            is_told: AtomicBool::new(false),
+            again: Mutex::default(),
+        });
+        let hearing = Arc::clone(&listening);
+
+        client.listen(Arc::new(OnMessage(move |_: &TransportMessage| {
+            hearing.heard();
+        })));
+
+        let settled = client_life::within(
+            client
+                .reconnect(&TransportClientReconnectOptions {
+                    signal: Some(signal),
+                    ..reconnecting((Duration::ZERO, 1))
+                })
+                .expect("let through"),
+        )
+        .await;
+        let again = client_life::within(async {
+            loop {
+                let again = locked(&listening.again).take();
+
+                if let Some(again) = again {
+                    return again.await;
+                }
+
+                crate::testing::yield_now().await;
+            }
+        })
+        .await;
+
+        again.expect("connected again");
+        assert!(
+            matches!(&settled, Ok(()) | Err(TransportError::Cancelled { .. })),
+            "round {round}: {settled:?}"
+        );
+        assert_eq!(client.ready_state(), ReadyState::Open, "round {round}");
+        kit.ends.server_told();
+        client.send(message_of(&[7], None)).expect("open");
+        kit.rested().await;
+        assert!(
+            kit.ends
+                .server_told()
+                .iter()
+                .any(|told| told.starts_with("heard 07")),
+            "round {round}: it reaches its server"
+        );
+        client.dispose().await.expect("disposed");
+    }
+}
+
+#[tokio::test]
+async fn fails_a_connect_whose_timeout_its_clock_cannot_arm_its_client_closed_its_server_never_reached()
+ {
+    let (kit, clock) = Kit::told().await;
+
+    clock.refuses();
+    client_life::fails_where_its_clock_arms_no_timeout(&kit).await;
+    assert_eq!(
+        kit.ends.server_told(),
+        Vec::<String>::new(),
+        "never reached"
+    );
+}
+
+#[tokio::test]
+async fn ends_a_reconnection_at_the_attempt_whose_timeout_its_clock_cannot_arm_whatever_its_delay()
+{
+    for delay in [Duration::ZERO, Duration::from_secs(1)] {
+        let (kit, clock) = Kit::told().await;
+        let client = kit.client();
+
+        client_life::within(kit.connect(&client, ConnectWith::default()))
+            .await
+            .expect("connected");
+        clock.refuses();
+
+        let refused = client_life::within(
+            client
+                .reconnect(&reconnecting((delay, 3)))
+                .expect("let through"),
+        )
+        .await;
+
+        assert!(
+            matches!(&refused, Err(TransportError::Refused(refusal)) if refusal.message() == REFUSAL),
+            "{delay:?}: {refused:?}"
+        );
+        assert_eq!(attempts(&client), 2, "one attempt, {delay:?}");
+        assert_eq!(client.ready_state(), ReadyState::Closed, "{delay:?}");
+    }
+}
+
+#[tokio::test]
+async fn fails_a_connect_by_the_first_of_its_ends_to_come_cancelled_disposed_or_timed_out() {
+    let (kit, clock) = Kit::told().await;
+
+    client_life::fails_by_the_first_of_its_ends(&kit, &kit.ends.clock).await;
+    client_life::fails_disposed_by_its_clock(&kit, &clock).await;
+    assert_eq!(kit.ends.clock.dues(), [], "no timer left");
+}
+
+#[tokio::test]
+async fn keeps_the_refusal_a_connect_already_read_when_its_client_is_disposed_after_it() {
+    let ends = Ends::unstarted();
+    let (client, _) = ends.client();
+    let connecting = client.connect(&MemoryTransportClientConnectOptions {
+        timeout: Some(TIMEOUT),
+        ..MemoryTransportClientConnectOptions::new(ends.server.clone())
+    });
+
+    // * its refusal read, its caller not told yet
+    ends.clock.settle().await;
+
+    let disposed = client.dispose();
+    let refused = connecting.await.expect_err("its server not started");
+
+    disposed.await.expect("disposed");
+    assert_eq!(
+        refused.to_string(),
+        "the in-memory transport server is uninitialized, not open"
+    );
+    assert_eq!(client.ready_state(), ReadyState::Closed, "closed");
+}
+
+// ! met by chance alone: a round's dispose crosses the opening or it does not, and none may fail
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dispose_as_its_connect_opens_leaves_no_connection_open_behind_it() {
+    let kit = Kit::started().await;
+    let crossing = client_life::from_another_worker(&kit).await;
+
+    kit.rested().await;
+    kit.ends.server_told();
+
+    let opened = client_life::is_crossed_by_its_dispose(&kit, (5_000, crossing)).await;
+    let clean = kit
+        .ends
+        .server_told()
+        .iter()
+        .filter(|told| told.starts_with("closed") && told.ends_with("true"))
+        .count();
+
+    assert!(clean >= opened, "{clean} clean ends for {opened} opened");
+    assert_eq!(kit.held(), 0, "none held");
+}
+
+// what its client reads as its server hears its close
+struct ReadsAtClose {
+    client: MemoryTransportClient,
+    read: Arc<Mutex<Vec<ReadyState>>>,
+}
+
+impl ServerListener for ReadsAtClose {
+    fn on_close(&self, _was_clean: bool, _connection_handle: &ConnectionHandle) {
+        locked(&self.read).push(self.client.ready_state());
+    }
+}
+
+#[tokio::test]
+async fn reads_closed_as_its_server_hears_its_close_never_closing() {
+    let ends = Ends::started().await;
+    let (client, _) = ends.connected((None, None)).await;
+    let read: Arc<Mutex<Vec<ReadyState>>> = Arc::default();
+
+    ends.server.listen(Arc::new(ReadsAtClose {
+        client: client.clone(),
+        read: Arc::clone(&read),
+    }));
+
+    let closing = client
+        .disconnect(&TransportClientDisconnectOptions::default())
+        .expect("open");
+
+    assert_eq!(client.ready_state(), ReadyState::Closed, "at once");
+    closing.await;
+    ends.clock.settle().await;
+    assert_eq!(*locked(&read), [ReadyState::Closed], "as its server heard");
+    assert_eq!(client.ready_state(), ReadyState::Closed, "closed still");
+}
+
+// closes each connection as it comes
+struct ClosesAtOnce(crate::memory::MemoryTransportServer);
+
+impl ServerListener for ClosesAtOnce {
+    fn on_connection(&self, connection_handle: &ConnectionHandle) {
+        drop(self.0.send(message_of(b"early", None), connection_handle));
+        drop(self.0.close(connection_handle));
+    }
+}
+
+// ! met by chance alone: a round's close crosses the opening or it does not, and none may be lost
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_close_of_its_server_s_as_its_connect_opens_leaves_no_client_open_behind_it() {
+    let kit = Kit::started().await;
+
+    kit.ends
+        .server
+        .listen(Arc::new(ClosesAtOnce(kit.ends.server.clone())));
+
+    let mut open = 0_usize;
+    let mut opened = 0_usize;
+
+    for _round in 0..20_000 {
+        let client = kit.client();
+        let connecting = kit.connect(
+            &client,
+            ConnectWith {
+                signal: None,
+                timeout: Some(TIMEOUT),
+            },
+        );
+
+        if client_life::within(connecting).await.is_ok() {
+            opened = opened.saturating_add(1);
+            kit.rested().await;
+
+            if client.ready_state() == ReadyState::Open {
+                open = open.saturating_add(1);
+            }
+        }
+    }
+
+    assert_eq!((open, opened > 0), (0, true), "{opened} opened");
 }

@@ -25,19 +25,17 @@ import {
 } from '@bufbuild/protobuf';
 import { FeatureSet_FieldPresence, MethodOptions_IdempotencyLevel } from '@bufbuild/protobuf/wkt';
 
-import { enumOfField, messageOfField } from '../descriptors.ts';
+import { enumOfField, fieldTypeOf, messageOfField } from '../descriptors.ts';
 import { diagnosticOf, type IDiagnostic } from '../diagnostics.ts';
 import { http as httpExtension } from '../generated/google/api/annotations_pb.ts';
 import type { HttpRule } from '../generated/google/api/http_pb.ts';
 import type {
-  FieldType,
   HttpMethod,
   IEnumEntry,
   IFieldEntry,
   IHttpEntry,
   IHttpRule,
   IMessageEntry,
-  ScalarName,
 } from '../model/blueprint.ts';
 import {
   NULL_VALUE,
@@ -51,7 +49,7 @@ import type { RuleName } from '../rules.ts';
 import { leadingOf, pathOf, positionOf } from './comments.ts';
 import type { IProtoFile, IProtoInput } from './input.ts';
 import { procedureOptionsOf, serviceOptionsOf } from './options.ts';
-import { messagePathOf, WRAPPERS } from './rules.ts';
+import { fieldPathOf } from './rules.ts';
 
 // types
 
@@ -85,7 +83,6 @@ export const HTTP_EXTENSION = 72_295_728;
 
 // the fields of descriptor.proto and http.proto a rule's place is under, by their numbers
 const METHOD_OPTIONS = 4;
-const MESSAGE_FIELD = 2;
 const RULE_BODY = 7;
 const RULE_RESPONSE_BODY = 12;
 const RULE_ADDITIONAL_BINDINGS = 11;
@@ -98,25 +95,6 @@ const RULE_PATTERN: Readonly<Record<string, number>> = Object.freeze({
   custom: 8,
 });
 
-// the scalars by their numbers in descriptor.proto's FieldDescriptorProto.Type
-const SCALAR_NAMES: Readonly<Record<number, ScalarName>> = Object.freeze({
-  1: 'double',
-  2: 'float',
-  3: 'int64',
-  4: 'uint64',
-  5: 'int32',
-  6: 'fixed64',
-  7: 'fixed32',
-  8: 'bool',
-  9: 'string',
-  12: 'bytes',
-  13: 'uint32',
-  15: 'sfixed32',
-  16: 'sfixed64',
-  17: 'sint32',
-  18: 'sint64',
-});
-
 const FIELD_MASK = 'google.protobuf.FieldMask';
 
 // Bead's payload types, whose bytes are the payload: no message of fields
@@ -127,71 +105,6 @@ const ANY = 'google.protobuf.Any';
 
 const byName = <T extends { readonly fullName: string }>(one: T, other: T): number => {
   return one.fullName < other.fullName ? -1 : one.fullName > other.fullName ? 1 : 0;
-};
-
-// a field's type as a route and a document read it: a wrapper is its scalar where it stands alone
-const fieldTypeOf = (
-  field: DescField
-): { readonly type: FieldType; readonly label?: 'repeated' | 'map'; readonly key?: ScalarName } => {
-  const messageType = (message: DescMessage, alone: boolean): FieldType => {
-    const wrapped = WRAPPERS[message.typeName];
-
-    return wrapped === undefined || !alone ? { message: message.typeName } : { wrapper: wrapped };
-  };
-
-  switch (field.fieldKind) {
-    case 'scalar': {
-      return { type: { scalar: SCALAR_NAMES[field.scalar] ?? 'bytes' } };
-    }
-    case 'enum': {
-      return { type: { enum: field.enum.typeName } };
-    }
-    case 'message': {
-      return { type: messageType(field.message, true) };
-    }
-    case 'list': {
-      switch (field.listKind) {
-        case 'scalar': {
-          return { type: { scalar: SCALAR_NAMES[field.scalar] ?? 'bytes' }, label: 'repeated' };
-        }
-        case 'enum': {
-          return { type: { enum: field.enum.typeName }, label: 'repeated' };
-        }
-        case 'message': {
-          return { type: messageType(field.message, false), label: 'repeated' };
-        }
-      }
-    }
-    // falls through: every list kind returns above
-    case 'map': {
-      const key = SCALAR_NAMES[field.mapKey] ?? 'string';
-
-      switch (field.mapKind) {
-        case 'scalar': {
-          return {
-            type: { scalar: SCALAR_NAMES[field.scalar] ?? 'bytes' },
-            label: 'map',
-            key,
-          };
-        }
-        case 'enum': {
-          return { type: { enum: field.enum.typeName }, label: 'map', key };
-        }
-        case 'message': {
-          return { type: messageType(field.message, false), label: 'map', key };
-        }
-      }
-    }
-  }
-};
-
-/** Where a field is declared in its file, as source info paths name it. */
-export const fieldPathOf = (field: DescField): number[] => {
-  return [
-    ...messagePathOf(field.parent),
-    MESSAGE_FIELD,
-    field.parent.proto.field.indexOf(field.proto),
-  ];
 };
 
 const fieldEntryOf = (field: DescField): IFieldEntry => {

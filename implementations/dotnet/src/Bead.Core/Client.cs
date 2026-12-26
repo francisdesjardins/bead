@@ -71,8 +71,9 @@ public sealed class Client<TTransport> : IClient
     /// Cancels a reconnection under way, so none reopens a connection nothing owns; then takes its
     /// layers apart in the reverse of the order they were built in: the router rejects what still
     /// waits, as disposed, then the transport closes, once its router's own dispose ran, so a call
-    /// made before it goes (spec 9.1). It gives what its transport's dispose failed with, its router
-    /// disposed all the same; a later dispose settles with the first.
+    /// made before it goes (spec 9.1). Each layer is let go of whatever the one before it threw, and it
+    /// fails with the first failure: what the transport threw as the router let go of it, or what its
+    /// own dispose failed with. A later dispose settles with the first and gives its outcome.
     /// </summary>
     public ValueTask DisposeAsync()
     {
@@ -94,23 +95,39 @@ public sealed class Client<TTransport> : IClient
     }
 
     // its dispose's body, run once, outside its gate: what it gives settles every dispose
-    [System.Diagnostics.CodeAnalysis.SuppressMessage(
-        "Usage",
-        "VSTHRD103:Call async methods when in an async method",
-        Justification = "a reconnection it started has its token cancelled before the dispose returns; CancelAsync would cancel it later, and its transport could start an attempt after the dispose")]
     private async Task Disposing(TaskCompletionSource disposed)
     {
         try
         {
-            // ! within the call, never posted: a reconnection it started makes no attempt after it
-            _lifetime.Cancel();
-            await Router.DisposeAsync();
-            await Transport.DisposeAsync();
+            await Steps.AwaitEach(
+            [
+                EndLifetime,
+                () =>
+                {
+                    return Router.DisposeAsync().AsTask();
+                },
+                () =>
+                {
+                    return Transport.DisposeAsync().AsTask();
+                },
+            ]);
             disposed.SetResult();
         }
         catch (Exception reason)
         {
             disposed.SetException(reason);
         }
+    }
+
+    // ! within the dispose's call, never posted: a reconnection it started makes no attempt after it
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Usage",
+        "VSTHRD103:Call async methods when in an async method",
+        Justification = "a reconnection it started has its token cancelled before the dispose returns; CancelAsync would cancel it later, and its transport could start an attempt after the dispose")]
+    private Task EndLifetime()
+    {
+        _lifetime.Cancel();
+
+        return Task.CompletedTask;
     }
 }

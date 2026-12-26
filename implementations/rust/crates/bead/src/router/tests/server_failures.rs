@@ -6,7 +6,7 @@ use bytes::Bytes;
 
 use super::locked;
 use super::server::{Served, first, news, request_of, second, subscribing_of};
-use crate::errors::ResolverError;
+use crate::failures::errors::ResolverError;
 use crate::router::core::{Handler, ResolveFn};
 use crate::router::server::RouterServerOptions;
 use crate::router::types::{RouterError, TransportMessage};
@@ -83,7 +83,7 @@ async fn resolver_failures(batched: bool) {
     served.transport.deliver(
         &request_of((
             3,
-            &crate::identity::Procedure {
+            &crate::service::identity::Procedure {
                 service_id: 99,
                 ..echo()
             },

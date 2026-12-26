@@ -4,7 +4,7 @@ import { framesOf } from '../stack';
 // definition
 
 test.describe('framesOf', () => {
-  test('reads V8’s frames, named or not, and leaves out a line that holds no position', () => {
+  test("reads V8's frames, named or not, and leaves out a line that holds no position", () => {
     expect(
       framesOf(
         [
@@ -32,7 +32,7 @@ test.describe('framesOf', () => {
     ]);
   });
 
-  test('reads SpiderMonkey’s frames, the name left empty for none', () => {
+  test("reads SpiderMonkey's frames, the name left empty for none", () => {
     expect(
       framesOf(
         'onClick@http://localhost:5173/src/page.ts:42:7\n@http://localhost:5173/src/page.ts:88:3'

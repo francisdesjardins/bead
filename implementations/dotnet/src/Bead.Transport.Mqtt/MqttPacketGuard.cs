@@ -169,7 +169,7 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
     /// The next packet, or none at its connection's end, its end told first; one after its CONNACK
     /// read once that CONNACK put its link up.
     /// </summary>
-    public async Task<MqttPacket> ReceivePacketAsync(CancellationToken cancellationToken)
+    public async Task<MqttPacket?> ReceivePacketAsync(CancellationToken cancellationToken)
     {
         MqttPacket? packet;
 
@@ -201,8 +201,7 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
             _isConnAckRead = true;
         }
 
-        // ! MQTTnet's own none at its connection's end, which its interface does not say
-        return packet!;
+        return packet;
     }
 
     /// <inheritdoc/>

@@ -8,7 +8,8 @@ namespace Bead.Transport.Mqtt;
 /// that waits and is given up leaves the queue, nothing sent; the incarnation's end fails every one
 /// that waits; its stop awaits it drained first (spec 15.24).
 /// </summary>
-internal sealed class MqttSendQuota
+/// <typeparam name="TSent">What sending a publication gives.</typeparam>
+internal sealed class MqttSendQuota<TSent>
 {
     private readonly Lock _gate = new();
     private readonly LinkedList<Waiting> _waiting = [];
@@ -72,11 +73,12 @@ internal sealed class MqttSendQuota
 
     /// <summary>
     /// Sends by <c>Send</c> once the quota has room: at once where it has and nothing waits before
-    /// it, in its order otherwise; settles once sent. A cancel of <c>Token</c> while it waits takes it
-    /// out of the queue, nothing sent, an <see cref="OperationCanceledException"/>; the quota's end
-    /// while it waits fails it with that end's exception.
+    /// it, in its order otherwise; settles once sent, with what <c>Send</c> gave. A cancel of
+    /// <c>Token</c> while it waits takes it out of the queue, nothing sent, an
+    /// <see cref="OperationCanceledException"/>; the quota's end while it waits fails it with that
+    /// end's exception.
     /// </summary>
-    public Task Enqueue((Action Send, CancellationToken Token) publication)
+    public Task<TSent> Enqueue((Func<TSent> Send, CancellationToken Token) publication)
     {
         var (send, token) = publication;
         Waiting waiting;
@@ -85,20 +87,19 @@ internal sealed class MqttSendQuota
         {
             if (_ended is { } ended)
             {
-                return Task.FromException(ended);
+                return Task.FromException<TSent>(ended);
             }
 
             if (token.IsCancellationRequested)
             {
-                return Task.FromCanceled(token);
+                return Task.FromCanceled<TSent>(token);
             }
 
             if (_waiting.Count == 0 && _inFlight < _receiveMaximum)
             {
                 _inFlight += 1;
-                send();
 
-                return Task.CompletedTask;
+                return Task.FromResult(send());
             }
 
             waiting = new Waiting(send);
@@ -137,7 +138,7 @@ internal sealed class MqttSendQuota
     /// <summary>A PUBACK came: one more of room, and the next that waits sent, in its order.</summary>
     public void Release()
     {
-        var sent = new List<Waiting>();
+        var sent = new List<(Waiting Waiting, TSent Given)>();
 
         lock (_gate)
         {
@@ -153,14 +154,13 @@ internal sealed class MqttSendQuota
             {
                 _waiting.RemoveFirst();
                 _inFlight += 1;
-                next.Value.Send();
-                sent.Add(next.Value);
+                sent.Add((next.Value, next.Value.Send()));
             }
         }
 
-        foreach (var waiting in sent)
+        foreach (var (waiting, given) in sent)
         {
-            waiting.Sent.TrySetResult();
+            waiting.Sent.TrySetResult(given);
         }
 
         Settle();
@@ -211,11 +211,11 @@ internal sealed class MqttSendQuota
     }
 
     // a publication that waits for room: what sends it, and what settles once it went
-    private sealed class Waiting(Action send)
+    private sealed class Waiting(Func<TSent> send)
     {
-        public Action Send { get; } = send;
+        public Func<TSent> Send { get; } = send;
 
-        public TaskCompletionSource Sent { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<TSent> Sent { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public LinkedListNode<Waiting>? Node { get; set; }
     }

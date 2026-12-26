@@ -6,8 +6,8 @@ behavioural parity, and a Rust one in `implementations/rust`, its core, its tran
 WebSocket and HTTP, its broker binding over MQTT 5 and its HTTP/JSON gateway, each part it lacks a
 row of `docs/support.md` ahead (decisions 0044, 0049, 0050, 0052), the builder, `beadc`, in
 `builder/`, an example in `examples/hello`, the demo, the DevTools extension, and the page
-beadproto.dev serves, the demo at its `/playground/`, in `site/`. `README.md` says how each part
-builds and tests.
+beadproto.dev serves, the demo at its `/playground/`, in `site/`. `docs/building.md` says how each
+part builds and tests, and `docs/maintaining.md` how the repository is kept.
 
 What a session needs beyond this file lives in `.claude/`:
 
@@ -66,6 +66,7 @@ or its platform cannot have it at all, the difference is a row of the support ma
   TypeScript and C# test has a Rust twin under its title's key, or a row of `tools/twins.tsv` gives
   its class and why; `--write` adds a new one as `pending`, for a reader to classify.
 - A term renamed on one side is renamed on every side, wherever it applies.
+- A source file goes in the folder of its subject, named alike on every side (decision 0047).
 - No implementation is the reference: the set evolves together, wherever it can. Where one does Y
   and another can do Y and Z, every one does Y: the second keeps to Y, or comes back to it, and Z
   comes to all of them at once, by a decision that meets the Tenth Man. Where every side keeps to
@@ -116,9 +117,8 @@ over one tangled one.
 **Through the humanizer.** Every text written for a human goes through the humanizer skill
 (`humanizer:humanizer`, in its embedded mode) where the session lists it: a document, the page,
 the CHANGELOG, a record, a comment, a commit message, a pull request or a report. Without the skill,
-the text is written as is. This file's rules win over the skill's. A cited test title keeps its
-bytes, its `’` among them, and each file keeps the apostrophe it uses: the page `’`, the README
-`'`. Code, paths and inline code are never touched.
+the text is written as is. This file's rules win over the skill's. The apostrophe is the straight
+one, `'`, in every file and both languages. Code, paths and inline code are never touched.
 
 **Comment tags**, as the Better Comments extension (`aaron-bond.better-comments`) shows them: a
 comment that a reader must not miss opens with its tag, after its marker (`//`, `#`):
@@ -133,8 +133,7 @@ doc comment, `//!`, a module's and a crate's documentation, is the one exception
 doc comment, never the tag, though Better Comments shows it as one; `bead-house` tells the two
 apart by rustc's own tokens.
 
-A document that cites a test copies its title to the byte, an apostrophe included: the TypeScript
-titles that hold one write it `’`, and the citation does the same.
+A document that cites a test copies its title to the byte.
 
 **C#** (`implementations/dotnet`, decision 0007):
 
@@ -146,6 +145,8 @@ titles that hold one write it `’`, and the citation does the same.
   design to revisit, never a third parameter; no tuple on the public surface;
 - `TreatWarningsAsErrors`, the analyzers at `latest-recommended`, the code style enforced in the
   build, a doc comment on every public member;
+- no null-forgiving operator, `value!`, in `src`: a type that says the value is there, or an
+  `UnreachableException` where no type can say it (BEAD001);
 - `_camelCase` private fields; PascalCase constants and static readonly fields;
 - interfaces and composition, no base classes to inherit;
 - `dotnet format Bead.slnx --verify-no-changes` and `dotnet test --solution Bead.slnx` pass.
@@ -158,8 +159,8 @@ titles that hold one write it `’`, and the citation does the same.
   is required (no `?`, at most two, never the operand), a conditional type where that depends on a
   type parameter, no tuple on the public surface, frozen objects over `enum`;
 - one test file per module, named after it, in a `__tests__/` folder beside it
-  (`src/transport/shared/create-promise.ts` →
-  `src/transport/shared/__tests__/create-promise.test.ts`).
+  (`src/runtime/create-promise.ts` →
+  `src/runtime/__tests__/create-promise.test.ts`).
 
 **Rust** (`implementations/rust`, decision 0044):
 
@@ -172,15 +173,17 @@ titles that hold one write it `’`, and the citation does the same.
 - beside the receiver, at most two parameters, then at most one options struct, always last: named
   `…Options`, `#[non_exhaustive]`, never `Copy`, its fields public, each an `Option` but a required
   setting, at most two, which its constructor of the required members, `new`, sets, the struct then
-  without `Default`, and with `Default` otherwise; set by assignment over what that gives, and
-  taken by `&`; a third essential thing is a design to revisit, never a third parameter;
+  without `Default`, and with `Default` otherwise; set by assignment over what that gives, or, for
+  one a call takes, by a setter beside each optional field, of its name, which takes the value
+  without `Some`; taken by `&`; a third essential thing is a design to revisit, never a third
+  parameter;
 - no tuple taken or given on a `pub` item, nor a variant of two unnamed fields; a third essential
   thing is a record of the call;
 - traits and composition, no `I` prefix; a `Result` for every refusal, never a panic in the
   library;
 - one owner per router, its state one task's, a turn awaiting nothing; an operation takes effect as
   it is made, its future only waits, and dropping it cancels nothing;
-- spawning and time through `crate::platform` and the clock alone, clippy's `disallowed-methods`
+- spawning and time through `crate::runtime::platform` and the clock alone, clippy's `disallowed-methods`
   and `disallowed-types` holding every other path, so the core compiles for
   `wasm32-unknown-unknown`, checked, never run;
 - a module's tests beside it (`src/envelope.rs` → `src/envelope/tests.rs`), the conformance players
@@ -196,8 +199,8 @@ titles that hold one write it `’`, and the citation does the same.
   --target wasm32-unknown-unknown`, `cargo test --workspace
   --all-features --locked`, `cargo doc --workspace --no-deps --all-features --locked`, `cargo build
   --workspace --locked`, `cargo deny --locked check` and `cargo deny --manifest-path <manifest>
-  --locked check` for `fuzz/`, `tools/protobuf-conformance/`, `tools/protovalidate-differential/`
-  and `../../examples/hello/rust/` pass, from its folder.
+  --locked check` for `fuzz/`, `tools/protobuf-conformance/`, `tools/protovalidate-differential/`,
+  `tools/hello-external/` and `../../examples/hello/rust/` pass, from its folder.
 
 ## The Bead page
 
@@ -207,7 +210,7 @@ languages, its diagrams' Mermaid sources, rendered into SVGs by `site/render.mjs
 writes `site/dist/index.html`; `site/check.mjs` holds all three in CI, and `site/deploy.mjs` ships
 the page and the demo to the Worker `site/wrangler.jsonc` names. After any change to the wire or to what the page states, change both languages alike,
 render the diagrams that moved, rebuild it, and look at it in both themes, on a desktop and a phone:
-see the README's "The page".
+see "The page" in `docs/building.md`.
 
 ## The agents' effort
 

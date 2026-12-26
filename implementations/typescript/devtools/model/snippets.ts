@@ -9,8 +9,8 @@
 
 // dependencies
 
-import { EnvelopeFlag, EnvelopeKind } from '../../src/router/shared/constants';
-import { credentialBytesAt } from '../../src/router/shared/header';
+import { EnvelopeFlag, EnvelopeKind } from '../../src/envelope/constants';
+import { credentialBytesAt } from '../../src/envelope/header';
 import type { IWireEnvelope } from '../wire';
 import type { ICall } from './calls';
 import {
@@ -175,7 +175,7 @@ export const codeOfCall = (call: ICall): string | undefined => {
   ];
   const head = [
     `// ${call.procedureName}${call.callId === undefined ? '' : `, call #${String(call.callId)}`}, as client ${String(call.source)} made it at ${clockOf(startOf(call))}`,
-    '// `services` is the page’s service manager and `serializer` the procedure’s own, as the page has them',
+    "// `services` is the page's service manager and `serializer` the procedure's own, as the page has them",
     ...(scheme === undefined
       ? []
       : [
@@ -186,15 +186,15 @@ export const codeOfCall = (call: ICall): string | undefined => {
   if (subscriptionOf(call) !== undefined) {
     return [
       ...head,
-      `const registrar = services.getNotification(${procedure}, { serializer })(${value}, (notification) => {`,
+      `const registration = await services.getNotification(${procedure}, { serializer })(${value}, (notification) => {`,
       '  console.log(notification);',
-      '});',
+      `}, { ${options.join(', ')} });`,
     ].join('\n');
   }
 
   return [
     ...head,
-    `await services.getRequest(${procedure}, { serializer })(${value})({ ${options.join(', ')} });`,
+    `await services.getRequest(${procedure}, { serializer })(${value}, { ${options.join(', ')} });`,
   ].join('\n');
 };
 

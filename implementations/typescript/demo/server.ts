@@ -2,25 +2,27 @@
 
 // dependencies
 
+import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { WebSocketServer } from 'ws';
-import { createMetricsRegistry } from '../src/router/shared/metrics-registry';
-import type { HealthStatus } from '../src/server/health';
-import { createHTTPServer } from '../src/server/http-server';
-import { createServer as createBeadServer } from '../src/server/server';
-import { createWebSocketServer } from '../src/server/websocket-server';
+import type { AddressInfo } from 'node:net';
+import { createMetricsRegistry } from '../src/debug/metrics-registry';
+import type { HealthStatus } from '../src/health';
+import { createHTTPServer } from '../src/http/http-server';
+import { createServer as createBeadServer } from '../src/server';
+import { createWebSocketServer } from '../src/websocket/websocket-server';
 import { createHTTPGateway } from '../src/transcoding/http-gateway';
-import { createMemoryTransportServer } from '../src/transport/server/memory-transport-server';
-import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from './gen/typescript/bead_http';
-import { isRole, offer, SILENCE_MILLISECONDS } from './offer';
+import { createMemoryTransportServer } from '../src/memory/memory-transport-server';
+import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from './generated/bead_http';
+import { offer, SILENCE_MILLISECONDS } from './offer';
 import { serverOverMqtt } from './over-mqtt';
+import { isRole } from './procedures';
 import { pathOf, relayExchanges, relayUpgrades } from './relay';
 import { credentialsOf, issueToken, keyOf, secretOf } from './token';
 
 // constants
 
-/** The one public port: the page, the token, and the Bead servers behind the relay. */
+/** The one public port: the page, the token, and the Bead servers behind the relay; any free one when 0. */
 const HTTP_PORT = Number(process.env['DEMO_PORT'] ?? 8_080);
 
 /** The address it listens on: this machine alone, which the demo serves. */
@@ -94,8 +96,8 @@ const FILES = Object.freeze({
     path: new URL('../../skin/tokens.system.css', import.meta.url),
     type: 'text/css',
   },
-  '/skin/tokens.system.overrides.css': {
-    path: new URL('../../skin/tokens.system.overrides.css', import.meta.url),
+  '/skin/tokens.overrides.css': {
+    path: new URL('../../skin/tokens.overrides.css', import.meta.url),
     type: 'text/css',
   },
   // the theme as the page keeps it, before the first paint
@@ -168,7 +170,6 @@ const overWebSocket = createWebSocketServer({
   connectionInactivityTimeout: SILENCE_MILLISECONDS,
   credentials: CREDENTIALS,
   metricsRegistry: METRICS_REGISTRY,
-  transport: { WebSocketServer },
 });
 // behind the relay: the host a page named, and the address the relay says it came from
 const overHTTP = createHTTPServer({
@@ -176,9 +177,6 @@ const overHTTP = createHTTPServer({
   credentials: CREDENTIALS,
   metricsRegistry: METRICS_REGISTRY,
   transport: {
-    createServer: (listener) => {
-      return createServer(listener);
-    },
     // the public port's relay, in this process, on the loopback
     trustedProxies: ['127.0.0.1'],
   },
@@ -294,8 +292,9 @@ pages.headersTimeout = 10_000;
 pages.requestTimeout = 60_000;
 pages.on('upgrade', relayUpgrades({ pathname: BEAD_PATHNAME, target: wsTarget }));
 pages.listen(HTTP_PORT, HTTP_ADDRESS);
+await once(pages, 'listening');
 process.stdout.write(
-  `Bead, a demo: http://localhost:${String(HTTP_PORT)}, its sign-up over HTTP at /api/SignUp/signUp${MQTT === undefined ? '' : `, over MQTT 5 at ?transport=mqtt`} (Ctrl+C to stop)
+  `Bead, a demo: http://localhost:${String((pages.address() as AddressInfo).port)}, its sign-up over HTTP at /api/SignUp/signUp${MQTT === undefined ? '' : `, over MQTT 5 at ?transport=mqtt`} (Ctrl+C to stop)
 `
 );
 

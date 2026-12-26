@@ -9,7 +9,7 @@ use super::router_core_rest::{asking, deliver_bytes, failed, held, serving};
 use super::server::{first, request_of, second};
 use super::{Handed, answer, answered, locked};
 use crate::envelope::{ChunkHeader, CreditHeader, Envelope};
-use crate::errors::CallError;
+use crate::failures::errors::CallError;
 use crate::router::core::RequestResolverProps;
 use crate::router::types::{CallAddress, RouterAnswer, SignalReason};
 use crate::testing::pair::echo;
@@ -17,8 +17,8 @@ use crate::testing::pair::echo;
 // debugging 5.2: Rust's transport boundary carries bytes, with no string frame or TypeError.
 #[tokio::test]
 async fn read_traced_then_dispatched_what_does_not_read_is_reported_not_traced() {
-    use crate::constants::ProtocolCode;
     use crate::debug::DebugDirection;
+    use crate::envelope::constants::ProtocolCode;
     use crate::router::core as router_core;
     use crate::router::types::{RouterError, TransportMessage};
     use crate::testing::core_port::scripted_header;
@@ -86,7 +86,7 @@ async fn read_traced_then_dispatched_what_does_not_read_is_reported_not_traced()
 #[tokio::test]
 async fn answers_a_request_its_codec_throws_on_other_than_a_refusal_envelope_malformed_with_no_detail_and_reports_the_error_with_its_connection()
  {
-    use crate::constants::{FailureScope, ProtocolCode, RouterSide};
+    use crate::envelope::constants::{FailureScope, ProtocolCode, RouterSide};
     use crate::envelope::{Credential, ReadEnvelopeOptions};
     use crate::router::types::RouterError;
     use crate::testing::core_port::{Peer, scripted_header};
@@ -300,11 +300,10 @@ async fn answers_a_request_of_a_layout_to_come_with_the_layouts_it_reads_under_o
                 .notifications
                 .register(
                     echo().address(),
-                    &crate::managers::notification::SubscribingCall {
+                    &crate::notifications::SubscribingCall {
                         call_id: 9,
                         connection_handle: first(),
-                        end: None,
-                        identifier: None,
+                        presented: None,
                         paced: false,
                         series: None,
                     },

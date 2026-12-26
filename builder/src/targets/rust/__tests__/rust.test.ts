@@ -90,6 +90,30 @@ const fixtureInput = (root: string, files?: readonly string[]): ITargetInput => 
   };
 };
 
+// spec/transcoding.proto through check, its warnings the gateway's gates answer and no error, beside
+// the document a gateway's output embeds
+const transcodingInput = (): {
+  readonly input: ITargetInput & { readonly set: Uint8Array };
+  readonly document: string;
+} => {
+  const checked = checkRoots([SPEC], { files: [TRANSCODING_PROTO] });
+
+  expect(hasError(checked.diagnostics)).toBe(false);
+
+  if (checked.blueprint === undefined || checked.set === undefined) {
+    throw new Error('spec/transcoding.proto: no blueprint');
+  }
+
+  return {
+    input: {
+      blueprint: checked.blueprint,
+      set: checked.set,
+      sources: { proto: new Map([[TRANSCODING_PROTO, '../spec/transcoding.proto']]) },
+    },
+    document: documentOf(checked.blueprint, { prefix: '/api' }),
+  };
+};
+
 const contentOf = (files: readonly IGeneratedFile[], name: string): string => {
   const file = files.find((each) => {
     return each.name === name;
@@ -295,20 +319,7 @@ test('writes the deprecations and the keywords fixtures, the interop patched, as
 });
 
 test("writes spec/transcoding.proto's output with a gateway as its goldens byte for byte: its route table, the document a string literal of beadc's own bytes", () => {
-  const checked = checkRoots([SPEC], { files: [TRANSCODING_PROTO] });
-
-  expect(hasError(checked.diagnostics)).toBe(false);
-
-  if (checked.blueprint === undefined || checked.set === undefined) {
-    throw new Error('spec/transcoding.proto: no blueprint');
-  }
-
-  const document = readFileSync(DOCUMENT_GOLDEN, 'utf8');
-  const input: ITargetInput = {
-    blueprint: checked.blueprint,
-    set: checked.set,
-    sources: { proto: new Map([[TRANSCODING_PROTO, '../spec/transcoding.proto']]) },
-  };
+  const { input, document } = transcodingInput();
   // * the plugin's files where the pinned plugin runs; beadc's header names the pin, so its own
   // files need none
   const plugin = hasPinnedBuffa();
@@ -320,22 +331,22 @@ test("writes spec/transcoding.proto's output with a gateway as its goldens byte 
     });
   }
 
-  const request = buffaRequestOf(checked.set, { blueprint: checked.blueprint });
+  const request = buffaRequestOf(input.set, { blueprint: input.blueprint });
   const written = [
-    ...(plugin ? generateRustMessages(checked.set, { blueprint: checked.blueprint }) : []),
+    ...(plugin ? generateRustMessages(input.set, { blueprint: input.blueprint }) : []),
     ...rustTarget.generate(input, {
       ...DEFAULTS,
       http: { prefix: '/api', document, problemTypes: 'https://example.com/problems/' },
     }),
   ];
 
-  expect(documentOf(checked.blueprint, { prefix: '/api' })).toBe(document);
+  expect(document).toBe(readFileSync(DOCUMENT_GOLDEN, 'utf8'));
 
   if (plugin) {
     holdGolden({
       folder: HTTP_GOLDEN,
       written,
-      specVersion: checked.blueprint.specVersion,
+      specVersion: input.blueprint.specVersion,
       ...(request === undefined ? {} : { set: request.set }),
     });
   } else {
@@ -344,7 +355,7 @@ test("writes spec/transcoding.proto's output with a gateway as its goldens byte 
       expect(file.content, file.name).toBe(
         today(
           readFileSync(join(GOLDEN, HTTP_GOLDEN, file.name), 'utf8').replaceAll('\r\n', '\n'),
-          checked.blueprint.specVersion
+          input.blueprint.specVersion
         )
       );
     }
@@ -391,15 +402,13 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
 
   holdGolden({ folder: WIRING_GOLDEN, written, specVersion: input.blueprint.specVersion });
 
-  // * the wiring names the runtime's contract 10, whose client's dispose disposes its transport
-  // after its router and gives its failure; the service's file, whose records stand on the
-  // callbacks of contract 7, keeps 7
+  // * the wiring and the service's file name the runtime's contract 11
   expect(contentOf(written, 'bead_wiring.rs')).toContain(
-    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_10;'
+    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;'
   );
   expect(contentOf(written, 'mod.rs')).toContain('pub mod bead_wiring {');
   expect(contentOf(written, 'services/__buffa.rs')).toContain(
-    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_7;'
+    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;'
   );
 });
 
@@ -449,7 +458,6 @@ test('the wiring sets its own members over what a shaping function gives', () =>
 test("the wiring's stop gives the first error of each client's dispose, the gateway's stop and the server's, a part alone its value", () => {
   const { input } = wiredOf(rustTarget.wiring);
   const { blueprint } = input;
-  // the wiring `sides` names
   const wiringOf = (sides: ISides): string => {
     return contentOf(
       rustTarget.generate({ ...input, cut: cutOf(blueprint, sides) }, DEFAULTS),
@@ -631,43 +639,44 @@ test('refuses two transports whose keys render as one field of SERVED_PROCEDURES
 });
 
 test("refuses a package whose module is a type its parent package's service gives beside it", () => {
-  const blueprint = applyPatch(interop(), [
-    {
-      op: 'add',
-      path: '/proto',
-      value: {
-        files: [
-          { path: 'acme/v1/api.proto', package: 'acme.v1' },
-          { path: 'acme/v1/server.proto', package: 'acme.v1.InteropServer' },
-        ],
-        messages: [],
+  for (const type of ['InteropServer', 'InteropOutbound']) {
+    const blueprint = applyPatch(interop(), [
+      {
+        op: 'add',
+        path: '/proto',
+        value: {
+          files: [
+            { path: 'acme/v1/api.proto', package: 'acme.v1' },
+            { path: 'acme/v1/other.proto', package: `acme.v1.${type}` },
+          ],
+          messages: [],
+        },
       },
-    },
-    {
-      op: 'add',
-      path: '/services/0/proto',
-      value: { file: 'acme/v1/api.proto', fullName: 'acme.v1.InteropService' },
-    },
-    {
-      op: 'add',
-      path: '/services/1',
-      value: {
-        ...interop().services[0],
-        serviceId: 2,
-        serviceName: 'Other',
-        proto: { file: 'acme/v1/server.proto', fullName: 'acme.v1.InteropServer.OtherService' },
+      {
+        op: 'add',
+        path: '/services/0/proto',
+        value: { file: 'acme/v1/api.proto', fullName: 'acme.v1.InteropService' },
       },
-    },
-  ]) as IBlueprint;
+      {
+        op: 'add',
+        path: '/services/1',
+        value: {
+          ...interop().services[0],
+          serviceId: 2,
+          serviceName: 'Other',
+          proto: { file: 'acme/v1/other.proto', fullName: `acme.v1.${type}.OtherService` },
+        },
+      },
+    ]) as IBlueprint;
+    const generating = () => {
+      return rustTarget.generate(interopInput(blueprint), DEFAULTS);
+    };
 
-  expect(() => {
-    return rustTarget.generate(interopInput(blueprint), DEFAULTS);
-  }).toThrow(InputError);
-  expect(() => {
-    return rustTarget.generate(interopInput(blueprint), DEFAULTS);
-  }).toThrow(
-    /the package acme\.v1\.InteropServer's module is InteropServer, a type the service Interop of acme\.v1 gives beside it/u
-  );
+    expect(generating).toThrow(InputError);
+    expect(generating).toThrow(
+      `the package acme.v1.${type}'s module is ${type}, a type the service Interop of acme.v1 gives beside it`
+    );
+  }
 });
 
 test("a service's proto file steers its path, whichever the source, and one with none lands at the root", () => {
@@ -716,7 +725,7 @@ test('writes two services of one .proto in one file, the contract with the runti
 
   expect(content).toContain('pub struct CommentsServer {\n');
   expect(content).toContain('pub struct OldCommentsServer {\n');
-  expect(content.match(/GENERATED_CODE_SUPPORTS_VERSION_7;/gu)).toHaveLength(1);
+  expect(content.match(/GENERATED_CODE_SUPPORTS_VERSION_11;/gu)).toHaveLength(1);
   expect(content.match(/^\/\/ @generated/gmu)).toHaveLength(1);
 });
 
@@ -822,6 +831,46 @@ test("names an external output's messages by their path under messages, and name
 
   for (const file of written) {
     expect(file.content, file.name).not.toContain('// Messages:');
+  }
+});
+
+test("an external output is generate's line for line, but for the line that names the messages' generator and the place they come from", () => {
+  const transcoding = transcodingInput();
+  const http = { prefix: '/api', document: transcoding.document };
+  const messages = fixtureInput(MESSAGES);
+  const messagesHttp = { ...http, document: documentOf(messages.blueprint, { prefix: '/api' }) };
+  // the header's line, which only an output whose messages beadc writes has
+  const generator = /^\/\/ Messages: .+\n/mu;
+
+  for (const [input, options] of [
+    [messages, { ...DEFAULTS, http: messagesHttp }],
+    [transcoding.input, { ...DEFAULTS, http }],
+  ] as const) {
+    const generated = rustTarget.generate(input, options);
+    const external = rustTarget.generate(input, { ...options, messages: Messages.EXTERNAL });
+
+    expect(
+      generated.some((file) => {
+        return generator.test(file.content);
+      })
+    ).toBe(true);
+    expect(contentOf(generated, 'mod.rs')).toContain('\npub mod messages;\n');
+    expect(external).toEqual(
+      generated.map((file) => {
+        const content = file.content.replace(generator, '');
+
+        return {
+          ...file,
+          content:
+            file.name === 'mod.rs'
+              ? content.replace(
+                  '\npub mod messages;\n',
+                  '\npub mod messages {\n    include!(concat!(env!("OUT_DIR"), "/_include.rs"));\n}\n'
+                )
+              : content,
+        };
+      })
+    );
   }
 });
 
@@ -1028,6 +1077,7 @@ test('marks every type of a deprecated service', () => {
     'pub struct OldCommentsServerOptions {',
     'pub struct OldCommentsCommands;',
     'pub struct OldCommentsNotifiers;',
+    'pub struct OldCommentsOutbound {',
     'pub struct OldCommentsResolvers {',
     'pub struct OldCommentsWindows;',
     'pub struct OldCommentsClientOptions {',
@@ -1046,7 +1096,7 @@ test('marks every type of a deprecated service', () => {
 
   // and its procedure, deprecated through it: its descriptor, its registration, its resolver's
   // field and its requester
-  expect(content.split(deprecated('Use CommentsService.'))).toHaveLength(18);
+  expect(content.split(deprecated('Use CommentsService.'))).toHaveLength(19);
 });
 
 test('marks a deprecated failure where a caller and a resolver name it', () => {

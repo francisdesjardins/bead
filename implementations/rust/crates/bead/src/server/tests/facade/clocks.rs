@@ -5,8 +5,8 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use super::{Fixture, ServerOptions};
-use crate::clock::{SharedClock, SystemClock, SystemClockOptions};
-use crate::managers::sessions::SessionManagerOptions;
+use crate::credentials::session_manager::SessionManagerOptions;
+use crate::runtime::clock::{SharedClock, SystemClock, SystemClockOptions};
 use crate::server::Server;
 use crate::testing::SteppingClock;
 use crate::testing::scripted::ScriptedServer;

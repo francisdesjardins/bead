@@ -101,7 +101,7 @@ test.describe('mountPackages', () => {
     );
   });
 
-  test('keeps a package’s removal on its language’s row, and the blueprint’s buttons in a grid, at 390 and 320 px', async ({
+  test("keeps a package's removal on its language's row, and the blueprint's buttons in a grid, at 390 and 320 px", async ({
     page,
   }) => {
     for (const width of [390, 320]) {
@@ -181,7 +181,7 @@ test.describe('mountPackages', () => {
     ]);
   });
 
-  test('refuses a Rust gateway’s procedure named as its HTTP client’s method, in beadc’s words', async ({
+  test("refuses a Rust gateway's procedure named as its HTTP client's method, in beadc's words", async ({
     page,
   }) => {
     await page.goto(`${served?.url ?? ''}#packages`);

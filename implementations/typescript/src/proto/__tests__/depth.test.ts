@@ -8,7 +8,7 @@
 import { create } from '@bufbuild/protobuf';
 import { ValueSchema } from '@bufbuild/protobuf/wkt';
 import { expect, test } from '@playwright/test';
-import { NeedsSchema, type Probe, ProbeSchema } from '../../router/shared/__tests__/codecs_pb';
+import { NeedsSchema, type Probe, ProbeSchema } from '../../envelope/__tests__/codecs_pb';
 import { EdgesSchema } from '../../transcoding/__tests__/generated/transcoding_pb';
 import { assertProtoDepth, jsonNestsPast } from '../depth';
 import { nestsPastOf } from '../records';
@@ -105,7 +105,7 @@ test.describe("a proto writer's depth pass", () => {
   });
 
   // no counterpart: protobuf-es alone holds a wrapper of a singular field as its scalar
-  test('counts a wrapper held as its scalar as the message it is on the wire, and a scalar’s list or map item as none', () => {
+  test("counts a wrapper held as its scalar as the message it is on the wire, and a scalar's list or map item as none", () => {
     const edges = (count: number, deepest: Parameters<typeof create<typeof EdgesSchema>>[1]) => {
       let held = create(EdgesSchema, deepest);
 

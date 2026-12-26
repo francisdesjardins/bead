@@ -1,7 +1,7 @@
 # 0015 — A page's client and its broker participant each announce themselves to a DevTools hook, which watches them only while a panel is open
 
 - **Status**: accepted
-- **Scope**: the TypeScript side's client, `src/client/devtools-hook.ts` and the client's option
+- **Scope**: the TypeScript side's client, `src/debug/devtools-hook.ts` and the client's option
   `devtools`; the DevTools extension, `implementations/typescript/devtools/`, its build and its
   tests; CI; the support matrix; the participant and `createBrokerParticipant`'s `devtools` option;
   debugging 13
@@ -45,7 +45,7 @@ has no hook until it reloads.
 nothing more, never itself, its router or its credential. The hook's contract is a `register` that
 takes a source and returns its withdrawal. A source names its `protocol`, 1, and its `side`, and
 offers `exposition` and `watch`, the latter given `IDevtoolsListeners`, `call` and `envelope`;
-`src/client/devtools-hook.ts` states it. A participant announces itself once through
+`src/debug/devtools-hook.ts` states it. A participant announces itself once through
 `createBrokerParticipant`, unless its own option says `devtools: false`, with side `participant`.
 It exposes no exposition; optional `inspect` reads its levels, and the optional `participant`
 listener carries debugging 13's events. A client imports no broker capability and no transport is
@@ -103,7 +103,7 @@ panel's model among them; and, in Chromium, the extension loaded against the dem
 the page's events followed through the hook, the bridge and the background to the panel, and the
 panel as a page on a fake DevTools API, for what only DevTools gives it. Over MQTT 5, the extension
 follows the demo's client over a broker of the run's own, in CI's job `mqtt` (`hook.test.ts`,
-`follows the page’s calls, each service debug step and its envelopes to the panel over MQTT 5`).
+`follows the page's calls, each service debug step and its envelopes to the panel over MQTT 5`).
 The package's unit project keeps its claim that nothing under test needs a page.
 
 **The hook, the extension and the panel change nothing the languages share**: what they carry of a

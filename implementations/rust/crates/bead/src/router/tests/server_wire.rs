@@ -4,17 +4,17 @@
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
-use crate::constants::{CredentialScheme, EnvelopeKind, ProcedureKind};
 use crate::debug::DebugDirection;
-use crate::errors::ResolverError;
-use crate::managers::service::{
+use crate::envelope::constants::{CredentialScheme, EnvelopeKind, ProcedureKind};
+use crate::envelope::payloads::TextCodec;
+use crate::failures::errors::ResolverError;
+use crate::router::server::{RouterServer, RouterServerOptions};
+use crate::router::types::CallAddress;
+use crate::service::manager::{
     CommandOptions, NotificationDependencies, NotificationResolverDependencies, Notifier,
     NotifyOptions, RegistrationOptions, RequestDependencies, RequestOptions,
     RequestResolverDependencies, ServiceManagerOptions, ServiceManagerServer,
 };
-use crate::payloads::TextCodec;
-use crate::router::server::{RouterServer, RouterServerOptions};
-use crate::router::types::CallAddress;
 use crate::testing::{Instant, patience, rest};
 use crate::transport::{
     ServerTransport, TransportClientDisconnectOptions, TransportServerStartOptions,
@@ -27,8 +27,8 @@ use crate::{
 use super::server::news;
 use super::{PATIENCE, locked};
 
-fn token() -> crate::session_token::SessionToken {
-    crate::session_token::SessionToken::new([7; 16]).expect("the source's token")
+fn token() -> crate::credentials::session_token::SessionToken {
+    crate::credentials::session_token::SessionToken::new([7; 16]).expect("the source's token")
 }
 use crate::testing::pair::echo;
 
@@ -123,7 +123,7 @@ async fn ask_answer_subscribe_notify_unsubscribe_and_command_each_other_over_the
         .expect("echo's resolver")
         .on(Arc::new(move |request, response| {
             *locked(&asked_on) = Some(request.connection_handle);
-            response.result(request.payload.to_uppercase())
+            response.answer(request.payload.to_uppercase())
         }))
         .expect("registered");
 
@@ -143,7 +143,7 @@ async fn ask_answer_subscribe_notify_unsubscribe_and_command_each_other_over_the
                     .register_notification()
                     .await
                     .map_err(ResolverError::other)?;
-                response.result(call_id.to_string()).await?;
+                response.answer(call_id.to_string()).await?;
                 let notifier = locked(&notifying_from).clone().expect("the notifier");
                 notifier
                     .notify("first".to_owned(), &NotifyOptions::default())
@@ -156,7 +156,7 @@ async fn ask_answer_subscribe_notify_unsubscribe_and_command_each_other_over_the
 
     *locked(&notifying) = Some(notifier.clone());
 
-    let unsubscribe = crate::identity::Procedure {
+    let unsubscribe = crate::service::identity::Procedure {
         procedure_id: 6,
         procedure_name: "unsubscribe".to_owned(),
         ..echo()
@@ -172,11 +172,11 @@ async fn ask_answer_subscribe_notify_unsubscribe_and_command_each_other_over_the
                 connection_handle: request.connection_handle,
             });
 
-            Box::pin(async move { response.result(unsubscribing.await.to_string()).await })
+            Box::pin(async move { response.answer(unsubscribing.await.to_string()).await })
         }))
         .expect("registered");
 
-    let ping = crate::identity::Procedure {
+    let ping = crate::service::identity::Procedure {
         procedure_id: 40,
         procedure_name: "ping".to_owned(),
         procedure_kind: Some(ProcedureKind::Command),
@@ -187,7 +187,7 @@ async fn ask_answer_subscribe_notify_unsubscribe_and_command_each_other_over_the
         .services()
         .get_command_resolver(&ping, answering())
         .expect("ping's resolver")
-        .on(Arc::new(|_, response| response.result("pong".to_owned())))
+        .on(Arc::new(|_, response| response.answer("pong".to_owned())))
         .expect("registered");
     patience(
         PATIENCE,
@@ -268,10 +268,8 @@ async fn ask_answer_subscribe_notify_unsubscribe_and_command_each_other_over_the
     let commanded = services
         .get_command(&ping, asked())
         .expect("ping's requester")
-        .call(
-            "ping".to_owned(),
-            &CommandOptions::new(locked(&handle).clone().expect("the connection")),
-        )
+        .to(&locked(&handle).clone().expect("the connection"))
+        .call("ping".to_owned(), &CommandOptions::default())
         .expect("a command");
     assert_eq!(
         patience(PATIENCE, commanded)
@@ -333,7 +331,7 @@ async fn ask_answer_subscribe_notify_unsubscribe_and_command_each_other_over_the
         .await
         .expect("disposed in time")
         .expect("disposed");
-    router.dispose().await;
+    router.dispose().await.expect("disposed");
     patience(PATIENCE, transport.stop())
         .await
         .expect("stopped in time")

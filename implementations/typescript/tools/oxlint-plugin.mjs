@@ -28,8 +28,6 @@ import { fileURLToPath } from 'node:url';
  * its type as written. Each reason says where the values it stands for are judged.
  */
 const LISTED_RESTS = Object.freeze({
-  'IBoundCall(...Options)':
-    "a call's options, one element: a request's `IRequestOptions`, its default, a command's `ICommandOptions`, required, or a registration's `IRegistrationOptions`",
   'createServiceServer(...ServiceServerOptions<S>)':
     "a server side's options, one element, required when a procedure names a hook",
   'EmitterListener(...P)': "an event's values, judged at its map",
@@ -56,6 +54,9 @@ const LISTED_RESTS = Object.freeze({
   'createFakeSocket.socket.on(...unknown[])': 'that listener, handed to its emitter',
   'IFakeSocket.hear(...unknown[])':
     "an event a fake socket hears, and its values, as `ws`'s socket emits them",
+  'holdIPv6Listen.hold(...unknown[])':
+    "a server's `listen` in the place of Node's own, of any form",
+  'holdIPv6Listen.hold.listen(...unknown[])': "Node's own `listen`, given what the held one was",
 });
 
 const MESSAGES = Object.freeze({

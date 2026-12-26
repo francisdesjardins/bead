@@ -7,6 +7,466 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-26
+
+### Changed
+
+- The spec moves to 0.23.0 (`spec-v0.23.0`), and the transcoding's companion, `spec/transcoding.md`,
+  to 0.12.1 (`transcoding-v0.12.1`). The debugging companion stays at 0.14.0.
+- On the C# side, `HttpCaller` refuses a null value with an `ArgumentNullException` that names it,
+  whatever its payload's encoding. A `json` or a `raw` one threw a `NullReferenceException`.
+- **Breaking:** the TypeScript side's optional peers start at the version its tests run: `ws`
+  `^8.23.4`, where it took `^8.23.0`, `mqtt` `^5.18.1`, where it took `^5.17.0`, and `undici`
+  `^8.14.1`, where it took `^8`: mqtt 5.18.1 fixes two vulnerabilities and undici 8.14.1 thirteen. A
+  service `beadc init` writes takes the same ranges. `node tools/check-examples.mjs` holds each peer
+  to the version `yarn.lock` gives its tests, so an update of one moves the other.
+- The TypeScript wiring beadc writes no longer requires a WebSocket client's options: `client` is
+  optional there, as it is over HTTP and in the C# wiring; the Rust one takes
+  `WebSocketClientOptions::default()`.
+- `BEAD_INTEROP_REQUIRED=1` asks for the whole interop over WebSocket and HTTP; a broker's has its own
+  variable. The TypeScript and C# tests against the Rust server fail where they skipped when
+  `BEAD_INTEROP_RUST_SERVER` names no server, and the Rust client's trials run. `BEAD_INTEROP_RUST`,
+  which asked for those trials, is gone.
+  `tools/ci-scope.mjs --run` sets the variable where CI's job does.
+- The README is a short introduction to Bead. [Installing Bead](docs/guides/installing.md) has each
+  language's install and the checks of a release's archives, [Building Bead](docs/building.md) how each
+  part builds and tests, and [`spec/README.md`](spec/README.md) the conformance files and how to change
+  one. The guides, each language's README and beadc's are shorter. The `BEADC-TODO.md` that `beadc init` writes names the new install guide.
+- The documents are brought to 0.20.0: the records, their index, the matrix and the READMEs state what
+  0.20.0 carries as what holds, and the index keeps ahead what this release leaves.
+- The guides for teams take 0.20.0's image, tarball and packages, and their scenario is built and run
+  again against them. The getting-started guide gives the C# server's project file whole, where its
+  `dotnet add package` failed for want of one. A check that fails in the archives' block no longer
+  closes the reader's shell.
+- **Breaking:** on the Rust side, `SessionManager`'s `touch`, its two `update_*_inactivity_timeout`
+  and its two `reset_*_inactivity_timeout` give a `CallError::Refused` when the clock refuses their
+  timer, and the timer before it runs on. An update gave `None`, as for a connection with no session,
+  a reset said nothing, and a touch closed the connection.
+- The refusal of `origins: ['*']` on the TypeScript and Rust sides, DevTools' labels and the names of five
+  cases of `spec/transports.json` are written with the straight apostrophe. The comments of beadc's C# and
+  Rust wirings say what the TypeScript one says.
+- The gates refuse a test skipped on every run that `docs/support.md` does not declare, a reason of
+  `tools/twins.tsv` that says `Differences,` and names no row of them, a curly apostrophe, and a
+  null-forgiving operator in the C# side's `src` (BEAD001).
+- **Breaking:** on the TypeScript side, and in memory on the Rust side, a transport client is
+  reconnecting as its `reconnect` event is told, as on the C# side (spec 15.15). A `send`, a
+  `disconnect`, a `connect` or a second `reconnect` made by a listener is refused, and a dispose made
+  there tells no close. A listener that closed the old connection cleanly there no longer can:
+  disconnect before reconnecting.
+- **Breaking:** the WebSocket and HTTP transports of every side refuse a text message given to `send`,
+  as those in memory and over a broker do (spec 15.1). The TypeScript side sent it as text, the C# and
+  Rust sides as bytes. A server that sends back what it hears has a rejection to catch when a peer
+  sends it text. On the TypeScript side, a server refuses text for a connection it no longer holds
+  too. A joined server still lets go in silence what is sent for a handle none of its transports drew.
+- **Breaking:** an HTTP gateway and an `HttpPolicy` refuse a `minimumBodyBytesPerSecond` of 0, which
+  0.19.0 took as no rate. A body that stalls past its grace now ends in 408 on every gateway, and no
+  setting turns this off; 1 is the slowest pace.
+- On the C# side, a cancelled connect over a broker, WebSocket or HTTP throws an
+  `OperationCanceledException`, where it threw the derived `TaskCanceledException`. A
+  `TimeoutException` of a connect has no inner exception.
+- A reconnection whose clock refuses to arm a timer ends at once on every side, with what the clock
+  refused as its cause. The TypeScript and C# sides went on to their last attempt when the delay was 0.
+- A cancelled connect says "the connect was cancelled" on the TypeScript and C# sides, as on the Rust
+  side. The TypeScript `CancelError` had an empty message, and the C# exception the platform's, which
+  it localizes.
+- The documentation of a transport's `send` says who owns the bytes: the transport, from the call on.
+- A TypeScript or C# service that `beadc init` writes has its generated code in `generated/`, where it
+  was in `gen/`, as Rust has it in `src/generated/`. A project already written keeps the folder its
+  `beadc.yaml` names.
+- `examples/hello` has one output a language, at the paths `beadc init` writes, its messages written by
+  beadc. `messages: external` is built and played over hello's own sources by
+  `tools/hello-external.mjs`, from a project under each side's `tools/`, and beadc's README says what a
+  project's own build writes in each language.
+- `examples/hello` runs over the wiring beadc writes. Each half is one program that serves, calls itself
+  and prints what each call gave, where it took `serve` or `call`. Its pairs and their transcript are
+  `tools/hello-pairs.mjs` and `tools/hello-transcript.txt`.
+- The demo's Code view shows `examples/hello`'s resolver, its calls and its `main`, in place of its server
+  and its client.
+- **Breaking:** on the TypeScript and C# sides, a call takes its payload and its options together:
+  `hello.sayHello(payload, options?)`, `hello.notifications.countDown(payload, callback, options?)`. A
+  second pair of parentheses no longer compiles. In JavaScript, one still sends the call, or
+  subscribes, and then throws a `TypeError`: do not retry on it, or the call runs twice.
+- **Breaking:** `createServiceServer` and a generated server class take no session type. The C# side
+  has `IBeadServer`, which `IBeadServer<TData>` extends.
+- **Breaking:** each side stops exporting parts of its inside.
+  - On the TypeScript side, `emit` and `removeAllListeners` go from the transports, the routers and
+    the managers; take a listener off with `off`. `createClient`, `createServer` and the facades take
+    no `router` and no `services`, and a JavaScript application that still gives one is told nothing.
+    A server's `sessions` stay. The entry `./notification-manager` goes, and the functions that make
+    a transport, `createTransportClient` and `createTransportServer`: write yours by its interface.
+    So do the functions that read or set a transport's ready state, the gateway's templates and
+    problems (`parseTemplate`, `templateOf`, `problemOfFailure`, `problemOfRefusal` and theirs),
+    `createTimers`, `generateHandle`, `resolveRequestOptions`, `isFieldValue`, `OwnFailure`,
+    `IServerSentEvent` and a metrics registry's `attach`. A registry of your own is refused: give the
+    one `createMetricsRegistry` makes.
+  - On the C# side, `HttpTemplate`, `HttpSegment`, `HttpSegmentKind`, `HttpVariable`, `HttpPath`,
+    `HttpEvents`, `HttpProblem`, `HttpProblems`, `ProblemContext`, `FailureArising`, `OwnFailure`,
+    `ServerSentEvent` and `Registrar` go.
+  - On the Rust side, `JwtVerdict`, `JwtRefusal`, `JwtAgainst`, `JwtSessionIdentifier`, `CallAsked`,
+    `EnvelopeAsked`, `FilterKeeper`, `CallEnding`, `NotificationSeries`, `ResolverSeries`,
+    `RouterMetrics`, `OwnFailure`, `ServerSentEvent`, `is_field_value` and
+    `MetricsRegistry::attach` go.
+- **Breaking:** names that change. On the TypeScript side, a broker participant's
+  `transportClient()` and `transportServer()` become `client()` and `server()`, and the option
+  `group` of a broker server becomes `isInGroup`. On the Rust side, `response.result` and
+  `response.failure` become `response.answer` and `response.fail`. On the C# and Rust sides,
+  `JoinedServerTransport` becomes `JoinedTransportServer`.
+- **Breaking:** the contract of the generated code is 11. Generate again with this beadc.
+- **Breaking:** a command names its connection by `to`:
+  `hello.to(connectionHandle).command.askName(payload, options?)`. Its options have no
+  `connectionHandle`, and a service's server no `command`. A service manager's command does the same:
+  `getCommand(…).to(connectionHandle)(payload, options?)`.
+- **Breaking:** the option `exclude` of `notify` goes:
+  `hello.toOthers(connectionHandle).notify.countDown(payload)` leaves a connection out. An
+  application that still gives `exclude` notifies that connection too, and is told nothing when it
+  is written in JavaScript, or in TypeScript with options that reach the call by a variable.
+- **Breaking:** a transport's `error` with no connection gives `undefined` on the TypeScript side and
+  `null` on the C# side, where it gave an empty string. In TypeScript, a test for `''` no longer
+  compiles; a JavaScript application, which no compiler warns, tests for `undefined`. In C#,
+  `connectionHandle.Length` warns, and throws if the warning is ignored.
+- On the TypeScript side, a server finds `node:http` and `ws` itself: `createServer` and
+  `WebSocketServer` are optional. **Breaking:** a gateway's `listener` leaves its host every path it
+  does not serve, whether or not it was given `createServer`, and its `start` listens without one.
+- **Breaking:** beadc refuses a message named `<Service>Outbound`, the name of a type it generates.
+- **Breaking:** the filter of `notify` reads the subscriber's session, `session`, with its data, its end
+  and its identifier; `identifier` moves into it. A subscriber in no session has none. After a renewal,
+  a `JWT`'s session gives the data of the token that ends last, and an `ELSEWHERE`'s that of the call
+  that came last, or none once that credential has ended (spec 13.10). On the Rust side, the filter of a
+  router's own `notify` reads the same `Subscriber`: `NotifyRequest.filter` takes a `SubscriberFilter`,
+  where it took a `NotifyFilter`, a closure of the handle and the identifier.
+- **Breaking:** a `JWT` that a relay verified no longer moves the end of its session on this side's
+  connection when its `aud` does not name this side (spec 13.10). A client that renews such a token by
+  relayed calls alone loses its subscriptions at the end of the last token it presented to this server.
+  One whose `aud` names both goes on as before.
+- **Breaking:** a WebSocket connect takes its credential by one option, `credential`: the credential,
+  or what gives it at each attempt. `credentialProvider`, `CredentialProvider` and
+  `credential_provider` go. In C#, a function is given as `new(Renew)`; in Rust, the value by
+  `Some("…".into())`. An application that still gives `credentialProvider` connects with no credential
+  and is told nothing when it is written in JavaScript, or in TypeScript with options that reach the
+  call by a variable of no declared type or by a spread.
+- **Breaking:** in a wiring's options, a service's `server` is a function of the server, and gives the
+  service's `options` and `resolvers`.
+- **Breaking:** a transport server's stop or dispose that comes as it starts ends that start. The
+  start fails, "the transport server stopped as it started", what it bound is let go, and the server
+  may start again after a stop. The stop was refused, "the transport server is starting", and a
+  dispose, a server's own among them, failed with those words and left the transport listening.
+  Handle the failure of a start you do not await.
+- **Breaking:** a server's dispose disposes its transport, as a client's does: a start of that
+  transport after it is refused, "the transport server is disposed". It stopped the transport, which
+  could start again with no server behind it. A later dispose settles with the first and gives its
+  outcome. To start the transport later, stop it and keep its server. A transport of your own that
+  has a dispose is disposed and no longer stopped, so its dispose stops it first; one that has none
+  is stopped, as before. On the TypeScript and C# sides, a broker participant keeps the names of a
+  disposed server. To serve one again, dispose the participant too, or give the server a transport
+  object with no dispose. A transport of your own that awaits its server's dispose from its own
+  dispose never settles: give the server a transport object with no dispose.
+- **Breaking:** on the Rust side, `dispose` is a method of `ServerTransport`, which calls `stop`
+  unless a transport gives its own. The four servers' own `dispose` moves there, so a caller brings
+  the trait into scope, as for `stop`. A `dispose` that your transport has beside the trait is not
+  called: move it into the `impl`. `JoinedTransportServer` has one, which disposes every transport
+  it joined, as on the other sides.
+- A WebSocket or HTTP server refuses 503 `busy` a connection that comes before its start settled. On
+  the TypeScript and C# sides, it could take one on the first loopback while it bound the second. On
+  the Rust side, over HTTP, it closed such a connection unanswered.
+- **Breaking:** on the Rust side, `RouterClient::dispose` and `RouterServer::dispose` give
+  `Result<(), RouterError>`, as every other dispose of a layer does. The error is what the transport
+  panicked with as the router let go of it, and each dispose gives it. Handle it where you awaited
+  the future alone. The router's `error` no longer hears that panic, so a dispose whose future you
+  drop tells it nowhere.
+- **Breaking:** a gateway's start that its stop or its dispose meets fails, "the gateway stopped as
+  it started", where it gave its address. Its own listener takes nothing once its stop began, and a
+  second dispose settles with the first.
+- On the TypeScript side, an admission that answers its own call and then refuses it now sends the
+  refusal, as the other sides do. It sent the answer.
+- On the Rust side, a clock that refuses one of a router's timers no longer ends the whole router.
+  What that timer bounded ends alone, or keeps the timer it had, and the refusal is told on `error`.
+  A transport that panics as it is asked about a connection or a procedure has its call refused
+  `PROCEDURE_FAILED`, where it was `SUBSCRIPTION_UNSUPPORTED`, `SERVICE_UNKNOWN`,
+  `PROCEDURE_UNKNOWN` or, for a relay's target, `DESTINATION_UNREACHABLE`.
+- **Breaking:** the message of a `PAYLOAD_INVALID` failure gives its violations,
+  `from: must be less than or equal to 10 (int32.lte)`, each piece escaped once, where it gave the
+  detail's JSON escaped (spec 7.7, 7.8). A detail with no closing line says `the count not given`. A
+  program reads the violations from the detail, as before.
+- `errorLineOf`, `ErrorLine.Of` and `error_line_of` give any error's message as one line a terminal can
+  take. The projects `beadc init` writes use them in place of a function of their own.
+- `on` takes a service's whole set of resolvers, on the server and on a client that answers commands,
+  for an application that wires itself: `hello.on(resolvers)`. The wirings beadc writes call it too.
+- A `beadc.yaml` may hold a `wiring` on each of its outputs. 0.19.0 refused such a file as
+  `WIRING_TWICE`; it is taken now, and the code is gone. `beadc init` refuses to add to a folder that holds several.
+- `beadc init` writes a TypeScript resolver's definer in the resolver's own file, and no
+  `<service>.resolver.ts`.
+
+### Added
+
+- `to`, `toEach` and `toOthers`, on a service's server and a resolver's second parameter: one
+  connection, those of a list, every one but one. `filter` combines with each.
+- A generated `helloDefiners<Dependencies>()`, by which a TypeScript resolver writes no type, and
+  `definersOf<Dependencies>()(procedures)` for a service written by hand. `beadc init` writes each
+  resolver over the application's dependencies, on every side.
+- On the Rust side, `RequestOptions`, `CommandOptions`, `RegistrationOptions` and `NotifyOptions` have
+  a setter beside each field: `&RequestOptions::default().timeout(two_seconds)`.
+- The demo's wire panel links the DevTools extension on the Chrome Web Store.
+
+### Fixed
+
+- On the TypeScript side, a client or a server built with its transport, `createWebSocketClient` or
+  `createHTTPServer` say, gives its router the `intake` it is given. The option was accepted and had no
+  effect.
+- On the C# side, a gateway mapped with `MapBeadGateway` answers a path whose last segment has a dot, its
+  document at `/openapi.json` among them. ASP.NET Core answered them with a bare 404.
+- The RabbitMQ of a project that `beadc init` wrote could exit as `docker compose up` started it: its
+  healthcheck, run as root, took the Erlang cookie before the server did. In a project you have, make
+  the healthcheck of `amqp` in `compose.yaml` `["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/5672"]`.
+- On the C# side, a WebSocket client whose credential provider gives `null` fails its connect with an
+  `ArgumentException`, as on the TypeScript side. It connected with no credential.
+- `beadc --help` lists `init`'s flag `--gateway` and the four kinds of transport `--server` and `--client`
+  take.
+- On the C# side, a publication, a subscription or an unsubscription under way over MQTT as its broker
+  ends the connection fails with the `IOException` of a lost link. It could fail with an
+  `OperationCanceledException` that its caller never asked for, or with MQTTnet's
+  `MqttProtocolViolationException` when the broker sent a packet it cannot decode.
+- On the C# side, a stream whose client left a gateway writes nothing more once its exchange is over. The
+  failure that ends it could be written late, on the response of the next exchange when its host reuses
+  its context, as Kestrel does over HTTP/2.
+- On the C# side, a client that leaves a gateway's stream while a slow write of it is being dropped no
+  longer ends the server's process, nor the next exchange on the same context. It took a listener of
+  the gateway's `Error` still running as the client left.
+- On the C# and Rust sides, a WebSocket server drops a client that stops reading, whenever its last
+  message was handed. One handed at the instant a check found nothing waiting was held to no deadline
+  until another was sent. A Rust gateway's responses had the same gap.
+- On the Rust side, a debug filter given as a function may cause an event of its own router. It waited
+  forever on the lock it was asked under.
+- On the C# side, a broker client disposed as its connect opens leaves no connection open behind it.
+  A dispose that came between the two could leave its server a connection nobody would close.
+- A listener that throws no longer changes what its side does, and the listeners after it are still
+  called, for every event. On the TypeScript and C# sides this now holds for `activity`,
+  `credentialWithdrawn`, `deprecated`, `dropped` and the sessions' events, whose throw is reported
+  on the router's `error`, with the session's connection for a session's event. Such a throw could
+  fail a call to a deprecated procedure, come out of `sessions.set` after it stored the session, or
+  end the process from a session's timer. What a session listener throws as a message or a close
+  comes is now told on the router's `error`, no longer on the transport's, and so is what a
+  TypeScript client's `activity` listener throws as an answer comes. On the Rust side, a session
+  listener's panic is reported with its connection.
+- A notification's callback that throws before it returns no longer keeps the callbacks after it
+  from being called. On the Rust side, an `async` callback that waits no longer holds back the ones
+  after it.
+- A server whose clock refuses an inactivity timer does the same on every side. The refusal is told
+  on the router's `error` with the connection. Met as a message comes, the connection stays and the
+  timer it had runs on. Met as a connection opens, or as its session or its last listen ends, the
+  connection is closed. The TypeScript and C# sides left such a connection open with no timer, and
+  the Rust side closed one at a message and said nothing at a listen's end.
+- On the TypeScript side, what an application does with its router from within an admission, a
+  notification's `filter`, `sessionOf`, `sessionTokenOf`, `onCallId`, `onSent` or a listener of a
+  call's signal goes behind what the router is sending, as on the other sides. A router disposed there
+  lost the answer to that call, and a session deleted in a `filter` had its subscriber told
+  `SESSION_REQUIRED` ahead of the notification.
+- A credential's session whose timer the clock refuses no longer notifies past its end. A renewal is
+  answered, and the session keeps the end it had. A session left with no timer ends at once, its
+  subscriptions with `SESSION_REQUIRED`. On the TypeScript side, the refusal could end the process.
+- On the TypeScript and C# sides, a request that comes as a transfer is answered `PROCEDURE_FAILED`
+  when the clock refuses its timer, and gives back what it held. It was never answered. A call whose
+  call id cannot be timed as it is reserved now settles too.
+- On the C# side, what a transport or a clock throws once a credential resolved fails its call and is
+  reported. The call was never answered, and nothing told of it.
+- On the TypeScript and C# sides, a call whose transport throws as it is asked whether it takes the
+  procedure is answered `PROCEDURE_FAILED`, and the throw is reported with its connection. The call
+  was never answered.
+- A server's call, or one it relays, that presents no `JWT` and no `ELSEWHERE` no longer fails when
+  its transport throws as it is asked whether a connection is secure or carries a credential.
+- A call under way whose clock refuses its next timer goes on, bounded by the timer it had, and the
+  refusal is told on `error`. It failed on the Rust side, and was left with no timer on the others.
+- On the Rust side, a relay whose target is a client's router goes on when that client's transport
+  panics as it is asked what a request needs. The request is answered `PROCEDURE_FAILED` and the panic
+  reported. It ended the whole server.
+- A call of a side's own whose transport throws as it is asked whether it is secure or carries a
+  credential fails with that error, and is counted `error`. On the TypeScript side `request` threw.
+  On the Rust side a server's call failed as `UNREACHABLE`, and a client's panicked in its caller. A
+  client's call that presents no credential no longer asks its transport either question.
+- On the Rust side, a result waits for the transfers' budget half the inactivity timeout at most, as
+  on the other sides. A chunk's credit put off that end.
+- On the C# side, a server's call to a connection that closed fails as a disconnection whatever
+  credential it presents. It failed as `UNREACHABLE` or `SESSION_REQUIRED` for some.
+- On the TypeScript side, a client's `activity` tells a notification that does not decode, as the
+  other sides do.
+- A connect ended twice before it settles fails by the first end on every side: its cancel, its
+  dispose or its timeout. Over a broker, where a participant's stop or a server's close
+  is one of the two, the end named may be the second: `docs/support.md` says which, as an open row.
+- On the C# side, the exception of a cancelled connect, or of a broker client's cancelled
+  reconnection, carries the token its caller cancelled. A connect ended by a dispose says the same
+  words over every transport, with no inner exception. Over HTTP, and over WebSocket with a `Tls` of
+  its own, it could throw an `ObjectDisposedException`.
+- On the C# side, a WebSocket connect refused by its server keeps the server's status when its client
+  is disposed as it fails. It said it was disposed.
+- On the C# side, a callback that a handler given to an HTTP client registers on a request's token no
+  longer fails or holds what ends the connection, a dispose, a disconnect or a reconnection, when it
+  throws or blocks.
+- A reconnection ended as its last attempt opened closes what that attempt opened and nothing else. On
+  the C# and Rust sides it could close a connection its client had opened since. On every side, when
+  the client was already closing that connection, the client could read closed before the close was
+  told, and one connected again could read closed with its new connection open, or on the C# side
+  leave the first disconnect unsettled.
+- A client disposed on another thread as its connect opens closes what opened, its close told, or
+  fails that connect. In C# in memory, over WebSocket and over HTTP, and in Rust over every transport,
+  the connect could settle as opened and its connection be dropped, no close told. An in-memory Rust
+  client could also stay open, its connection never closed.
+- On the TypeScript side, a client that its own clock disposes of as its connect arms its timeout ends
+  closed, that connect failed. The connect went on, and the disposed client was left open. On the
+  Rust side, over HTTP and WebSocket, that dispose could hang.
+- On the Rust side, an in-memory client whose server closes its connection as it opens closes with
+  it. It could stay open, its connection gone.
+- An HTTP client whose clock refuses it a timer after its connect loses its connection and tells why
+  on its `error`. On the TypeScript side the refusal was an unhandled rejection. On the C# and Rust
+  sides the client stayed open, hearing nothing.
+- On the Rust side, a broker client's reconnection that was cancelled, or whose client was disposed,
+  as its attempt opened settles as cancelled. It settled as a success, the cancel lost.
+- On the Rust side, a connect over HTTP or WebSocket fails when its clock cannot arm its timeout. It
+  went on with none.
+- On the TypeScript and Rust sides, a `connect` made while a reconnection starts an attempt no longer
+  passes for that attempt.
+- On the TypeScript side, a WebSocket client copies the messages it holds while its socket is full. A
+  buffer refilled after its `send` settled could change a message not yet sent.
+- An HTTP client writes no `Authorization` for an empty credential.
+- A close that fails is told unclean. The TypeScript WebSocket client's `disconnect` settles, where it
+  rejected and told no close; the TypeScript and C# HTTP clients said it was clean.
+- On the TypeScript side, a WebSocket client whose socket throws from `send` as it disconnects or is
+  disposed of closes that socket. It could leave it open.
+- On the C# side, a client in memory goes from open to closed as it closes, never through closing.
+- On the TypeScript side, an AMQP link that ends as it starts says that it ended before its OPEN and
+  sessions.
+- A credential's session no longer kept, ended by the application or left with no subscription, ends
+  with the credential of the call that opens it anew. It took the later end of the session kept before.
+- On the TypeScript side, a signal given to a broker server's start, or to a broker client's
+  connect, gives up that start or that connect alone, with a `CancelError`. It ended the link its
+  participant shares with its other servers and clients, which failed too.
+- The stop and the dispose of a joined transport ask every transport it joined, and fail with what
+  one threw as it was asked. The transports after that one stayed open.
+- On the C# side, a later dispose of a joined transport settles with the first and gives its outcome,
+  as on the other sides. It asked each transport again, and stopped twice one that has no dispose.
+- On the TypeScript side, a transport that disposes of its join within its own dispose is asked once.
+  Each of those disposes asked every transport again, until the stack overflowed.
+- On the TypeScript side, a broker participant that its adapter stops or disposes of while it stops
+  asks that adapter once. It let go of its names and stopped the adapter twice.
+- A server's dispose lets go of all it holds when its transport throws as its listeners are taken
+  off, and fails with that throw. The TypeScript and C# sides stopped there, the router, the
+  sessions and the transport left as they were. The Rust side said nothing of it.
+- On the TypeScript and C# sides, a server disposed as its transport tells it a connection or a
+  message arms no timer, and neither it nor its router keeps that connection. The router's count
+  stayed, and the server's health failed for good.
+- On the C# and Rust sides, a server disposed on one thread as its transport tells a connection on
+  another keeps nothing of that connection.
+- A message that a transport hands to a router, a server's or a client's, ahead of its dispose and
+  that the router takes behind it opens no call. The router kept that call, and on the TypeScript
+  and Rust sides its resolver ran though the router was disposed.
+- On the TypeScript side, a server disposed by a listener as a session's end ends its subscription
+  arms no timer.
+- A client's dispose lets go of all it holds when its transport throws as its listeners are taken
+  off, and gives that throw. On the TypeScript and C# sides, a later dispose of its router never
+  settled, its calls waited for their timeouts and the transport was never disposed of. On the Rust
+  side the client's router ended, and the dispose gave no failure. On the TypeScript and C# sides,
+  its router's synchronous dispose throws on the first call alone, and its awaited dispose gives the
+  throw each time, one made while the first runs included.
+- On the TypeScript and C# sides, a server's router whose transport throws as its listeners are
+  taken off lets go of all it holds, and its first dispose throws. A later one tries again to take
+  off the listeners that stayed, and returns. One made while the first runs returns as well, and
+  leaves each listener to the first. A server whose router was disposed so, or is being disposed
+  so, fails its own dispose with that first throw, where it settled.
+- On the TypeScript and C# sides, a server's router disposed cleanly throws nothing on a later
+  dispose, though its transport refuses a listener's removal since.
+- On the Rust side, a server's router whose transport panics as its listener is taken off tries
+  again on a later dispose, whether it has a server or not. The listener stayed on that transport.
+- On the C# side, a server's dispose disposes its router before it takes its own listeners off its
+  transport, as on the TypeScript side. A connection that closed in between was lost to its server,
+  and the end of its session was told to nobody.
+- On the TypeScript side, a broker participant refuses a start that its adapter, or a listener of a
+  connection's close, makes within its stop. That start settled with the link down.
+- On the Rust side, a dispose that meets a panic whose payload panics as it is dropped gives an
+  error. It gave `Ok`.
+- On the TypeScript and C# sides, a clock that throws as a timer is cleared no longer leaves a call
+  waiting for good. The throw is reported on the router's `error`, and the timer left on that clock
+  does nothing when it fires.
+- On the Rust side, what a transport panics with as it is paused, or as a dispose resumes it, is
+  reported on the router's `error`, as on the other sides.
+- On the Rust side, a turn that panics is reported, and its transport let go of, though a clock
+  panics again as the router ends.
+- On the Rust side, a server whose router alone was disposed goes on hearing its transport until its
+  own dispose, as the other sides do. It kept the session of a connection that closed, and never
+  timed one that opened (spec 13.7). Such a server is no longer let go of when you drop it, and it
+  goes on closing silent connections, those of another server over the same transport among them:
+  dispose of the server. To keep its transport for another, give it a transport of your own that
+  gives no dispose and whose `stop` does nothing.
+- A call made from a `deprecated` listener goes behind the deprecated call it was told of. It went
+  ahead of it. A `deprecated` listener that disposes of its router lets that call go, where the call
+  failed unsent (spec 9.1).
+- On the TypeScript side, a call made from a session's listener as a message comes is sent behind
+  what that message is answered with, and one made as the connection closes fails unsent, as on the
+  Rust side. A listener that deletes the session as a message comes has the failures of its
+  subscriptions sent behind that answer too. Over HTTP, an answer and a push go by two exchanges,
+  and a client may read either first.
+- A gateway's stop and its dispose end every exchange under way, its own listener's and those its
+  application routes to it, as the Rust side did. Over HTTP/1.1 the client's connection is closed,
+  and over HTTP/2 its stream is reset with `INTERNAL_ERROR`. On the TypeScript side, a mounted
+  gateway left a call unanswered and its connection open, ended a stream by a `failure` event, and
+  made the call of a request whose body was still coming. On the C# side, a gateway mapped with
+  `MapBeadGateway` ended none, and a gateway on its own listener took 30 seconds to stop with an
+  exchange under way or half a request received. It takes about a second at most.
+- On the Rust side, an HTTP server and a gateway on its own listener keep a client that reads. A small
+  answer the client had taken was judged late when a larger one behind it kept the socket busy past
+  `sendGracePeriod`, and the socket was closed with everything on it. The defect was in 0.19.0. A
+  small answer that a client leaves unread over HTTP/2 is held to the pace too, where it was never
+  judged.
+- On the Rust side, an answer that waits past its deadline over HTTP/2 has its stream reset with
+  `INTERNAL_ERROR`, as on the other sides, and its `send` fails unless its bytes had reached the
+  socket. Its session was closed, with every other client on it.
+- An HTTP/2 session whose client reads nothing more from its socket, or never gives the session's
+  window back, ends past `headersTimeout` once its last answer was written whole or dropped, each at
+  its own deadline, one after another. On the TypeScript side both kinds of session stayed until
+  their client went, and the `send` of an answer read whole settled only then. On the C# side the
+  first kind stayed too, and the `send` of an answer caught partway failed only then: it fails at
+  its deadline. The Rust side closed the first kind at the first deadline, and now leaves it that
+  time, unless an answer waits at a window of exactly 0: its session still closes at that answer's
+  deadline.
+- On the TypeScript side, a TLS connection stays open past `headersTimeout` when another came from the
+  same address and port to another address of the server. The two were taken for one, and the first
+  could be closed though its handshake had ended. The defect was in 0.19.0.
+- Over HTTP/2, an answer no longer loses its client for the time it waits behind another of its
+  session. A client that left one answer unread could fill the session's window, and the answers
+  waiting for that window were dropped first.
+- On the TypeScript side, `send` fails for an answer dropped past its deadline over HTTP/2. It
+  succeeded, though the client never had the answer whole.
+- On the TypeScript side, an answer cut partway over HTTP/2 resets its stream with `INTERNAL_ERROR`: a
+  connection that closes before its answer, a client that reads too slowly, a write that fails. The
+  stream ended with `NO_ERROR`, and a browser took the part it had for the whole answer.
+- On the Rust side, a disposed server or client lets go of its resolvers, its services' admission hooks
+  and what they hold, a resolver still running as it ends. The dispose does not wait for them to drop.
+  A destructor that panics there is reported on `error`, maybe after the dispose settled: close what
+  may fail or wait by a method of its own, before you dispose.
+- A project `beadc init` writes stops on SIGINT or SIGTERM while it connects or while a call waits,
+  where it waited for its calls to end. One whose start fails closes its connections before it exits 1.
+  Its ports are digits alone. A Rust project no longer takes a broker's password that is no Unicode text
+  for absent.
+- In a TypeScript project `beadc init` writes, a second Ctrl-C no longer cuts the first one's stop
+  short, as in C# and Rust. The stop takes 5 s at most for a silent peer, and 10 s where the server and
+  the client each have one. A host name still being looked up then holds the process until its resolver
+  answers, and a second Ctrl-C ends it.
+- A connect that fails says its cause, a host not found and a certificate not trusted among them: in
+  TypeScript and in C#, over WebSocket and HTTP. Rust says it already. Node's global `WebSocket`, the
+  TypeScript default for a host off the machine, tells no cause: give the client `ws` to read one.
+- The error of a connect no longer names the user and the password of a URL. In C#, over HTTP to an
+  `https` server, a proxy that refused was named with both.
+- A C# program that starts a Bead server or gateway hears its own signals. Each server's host took
+  SIGINT, SIGQUIT and SIGTERM, so a program with no handler outlived them, and one stopped amid its
+  start could exit 1. A program with no handler now ends at once on these signals, its connections cut
+  and `ProcessExit` not raised. To close them first, hear the signal by `PosixSignalRegistration` and
+  call `Stop`. A server inside an application's own ASP.NET host behaves as before.
+- On the TypeScript side, a resolver that is no function is refused by its procedure's name.
+
+### Security
+
+- `beadc init` pins Mosquitto 2.1.4, where it pinned 2.1.2: 2.1.3 fixes an out-of-bounds memory access
+  in its WebSocket listener and a crash of its dynamic security plugin. In a service it has already
+  written, set the image of `compose.yaml` to `eclipse-mosquitto:2.1.4-alpine`. RabbitMQ goes from
+  4.4.0 to 4.4.2.
+
 ## [0.19.0] - 2026-12-23
 
 ### Added
@@ -4666,7 +5126,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.19.0...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.20.0...develop
+[0.20.0]: https://github.com/francisdesjardins/bead/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/francisdesjardins/bead/compare/v0.18.3...v0.19.0
 [0.18.3]: https://github.com/francisdesjardins/bead/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/francisdesjardins/bead/compare/v0.18.1...v0.18.2

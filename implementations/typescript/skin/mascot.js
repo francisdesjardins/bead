@@ -646,7 +646,7 @@ export const drawFace = (name) => {
 // ── On a page ─────────────────────────────────────────────────────────────────
 
 const LABELS = Object.freeze({
-  en: 'Bead’s moon: click for an eclipse',
+  en: "Bead's moon: click for an eclipse",
   fr: 'La lune de Bead : cliquer pour une éclipse',
 });
 // what the page leaves free around it, and the least room beside the text that holds it

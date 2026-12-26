@@ -19,7 +19,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
 import { build } from 'esbuild';
-import { createFrameRelay, unwholeOf } from '../../src/transport/shared/__tests__/frame-relay';
+import { createFrameRelay, unwholeOf } from '../../src/mqtt/__tests__/frame-relay';
 import type { IMqttPageReport, IMqttPageTarget } from '../mqtt-page';
 import { createNamedFront, PAGE_SERVER_NAMES } from './named-front';
 
@@ -175,7 +175,7 @@ for (const each of SERVERS) {
       }
     });
 
-    test('a page links over a WebSocket of subprotocol mqtt, connects through the server’s name and calls it, its credential in its DATA', async ({
+    test("a page links over a WebSocket of subprotocol mqtt, connects through the server's name and calls it, its credential in its DATA", async ({
       page,
     }) => {
       await loaded(page, served?.port ?? 0);

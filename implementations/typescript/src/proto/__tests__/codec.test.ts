@@ -31,7 +31,7 @@ import {
   ValueSchema,
 } from '@bufbuild/protobuf/wkt';
 import { expect, test } from '@playwright/test';
-import { type Probe, ProbeSchema, type Shade } from '../../router/shared/__tests__/codecs_pb';
+import { type Probe, ProbeSchema, type Shade } from '../../envelope/__tests__/codecs_pb';
 import { EdgesSchema, RequiringSchema } from '../../transcoding/__tests__/generated/transcoding_pb';
 import {
   NeedsSchema,
@@ -384,7 +384,7 @@ const wordsOf = (name: string): string => {
 // definition
 
 test.describe("a proto payload's codec of its schema", () => {
-  test('refuses a message that leaves a required field unset at every depth: a proto3 root’s message, an item, a map’s value, a group and a delimited field', () => {
+  test("refuses a message that leaves a required field unset at every depth: a proto3 root's message, an item, a map's value, a group and a delimited field", () => {
     const requiring = protoCodecOf(RequiringSchema);
     const probe = protoCodecOf(ProbeSchema);
 
@@ -432,7 +432,7 @@ test.describe("a proto payload's codec of its schema", () => {
     ).toBe(wordsOf('bead.codecs.v1.Needs.shade'));
   });
 
-  test('refuses bytes its library cannot read as every reader refuses, the library’s error as its cause', () => {
+  test("refuses bytes its library cannot read as every reader refuses, the library's error as its cause", () => {
     // a text of one byte that is not UTF-8, which protobuf-es reads, past the records' check
     const thrown = thrownBy(() => {
       return protoCodecOf(ProbeSchema).decode(bytesOf('0A 01 FF'));
@@ -460,7 +460,7 @@ test.describe("a proto payload's codec of its schema", () => {
     }
   });
 
-  test('reads a closed enum’s undeclared number as setting nothing, its last declared number kept, a oneof’s other member too', () => {
+  test("reads a closed enum's undeclared number as setting nothing, its last declared number kept, a oneof's other member too", () => {
     const probe = protoCodecOf(ProbeSchema);
     const nothing = probe.decode(bytesOf('70 05'));
     const kept = probe.decode(bytesOf('70 01 70 05'));
@@ -476,7 +476,7 @@ test.describe("a proto payload's codec of its schema", () => {
     expect(hexOf(probe.encode(kept))).toBe('70 01');
   });
 
-  test('drops a closed enum’s undeclared number before its library reads, beside another unknown field, wide or overlong', () => {
+  test("drops a closed enum's undeclared number before its library reads, beside another unknown field, wide or overlong", () => {
     const probe = protoCodecOf(ProbeSchema);
     // a text of 128 bytes, so its child's length takes two
     const long = '61 '.repeat(128).trimEnd();
@@ -514,7 +514,7 @@ test.describe("a proto payload's codec of its schema", () => {
     }
   });
 
-  test('looks into no extension and no Any’s message', () => {
+  test("looks into no extension and no Any's message", () => {
     const requiring = protoCodecOf(RequiringSchema);
     const holder = protoCodecOf(messageOf('Holder'));
     const extension = FILE.getExtension('bead.test.inner') as DescExtension;
@@ -571,7 +571,7 @@ test.describe("a proto payload's codec of its schema", () => {
     ).toEqual(['back', 'loop', 'back', 'must', 'must']);
   });
 
-  test('refuses a message that leaves an edition’s required message field unset, reading and writing', () => {
+  test("refuses a message that leaves an edition's required message field unset, reading and writing", () => {
     const update = protoCodecOf(NeedsUpdateSchema);
     const words = wordsOf('bead.transcoding.v1.NeedsUpdate.update_mask');
     const read = thrownBy(() => {
@@ -592,7 +592,7 @@ test.describe("a proto payload's codec of its schema", () => {
 
 // spec 17.2, 17.9.3: a writer refuses what its reader would refuse for its depth
 test.describe("a proto payload's codec of its schema, writing within the bound", () => {
-  test('refuses to write a message nested more than 100 deep below the top one, through a child, a group and a map’s entry', () => {
+  test("refuses to write a message nested more than 100 deep below the top one, through a child, a group and a map's entry", () => {
     const probe = protoCodecOf(ProbeSchema);
     const links: [name: string, per: number, link: (inner: Probe) => Probe][] = [
       ['a child', 1, childOf],
@@ -604,7 +604,7 @@ test.describe("a proto payload's codec of its schema, writing within the bound",
         },
       ],
       [
-        'a map’s entry',
+        "a map's entry",
         2,
         (inner) => {
           return create(ProbeSchema, { children: { '': inner } });
@@ -701,7 +701,7 @@ test.describe("a proto payload's codec of its schema, writing within the bound",
     ).toBeInstanceOf(SyntaxError);
   });
 
-  test('reads a map’s entry 100 deep that holds no value, and refuses to write the value its library gives it', () => {
+  test("reads a map's entry 100 deep that holds no value, and refuses to write the value its library gives it", () => {
     const probe = protoCodecOf(ProbeSchema);
     // `inner` as the bytes of a Probe's child, its field 3's record
     const childBytes = (inner: Uint8Array): Uint8Array => {

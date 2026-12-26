@@ -3,24 +3,24 @@
 use std::sync::{Arc, Mutex};
 
 use super::locked;
-use crate::clock::SharedClock;
-use crate::constants::{CredentialScheme, EnvelopeKind};
 use crate::debug::DebugDirection;
-use crate::errors::ResolverError;
-use crate::identity::Procedure;
-use crate::managers::service::{
-    CommandOptions, NotificationDependencies, NotificationResolverDependencies, Notifier,
-    NotifyOptions, RegistrationOptions, RequestDependencies, RequestOptions,
-    RequestResolverDependencies, Response, ServiceManager, ServiceManagerOptions, ServiceRouter,
-};
+use crate::envelope::constants::{CredentialScheme, EnvelopeKind};
+use crate::envelope::payloads::TextCodec;
+use crate::failures::errors::ResolverError;
 use crate::memory::{
     MemoryTransportClient, MemoryTransportClientConnectOptions, MemoryTransportClientOptions,
     MemoryTransportServer, MemoryTransportServerOptions,
 };
-use crate::payloads::TextCodec;
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::server::{RouterServer, RouterServerOptions};
 use crate::router::types::{CallAddress, ConnectionHandle};
+use crate::runtime::clock::SharedClock;
+use crate::service::identity::Procedure;
+use crate::service::manager::{
+    CommandOptions, NotificationDependencies, NotificationResolverDependencies, Notifier,
+    NotifyOptions, RegistrationOptions, RequestDependencies, RequestOptions,
+    RequestResolverDependencies, Response, ServiceManager, ServiceManagerOptions, ServiceRouter,
+};
 use crate::testing::{SteppingClock, instants};
 use crate::transport::{RouterClientTransport, ServerTransport, TransportClientDisconnectOptions};
 
@@ -116,7 +116,7 @@ async fn a_client_and_a_server_ask_answer_subscribe_notify_unsubscribe_and_comma
         .expect("echo defined")
         .on(Arc::new(move |request, response| {
             *locked(&asking) = Some(request.connection_handle);
-            response.result(request.payload.to_ascii_uppercase())
+            response.answer(request.payload.to_ascii_uppercase())
         }))
         .expect("echo registered");
     let notifier = Arc::new(Mutex::new(None::<Notifier<TextCodec>>));
@@ -141,7 +141,7 @@ async fn a_client_and_a_server_ask_answer_subscribe_notify_unsubscribe_and_comma
                         .register_notification()
                         .await
                         .map_err(ResolverError::other)?;
-                    response.result(id.to_string()).await?;
+                    response.answer(id.to_string()).await?;
                     notifier
                         .notify("first".to_owned(), &NotifyOptions::default())
                         .await;
@@ -168,7 +168,7 @@ async fn a_client_and_a_server_ask_answer_subscribe_notify_unsubscribe_and_comma
                     })
                     .await;
                 response
-                    .result(if held { "True" } else { "False" }.to_owned())
+                    .answer(if held { "True" } else { "False" }.to_owned())
                     .await
             })
         }))
@@ -179,7 +179,7 @@ async fn a_client_and_a_server_ask_answer_subscribe_notify_unsubscribe_and_comma
             RequestResolverDependencies::new(TextCodec, TextCodec),
         )
         .expect("ping defined")
-        .on(Arc::new(|_, response| response.result("pong".to_owned())))
+        .on(Arc::new(|_, response| response.answer("pong".to_owned())))
         .expect("ping registered");
     let told = Arc::new(Mutex::new(Vec::new()));
     let telling = Arc::clone(&told);
@@ -270,7 +270,8 @@ async fn a_client_and_a_server_ask_answer_subscribe_notify_unsubscribe_and_comma
         )
         .expect("ping requester");
     assert_eq!(
-        ping.call("ping".to_owned(), &CommandOptions::new(Arc::clone(&handle)))
+        ping.to(&handle)
+            .call("ping".to_owned(), &CommandOptions::default())
             .expect("ping called")
             .await
             .expect("ping answered"),
@@ -341,7 +342,7 @@ async fn a_client_and_a_server_ask_answer_subscribe_notify_unsubscribe_and_comma
         .run(|state| assert_eq!(state.notifications.subscriptions(None), []))
         .await
         .expect("the close removes its subscription");
-    link.client.dispose().await;
-    link.server.dispose().await;
+    link.client.dispose().await.expect("disposed");
+    link.server.dispose().await.expect("disposed");
     link.memory.stop().await.expect("the link stops");
 }

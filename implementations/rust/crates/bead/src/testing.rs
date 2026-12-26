@@ -15,9 +15,13 @@ use std::time::SystemTime;
 use serde::Deserialize;
 use tokio::sync::Notify;
 
-use crate::clock::{Clock, Schedule, Timer, TimerCallback};
-use crate::duration::LONGEST_TIMER;
+use crate::runtime::clock::{Clock, Schedule, Timer, TimerCallback};
+use crate::runtime::duration::LONGEST_TIMER;
 
+#[cfg(test)]
+pub(crate) mod acting;
+#[cfg(test)]
+pub(crate) mod client_life;
 #[cfg(all(test, any(feature = "websocket", feature = "http", feature = "mqtt")))]
 pub(crate) mod closed_port;
 #[cfg(test)]
@@ -42,6 +46,8 @@ pub mod scripted;
 pub(crate) mod service_port;
 #[cfg(test)]
 pub(crate) mod sessions;
+#[cfg(feature = "http")]
+pub mod slow_relay;
 pub mod surface;
 #[cfg(test)]
 mod tests;
@@ -602,7 +608,7 @@ impl Clock for SteppingClock {
         &self,
         schedule: Schedule,
         callback: TimerCallback,
-    ) -> Result<Arc<dyn Timer>, crate::errors::ProgrammerError> {
+    ) -> Result<Arc<dyn Timer>, crate::failures::errors::ProgrammerError> {
         let (due, period) = match schedule {
             Schedule::Once(due) => (due, None),
             Schedule::Every(period) => (period, Some(period)),

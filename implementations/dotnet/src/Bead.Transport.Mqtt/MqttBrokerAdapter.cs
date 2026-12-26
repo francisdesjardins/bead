@@ -480,7 +480,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 }
                 else
                 {
-                    link.Quota = new MqttSendQuota(connected.ReceiveMaximum is > 0 and var receiveMaximum ? receiveMaximum : ushort.MaxValue);
+                    link.Quota = new MqttSendQuota<Task<MqttClientPublishResult>>(connected.ReceiveMaximum is > 0 and var receiveMaximum ? receiveMaximum : ushort.MaxValue);
                     link.IsSharedAvailable = connected.SharedSubscriptionAvailable;
                     link.IsUp = true;
                 }
@@ -601,7 +601,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             }
             catch (TimeoutException reason)
             {
-                Observed(answered);
+                LateFailures.Observe(answered);
 
                 // * let go at once, as a filter asked before its SUBACK is: its broker reads that
                 // UNSUBSCRIBE after the SUBSCRIBE ([MQTT-3.10.4-2])
@@ -661,20 +661,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             }
         }
 
-        Observed(LeftOf((link, (key, held)), Asked((link, CancellationToken.None), link.Client.UnsubscribeAsync(new MqttClientUnsubscribeOptionsBuilder().WithTopicFilter(held.Filter).Build(), link.Life.Token))));
-    }
-
-    // a task whose failure nobody awaits any more, observed
-    private static void Observed(Task task)
-    {
-        _ = task.ContinueWith(
-            (failed) =>
-            {
-                _ = failed.Exception;
-            },
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
+        LateFailures.Observe(LeftOf((link, (key, held)), Asked((link, CancellationToken.None), link.Client.UnsubscribeAsync(new MqttClientUnsubscribeOptionsBuilder().WithTopicFilter(held.Filter).Build(), link.Life.Token))));
     }
 
     /// <summary>
@@ -713,7 +700,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
         catch (TimeoutException reason)
         {
-            Observed(leaving);
+            LateFailures.Observe(leaving);
 
             throw new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"the subscription of {Id} to {filter} had no UNSUBACK within {_options.ConnectTimeout.TotalMilliseconds} ms, its connectTimeout"), reason);
         }
@@ -820,12 +807,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             return BrokerPublished.Taken;
         }
 
-        Task<MqttClientPublishResult>? sending = null;
-
-        await link.Quota!.Enqueue((
+        var sending = await link.Quota.Enqueue((
             () =>
             {
-                sending = Sent(() =>
+                return Sent(() =>
                 {
                     return link.Client.PublishAsync(message, link.Life.Token);
                 });
@@ -841,7 +826,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 Retire(link);
             }))
             {
-                published = await Asked((link, token), sending!);
+                published = await Asked((link, token), sending);
             }
         }
         finally
@@ -942,9 +927,9 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
             // * what it was handed goes first, no new publication taken meanwhile: its quota drained,
             // each PUBACK come
-            if (link.IsUp && link.Client.IsConnected && link.Quota is { } quota)
+            if (link.IsUp && link.Client.IsConnected)
             {
-                await Quietly(quota.Drained().WaitAsync(letting.Token));
+                await Quietly(link.Quota.Drained().WaitAsync(letting.Token));
             }
 
             // ! after the drain, so that no UNSUBSCRIBE overtakes a CLOSE waiting on the quota, its
@@ -1150,7 +1135,6 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         return new ObjectDisposedException(null, $"the adapter of {Id} is disposed");
     }
 
-    // * whether what follows an IP literal in its authority, as it was written, is its port or
     // a Maximum Packet Size, a Four Byte Integer no larger than the largest packet MQTT 5 writes
     private static void AssertPacketSize((string Name, long Value) bound)
     {
@@ -1160,7 +1144,6 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
     }
 
-    // a QoS by the delivery its application asks
     private static int QosOf(BrokerDelivery delivery)
     {
         return delivery == BrokerDelivery.AtLeastOnce ? 1 : 0;
@@ -1233,8 +1216,9 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         // ! MQTTnet may fail what waits on a link as it goes down before its end is told, or refuse
         // what is asked once it knows itself down: a lost link all the same, failed once its end was
         // told, its Down raised before, so that its participant, which counts that Down as it is
-        // raised, judges what failed of it on a lost link (spec 15.21, 15.24)
-        catch (Exception reason) when (asked.Link.IsEnded || !asked.Link.Client.IsConnected || reason is MqttClientDisconnectedException or MqttClientUnexpectedDisconnectReceivedException or MqttClientNotConnectedException || IsFailedWrite(reason))
+        // raised, judges what failed of it on a lost link (spec 15.21, 15.24). A packet it cannot
+        // decode fails what waits with that packet's violation, before it ends the link
+        catch (Exception reason) when (asked.Link.IsEnded || !asked.Link.Client.IsConnected || reason is MqttClientDisconnectedException or MqttClientUnexpectedDisconnectReceivedException or MqttClientNotConnectedException or MqttProtocolViolationException || IsFailedWrite(reason))
         {
             // ! its reads tell the end a failed write is part of; where none does within a
             // connectTimeout, its link is lost all the same, and nothing waits on it for good. A
@@ -1257,11 +1241,14 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
     // ! a write that failed is one over a socket's, a stream's or a WebSocket's fault alone: MQTTnet
     // wraps any fault of its send in that type, an encoding's among them, which ends no link. Its
-    // types of a link it knows down derive from it, and that link's end is told already or about to be
+    // types of a link it knows down derive from it, and that link's end is told already or about to be.
+    // A cancel its caller did not ask for is one too: ClientWebSocket fails a send so once its read
+    // found the connection ended, and MQTTnet a write whose socket was let go of
     private static bool IsFailedWrite(Exception reason)
     {
-        return reason is MqttCommunicationException { InnerException: SocketException or IOException or WebSocketException }
-            and not (MqttClientDisconnectedException or MqttClientUnexpectedDisconnectReceivedException or MqttClientNotConnectedException);
+        return reason is OperationCanceledException
+            or (MqttCommunicationException { InnerException: SocketException or IOException or WebSocketException }
+                and not (MqttClientDisconnectedException or MqttClientUnexpectedDisconnectReceivedException or MqttClientNotConnectedException));
     }
 
     // the failure a CONNACK gives its start, in its order: its Reason Code, its Session Present, its Maximum QoS
@@ -1324,7 +1311,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 webSocket.WithUri(uri.AbsoluteUri).WithSubProtocols(["mqtt"]);
             })
                 // ! each message one binary frame (spec 15.25): MQTTnet sends a payload as a
-                // continuation by default, and Mosquitto 2.1.2 frames what it writes amid one as one
+                // continuation by default, and Mosquitto 2.1.4 frames what it writes amid one as one
                 .WithoutPacketFragmentation()
             : builder.WithTcpServer(host, uri.IsDefaultPort || uri.Port < 0 ? (isTls ? 8883 : 1883) : uri.Port)
                 // * its broker's name raced, a localhost name connected to the loopback (spec 13.4)
@@ -1470,15 +1457,6 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         End((link, new BrokerDown()), reason);
     }
 
-    // whether its link ended, read under its gate
-    private bool IsEnded(Link link)
-    {
-        lock (_gate)
-        {
-            return link.IsEnded;
-        }
-    }
-
     // its client's reads ended, told before MQTTnet fails what awaits on that end: a stop then sends
     // no DISCONNECT, MQTTnet saying it connected a moment more
     private void ReadsEnded(Link link)
@@ -1516,7 +1494,6 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
     }
 
-    // whether its stop was asked
     private bool IsStopping(Link link)
     {
         lock (_gate)
@@ -1902,7 +1879,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             waiting.TrySetResult();
         }
 
-        link.Quota?.End(new IOException(reason.Message, reason));
+        link.Quota.End(new IOException(reason.Message, reason));
         link.Pinger?.Dispose();
 
         try
@@ -1959,7 +1936,9 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         public Dictionary<string, Held> Filters { get; } = new(StringComparer.Ordinal);
 
-        public MqttSendQuota? Quota { get; set; }
+        // its CONNACK's once it is up, whose Receive Maximum is 65,535 where it names none (MQTT 5.0
+        // §3.2.2.3.3); nothing publishes before
+        public MqttSendQuota<Task<MqttClientPublishResult>> Quota { get; set; } = new(ushort.MaxValue);
 
         public long PublicationBound { get; set; } = MqttPackets.LargestPacketSize;
 

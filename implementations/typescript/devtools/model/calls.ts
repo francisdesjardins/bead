@@ -11,7 +11,7 @@
 
 // dependencies
 
-import { EnvelopeKind } from '../../src/router/shared/constants';
+import { EnvelopeKind } from '../../src/envelope/constants';
 import type { ActivityRecord, ICallRecord, IEnvelopeRecord } from '../messages';
 
 // interfaces

@@ -167,7 +167,7 @@ Under `transcoding`: `HttpMethod`; `HttpRouteInit`, a record of public fields a 
 struct literal, as `DescriptorInit` is, and `route_of(init)`, which gives `Result<HttpRoute,
 ProgrammerError>`; `HttpRoute`, read by accessors; `HttpRouteTemplate`; `HttpPayload`, `Message`,
 `Json`, `Text` and `Raw`; `BindingOptions`; `JsonFormError`, its `reason()` and its `place()`;
-`RequestPlace`, `Pointer` or `Parameter`; `ServerSentEvent`; `OwnFailure`;
+`RequestPlace`, `Pointer` or `Parameter`;
 and the Rust side's own `MessageForm` and `MessageFormError`. Under `gateway`: `HttpGateway`, `new`,
 `start`, `stop`, `dispose`, `answer`, `on_error` and `off`, `Clone`, its state one task's;
 `HttpGatewayOptions::new(transport, routes)`, its two required members, `#[non_exhaustive]`, not
@@ -243,7 +243,7 @@ a client calls a method by its name in snake case and each that notifies `subscr
 beside `new`. The target refuses, for such an output, a procedure that renders as a method its
 client holds, `new`, `clone` or `fmt`, as 0051 refuses what would be one name of one module. The
 file needs the contract 5, `GENERATED_CODE_SUPPORTS_VERSION_5`, which the Rust runtime holds under
-`gateway` beside 7, 8, 9 and 10. Such an output depends on `bead` with `gateway` and `bead-protobuf` with
+`gateway` beside 8 and 11. Such an output depends on `bead` with `gateway` and `bead-protobuf` with
 `transcoding`. `examples/hello`'s Rust half serves its gateway on its own listener.
 
 ### On every side

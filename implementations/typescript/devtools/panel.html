@@ -13,7 +13,7 @@
         --app-font-body: system-ui, -apple-system, 'Segoe UI', sans-serif;
         --app-font-mono: ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
 
-        /* panel radii: narrow meters and small furniture, then the system’s control/menu steps */
+        /* panel radii: narrow meters and small furniture, then the system's control/menu steps */
         /* the radius scale gives narrow meters a two-pixel corner */
         --app-radius-xs: 2px;
         /* the small radius step matches four-pixel furniture corners */
@@ -139,12 +139,12 @@
           linear-gradient(135deg, var(--app-text-secondary) 50%, transparent 50%);
         background-repeat: no-repeat;
         background-position:
-          /* the fallback chevron’s paired triangles share the same centre */
+          /* the fallback chevron's paired triangles share the same centre */
           right 14px center,
-          /* the fallback chevron’s paired triangles share the same centre */ right 10px center;
+          /* the fallback chevron's paired triangles share the same centre */ right 10px center;
         /* the fallback chevron uses two four-pixel triangles */
         background-size: 4px 4px;
-        /* the shadow’s hairline and blur express elevation rather than spacing */
+        /* the shadow's hairline and blur express elevation rather than spacing */
         box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
         font-weight: 500;
         cursor: pointer;
@@ -184,13 +184,13 @@
           border-bottom: 1.5px solid var(--app-text-secondary);
           color: var(--app-text-secondary);
           content: '';
-          /* the chevron’s two-pixel shift centres its rotated strokes */
+          /* the chevron's two-pixel shift centres its rotated strokes */
           transform: translateY(-2px) rotate(45deg);
         }
 
         select:open::picker-icon {
           border-color: var(--app-accent);
-          /* the chevron’s two-pixel shift centres its rotated strokes */
+          /* the chevron's two-pixel shift centres its rotated strokes */
           transform: translateY(2px) rotate(225deg);
         }
 
@@ -206,7 +206,7 @@
           border-radius: var(--app-radius-md);
           background: var(--app-paper);
           color: var(--app-text);
-          /* the shadow’s hairline and blur express elevation rather than spacing */
+          /* the shadow's hairline and blur express elevation rather than spacing */
           box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
         }
 
@@ -263,7 +263,7 @@
       }
 
       :focus-visible {
-        /* the two-pixel focus stroke stays distinct from the control’s hairline */
+        /* the two-pixel focus stroke stays distinct from the control's hairline */
         outline: 2px solid var(--app-accent);
         /* the offset tracks the two-pixel focus stroke */
         outline-offset: 2px;
@@ -387,7 +387,7 @@
         border-radius: var(--app-radius-pill);
         background: currentColor;
         content: '';
-        /* the glyph’s optical offset aligns it with the text baseline */
+        /* the glyph's optical offset aligns it with the text baseline */
         vertical-align: 2px;
       }
 
@@ -500,14 +500,14 @@
       }
 
       /* ! measured on the rows' type: the table needs about 870 px with its waterfall, 740 without */
-      /* the table’s measured column widths set this visibility breakpoint */
+      /* the table's measured column widths set this visibility breakpoint */
       @container (max-width: 880px) {
         .wide {
           display: none;
         }
       }
 
-      /* the table’s measured column widths set this visibility breakpoint */
+      /* the table's measured column widths set this visibility breakpoint */
       @container (max-width: 750px) {
         .mid {
           display: none;
@@ -647,7 +647,7 @@
         display: inline-block;
         width: var(--app-space-3);
         height: var(--app-space-3);
-        /* the glyph’s optical offset aligns it with the text baseline */
+        /* the glyph's optical offset aligns it with the text baseline */
         vertical-align: -2px;
       }
 
@@ -663,7 +663,7 @@
       .wf .extent {
         --mark: var(--app-info);
         position: absolute;
-        /* the marker’s pixel offset aligns it inside its data track */
+        /* the marker's pixel offset aligns it inside its data track */
         top: 2px;
         /* this fixed drawing height keeps the small glyph or data meter legible */
         height: 6px;
@@ -689,7 +689,7 @@
 
       .wf .extent.flight {
         background: var(--app-info-wash);
-        /* the shadow’s hairline and blur express elevation rather than spacing */
+        /* the shadow's hairline and blur express elevation rather than spacing */
         box-shadow: inset 0 0 0 1px var(--app-info);
       }
 
@@ -791,7 +791,7 @@
       }
 
       /* a narrow panel keeps every tab in sight */
-      /* the controls’ measured widths set this wrapping breakpoint */
+      /* the controls' measured widths set this wrapping breakpoint */
       @media (max-width: 400px) {
         [role='tab'] {
           padding-inline: var(--app-space-2);
@@ -1115,7 +1115,7 @@
       .thread .kind {
         paint-order: stroke;
         stroke: var(--app-paper);
-        /* the SVG label’s three-pixel paper stroke clears the thread behind it */
+        /* the SVG label's three-pixel paper stroke clears the thread behind it */
         stroke-width: 3px;
         stroke-linejoin: round;
       }
@@ -1180,7 +1180,7 @@
 
       .progress u {
         position: absolute;
-        /* the marker’s pixel offset aligns it inside its data track */
+        /* the marker's pixel offset aligns it inside its data track */
         top: -2px;
         /* the marker extends past the data track by its stroke width */
         bottom: -2px;
@@ -1271,7 +1271,7 @@
       }
 
       .scrub input[type='range'] {
-        /* the filter’s preferred width yields to the controls beside it */
+        /* the filter's preferred width yields to the controls beside it */
         flex: 1 1 200px;
         padding: 0;
         border: 0;
@@ -1431,7 +1431,7 @@
         padding: var(--app-space-1) var(--app-space-2);
         border-radius: var(--app-radius-sm);
         background: var(--app-bg);
-        /* the shadow’s hairline and blur express elevation rather than spacing */
+        /* the shadow's hairline and blur express elevation rather than spacing */
         box-shadow: 0 0 0 1px var(--app-divider);
         font: var(--app-text-sm)/var(--app-lh-body) var(--app-font-mono);
         font-variant-numeric: tabular-nums;
@@ -1531,7 +1531,7 @@
         border: 1px solid var(--app-control-border);
         border-radius: var(--app-radius-md);
         background: var(--app-paper);
-        /* the shadow’s hairline and blur express elevation rather than spacing */
+        /* the shadow's hairline and blur express elevation rather than spacing */
         box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
       }
 
@@ -1584,7 +1584,7 @@
       .filter-field {
         position: relative;
         display: flex;
-        /* the filter’s preferred width yields to the controls beside it */
+        /* the filter's preferred width yields to the controls beside it */
         flex: 1 1 240px;
         align-items: center;
         min-width: 0;
@@ -1592,7 +1592,7 @@
 
       /* wide enough, the bar keeps to one line: the filter takes what the other controls leave, down
          to its floor, and the status ellipsizes after it */
-      /* the controls’ measured widths set this wrapping breakpoint */
+      /* the controls' measured widths set this wrapping breakpoint */
       @media (min-width: 1060px) {
         .bar {
           flex-wrap: nowrap;
@@ -1611,7 +1611,7 @@
 
       .filter-help-toggle {
         position: absolute;
-        /* the help button sits one pixel inside the field’s border */
+        /* the help button sits one pixel inside the field's border */
         right: 1px;
         display: grid;
         width: var(--app-space-6);
@@ -1641,7 +1641,7 @@
         border-radius: var(--app-radius-md);
         background: var(--app-paper);
         color: var(--app-text);
-        /* the shadow’s hairline and blur express elevation rather than spacing */
+        /* the shadow's hairline and blur express elevation rather than spacing */
         box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
         font: inherit;
         overflow: auto;
@@ -1732,7 +1732,7 @@
         border: 2px solid var(--app-paper);
         border-radius: var(--app-radius-pill);
         background: var(--app-accent);
-        /* the shadow’s hairline and blur express elevation rather than spacing */
+        /* the shadow's hairline and blur express elevation rather than spacing */
         box-shadow: 0 0 0 1px var(--app-accent);
       }
 
@@ -1751,7 +1751,7 @@
         border: 2px solid var(--app-paper);
         border-radius: var(--app-radius-pill);
         background: var(--app-accent);
-        /* the shadow’s hairline and blur express elevation rather than spacing */
+        /* the shadow's hairline and blur express elevation rather than spacing */
         box-shadow: 0 0 0 1px var(--app-accent);
       }
 
@@ -1946,7 +1946,7 @@
         </dl>
         <p>
           Words are parted by spaces or commas, and the values a <code>|</code> joins add up. It is
-          <code>bead:debug</code>’s filter. Every view follows it. Metrics use procedure labels;
+          <code>bead:debug</code>'s filter. Every view follows it. Metrics use procedure labels;
           Broker uses DATA joined to its call. Uncertain captures and connection traffic stay
           visible. Export includes every retained record. Press / to reach it.
         </p>

@@ -6,7 +6,7 @@
 
 // dependencies
 
-import { FIRST_HIGH_SURROGATE, LAST_LOW_SURROGATE } from '../router/shared/unicode';
+import { FIRST_HIGH_SURROGATE, LAST_LOW_SURROGATE } from '../runtime/unicode';
 
 // interfaces
 

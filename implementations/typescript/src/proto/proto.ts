@@ -22,4 +22,4 @@ export {
   validatorOf,
 } from './validate';
 export type { IViolationRule, IViolationSink, MessageRules, Validator } from './validate';
-export type { IJudged, IValidateOptions, IViolation } from '../router/shared/violations';
+export type { IJudged, IValidateOptions, IViolation } from '../failures/violations';

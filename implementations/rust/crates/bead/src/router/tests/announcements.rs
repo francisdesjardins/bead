@@ -6,12 +6,12 @@ use std::sync::Arc;
 use bytes::Bytes;
 
 use super::{failure_of, result_of, token};
-use crate::constants::{ProtocolCode, RouterSide};
+use crate::credentials::session_token::SessionToken;
+use crate::envelope::constants::{ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope};
 use crate::router::core::{self as router_core, Deliver};
 use crate::router::parts::{Announced, Announcements};
 use crate::router::types::{CallAddress, RouterAnswer, RouterLimitsOptions};
-use crate::session_token::SessionToken;
 use crate::testing::core_port::{Peer, completed, scripted_header};
 
 fn announce(

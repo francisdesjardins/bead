@@ -1,5 +1,5 @@
 import { access } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 // the static host the DevTools extension's tests serve the same build with
 import { PLAYGROUND, serveFolder } from '../../devtools/__tests__/fixtures';
@@ -9,9 +9,9 @@ import { SAMPLES } from '../samples';
 
 /** Each role's tab, by its name, and each language's radio, by its name. */
 const ROLES = Object.freeze({
-  calling: 'Its client',
-  resolvers: 'Its resolvers',
-  serving: 'Its server',
+  calls: 'Its calls',
+  main: 'Its main',
+  resolvers: 'Its resolver',
 });
 
 const LANGUAGES = Object.freeze({ csharp: 'C#', rust: 'Rust', typescript: 'TypeScript' });
@@ -65,7 +65,7 @@ test.describe('mountSides', () => {
     expect(await shownOf(page)).toEqual({
       file: SAMPLES.resolvers.typescript.file,
       language: 'TypeScript',
-      role: 'Its resolvers',
+      role: 'Its resolver',
     });
     await expect(page.locator('#sides-panel')).toHaveAttribute(
       'aria-labelledby',
@@ -90,16 +90,16 @@ test.describe('mountSides', () => {
     }
 
     // * changing the language keeps the role
-    await page.getByRole('tab', { name: 'Its client' }).click();
+    await page.getByRole('tab', { name: 'Its main' }).click();
     await page.getByRole('radio', { name: 'C#' }).click();
     expect(await shownOf(page)).toEqual({
-      file: SAMPLES.calling.csharp.file,
+      file: SAMPLES.main.csharp.file,
       language: 'C#',
-      role: 'Its client',
+      role: 'Its main',
     });
   });
 
-  test('colours the file by its language’s tokens, written as text, never as HTML', async ({
+  test("colours the file by its language's tokens, written as text, never as HTML", async ({
     page,
   }) => {
     await page.goto(`${served?.url ?? ''}#code`);
@@ -107,7 +107,7 @@ test.describe('mountSides', () => {
 
     const panel = page.locator('#sides-panel');
 
-    // * C#'s generics read as text: `HelloServer<TData>` makes no element
+    // * C#'s generics read as text: `ServiceResolverCallback<SayHelloRequest, …>` makes no element
     expect(
       await panel.evaluate((pre) => {
         return {
@@ -135,9 +135,9 @@ test.describe('mountSides', () => {
       })
     );
 
-    // a lifetime's word is no keyword in Rust
+    // `fn` is a keyword of Rust alone
     await page.getByRole('radio', { name: 'Rust' }).click();
-    await expect(panel.locator('.tok-keyword', { hasText: /^static$/u })).toHaveCount(0);
+    await expect(panel.locator('.tok-keyword', { hasText: /^fn$/u })).toHaveCount(1);
   });
 
   test('keeps the language a visitor chose for the next visit, TypeScript where none is kept', async ({
@@ -179,24 +179,24 @@ test.describe('mountSides', () => {
   }) => {
     await page.goto(`${served?.url ?? ''}#code`);
 
-    await page.getByRole('tab', { name: 'Its client' }).click();
+    await page.getByRole('tab', { name: 'Its main' }).click();
     expect(await shownOf(page)).toEqual({
-      file: SAMPLES.calling.typescript.file,
+      file: SAMPLES.main.typescript.file,
       language: 'TypeScript',
-      role: 'Its client',
+      role: 'Its main',
     });
 
     // * from the last, the right arrow comes back to the first
-    await page.getByRole('tab', { name: 'Its client' }).press('ArrowRight');
-    await expect(page.getByRole('tab', { name: 'Its resolvers' })).toBeFocused();
-    expect((await shownOf(page)).role).toBe('Its resolvers');
+    await page.getByRole('tab', { name: 'Its main' }).press('ArrowRight');
+    await expect(page.getByRole('tab', { name: 'Its resolver' })).toBeFocused();
+    expect((await shownOf(page)).role).toBe('Its resolver');
 
     await page.keyboard.press('ArrowLeft');
-    await expect(page.getByRole('tab', { name: 'Its client' })).toBeFocused();
+    await expect(page.getByRole('tab', { name: 'Its main' })).toBeFocused();
     await page.keyboard.press('Home');
-    expect((await shownOf(page)).role).toBe('Its resolvers');
+    expect((await shownOf(page)).role).toBe('Its resolver');
     await page.keyboard.press('End');
-    expect((await shownOf(page)).role).toBe('Its client');
+    expect((await shownOf(page)).role).toBe('Its main');
 
     // one tab stop for the tabs: the one selected
     await expect(page.locator('#sides-tabs [tabindex="0"]')).toHaveCount(1);
@@ -208,7 +208,7 @@ test.describe('mountSides', () => {
     await page.goto(`${served?.url ?? ''}#code`);
 
     // * Tab goes from the role selected to the language checked, then to the file
-    await page.getByRole('tab', { name: 'Its server' }).click();
+    await page.getByRole('tab', { name: 'Its calls' }).click();
     await page.keyboard.press('Tab');
 
     const typescript = page.getByRole('radio', { name: 'TypeScript' });
@@ -219,9 +219,9 @@ test.describe('mountSides', () => {
     await page.keyboard.press('ArrowRight');
     await expect(page.getByRole('radio', { name: 'C#' })).toBeFocused();
     expect(await shownOf(page)).toEqual({
-      file: SAMPLES.serving.csharp.file,
+      file: SAMPLES.calls.csharp.file,
       language: 'C#',
-      role: 'Its server',
+      role: 'Its calls',
     });
 
     // from the first, the left arrow goes round to the last
@@ -235,7 +235,7 @@ test.describe('mountSides', () => {
     await expect(page.locator('#sides-panel')).toBeFocused();
   });
 
-  test('sets the language on the roles’ row on a desktop, on the file’s line on a phone, its own row at 320 px, the file in the page’s scroll on a phone', async ({
+  test("sets the language on the roles' row on a desktop, on the file's line on a phone, its own row at 320 px, the file in the page's scroll on a phone", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -282,7 +282,7 @@ test.describe('mountSides', () => {
       expect(code.y, at).toBeGreaterThan(below(file));
       // the path whole where it fits, else cut at its head, its file's name kept in view
       expect(
-        await page.locator('.sides-file').evaluate((line) => {
+        await page.locator('.sides-file').evaluate((line, fileName) => {
           const text = line.querySelector('span')?.firstChild;
           const range = document.createRange();
           const end = text?.textContent?.length ?? 0;
@@ -291,14 +291,14 @@ test.describe('mountSides', () => {
             return 'no path';
           }
 
-          range.setStart(text, end - 'resolvers.rs'.length);
+          range.setStart(text, end - fileName.length);
           range.setEnd(text, end);
 
           const name = range.getBoundingClientRect();
           const box = line.getBoundingClientRect();
 
           return name.left >= box.left - 0.5 && name.right <= box.right + 0.5;
-        }),
+        }, basename(SAMPLES.resolvers.rust.file)),
         at
       ).toBe(true);
       // * no scroll inside another on a phone: the file runs down the page, and across alone

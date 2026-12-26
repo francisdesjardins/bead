@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import {
+  Agent,
   createServer as createNodeServer,
   type IncomingMessage,
   type Server,
@@ -15,23 +16,24 @@ import {
   createSecureServer,
   createServer as createHTTP2Server,
 } from 'node:http2';
-import { connect, type Socket } from 'node:net';
+import { type AddressInfo, connect, type Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { gzipSync } from 'node:zlib';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { UninterpretedOption_NamePartSchema } from '@bufbuild/protobuf/wkt';
 import { expect, test } from '@playwright/test';
 import { protoCodecOf } from '../../proto/codec';
-import { EnvelopeKind, LIMIT_DEFAULTS, SERVER_FAILURES } from '../../router/shared/constants';
-import { bytesOf, readEnvelope, writeEnvelope } from '../../router/shared/envelope';
-import { HTTP_REFUSALS } from '../../transport/server/http-server-fields';
-import { httpPolicyOf } from '../../transport/server/http-policy';
-import { createMemoryTransportServer } from '../../transport/server/memory-transport-server';
-import { LINGER_MILLISECONDS } from '../../transport/server/server-bounds';
-import type { IHTTPRequestLike, IHTTPResponseLike } from '../../transport/server/types';
-import { createTestClock } from '../../transport/shared/__tests__/fixtures';
-import type { IClock } from '../../transport/shared/clock';
-import { CancelError, ProgrammerError } from '../../transport/shared/errors';
+import { EnvelopeKind, LIMIT_DEFAULTS, SERVER_FAILURES } from '../../envelope/constants';
+import { bytesOf, readEnvelope, writeEnvelope } from '../../envelope/envelope';
+import { HTTP_REFUSALS } from '../../http/server-fields';
+import { httpPolicyOf } from '../../screening/http-policy';
+import { createMemoryTransportServer } from '../../memory/memory-transport-server';
+import { LINGER_MILLISECONDS } from '../../transport/server-bounds';
+import type { IHTTPRequestLike, IHTTPResponseLike } from '../../transport/server-types';
+import { createTestClock } from '../../transport/__tests__/fixtures';
+import type { IClock } from '../../runtime/clock';
+import { CancelError, GenericError, ProgrammerError } from '../../transport/errors';
+import { nextTask } from '../../runtime/later-task';
 import { createHTTPGateway, type IHTTPGateway } from '../http-gateway';
 import type { IHttpRouteInit } from '../routes';
 import { HTTP_ROUTES, OPENAPI_DOCUMENT } from './generated/bead_http';
@@ -52,17 +54,20 @@ import {
   statusesOf,
   takenUntilStalled,
   expectingListenerOf,
-} from '../../transport/server/__tests__/http-transport-server-fixtures';
-import { createFakeHTTPServer } from '../../transport/server/__tests__/fake-http-server';
-import { NO_HOST_FORMS } from '../../transport/server/__tests__/no-host-forms';
+} from '../../http/__tests__/http-transport-server-fixtures';
+import { drawnNonEphemeral, holdIPv6Listen, isFreeOn } from '../../net/__tests__/addresses';
+import { createFakeHTTPServer } from '../../http/__tests__/fake-http-server';
+import { NO_HOST_FORMS } from '../../screening/__tests__/no-host-forms';
 import {
+  bodyOctetsOf,
   idleEndsOverHTTP2,
   PREFACE_AND_SETTINGS,
   rawResetOverHTTP2,
   rawSessionOverHTTP2,
   streamEndOf,
-} from '../../transport/server/__tests__/raw-http2';
-import { TLS_FIXTURE } from '../../transport/server/__tests__/tls-fixture';
+} from '../../http/__tests__/raw-http2';
+import { createSlowRelay } from '../../http/__tests__/slow-relay';
+import { TLS_FIXTURE } from '../../net/__tests__/tls-fixture';
 import {
   GOOD_CREDENTIAL,
   type ITranscodingFixture,
@@ -441,7 +446,14 @@ const bookOn = async (
 
 /** A gateway under TLS, HTTP/2 and HTTP/1.1 on one port, over the transcoding service. */
 const startSecureTranscoding = (
-  options: { headersTimeout?: number; hosts?: readonly string[]; maximumBodyBytes?: number } = {}
+  options: {
+    document?: string;
+    headersTimeout?: number;
+    hosts?: readonly string[];
+    maximumBodyBytes?: number;
+    minimumSendBytesPerSecond?: number;
+    sendGracePeriod?: number;
+  } = {}
 ): Promise<ITranscodingFixture> => {
   return startTranscoding({
     createServer: (listener) => {
@@ -604,7 +616,7 @@ test('serves a mounted route without a remote endpoint', async () => {
   expect(reported).toEqual([]);
 });
 
-test('hands each exchange’s client address and socket port to its transport after its proxy policy', async () => {
+test("hands each exchange's client address and socket port to its transport after its proxy policy", async () => {
   for (const { address, trustedProxies, unnamedProxies } of [
     { address: '127.0.0.1', trustedProxies: [], unnamedProxies: 0 },
     { address: '203.0.113.9', trustedProxies: ['127.0.0.1'], unnamedProxies: 0 },
@@ -684,7 +696,7 @@ test('draws one Bead connection per exchange, and closes it as its response ends
   expect(opened.length).toBe(2);
 });
 
-test('gives each exchange’s client the router limits it is given', async () => {
+test("gives each exchange's client the router limits it is given", async () => {
   await using limited = await startTranscoding({ limits: { maximumPayloadBytes: 16 } });
   await using unlimited = await startTranscoding();
   const past = `{"aString":"${'a'.repeat(40)}"}`;
@@ -1066,7 +1078,7 @@ test('answers a failed stream request as a problem before writing any event', as
   }
 });
 
-test('answers a stream’s request that carries Last-Event-ID with 204 and no call', async () => {
+test("answers a stream's request that carries Last-Event-ID with 204 and no call", async () => {
   await using fixture = await startTranscoding();
   let connections = 0;
 
@@ -1151,7 +1163,7 @@ test('answers a HEAD that asks a stream at its head, frees its place and answers
   expect(drawn).toHaveLength(2);
 });
 
-test('answers a preflight with the methods its URL’s routes take', async () => {
+test("answers a preflight with the methods its URL's routes take", async () => {
   await using fixture = await startTranscoding({ origins: [ORIGIN] });
   const preflight = (path: string): Promise<IAnswered> => {
     return send(fixture.port, {
@@ -1227,7 +1239,7 @@ test('cancels the call of a request aborted', async () => {
   });
 });
 
-test('answers a command to an exchange’s connection SERVICE_UNKNOWN', async () => {
+test("answers a command to an exchange's connection SERVICE_UNKNOWN", async () => {
   await using fixture = await startTranscoding();
 
   expect(await send(fixture.port, { body: '{}', path: '/api/Transcoding/ask' })).toMatchObject({
@@ -1261,7 +1273,7 @@ test('serves the document beadc wrote, byte for byte', async () => {
   });
 });
 
-test('holds each caller’s calls and streams to bounds of their own', async () => {
+test("holds each caller's calls and streams to bounds of their own", async () => {
   await using fixture = await startTranscoding({
     maximumConnectionsPerAddress: 1,
     maximumExchangesPerAddress: 1,
@@ -1665,7 +1677,7 @@ test('ends an exchange whose host throws as its head is written, reported, and a
   }
 });
 
-test('answers a route’s variable that names no field 500, reported, none of its words in the problem', async () => {
+test("answers a route's variable that names no field 500, reported, none of its words in the problem", async () => {
   // * getBook's route told its path is /v1/{nope}, which no field of its request names: a
   // programmer's error its binding meets, past every gate, before any connection is drawn
   await using fixture = await startTranscoding({
@@ -2167,6 +2179,7 @@ test('refuses an authorization but elsewhere or bearer-jwt, and a bound that is 
     'maximumExchanges',
     'maximumExchangesPerAddress',
     'maximumUnsentBytes',
+    'minimumBodyBytesPerSecond',
     'window',
   ] as const) {
     // a C# count is an int or a long, which holds no 1.5
@@ -2177,22 +2190,24 @@ test('refuses an authorization but elsewhere or bearer-jwt, and a bound that is 
     }
   }
 
-  // a rate of 0 holds none
-  for (const name of ['minimumBodyBytesPerSecond', 'minimumSendBytesPerSecond'] as const) {
-    for (const [value, written] of [
-      [-1, '-1'],
-      [1.5, '1.5'],
-      [Number.NaN, 'NaN'],
-      ['240', '"240"'],
+  // a send's rate of 0 holds none, a body's is refused
+  for (const [value, written] of [
+    [-1, '-1'],
+    [1.5, '1.5'],
+    [Number.NaN, 'NaN'],
+    ['240', '"240"'],
+  ] as const) {
+    for (const [name, floor] of [
+      ['minimumBodyBytesPerSecond', ' above 0'],
+      ['minimumSendBytesPerSecond', ''],
     ] as const) {
       expect(() => {
         return createHTTPGateway({ [name]: value, routes: HTTP_ROUTES, transport });
-      }).toThrow(new ProgrammerError(`${name} is a whole number, not ${written}`));
+      }).toThrow(new ProgrammerError(`${name} is a whole number${floor}, not ${written}`));
     }
   }
 
   await using _unpaced = createHTTPGateway({
-    minimumBodyBytesPerSecond: 0,
     minimumSendBytesPerSecond: 0,
     routes: HTTP_ROUTES,
     transport,
@@ -2287,7 +2302,7 @@ test('writes a stream its result then each notification, each event an id', asyn
   expect(heard).toEqual(reported);
 });
 
-test('answers 500 a result its mapping holds no form of, reported, in the mapping’s words', async () => {
+test("answers 500 a result its mapping holds no form of, reported, in the mapping's words", async () => {
   // * raw's route told its result is an Edges: the bytes its server echoes, a Value of NaN, a mask of foo_
   await using fixture = await startTranscoding({ routes: rawAsEdges() });
   const reported = reportedBy(fixture.gateway);
@@ -2456,7 +2471,7 @@ test('refuses 400 unmarked a Content-Length beside a Transfer-Encoding, in eithe
 });
 
 // spec 15.12; transcoding 10.1; RFC 9112 §6.1
-test('refuses 400 unmarked a Content-Length beside a Transfer-Encoding on a server whose parser is insecureHTTPParser’s, in either order, and closes its connection before a request smuggled behind it is read', async () => {
+test("refuses 400 unmarked a Content-Length beside a Transfer-Encoding on a server whose parser is insecureHTTPParser's, in either order, and closes its connection before a request smuggled behind it is read", async () => {
   await using fixture = await startTranscoding({
     createServer: (listener) => {
       return createNodeServer({ insecureHTTPParser: true }, listener);
@@ -2641,7 +2656,7 @@ test('refuses 400 unmarked a Transfer-Encoding whose final coding is not chunked
 });
 
 // spec 15.12; transcoding 10.1; RFC 9112 §6.3
-test('refuses 400 unmarked a Transfer-Encoding whose final coding is not chunked on a server whose parser is insecureHTTPParser’s, gzip or identity, and closes its connection before a request pipelined behind it is read', async () => {
+test("refuses 400 unmarked a Transfer-Encoding whose final coding is not chunked on a server whose parser is insecureHTTPParser's, gzip or identity, and closes its connection before a request pipelined behind it is read", async () => {
   await using fixture = await startTranscoding({
     createServer: (listener) => {
       return createNodeServer({ insecureHTTPParser: true }, listener);
@@ -2775,7 +2790,7 @@ test('answers 400 unmarked a Host whose brackets hold no IPv6 address and closes
 });
 
 // RFC 9112 §3.2; spec 15.12; transcoding 10.1
-test('serves at a gateway no request whose target is in none of HTTP’s four forms', async () => {
+test("serves at a gateway no request whose target is in none of HTTP's four forms", async () => {
   await using fixture = await startTranscoding();
   const bookAt = (target: string): string => {
     return `GET ${target} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n`;
@@ -2958,7 +2973,7 @@ test('frees the place of a stream within two heartbeats once its client leaves w
 });
 
 // spec 15.12; RFC 9112 §9.3
-test('answers every request pipelined behind a call on a mounted gateway in its turn, the application’s own among them', async () => {
+test("answers every request pipelined behind a call on a mounted gateway in its turn, the application's own among them", async () => {
   await using fixture = await startTranscoding();
   await using mounted = createHTTPGateway({
     routes: HTTP_ROUTES,
@@ -3558,7 +3573,7 @@ test('closes a kept-alive socket idle past headers timeout at its own listener w
 });
 
 // spec 15.12
-test('ends an HTTP/2 session at its own listener that reads no request’s head within headers timeout', async () => {
+test("ends an HTTP/2 session at its own listener that reads no request's head within headers timeout", async () => {
   await using fixture = await startSecureTranscoding({ headersTimeout: 1_000 });
   const ends = await idleEndsOverHTTP2(fixture.port, [Buffer.alloc(0), PREFACE_AND_SETTINGS]);
 
@@ -3567,7 +3582,7 @@ test('ends an HTTP/2 session at its own listener that reads no request’s head 
   }
 });
 
-test('refuses a route off its template’s grammar, and listens once', async () => {
+test("refuses a route off its template's grammar, and listens once", async () => {
   await using fixture = await startTranscoding();
   const echo = HTTP_ROUTES.find((init) => {
     return init.procedure === TranscodingProcedures.echo;
@@ -3652,7 +3667,7 @@ test('refuses a route table of two routes of one method that tie, naming both', 
 });
 
 // transcoding 3.9
-test('refuses a gateway’s routes for each route’s own rules before a tie between two', async () => {
+test("refuses a gateway's routes for each route's own rules before a tie between two", async () => {
   await using fixture = await startTranscoding();
   const initOf = (procedure: IHttpRouteInit['procedure']): IHttpRouteInit => {
     const init = HTTP_ROUTES.find((each) => {
@@ -3692,12 +3707,8 @@ test('answers as the endpoint an application maps, and a caller of no address as
     drawn.push(connectionHandle);
   });
 
-  // * built with no createServer, it listens on none of its own: an application's server mounts it
+  // * an application's server mounts it
   await using mounted = createHTTPGateway({ routes: HTTP_ROUTES, transport: fixture.memory });
-
-  await expect(mounted.start()).rejects.toThrow(
-    new ProgrammerError('a gateway built with no createServer listens on none of its own')
-  );
 
   const application = createNodeServer((request, response) => {
     if (request.url === '/own') {
@@ -3760,6 +3771,69 @@ test('answers as the endpoint an application maps, and a caller of no address as
   };
 
   expect(mounted.listener(request, {} as IHTTPResponseLike)).toBe(false);
+});
+
+test('leaves to its host a path it serves none of, given a createServer or none', async () => {
+  await using fixture = await startTranscoding();
+  const book = '{"name":"2","title":"A tale"}';
+
+  for (const given of [{}, { createServer: createNodeServer }]) {
+    const how = 'createServer' in given ? 'given one' : 'given none';
+    await using gateway = createHTTPGateway({
+      ...given,
+      routes: HTTP_ROUTES,
+      transport: fixture.memory,
+    });
+    const claimed: boolean[] = [];
+    const host = createNodeServer((request, response) => {
+      const isClaimed = gateway.listener(request, response);
+
+      claimed.push(isClaimed);
+
+      if (!isClaimed) {
+        response.writeHead(404);
+        response.end("the application's own");
+      }
+    });
+
+    await new Promise<void>((resolve) => {
+      host.listen(0, '127.0.0.1', resolve);
+    });
+
+    try {
+      const { port } = host.address() as AddressInfo;
+
+      expect(await send(port, { method: 'GET', path: '/v1/books/2' }), how).toMatchObject({
+        body: book,
+        status: 200,
+      });
+      expect(await send(port, { method: 'GET', path: '/nope' }), how).toMatchObject({
+        body: "the application's own",
+        status: 404,
+      });
+      expect(claimed, how).toEqual([true, false]);
+    } finally {
+      host.closeAllConnections();
+      await new Promise((resolve) => {
+        host.close(resolve);
+      });
+    }
+
+    // * the listener its start opens has no host behind it: it answers that path too
+    const own = await gateway.start({ address: '127.0.0.1' });
+
+    expect(await send(own.port, { method: 'GET', path: '/v1/books/2' }), how).toMatchObject({
+      body: book,
+      status: 200,
+    });
+
+    const unknown = await send(own.port, { method: 'GET', path: '/nope' });
+
+    expect([unknown.status, unknown.headers['bead-refusal']], how).toEqual([
+      404,
+      HTTP_REFUSALS.PATH,
+    ]);
+  }
 });
 
 test('answers each request at the edges of its gates', async () => {
@@ -3978,7 +4052,7 @@ test('answers 502 to a result that leaves a required field unset, and reports it
   expect(reported).toEqual(['a required field unset']);
 });
 
-test('writes an event’s data through the runtime reader, its records checked', async () => {
+test("writes an event's data through the runtime reader, its records checked", async () => {
   await using memory = createMemoryTransportServer();
   await memory.start();
   await using gateway = createHTTPGateway({
@@ -4267,13 +4341,13 @@ test('ends a stream whose notification its stock library refuses with 502 as its
 });
 
 // transcoding 10.2
-test('reads a held body past its grace when its minimum rate is zero', async () => {
+test('reads a held body past its grace while its bytes keep its minimum rate', async () => {
   const reading = Promise.withResolvers<void>();
   const clock = createTestClock();
   await using fixture = await startTranscoding({
-    bodyGracePeriod: 1_000,
+    bodyGracePeriod: 50,
     clock,
-    minimumBodyBytesPerSecond: 0,
+    minimumBodyBytesPerSecond: 1,
     createServer: (listener) => {
       return createNodeServer((request, response) => {
         request.on('data', () => {
@@ -4297,7 +4371,8 @@ test('reads a held body past its grace when its minimum rate is zero', async () 
 
   try {
     await reading.promise;
-    await clock.tickAsync(2_000);
+    // past its grace, and before the second its first byte is due in
+    await clock.tickAsync(200);
 
     expect(fixture.memory.clients).toHaveLength(0);
     socket.write('}');
@@ -4390,7 +4465,7 @@ test('leaves a response whose application sends its headers before the gateway a
   });
 });
 
-test('drops a notification while an unreadable notification holds its stream’s end before the result', async () => {
+test("drops a notification while an unreadable notification holds its stream's end before the result", async () => {
   await using memory = createMemoryTransportServer();
   await memory.start();
   await using gateway = createHTTPGateway({
@@ -4936,6 +5011,244 @@ test('drops a response its reader leaves unread past its deadline, reported', as
     expect(reported).toEqual([
       'the response is dropped: minimumSendBytesPerSecond 1000000 after sendGracePeriod 1ms',
     ]);
+  }
+});
+
+// RFC 9113 §8.1
+test('resets over HTTP/2 the stream of an answer and of an event its reader leaves unread past its deadline, INTERNAL_ERROR', async () => {
+  await using fixture = await startSecureTranscoding({
+    minimumSendBytesPerSecond: 1_000_000,
+    sendGracePeriod: 200,
+  });
+  const reported = reportedBy(fixture.gateway);
+  // ! a window of 0: its reader takes no byte of a body, whatever the platform's buffers hold
+  const session = connectHTTP2(`https://127.0.0.1:${String(fixture.port)}`, {
+    ca: TLS_FIXTURE.cert,
+    settings: { initialWindowSize: 0 },
+  });
+
+  session.on('error', () => {});
+
+  try {
+    for (const path of ['echo', 'watch']) {
+      const stream = session.request({
+        ':method': 'POST',
+        ':path': `/api/Transcoding/${path}`,
+        'content-type': 'application/json',
+        ...(path === 'watch' ? { accept: 'text/event-stream' } : {}),
+      });
+      const read = { hasEnded: false, hasFailed: false };
+
+      stream.on('data', () => {});
+      stream.on('end', () => {
+        read.hasEnded = true;
+      });
+      stream.on('error', () => {
+        read.hasFailed = true;
+      });
+      stream.end('{}');
+      await until(() => {
+        return stream.closed;
+      });
+      // * its read fails: `NO_ERROR` would end it as a whole answer does
+      expect([path, stream.rstCode, read.hasFailed, read.hasEnded]).toEqual([
+        path,
+        http2Constants.NGHTTP2_INTERNAL_ERROR,
+        true,
+        false,
+      ]);
+    }
+  } finally {
+    session.destroy();
+  }
+  expect(reported).toEqual(
+    Array.from({ length: 2 }, () => {
+      return 'the response is dropped: minimumSendBytesPerSecond 1000000 after sendGracePeriod 200ms';
+    })
+  );
+});
+
+// spec 15.12; transcoding 10.2; RFC 9113 §6.9.1
+test("resets over HTTP/2 the response left unread past its deadline, and keeps one that waits behind it for their session's window", async () => {
+  // a slice of the document takes 2.2 s at the rate, and the echo of 20,000 characters 0.7 s
+  await using fixture = await startSecureTranscoding({
+    document: ' '.repeat(1_048_576),
+    minimumSendBytesPerSecond: 30_000,
+    sendGracePeriod: 200,
+  });
+  const reported = reportedBy(fixture.gateway);
+
+  // ! its streams' windows are wide, so what holds a response is its session's, 65,535 octets
+  await using raw = await rawSessionOverHTTP2(fixture.port, { initialWindowSize: 8 * 1_048_576 });
+
+  raw.request(1, { method: 'GET', path: '/openapi.json' });
+  await raw.until((frames) => {
+    return bodyOctetsOf(frames, 1) === 65_535;
+  }, 5_000);
+  raw.request(3, {
+    body: new TextEncoder().encode(JSON.stringify({ aString: 'a'.repeat(20_000) })),
+    fields: [['content-type', 'application/json']],
+    path: '/api/Transcoding/echo',
+  });
+  await raw.until((frames) => {
+    return streamEndOf(frames, 1).reset !== undefined || streamEndOf(frames, 3).reset !== undefined;
+  }, 8_000);
+  expect([streamEndOf(raw.frames, 1).reset, streamEndOf(raw.frames, 3).reset]).toEqual([
+    http2Constants.NGHTTP2_INTERNAL_ERROR,
+    undefined,
+  ]);
+
+  // its client gives the window back, and the second is read whole
+  raw.widen(0, 65_535);
+  await raw.until((frames) => {
+    return streamEndOf(frames, 3).isWhole;
+  }, 5_000);
+  expect(bodyOctetsOf(raw.frames, 3)).toBeGreaterThan(20_000);
+  expect(reported).toEqual([
+    'the response is dropped: minimumSendBytesPerSecond 30000 after sendGracePeriod 200ms',
+  ]);
+});
+
+// spec 15.12; transcoding 10.2; RFC 9113 §6.9.1, §9.1
+test('ends an HTTP/2 session at its own listener whose client never gives its window back within 2 seconds of headers timeout past a response it read whole', async () => {
+  // ! the response fills its session's window, 65,535 octets, which its client never gives back
+  await using fixture = await startSecureTranscoding({
+    document: ' '.repeat(65_535),
+    headersTimeout: 2_000,
+  });
+  await using raw = await rawSessionOverHTTP2(fixture.port);
+
+  raw.request(1, { method: 'GET', path: '/openapi.json' });
+  await raw.until((frames) => {
+    return bodyOctetsOf(frames, 1) === 65_535;
+  }, 5_000);
+  await raw.until((frames) => {
+    return frames.some(({ type }) => {
+      return type === 'GOAWAY';
+    });
+  }, 7_000);
+});
+
+// spec 15.12; transcoding 10.2; RFC 9113 §9.1
+test("ends an HTTP/2 session at its own listener whose socket takes nothing more within 2 seconds of headers timeout past its last response's drop, each reported at its deadline", async () => {
+  test.skip(process.platform === 'win32', 'Windows takes the one write of any response whole');
+  const sockets = new Set<Socket>();
+  await using fixture = await startTranscoding({
+    createServer: (listener) => {
+      const server = createSecureServer(TLS_FIXTURE, (request, response) => {
+        listener(request, response);
+      });
+
+      server.on('connection', (socket: Socket) => {
+        sockets.add(socket);
+        socket.once('close', () => {
+          sockets.delete(socket);
+        });
+      });
+
+      return server;
+    },
+    document: ' '.repeat(33_554_432),
+    headersTimeout: 2_000,
+    minimumSendBytesPerSecond: 1_000_000_000,
+    sendGracePeriod: 200,
+  });
+  const reported = reportedBy(fixture.gateway);
+  await using relay = await createSlowRelay(fixture.port, { bytesPerSecond: 100_000_000 });
+  const session = connectHTTP2(`https://127.0.0.1:${String(relay.port)}`, {
+    ca: TLS_FIXTURE.cert,
+    settings: { initialWindowSize: 134_217_728 },
+  });
+
+  session.on('error', () => {});
+
+  try {
+    await once(session, 'remoteSettings');
+    session.setLocalWindowSize(134_217_728);
+
+    // * its client reads its socket no more, and asks on
+    relay.hold();
+
+    // * both asked in one turn: Node reads no more of a session whose write its socket holds
+    for (const stream of [1, 2].map(() => {
+      return session.request({ ':path': '/openapi.json' });
+    })) {
+      stream.on('error', () => {});
+    }
+
+    // each at its deadline, a second of check and the 2 s of 15.12 past the one ahead of it
+    for (const count of [1, 2]) {
+      await until(() => {
+        return reported.length === count;
+      }, 3_200);
+      expect(sockets.size).toBe(1);
+    }
+
+    const dropped = performance.now();
+
+    // headers timeout, the 2 s of 15.12 and those of its close
+    await until(() => {
+      return sockets.size === 0;
+    }, 7_000);
+    expect(performance.now() - dropped).toBeGreaterThan(1_900);
+    expect(reported).toEqual(
+      Array.from({ length: 2 }, () => {
+        return 'the response is dropped: minimumSendBytesPerSecond 1000000000 after sendGracePeriod 200ms';
+      })
+    );
+  } finally {
+    session.destroy();
+  }
+});
+
+// spec 15.12; transcoding 10.2
+test('keeps a client that reads all along through a small response then a large one on one socket', async () => {
+  test.setTimeout(60_000);
+  const document = ' '.repeat(16 * 1_048_576);
+  await using fixture = await startTranscoding({
+    document,
+    minimumSendBytesPerSecond: 5_000,
+    sendGracePeriod: 1_000,
+  });
+  const reported = reportedBy(fixture.gateway);
+
+  // the small one has 1 s, and a slice of the document 13 s. The client reads 300,000 bytes a
+  // second for 5 s, then freely: the grace, a second of check, one of a platform's heartbeat and the
+  // 2 s of 15.12
+  await using relay = await createSlowRelay(fixture.port, { bytesPerSecond: 300_000 });
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  const lengthOf = async (path: string, body?: string): Promise<number> => {
+    const asking = httpRequest({
+      agent,
+      headers: { 'content-type': 'application/json' },
+      host: '127.0.0.1',
+      method: body === undefined ? 'GET' : 'POST',
+      path,
+      port: relay.port,
+    });
+
+    asking.end(body);
+
+    const [answer] = (await once(asking, 'response')) as [IncomingMessage];
+    let length = 0;
+
+    for await (const chunk of answer) {
+      length += (chunk as Buffer).length;
+    }
+
+    return length;
+  };
+
+  try {
+    expect(await lengthOf('/api/Transcoding/echo', '{}')).toBeGreaterThan(0);
+
+    const freed = setTimeout(relay.free, 5_000);
+
+    expect(await lengthOf('/openapi.json')).toBe(document.length);
+    clearTimeout(freed);
+    expect(reported).toEqual([]);
+  } finally {
+    agent.destroy();
   }
 });
 
@@ -5684,14 +5997,17 @@ const heldGatewayOf = () => {
   return { bound: gate.resolve, gateway, memory, servers };
 };
 
-test('settles a start its stop or its dispose overtook with its address, and listens on none once that settles', async () => {
-  for (const overtaking of ['stop', 'dispose'] as const) {
+test('fails a start its stop or its dispose met, and listens on none once that settles', async () => {
+  for (const how of ['stop', 'dispose'] as const) {
     const { bound, gateway, memory, servers } = heldGatewayOf();
+    // ! its port probed once it let it go: one below the ephemeral range, which no other test's bind
+    // of port 0 takes meanwhile
+    const port = await drawnNonEphemeral();
     const settled: string[] = [];
-    const starting = gateway.start({ address: '127.0.0.1' }).then((address) => {
+    const starting = gateway.start({ address: '127.0.0.1', port }).catch((reason: unknown) => {
       settled.push('start');
 
-      return address;
+      return reason;
     });
 
     await expect
@@ -5700,30 +6016,335 @@ test('settles a start its stop or its dispose overtook with its address, and lis
       })
       .toBe(1);
 
-    const ending = (overtaking === 'stop' ? gateway.stop() : gateway[Symbol.asyncDispose]()).then(
-      () => {
-        settled.push(overtaking);
-      }
-    );
+    const ending = (how === 'stop' ? gateway.stop() : gateway[Symbol.asyncDispose]()).then(() => {
+      settled.push(how);
+    });
 
-    await sleep(20);
-    // * the stop waits for the start that binds
-    expect(settled, overtaking).toEqual([]);
+    await nextTask();
+    // * it waits for the bind begun
+    expect(settled, how).toEqual([]);
     bound();
-
-    const { port } = await starting;
-
     await ending;
-    expect(port, overtaking).toBeGreaterThan(0);
-    expect(settled, overtaking).toEqual(['start', overtaking]);
-    expect(
-      servers.map((server) => {
-        return server.listening;
-      }),
-      overtaking
-    ).toEqual([false]);
+    expect(await isFreeOn('127.0.0.1', port), `${how}, at once`).toBe(true);
+
+    const reason = await starting;
+
+    expect(settled, how).toEqual([how, 'start']);
+    expect(reason, how).toBeInstanceOf(GenericError);
+    expect((reason as Error).message, how).toBe('the gateway stopped as it started');
+    // * past Node's one-second check: a listener that came back is seen
+    await sleep(2_500);
+    expect(await isFreeOn('127.0.0.1', port), `${how}, later`).toBe(true);
     await gateway[Symbol.asyncDispose]();
     await memory.stop();
+  }
+});
+
+test('settles a second dispose with the first', async () => {
+  const { bound, gateway, memory, servers } = heldGatewayOf();
+  const settled: string[] = [];
+  const starting = gateway.start({ address: '127.0.0.1' }).catch(() => {});
+
+  await expect
+    .poll(() => {
+      return servers.length;
+    })
+    .toBe(1);
+
+  const disposed = ['first', 'second'].map(async (which) => {
+    await gateway[Symbol.asyncDispose]();
+    settled.push(which);
+  });
+
+  await nextTask();
+  // the first held by the start that binds
+  expect(settled).toEqual([]);
+  bound();
+  await Promise.all(disposed);
+  expect(settled).toEqual(['first', 'second']);
+  await starting;
+  await memory.stop();
+});
+
+test('takes nothing on its own listener once its stop began', async () => {
+  const { asked, hold, release } = holdIPv6Listen();
+  const port = await drawnNonEphemeral();
+  const memory = createMemoryTransportServer();
+  let calls = 0;
+
+  // one connection a call
+  memory.on('connection', () => {
+    calls += 1;
+  });
+  await memory.start();
+
+  const gateway = createHTTPGateway({
+    createServer: (listener) => {
+      const server = createNodeServer(listener);
+
+      hold(server);
+
+      return server;
+    },
+    routes: HTTP_ROUTES,
+    transport: memory,
+  });
+  const starting = gateway.start({ port }).catch(() => {});
+
+  await asked;
+
+  const before = await rawSocketOn(port);
+  const ending = gateway.stop();
+
+  try {
+    const after = await rawSocketOn(port);
+    const call = octetsOf(port, {
+      body: '{}',
+      lines: ['POST /api/Transcoding/echo HTTP/1.1', 'content-type: application/json'],
+    });
+
+    for (const { read, socket } of [before, after]) {
+      socket.write(call);
+      await until(() => {
+        return read.isClosed;
+      });
+      expect(read.text).toBe('');
+    }
+
+    // * past Node's one-second check: a call made late is counted
+    await sleep(2_500);
+    expect(calls).toBe(0);
+  } finally {
+    // ! its stop waits for the bind held
+    release();
+    await ending;
+  }
+
+  await starting;
+  await memory.stop();
+});
+
+/** The connections `fixture`'s server drew: one a call its gateways made. */
+const callsOf = (fixture: ITranscodingFixture): (() => number) => {
+  let calls = 0;
+
+  fixture.memory.on('connection', () => {
+    calls += 1;
+  });
+
+  return () => {
+    return calls;
+  };
+};
+
+/**
+ * Three exchanges under way at the gateway on `port`, each on a socket of its own: a call that
+ * waits, a stream with one event sent, and a request whose body has one byte to come, its 100 read.
+ */
+const underWayOn = async (port: number, counts: ITranscodingFixture['counts']) => {
+  const [call, stream, late] = await Promise.all([
+    rawSocketOn(port),
+    rawSocketOn(port),
+    rawSocketOn(port),
+  ]);
+  const hanging = counts.hanging + 1;
+  const head = (path: string, fields: readonly string[]): string => {
+    return [
+      `POST /api/Transcoding/${path} HTTP/1.1`,
+      `host: 127.0.0.1:${String(port)}`,
+      'content-type: application/json',
+      'content-length: 2',
+      ...fields,
+      '',
+      '',
+    ].join('\r\n');
+  };
+
+  call.socket.write(`${head('hang', [])}{}`);
+  stream.socket.write(`${head('watch', ['accept: text/event-stream'])}{}`);
+  late.socket.write(`${head('echo', ['expect: 100-continue'])}{`);
+  await until(() => {
+    return (
+      counts.hanging === hanging &&
+      stream.read.text.includes('event: result\nid: 1\n') &&
+      late.read.text === 'HTTP/1.1 100 Continue\r\n\r\n'
+    );
+  });
+
+  return { call, late, stream };
+};
+
+/** Asserts that each exchange of `underWayOn` ended unanswered, its connection closed. */
+const expectCut = async (
+  { call, late, stream }: Awaited<ReturnType<typeof underWayOn>>,
+  how: string
+): Promise<void> => {
+  await expect
+    .poll(
+      () => {
+        return [call.read.isClosed, stream.read.isClosed, late.read.isClosed];
+      },
+      { message: how }
+    )
+    .toEqual([true, true, true]);
+  expect(call.read.text, `${how}, the call`).toBe('');
+  expect(late.read.text, `${how}, the late body`).toBe('HTTP/1.1 100 Continue\r\n\r\n');
+  expect(stream.read.text, `${how}, the stream`).toMatch(/^HTTP\/1\.1 200 OK\r\n/u);
+  // cut before its end: no last chunk, and no event of a failure
+  expect(stream.read.text, `${how}, the stream`).not.toMatch(/\r\n0\r\n\r\n$|event: failure/u);
+};
+
+test('ends at its stop each exchange its application routes to it, its listener never started', async () => {
+  for (const how of ['stop', 'dispose'] as const) {
+    await using fixture = await startTranscoding();
+    const gateway = createHTTPGateway({ routes: HTTP_ROUTES, transport: fixture.memory });
+    const application = createNodeServer((request, response) => {
+      gateway.listener(request, response);
+    });
+
+    application.listen(0, '127.0.0.1');
+    await once(application, 'listening');
+
+    const { port } = application.address() as AddressInfo;
+
+    try {
+      const calls = callsOf(fixture);
+      const underWay = await underWayOn(port, fixture.counts);
+
+      await (how === 'stop' ? gateway.stop() : gateway[Symbol.asyncDispose]());
+      await sleep(900);
+      underWay.late.socket.write('}');
+      await expectCut(underWay, how);
+      expect(fixture.counts.cancelled, how).toBe(1);
+      // * past Node's one-second check: a call of the late body would be made by now
+      await sleep(2_500);
+      expect(calls(), how).toBe(2);
+      // its application's listener goes on, and what it routes to the gateway is answered
+      expect(
+        await send(port, { body: '{"anInt32":1}', path: '/api/Transcoding/echo' }),
+        how
+      ).toMatchObject({ body: '{"anInt32":1}', status: 200 });
+    } finally {
+      application.close();
+      application.closeAllConnections();
+    }
+  }
+});
+
+test('resets over HTTP/2 at its stop the stream of each exchange its application routes to it, INTERNAL_ERROR', async () => {
+  await using fixture = await startTranscoding();
+  const gateway = createHTTPGateway({ routes: HTTP_ROUTES, transport: fixture.memory });
+  const application = createHTTP2Server((request, response) => {
+    gateway.listener(request, response);
+  });
+
+  application.listen(0, '127.0.0.1');
+  await once(application, 'listening');
+
+  const { port } = application.address() as AddressInfo;
+  const session = connectHTTP2(`http://127.0.0.1:${String(port)}`);
+
+  session.on('error', () => {});
+
+  const asked = (path: string, fields: Record<string, string> = {}) => {
+    const stream = session.request({
+      ':method': 'POST',
+      ':path': `/api/Transcoding/${path}`,
+      'content-type': 'application/json',
+      ...fields,
+    });
+    const read = { hasEnded: false, hasFailed: false, text: '' };
+
+    stream.on('data', (chunk: Buffer) => {
+      read.text += chunk.toString('utf8');
+    });
+    stream.on('end', () => {
+      read.hasEnded = true;
+    });
+    stream.on('error', () => {
+      read.hasFailed = true;
+    });
+    stream.end('{}');
+
+    return { read, stream };
+  };
+
+  try {
+    const call = asked('hang');
+    const watch = asked('watch', { accept: 'text/event-stream' });
+
+    await until(() => {
+      return fixture.counts.hanging === 1 && watch.read.text.includes('event: result\nid: 1\n');
+    });
+    await gateway.stop();
+    await until(() => {
+      return call.stream.closed && watch.stream.closed;
+    });
+
+    // * each read fails: `NO_ERROR` would end it as a whole answer does
+    for (const { read, stream } of [call, watch]) {
+      expect([stream.rstCode, read.hasFailed, read.hasEnded]).toEqual([
+        http2Constants.NGHTTP2_INTERNAL_ERROR,
+        true,
+        false,
+      ]);
+    }
+  } finally {
+    session.destroy();
+    application.close();
+  }
+});
+
+test('ends at its stop each exchange under way on its own listener and half a head, an answer already whole still read whole', async () => {
+  for (const how of ['stop', 'dispose'] as const) {
+    const document = 'a'.repeat(200);
+    const written = Promise.withResolvers<void>();
+    await using fixture = await startTranscoding({
+      createServer: (listener) => {
+        return createNodeServer((request, response) => {
+          if (request.url === '/openapi.json') {
+            response.on('close', written.resolve);
+          }
+
+          listener(request, response);
+        });
+      },
+      document,
+    });
+    const underWay = await underWayOn(fixture.port, fixture.counts);
+    const half = await rawSocketOn(fixture.port);
+    const whole = connect(fixture.port, '127.0.0.1');
+    const read = { isClosed: false, text: '' };
+
+    half.socket.write('POST /api/Transcoding/echo HTTP/1.1\r\nhost: 127');
+    // ! paused before it connects: what comes waits in its socket
+    whole.pause();
+    whole.write(`GET /openapi.json HTTP/1.1\r\nhost: 127.0.0.1:${String(fixture.port)}\r\n\r\n`);
+    // its answer left the gateway whole
+    await written.promise;
+
+    const from = performance.now();
+
+    await (how === 'stop' ? fixture.gateway.stop() : fixture.gateway[Symbol.asyncDispose]());
+    expect(performance.now() - from, how).toBeLessThan(5_000);
+    await expectCut(underWay, how);
+    await until(() => {
+      return half.read.isClosed;
+    });
+    expect(half.read.text, how).toBe('');
+    await sleep(200);
+    whole.on('data', (chunk: Buffer) => {
+      read.text += chunk.toString('latin1');
+    });
+    whole.on('close', () => {
+      read.isClosed = true;
+    });
+    whole.resume();
+    await until(() => {
+      return read.isClosed;
+    });
+    expect(read.text, how).toMatch(/^HTTP\/1\.1 200 OK\r\n/u);
+    expect(read.text.slice(read.text.indexOf('\r\n\r\n') + 4), how).toBe(document);
   }
 });
 
@@ -5749,7 +6370,7 @@ test('refuses a second start while its first binds, a gateway listens once', asy
   await memory.stop();
 });
 
-test('judges a start’s disposal, then its address, then whether it listens', async () => {
+test("judges a start's disposal, then its address, then whether it listens", async () => {
   const { bound, gateway, memory } = heldGatewayOf();
   const elsewhere = 'example.test';
   const addressRefusal = new ProgrammerError(
@@ -5869,14 +6490,14 @@ test('refuses a body past its bound, past the budget, behind its rate or failed'
   }
 });
 
-test('reads a held body past its grace when its rate is 0 until its exchange ends', async () => {
+test('reads a held body past its grace while its bytes keep its rate, until its exchange ends', async () => {
   const read = Promise.withResolvers<void>();
   const ended = Promise.withResolvers<void>();
   const clock = createTestClock();
   await using fixture = await startTranscoding({
     maximumBodyBytes: 16,
     bodyBytesBudget: 1024,
-    minimumBodyBytesPerSecond: 0,
+    minimumBodyBytesPerSecond: 1,
     bodyGracePeriod: 50,
     clock,
     createServer: (listener) => {
@@ -5909,6 +6530,7 @@ test('reads a held body past its grace when its rate is 0 until its exchange end
   });
   try {
     await read.promise;
+    // past its grace, and before the second its first byte is due in
     await clock.tickAsync(200);
     expect(chunks).toEqual([]);
     expect(fixture.memory.clients).toEqual([]);
@@ -6092,7 +6714,7 @@ test('leaves Expect to an application whose server listens to checkContinue itse
 });
 
 // spec 15.12
-test('hands a request that expects 100 to the listener the application’s createServer wraps', async () => {
+test("hands a request that expects 100 to the listener the application's createServer wraps", async () => {
   let seen = 0;
   await using fixture = await startTranscoding({
     createServer: (listener) => {
@@ -6197,7 +6819,7 @@ test('mounted on a server that does not listen to checkContinue, leaves Expect t
 });
 
 // spec 15.6, 15.12; transcoding 10.1; RFC 9110 §5.6.1.2, §10.1.1, §15.5.18; RFC 9113 §8.1
-test('answers 417 on its own server to an Expect other than 100-continue alone after HTTP’s own refusals and before its host, serves one that holds no member, and over HTTP/2 resets its stream NO_ERROR after the 417, its session kept', async () => {
+test("answers 417 on its own server to an Expect other than 100-continue alone after HTTP's own refusals and before its host, serves one that holds no member, and over HTTP/2 resets its stream NO_ERROR after the 417, its session kept", async () => {
   // * past the 10 seconds a client waits for its 100, so that one that never comes fails by its poll
   test.setTimeout(30_000);
   await using fixture = await startTranscoding();

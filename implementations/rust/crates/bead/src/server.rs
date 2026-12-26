@@ -10,28 +10,29 @@ use std::time::SystemTime;
 
 use tokio::runtime::Handle;
 
-use crate::clock::{LayeredClocks, SharedClock, Timer, clock_of};
-use crate::constants::ProtocolCode;
 use crate::credentials::Credentials;
-use crate::duration::{NEVER, hold};
-use crate::errors::{CallError, ProgrammerError};
-use crate::managers::notification::PacingLimitsOptions;
-use crate::managers::service::{RequestDefaults, ServiceManagerOptions, ServiceManagerServer};
-use crate::managers::sessions::{
+use crate::credentials::admissions::require_credential;
+use crate::credentials::session_manager::{
     Arming, Inactivity, Session, SessionEvent, SessionManagerOptions, SessionState,
 };
-use crate::metrics::MetricsRegistry;
-use crate::ordered::Ordered;
-use crate::owner::WeakOwner;
-use crate::router::admissions::require_credential;
+use crate::credentials::session_token::SessionToken;
+use crate::debug::metrics::MetricsRegistry;
+use crate::envelope::constants::ProtocolCode;
+use crate::failures::errors::{CallError, ProgrammerError};
+use crate::notifications::PacingLimitsOptions;
 use crate::router::core::{self as router_core, Side};
 use crate::router::relay::RelayOptions;
 use crate::router::server::{RouterServer, RouterServerOptions, ServerState, end_session};
 use crate::router::types::{
     BoxFuture, ConnectionHandle, Gauges, IntakeLimitsOptions, RouterError, RouterLimitsOptions,
 };
-use crate::session_token::SessionToken;
-use crate::transport::{Listened, ListenerId, ServerTransport};
+use crate::runtime::clock::{LayeredClocks, SharedClock, Timer, clock_of};
+use crate::runtime::duration::{NEVER, hold};
+use crate::runtime::ordered::Ordered;
+use crate::runtime::owner::WeakOwner;
+use crate::service::manager::{RequestDefaults, ServiceManagerOptions, ServiceManagerServer};
+use crate::transport::life::KeptDispose;
+use crate::transport::{Listened, ListenerId, ServerTransport, asked};
 
 // the failure of a subscription its connection's session ends
 const CONNECTION_SESSION_ENDED: &str = "its connection's session ended";
@@ -98,6 +99,8 @@ pub(crate) struct Facade {
     listens: Ordered<ConnectionHandle, u32>,
     connection_inactivity_timeout: Duration,
     listeners: Arc<Listened<SessionListener>>,
+    // set by its dispose's job
+    is_disposed: bool,
 }
 
 impl fmt::Debug for Facade {
@@ -145,7 +148,7 @@ fn arming_of(state: &ServerState) -> SessionArming {
 }
 
 fn wall_of(state: &ServerState) -> SystemTime {
-    crate::managers::sessions::wall_of(sessions_clock_of(state))
+    crate::credentials::session_manager::wall_of(sessions_clock_of(state))
 }
 
 // what happened to the sessions, told: the server's own reaction first, which may tell more, then
@@ -157,15 +160,27 @@ fn told(state: &mut ServerState, events: Vec<SessionEvent>) {
         let Some(facade) = state.facade.as_ref() else {
             continue;
         };
-        for listener in facade.listeners.all() {
-            let called =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener(&event)));
+        facade.listeners.each((
+            |listener: &(dyn Fn(&SessionEvent) + Send + Sync + 'static)| listener(&event),
+            |error| {
+                state.listeners.report(&error, Some(connection_of(&event)));
+            },
+        ));
+    }
+}
 
-            if let Err(panicked) = called {
-                state
-                    .listeners
-                    .report(&crate::transport::panic_error(&*panicked), None);
-            }
+const fn connection_of(event: &SessionEvent) -> &ConnectionHandle {
+    match event {
+        SessionEvent::Created(session)
+        | SessionEvent::Updated(session)
+        | SessionEvent::Deleted(session)
+        | SessionEvent::ConnectionInactivityTimeoutReached(session)
+        | SessionEvent::SessionInactivityTimeoutReached(session)
+        | SessionEvent::DataChanged { session, .. }
+        | SessionEvent::LastActivityChanged { session, .. }
+        | SessionEvent::ConnectionInactivityTimeoutChanged { session, .. }
+        | SessionEvent::SessionInactivityTimeoutChanged { session, .. } => {
+            &session.connection_handle
         }
     }
 }
@@ -332,8 +347,6 @@ fn close(state: &mut ServerState, handle: &ConnectionHandle) {
 // a connection without a session is closed once silent for the server's own timeout, counted
 // afresh; ! none runs while a listen is held, whose end arms it
 fn wait(state: &mut ServerState, handle: &ConnectionHandle) {
-    stop_waiting(state, handle);
-
     let Some(facade) = state.facade.as_ref() else {
         return;
     };
@@ -346,20 +359,35 @@ fn wait(state: &mut ServerState, handle: &ConnectionHandle) {
         })
     });
 
+    // ! armed before the one it replaces stops: a refusal leaves that one to bound the silence
     let timer = match timer.transpose() {
         Ok(timer) => timer,
         Err(error) => {
-            state.report(
-                router_core::reported_call(CallError::Refused(error)),
-                handle,
-            );
-            close(state, handle);
+            let is_bounded = matches!(facade.idle.get(handle), Some(Some(_)));
+
+            refused(state, (error, handle));
+
+            if !is_bounded {
+                close(state, handle);
+            }
+
             return;
         }
     };
+
+    stop_waiting(state, handle);
+
     if let Some(facade) = state.facade.as_mut() {
         facade.idle.insert(Arc::clone(handle), timer);
     }
+}
+
+// a connection's timer the server restarts and its clock refuses
+fn refused(state: &mut ServerState, (error, handle): (ProgrammerError, &ConnectionHandle)) {
+    state.report(
+        router_core::reported_call(CallError::Refused(error)),
+        handle,
+    );
 }
 
 // a session's connection timer, stopped while a listen is held; its session timer runs on
@@ -381,6 +409,11 @@ pub(crate) fn on_connection(state: &mut ServerState, handle: &ConnectionHandle) 
         return;
     };
 
+    // ! posted by its transport behind its dispose: nothing would stop the timer armed here
+    if facade.is_disposed {
+        return;
+    }
+
     facade.connections.insert(Arc::clone(handle), ());
     wait(state, handle);
 }
@@ -388,7 +421,11 @@ pub(crate) fn on_connection(state: &mut ServerState, handle: &ConnectionHandle) 
 /// A message: each is activity, whatever the router makes of it; a connection that speaks is open.
 pub(crate) fn on_message(state: &mut ServerState, handle: &ConnectionHandle) {
     // * a router with no facade reads no clock for a message (spec/debugging.md 3.1)
-    if state.facade.is_none() {
+    if state
+        .facade
+        .as_ref()
+        .is_none_or(|facade| facade.is_disposed)
+    {
         return;
     }
 
@@ -405,14 +442,11 @@ pub(crate) fn on_message(state: &mut ServerState, handle: &ConnectionHandle) {
     let is_listening = facade.listens.contains_key(handle);
     let touched = match touched {
         Ok(session) => session.is_some(),
+        // the timer before the one refused runs on: the connection stays
         Err(error) => {
-            state.report(
-                router_core::reported_call(CallError::Refused(error)),
-                handle,
-            );
-            close(state, handle);
-            told(state, events);
-            return;
+            refused(state, (error, handle));
+
+            true
         }
     };
 
@@ -436,16 +470,21 @@ fn resume(state: &mut ServerState, handle: &ConnectionHandle) {
         return wait(state, handle);
     };
 
-    if let Some(facade) = state.facade.as_mut() {
-        let reset = facade.sessions.reset_connection_inactivity_timeout(
-            (
-                handle,
-                session.connection_inactivity_timeout.unwrap_or(NEVER),
-            ),
-            &arming,
-        );
+    let Some(facade) = state.facade.as_mut() else {
+        return;
+    };
+    let reset = facade.sessions.reset_connection_inactivity_timeout(
+        (
+            handle,
+            session.connection_inactivity_timeout.unwrap_or(NEVER),
+        ),
+        &arming,
+    );
 
-        drop(reset);
+    // the listen had stopped the connection's timer: nothing bounds its silence
+    if let Err(error) = reset {
+        refused(state, (error, handle));
+        close(state, handle);
     }
 }
 
@@ -523,6 +562,8 @@ fn facade_gauges(facade: &Facade) -> Gauges {
 
 fn dispose_facade(state: &mut ServerState) {
     if let Some(facade) = state.facade.as_mut() {
+        facade.is_disposed = true;
+
         for (_, timer) in facade.idle.drain() {
             if let Some(timer) = timer {
                 timer.cancel();
@@ -736,18 +777,42 @@ fn on_owner<T: Send + 'static, J: FnOnce(&mut ServerState) -> T + Send + 'static
 }
 
 impl SessionManager {
+    // runs `job` on the sessions in their owner's turn, then tells what happened to them;
+    // `otherwise` once they are gone
+    fn on_sessions<T, J>(&self, (job, otherwise): (J, T)) -> BoxFuture<T>
+    where
+        T: Send + 'static,
+        J: FnOnce(&mut SessionState, (&dyn Arming, &mut Vec<SessionEvent>)) -> T + Send + 'static,
+    {
+        let pending = self.router.owner().run(move |state: &mut ServerState| {
+            let arming = arming_of(state);
+            let mut events = Vec::new();
+            let done = state
+                .facade
+                .as_mut()
+                .map(|facade| job(&mut facade.sessions, (&arming, &mut events)));
+
+            told(state, events);
+
+            done
+        });
+
+        Box::pin(async move { pending.await.ok().flatten().unwrap_or(otherwise) })
+    }
+
     /// A session of `connection_handle`, not stored: holding nothing, never timed out, its
     /// activity now.
     #[must_use]
     pub fn create(&self, connection_handle: ConnectionHandle) -> Session {
         Session::new(
             connection_handle,
-            crate::managers::sessions::wall_of(&self.router.clock()),
+            crate::credentials::session_manager::wall_of(&self.router.clock()),
         )
     }
 
     /// Hears what happens to its sessions from now on; the id given takes it off again, with
-    /// [`SessionManager::off`].
+    /// [`SessionManager::off`]. What a listener panics is reported on its server's router with the
+    /// session's connection, and changes nothing.
     pub fn on(&self, listener: SessionListener) -> ListenerId {
         self.listeners.add(listener)
     }
@@ -760,66 +825,22 @@ impl SessionManager {
 
     /// A copy of the session of `connection_handle`.
     pub fn get(&self, connection_handle: ConnectionHandle) -> BoxFuture<Option<Session>> {
-        on_owner(
-            &self.router,
-            (
-                move |state: &mut ServerState| {
-                    state
-                        .facade
-                        .as_ref()
-                        .and_then(|facade| facade.sessions.get(&connection_handle))
-                },
-                None,
-            ),
-        )
+        self.on_sessions((move |sessions, _| sessions.get(&connection_handle), None))
     }
 
     /// A copy of every session.
     pub fn all(&self) -> BoxFuture<Vec<Session>> {
-        on_owner(
-            &self.router,
-            (
-                |state: &mut ServerState| {
-                    state
-                        .facade
-                        .as_ref()
-                        .map_or_default(|facade| facade.sessions.all())
-                },
-                Vec::new(),
-            ),
-        )
+        self.on_sessions((|sessions, _| sessions.all(), Vec::new()))
     }
 
     /// The connections that hold a session.
     pub fn connection_handles(&self) -> BoxFuture<Vec<ConnectionHandle>> {
-        on_owner(
-            &self.router,
-            (
-                |state: &mut ServerState| {
-                    state
-                        .facade
-                        .as_ref()
-                        .map_or_default(|facade| facade.sessions.connection_handles())
-                },
-                Vec::new(),
-            ),
-        )
+        self.on_sessions((|sessions, _| sessions.connection_handles(), Vec::new()))
     }
 
     /// Whether `connection_handle` holds a session.
     pub fn has(&self, connection_handle: ConnectionHandle) -> BoxFuture<bool> {
-        on_owner(
-            &self.router,
-            (
-                move |state: &mut ServerState| {
-                    state
-                        .facade
-                        .as_ref()
-                        .is_some_and(|facade| facade.sessions.has(&connection_handle))
-                },
-                false,
-            ),
-        )
+        self.on_sessions((move |sessions, _| sessions.has(&connection_handle), false))
     }
 
     /// The token of the session of `connection_handle`.
@@ -827,18 +848,10 @@ impl SessionManager {
         &self,
         connection_handle: ConnectionHandle,
     ) -> BoxFuture<Option<SessionToken>> {
-        on_owner(
-            &self.router,
-            (
-                move |state: &mut ServerState| {
-                    state
-                        .facade
-                        .as_ref()
-                        .and_then(|facade| facade.sessions.token_of(&connection_handle))
-                },
-                None,
-            ),
-        )
+        self.on_sessions((
+            move |sessions, _| sessions.token_of(&connection_handle),
+            None,
+        ))
     }
 
     /// Stores `session`, its token drawn when it has none: stored as it is called, its timeouts
@@ -866,28 +879,12 @@ impl SessionManager {
             hold("an inactivity timeout", timeout)?;
         }
 
-        Ok(on_owner(
-            &self.router,
-            (
-                move |state: &mut ServerState| {
-                    let arming = arming_of(state);
-                    let mut events = Vec::new();
-                    let stored = match state.facade.as_mut() {
-                        Some(facade) => facade.sessions.set(session, (&arming, &mut events)),
-                        None => Err(CallError::Disconnected(
-                            "the sessions were disposed".to_owned(),
-                        )),
-                    };
-
-                    told(state, events);
-
-                    stored
-                },
-                Err(CallError::Disconnected(
-                    "the sessions were disposed".to_owned(),
-                )),
-            ),
-        ))
+        Ok(self.on_sessions((
+            move |sessions, taken| sessions.set(session, taken),
+            Err(CallError::Disconnected(
+                "the sessions were disposed".to_owned(),
+            )),
+        )))
     }
 
     /// The session of `connection_handle`, stored first, its activity now, when it has none.
@@ -899,54 +896,31 @@ impl SessionManager {
         &self,
         connection_handle: ConnectionHandle,
     ) -> BoxFuture<Result<Session, CallError>> {
-        on_owner(
-            &self.router,
-            (
-                move |state: &mut ServerState| {
-                    let arming = arming_of(state);
-                    let mut events = Vec::new();
-                    let session = match state.facade.as_mut() {
-                        Some(facade) => facade
-                            .sessions
-                            .get_or_else_set(&connection_handle, (&arming, &mut events)),
-                        None => Err(CallError::Disconnected(
-                            "the sessions were disposed".to_owned(),
-                        )),
-                    };
-
-                    told(state, events);
-
-                    session
-                },
-                Err(CallError::Disconnected(
-                    "the sessions were disposed".to_owned(),
-                )),
-            ),
-        )
+        self.on_sessions((
+            move |sessions, taken| sessions.get_or_else_set(&connection_handle, taken),
+            Err(CallError::Disconnected(
+                "the sessions were disposed".to_owned(),
+            )),
+        ))
     }
 
     /// Deletes the session of `connection_handle`; whether there was one.
     pub fn delete(&self, connection_handle: ConnectionHandle) -> BoxFuture<bool> {
-        on_owner(
-            &self.router,
-            (
-                move |state: &mut ServerState| {
-                    let mut events = Vec::new();
-                    let deleted = state.facade.as_mut().is_some_and(|facade| {
-                        facade.sessions.delete(&connection_handle, &mut events)
-                    });
-
-                    told(state, events);
-
-                    deleted
-                },
-                false,
-            ),
-        )
+        self.on_sessions((
+            move |sessions, (_, events)| sessions.delete(&connection_handle, events),
+            false,
+        ))
     }
 
     /// Stamps the activity of `connection_handle`'s session now, restarting its timers.
-    pub fn touch(&self, connection_handle: ConnectionHandle) -> BoxFuture<Option<Session>> {
+    ///
+    /// # Errors
+    ///
+    /// [`CallError::Refused`] when its clock refuses a timer, the one before it running on.
+    pub fn touch(
+        &self,
+        connection_handle: ConnectionHandle,
+    ) -> BoxFuture<Result<Option<Session>, CallError>> {
         on_owner(
             &self.router,
             (
@@ -961,24 +935,15 @@ impl SessionManager {
                                 .sessions
                                 .touch((&connection_handle, now), (&arming, &mut events))
                         })
-                        .transpose();
-                    let touched = match touched {
-                        Ok(session) => session.flatten(),
-                        Err(error) => {
-                            state.report(
-                                router_core::reported_call(CallError::Refused(error)),
-                                &connection_handle,
-                            );
-                            close(state, &connection_handle);
-                            None
-                        }
-                    };
+                        .transpose()
+                        .map(Option::flatten)
+                        .map_err(CallError::Refused);
 
                     told(state, events);
 
                     touched
                 },
-                None,
+                Ok(None),
             ),
         )
     }
@@ -991,24 +956,10 @@ impl SessionManager {
             ..
         } = session;
 
-        on_owner(
-            &self.router,
-            (
-                move |state: &mut ServerState| {
-                    let mut events = Vec::new();
-                    let updated = state.facade.as_mut().and_then(|facade| {
-                        facade
-                            .sessions
-                            .update_data((&connection_handle, data), &mut events)
-                    });
-
-                    told(state, events);
-
-                    updated
-                },
-                None,
-            ),
-        )
+        self.on_sessions((
+            move |sessions, (_, events)| sessions.update_data((&connection_handle, data), events),
+            None,
+        ))
     }
 
     /// Sets the connection's timeout `session` holds on the session of its connection, its
@@ -1016,11 +967,12 @@ impl SessionManager {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for a timeout spec 1.4 does not hold.
+    /// A [`ProgrammerError`] for a timeout spec 1.4 does not hold. Its future fails
+    /// [`CallError::Refused`] when its clock refuses the timer, the one before it running on.
     pub fn update_connection_inactivity_timeout(
         &self,
         session: Session,
-    ) -> Result<BoxFuture<Option<Session>>, ProgrammerError> {
+    ) -> Result<BoxFuture<Result<Option<Session>, CallError>>, ProgrammerError> {
         let Session {
             connection_handle,
             connection_inactivity_timeout: timeout,
@@ -1031,30 +983,14 @@ impl SessionManager {
             hold("an inactivity timeout", timeout)?;
         }
 
-        Ok(on_owner(
-            &self.router,
-            (
-                move |state: &mut ServerState| {
-                    let arming = arming_of(state);
-                    let mut events = Vec::new();
-                    let updated = state.facade.as_mut().and_then(|facade| {
-                        facade
-                            .sessions
-                            .update_connection_inactivity_timeout(
-                                (&connection_handle, timeout),
-                                (&arming, &mut events),
-                            )
-                            .ok()
-                            .flatten()
-                    });
-
-                    told(state, events);
-
-                    updated
-                },
-                None,
-            ),
-        ))
+        Ok(self.on_sessions((
+            move |sessions, taken| {
+                sessions
+                    .update_connection_inactivity_timeout((&connection_handle, timeout), taken)
+                    .map_err(CallError::Refused)
+            },
+            Ok(None),
+        )))
     }
 
     /// Sets the session's own timeout `session` holds on the session of its connection, its
@@ -1062,11 +998,12 @@ impl SessionManager {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for a timeout spec 1.4 does not hold.
+    /// A [`ProgrammerError`] for a timeout spec 1.4 does not hold. Its future fails
+    /// [`CallError::Refused`] when its clock refuses the timer, the one before it running on.
     pub fn update_session_inactivity_timeout(
         &self,
         session: Session,
-    ) -> Result<BoxFuture<Option<Session>>, ProgrammerError> {
+    ) -> Result<BoxFuture<Result<Option<Session>, CallError>>, ProgrammerError> {
         let Session {
             connection_handle,
             session_inactivity_timeout: timeout,
@@ -1077,94 +1014,60 @@ impl SessionManager {
             hold("an inactivity timeout", timeout)?;
         }
 
-        Ok(on_owner(
-            &self.router,
-            (
-                move |state: &mut ServerState| {
-                    let arming = arming_of(state);
-                    let mut events = Vec::new();
-                    let updated = state.facade.as_mut().and_then(|facade| {
-                        facade
-                            .sessions
-                            .update_session_inactivity_timeout(
-                                (&connection_handle, timeout),
-                                (&arming, &mut events),
-                            )
-                            .ok()
-                            .flatten()
-                    });
-
-                    told(state, events);
-
-                    updated
-                },
-                None,
-            ),
-        ))
+        Ok(self.on_sessions((
+            move |sessions, taken| {
+                sessions
+                    .update_session_inactivity_timeout((&connection_handle, timeout), taken)
+                    .map_err(CallError::Refused)
+            },
+            Ok(None),
+        )))
     }
 
     /// Restarts the connection's timer of `connection_handle`'s session at `timeout`.
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for a timeout spec 1.4 does not hold.
+    /// A [`ProgrammerError`] for a timeout spec 1.4 does not hold. Its future fails
+    /// [`CallError::Refused`] when its clock refuses the timer, the one before it running on.
     pub fn reset_connection_inactivity_timeout(
         &self,
         connection_handle: ConnectionHandle,
         timeout: Duration,
-    ) -> Result<BoxFuture<()>, ProgrammerError> {
+    ) -> Result<BoxFuture<Result<(), CallError>>, ProgrammerError> {
         let timeout = hold("a connection inactivity timeout", timeout)?;
 
-        Ok(on_owner(
-            &self.router,
-            (
-                move |state: &mut ServerState| {
-                    let arming = arming_of(state);
-
-                    if let Some(facade) = state.facade.as_mut() {
-                        let reset = facade.sessions.reset_connection_inactivity_timeout(
-                            (&connection_handle, timeout),
-                            &arming,
-                        );
-
-                        drop(reset);
-                    }
-                },
-                (),
-            ),
-        ))
+        Ok(self.on_sessions((
+            move |sessions, (arming, _)| {
+                sessions
+                    .reset_connection_inactivity_timeout((&connection_handle, timeout), arming)
+                    .map_err(CallError::Refused)
+            },
+            Ok(()),
+        )))
     }
 
     /// Restarts the session's own timer of `connection_handle` at `timeout`.
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for a timeout spec 1.4 does not hold.
+    /// A [`ProgrammerError`] for a timeout spec 1.4 does not hold. Its future fails
+    /// [`CallError::Refused`] when its clock refuses the timer, the one before it running on.
     pub fn reset_session_inactivity_timeout(
         &self,
         connection_handle: ConnectionHandle,
         timeout: Duration,
-    ) -> Result<BoxFuture<()>, ProgrammerError> {
+    ) -> Result<BoxFuture<Result<(), CallError>>, ProgrammerError> {
         let timeout = hold("a session inactivity timeout", timeout)?;
 
-        Ok(on_owner(
-            &self.router,
-            (
-                move |state: &mut ServerState| {
-                    let arming = arming_of(state);
-
-                    if let Some(facade) = state.facade.as_mut() {
-                        let reset = facade.sessions.reset_session_inactivity_timeout(
-                            (&connection_handle, timeout),
-                            &arming,
-                        );
-
-                        drop(reset);
-                    }
-                },
-                (),
-            ),
-        ))
+        Ok(self.on_sessions((
+            move |sessions, (arming, _)| {
+                sessions
+                    .reset_session_inactivity_timeout((&connection_handle, timeout), arming)
+                    .map_err(CallError::Refused)
+            },
+            Ok(()),
+        )))
     }
 
     /// Its sessions and its timers, counted.
@@ -1173,18 +1076,7 @@ impl SessionManager {
     ///
     /// A [`ProgrammerError`] when two parts name the same count.
     pub fn gauges(&self) -> BoxFuture<Result<Gauges, ProgrammerError>> {
-        on_owner(
-            &self.router,
-            (
-                |state: &mut ServerState| {
-                    state
-                        .facade
-                        .as_ref()
-                        .map_or_else(|| Ok(Gauges::default()), |facade| facade.sessions.gauges())
-                },
-                Ok(Gauges::default()),
-            ),
-        )
+        self.on_sessions((|sessions, _| sessions.gauges(), Ok(Gauges::default())))
     }
 }
 
@@ -1197,6 +1089,7 @@ struct Shared {
     services: ServiceManagerServer,
     sessions: SessionManager,
     transport: Arc<dyn ServerTransport>,
+    disposed: KeptDispose,
 }
 
 /// A server: its transport, its router, its sessions and its services.
@@ -1227,7 +1120,7 @@ impl Server {
         )?;
         // * one clock for every layer: the transport's, which the sessions and the router are
         // both handed
-        let runtime = crate::platform::runtime_of(options.runtime.as_ref(), "a router")?;
+        let runtime = crate::runtime::platform::runtime_of(options.runtime.as_ref(), "a router")?;
         let clock = clock_of(&LayeredClocks {
             beneath: &transport.clock(),
             given: options.clock.as_ref(),
@@ -1253,6 +1146,7 @@ impl Server {
             listens: Ordered::new(),
             connection_inactivity_timeout,
             listeners: Arc::clone(&listeners),
+            is_disposed: false,
         };
         // a server's relay admits by default a credential it forwards, for its destination to
         // verify, and no session of leg A's
@@ -1303,6 +1197,7 @@ impl Server {
 
         Ok(Self {
             shared: Arc::new(Shared {
+                disposed: KeptDispose::default(),
                 runtime,
                 sessions: SessionManager {
                     router: router.clone(),
@@ -1390,38 +1285,54 @@ impl Server {
         Box::pin(async move { Ok(health_of(&gauges.await?)) })
     }
 
-    /// Disposes of it: its router, its sessions, then its transport, stopped. Its router disposed
-    /// at once, a call made after it fails unsent; what it holds is let go in a later turn, behind
-    /// what came before it, a call made before it among it, and a listener's dispose too (spec 9.0,
-    /// 9.1); its transport's stop follows that turn. It takes effect as it is called, its future
-    /// only waiting for the stop's end.
+    /// Disposes of it: its router, its sessions, then its transport, by that transport's
+    /// [`dispose`](ServerTransport::dispose): it starts no more, a start under way ended. Its
+    /// router disposed at once, a call made after it fails unsent; what it holds is let go in a
+    /// later turn, behind what came before it, a call made before it among it, and a listener's
+    /// dispose too (spec 9.0, 9.1); its transport's dispose follows that turn. It takes effect as
+    /// it is called, its work on a task of its own, so dropping the future cancels nothing.
+    ///
+    /// A step that fails keeps no other from its end, and the first failure is what it gives. A
+    /// later dispose settles with the first and gives its outcome.
+    ///
+    /// It lets go of its router's resolvers without waiting for what they hold to drop: a panic of
+    /// a destructor is reported on the router's `error`, maybe after the dispose settled. Give what
+    /// may fail or wait as it closes a method of its own, and call it before you dispose.
     ///
     /// # Errors
     ///
-    /// What its transport refuses its stop with, its router and its sessions disposed all the same:
-    /// a transport still starting, say.
+    /// What its transport panicked with as it is let go of, or what its transport's own dispose
+    /// failed or panicked with.
     pub fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
-        self.shared.router.mark_disposed();
+        let shared = &self.shared;
 
-        let disposed = self.shared.router.owner().run(|state: &mut ServerState| {
-            dispose_facade(state);
-            crate::router::server::dispose(state);
+        // ! by every dispose, outside the kept one: a call made once any returned fails unsent
+        shared.router.mark_disposed();
+        shared.disposed.dispose(&shared.runtime, || {
+            let disposed = shared.router.owner().run(|state: &mut ServerState| {
+                // ! first: a clock that panics as a silence timer is cancelled ends this job, and
+                // its transport would be let go of as the owner ends, its panic given by no dispose
+                crate::router::server::let_go(state);
+                dispose_facade(state);
+                crate::router::server::dispose(state);
 
-            if let Some(facade) = state.facade.as_mut() {
-                facade.sessions.dispose();
-            }
-        });
-        let transport = Arc::clone(&self.shared.transport);
-        let (done, stopped) = tokio::sync::oneshot::channel();
+                if let Some(facade) = state.facade.as_mut() {
+                    facade.sessions.dispose();
+                }
+            });
+            let disposal = shared.router.disposal();
+            let transport = Arc::clone(&shared.transport);
 
-        // * the stop goes on its own task, behind the turn that let go of the rest: dropping this
-        // future cancels neither
-        drop(crate::platform::spawn(&self.shared.runtime, async move {
-            disposed.await.ok();
-            done.send(transport.stop().await).ok();
-        }));
+            Box::pin(async move {
+                // * an owner that is gone has nothing more to tell: the panic that ended it was
+                // reported on `error`
+                disposed.await.ok();
 
-        Box::pin(async move { stopped.await.unwrap_or(Ok(())) })
+                let ended = asked(|| transport.dispose()).await;
+
+                disposal.outcome().and(ended)
+            })
+        })
     }
 
     /// Reports what went wrong that no call waits on, through its router.

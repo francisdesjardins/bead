@@ -8,22 +8,24 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use super::{answered, locked, options_of, request_header_of};
-use crate::clock::SharedClock;
-use crate::constants::{ProcedureKind, ProtocolCode};
+use crate::credentials::admissions::BeforeRequest;
 use crate::debug::DebugDirection;
+use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions};
+use crate::envelope::constants::{ProcedureKind, ProtocolCode};
+use crate::envelope::payloads::{CodecRefusal, PayloadCodec, TextCodec};
 use crate::envelope::{Envelope, RequestHeader};
-use crate::errors::CallError;
-use crate::identity::Procedure;
-use crate::managers::service::{
+use crate::failures::errors::CallError;
+use crate::router::relay::{DestinationOptions, RelayOptions};
+use crate::router::server::{RouterServer, RouterServerOptions};
+use crate::router::types::{
+    ConnectionHandle, RequestCredential, RouterActivity, RouterError, RouterLimitsOptions,
+};
+use crate::runtime::clock::SharedClock;
+use crate::service::identity::Procedure;
+use crate::service::manager::{
     DebugEvent, NotifyOptions, RequestDependencies, RequestResolverDependencies, Response,
     ServiceManager, ServiceManagerOptions, ServiceRouter, TracedError,
 };
-use crate::metrics::{MetricsRegistry, MetricsRegistryOptions};
-use crate::payloads::{CodecRefusal, PayloadCodec, TextCodec};
-use crate::router::admissions::BeforeRequest;
-use crate::router::relay::{DestinationOptions, RelayOptions};
-use crate::router::server::{RouterServer, RouterServerOptions};
-use crate::router::types::{ConnectionHandle, RouterActivity, RouterError, RouterLimitsOptions};
 use crate::testing::SteppingClock;
 use crate::testing::pair::{Pair, PairOptions, echo};
 use crate::testing::scripted::{ScriptedServer, Sending, handle_of};
@@ -84,7 +86,6 @@ pub(super) fn text_of(payload: &Bytes) -> String {
 // what a server's router reported, each with its connection
 type Reports = Arc<Mutex<Vec<(RouterError, Option<ConnectionHandle>)>>>;
 
-// a request's header for `procedure`
 pub(super) fn header_of((call_id, procedure): (u32, &Procedure)) -> RequestHeader {
     RequestHeader {
         service_id: procedure.service_id,
@@ -133,7 +134,13 @@ impl Served {
         (shared, clock): (SharedClock, Arc<SteppingClock>),
         options: &RouterServerOptions,
     ) -> Self {
-        let transport = ScriptedServer::new(shared);
+        Self::over((ScriptedServer::new(shared), clock), options)
+    }
+
+    pub(super) fn over(
+        (transport, clock): (Arc<ScriptedServer>, Arc<SteppingClock>),
+        options: &RouterServerOptions,
+    ) -> Self {
         let carried: Arc<dyn crate::transport::ServerTransport> =
             Arc::<ScriptedServer>::clone(&transport);
         let router = RouterServer::new(carried, options).expect("a router built");
@@ -220,7 +227,7 @@ impl Served {
     }
 
     // news resolved by answering ok at once: what notifies its subscriptions
-    pub(super) fn news(&self) -> crate::managers::service::Notifier<TextCodec> {
+    pub(super) fn news(&self) -> crate::service::manager::Notifier<TextCodec> {
         self.services
             .get_notification_resolver(
                 &news(),
@@ -231,7 +238,7 @@ impl Served {
             )
             .expect("news resolved")
             .on(Arc::new(|_request, response: Response<TextCodec>| {
-                response.result("ok".to_owned())
+                response.answer("ok".to_owned())
             }))
             .expect("news registered")
     }
@@ -394,8 +401,8 @@ async fn counts_a_notification_whose_value_does_not_write_as_failed_for_each_sub
                 response
                     .register_notification()
                     .await
-                    .map_err(crate::errors::ResolverError::other)?;
-                response.result("ok".to_owned()).await
+                    .map_err(crate::failures::errors::ResolverError::other)?;
+                response.answer("ok".to_owned()).await
             })
         }))
         .expect("news registered");
@@ -459,7 +466,7 @@ async fn counts_a_call_whose_admission_fails_procedure_failed_and_one_whose_subs
         )
         .expect("echo resolved")
         .on(Arc::new(|_request, response: Response<TextCodec>| {
-            response.result("never".to_owned())
+            response.answer("never".to_owned())
         }))
         .expect("echo registered");
 
@@ -547,7 +554,7 @@ async fn counted_through<Req: PayloadCodec<Value = String>>(
         .on(Arc::new(move |request, response: Response<TextCodec>| {
             locked(&reaching).push(request.payload.clone());
 
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
     served
@@ -648,9 +655,20 @@ async fn counts_a_request_whose_rule_panics_as_failure_procedure_failed_reported
     assert_counted_procedure_failed(&counted);
 }
 
-// debugging 9.7
+// debugging 9.7: whatever it presents, which its transport carries nowhere
 #[tokio::test]
 async fn counts_a_command_to_a_connection_not_open_as_started_and_closed_in_the_turn_it_started() {
+    for credential in [
+        RequestCredential::None,
+        RequestCredential::Opaque,
+        RequestCredential::Jwt("a.b.c".to_owned()),
+        RequestCredential::Elsewhere("ada:61000".to_owned()),
+    ] {
+        count_a_command_to_a_connection_not_open(credential).await;
+    }
+}
+
+async fn count_a_command_to_a_connection_not_open(credential: RequestCredential) {
     let registry = registry();
     let served = Served::new(&counted_options(&registry));
     let command = Procedure {
@@ -664,6 +682,7 @@ async fn counts_a_command_to_a_connection_not_open_as_started_and_closed_in_the_
     let mut options = options_of(Duration::from_secs(1));
 
     options.connection_handle = Some(second());
+    options.credential = Some(credential);
 
     let call = served
         .router
@@ -739,7 +758,7 @@ async fn counts_a_command_whose_signal_ends_after_the_dispose_as_closed_failed_a
         let disposed = served.router.dispose();
 
         ending.cancel();
-        disposed.await;
+        disposed.await.expect("disposed");
 
         let ended = answered(waiting).await.expect_err("ended");
 
@@ -786,7 +805,7 @@ async fn a_router_refuses_a_resolver_its_registry_refuses_registering_nothing_an
             )
             .and_then(|resolver| {
                 resolver.on(Arc::new(move |_request, response: Response<TextCodec>| {
-                    response.result(answer.to_owned())
+                    response.answer(answer.to_owned())
                 }))
             })
     };
@@ -864,7 +883,7 @@ async fn relayed(limits: &RouterLimitsOptions) -> Relayed {
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(request.payload.to_uppercase())
+            response.answer(request.payload.to_uppercase())
         }))
         .expect("echo registered");
 
@@ -1021,7 +1040,7 @@ async fn drops_what_an_error_listener_throws_the_next_error_listener_told_and_th
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
     transport.open(&first(), true);

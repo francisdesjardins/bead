@@ -7,18 +7,17 @@ use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
 use crate::credentials::Credentials;
-use crate::errors::{ProgrammerError, TransportError};
-use crate::life::ClientLife;
-use crate::managers::service::{ServiceManagerClient, ServiceManagerOptions};
-use crate::metrics::MetricsRegistry;
-use crate::platform;
+use crate::debug::metrics::MetricsRegistry;
+use crate::failures::errors::{ProgrammerError, TransportError};
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::types::{
     BoxFuture, IntakeLimitsOptions, RequestCredential, RouterError, RouterLimitsOptions,
 };
+use crate::runtime::platform;
+use crate::service::manager::{ServiceManagerClient, ServiceManagerOptions};
+use crate::transport::life::ClientLife;
 use crate::transport::{
-    ClientTransport, TransportClientDisconnectOptions, TransportClientReconnectOptions, caught,
-    caught_future,
+    ClientTransport, TransportClientDisconnectOptions, TransportClientReconnectOptions, asked,
 };
 
 #[cfg(test)]
@@ -193,12 +192,18 @@ impl Client {
     /// which fails a call made after it unsent and rejects what still waits, as disposed; then, once
     /// that dispose ran, behind a call made before it (spec 9.0, 9.1), disposes of its transport,
     /// which closes it for good. It starts as it is called, its work on a task of its own, so
-    /// dropping the future cancels nothing; a later dispose settles with the first.
+    /// dropping the future cancels nothing. A later one settles with the first and gives its
+    /// outcome.
+    ///
+    /// It lets go of its router's resolvers without waiting for what they hold to drop: a panic of
+    /// a destructor is reported on the router's `error`, maybe after the dispose settled. Give what
+    /// may fail or wait as it closes a method of its own, and call it before you dispose.
     ///
     /// # Errors
     ///
-    /// What its transport's dispose failed with, or panicked with, its router disposed all the
-    /// same.
+    /// Each layer is let go of whatever the one before it panicked, and it gives the first failure:
+    /// what the transport panicked with as the router let go of it, or what its own dispose failed
+    /// or panicked with.
     pub fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
         let router = &self.router;
         let transport = Arc::clone(&self.transport);
@@ -208,12 +213,9 @@ impl Client {
             let disposed = router.dispose();
 
             Box::pin(async move {
-                disposed.await;
+                let unlistened = disposed.await;
 
-                // ! the transport is the application's: what its dispose panics is its failure
-                let disposing = caught(("a transport", || transport.dispose()))?;
-
-                caught_future(("a transport", disposing)).await?
+                unlistened.and(asked(|| transport.dispose()).await)
             })
         })
     }

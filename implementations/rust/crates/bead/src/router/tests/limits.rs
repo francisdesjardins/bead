@@ -72,7 +72,10 @@ async fn take_the_defaults_where_they_say_nothing_and_let_the_transfers_and_the_
     assert_eq!(held.chunk_bytes, LIMIT_DEFAULTS.chunk_bytes);
     assert_eq!(held.maximum_detail_bytes, 0);
     assert_eq!(held.maximum_transfers, 0);
-    let peer = crate::testing::core_port::Peer::new(crate::constants::RouterSide::Server, &limits);
+    let peer = crate::testing::core_port::Peer::new(
+        crate::envelope::constants::RouterSide::Server,
+        &limits,
+    );
     peer.owner
         .run(|state| {
             assert_eq!(state.core.limits.chunk_bytes, LIMIT_DEFAULTS.chunk_bytes);
@@ -144,7 +147,7 @@ async fn gives_limits_a_router_holds_together_and_refuses_a_transfer_asked_for()
         },
     )
     .expect("the router holds these limits");
-    router.dispose().await;
+    router.dispose().await.expect("disposed");
     assert_eq!(transport.listener_count(), 0);
     assert_eq!(
         whole_envelope_limits_of(&RouterLimitsOptions {
@@ -369,7 +372,7 @@ fn refuse_limits_that_do_not_hold_together_each_rule_by_its_own_failure() {
 // spec 12.2
 #[tokio::test]
 async fn refuses_a_limit_outside_its_range_as_the_router_is_built_naming_its_range_and_value() {
-    use crate::constants::RouterSide;
+    use crate::envelope::constants::RouterSide;
     use crate::testing::core_port::{Peer, PeerOptions};
 
     for (options, words) in [
@@ -434,8 +437,8 @@ fn refuses_an_envelope_outside_its_range_under_its_own_name_before_it_sets_the_c
 
 fn keys_without_audience() -> crate::credentials::Credentials {
     crate::credentials::Credentials {
-        keys: vec![crate::jwt_verifier::JwtKey {
-            algorithm: crate::jwt_verifier::JwtAlgorithm::Hs256,
+        keys: vec![crate::credentials::jwt_verifier::JwtKey {
+            algorithm: crate::credentials::jwt_verifier::JwtAlgorithm::Hs256,
             issuer: "https://issuer.example".to_owned(),
             jwk:
                 serde_json::json!({"kty":"oct", "k":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})
@@ -485,9 +488,9 @@ async fn judges_its_limits_the_jwt_floor_included_before_its_credentials_its_pac
             });
         }
         if kind == 5 || kind == 6 {
-            options.pacing = Some(crate::managers::notification::PacingLimitsOptions {
+            options.pacing = Some(crate::notifications::PacingLimitsOptions {
                 maximum_queued_notifications: Some(0),
-                ..crate::managers::notification::PacingLimitsOptions::default()
+                ..crate::notifications::PacingLimitsOptions::default()
             });
         }
         let reason = RouterServer::new(Arc::clone(&transport), &options)

@@ -15,18 +15,23 @@ use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-use crate::clock::{Schedule, SharedClock, Timer};
-use crate::constants::CredentialScheme;
-use crate::envelope::Credential;
-use crate::errors::{CapacityError, ProgrammerError};
-use crate::jwt_verifier::{
+use crate::credentials::jwt_verifier::{
     JwtAgainst, JwtAlgorithm, JwtKey, JwtRefusal, JwtSessionIdentifier, JwtVerdict, ReadJwt,
-    assert_jwt_key, read_jwt, verify_jwt,
+    assert_jwt_key, audiences_of, read_jwt, verify_jwt,
 };
+use crate::envelope::Credential;
+use crate::envelope::constants::CredentialScheme;
+use crate::failures::errors::{CapacityError, ProgrammerError};
 use crate::router::core::{Resolved, Unresolved};
 use crate::router::types::{BoxFuture, CallSession, RouterLimits, SessionIdentifier};
+use crate::runtime::clock::{Schedule, SharedClock, Timer};
 use crate::transport::{caught, caught_future};
 
+pub(crate) mod admissions;
+pub(crate) mod call_session;
+pub(crate) mod jwt_verifier;
+pub(crate) mod session_manager;
+pub(crate) mod session_token;
 #[cfg(test)]
 mod tests;
 
@@ -473,7 +478,6 @@ fn keys_serving(inner: &Inner) -> Vec<JwtKey> {
     keys
 }
 
-// the keys of an issuer that serve
 fn issuer_keys_of(inner: &Inner, entry: &IssuerKeys) -> Vec<JwtKey> {
     let mut keys: Vec<JwtKey> = inner
         .keys
@@ -612,7 +616,7 @@ fn launch_ask(inner: &Arc<Inner>, Launch { issuer, id, signal }: Launch) {
     // is awaited, is its throw, failing its ask at once (decision 0044)
     let asking = caught(("a key set's ask", || ask(issuer.clone(), signal)));
 
-    crate::owner::spawn_counted((&inner.runtime, &inner.clock), async move {
+    crate::runtime::owner::spawn_counted((&inner.runtime, &inner.clock), async move {
         let answered: KeySetAnswer = match asking {
             Ok(asking) => caught_future(("a key set's ask", asking))
                 .await
@@ -706,7 +710,7 @@ fn arm(inner: &Arc<Inner>, entry: &mut IssuerKeys) {
         .map_or(Duration::ZERO, |deadline| deadline.saturating_sub(now));
     let milliseconds = left.as_nanos().div_ceil(1_000_000).max(1);
     let delay = Duration::from_millis(u64::try_from(milliseconds).unwrap_or(u64::MAX))
-        .min(crate::duration::LONGEST_TIMER);
+        .min(crate::runtime::duration::LONGEST_TIMER);
     let weak = Arc::downgrade(inner);
     let issuer = entry.issuer.clone();
 
@@ -953,18 +957,30 @@ async fn resolve_jwt(
             claims,
             end,
             identifier,
-        } => Resolved::Session(CallSession {
-            data: Some(Value::Object(claims)),
-            end: Some(end),
-            identifier: Some(match identifier {
-                JwtSessionIdentifier::Sid { issuer, sid } => {
-                    SessionIdentifier::JwtSid { issuer, sid }
-                }
-                JwtSessionIdentifier::Sub { issuer, sub } => {
-                    SessionIdentifier::JwtSub { issuer, sub }
-                }
-            }),
-        }),
+        } => {
+            // ! a relay's call is held to its destination's audience, which this side's may not be
+            let is_for_this_side = audiences_of(claims.get("aud"))
+                .iter()
+                .any(|named| inner.audience.as_ref() == Some(named));
+            let session = CallSession {
+                data: Some(Value::Object(claims)),
+                end: Some(end),
+                identifier: Some(match identifier {
+                    JwtSessionIdentifier::Sid { issuer, sid } => {
+                        SessionIdentifier::JwtSid { issuer, sid }
+                    }
+                    JwtSessionIdentifier::Sub { issuer, sub } => {
+                        SessionIdentifier::JwtSub { issuer, sub }
+                    }
+                }),
+            };
+
+            if is_for_this_side {
+                Resolved::Session(session)
+            } else {
+                Resolved::ForDestination(session)
+            }
+        }
         // refused by the step of section 13.8 that refused it, which an access refused tells
         JwtVerdict::Refused(reason) => Resolved::Refused(reason.as_str().to_owned()),
     })
@@ -997,7 +1013,7 @@ async fn resolve_elsewhere(
 
     // the wall clock read as the verifier settles: a session whose end it reached does not hold
     if let Some(end) = end
-        && crate::clock::milliseconds_since_epoch(wall_now(inner)) >= end
+        && crate::runtime::clock::milliseconds_since_epoch(wall_now(inner)) >= end
     {
         return Ok(Resolved::Refused("end".to_owned()));
     }

@@ -33,6 +33,9 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
 
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
+    // how long what must not come is waited for: past the 2 s of spec 15.12 and Kestrel's heartbeat
+    private static readonly TimeSpan Late = TimeSpan.FromMilliseconds(2_500);
+
     // the addresses a server is secure on, the loopback's, and those it is not, the wildcards
     private static readonly string[] OnTheLoopbackOrNot = ["::1", "127.0.0.1", "127.0.0.2", "0.0.0.0", "::"];
 
@@ -77,9 +80,9 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     // helpers
 
     // a call of the interop service's generated client, its payload a JSON string
-    private static Task<JsonElement> Called(Func<JsonElement, BoundCall<JsonElement>> requester)
+    private static Task<JsonElement> Called(Request<JsonElement, JsonElement> requester)
     {
-        return requester(JsonSerializer.SerializeToElement("x"))().WaitAsync(Patience, Cancelled);
+        return requester(JsonSerializer.SerializeToElement("x")).WaitAsync(Patience, Cancelled);
     }
 
     private static CancellationToken Cancelled
@@ -152,7 +155,6 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         await Listen(new TransportServerStartOptions { Address = "0.0.0.0", FindOpenPort = true });
     }
 
-    // the rank a handle names
     private static long OrdinalOf(string connectionHandle)
     {
         return long.Parse(connectionHandle.Split(";ordinal=")[1], CultureInfo.InvariantCulture);
@@ -400,26 +402,6 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     private static byte[] TextFrame(string text)
     {
         return FrameOf((0x81, Encoding.UTF8.GetBytes(text)));
-    }
-
-    // the status of the next close the server sends, the frames before it passed
-    private static async Task<int> CloseCodeOf(NetworkStream stream)
-    {
-        while (true)
-        {
-            var head = new byte[2];
-
-            await stream.ReadExactlyAsync(head, Cancelled).AsTask().WaitAsync(Patience, Cancelled);
-
-            var payload = new byte[head[1] & 0x7F];
-
-            await stream.ReadExactlyAsync(payload, Cancelled).AsTask().WaitAsync(Patience, Cancelled);
-
-            if ((head[0] & 0x0F) == 0x8)
-            {
-                return (payload[0] << 8) | payload[1];
-            }
-        }
     }
 
     // the status of the close the server sends, the first frame it sends
@@ -854,7 +836,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         await Start(new WebSocketTransportServerOptions { Hosts = ["bead.test"] });
 
         var thrown = new InvalidOperationException("a refusal listener that throws");
-        var errors = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var errors = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
 
         _server.Refusal += (_) =>
         {
@@ -873,18 +855,18 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             return !errors.IsEmpty;
         });
 
-        // the listener before it told, the throw reported with the empty handle, and the next
+        // the listener before it told, the throw reported with no handle, and the next
         // upgrade taken as ever
         Assert.Equal([WebSocketRefusals.Host], _refusals.Select((refusal) =>
         {
             return refusal.Reason;
         }));
-        Assert.Equal([(thrown, "")], errors);
+        Assert.Equal([(thrown, null)], errors);
         var method = await AnswerOf(HandshakeOf("POST / HTTP/1.1"));
         Assert.Equal((405, WebSocketRefusals.Method), (method.Status, method.Fields["bead-refusal"]));
         await Until(() => { return errors.Count == 2 && after.Count == 2; });
         Assert.Equal([WebSocketRefusals.Host, WebSocketRefusals.Method], after.Select((refusal) => { return refusal.Reason; }));
-        Assert.Equal([(thrown, ""), (thrown, "")], errors);
+        Assert.Equal([(thrown, null), (thrown, null)], errors);
 
         var (client, _) = await Connect();
 
@@ -1690,7 +1672,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     }
 
     // what a server tells of a connection, in order, from the events a test listens to
-    private static (string Name, string ConnectionHandle)[] NamesOf(IEnumerable<(string Name, Exception? Reason, string ConnectionHandle)> events)
+    private static (string Name, string? ConnectionHandle)[] NamesOf(IEnumerable<(string Name, Exception? Reason, string? ConnectionHandle)> events)
     {
         return [.. events.Select((told) =>
         {
@@ -1699,9 +1681,9 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     }
 
     // what the server tells of its connections from now on: each error, and each close, clean or not
-    private ConcurrentQueue<(string Name, Exception? Reason, string ConnectionHandle)> Told()
+    private ConcurrentQueue<(string Name, Exception? Reason, string? ConnectionHandle)> Told()
     {
-        var events = new ConcurrentQueue<(string Name, Exception? Reason, string ConnectionHandle)>();
+        var events = new ConcurrentQueue<(string Name, Exception? Reason, string? ConnectionHandle)>();
 
         _server.Error += (reason, connectionHandle) =>
         {
@@ -1972,7 +1954,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     {
         var server = new WebSocketTransportServer();
         var thrown = new InvalidOperationException("a connection listener that throws");
-        var errors = Channel.CreateUnbounded<(Exception Reason, string ConnectionHandle)>();
+        var errors = Channel.CreateUnbounded<(Exception Reason, string? ConnectionHandle)>();
 
         // before the tests' own listeners, which are told all the same
         server.Connection += (_) =>
@@ -2018,7 +2000,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     {
         var server = new WebSocketTransportServer();
         var thrown = new InvalidOperationException("a message listener that throws");
-        var errors = Channel.CreateUnbounded<(Exception Reason, string ConnectionHandle)>();
+        var errors = Channel.CreateUnbounded<(Exception Reason, string? ConnectionHandle)>();
         var throws = 1;
 
         // before the tests' own listeners, which are told all the same
@@ -2062,6 +2044,54 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             Assert.True(_closes.Reader.Count == 0);
             Assert.Single(_server.Clients);
             Assert.Equal(WebSocketState.Open, client.State);
+        }
+    }
+
+    // spec 15.1, 15.2.8
+    [Fact]
+    public async Task Refuses_an_upgrade_that_comes_before_its_start_settled_503_busy_told_when_to_come_back()
+    {
+        var bound = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var server = new WebSocketTransportServer
+        {
+            Bound = () =>
+            {
+                bound.SetResult();
+
+                return release.Task;
+            },
+        };
+        var start = NonEphemeral();
+        var starting = Start(server, start);
+
+        try
+        {
+            await bound.Task.WaitAsync(Patience, Cancelled);
+            _port = start.Port;
+
+            var (status, fields, _) = await AnswerOf(UpgradeRequest(("127.0.0.1", null)));
+
+            Assert.Equal((503, WebSocketRefusals.Busy, "1"), (status, fields.GetValueOrDefault("bead-refusal"), fields.GetValueOrDefault("retry-after")));
+
+            // * a connection told late would be told by now
+            await Task.Delay(Late, Cancelled);
+            Assert.Equal((0, ReadyState.Connecting), (_connections.Reader.Count, server.ReadyState));
+            Assert.Empty(server.Clients);
+        }
+        finally
+        {
+            // ! its stop would wait for the start held
+            release.SetResult();
+        }
+
+        await starting.WaitAsync(Patience, Cancelled);
+
+        var (client, _) = await Connect();
+
+        using (client)
+        {
+            Assert.Single(server.Clients);
         }
     }
 
@@ -2421,41 +2451,81 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         await client.ConnectAsync(UriOf(address.Port), Cancelled);
     }
 
-    [Fact]
-    public async Task Refuses_a_stop_while_starting_and_stops_once_started()
+    // decision 0003: held as it builds, its bind not made yet, and held once it listens
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Stops_as_it_starts_its_start_failed_and_its_port_free_once_the_stop_settled(bool isDisposed, bool isBound)
     {
         await using var server = new WebSocketTransportServer();
         using var gate = new ManualResetEventSlim();
-        var building = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var port = NonEphemeralPorts.Drawn();
 
-        // held as it builds, as the start above is
-        server.Built += (_) =>
+        if (isBound)
         {
-            if (building.TrySetResult())
+            server.Bound = () =>
             {
-                gate.Wait(Patience, Cancelled);
-            }
-        };
+                return Task.Run(Hold, Cancelled);
+            };
+        }
+        else
+        {
+            server.Built += (_) =>
+            {
+                Hold();
+            };
+        }
 
         var starting = Task.Run(() =>
         {
-            return server.Start(NonEphemeral());
+            return server.Start(new TransportServerStartOptions { Port = port, CancellationToken = Cancelled });
         }, Cancelled);
+        Task stopping;
 
-        await building.Task.WaitAsync(Patience, Cancelled);
-        Assert.Equal("the transport server is starting", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        try
         {
-            return server.Stop();
-        })).Message);
-        Assert.Equal(ReadyState.Connecting, server.ReadyState);
-        gate.Set();
+            await held.Task.WaitAsync(Patience, Cancelled);
+            stopping = isDisposed ? server.DisposeAsync().AsTask() : server.Stop();
+            Assert.Equal(ReadyState.Closing, server.ReadyState);
+            await Task.Yield();
+            Assert.False(stopping.IsCompleted, "its start under way");
+        }
+        finally
+        {
+            gate.Set();
+        }
 
-        var address = await starting.WaitAsync(Patience, Cancelled);
-
-        await server.Stop().WaitAsync(Patience, Cancelled);
-
+        await stopping.WaitAsync(Patience, Cancelled);
+        AssertFree(port);
         Assert.Equal(ReadyState.Closed, server.ReadyState);
-        await AssertRefused(address.Port);
+        Assert.Equal("the transport server stopped as it started", (await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return starting.WaitAsync(Patience, Cancelled);
+        })).Message);
+
+        // * past the 2 s of spec 15.12 and Kestrel's heartbeat: a listener that came back is seen
+        await Task.Delay(Late, Cancelled);
+        AssertFree(port);
+
+        void Hold()
+        {
+            held.TrySetResult();
+            gate.Wait(Patience, Cancelled);
+        }
+    }
+
+    // a plain listener binds the port on each loopback, and lets it go
+    private static void AssertFree(int port)
+    {
+        foreach (var address in Addresses.ReachedByLocalhost())
+        {
+            using var listener = new TcpListener(IPAddress.Parse(address), port);
+
+            listener.Start();
+        }
     }
 
     [Fact]
@@ -2663,7 +2733,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     [Fact]
     public async Task Shutdown_stops_it_as_Stop_does()
     {
-        // the name a server's facade stops its transport by, which only the C# side has
+        // the name every server's transport stops by, which only the C# side has
         await Start(new WebSocketTransportServer(), NonEphemeral());
 
         var (client, _) = await Connect();
@@ -2715,12 +2785,15 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
 
         using (client)
         {
-            var answering = AnswerClose(client);
             var first = _server.Stop();
             var second = _server.Stop();
 
             Assert.Same(first, second);
             Assert.Equal(ReadyState.Closing, _server.ReadyState);
+
+            // ! its peer answers only now: an answer before could end the first stop ahead of the second
+            var answering = AnswerClose(client);
+
             await first.WaitAsync(Patience, Cancelled);
             await answering.WaitAsync(Patience, Cancelled);
             Assert.Equal(ReadyState.Closed, _server.ReadyState);
@@ -2891,7 +2964,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     [Fact]
     public async Task Raises_an_error_with_the_handle_then_that_connection_s_close_on_a_protocol_error()
     {
-        var events = new ConcurrentQueue<(string Name, string ConnectionHandle)>();
+        var events = new ConcurrentQueue<(string Name, string? ConnectionHandle)>();
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Exception? error = null;
 
@@ -2962,7 +3035,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     [Fact]
     public async Task Tells_a_peer_that_drops_without_its_closing_handshake_by_its_unclean_close_alone_no_error()
     {
-        var errors = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var errors = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
 
         _server.Error += (reason, connectionHandle) =>
         {
@@ -3951,7 +4024,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             },
         });
 
-        var reported = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var reported = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
 
         _server.Error += (reason, connectionHandle) =>
         {
@@ -3993,7 +4066,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             },
         });
 
-        var reported = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var reported = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
 
         _server.Error += (reason, connectionHandle) =>
         {
@@ -4662,5 +4735,31 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     public void Pings_once_silent_for_HEARTBEAT_when_told_nothing()
     {
         Assert.Equal(TimeSpan.FromSeconds(30), new WebSocketTransportServerOptions().Heartbeat);
+    }
+
+    [Fact]
+    public async Task Refuses_a_text_message_before_it_goes_its_connection_kept_spec_15_2()
+    {
+        var (client, connectionHandle) = await Connect();
+
+        using (client)
+        {
+            // judged ahead of its handle, so for one nobody holds as for one it does
+            foreach (var handle in new[] { connectionHandle, "nobody" })
+            {
+                Assert.Equal("a WebSocket connection carries envelopes, as bytes (Parameter 'message')", (await Assert.ThrowsAsync<ArgumentException>(() =>
+                {
+                    return _server.Send(new TransportMessage("text"u8.ToArray(), true), handle).WaitAsync(Patience, Cancelled);
+                })).Message);
+            }
+
+            // the bytes sent next come first and alone
+            await _server.Send(new TransportMessage("bytes"u8.ToArray(), false), connectionHandle).WaitAsync(Patience, Cancelled);
+
+            var (result, bytes) = await ReceiveOf(client);
+
+            Assert.Equal((WebSocketMessageType.Binary, true, "bytes"), (result.MessageType, result.EndOfMessage, Encoding.ASCII.GetString(bytes)));
+            Assert.Equal([connectionHandle], _server.ConnectionHandles);
+        }
     }
 }

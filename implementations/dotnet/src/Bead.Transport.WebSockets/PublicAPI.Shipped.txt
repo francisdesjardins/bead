@@ -65,10 +65,8 @@ Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions
 Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions.<Clone>$() -> Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions!
 Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions.CancellationToken.get -> System.Threading.CancellationToken
 Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions.CancellationToken.init -> void
-Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions.Credential.get -> string?
+Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions.Credential.get -> Bead.CredentialSource?
 Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions.Credential.init -> void
-Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions.CredentialProvider.get -> System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<string!>>?
-Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions.CredentialProvider.init -> void
 Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions.Equals(Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions? other) -> bool
 Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions.Host.get -> string!
 Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions.Host.init -> void
@@ -110,7 +108,7 @@ Bead.Transport.WebSockets.WebSocketTransportServer.CloseConnection(string! conne
 Bead.Transport.WebSockets.WebSocketTransportServer.Connection -> System.Action<string!>?
 Bead.Transport.WebSockets.WebSocketTransportServer.ConnectionHandles.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
 Bead.Transport.WebSockets.WebSocketTransportServer.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Bead.Transport.WebSockets.WebSocketTransportServer.Error -> System.Action<System.Exception!, string!>?
+Bead.Transport.WebSockets.WebSocketTransportServer.Error -> System.Action<System.Exception!, string?>?
 Bead.Transport.WebSockets.WebSocketTransportServer.Gauges() -> Bead.Gauges!
 Bead.Transport.WebSockets.WebSocketTransportServer.IsSecure(string! connectionHandle) -> bool
 Bead.Transport.WebSockets.WebSocketTransportServer.Message -> System.Action<Bead.TransportMessage, string!>?

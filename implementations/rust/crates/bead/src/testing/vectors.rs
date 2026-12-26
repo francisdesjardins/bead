@@ -5,12 +5,12 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::constants::{CredentialScheme, FailureScope, RouterSide};
+use crate::credentials::session_token::SessionToken;
+use crate::envelope::constants::{CredentialScheme, FailureScope, RouterSide};
 use crate::envelope::{
     CancelHeader, ChunkHeader, Credential, CreditHeader, Envelope, EnvelopeHeader, FailureHeader,
     FailureRecord, NotificationHeader, RequestHeader, ResultHeader,
 };
-use crate::session_token::SessionToken;
 use crate::testing::hexadecimal;
 use crate::testing::{Difference, files};
 

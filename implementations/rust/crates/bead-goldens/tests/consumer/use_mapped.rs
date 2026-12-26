@@ -8,7 +8,7 @@
 #[path = "GOLDENS/deprecations/mod.rs"]
 pub mod generated;
 
-use bead::{JsonCodec, PayloadCodec, RequestProps, ResolverError, Response};
+use bead::{ConnectionHandle, JsonCodec, PayloadCodec, RequestProps, ResolverError, Response};
 use generated::services::{InteropClient, InteropServer, InteropWindows};
 
 async fn resolver(
@@ -18,13 +18,17 @@ async fn resolver(
     Ok(())
 }
 
-/// Each command's requester, notifier, resolver and window of the server side and the client side.
-pub fn uses(server: &InteropServer, client: &InteropClient) -> InteropWindows {
+/// Each command, notifier, resolver and window of the server side and the client side.
+pub fn uses(
+    (server, connection_handle): (&InteropServer, &ConnectionHandle),
+    client: &InteropClient,
+) -> InteropWindows {
+    let caller = server.to(connection_handle);
     let _ = server.on_tick(resolver);
     // reported: use of deprecated method `generated::services::InteropServer::on_ticks`: Use tick.
     let _ = server.on_ticks(resolver);
     // reported: use of deprecated field `generated::services::InteropCommands::clock`: No replacement is named.
-    let _ = &server.command().clock;
+    let _ = &caller.command().clock;
     // reported: use of deprecated field `generated::services::InteropNotifiers::ticks`: Use tick.
     let _ = &server.notify().ticks;
     let _ = &client.request().tick;

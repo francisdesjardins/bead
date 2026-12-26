@@ -7,22 +7,22 @@ use bytes::Bytes;
 use sha2::{Digest, Sha256};
 
 use super::*;
-use crate::constants::{ProtocolCode, RouterSide};
-use crate::errors::ResolverError;
-use crate::failure::FailureOrigin;
-use crate::http::fields::{BEAD_MEDIA_TYPE, CONNECTION_TOKEN_HEADER, REFUSAL_HEADER};
-use crate::managers::notification::PacingLimitsOptions;
-use crate::managers::service::{
-    CommandOptions, NotificationDependencies, NotificationResolverDependencies, Notifier,
-    NotifyOptions, RegistrationOptions,
-};
-use crate::payloads::RawCodec;
-use crate::router::admissions::{require_session, share_leg_b_session};
+use crate::credentials::admissions::{require_session, share_leg_b_session};
+use crate::envelope::constants::{ProtocolCode, RouterSide};
+use crate::envelope::payloads::RawCodec;
+use crate::failures::errors::ResolverError;
+use crate::failures::failure::FailureOrigin;
+use crate::http::server_fields::{BEAD_MEDIA_TYPE, CONNECTION_TOKEN_HEADER, REFUSAL_HEADER};
+use crate::notifications::PacingLimitsOptions;
 use crate::router::relay::{DestinationOptions, RelayOptions, RelayTarget};
 use crate::router::types::{
     AccessRefusal, AccessRefusalStage, ConnectionHandle, RouterLimitsOptions, SignalReason,
 };
 use crate::server::ServerOptions;
+use crate::service::manager::{
+    CommandOptions, NotificationDependencies, NotificationResolverDependencies, Notifier,
+    NotifyOptions, RegistrationOptions,
+};
 use crate::testing::SteppingClock;
 use crate::testing::wire::{Exchange, ExchangeOptions};
 use crate::transport::{ClientListener, RouterClientTransport, ServerTransport};
@@ -52,7 +52,7 @@ async fn refuses_an_http_transport_with_a_router_envelope_limit_of_2_30_by_its_r
 async fn runs_its_router_on_its_transports_clock_which_a_facade_is_given_through_its_transports_options_and_refuses_a_router_on_another()
  {
     let clock = SteppingClock::new(crate::testing::instants::new_year());
-    let description = crate::clock::Clock::description(clock.as_ref());
+    let description = crate::runtime::clock::Clock::description(clock.as_ref());
     let refused = HttpServer::new(&HttpServerOptions {
         server: Some(ServerOptions {
             clock: Some(clock),
@@ -170,7 +170,7 @@ async fn connect_http(given: Given) -> Connected {
             Box::pin(async move {
                 stored.await.map_err(ResolverError::other)?;
 
-                response.result("opened".to_owned()).await
+                response.answer("opened".to_owned()).await
             })
         }))
         .expect("registered");
@@ -189,7 +189,7 @@ async fn connect_http(given: Given) -> Connected {
                 // the later a call comes, the sooner it answers: the answers come out of order
                 rest(Duration::from_millis(request.payload.parse().unwrap_or(0))).await;
 
-                response.result(request.payload).await
+                response.answer(request.payload).await
             })
         }))
         .expect("registered");
@@ -204,7 +204,7 @@ async fn connect_http(given: Given) -> Connected {
         )
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(Bytes::from(digest_of(&request.payload)))
+            response.answer(Bytes::from(digest_of(&request.payload)))
         }))
         .expect("registered");
     server
@@ -234,7 +234,7 @@ async fn connect_http(given: Given) -> Connected {
                     .await
                     .map_err(ResolverError::other)?;
 
-                response.result("subscribed".to_owned()).await
+                response.answer("subscribed".to_owned()).await
             })
         }))
         .expect("registered");
@@ -536,12 +536,10 @@ async fn refuse_a_subscription_to_a_client_that_does_not_listen_which_nothing_br
         .services()
         .get_command(&ping(), asked())
         .expect("a command")
+        .to(&connected.first_handle())
         .call(
             "ping".to_owned(),
-            &CommandOptions {
-                timeout: Some(Duration::from_secs(1)),
-                ..CommandOptions::new(connected.first_handle())
-            },
+            &CommandOptions::default().timeout(Duration::from_secs(1)),
         );
     let outcome = match commanded {
         Ok(call) => outcome_of(call, PATIENCE)
@@ -614,9 +612,9 @@ async fn close_a_connection_that_opened_no_session_within_its_timeout_30_s_by_de
     // transport is given
     let clock = SteppingClock::new(crate::testing::instants::new_year());
     let server = HttpServer::new(&HttpServerOptions {
-        transport: Some(crate::http::server::HttpTransportServerOptions {
+        transport: Some(crate::http::transport_server::HttpTransportServerOptions {
             clock: Some(Arc::<SteppingClock>::clone(&clock)),
-            ..crate::http::server::HttpTransportServerOptions::default()
+            ..crate::http::transport_server::HttpTransportServerOptions::default()
         }),
         ..HttpServerOptions::default()
     })
@@ -647,9 +645,9 @@ async fn end_a_session_past_its_session_timeout_while_its_client_holds_a_listen_
     let clock = SteppingClock::new(crate::testing::instants::new_year());
     let connected = connect_http(Given {
         server: Some(HttpServerOptions {
-            transport: Some(crate::http::server::HttpTransportServerOptions {
+            transport: Some(crate::http::transport_server::HttpTransportServerOptions {
                 clock: Some(Arc::<SteppingClock>::clone(&clock)),
-                ..crate::http::server::HttpTransportServerOptions::default()
+                ..crate::http::transport_server::HttpTransportServerOptions::default()
             }),
             ..HttpServerOptions::default()
         }),
@@ -666,7 +664,7 @@ async fn end_a_session_past_its_session_timeout_while_its_client_holds_a_listen_
         .on_dropped(Arc::new(move |procedure: &Procedure, failure| {
             locked(&dropping).push((
                 procedure.procedure_name.clone(),
-                failure.map(crate::failure::Failure::code),
+                failure.map(crate::failures::failure::Failure::code),
             ));
         }));
     ask(
@@ -781,7 +779,7 @@ async fn bring_a_client_that_listens_what_the_server_sends_of_its_own_a_subscrip
         .get_command_resolver(&ping(), text())
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(format!("{} pong", request.payload))
+            response.answer(format!("{} pong", request.payload))
         }))
         .expect("registered");
 
@@ -790,12 +788,10 @@ async fn bring_a_client_that_listens_what_the_server_sends_of_its_own_a_subscrip
         .services()
         .get_command(&ping(), asked())
         .expect("a command")
+        .to(&handle)
         .call(
             "ping".to_owned(),
-            &CommandOptions {
-                timeout: Some(Duration::from_secs(5)),
-                ..CommandOptions::new(Arc::clone(&handle))
-            },
+            &CommandOptions::default().timeout(Duration::from_secs(5)),
         )
         .expect("a call");
 
@@ -812,7 +808,7 @@ async fn bring_a_client_that_listens_what_the_server_sends_of_its_own_a_subscrip
         .get_command_resolver(&echo(), text())
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(request.payload.to_uppercase())
+            response.answer(request.payload.to_uppercase())
         }))
         .expect("registered");
     connected
@@ -860,10 +856,10 @@ async fn bring_a_client_that_listens_what_the_server_sends_of_its_own_a_subscrip
 #[tokio::test]
 async fn relay_a_call_from_an_http_requester_to_a_target_behind_a_websocket_once_a_session_admits_it()
  {
-    use crate::websocket::client::WebSocketTransportClientConnectOptions;
     use crate::websocket::facade::{
         WebSocketClient, WebSocketClientOptions, WebSocketServer, WebSocketServerOptions,
     };
+    use crate::websocket::transport_client::WebSocketTransportClientConnectOptions;
 
     let target = WebSocketServer::new(&WebSocketServerOptions::default()).expect("a target");
     let target_port = patience(PATIENCE, target.transport().start(&loopback()))
@@ -878,7 +874,7 @@ async fn relay_a_call_from_an_http_requester_to_a_target_behind_a_websocket_once
         .get_request_resolver(&echo(), text())
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(request.payload.to_uppercase())
+            response.answer(request.payload.to_uppercase())
         }))
         .expect("registered");
     patience(
@@ -1102,9 +1098,9 @@ async fn give_its_transport_maximum_waiting_exchanges_from_its_router_s_maximum_
                     }),
                     ..ServerOptions::default()
                 }),
-                transport: Some(crate::http::server::HttpTransportServerOptions {
+                transport: Some(crate::http::transport_server::HttpTransportServerOptions {
                     maximum_waiting_exchanges: given,
-                    ..crate::http::server::HttpTransportServerOptions::default()
+                    ..crate::http::transport_server::HttpTransportServerOptions::default()
                 }),
             }),
             ..Given::default()
@@ -1277,9 +1273,9 @@ async fn refuse_an_inactivity_timeout_of_0_which_its_default_does_not_stand_in_f
 #[tokio::test]
 async fn tells_over_http_the_address_and_port_of_the_exchange_refused_not_its_connect_s() {
     let server = HttpServer::new(&HttpServerOptions {
-        transport: Some(crate::http::server::HttpTransportServerOptions {
+        transport: Some(crate::http::transport_server::HttpTransportServerOptions {
             trusted_proxies: Some(vec![HOST.to_owned()]),
-            ..crate::http::server::HttpTransportServerOptions::default()
+            ..crate::http::transport_server::HttpTransportServerOptions::default()
         }),
         ..HttpServerOptions::default()
     })
@@ -1298,7 +1294,7 @@ async fn tells_over_http_the_address_and_port_of_the_exchange_refused_not_its_co
         )
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("registered");
     server

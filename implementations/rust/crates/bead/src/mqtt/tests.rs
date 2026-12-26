@@ -19,12 +19,12 @@ use crate::broker::adapter::{
     BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerDown, BrokerError, BrokerListener,
     BrokerMessage, BrokerPublication, BrokerPublished, BrokerStart, BrokerSubscription,
 };
-use crate::broker::client::{BrokerTransportClientConnectOptions, BrokerTransportClientOptions};
 use crate::broker::parcel::{Parcel, ParcelRead, kinds, read_parcel, write_parcel};
 use crate::broker::participant::{BrokerParticipant, BrokerParticipantOptions};
-use crate::broker::server::BrokerTransportServerOptions;
-use crate::clock::{Clock, Schedule};
-use crate::duration::NEVER;
+use crate::broker::transport_client::{
+    BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
+};
+use crate::broker::transport_server::BrokerTransportServerOptions;
 use crate::mqtt::adapter::{MqttBrokerAdapter, MqttBrokerAdapterOptions, TRANSPORT_MQTT};
 use crate::mqtt::packets::{
     LARGEST_PACKET_SIZE, MAXIMUM_PACKET_SIZE, MqttPublishShapeOptions, largest_payload,
@@ -33,6 +33,8 @@ use crate::net::credential::{CredentialProvider, CredentialProviderError};
 use crate::net::racing::recording;
 use crate::net::resettable::{Resettable, Resetter};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
+use crate::runtime::clock::{Clock, Schedule};
+use crate::runtime::duration::NEVER;
 use crate::testing::mqtt_script::{
     Connack, Kind, MqttScript, MqttScriptOptions, Publish, Scripted, ScriptedLink, connack,
     disconnect, pingresp, puback, publish, suback, unsuback, unsubscribe_bytes,
@@ -2943,7 +2945,6 @@ impl Drop for Gate {
     }
 }
 
-/// The errors a client tells.
 #[derive(Default)]
 struct ClientErrors(Mutex<Vec<String>>);
 
@@ -2953,7 +2954,6 @@ impl ClientListener for ClientErrors {
     }
 }
 
-/// A parcel `payload` reads as.
 fn parcel_of(payload: &[u8]) -> Parcel {
     let ParcelRead::Parcel(parcel) = read_parcel(&Bytes::copy_from_slice(payload)) else {
         panic!("a parcel that reads");
@@ -3778,7 +3778,7 @@ async fn reads_an_acknowledgement_of_0x80_or_more_its_table_does_not_name_as_a_r
     let heard = heard_of(&adapter);
     let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
 
-    // * a PUBACK of 0x95 as Mosquitto 2.1.2 sends it past its `message_size_limit`
+    // * a PUBACK of 0x95 as Mosquitto 2.1.4 sends it past its `message_size_limit`
     let publishing = spawn(adapter.publish(publication(name(), &[1])));
     let sent = link.next(Some(Kind::Publish), PATIENCE).await.unwrap();
 
@@ -6051,7 +6051,6 @@ const IN_THE_CLEAR: &str = "a password crosses off the machine under TLS or over
 const HOLDS_USER_INFORMATION: &str =
     "a broker's URL holds no user information: its id is its user, and its password its own";
 
-// what building an adapter of these said, or none where it built
 fn refusal_of(options: &MqttBrokerAdapterOptions) -> Option<String> {
     MqttBrokerAdapter::new(options)
         .err()
@@ -6618,7 +6617,6 @@ impl Peer {
         self.socket.shutdown().await.unwrap();
     }
 
-    /// Its connection reset.
     fn reset(self) {
         self.resetter.ready();
     }
@@ -7272,7 +7270,6 @@ impl BrokerListener for SettledAfter {
     }
 }
 
-/// `adapter` holding its inbox over `link`.
 async fn inbox_held(adapter: &MqttBrokerAdapter, link: &ScriptedLink) {
     let subscribing = spawn(adapter.subscribe(&inbox(), BrokerSubscription::default()));
 

@@ -82,7 +82,7 @@ test.describe('mountTabs', () => {
     ).toBe(0);
   });
 
-  test('marks a list while it runs on past its end, the scenes’ and the code’s roles alike', async ({
+  test("marks a list while it runs on past its end, the scenes' and the code's roles alike", async ({
     page,
   }) => {
     const scenes = page.locator('#scene-tabs');

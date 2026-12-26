@@ -1,9 +1,11 @@
 // ── Service ───────────────────────────────────────────────────────────────────
 
 // The entry generated code imports, alone of Bead's: the service layer, the descriptors, the
-// failure catalogue, the payload codecs, a request's violations and the contract with generated
-// code (decisions 0018, 0035).
+// definers, the failure catalogue, the payload codecs, a request's violations and the contract with
+// generated code (decisions 0018, 0035).
 
+export { definersOf } from './definers';
+export type { ServiceDefiners } from './definers';
 export { commandOf, requestOf } from './descriptors';
 export type {
   AdmissionRule,
@@ -25,61 +27,53 @@ export type {
 export { failuresOf } from './failures';
 export type { IFailureCatalogue, IListedFailure, IListedFailureError } from './failures';
 export {
-  GENERATED_CODE_SUPPORTS_VERSION_6,
-  GENERATED_CODE_SUPPORTS_VERSION_7,
   GENERATED_CODE_SUPPORTS_VERSION_8,
-  GENERATED_CODE_SUPPORTS_VERSION_9,
-  GENERATED_CODE_SUPPORTS_VERSION_10,
+  GENERATED_CODE_SUPPORTS_VERSION_11,
 } from './generated-code';
-export { createServiceClient } from './service-client';
-export type {
-  IServiceClient,
-  IServiceClientOptions,
-  ServiceCommandResolvers,
-} from './service-client';
-export { createServiceServer } from './service-server';
+export { createServiceClient } from './client';
+export type { IServiceClient, IServiceClientOptions, ServiceCommandResolvers } from './client';
+export { createServiceServer } from './server';
 export type {
   IJudgingOptions,
-  INotifier,
+  IServiceConnection,
+  IServiceConnections,
+  IServiceOutbound,
   IServiceResponse,
   IServiceServer,
+  ServiceCommands,
+  ServiceNotifiers,
   ServiceResolverCallback,
   ServiceResolvers,
   ServiceServerOptions,
-} from './service-server';
-export { PAYLOAD_CODECS, payloadCodecOf } from '../router/shared/payloads';
-export {
-  detailBoundOf,
-  violationsDetailOf,
-  violationsOf,
-  wordsOf,
-} from '../router/shared/violations';
+} from './server';
+export { PAYLOAD_CODECS, payloadCodecOf } from '../envelope/payloads';
+export { detailBoundOf, violationsDetailOf, violationsOf, wordsOf } from '../failures/violations';
 export type {
   IJudged,
   IReadViolations,
   IValidateOptions,
   IViolation,
-} from '../router/shared/violations';
-export type { IPayloadCodec, JsonValue } from '../router/shared/payloads';
-export { ProcedureKind } from '../router/shared/constants';
-export { escapedOf, FailureError } from '../router/shared/errors';
-export { ProgrammerError } from '../transport/shared/errors';
+} from '../failures/violations';
+export type { IPayloadCodec, JsonValue } from '../envelope/payloads';
+export { ProcedureKind } from '../envelope/constants';
+export { FailureError } from '../failures/errors';
+export { errorLineOf } from '../failures/error-line';
+export { escapedOf } from '../failures/escaped';
+export { ProgrammerError } from '../transport/errors';
 export type {
   AdmissionFailure,
   IAdmissionRequest,
   IApplicationFailure,
-  IBoundCall,
-  IBoundCommand,
   ICallSession,
   ICommand,
   ICommandOptions,
   INotification,
   INotificationRegistration,
+  INotifier,
   INotifyOptions,
   IProcedure,
-  IRegistrar,
   IRegistrationOptions,
   IRequest,
   IRequestProps,
   ISubscriber,
-} from '../router/shared/types';
+} from '../router/types';

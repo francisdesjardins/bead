@@ -134,11 +134,7 @@ impl Driven {
 
     async fn dispose(self) -> Result<(), String> {
         match self {
-            Self::Router(router) => {
-                router.dispose().await;
-
-                Ok(())
-            }
+            Self::Router(router) => router.dispose().await.map_err(|error| error.to_string()),
             Self::Server(server) => server.dispose().await.map_err(|error| error.to_string()),
         }
     }

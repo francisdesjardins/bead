@@ -20,7 +20,7 @@ test('the TODO checks the sums of the downloaded files, and says they show a dow
     );
     expect(todo, language).toContain('sha256sum -c SHA256SUMS --ignore-missing');
     expect(todo, language).toContain(
-      "A sum shows a download whole, not who made it. The root README's \"Check the release's archives\"\nalso checks who made it, by the release's attestations."
+      "A sum shows a download whole, not who made it. \"Check the release's archives\", in Bead's\ndocs/guides/installing.md, also checks who made it, by the release's attestations."
     );
     expect(todo, language).not.toContain('as the root README');
   }

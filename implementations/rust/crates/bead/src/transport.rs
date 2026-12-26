@@ -10,20 +10,25 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use core::task::{Context, Poll};
 use core::time::Duration;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-use crate::clock::{Schedule, SharedClock};
-use crate::duration::hold_delay;
-use crate::errors::{
+use crate::failures::errors::{
     ConnectError, ProgrammerError, ReadyStateError, ReconnectError, TransportError,
 };
-use crate::failure::ProcedureAddress;
+use crate::failures::failure::ProcedureAddress;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
+use crate::runtime::clock::{Schedule, SharedClock};
+use crate::runtime::duration::hold_delay;
+use crate::runtime::lock::locked;
 
+pub(crate) mod joined_server;
+pub(crate) mod life;
+#[cfg(any(feature = "websocket", feature = "http"))]
+pub(crate) mod server_bounds;
 #[cfg(test)]
 mod tests;
 
@@ -312,13 +317,30 @@ pub trait ServerTransport: Send + Sync + fmt::Debug {
 
     /// Stops it, closing every connection; settles at once when it never started or stopped
     /// already, and shares a stop under way. Each server starts itself, by a `start` of its own,
-    /// which gives the [`TransportServerAddress`] it listens at.
+    /// which gives the [`TransportServerAddress`] it listens at. A stop that comes as it starts
+    /// ends that start, lets go of what it bound, then settles; the start fails, `the transport
+    /// server stopped as it started`.
     ///
     /// # Errors
     ///
-    /// A stop while it starts, refused as the other sides' transport server refuses it: `the
-    /// transport server is starting`.
+    /// What the transport's own stop fails with.
     fn stop(&self) -> BoxFuture<Result<(), RouterError>>;
+
+    /// Stops it, then ends it for good: a start after it is its application's misuse, and a later
+    /// dispose settles with the first. A [`Server`](crate::Server) calls it as it is disposed, and
+    /// not [`ServerTransport::stop`], so a transport's own dispose stops it first.
+    ///
+    /// A transport that gives none is stopped, and may start again. So is the one a wrapper holds
+    /// when that wrapper forwards `stop` alone: one that stands for its transport whole forwards
+    /// `dispose` too. A transport that awaits its server's dispose from its own waits on itself:
+    /// give that server a transport that gives no dispose of its own.
+    ///
+    /// # Errors
+    ///
+    /// What its stop fails with.
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
+        self.stop()
+    }
 
     /// What it holds, counted.
     fn gauges(&self) -> Option<Gauges> {
@@ -545,7 +567,7 @@ impl fmt::Debug for TransportClientReconnectOptions {
 /// Whether `value` is a field's value, and so a credential a transport carries (RFC 9110 §5.5):
 /// visible ASCII, spaces and tabs alone, none first or last.
 #[must_use]
-pub fn is_field_value(value: &str) -> bool {
+pub(crate) fn is_field_value(value: &str) -> bool {
     let bytes = value.as_bytes();
     let is_visible = |byte: &u8| (b'!'..=b'~').contains(byte);
 
@@ -592,38 +614,27 @@ impl<T> fmt::Debug for Listened<T> {
 impl<T: Clone> Listened<T> {
     /// Whether nobody listens, without copying the listener list.
     pub(crate) fn is_empty(&self) -> bool {
-        self.listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_empty()
+        locked(&self.listeners).is_empty()
     }
 
     /// Hears from now on, under the id it gives.
     pub(crate) fn add(&self, listener: T) -> ListenerId {
         let id = ListenerId(LISTENER_IDS.fetch_add(1, Ordering::Relaxed));
 
-        self.listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((id, listener));
+        locked(&self.listeners).push((id, listener));
 
         id
     }
 
     /// Takes off the listener `id` names, if it listens here.
     pub(crate) fn off(&self, id: ListenerId) {
-        self.listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(held, _)| *held != id);
+        locked(&self.listeners).retain(|(held, _)| *held != id);
     }
 
     /// Each listener, in the order they came: a copy, so one added or taken off meanwhile changes
     /// the next telling, not this one.
     pub(crate) fn all(&self) -> Vec<T> {
-        self.listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        locked(&self.listeners)
             .iter()
             .map(|(_, listener)| listener.clone())
             .collect()
@@ -636,10 +647,7 @@ pub(crate) type Listeners<L> = Listened<Arc<L>>;
 impl<L: ?Sized> Listened<Arc<L>> {
     /// Takes `listener` off, as the one given: a transport's `unlisten`.
     pub(crate) fn remove(&self, listener: &Arc<L>) {
-        self.listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(_, held)| !Arc::ptr_eq(held, listener));
+        locked(&self.listeners).retain(|(_, held)| !Arc::ptr_eq(held, listener));
     }
 
     /// Calls each listener within a guard: what one panics is given to `on_error`, and the
@@ -674,6 +682,36 @@ pub(crate) fn tell_server<C: Fn(&dyn ServerListener)>(
             }
         },
     ));
+}
+
+/// Tells each of a transport client's `listeners` within a guard, as [`tell_server`] tells a
+/// server's: what one panics is reported to every listener's `on_error`.
+pub(crate) fn tell_client<C: Fn(&dyn ClientListener)>(
+    listeners: &Listeners<dyn ClientListener>,
+    call: C,
+) {
+    let heard = listeners.all();
+
+    listeners.each((
+        |listener: &(dyn ClientListener + 'static)| call(listener),
+        |error: RouterError| {
+            for listener in &heard {
+                report_to((&**listener, &error));
+            }
+        },
+    ));
+}
+
+/// Reports `error` to each of a transport client's `listeners`.
+pub(crate) fn report_client(listeners: &Listeners<dyn ClientListener>, error: &RouterError) {
+    for listener in listeners.all() {
+        report_to((&*listener, error));
+    }
+}
+
+fn report_to((listener, error): (&dyn ClientListener, &RouterError)) {
+    // ! a listener of errors that panics would loop: its panic is dropped (spec 15.1)
+    catch_unwind(AssertUnwindSafe(|| listener.on_error(error))).ok();
 }
 
 /// What the application's code panicked with, as an error a side reports: what panicked, and its
@@ -712,7 +750,7 @@ pub(crate) fn panic_error(panicked: &(dyn core::any::Any + Send)) -> RouterError
 /// Calls `call`, the application's code a side runs within its turn, within a guard: what it panics
 /// is its throw, the error it stands for (decision 0044), named by `what`, `a transport` say.
 pub(crate) fn caught<T, C: FnOnce() -> T>((what, call): (&'static str, C)) -> Result<T, Panicked> {
-    catch_unwind(AssertUnwindSafe(call)).map_err(|panicked| panicked_of((what, &*panicked)))
+    catch_unwind(AssertUnwindSafe(call)).map_err(|panicked| told_of((what, panicked)))
 }
 
 /// What a future of the application's gives, or what it panicked with as it was polled: its
@@ -740,7 +778,7 @@ impl<F: Future> Future for Caught<F> {
         match catch_unwind(AssertUnwindSafe(|| self.future.as_mut().poll(context))) {
             Ok(Poll::Ready(output)) => Poll::Ready(Ok(output)),
             Ok(Poll::Pending) => Poll::Pending,
-            Err(panicked) => Poll::Ready(Err(panicked_of((what, &*panicked)))),
+            Err(panicked) => Poll::Ready(Err(told_of((what, panicked)))),
         }
     }
 }
@@ -751,6 +789,32 @@ pub(crate) fn caught_future<F: Future>((what, future): (&'static str, F)) -> Cau
         future: Box::pin(future),
         what,
     }
+}
+
+/// What a transport gives to `call`, its stop or its dispose, made at once: a panic, within the
+/// call or as what it gives is polled, is its failure.
+pub(crate) fn asked(
+    call: impl FnOnce() -> BoxFuture<Result<(), RouterError>>,
+) -> BoxFuture<Result<(), RouterError>> {
+    let ending = caught(("a transport", call));
+
+    Box::pin(async move { caught_future(("a transport", ending?)).await? })
+}
+
+// what `what` panicked with, its payload dropped within a guard
+fn told_of((what, panicked): (&'static str, Box<dyn core::any::Any + Send>)) -> Panicked {
+    let told = panicked_of((what, &*panicked));
+
+    // ! a payload's drop may panic, and what that gives may panic as it is dropped in turn
+    if let Err(again) = catch_unwind(AssertUnwindSafe(move || drop(panicked))) {
+        #[expect(
+            clippy::mem_forget,
+            reason = "a payload whose drop panics is never dropped: the panic would end the task that tells the first"
+        )]
+        core::mem::forget(again);
+    }
+
+    told
 }
 
 /// What `what` panicked with, as an error.
@@ -771,6 +835,12 @@ pub(crate) fn panicked_of(
 /// What a reconnection that its signal cancelled says.
 pub(crate) const RECONNECTION_CANCELLED: &str = "the reconnection was cancelled";
 
+/// What a connect that its signal gave up on says.
+pub(crate) const CONNECT_CANCELLED: &str = "the connect was cancelled";
+
+/// What a connect that its client's dispose gave up on says.
+pub(crate) const CONNECT_DISPOSED: &str = "the transport client was disposed as it connected";
+
 /// A connect's outcome, to wait for: it started when it was made.
 #[must_use = "the connect started already; its future only waits for its outcome"]
 #[derive(Debug)]
@@ -780,20 +850,16 @@ pub struct Connect {
 }
 
 impl Connect {
-    /// A connect under way, whose outcome `outcome` gives.
-    pub(crate) const fn of(outcome: oneshot::Receiver<Result<(), TransportError>>) -> Self {
-        Self {
-            outcome: Some(outcome),
-            refused: None,
-        }
-    }
+    /// A connect under way, whose outcome `started` gives, or one refused as it was made.
+    pub(crate) fn started(
+        started: Result<oneshot::Receiver<Result<(), TransportError>>, TransportError>,
+    ) -> Self {
+        let (outcome, refused) = match started {
+            Ok(outcome) => (Some(outcome), None),
+            Err(error) => (None, Some(error)),
+        };
 
-    /// A connect refused as it was made.
-    pub(crate) const fn refused(error: TransportError) -> Self {
-        Self {
-            outcome: None,
-            refused: Some(error),
-        }
+        Self { outcome, refused }
     }
 }
 
@@ -813,9 +879,7 @@ impl Future for Connect {
 
         Pin::new(outcome).poll(context).map(|outcome| {
             outcome.unwrap_or_else(|_dropped| {
-                Err(TransportError::Connect(ConnectError::new(
-                    "the transport client was disposed as it connected",
-                )))
+                Err(TransportError::Connect(ConnectError::new(CONNECT_DISPOSED)))
             })
         })
     }
@@ -836,6 +900,28 @@ pub(crate) fn hold_reconnection(
         }
         Some(TransportClientReconnectDelay::Resolver(_)) | None => Ok(()),
     }
+}
+
+/// Holds what a reconnection's `options` give before anything moves: its delay, as
+/// [`hold_reconnection`] does, then its signal, cancelled already.
+///
+/// # Errors
+///
+/// What refuses it, the first that does.
+pub(crate) fn admit_attempts(
+    options: &TransportClientReconnectOptions,
+) -> Result<(), TransportError> {
+    hold_reconnection(options)?;
+
+    if options
+        .signal
+        .as_ref()
+        .is_some_and(CancellationToken::is_cancelled)
+    {
+        return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
+    }
+
+    Ok(())
 }
 
 /// Whether `first` settles before `second`.
@@ -985,7 +1071,7 @@ where
         // * at 0, a turn of its runtime between two attempts, never none: an attempt refused at once
         // would otherwise run the reconnection within one poll, broken by tokio's budget alone
         let Some((timer, wait)) = armed else {
-            crate::platform::yield_now().await;
+            crate::runtime::platform::yield_now().await;
 
             continue;
         };
@@ -1000,4 +1086,54 @@ where
             return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
         }
     }
+}
+
+/// What a reconnection asks of its client.
+pub(crate) struct ReconnectionCourse<E, C, A> {
+    /// Closes its client's state once its attempts failed, before the reconnection settles.
+    pub(crate) closed: E,
+    /// Closes the connection an attempt opened as the reconnection was cancelled, given the signal
+    /// of its attempts: refused where that connection is closing or gone already.
+    pub(crate) closing: C,
+    /// Makes an attempt, under the signal it is given.
+    pub(crate) attempt: A,
+}
+
+/// The attempts of a client's reconnection, on `clock`, as [`attempting`] makes them. One that
+/// opened as its signal was cancelled is closed, and the reconnection cancelled once that close
+/// ended, at once where it is refused.
+///
+/// # Errors
+///
+/// As [`attempting`].
+pub(crate) async fn reconnecting<C, A, F, E>(
+    (clock, options): (&SharedClock, &TransportClientReconnectOptions),
+    course: ReconnectionCourse<E, C, A>,
+) -> Result<(), TransportError>
+where
+    E: Fn(),
+    C: FnOnce(&CancellationToken) -> Result<BoxFuture<()>, TransportError>,
+    A: FnMut(Option<CancellationToken>) -> F,
+    F: Future<Output = Result<(), TransportError>>,
+{
+    // ! its state closed for its attempts' failure alone: once one opened, the state is its
+    // connection's, never this reconnection's
+    attempting((clock, options), course.attempt)
+        .await
+        .inspect_err(|_failed| (course.closed)())?;
+
+    if let Some(signal) = options
+        .signal
+        .as_ref()
+        .filter(|signal| signal.is_cancelled())
+    {
+        // ! what its own attempt opened alone, never what its client opened since
+        if let Ok(ended) = (course.closing)(signal) {
+            ended.await;
+        }
+
+        return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
+    }
+
+    Ok(())
 }

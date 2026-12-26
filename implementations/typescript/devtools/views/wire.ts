@@ -8,7 +8,7 @@
 
 // dependencies
 
-import { EnvelopeKind } from '../../src/router/shared/constants';
+import { EnvelopeKind } from '../../src/envelope/constants';
 import { KEEP_ALL, type IKeeper } from '../model/filter';
 import { conversationOf } from '../model/snippets';
 import { bytesOf, clockOf, envelopeLineOf, failureLineOf, violationsReadOf } from '../model/words';
@@ -121,7 +121,7 @@ export const wireViewOf = (view: IWireView): Node[] => {
       filterCountOf(0),
       make('p', {
         className: 'note',
-        text: 'The Network panel’s exchanges reach this panel in DevTools alone.',
+        text: "The Network panel's exchanges reach this panel in DevTools alone.",
       }),
     ];
   }
@@ -131,7 +131,7 @@ export const wireViewOf = (view: IWireView): Node[] => {
       filterCountOf(0),
       make('p', {
         className: 'note',
-        text: 'No exchange of application/prs.bead yet: the HTTP transport’s appear here, read with the package’s codec.',
+        text: "No exchange of application/prs.bead yet: the HTTP transport's appear here, read with the package's codec.",
       }),
     ];
   }

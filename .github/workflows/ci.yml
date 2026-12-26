@@ -84,8 +84,8 @@ jobs:
   # identical to the committed ones, byte for byte. Then spec/check.py, from its hash-locked
   # dependencies: each file under its schema, the version of its document, the spec's sections and
   # the vector groups naming each other, the companion's expositions read as 0.0.4, each side's
-  # tests reading every group, and each count the tables of files of docs/support.md and the README
-  # state.
+  # tests reading every group, and each count the tables of files of docs/support.md and
+  # spec/README.md state.
   spec:
     name: Spec
     needs: scope
@@ -185,11 +185,11 @@ jobs:
         # transports' tests hold most of the time
         include:
           - shard: 1
-            files: '^(?!.*src[\\/]transport[\\/](server|client|shared)[\\/])'
+            files: '^(?!.*src[\\/](http|amqp|mqtt|websocket)[\\/])'
           - shard: 2
-            files: 'src[\\/]transport[\\/]server[\\/]'
+            files: 'src[\\/](http|amqp)[\\/]'
           - shard: 3
-            files: 'src[\\/]transport[\\/](client|shared)[\\/]'
+            files: 'src[\\/](mqtt|websocket)[\\/]'
     defaults:
       run:
         working-directory: implementations/typescript
@@ -449,7 +449,7 @@ jobs:
           retention-days: 14
       - run: $YARN test:interop --grep-invert "the Rust server"
         working-directory: implementations/typescript
-      - run: $YARN test:browser
+      - run: $YARN test:browser --grep-invert "the Rust server"
         working-directory: implementations/typescript
 
   dotnet-format:
@@ -505,7 +505,7 @@ jobs:
           key: rust-build-ubuntu-26.04-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
           restore-keys: rust-build-ubuntu-26.04-lines-
       # cargo-deny's prebuilt release, checked by its SHA-256 against the action's manifest
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-deny@0.20.2
       - run: cargo fmt --all -- --check
@@ -542,10 +542,11 @@ jobs:
       - run: cargo deny --locked check
       # the projects outside the workspace, each by its own lock, held to the workspace's deny.toml,
       # cargo-deny's default, the one in the folder it runs from: the fuzz targets, the conformance
-      # player, the protovalidate differential's testee and hello's Rust half
+      # player, the protovalidate differential's testee, hello's external Rust half and hello's own
       - run: cargo deny --manifest-path fuzz/Cargo.toml --locked check
       - run: cargo deny --manifest-path tools/protobuf-conformance/Cargo.toml --locked check
       - run: cargo deny --manifest-path tools/protovalidate-differential/Cargo.toml --locked check
+      - run: cargo deny --manifest-path tools/hello-external/Cargo.toml --locked check
       - run: cargo deny --manifest-path ../../examples/hello/rust/Cargo.toml --locked check
 
   # The Rust side's tests on Windows, as the user's MSVC toolchain builds them.
@@ -616,7 +617,7 @@ jobs:
       # the core checked for the browser's WebAssembly, never run, the target rust-toolchain.toml's,
       # by its features, its transcoding among them, no socket, which mio refuses there, nor its
       # gateway, which listens on one: what it links builds there, its spawning and its time through
-      # crate::platform and the clock alone; getrandom's backend for the target is
+      # crate::runtime::platform and the clock alone; getrandom's backend for the target is
       # .cargo/config.toml's
       - run: cargo clippy -p francisdesjardins-bead --lib --features testing,transcoding --locked --target wasm32-unknown-unknown
       - run: cargo doc --workspace --no-deps --all-features --locked
@@ -650,7 +651,7 @@ jobs:
           key: rust-coverage-ubuntu-26.04-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
           restore-keys: rust-coverage-ubuntu-26.04-lines-
       # cargo-llvm-cov's prebuilt release, checked by its SHA-256 against the action's manifest
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-llvm-cov@0.9.1
       # the unit tests, a module's tests.rs and its tests/ folder, the test kit, the code beadc
@@ -723,8 +724,8 @@ jobs:
   # TypeScript side installed as the .NET job has them, for the servers the trials start and for
   # the clients against the Rust one, the C# server built first so that no trial waits on its build.
   #
-  # `BEAD_INTEROP_REQUIRED=1` turns an interop that would skip into one that fails, and
-  # `BEAD_INTEROP_RUST=1` asks for the Rust trials, which are ignored otherwise.
+  # `BEAD_INTEROP_REQUIRED=1` turns an interop that would skip into one that fails,
+  # the Rust client's trials among them.
   interop-rust:
     name: Interop with the Rust side
     needs: [scope, playwright, rust]
@@ -737,7 +738,6 @@ jobs:
       options: --ipc=host
     env:
       BEAD_INTEROP_REQUIRED: 1
-      BEAD_INTEROP_RUST: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -779,7 +779,7 @@ jobs:
   # ── MQTT 5 ───────────────────────────────────────────────────────────────────
   # The cases over MQTT 5, each adapter against the fixture over TCP and WebSocket, the interop over
   # MQTT 5 both ways, the internal demo's sign-up and a page's client over WebSocket, against a
-  # Mosquitto 2.1.2 of the run's own, by its digest, a password drawn for the run (decision 0041).
+  # Mosquitto 2.1.4 of the run's own, by its digest, a password drawn for the run (decision 0041).
   # On the runner's host, where Docker is: the Playwright image of the other jobs reaches none, and
   # a service container starts before any step could draw its password. The Rust side's are
   # mqtt-rust's, beside this job, against a broker of its own. `BEAD_MQTT_REQUIRED=1` turns a case
@@ -819,17 +819,17 @@ jobs:
       # builder/ through the Packages tab's
       - run: $YARN install --immutable
         working-directory: builder
-      - name: Mosquitto 2.1.2 by its digest, a password drawn for this run
+      - name: Mosquitto 2.1.4 by its digest, a password drawn for this run
         run: node tools/mqtt-broker.mjs start --github-env
       # the cases over MQTT 5, the adapter over WebSocket, and the TypeScript client over MQTT 5
-      - run: $YARN test:mqtt
+      - run: $YARN test:mqtt --grep-invert "the Rust server"
         working-directory: implementations/typescript
       # the internal demo's server and its page's client over MQTT 5, as `?transport=mqtt` links them
       - run: $YARN test:demo --project unit --grep "over MQTT 5"
         working-directory: implementations/typescript
       - run: dotnet test --project tests/Bead.Transport.Mqtt.Tests
         working-directory: implementations/dotnet
-      - run: dotnet test --project tests/Bead.Interop.Tests --filter-trait "transport=MQTT"
+      - run: dotnet test --project tests/Bead.Interop.Tests --filter-query "/[(server!=Rust)&(transport=MQTT)]"
         working-directory: implementations/dotnet
       - run: $YARN playwright install --with-deps chromium && $YARN test:browser --grep "MQTT 5"
         working-directory: implementations/typescript
@@ -882,7 +882,7 @@ jobs:
           restore-keys: yarn-cache-${{ runner.os }}-node${{ env.NODE_VERSION }}-
       - run: $YARN install --immutable
         working-directory: implementations/typescript
-      - name: Mosquitto 2.1.2 by its digest, a password drawn for this run
+      - name: Mosquitto 2.1.4 by its digest, a password drawn for this run
         run: node tools/mqtt-broker.mjs start --github-env
       # 1.99.1 and its components, as rust-toolchain.toml names them
       - run: rustup toolchain install
@@ -911,8 +911,6 @@ jobs:
         run: >-
           cargo test -p francisdesjardins-bead-interop-server --locked --test interop -- ::mqtt::
         working-directory: implementations/rust
-        env:
-          BEAD_INTEROP_RUST: 1
       # the TypeScript and C# clients against the Rust server, over MQTT 5 alone
       - run: $YARN test:interop --grep "the Rust server.*over MQTT 5"
         working-directory: implementations/typescript
@@ -929,7 +927,7 @@ jobs:
 
   # ── AMQP 1.0 ─────────────────────────────────────────────────────────────────
   # The cases over AMQP 1.0, each adapter against the fixture, and the interop over AMQP 1.0 both
-  # ways, against a RabbitMQ 4.4.0 of the run's own, by its digest, a password drawn for the run, its
+  # ways, against a RabbitMQ 4.4.2 of the run's own, by its digest, a password drawn for the run, its
   # heartbeat lowered so that an id's lockout after a silent loss is waited out in about 40 s
   # (decision 0043). On the runner's host, as the MQTT 5 job is, and with no page leg: no page reaches
   # an AMQP 1.0 broker. `BEAD_AMQP_REQUIRED=1` turns a case that would skip without a broker into one
@@ -964,7 +962,7 @@ jobs:
           restore-keys: yarn-cache-${{ runner.os }}-node${{ env.NODE_VERSION }}-
       - run: $YARN install --immutable
         working-directory: implementations/typescript
-      - name: RabbitMQ 4.4.0 by its digest, a password and TLS certificates drawn for this run
+      - name: RabbitMQ 4.4.2 by its digest, a password and TLS certificates drawn for this run
         run: node tools/amqp-broker.mjs start --github-env
       # the cases over AMQP 1.0, the adapter against the fixture, and the TypeScript client over
       # AMQP 1.0, with the participants over TLS and SASL EXTERNAL among the adapter twins
@@ -1192,10 +1190,11 @@ jobs:
   # Each project of examples/, written as a consumer writes one, its runtimes from their source: a
   # Yarn portal, a ProjectReference and a Cargo path. First what the examples copy or take from
   # beadc, held to their source; then examples/hello: beadc on Node from builder/ holds its
-  # generated files and writes the copy of Bead's options its external builds read; buf's lint and
-  # layout over its .proto; each half's gates and both its builds; then each client against each
-  # server, both modes of each half, each server's gateway asked after its client, every one
-  # writing transcript.txt, every server ending clean.
+  # generated files and writes the copy of Bead's options buf reads; buf's lint and layout over its
+  # .proto; each half's gates and its build; then tools/hello-external.mjs builds the three halves
+  # again from hello's sources, their messages written by their platform's own generator; then each
+  # client against each server, both modes of each half, each server's gateway asked after its
+  # clients, every half printing tools/hello-transcript.txt and stopped by SIGTERM, exit 0.
   # On the current line and on the floor the TypeScript half's engines.node declares. The Rust half
   # on the current line's leg alone, on the toolchain its rust-toolchain.toml pins, the Rust side's,
   # its two binaries over one target folder: its pairs played there, Node's floor no part of it.
@@ -1213,6 +1212,9 @@ jobs:
         include:
           - node: '26'
             rust: true
+    env:
+      # the Rust halves are built and played where it says `built`; any other word leaves them out
+      HELLO_RUST: ${{ matrix.rust && 'built' || 'absent' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -1225,6 +1227,7 @@ jobs:
           cache-dependency-path: |
             examples/*/dotnet/packages.lock.json
             implementations/dotnet/src/**/packages.lock.json
+            implementations/dotnet/tools/Hello.External/packages.lock.json
       - name: Locate the Yarn cache
         id: yarn-cache
         working-directory: builder
@@ -1233,7 +1236,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.yarn-cache.outputs.dir }}
-          key: examples-yarn-cache-${{ runner.os }}-node${{ matrix.node }}-${{ hashFiles('builder/yarn.lock', 'examples/*/typescript/yarn.lock') }}
+          key: examples-yarn-cache-${{ runner.os }}-node${{ matrix.node }}-${{ hashFiles('builder/yarn.lock', 'examples/*/typescript/yarn.lock', 'implementations/typescript/yarn.lock') }}
           restore-keys: examples-yarn-cache-${{ runner.os }}-node${{ matrix.node }}-
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1257,7 +1260,7 @@ jobs:
       - name: What each example copies, or takes from beadc's wrapper and init
         run: node tools/check-examples.mjs
       # held first, then written: generate writes the same files again, and the copy of Bead's
-      # options, git's to ignore, which buf and Grpc.Tools read
+      # options, git's to ignore, which buf reads
       - name: hello's generated files, what beadc writes
         working-directory: examples/hello
         run: |
@@ -1269,52 +1272,51 @@ jobs:
       - name: hello's .proto, buf's lint and layout
         working-directory: examples/hello
         run: |
-          typescript/node_modules/.bin/buf lint
-          typescript/node_modules/.bin/buf format --diff --exit-code
+          ../../builder/node_modules/.bin/buf lint
+          ../../builder/node_modules/.bin/buf format --diff --exit-code
       - run: $YARN check
         working-directory: examples/hello/typescript
-      - run: $YARN build && $YARN build:external
+      - run: $YARN build
         working-directory: examples/hello/typescript
-      - run: dotnet format Hello.csproj --verify-no-changes --exclude gen
+      - run: dotnet format Hello.csproj --verify-no-changes --exclude generated
         working-directory: examples/hello/dotnet
-      - run: dotnet build && dotnet build -p:HelloMessages=external
+      - run: dotnet build
         working-directory: examples/hello/dotnet
         env:
           CI: true
-      # 1.99.1, as examples/hello/rust/rust-toolchain.toml names it, the Rust side's pin
+      # 1.99.1, hello's pin and the Rust side's, with the components the side's rust-toolchain.toml
+      # names: the external half, under the side's folder, is built by that file
       - if: matrix.rust
         run: rustup toolchain install
-        working-directory: examples/hello/rust
-      # the registry and the Rust half's build, by its own lock and its toolchain
+        working-directory: implementations/rust
+      # the registry and both Rust halves' build, by their locks and their toolchain
       - if: matrix.rust
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             examples/hello/rust/target
-          key: examples-rust-lines-${{ hashFiles('examples/hello/rust/Cargo.lock', 'examples/hello/rust/rust-toolchain.toml', 'implementations/rust/Cargo.lock') }}
+          key: examples-rust-lines-${{ hashFiles('examples/hello/rust/Cargo.lock', 'examples/hello/rust/rust-toolchain.toml', 'implementations/rust/Cargo.lock', 'implementations/rust/tools/hello-external/Cargo.lock') }}
           restore-keys: examples-rust-lines-
       - if: matrix.rust
         run: cargo fmt --check
         working-directory: examples/hello/rust
-      # the feature external's build script builds its set with the TypeScript half's buf, the one
-      # the lint above ran
       - if: matrix.rust
-        run: cargo clippy --all-targets --locked && cargo clippy --all-targets --features external --locked
+        run: cargo clippy --all-targets --locked
         working-directory: examples/hello/rust
-        env:
-          BUF: ${{ github.workspace }}/examples/hello/typescript/node_modules/.bin/buf
-      # both binaries over one target folder: hello, then hello-external with the feature external
       - if: matrix.rust
-        run: cargo build --locked && cargo build --features external --locked
+        run: cargo build --locked
         working-directory: examples/hello/rust
+      # the external TypeScript half takes its generator, its compiler and its bundler from the side;
+      # hello's own gates run before, since a consumer has no such install
+      - run: $YARN install --immutable
+        working-directory: implementations/typescript
+      - name: hello's external halves, from its sources
+        run: node tools/hello-external.mjs build
         env:
-          BUF: ${{ github.workspace }}/examples/hello/typescript/node_modules/.bin/buf
-      - name: Each client against each server
-        run: node examples/hello/pairs.mjs
-        env:
-          # the Rust half's pairs where it is built; any other word leaves them out
-          HELLO_RUST: ${{ matrix.rust && 'built' || 'absent' }}
+          CI: true
+      - name: Each client against each server, both modes of each half
+        run: node tools/hello-external.mjs pairs
 
   # ── beadc init ───────────────────────────────────────────────────────────────
   # The projects beadc init writes, as a consumer gets them (decision 0058): tools/check-init.mjs

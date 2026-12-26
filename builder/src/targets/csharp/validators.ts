@@ -13,7 +13,7 @@
 import type { DescEnum, DescField, DescMessage, DescOneof } from '@bufbuild/protobuf';
 import { FieldDescriptorProto_Type } from '@bufbuild/protobuf/wkt';
 
-import { enumOfField, fieldOf } from '../../descriptors.ts';
+import { definedNumbersOf, enumOfField, fieldOf, localNameOf, oneofOf } from '../../descriptors.ts';
 import type { FieldType, IFieldRulesEntry, ScalarName } from '../../model/blueprint.ts';
 import {
   hasWork,
@@ -23,9 +23,11 @@ import {
   type INumber,
   type IRuleSite,
   type IValuePlan,
+  judgesValues,
   scalarOf,
+  settableOf,
 } from '../../model/rules.ts';
-import { compilePattern } from '../../patterns/pattern.ts';
+import { tableOfPattern } from '../../patterns/pattern.ts';
 import { INDENT, printerOf } from '../lines.ts';
 import { pascalOf } from '../names.ts';
 import { literalOf } from './templates.ts';
@@ -197,10 +199,7 @@ export const printCSharpValidators = (
 
   for (const plan of plans) {
     const message = messageOf(plan.fullName);
-    const packageName = message.file.proto.package;
-    const base = (
-      packageName === '' ? message.typeName : message.typeName.slice(packageName.length + 1)
-    ).replaceAll('.', '_');
+    const base = localNameOf(message).replaceAll('.', '_');
     let name = `${base}Rules`;
 
     for (let suffix = 2; taken.has(name); suffix += 1) {
@@ -268,15 +267,7 @@ export const printCSharpValidators = (
       });
     };
     const definedOf = (desc: DescEnum, name: string): string => {
-      const numbers = [
-        ...new Set(
-          desc.values.map((value) => {
-            return value.number;
-          })
-        ),
-      ].sort((one, other) => {
-        return one - other;
-      });
+      const numbers = definedNumbersOf(desc);
 
       return constantOf(name, {
         type: 'global::System.Collections.Generic.HashSet<int>',
@@ -319,17 +310,9 @@ export const printCSharpValidators = (
         case 'notIn': {
           const kind = test.values[0]?.kind ?? 'int32';
           const element = isEnum ? 'int' : CSHARP_TYPES[kind];
-          // ! NaN equals nothing, so no set holds it: a HashSet's own equality takes NaN as itself
           const set = constantOf(`${details.site}Values`, {
             type: `global::System.Collections.Generic.HashSet<${element}>`,
-            value: [
-              `[${test.values
-                .filter((each) => {
-                  return each.text !== 'NaN';
-                })
-                .map(numberLiteralOf)
-                .join(', ')}]`,
-            ],
+            value: [`[${settableOf(test.values).map(numberLiteralOf).join(', ')}]`],
           });
 
           return test.test === 'in' ? `!${set}.Contains(${value})` : `${set}.Contains(${value})`;
@@ -370,15 +353,7 @@ export const printCSharpValidators = (
           return `(ulong)${measured} ${operator} ${test.value}UL`;
         }
         case 'pattern': {
-          const compiled = compilePattern(test.pattern);
-
-          if (compiled.kind !== 'table') {
-            throw new Error(
-              `the pattern ${JSON.stringify(test.pattern)}, which beadc check refuses first`
-            );
-          }
-
-          const { table } = compiled;
+          const table = tableOfPattern(test.pattern);
           const table$ = constantOf(`${details.site}Table`, {
             type: 'global::Bead.Protobuf.PatternTable',
             value: [
@@ -544,14 +519,7 @@ export const printCSharpValidators = (
       };
 
       if (entry.label === 'repeated' || entry.label === 'map') {
-        const member = entry.label === 'map' ? plan.values : plan.items;
-
-        if (
-          plan.value.judgments.length === 0 &&
-          required === undefined &&
-          !hasWork(member) &&
-          !hasWork(plan.keys)
-        ) {
+        if (required === undefined && !judgesValues(plan)) {
           return;
         }
 
@@ -665,7 +633,7 @@ export const printCSharpValidators = (
       }
 
       // * a singular field: its value read once, judged where it is set
-      const work = plan.value.judgments.length > 0 || plan.value.message !== undefined;
+      const work = hasWork(plan.value);
 
       if (!work && required === undefined) {
         return;
@@ -783,14 +751,7 @@ export const printCSharpValidators = (
     });
 
     for (const oneof of plan.oneofs) {
-      const desc = message.oneofs.find((each) => {
-        return each.name === oneof.name;
-      });
-
-      if (desc === undefined) {
-        throw new Error(`${plan.fullName} holds no oneof ${oneof.name}`);
-      }
-
+      const desc = oneofOf(message, oneof.name);
       const site = siteOf(oneof.site, `${pascalOf(oneof.name)}Required`);
       const property = oneofPropertyOf(desc);
 

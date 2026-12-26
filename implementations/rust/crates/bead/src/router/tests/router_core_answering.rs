@@ -8,7 +8,7 @@ use bytes::Bytes;
 
 use super::router_core_transfer_edges::serving;
 use super::{Handed, locked};
-use crate::constants::RouterSide;
+use crate::envelope::constants::RouterSide;
 use crate::envelope::{CancelHeader, Envelope, RequestHeader};
 use crate::router::core::{self as router_core, Dispatch, Handler};
 use crate::router::types::{CallAddress, ConnectionHandle, RouterAnswer, RouterLimitsOptions};
@@ -37,7 +37,7 @@ async fn peer() -> Peer {
                         forwards_credentials: false,
                         notifies: false,
                     },
-                    None,
+                    (None, &state.core.disposal),
                 ),
             )
             .expect("echo registered");
@@ -246,6 +246,7 @@ fn dispatch_of((connection_handle, header): (ConnectionHandle, RequestHeader)) -
         header,
         handler: Mutex::new(None),
         session: Mutex::new(None),
+        presented: Mutex::new(None),
         answered: Mutex::new(None),
         origin: (None, None),
         run: crate::router::parts::ResolverRun::default(),

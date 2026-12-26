@@ -223,6 +223,11 @@ def tick(call_id, value, key=None):
     return json_request(call_id, 'tick', payload)
 
 
+def tick_role(call_id, value, role):
+    # notifies the subscriptions whose session names the role, whatever the tick's own session
+    return json_request(call_id, 'tick', '{"value":%s,"role":"%s"}' % (value, role))
+
+
 def notification(call_id, value):
     return {'expect': {'kind': NOTIFICATION, 'callId': call_id, 'payload': text(value)}}
 
@@ -431,6 +436,20 @@ HS_OTHER_AUDIENCE = hs256(access(aud='bead-other', jti='at-hs256-0005'))
 # the HS256 issuer's token for carol, another session of that issuer than grace's
 HS_CAROL = hs256(access(sub='carol', jti='at-hs256-0007'))
 
+
+def of_role(claims):
+    """An access token's claims with the role a tick by role names (RFC 9068 §2.2.3.1)."""
+    return {**claims, 'roles': ['admin']}
+
+
+# the HS256 issuer's tokens for grace again: with the role and an hour to live, without it and two
+# hours, with it and half an hour, and two of one end, without it and with it
+HS_ROLE = hs256(of_role(access(jti='at-hs256-0008')))
+HS_NO_ROLE = hs256(access(exp=START + 2 * HOUR, jti='at-hs256-0009'))
+HS_ROLE_SOON = hs256(of_role(access(exp=START + HOUR // 2, jti='at-hs256-0010')))
+HS_TIE = hs256(access(jti='at-hs256-0011'))
+HS_TIE_ROLE = hs256(of_role(access(jti='at-hs256-0012')))
+
 # the key set's first issuer's tokens, under its one key: one its kid names, and one whose kid no key
 # names, which that key would verify
 SET_GRACE = hs256(access(SET['issuer'], jti='at-keys-0001'), SET_KEY)
@@ -573,6 +592,40 @@ def jwt_conversations():
              on(ticked(5, 1, jwt(ES_GRACE)), 'client'), on(notification(3, '1'), 'client'), on(result(5, 'null'), 'client'),
              on(ticked(7, 2, jwt(HS_GRACE)), 'client'), on(result(7, 'null'), 'client'),
              on(ticked(3, 3, jwt(HS_CAROL)), 'other'), on(result(3, 'null'), 'other')]),
+        # a session's data, as a notification to a role reads it: the answer to a tick goes after its
+        # notifications, so an answer with none before it shows that the role reached nobody
+        ('a notification to a role reaches the sessions whose data holds it, and neither one without it nor a subscription in no session',
+         ['11.3', '13.6', '13.10'], None, [
+             subscribe(1), result(1, 'null'),
+             subscribing(3, jwt(HS_ROLE)), result(3, 'null'),
+             subscribing(5, jwt(HS_CAROL)), result(5, 'null'),
+             tick_role(7, 1, 'admin'), notification(3, '1'), result(7, 'null')]),
+        # the second token's end is the later: the session keeps its data, whichever comes last
+        ('a JWT renewed without a role is no longer reached by it, though the first token is presented again after',
+         ['13.10'], None, [
+             subscribing(1, jwt(HS_ROLE)), result(1, 'null'),
+             tick_role(3, 1, 'admin'), notification(1, '1'), result(3, 'null'),
+             presenting(5, 'whoami', 'null', jwt(HS_NO_ROLE)), result(5, '"grace"'),
+             presenting(7, 'whoami', 'null', jwt(HS_ROLE)), result(7, '"grace"'),
+             tick_role(9, 2, 'admin'), result(9, 'null')]),
+        ('a JWT that ends sooner than its session gives it no data, though it comes last',
+         ['13.10'], None, [
+             subscribing(1, jwt(HS_NO_ROLE)), result(1, 'null'),
+             presenting(3, 'whoami', 'null', jwt(HS_ROLE_SOON)), result(3, '"grace"'),
+             tick_role(5, 1, 'admin'), result(5, 'null')]),
+        ('of two JWTs that end together, the one presented last gives its session\'s data',
+         ['13.10'], None, [
+             subscribing(1, jwt(HS_TIE_ROLE)), result(1, 'null'),
+             presenting(3, 'whoami', 'null', jwt(HS_TIE)), result(3, '"grace"'),
+             tick_role(5, 1, 'admin'), result(5, 'null'),
+             presenting(7, 'whoami', 'null', jwt(HS_TIE_ROLE)), result(7, '"grace"'),
+             tick_role(9, 2, 'admin'), notification(1, '2'), result(9, 'null')]),
+        ('a subscription held in its connection\'s session is reached by what the session holds as the notification goes',
+         ['11.3', '13.6'], None, [
+             login(1, 'ada'), result(1, '"ada"', OPENED), subscribe(3), result(3, 'null'),
+             login(5, 'bob'), result(5, '"bob"', OPENED),
+             tick_role(7, 1, 'ada'), result(7, 'null'),
+             tick_role(9, 2, 'bob'), notification(3, '2'), result(9, 'null')]),
         # the key set answers on the server's clock: a call presenting none, sent meanwhile, is answered first
         ('a call presenting none, sent while a JWT call resolves, is answered first', ['9.2'], None, [
             presenting(1, 'whoami', 'null', jwt(SET_GRACE)),
@@ -709,7 +762,6 @@ ELSEWHERE_BLOCK = '00 03 00 00'
 
 
 def elsewhere(call_id, procedure, value, carried=None):
-    # a request presenting ELSEWHERE, beside which its transport carried that credential, or none
     return {**presenting(call_id, procedure, value, ELSEWHERE_BLOCK), **({'carried': carried} if carried else {})}
 
 
@@ -1704,6 +1756,11 @@ def credentials_through_a_relay():
     # the HS256 issuer's tokens for carol: one that holds, and one an hour expired
     token = hs256(access(sub='carol', jti='at-relay-0001'))
     expired = hs256(access(sub='carol', exp=START - HOUR, iat=START - 2 * HOUR, jti='at-relay-0002'))
+    # one for the other audience alone, with the role and two hours to live, then two for both
+    # audiences: an hour to live without the role, and two hours with it
+    theirs = hs256(of_role(access(sub='carol', aud=other, exp=START + 2 * HOUR, jti='at-relay-0007')))
+    both = hs256(access(sub='carol', aud=[audience, other], jti='at-relay-0008'))
+    both_longer = hs256(of_role(access(sub='carol', aud=[audience, other], exp=START + 2 * HOUR, jti='at-relay-0009')))
     # a JWT whose aud holds a lone surrogate after the destination's audience, which names nothing,
     # and one whose aud array holds that string beside the audience, which is no array of strings
     lone = hs256(access(sub='carol', aud=audience + '\ud800', jti='at-relay-0003'))
@@ -1853,6 +1910,26 @@ def credentials_through_a_relay():
              opened('client'), opened('device'), *registered_as(DEVICE, audience),
              to(1, '"x"', jwt(token)), *crosses(1, 2, '"x"', leg_b_presenting(2, '"x"', as_jwt(token))),
              on(relayed(3, 'echo', '"y"'), 'client'), refused_with(3, SESSION_REQUIRED, CALL_IN_NO_SESSION)])),
+        # 13.10: this side refuses the token its relay verified for the destination, whose role and
+        # whose end would show in the tick and at the first token's end
+        with_relay({'verifies': True}, ('a JWT a relay verified for its destination alone gives nothing to its session: its role reaches no subscription, and its end moves none',
+         ['13.10', '14.3.1'], None, [
+             opened('client'), opened('device'), *registered_as(DEVICE, other),
+             on(subscribing(1, jwt(token)), 'client'), on(result(1, 'null'), 'client'),
+             to(3, '"x"', jwt(theirs)), *crosses(3, 2, '"x"', leg_b_presenting(2, '"x"', as_jwt(theirs))),
+             on(tick_role(5, 1, 'admin'), 'client'), on(result(5, 'null'), 'client'),
+             armed(HOUR_END), advance(HOUR_END),
+             on(failure(1, SESSION_REQUIRED, detail=CREDENTIAL_SESSION_ENDED), 'client')])),
+        with_relay({'verifies': True}, ('a JWT a relay verified that names this side\'s audience too moves its session: its role reaches the subscription, which ends with it',
+         ['13.10', '14.3.1'], None, [
+             opened('client'), opened('device'), *registered_as(DEVICE, other),
+             on(subscribing(1, jwt(both)), 'client'), on(result(1, 'null'), 'client'),
+             to(3, '"x"', jwt(both_longer)), *crosses(3, 2, '"x"', leg_b_presenting(2, '"x"', as_jwt(both_longer))),
+             on(tick_role(5, 1, 'admin'), 'client'), on(notification(1, '1'), 'client'), on(result(5, 'null'), 'client'),
+             armed(HOUR_END + HOUR * 1000), advance(HOUR_END),
+             on(json_request(7, 'echo', '"still"'), 'client'), on(result(7, '"still"'), 'client'),
+             armed(HOUR * 1000), advance(HOUR * 1000),
+             on(failure(1, SESSION_REQUIRED, detail=CREDENTIAL_SESSION_ENDED), 'client')])),
         # ACCESS_DENIED, never SESSION_REQUIRED, which would have the client withdraw a credential
         # that may hold (9.2, step 6)
         with_relay({'beforeRoute': 'requireSession'}, ('a relay whose admission is requireSession refuses every credential it forwards without verifying with ACCESS_DENIED, whatever leg A\'s connection\'s session',

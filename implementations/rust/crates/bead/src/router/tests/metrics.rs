@@ -13,18 +13,20 @@ use super::{
     Scripted, client::Notified, codes_of, failure_of, locked, notification_of, request_header_of,
     request_of, result_of, token,
 };
-use crate::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
-use crate::constants::{CredentialScheme, ProcedureKind, ProtocolCode, SERVER_CONNECTION_HANDLE};
+use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions};
 use crate::debug::{
     DebugDirection, DebugFilterSource, GivenFilter, TracedEnvelope, filter_envelope_debug,
 };
+use crate::envelope::constants::{
+    CredentialScheme, ProcedureKind, ProtocolCode, SERVER_CONNECTION_HANDLE,
+};
 use crate::envelope::{Credential, Envelope, EnvelopeHeader, ResultHeader};
-use crate::errors::CallError;
-use crate::identity::Procedure;
-use crate::metrics::{MetricsRegistry, MetricsRegistryOptions};
+use crate::failures::errors::CallError;
 use crate::router::client::RouterClientOptions;
 use crate::router::server::Call;
 use crate::router::types::RequestCredential;
+use crate::runtime::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
+use crate::service::identity::Procedure;
 use crate::testing::SteppingClock;
 use crate::testing::pair::echo;
 use crate::testing::scripted::Sending;
@@ -89,7 +91,7 @@ fn counted(registry: &MetricsRegistry) -> Scripted {
 fn call_of(
     scripted: &Scripted,
     request: RouterRequest,
-) -> Result<Call, crate::errors::ProgrammerError> {
+) -> Result<Call, crate::failures::errors::ProgrammerError> {
     let series = scripted
         .router
         .declare_requester(&echo())
@@ -536,7 +538,7 @@ async fn counts_a_call_whose_signal_ends_after_the_dispose_as_closed_failed_as_d
         let disposed = scripted.router.dispose();
 
         ending.cancel();
-        disposed.await;
+        disposed.await.expect("disposed");
 
         let ended = super::answered(waiting).await.expect_err("ended");
         // * a signal ended before its request's turn draws nothing, and is no call
@@ -738,7 +740,7 @@ impl Clock for Coarse {
         &self,
         schedule: Schedule,
         callback: TimerCallback,
-    ) -> Result<Arc<dyn Timer>, crate::errors::ProgrammerError> {
+    ) -> Result<Arc<dyn Timer>, crate::failures::errors::ProgrammerError> {
         self.fine.arm(schedule, callback)
     }
 

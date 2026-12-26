@@ -7,13 +7,13 @@ use bytes::Bytes;
 use super::{
     Scripted, TIMEOUT, answered, failure_of, request_header_of, request_of, result_of, token,
 };
-use crate::constants::{ProtocolCode, RouterSide};
+use crate::credentials::session_token::SessionToken;
+use crate::envelope::constants::{ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope};
-use crate::errors::CallError;
-use crate::failure::FailureOrigin;
+use crate::failures::errors::CallError;
+use crate::failures::failure::FailureOrigin;
 use crate::router::server::Call;
 use crate::router::types::{RequestCredential, RouterAnswer, TransportMessage};
-use crate::session_token::SessionToken;
 
 fn ask(scripted: &Scripted, credential: Option<RequestCredential>) -> Call {
     let mut request = request_of((None, TIMEOUT));
@@ -88,6 +88,64 @@ async fn fails_a_jwt_or_an_elsewhere_over_a_transport_not_secure_before_it_goes_
     assert_eq!(scripted.router.credential(), Some(jwt));
 }
 
+// debugging 9.3, 9.6: the call started, so what refuses it ends it
+#[tokio::test]
+async fn fails_a_call_with_what_its_transport_throws_as_it_is_asked_what_the_call_needs_nothing_sent_and_asks_nothing_of_one_that_presents_none()
+ {
+    let jwt = RequestCredential::Jwt("a.b.c".to_owned());
+    let elsewhere = RequestCredential::Elsewhere("Interop sub=ada".to_owned());
+
+    for (credential, (question, carries), fails) in [
+        (&RequestCredential::None, ("carries", true), false),
+        (&RequestCredential::None, ("is_secure", true), false),
+        (&jwt, ("carries", true), false),
+        (&jwt, ("is_secure", true), true),
+        (&elsewhere, ("carries", true), true),
+        (&elsewhere, ("is_secure", true), true),
+        // refused already, so asked no more
+        (&elsewhere, ("is_secure", false), true),
+    ] {
+        let case = format!("{question}, carries {carries}, fails {fails}");
+        let scripted = Scripted::new();
+
+        scripted.transport.carry(carries);
+        scripted.transport.set_broken(Some(question));
+
+        let call = ask(&scripted, Some(credential.clone()));
+
+        scripted.settle().await;
+        assert_eq!(
+            scripted.transport.sent().len(),
+            usize::from(!fails),
+            "{case}"
+        );
+        assert_eq!(scripted.codes(), Vec::<String>::new(), "{case}");
+
+        if !fails {
+            continue;
+        }
+
+        let outcome = answered(call).await;
+
+        assert!(
+            if carries {
+                matches!(
+                    &outcome,
+                    Err(CallError::Other(error))
+                        if error.to_string() == "a transport panicked: the transport broke"
+                )
+            } else {
+                matches!(
+                    &outcome,
+                    Err(CallError::Failure(failure))
+                        if failure.code() == ProtocolCode::DESTINATION_UNREACHABLE.get()
+                )
+            },
+            "{case}: {outcome:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn reports_bytes_that_are_not_an_envelope_and_an_envelope_of_a_kind_it_does_not_take() {
     let scripted = Scripted::new();
@@ -125,8 +183,8 @@ async fn dispose_lets_go_of_the_transport_rejects_what_still_waits_and_sends_not
     scripted
         .router
         .register_resolver((
-            &crate::identity::Procedure {
-                procedure_kind: Some(crate::constants::ProcedureKind::Command),
+            &crate::service::identity::Procedure {
+                procedure_kind: Some(crate::envelope::constants::ProcedureKind::Command),
                 ..crate::testing::pair::echo()
             },
             crate::router::core::Handler {
@@ -148,7 +206,7 @@ async fn dispose_lets_go_of_the_transport_rejects_what_still_waits_and_sends_not
     scripted.settle().await;
     assert_eq!(scripted.transport.listener_count(), 1);
     let sent = scripted.transport.sent().len();
-    scripted.router.dispose().await;
+    scripted.router.dispose().await.expect("disposed");
     scripted.transport.deliver(&result_of(1, None));
     assert!(matches!(
         answered(waiting).await,

@@ -10,29 +10,27 @@ import {
   FailureScope,
   ProtocolCode,
   TimeoutError,
-} from '../src/client/websocket-client';
-import { createHTTPClient } from '../src/client/http-client';
-import { createWorkerClient } from '../src/client/worker-client';
-import type { IClient } from '../src/client/types';
-import type { IWorkerLike } from '../src/transport/client/worker-transport-client';
-import type { IRouterDebugInfo } from '../src/router/client/types';
-import { EnvelopeKind } from '../src/router/shared/constants';
-import { createMetricsRegistry } from '../src/router/shared/metrics-registry';
-import type { INotificationRegistration, IReceivedFailure } from '../src/router/shared/types';
-import type { IHealth, ServerGauges } from '../src/server/health';
+} from '../src/websocket/websocket-client';
+import { createHTTPClient } from '../src/http/http-client';
+import { createWorkerClient } from '../src/worker/worker-client';
+import type { IClient } from '../src/client-types';
+import type { IWorkerLike } from '../src/worker/worker-transport-client';
+import type { IRouterDebugInfo } from '../src/router/client-types';
+import { EnvelopeKind } from '../src/envelope/constants';
+import { createMetricsRegistry } from '../src/debug/metrics-registry';
+import type { INotificationRegistration, IReceivedFailure } from '../src/router/types';
+import type { IHealth, ServerGauges } from '../src/health';
+import { createServiceClient } from '../src/service/service';
 import {
-  answererOf,
-  askerOf,
   BURST_CHANGES,
-  CALLS,
-  type ICall,
+  DemoProcedures,
   type IClaims,
-  NOTIFICATIONS,
+  IdentityProcedures,
   type Role,
 } from './procedures';
 import { drawGlyph, GLYPH_BYTES, GLYPH_SIDE } from './glyph';
 import { createQuietCalls, watchDebug } from './debug';
-import { SignUpProcedures } from './gen/typescript/demo/v1/sign_up_bead';
+import { SignUpProcedures } from './generated/demo/v1/sign_up_bead';
 import { mountPackages } from './packages';
 import { mountScenes } from './scenes';
 import { mountSides } from './sides';
@@ -97,7 +95,7 @@ const SCHEME_NAMES: Readonly<Record<number, string>> = Object.fromEntries(
 );
 
 /** The calls that read the server each second, which the logs and the metrics shown leave out. */
-const READS = [CALLS.stats.procedure, CALLS.metrics.procedure];
+const READS = [DemoProcedures.stats.procedure, DemoProcedures.metrics.procedure];
 
 const READ_NAMES = READS.map(({ procedureName }) => {
   return procedureName;
@@ -108,7 +106,11 @@ const READ_NAMES = READS.map(({ procedureName }) => {
  * which carries none of their names, shows one.
  */
 const PROCEDURE_NAMES: Readonly<Record<string, string>> = Object.fromEntries(
-  [...Object.values(CALLS), ...Object.values(SignUpProcedures)].map(({ procedure }) => {
+  [
+    ...Object.values(DemoProcedures),
+    ...Object.values(IdentityProcedures),
+    ...Object.values(SignUpProcedures),
+  ].map(({ procedure }) => {
     return [
       `${String(procedure.serviceId)}/${String(procedure.procedureId)}`,
       procedure.procedureName,
@@ -309,7 +311,7 @@ const forgedOf = (token: string): string => {
  */
 const tokenOf = async (role: Role): Promise<string> => {
   if (workerClient !== undefined) {
-    return services.getRequest(CALLS.token.procedure, { serializer: askerOf(CALLS.token) })(role)({
+    return identityProvider.request.token(role, {
       credential: { scheme: CredentialScheme.NONE },
     });
   }
@@ -478,33 +480,11 @@ const shown = {
   tabs: elementOf('tabs'),
 };
 
-const requestOf = <Request, Result>(call: ICall<Request, Result>) => {
-  return services.getRequest(call.procedure, { serializer: askerOf(call) });
-};
-
-const calls = {
-  ask: requestOf(CALLS.ask),
-  burst: requestOf(CALLS.burst),
-  download: requestOf(CALLS.download),
-  fail: requestOf(CALLS.fail),
-  increment: requestOf(CALLS.increment),
-  logout: requestOf(CALLS.logout),
-  metrics: requestOf(CALLS.metrics),
-  read: requestOf(CALLS.read),
-  slow: requestOf(CALLS.slow),
-  stats: requestOf(CALLS.stats),
-  upload: requestOf(CALLS.upload),
-  whoami: requestOf(CALLS.whoami),
-};
-// the counter's state, paced: the next value comes once the last one is shown
-const subscribe = services.getNotification(CALLS.counter.procedure, {
-  serializer: { ...askerOf(CALLS.counter), decodeNotification: NOTIFICATIONS.decode },
-  window: 1,
-});
-// the signal, pushed each time: the page merges it itself
-const subscribeChanged = services.getNotification(CALLS.changed.procedure, {
-  serializer: { ...askerOf(CALLS.changed), decodeNotification: NOTIFICATIONS.decode },
-});
+// the counter's state, paced: the next value comes once the last one is shown; the signal, pushed
+// each time: the page merges it itself
+const demo = createServiceClient(DemoProcedures, client, { windows: { counter: 1 } });
+const { notifications, request: calls } = demo;
+const identityProvider = createServiceClient(IdentityProcedures, client);
 // what the counter's subscription and the signal's brought, since the last burst
 const heard = { reads: 0, signals: 0, values: 0 };
 // the subscriptions held, by procedure, until the page or the server ends them
@@ -521,13 +501,12 @@ const readChanged = mergedOf(async () => {
   showHeard();
 
   try {
-    shown.counter.textContent = await calls.read('')();
+    shown.counter.textContent = await calls.read('');
   } catch (reason) {
     shown.counterOutcome.textContent = `read refused: ${reasonOf(reason)}`;
   }
 });
 
-// the calls that read the server, which the logs leave out
 const isQuiet = createQuietCalls(READS);
 
 // each exposition's last text, written in its <details> while it is open
@@ -684,7 +663,7 @@ const PUBLIC = Object.freeze({ credential: { scheme: CredentialScheme.NONE }, ti
 // read once at a time, however often the timer asks
 const refreshStats = mergedOf(async () => {
   try {
-    showStats(JSON.parse(await calls.stats('')(PUBLIC)) as IServerStats);
+    showStats(JSON.parse(await calls.stats('', PUBLIC)) as IServerStats);
   } catch (reason) {
     shown.health.dataset['status'] = 'unread';
     shown.health.textContent = `unread: ${reasonOf(reason)}`;
@@ -699,7 +678,7 @@ const refreshMetrics = mergedOf(async () => {
   showExposition(shown.clientExposition, mine);
 
   try {
-    const theirs = await calls.metrics('')(PUBLIC);
+    const theirs = await calls.metrics('', PUBLIC);
     const rows = metricsOf(theirs, READ_NAMES);
 
     showAnswered(answeredOf(rows));
@@ -784,7 +763,7 @@ const markStep = (step: string): void => {
 const logIn = async (token: string): Promise<string> => {
   client.router.credential = { scheme: CredentialScheme.JWT, token };
 
-  const identity = JSON.parse(await calls.whoami('')()) as IIdentity;
+  const identity = JSON.parse(await calls.whoami('')) as IIdentity;
 
   showIdentity(identity);
 
@@ -803,13 +782,13 @@ const forget = (procedureId: number): void => {
 /** What each button does, and what it says once done. */
 const ACTIONS: Readonly<Record<string, () => Promise<string>>> = Object.freeze({
   ask: async () => {
-    return `the server asked the client its time, which answered ${await calls.ask('')()}`;
+    return `the server asked the client its time, which answered ${await calls.ask('')}`;
   },
   burst: async () => {
     Object.assign(heard, { reads: 0, signals: 0, values: 0 });
     showHeard();
 
-    const value = await calls.burst('')();
+    const value = await calls.burst('');
 
     if (registrations.size > 0) {
       markStep('burst');
@@ -825,25 +804,25 @@ const ACTIONS: Readonly<Record<string, () => Promise<string>>> = Object.freeze({
     return Promise.resolve('cancel asked');
   },
   download: async () => {
-    const bytes = await calls.download('')({ timeout: 60_000 });
+    const bytes = await calls.download('', { timeout: 60_000 });
 
     showGlyph(bytes, 'received from the server');
 
     return `a glyph received, ${numbers.format(bytes.length)} bytes, SHA-256 ${(await digestOf(bytes)).slice(0, 16)}…`;
   },
   fail: () => {
-    return calls.fail('')();
+    return calls.fail('');
   },
   forged: async () => {
     return logIn(forgedOf(await tokenOf('reader')));
   },
   increment: async () => {
-    return `counter at ${await calls.increment('')()}`;
+    return `counter at ${await calls.increment('')}`;
   },
   logout: async () => {
     // a token withdrawn holds no session to end: the page forgets it alone, in writing
     if (!client.router.isCredentialWithdrawn) {
-      await calls.logout('')();
+      await calls.logout('');
     }
 
     client.router.credential = undefined;
@@ -852,7 +831,7 @@ const ACTIONS: Readonly<Record<string, () => Promise<string>>> = Object.freeze({
     return 'logged out: the server ended the session and its subscriptions, and the page forgot its token';
   },
   read: async () => {
-    return `counter at ${await calls.read('')()}`;
+    return `counter at ${await calls.read('')}`;
   },
   reader: async () => {
     return logIn(await tokenOf('reader'));
@@ -863,7 +842,7 @@ const ACTIONS: Readonly<Record<string, () => Promise<string>>> = Object.freeze({
     slowCall = controller;
 
     const waited = await calls
-      .slow('')({ signal: controller.signal, timeout: 30_000 })
+      .slow('', { signal: controller.signal, timeout: 30_000 })
       .catch((reason: unknown) => {
         // a slow call cancelled is the third step done, and still a refusal to show
         if (reason instanceof CancelError) {
@@ -891,31 +870,31 @@ const ACTIONS: Readonly<Record<string, () => Promise<string>>> = Object.freeze({
     }
 
     const [values, signals] = await Promise.all([
-      subscribe('', (value) => {
+      notifications.counter('', (value) => {
         heard.values += 1;
         shown.counter.textContent = value;
         showHeard();
-      })(),
-      subscribeChanged('', () => {
+      }),
+      notifications.changed('', () => {
         heard.signals += 1;
         showHeard();
         readChanged();
-      })(),
+      }),
     ]);
 
-    registrations.set(CALLS.counter.procedure.procedureId, values);
-    registrations.set(CALLS.changed.procedure.procedureId, signals);
+    registrations.set(DemoProcedures.counter.procedure.procedureId, values);
+    registrations.set(DemoProcedures.changed.procedure.procedureId, signals);
     shown.subscribe.textContent = 'Unsubscribe';
 
     return 'subscribed: to the counter, paced, and to its signal, which the page merges';
   },
   timeout: async () => {
-    return `answered after ${numbers.format(Number(await calls.slow('')({ timeout: 1_000 })))} ms`;
+    return `answered after ${numbers.format(Number(await calls.slow('', { timeout: 1_000 })))} ms`;
   },
   upload: async () => {
     const payload = drawGlyph();
     const [theirs, mine] = await Promise.all([
-      calls.upload(payload)({ timeout: 60_000 }),
+      calls.upload(payload, { timeout: 60_000 }),
       digestOf(payload),
     ]);
 
@@ -939,11 +918,9 @@ const ACTIONS: Readonly<Record<string, () => Promise<string>>> = Object.freeze({
 });
 
 // the server asks the client its time, by a command
-services.getCommandResolver(CALLS.clock.procedure, { serializer: answererOf(CALLS.clock) })(
-  (_request, response) => {
-    return response(new Date().toLocaleTimeString('en-CA'));
-  }
-);
+demo.on('clock', (_request, response) => {
+  return response(new Date().toLocaleTimeString('en-CA'));
+});
 
 // * Bead's mascot, in the bar: one face while a scene is read, and a call's end shows on it
 const mascot = mountMascot({ sections: 'main .scene > section' });
@@ -1092,7 +1069,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-a
           ? `connected, ${transport === 'http' ? 'HTTP' : 'WebSocket'} on ${location.host}${pathname}`
           : isShared
             ? 'connected, in a Web Worker the tabs share'
-            : 'connected, in this page’s Web Worker'
+            : "connected, in this page's Web Worker"
     );
   },
   (reason: unknown) => {

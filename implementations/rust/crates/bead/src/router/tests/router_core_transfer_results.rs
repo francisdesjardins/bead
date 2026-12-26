@@ -9,11 +9,11 @@ use super::router_core_requester::credit;
 use super::router_core_sending_edges::asked;
 use super::router_core_transfer_edges::{limits, serving};
 use super::router_core_transfer_refusals::{pattern, reports};
-use crate::constants::ProtocolCode;
+use crate::credentials::session_token::SessionToken;
+use crate::envelope::constants::ProtocolCode;
 use crate::envelope::{Credential, Envelope, ResultHeader};
-use crate::errors::CallError;
+use crate::failures::errors::CallError;
 use crate::router::types::RouterAnswer;
-use crate::session_token::SessionToken;
 use crate::testing::core_port::scripted_header;
 use crate::testing::scripted;
 

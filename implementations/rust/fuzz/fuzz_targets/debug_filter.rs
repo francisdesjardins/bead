@@ -3,9 +3,9 @@
 
 #![no_main]
 
+use bead::internal::{CallAsked, EnvelopeAsked, FilterKeeper};
 use bead::{
-    CallAsked, DebugDirection, DebugFilterSource, DebugType, EnvelopeAsked, EnvelopeKind,
-    FilterKeeper, GivenFilter, parse_debug_filter,
+    DebugDirection, DebugFilterSource, DebugType, EnvelopeKind, GivenFilter, parse_debug_filter,
 };
 use libfuzzer_sys::fuzz_target;
 

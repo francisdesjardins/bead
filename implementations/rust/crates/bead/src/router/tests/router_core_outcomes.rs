@@ -8,14 +8,14 @@ use tokio_util::sync::CancellationToken;
 
 use super::router_core_requester::{failed, quiet};
 use super::{Handed, keeping, locked, result_of};
-use crate::constants::{FailureScope, ProtocolCode, RouterSide};
-use crate::duration::NEVER;
+use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions};
+use crate::envelope::constants::{FailureScope, ProtocolCode, RouterSide};
 use crate::envelope::{Envelope, NotificationHeader};
-use crate::errors::CallError;
-use crate::failure::Failure;
-use crate::metrics::{MetricsRegistry, MetricsRegistryOptions};
+use crate::failures::errors::CallError;
+use crate::failures::failure::Failure;
 use crate::router::core::{self as router_core, Handler};
 use crate::router::types::{RouterAnswer, RouterLimitsOptions};
+use crate::runtime::duration::NEVER;
 use crate::testing::core_port::{Peer, completed, error_of, request_of, scripted_header};
 
 async fn serving(maximum_payload_bytes: Option<u64>) -> (Peer, Handed) {
@@ -35,7 +35,7 @@ async fn serving(maximum_payload_bytes: Option<u64>) -> (Peer, Handed) {
                         forwards_credentials: false,
                         notifies: false,
                     },
-                    None,
+                    (None, &state.core.disposal),
                 ),
             )
             .expect("echo registered");

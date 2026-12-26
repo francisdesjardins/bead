@@ -6,8 +6,8 @@ use tokio::sync::oneshot;
 
 use super::locked;
 use super::router_core_sessions::{failures, receive, request, serving, session};
-use crate::constants::ProtocolCode;
 use crate::envelope::Credential;
+use crate::envelope::constants::ProtocolCode;
 use crate::router::core::{Resolution, Resolved, Unresolved};
 
 fn broken(message: &str) -> Unresolved {
@@ -40,7 +40,7 @@ async fn reports(peer: &crate::testing::core_port::Peer) -> Vec<(String, bool)> 
                     assert_eq!(handle.as_ref(), "a");
                     (
                         error.to_string(),
-                        matches!(error, crate::router::types::RouterError::Other(error) if error.downcast_ref::<crate::errors::ProgrammerError>().is_some()),
+                        matches!(error, crate::router::types::RouterError::Other(error) if error.downcast_ref::<crate::failures::errors::ProgrammerError>().is_some()),
                     )
                 })
                 .collect()

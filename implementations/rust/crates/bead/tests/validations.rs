@@ -56,6 +56,7 @@ struct Detail {
     detail: String,
     write: Option<Write>,
     read: Option<Read>,
+    line: Option<String>,
 }
 
 fn violation_of(written: &Written) -> Violation {
@@ -84,10 +85,9 @@ fn play(entry: &Detail) -> Result<(), Failed> {
     }
 
     if let Some(read) = &entry.read {
-        let got = violations_of(
-            &Failure::protocol(ProtocolCode::PAYLOAD_INVALID, RouterSide::Client)
-                .saying(entry.detail.as_str()),
-        );
+        let failure = Failure::protocol(ProtocolCode::PAYLOAD_INVALID, RouterSide::Client)
+            .saying(entry.detail.as_str());
+        let got = violations_of(&failure);
         let violations: Vec<Violation> = read.violations.iter().map(violation_of).collect();
 
         if got.violations != violations
@@ -95,6 +95,16 @@ fn play(entry: &Detail) -> Result<(), Failed> {
             || got.stopped != read.stopped.unwrap_or(false)
         {
             return Err(format!("read {got:?}").into());
+        }
+
+        let line = entry.line.as_deref().unwrap_or_default();
+        let message = failure.to_string();
+        let shown = message
+            .split_once("PAYLOAD_INVALID")
+            .map_or("", |(_, shown)| shown);
+
+        if shown.strip_prefix(": ").unwrap_or(shown) != line {
+            return Err(format!("the message shows {shown:?}").into());
         }
     }
 

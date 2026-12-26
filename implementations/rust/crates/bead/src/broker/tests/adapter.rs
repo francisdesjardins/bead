@@ -10,7 +10,7 @@ use crate::broker::adapter::{
     BrokerCapabilities, BrokerDown, BrokerError, BrokerListener, BrokerMessage,
     BrokerMessageOptions, BrokerPublication,
 };
-use crate::errors::ProgrammerError;
+use crate::failures::errors::ProgrammerError;
 
 fn publication() -> BrokerPublication {
     BrokerPublication::new(["bead", "i", "ada"], Bytes::from_static(b"private payload"))

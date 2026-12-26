@@ -901,11 +901,11 @@ public sealed class TransportsTests
 
     // what the server's transport reported of its own: its message, the connection it came on, and
     // the index of the step before which it was first seen, none until the next step starts
-    private sealed class TransportError(string message, string connectionHandle)
+    private sealed class TransportError(string message, string? connectionHandle)
     {
         public string Message { get; } = message;
 
-        public string ConnectionHandle { get; } = connectionHandle;
+        public string? ConnectionHandle { get; } = connectionHandle;
 
         public int? Step { get; set; }
     }
@@ -1163,7 +1163,7 @@ public sealed class TransportsTests
             var on = _handles.FirstOrDefault((named) =>
             {
                 return named.Value == error.ConnectionHandle;
-            }).Key ?? (error.ConnectionHandle.Length == 0 ? "no connection" : ExchangeOf(error.ConnectionHandle));
+            }).Key ?? (error.ConnectionHandle is null ? "no connection" : ExchangeOf(error.ConnectionHandle));
             var seen = error.Step is { } step ? $", seen once {step} steps were taken" : "";
 
             return $"\"{error.Message}\" on {on}{seen}";

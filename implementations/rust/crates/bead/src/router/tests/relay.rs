@@ -48,7 +48,7 @@ async fn answers_by_itself_a_call_a_router_hands_it_unasked_as_a_resolver_does()
         locked(&answers.0).last(),
         Some(&RouterAnswer::Result(Bytes::from_static(&[9])))
     );
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[test]
@@ -177,7 +177,7 @@ async fn passes_nothing_on_to_a_connection_of_its_own_that_takes_no_request_of_t
         *locked(&answers.0),
         [RouterAnswer::Result(Bytes::from_static(&[8]))]
     );
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -264,7 +264,7 @@ async fn leaves_a_connection_of_its_own_unreachable_once_it_closed_until_registe
         [first(), another]
     );
     assert_eq!(locked(&target.asked).len(), 1);
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -314,8 +314,8 @@ async fn answers_leg_a_payload_too_large_the_relays_own_and_not_reported_for_a_j
     assert_eq!(*locked(&answers.0), [RouterAnswer::Failure(Failure::protocol(ProtocolCode::PAYLOAD_TOO_LARGE, RouterSide::Server).saying("a payload of 100 bytes goes as a transfer, whose opening's header of 1024 bytes passes 1020").record())]);
     assert_eq!(leg_b.transport.sent(), Vec::new());
     assert_eq!(served.reported(), Vec::<String>::new());
-    leg_b.router.dispose().await;
-    served.router.dispose().await;
+    leg_b.router.dispose().await.expect("disposed");
+    served.router.dispose().await.expect("disposed");
 }
 
 use core::time::Duration;
@@ -326,12 +326,11 @@ use tokio::sync::oneshot;
 
 use super::locked;
 use super::server::{Served, first, second};
-use crate::constants::{FailureScope, ProtocolCode, RouterSide};
-use crate::duration::NEVER;
+use crate::credentials::admissions::BeforeRequest;
+use crate::envelope::constants::{FailureScope, ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope, FailureRecord, RequestHeader, ResultHeader};
-use crate::errors::{CallError, ProgrammerError};
-use crate::failure::Failure;
-use crate::router::admissions::BeforeRequest;
+use crate::failures::errors::{CallError, ProgrammerError};
+use crate::failures::failure::Failure;
 use crate::router::core::{AdmissionRequest, Answerer, Handler, RequestResolverProps};
 use crate::router::relay::{
     self, Destination, DestinationOptions, DestinationRegistration, Relay, RelayLeg, RelayOptions,
@@ -341,6 +340,7 @@ use crate::router::server::{Call, RouterServerOptions};
 use crate::router::types::{
     BoxFuture, RouterAnswer, RouterLimits, RouterLimitsOptions, RouterResult, Signal, limits_of,
 };
+use crate::runtime::duration::NEVER;
 
 #[derive(Debug)]
 struct Target {
@@ -535,7 +535,7 @@ async fn relays_nothing_while_no_destination_is_registered_and_every_destination
         .run(|state| assert!(relay::handler_of(state, 7).is_none()))
         .await
         .expect("no relay");
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -596,7 +596,7 @@ async fn asks_before_route_first_then_whether_the_destination_is_known_then_refu
             (first(), Some(7))
         ]
     );
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -611,7 +611,7 @@ async fn admits_nobody_without_before_route_throws_what_before_route_throws_and_
         denied.detail(),
         "this relay admits nobody: it has no beforeRoute"
     );
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
     let (served, relay) = fixture(&RelayOptions {
         before_route: Some(BeforeRequest::new(|_| panic!("no routing today"), None)),
         ..RelayOptions::default()
@@ -622,7 +622,7 @@ async fn admits_nobody_without_before_route_throws_what_before_route_throws_and_
     let error = handler.admit.as_ref().expect("admission")(&admission(header(1, 7)))
         .expect_err("the error goes on");
     assert!(error.to_string().contains("no routing today"));
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
     for failure in [
         Failure::protocol(ProtocolCode::PAYLOAD_TOO_LARGE, RouterSide::Server),
         Failure::protocol(ProtocolCode::ACCESS_DENIED, RouterSide::Client),
@@ -694,7 +694,7 @@ async fn holds_a_payload_to_the_smaller_of_the_two_legs_limits_and_to_one_envelo
         handler(&served, 11).await.maximum_payload_bytes,
         Some(served.router.limits().maximum_payload_bytes)
     );
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -749,7 +749,7 @@ async fn asks_leg_b_the_same_service_and_procedure_with_the_payloads_bytes_leg_a
         );
         drop(asked);
     }
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -814,7 +814,7 @@ async fn registers_a_destination_given_or_drawn_never_0_nor_one_taken_lists_them
         [drawn, 7]
     );
     assert!(again.unregister());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -834,7 +834,7 @@ async fn binds_a_call_to_its_destination_as_it_opens_one_registered_in_its_place
         (locked(&before.asked).len(), locked(&after.asked).len()),
         (1, 0)
     );
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -875,7 +875,7 @@ async fn waits_on_leg_b_as_long_as_the_destination_says_the_relays_timeout_at_mo
                 .await
                 .expect("bounded");
         }
-        served.router.dispose().await;
+        served.router.dispose().await.expect("disposed");
     }
     assert_eq!(
         locked(&target.asked)
@@ -946,7 +946,7 @@ async fn lists_whether_each_destinations_connection_closed_as_its_registration_s
             },
         ]
     );
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -971,7 +971,7 @@ async fn registers_a_connection_its_router_no_longer_holds_closed_and_forwards_n
         [RouterAnswer::Failure(refused.record())]
     );
     assert_eq!(served.transport.take(), Vec::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -1013,7 +1013,7 @@ async fn refuses_an_id_taken_while_the_close_of_its_connection_is_not_heard_yet_
             label: None
         }]
     );
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -1032,7 +1032,7 @@ async fn forwards_a_credential_unresolved_unless_it_verifies_as_each_of_its_hand
                 !verifies
             );
         }
-        served.router.dispose().await;
+        served.router.dispose().await.expect("disposed");
     }
 }
 
@@ -1048,7 +1048,7 @@ async fn counts_its_destinations_those_whose_connection_closed_among_them_and_ke
     assert_eq!(gauges.counts["destinations"], 3);
     assert_eq!(gauges.counts["closedDestinations"], 1);
     assert_eq!(gauges.connection_handles, std::collections::BTreeSet::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -1085,7 +1085,7 @@ async fn passes_on_a_failure_of_the_targets_one_relay_more_saturated_at_255_as_i
     }
     assert_eq!(*locked(&answers.0), expected);
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -1112,7 +1112,7 @@ async fn answers_nothing_once_leg_a_ended_leg_b_cancelled_by_the_same_signal_rej
             .is_cancelled()
     );
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -1204,7 +1204,7 @@ async fn presents_on_leg_b_what_leg_a_does_a_jwts_same_bytes_an_elsewhere_with_w
         locked(&answers.0)[4..],
         vec![RouterAnswer::Result(Bytes::from_static(&[8])); 4]
     );
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -1308,7 +1308,7 @@ async fn takes_the_place_of_the_registration_it_replaces_at_once_which_takes_not
     )
     .expect_err("a registration taken out");
     assert_eq!(relay::destinations(&relay), Vec::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -1350,7 +1350,7 @@ async fn asks_a_connection_of_its_own_by_its_own_routers_request_naming_that_con
         [RouterAnswer::Result(Bytes::from_static(&[8]))]
     );
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[derive(Debug, Default)]
@@ -1433,7 +1433,7 @@ async fn keeps_the_first_response_error_when_its_detail_free_fallback_succeeds_o
         assert_eq!(reason.to_string(), "private response failure");
         assert_eq!(locked(&target.asked).len(), 1);
         assert_eq!(served.reported(), Vec::<String>::new());
-        served.router.dispose().await;
+        served.router.dispose().await.expect("disposed");
     }
 }
 
@@ -1559,7 +1559,7 @@ async fn passes_on_a_limit_of_leg_bs_before_the_hand_off_as_its_own_and_tells_a_
             .collect();
         assert_eq!(reported, if reports { vec![reason] } else { Vec::new() });
     }
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -1592,19 +1592,19 @@ async fn takes_the_audience_each_destination_verifies_gives_the_set_of_them_and_
     consumer.accepts("pub fn audience() -> bead::DestinationOptions { let mut options = bead::DestinationOptions::default(); options.audience = Some(String::from(\"bead-other\")); options }");
     consumer.refuses("pub fn audience() -> bead::DestinationOptions { let mut options = bead::DestinationOptions::default(); options.audience = Some(vec![0xd800_u16]); options }", ("E0308", "mismatched types"));
     assert_eq!(relay::destinations(&relay).len(), 4);
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 fn jwt(audience: &serde_json::Value) -> Credential {
     Credential::Jwt(Bytes::from(format!(
         "{}.{}.{}",
-        crate::base64url::encode(br#"{"alg":"HS256"}"#),
-        crate::base64url::encode(
+        crate::runtime::base64url::encode(br#"{"alg":"HS256"}"#),
+        crate::runtime::base64url::encode(
             serde_json::json!({ "aud": audience })
                 .to_string()
                 .as_bytes()
         ),
-        crate::base64url::encode(b"signature")
+        crate::runtime::base64url::encode(b"signature")
     )))
 }
 
@@ -1707,7 +1707,7 @@ async fn refuses_bearer_credentials_when_a_destination_supplies_no_carriage_meta
     }
     assert_eq!(locked(&answers.0).len(), 4);
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -1797,7 +1797,7 @@ async fn answers_a_call_leg_b_cannot_carry_destination_unreachable_nothing_tried
         }
     }
     assert_eq!(served.transport.take(), Vec::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -1837,7 +1837,7 @@ async fn answers_an_elsewhere_whose_transport_carried_nothing_destination_unreac
             );
         }
     }
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -1895,7 +1895,7 @@ async fn counts_elsewhere_in_leg_bs_payload_bound_and_forwards_its_carried_crede
         ))
     );
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -1945,8 +1945,8 @@ async fn answers_an_elsewhere_destination_unreachable_over_a_leg_b_whose_upgrade
     );
     assert_eq!(served.reported(), Vec::<String>::new());
     assert_eq!(leg_b.codes(), Vec::<String>::new());
-    leg_b.router.dispose().await;
-    served.router.dispose().await;
+    leg_b.router.dispose().await.expect("disposed");
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -2024,7 +2024,7 @@ async fn holds_a_payload_to_what_one_envelope_holds_behind_leg_bs_header_with_it
     );
     assert_eq!(locked(&target.asked).len(), 2);
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 // spec 9.2, 14.3
@@ -2035,7 +2035,7 @@ async fn holds_a_payload_to_what_one_envelope_holds_behind_leg_bs_header_with_it
 )]
 async fn passes_on_to_every_requester_the_capacity_exceeded_a_destination_answers_once_the_resolvers_one_requester_s_cancels_leave_running_fill_twice_its_maximum_answering_calls_on_leg_b()
  {
-    use crate::clock::SharedClock;
+    use crate::runtime::clock::SharedClock;
     use crate::server::ServerOptions;
     use crate::testing::pair::{Pair, PairOptions, echo};
 

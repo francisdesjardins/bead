@@ -127,8 +127,8 @@ the id MQTT 5's broker ties to it. Each platform carries one its own way:
 ### One type, one name, three members
 
 **Every side has one TLS type, which its direct clients and its broker adapters take alike**, as
-`tls`: `ITlsOptions` on the TypeScript side, in `src/transport/shared/types.ts`, its rules in
-`src/transport/shared/tls.ts`; `TlsOptions` on the C# side, a sealed record of `Bead.Core`; and
+`tls`: `ITlsOptions` on the TypeScript side, in `src/transport/types.ts`, its rules in
+`src/net/tls.ts`; `TlsOptions` on the C# side, a sealed record of `Bead.Core`; and
 `TlsOptions` on the Rust side, `#[non_exhaustive]`, `Default` and `Clone`, in `net/tls.rs`, at the
 crate's root under `websocket`, `http` or `mqtt`. It is one `same` row of `tools/names.tsv`. The
 options that take it are the WebSocket and HTTP transport clients', and the MQTT 5 and AMQP 1.0
@@ -220,7 +220,7 @@ decision of its own.
 ### Each side
 
 - **TypeScript**: over a WebSocket, `tls` goes to a ws-shaped constructor's options as `ca`, `cert`
-  and `key`. Over HTTP, undici is an optional peer dependency, `^8`, as mqtt and rhea are: given
+  and `key`. Over HTTP, undici is an optional peer dependency, as mqtt and rhea are: given
   `tls`, the client calls undici's own `fetch` through its own `Agent({ connect: { ca, cert, key }
   })`, never an npm `Agent` inside Node's global `fetch`. Where undici does not resolve, by
   `createRequire(import.meta.url).resolve` reached through `process.getBuiltinModule`, the client is

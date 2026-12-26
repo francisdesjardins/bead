@@ -248,9 +248,10 @@ function buildModule(example, from) {
   // checked first because the JSX probe below reads `Promise<boolean>` inside one as an element
   // and would bury the whole block in a function, where it fails as TS1234 rather than as itself.
   const ambient = /^\s*declare\s+(?:module|global)\b/m.test(code);
-  // Hooks and JSX only make sense inside a component; `await` only inside an async function.
+  // Hooks and JSX only make sense inside a component. `await` goes in an async function, but for an
+  // example that writes its imports: they are legal at the top level alone, where a module awaits too.
   const component = !ambient && (/\buse[A-Z]/.test(code) || /<[A-Za-z]/.test(code));
-  const topLevelAwait = !ambient && !component && /\bawait\b/.test(code);
+  const isWrapped = !ambient && !component && !selfImporting && /\bawait\b/.test(code);
   const name = example.symbol.replace(/\W/g, '');
 
   const header = [
@@ -266,7 +267,7 @@ function buildModule(example, from) {
   // `async` too: some examples show a component *and* the awaited call driving it.
   const body = component
     ? `export async function Example_${name}() {\n${code}\n  return null;\n}`
-    : topLevelAwait
+    : isWrapped
       ? `export async function example_${name}() {\n${code}\n}`
       : code;
 

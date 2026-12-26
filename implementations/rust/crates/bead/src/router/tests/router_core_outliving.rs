@@ -9,10 +9,10 @@ use tokio::sync::oneshot;
 
 use super::router_core_sessions::{receive, session};
 use super::{Handed, cancel_of, locked};
-use crate::constants::{CredentialScheme, ProtocolCode, RouterSide};
+use crate::envelope::constants::{CredentialScheme, ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope, RequestHeader};
-use crate::errors::{CallError, ResolverError};
-use crate::failure::Failure;
+use crate::failures::errors::{CallError, ResolverError};
+use crate::failures::failure::Failure;
 use crate::router::core::{self as router_core, Handler, Resolution, ResolveFn, Resolved};
 use crate::router::types::{RouterAnswer, RouterError, RouterLimitsOptions, SignalReason};
 use crate::testing::core_port::{Peer, State, scripted_header};
@@ -133,8 +133,11 @@ impl Holding {
 async fn registered(peer: &Peer, handler: Handler) {
     peer.owner
         .run(move |state| {
-            router_core::register_resolver(&state.core.resolvers, (&echo(), handler, None))
-                .expect("echo registered");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&echo(), handler, (None, &state.core.disposal)),
+            )
+            .expect("echo registered");
         })
         .await
         .expect("the port ready");
@@ -519,7 +522,7 @@ async fn holds_a_call_cancelled_while_its_credential_resolves_among_the_calls_it
 
                         Box::pin(async { Ok(()) })
                     })),
-                    None,
+                    (None, &state.core.disposal),
                 ),
             )
             .expect("echo registered");

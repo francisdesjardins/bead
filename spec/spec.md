@@ -20,7 +20,7 @@ to one meaning of `advance`. The why of each rule is in the decisions:
 - [0010](../docs/decisions/0010-a-request-presents-a-credential-of-a-scheme.md): a credential and
   its session, section 13;
 - [0011](../docs/decisions/0011-every-side-takes-its-time-from-a-clock-it-is-given.md): the clock a
-  side runs on;
+  side runs on, and a timer it refuses, sections 10.3, 12.8, 12.9, 13.7 and 13.10;
 - [0012](../docs/decisions/0012-a-listen-held-is-not-silence.md): a connection's timeouts, sections
   13 and 15;
 - [0014](../docs/decisions/0014-every-place-that-takes-a-duration-is-a-row-of-one-file.md): a
@@ -40,7 +40,7 @@ to one meaning of `advance`. The why of each rule is in the decisions:
 - [0022](../docs/decisions/0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md):
   the blueprint, the interop's files and their schema, sections 16 and 17;
 - [0023](../docs/decisions/0023-a-transport-goes-on-through-its-listeners-throw-and-takes-nothing-new-as-it-stops.md):
-  a transport's listener that throws, and its stop, section 15;
+  a listener that throws, sections 9.0 and 15.1, and a transport's stop, section 15;
 - [0024](../docs/decisions/0024-a-server-takes-the-loopbacks-names-ip-literals-and-the-hosts-it-is-told.md):
   a server's hosts, the address it listens on, and a request's authority, section 15;
 - [0025](../docs/decisions/0025-a-transport-draws-each-connections-handle-and-gives-none-twice.md): a
@@ -111,11 +111,11 @@ to one meaning of `advance`. The why of each rule is in the decisions:
   a client's dispose, which lets its router finish, then ends its transport for good, section
   15.15;
 - [0060](../docs/decisions/0060-a-failures-detail-goes-into-its-errors-message-escaped-as-a-json-string-holds-it.md):
-  a failure's detail in its error's message, section 7.7;
+  a failure's detail in its error's message, sections 7.7 and 7.8;
 - [0062](../docs/decisions/0062-a-server-takes-several-transports-through-one.md): the joined
   transport, and a list's refusals judged rule by rule, section 15.14.
 
-**Version: 0.22.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
+**Version: 0.23.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
 conformance files repeats it as its `specVersion`, and follows its schema in
 [`schemas/`](schemas/). It moves by [Semantic Versioning](https://semver.org/spec/v2.0.0.html) at
 0.x, without pre-releases
@@ -348,14 +348,39 @@ apart from its problem's `detail`, in its `errors` (`transcoding.md` section 7.4
 Where it gives none, the words are the side's own, and every side writes those its conformance
 files give.
 
-7.7. A side writes a failure's detail, escaped, into the message of the error that is that
-failure, so that whoever logs or prints that message writes one line, and no terminal acts on a
-peer's control sequence ([CWE-117](https://cwe.mitre.org/data/definitions/117.html),
-[CWE-150](https://cwe.mitre.org/data/definitions/150.html)). It escapes the detail as section
-17.7 writes a string between its quotation marks, and writes U+007F to U+009F, U+2028, U+2029,
-U+202A to U+202E and U+2066 to U+2069 as `\u` and four lower-case hexadecimal digits too, so
-that a JSON reader reads the detail back between quotation marks. The error keeps the detail as
-it is.
+7.7. A side writes a failure's detail into the message of the error that is that failure, so that
+whoever logs or prints that message writes one line, and no terminal acts on a peer's control
+sequence ([CWE-117](https://cwe.mitre.org/data/definitions/117.html),
+[CWE-150](https://cwe.mitre.org/data/definitions/150.html)). A `PAYLOAD_INVALID`'s detail that gives
+a violation or a closing line (section 18.7) is written as section 7.8 has it, unless a text other
+than one U+000A follows its closing line. That detail and any other are written escaped, whole: as
+section 17.7 writes a string between its quotation marks, with U+007F to U+009F, U+2028, U+2029,
+U+202A to U+202E and U+2066 to U+2069 as `\u` and four lower-case hexadecimal digits too, so that a
+JSON reader reads the detail back between quotation marks. The error keeps the detail as it is. The
+message is for a person: a program reads the failure's code, and `PAYLOAD_INVALID`'s violations as
+section 18.7 reads them.
+
+7.8. The violations a detail gives are written on one line, in ABNF
+([RFC 5234](https://www.rfc-editor.org/rfc/rfc5234)) with its case-sensitive strings
+([RFC 7405](https://www.rfc-editor.org/rfc/rfc7405)):
+
+```abnf
+line       = violations [ ending ] / none
+violations = violation *( "; " violation )
+violation  = said [ " (" rule ")" ] / "(" [ rule ] ")"
+said       = field [ ": " words ] / words
+field      = path / %s"key" [ %s" of " path ]
+ending     = %s", and " count %s" more" / %s", then stopped" / %s", the count not given"
+none       = %s"no violation written" [ ", " count %s" left out" / %s", stopped at the first" ]
+count      = %x31-39 *DIGIT
+```
+
+`path` is the violation's `fieldPath`, `words` its `message`, given by its rule where it goes
+without (section 18.7), and `rule` its `ruleId`. Each is escaped as section 7.7 escapes a detail,
+and left out where it is absent or empty. `key` opens the field of a violation of a map's key. A
+closing line that counts N violations left out ends the line with N, and one of 0 with nothing; one
+that says its side stopped ends it so; and a detail with no closing line ends with
+`, the count not given`. `none` is the line of a closing line alone.
 
 ## 8. The protocol's codes
 
@@ -396,22 +421,38 @@ nothing against the call's credential, and withdraws none (section 13.4).
 _Conversations: `spec/conversations.json`._
 
 9.0. What a side _reports_ it tells its application — an error it raises, with the connection it
-came on — and puts nothing on the wire. What it _answers_ goes back on the wire, as a failure on
-the call id. What it _drops in silence_ it does neither. A failure a side answers for an error of
-its own — a resolver that throws, a verifier or an admission that fails, a result it cannot send,
-an answer leg A cannot carry (section 14.5), an envelope's or a payload's codec that throws other
-than its refusal (sections 9.6 and 17.2) — MUST NOT carry any detail of that error, an exception's
-message least of all: the error is reported, and `PROCEDURE_FAILED` so answered carries no detail.
+came on — and puts nothing on the wire. What it _answers_ goes back on the wire, as a failure on the
+call id. What it _drops in silence_ it does neither. A failure a side answers for an error of its
+own — a resolver that throws, a verifier or an admission that fails, a result it cannot send, a
+transfer's timer its clock refuses (section 12.8), what its transport throws as it is asked about a
+connection, a relay's target or a procedure, an answer leg A cannot carry (section 14.5), an
+envelope's or a payload's codec that throws other than its refusal (sections 9.6 and 17.2) — MUST
+NOT carry any detail of that error, an exception's message least of all: the error is reported, that
+of a result cut short as section 12.7 says, and `PROCEDURE_FAILED` so answered carries no detail.
 Its code alone tells the requester how far its call went (section 8.1), as a generic message is all
-an unexpected error returns to its consumer in
-OWASP's Application Security Verification Standard
-([ASVS 5.0 §16.5.1](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x25-V16-Security-Logging-and-Error-Handling.md)).
-A side tells its application what it reports in the turn that raised it, as it does all it tells
-it, an envelope it traces among them. What that application does with the side from within a
-telling — a call, a notification, a cancel it makes, an envelope its transport carries, a
-connection let go, its dispose — the side takes in a later turn, never within that one, as section
-15.13 hands an envelope on: behind what that turn sends, and among what that turn defers in the
-order it was deferred. A report never changes what its turn answers.
+an unexpected error returns to its consumer in OWASP's Application Security Verification Standard
+([ASVS 5.0
+§16.5.1](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x25-V16-Security-Logging-and-Error-Handling.md)).
+A side tells its application what it reports in the turn that raised it, as it does all it tells it,
+an envelope it traces among them. What that application does with the side from within a telling — a
+call, a notification, a cancel it makes, an envelope its transport carries, a connection let go, its
+dispose — the side takes in a later turn, never within that one, as section 15.13 hands an envelope
+on: behind what that turn sends, and among what that turn defers in the order it was deferred. The
+same holds within a call the side makes to its application as a turn runs, whether for its answer —
+an admission, a notification's filter, a verifier, the session of a call or its token — or to tell
+it a call id drawn, a request gone or a call's signal aborted. What such a call returns or throws is
+taken as its own section says. A report never changes what its turn answers.
+
+A side calls each listener of an event it tells its application within a guard: an event of its
+transport, its router, its services, its sessions or its trace. What one throws is reported once,
+with the connection the event names, if any; the listeners after it are called all the same, and the
+side goes on as if it returned: no call, notification, session or timer changes its outcome. A
+transport reports what a listener of its events throws (section 15.1), a broker's participant what a
+listener of its trace throws (`debugging.md` 13.9), and the router the rest. A side awaits nothing a
+listener returns: what it settles to later is its platform's. A notification's callback is awaited:
+each is called whatever the others do, one that throws before it returns is reported then and has
+settled, and the notification settles once each has (section 11.11). What a listener of an `error`
+event throws is dropped (section 15.1).
 
 9.1. A call is a request and its answer, under one call id on one connection. Either side opens
 calls: a client its requests, a server its commands to a client. A call its application makes before
@@ -614,8 +655,9 @@ coming as a transfer; and when a failure from its server ends a subscription it 
 11.7, item 2). The reservation lasts as long as the call was given, 5 s when it was given no time or
 waited without end; once a result came in part as a transfer, at least as long as the transfer's
 inactivity, while the other end keeps the call abandoned. A call id reserved twice is reserved until
-the later end. A requester's draws skip a call id reserved, and an answer, a chunk or a notification
-on one is dropped in silence.
+the later end, and one whose timer the clock refuses until its connection closes. A requester's
+draws skip a call id reserved, and an answer, a chunk or a notification on one is dropped in
+silence.
 
 10.4. The reservation is made in the same step as the cancel is sent, so no call drawn meanwhile
 takes the call id; and before the caller hears that its call ended, so a call made again in its
@@ -810,29 +852,41 @@ and by the side that answers with a failure on its call id:
 
 - a chunk refused (section 12.6): the side receiving a request's payload answers with that failure;
   the requester receiving a result's ends the call with it, and cancels it;
-- `TRANSFER_STALLED`: the side receiving a request's payload, or sending a result's, answers with
-  it once nothing came — no chunk, no credit — for `transferInactivityTimeout`; the requester ends
-  its call as timed out after as long, and cancels it; the side sending a result's transfer reports
-  its stall as well.
+- `TRANSFER_STALLED`: the side receiving a request's payload, or sending a result's, answers with it
+  once nothing came — no chunk, no credit — for `transferInactivityTimeout`; the requester ends its
+  call as timed out after as long, and cancels it; the side sending a result's transfer tells its
+  stall to the resolver that answered as well.
 
-A transport's refusal of an envelope of a result's transfer — its opening or a chunk, as it goes
-or once the last chunk went — ends that transfer at the side sending it, which answers nothing more
-on its call: nothing more of the transfer goes, the resolver that answered is told its answer did
-not go, and the refusal is reported (section 9.0, `debugging.md` 9.2). The first refusal to come
-is the one told; one after it is dropped in silence. That resolver is told its answer went only
-once its transport took every envelope of the transfer. A requester the payload does not reach
+A transport's refusal of an envelope of a result's transfer — its opening or a chunk, as it goes or
+once the last chunk went — ends that transfer at the side sending it, which answers nothing more on
+its call: nothing more of the transfer goes, the resolver that answered is told its answer did not
+go (`debugging.md` 9.2). The first refusal to come is the one told; one after it is dropped in
+silence. That resolver is told its answer went only once its transport took every envelope of the
+transfer. A result's transfer cut short, by its stall, by such a refusal or by its clock's (section
+12.8), fails that resolver's answer, and what is reported is that resolver's failure (section 9.5):
+one that catches it has been told, and nothing is reported. A requester the payload does not reach
 whole ends its call as the stall above has it.
 
 12.8. While a payload or its result goes as a transfer, the transfer's inactivity governs the call:
-each chunk placed and each credit that grants sets it going again. The call's own timeout counts
-the wait for its answer, afresh once the last chunk of its request went. An opening that waits for
-the budget is held by its wait alone (section 12.4); its admission's credit sets its inactivity
-going.
+each chunk placed and each credit that grants sets it going again. The call's own timeout counts the
+wait for its answer, afresh once the last chunk of its request went. An opening that waits for the
+budget is held by its wait alone (section 12.4): a credit of its call's request does not put off its
+end, and one whose timer the clock refuses does not end it. Its admission's credit sets its
+inactivity going. A timer the clock refuses leaves the one before it running, and the refusal is
+reported (section 9.0): at a chunk, at a credit, and as a result opens or is admitted while a timer
+of its call runs. Where none runs before it, nothing would bound the transfer, which ends at once:
+as it opens, or as the budget admits it. An opening whose wait for the budget the clock refuses ends
+at once as well, whatever timer its call has, since it would hold back those behind it. A request
+received is answered `PROCEDURE_FAILED`, and the refusal reported. A request sent fails its call
+before any of it goes. A result ends its call with the clock's error at the side that meets the
+refusal: the requester cancels the call, or the side that answers fails its resolver's answer and
+tells the requester `PROCEDURE_FAILED`.
 
 12.9. A call that received a transfer keeps its call id a while once it ends. The side that answered
 holds it abandoned for `transferInactivityTimeout`, `maximumTransfers` per connection at most, the
-oldest giving way; the requester reserves it (section 10.3). What comes late is dropped in silence
-where it is known for late, and reported elsewhere:
+oldest giving way, and until its connection closes when the clock refuses that timer; the requester
+reserves it (section 10.3). What comes late is dropped in silence where it is known for late, and
+reported elsewhere:
 
 | Late           | On a call id reserved | On a call abandoned                                 | On none                                                           |
 | -------------- | --------------------- | --------------------------------------------------- | ----------------------------------------------------------------- |
@@ -1036,7 +1090,11 @@ in; a session timeout counts messages alone. Over HTTP, a listen held is not sil
 held, no connection timeout runs, and silence counts anew from its end (section 15.9). Over a
 WebSocket and over a broker, a peer that only hears is silent: it speaks now and then, or is given
 a connection timeout without end. A connection that closes takes its sessions; a session opened for
-a connection already closed ends at once.
+a connection already closed ends at once. A timer of one of these timeouts that the server restarts
+and its clock refuses is reported with the connection (section 9.0). Refused as a message comes, the
+connection stays, and a timer that ran before it runs on. Refused a connection timeout's timer as it
+opens, or as its session or its last listen ends, the connection is closed: nothing else would bound
+its silence.
 
 13.8. A side verifies a `JWT` one way, as an access token of RFC 9068's profile in JWS Compact
 Serialization (RFC 7515), as RFC 8725 recommends. The application gives its keys, each a JWK
@@ -1173,46 +1231,62 @@ step, on the clock its side runs on (decision 0011):
    takes _R_ = _E_ − _W_: at _R_ ≤ 0 the session ends in a turn of its own, past the answer that
    kept it, with no timer armed; otherwise it arms a timer of min(_R_, 2³¹ − 1) ms in place of the
    one before, so an end is never refused for its distance, and a wall clock set by hand takes
-   effect at the next due;
+   effect at the next due. A timer the clock refuses is reported with the connection (section 9.0):
+   a renewal leaves the session the end, the timer and, for a `JWT`, the data it had, and a session
+   left with no timer ends as at _R_ ≤ 0;
 4. an `ELSEWHERE` whose end _W_ has reached when its verification settles does not hold:
    `SESSION_REQUIRED` (section 13.11).
 
 A side keeps a credential's session, per connection and identifier, only while it bounds a
-subscription (section 11.3): its end, the later of those its calls resolved to, and the
+subscription (section 11.3): its end, the later of those its calls resolved to, its data, and the
 subscriptions it bounds. Two identifiers are one when their credential scheme, their claim's name
 and their values are equal, octet for octet — a `JWT`'s `{ issuer, sid }` or `{ issuer, sub }`, an
 `ELSEWHERE`'s verifier's `id` — so one `sub` under two issuers names two sessions. A call whose
 credential resolves to the identifier of a session its connection keeps moves that end to the later
 of the two, in whatever order resolutions settle, and runs with it: a credential renewed keeps its
-subscriptions. One that resolves to a session not kept runs with its own end, and keeps it once it
-subscribes. The application ends a credential's session by its identifier: that session ends on
-every connection that keeps it, and the subscriptions it bounds with it, and nothing else. It ends
-every credential's session of an issuer alike, by that issuer, as when a key of that issuer's leaks:
-each `JWT`'s session whose identifier's issuer it is, octet for octet, whatever its `sid` or `sub`,
-on every connection that keeps one, and the subscriptions they bound with them, and nothing else —
-an `ELSEWHERE`'s identifier names no issuer. Ending a session refuses no credential, so a credential
-that still holds opens it anew — a call that resolved to it before it ended, and subscribes as it is
-answered after, among them (section 13.6), and a token a leaked key signed, while that key serves
-(section 13.8). A session that ends — at its end, by its identifier or its issuer, or with its
-connection — ends the subscriptions it bounds (section 13.6). A token under a subscription, its
-`exp` an hour past the reading that times its session, arms 3,660,000 ms; one 30 days past,
-2,147,483,647 ms, then 444,576,353.
+subscriptions. A `JWT` a relay verified for a destination (section 14.3, step 1), and whose `aud`
+([RFC 7519 §4.1.3](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.3)) does not name this side's
+audience as well, moves nothing of a session kept, neither its end nor its data, and its call runs
+with its own end. One whose `aud` does moves its session as if it were presented to this side, and
+so does an `ELSEWHERE` a relay verified, which names no audience. A call whose credential resolves
+to a session not kept runs with its own end, and keeps it once it subscribes. A session's data comes
+with a credential presented in it, the one that opened it or one that resolves while it is kept. A
+`JWT`'s is that of the token whose end the session keeps and, among tokens of one end, of the one
+whose request its connection took last. An `ELSEWHERE`'s is what its verifier made of the credential
+whose request its connection took last. Among them, the order their resolutions settle in counts for
+nothing. No data is read past the end of the credential it came with: a session that outlasts that
+end is read with no data until a call brings its own (section 13.11). A call runs with its own
+credential's data. The application ends a credential's session by its identifier: that session ends
+on every connection that keeps it, and the subscriptions it bounds with it, and nothing else. It
+ends every credential's session of an issuer alike, by that issuer, as when a key of that issuer's
+leaks: each `JWT`'s session whose identifier's issuer it is, octet for octet, whatever its `sid` or
+`sub`, on every connection that keeps one, and the subscriptions they bound with them, and nothing
+else — an `ELSEWHERE`'s identifier names no issuer. Ending a session refuses no credential, so a
+credential that still holds opens it anew — a call that resolved to it before it ended, and
+subscribes as it is answered after, among them (section 13.6), and a token a leaked key signed,
+while that key serves (section 13.8). A session opened anew ends with the credential that opens it,
+whatever end was kept before it was ended or its last subscription went. An application that
+withdraws what a token says before its end refuses that token by its own admission, then ends the
+session. A session that ends — at its end, by its identifier or its issuer, or with its connection —
+ends the subscriptions it bounds (section 13.6). A token under a subscription, its `exp` an hour
+past the reading that times its session, arms 3,660,000 ms; one 30 days past, 2,147,483,647 ms, then
+444,576,353.
 
-13.11. A side resolves an `ELSEWHERE` by its verifier, the application's: a side given none takes
-no `ELSEWHERE` (section 9.2, step 6). It asks the verifier once per request that presents one and
-whose transport carried a credential, in a later turn, with what that transport carried, whole
-(section 15.1), and the call's signal, aborted once the call ends while it resolves (sections 9.10,
-10.2). The verifier makes of the credential what the application trusts — a session service asked
-whether a token holds, a broker's word for the client it authenticated — and settles with a
-credential's session, or with none when the credential does not hold. The session gives its `id`,
-a string, its identifier being the record of `ELSEWHERE` and that `id`, two of which are one when
-their `id`s are equal, octet for octet; its data, which the call carries; and its end, in
-milliseconds since the epoch, or none for a session without one. The side holds that end rounded up
-to a whole millisecond, _E_, and reads the wall clock, _W_, as the verifier settles: a session whose
-end _W_ has reached, _W_ ≥ _E_, does not hold, `SESSION_REQUIRED`. A verifier that throws or
-rejects fails, `PROCEDURE_FAILED`, reported, as does one that settles with a session whose `id` is
-no string, or whose end is not a number from −(2⁵³ − 1) to 2⁵³ − 1 (section 1.2): the application's
-fault, never the credential's.
+13.11. A side resolves an `ELSEWHERE` by its verifier, the application's: a side given none takes no
+`ELSEWHERE` (section 9.2, step 6). It asks the verifier once per request that presents one and whose
+transport carried a credential, with what that transport carried, whole (section 15.1), and the
+call's signal, aborted once the call ends while it resolves (sections 9.10, 10.2). What the verifier
+settles with is taken in a later turn. The verifier makes of the credential what the application
+trusts — a session service asked whether a token holds, a broker's word for the client it
+authenticated — and settles with a credential's session, or with none when the credential does not
+hold. The session gives its `id`, a string, its identifier being the record of `ELSEWHERE` and that
+`id`, two of which are one when their `id`s are equal, octet for octet; its data, which the call
+carries; and its end, in milliseconds since the epoch, or none for a session without one. The side
+holds that end rounded up to a whole millisecond, _E_, and reads the wall clock, _W_, as the
+verifier settles: a session whose end _W_ has reached, _W_ ≥ _E_, does not hold, `SESSION_REQUIRED`.
+A verifier that throws or rejects fails, `PROCEDURE_FAILED`, reported, as does one that settles with
+a session whose `id` is no string, or whose end is not a number from −(2⁵³ − 1) to 2⁵³ − 1 (section
+1.2): the application's fault, never the credential's.
 
 13.12. A server tells its application each call it refuses as its credential resolves or as it is
 admitted (section 9.2, step 6; section 14.3, step 1) — a scheme it takes none of, a credential that
@@ -1388,16 +1462,20 @@ handle, which its router, its sessions and its relays name the connection by, an
 address alone, which another connection may share
 ([RFC 9293 §3.4.1](https://www.rfc-editor.org/rfc/rfc9293#section-3.4.1)), and gives none twice: no
 two connections it holds are one, and its bounds, its gauges and its stop reach each. A server's
-transport stops when its application stops it: from then on it takes nothing new (sections 15.2,
-15.7) and it closes each connection it holds (sections 15.3, 15.7). A handle is no secret, and
-carries none (section 15.4); its form is its implementation's, written for a reader of a trace, and
-an application compares a handle whole. A transport reads nothing of an envelope but what this
-section says; what it refuses of its own is no envelope, and the router never sees it. A side calls
-each listener of its transport's events — a connection opened, an envelope, a listen, a close, a
-refusal, a reconnection — within a guard, as it calls a debug listener (`debugging.md` 2.2, 2.3):
-what one throws is reported, as section 9.0 reports an error, by its transport with the connection
-it was told of; the listeners after it are called all the same, and the transport goes on as if it
-returned. A side awaits nothing a listener returns: what it settles to later is its platform's.
+transport takes a connection once its start settled, and stops when its application stops it: from
+then on it takes nothing new (sections 15.2, 15.7) and it closes each connection it holds
+(sections 15.3, 15.7). A stop that comes as it starts ends that start: the start fails, and what it
+bound is let go before the stop settles. A handle is no secret, and carries none (section 15.4); its
+form is its implementation's, written for a reader of a trace, and an application compares a handle
+whole. A transport reads nothing of an envelope but what this section says; what it refuses of its
+own is no envelope, and the router never sees it.
+A transport sends an envelope as bytes: a text message given to it to send is refused before it
+goes, as a misuse, its connection kept. A server's transport refuses it whichever connection it is
+given for. A join (section 15.14) gives it to the transport that drew the connection, and lets go of
+what is given for one none of them drew.
+A side's transport calls each listener of its events (a connection opened, an envelope, a listen, a
+close, a refusal, a reconnection) as section 9.0 says, and reports what one throws with the
+connection it was told of.
 Every `error` event a side tells — its transport's, its router's, its broker participant's, its
 gateway's — calls each listener within a guard too: what one throws is dropped, reported nowhere,
 since reporting it would tell the event that threw; the listeners after it are called all the same,
@@ -1417,10 +1495,13 @@ OPEN to a server's name that does not read, which it drops and which end no conn
 parcel of no connection its broker refused, naming the refusal (sections 15.17, 15.19, 15.20, 15.21) — and what
 a listener throws, as it throws: a connection's own once, as it ends, its close or its drop begun,
 so that no listener's throw keeps it open, and before its close, which is then unclean. A drop
-always ends its connection. What a connection's socket throws as its transport drops it, or as it
-sends its close, is that connection's own error, reported as it ends unless it had one: the
-connection ends all the same, its close unclean though its socket may never close, and what it held,
-its place among them (section 15.2), is given back before its close is told. What a socket throws
+always ends its connection.
+What a connection's socket throws as its transport drops it, or as it sends its close, or over HTTP
+what the sender a client's application gives it fails with as it sends its `DELETE`, is that
+connection's own error, reported as it ends unless it had one: the connection ends all the same, its
+close unclean though its socket may never close, and what it held, its place among them (section
+15.2), is given back before its close is told; the disconnect that asked for the close settles all
+the same. What a socket throws
 before a connection holds it is reported nowhere, but a client's upgrade's, which fails its connect,
 its cause. A transport reports no peer that drops without its closing handshake, its TCP connection
 ended or reset, nor, over a broker, a RESET, a GONE or its participant's link lost (section 15.21),
@@ -1445,7 +1526,8 @@ transport those its client gave as it connected (section 15.13); over a broker i
 participant's id, proven as it opened, and no port (section 15.18); none over a Web Worker — which
 an access refused names (section 13.12). A transport may carry a credential beside an envelope, both
 ways: it hands the router what it carried with an envelope it took, and carries what the router
-gives it with one it sends. That credential is what a request presenting `ELSEWHERE` stands for
+gives it with one it sends. An empty credential is none, and no field is written for it. That
+credential is what a request presenting `ELSEWHERE` stands for
 (section 9.2, step 6), and nothing else: a request that presents none, `OPAQUE` or a `JWT` resolves
 as its header says, whatever its transport carried. Over HTTP, it is the `Authorization` field of a
 request's `POST` (section 15.5), each request's own; over a WebSocket, the `Authorization` field of
@@ -1559,8 +1641,8 @@ request at its WebSocket's address in this order, and answers the first that app
    by; no same-origin policy guards an upgrade, and a page of any origin may ask for one
    ([RFC 6455 §10.2](https://www.rfc-editor.org/rfc/rfc6455#section-10.2)).
 8. Past `maximumConnections` or `maximumConnectionsPerAddress` (section 15.12), the client's
-   address read as section 15.12 reads it, or once its stop began, a server takes no upgrade: one
-   it would take is refused 503, `busy`, its `Retry-After` 1
+   address read as section 15.12 reads it, before its start settled, or once its stop began, a
+   server takes no upgrade: one it would take is refused 503, `busy`, its `Retry-After` 1
    ([RFC 9110 §15.6.4](https://www.rfc-editor.org/rfc/rfc9110#section-15.6.4),
    [§10.2.3](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3)). An upgrade takes its place
    as it is judged, before its handshake completes, and holds it until its connection closes, so
@@ -1701,7 +1783,7 @@ the request ran: the client counts the exchange lost.
 | 204    |                                       | handed on, nothing to come back: a cancel, anything but a request, a request held off or cancelled before its head went; a `DELETE` done; a listen that brought nothing; a preflight from an origin the server lists (section 15.12)                                         |
 | 400    | `malformed`                           | a connect with a body, no token or a malformed one, not an envelope, a request on the server's parity, two `Authorization` fields; a listen without `bead-after`, a count that is none, or a `bead-after` past what was sent; a WebSocket's upgrade malformed (section 15.2) |
 | 403    | `host-refused`, `origin-refused`      | a host not among those the server takes, whatever the request at a WebSocket's address; an exchange, or a WebSocket's upgrade, from an origin neither the server's nor among those it takes                                                                                  |
-| 404    | `path-unknown`, `connection-unknown`  | not the path; the connection is gone — closed, or its server stopping                                                                                                                                                                                                        |
+| 404    | `path-unknown`, `connection-unknown`  | not the path; the connection is gone — closed, or its server not started or stopping                                                                                                                                                                                         |
 | 405    | `method-refused`                      | neither `GET`, `POST` nor `DELETE`, compared as they came, which `Allow` names; at a WebSocket's address, neither `GET` nor `HEAD`, which `Allow` names                                                                                                                      |
 | 408    | `too-slow`                            | a body that came slower than `minimumBodyBytesPerSecond` once `bodyGracePeriod` passed (section 15.12)                                                                                                                                                                       |
 | 409    | `call-waiting`, `listen-undeclared`   | a request on a call id already waiting; a listen whose client did not say at connect it listens                                                                                                                                                                              |
@@ -1709,7 +1791,7 @@ the request ran: the client counts the exchange lost.
 | 415    | `type-refused`                        | not `application/prs.bead` in one field line, or encoded                                                                                                                                                                                                                     |
 | 426    | `upgrade-required`, `version-refused` | at a WebSocket's address, a request that asks no WebSocket, `Upgrade: websocket`; an upgrade of a version but 13, or of none, `Sec-WebSocket-Version: 13` beside it                                                                                                          |
 | 429    | `busy`                                | too many requests waiting on one connection, or exchanges under way; `Retry-After` 1                                                                                                                                                                                         |
-| 503    | `busy`                                | too many connections — all, or one address's —, over HTTP or at a WebSocket's address; bytes of body being read; or a connect or a WebSocket's upgrade once the server's stop began; `Retry-After`                                                                           |
+| 503    | `busy`                                | too many connections — all, or one address's —, over HTTP or at a WebSocket's address; bytes of body being read; or a connect or a WebSocket's upgrade before the server's start settled or once its stop began; `Retry-After`                                               |
 
 Every response on the path carries `cache-control: no-store`, `x-content-type-options: nosniff`
 and `vary: Origin`, since which one a request gets turns on its `Origin`
@@ -1731,10 +1813,11 @@ recognizes beyond the path's methods is its HTTP parser's, which no two platform
 `Allow` tells a client what to send where 501 tells nothing; a WebSocket's address compares alike
 (section 15.2, step 3). A `POST` that presents no token connects: no type, a type in more than one
 field line or another than `application/prs.bead`, or a body encoded, 415; the connect's own 400;
-then, once its stop began, or past `maximumConnections` or `maximumConnectionsPerAddress`, 503. Any
-other request is judged by its token: none, or one of another form, 400; once the server's stop
-began, the 404 marked `connection-unknown`, the token not looked up; a token it does not hold, the
-same 404. A `DELETE` then ends its connection. A listen is refused 409 when its client did not say
+then, before its start settled, once its stop began, or past `maximumConnections` or
+`maximumConnectionsPerAddress`, 503. Any other request is judged by its token: none, or one of
+another form, 400; before the server's start settled or once its stop began, the 404 marked
+`connection-unknown`, the token not looked up; a token it does not hold, the same 404. A `DELETE`
+then ends its connection. A listen is refused 409 when its client did not say
 it listens, then 400 for a body or its counts (section 15.9). A `POST` is refused 415 for its type
 or its encoding, then 400 for two `Authorization` fields, 413 for a length it declares past
 `maximumBodyBytes`, and 429 past what its connection has under way, each before its body is read;
@@ -1755,15 +1838,15 @@ could not be written, a request unanswered past the exchange timeout, 5 minutes 
 envelope still refused `busy` past it from its first send (section 15.6) — closes the connection at
 both ends, as a socket that drops does;
 the exchanges it handed on are cut, never answered. So does the 404 marked
-`connection-unknown`. An answer whose socket still holds it past its deadline (section 15.12) is an
-answer that could not be written. A request handed on is never refused: when its connection closes,
+`connection-unknown`. An answer that still waits for its client past its deadline (section 15.12) is
+an answer that could not be written. A request handed on is never refused: when its connection closes,
 its exchange gets its 200 head and is cut, and a cut that overtakes the head on its way leaves the
 exchange lost, which its client counts so. A connection with no exchange under way for its
 inactivity timeout, 5 minutes by default, closes.
 
 A server that stops closes every connection it holds, as lost: what was under way on each learns it
-is gone as this section says. Once its stop began it draws no connection and holds none: a connect
-it would take is refused 503, `busy`, its `Retry-After` 1
+is gone as this section says. Before its start settled, and once its stop began, it draws no
+connection and holds none: a connect it would take is refused 503, `busy`, its `Retry-After` 1
 ([RFC 9110 §15.6.4](https://www.rfc-editor.org/rfc/rfc9110#section-15.6.4),
 [§10.2.3](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3)), and an exchange it would look up
 by a well-formed token is answered the 404 marked `connection-unknown`, nothing of it handed on, in
@@ -1852,7 +1935,7 @@ reads by `maximumUntakenEnvelopes` and `maximumUntakenBytes`:
 | `sendGracePeriod`              | 5 s                                                                                                                                           | the least time an envelope is given to be taken                                                                                                       | HTTP, WebSocket                    |
 | `maximumUnsentBytes`           | 2 × `maximumAnsweringCalls` × `chunkBytes` + `maximumTransfers` × `windowBytes` + twice `maximumEnvelopeBytes`, at most 2⁵³ − 1 (section 1.2) | what waits for a WebSocket's socket, or for a broker at both ends                                                                                     | WebSocket, broker                  |
 | `headersTimeout`               | 30 s                                                                                                                                          | how long a TLS handshake or a request's head may take to come whole, and an HTTP socket or HTTP/2 session may go with no head and no answer under way | HTTP, WebSocket                    |
-| `minimumBodyBytesPerSecond`    | 240                                                                                                                                           | the slowest a body may come, an envelope's parts over a broker, or a WebSocket's message, once its grace passed                                       | HTTP, WebSocket, broker            |
+| `minimumBodyBytesPerSecond`    | 240                                                                                                                                           | the slowest a body may come, an envelope's parts over a broker, or a WebSocket's message, once its grace passed; above 0                              | HTTP, WebSocket, broker            |
 | `bodyGracePeriod`              | 5 s                                                                                                                                           | how long a body comes, an envelope's parts over a broker, or a WebSocket's message, before its rate is held                                           | HTTP, WebSocket, broker            |
 | `maximumUntakenEnvelopes`      | 64                                                                                                                                            | the envelopes one connection's transport handed its router that no turn of it took yet                                                                | HTTP, WebSocket, broker, in memory |
 | `maximumUntakenBytes`          | 1,048,576                                                                                                                                     | their bytes                                                                                                                                           | HTTP, WebSocket, broker, in memory |
@@ -1860,6 +1943,8 @@ reads by `maximumUntakenEnvelopes` and `maximumUntakenBytes`:
 
 `exchangeTimeout`, `inactivityTimeout` and `connectionInactivityTimeout` may be without end;
 `maximumWait`, `sendGracePeriod`, `headersTimeout` and `bodyGracePeriod` are never without end.
+A server refuses each bound out of its range as it is built. Which of two it names first is not
+stated.
 
 Past the first four it answers 429 or 503, as section 15.6's table says.
 
@@ -1881,7 +1966,15 @@ pace, and at a WebSocket's address to a bound besides. Each envelope handed move
 deadline to the later of now plus the longer of `sendGracePeriod` and the time its bytes take at
 `minimumSendBytesPerSecond`, and the deadline before plus that time; a connection whose socket
 still holds something past its deadline is dropped, as Kestrel holds a response to its
-`MinResponseDataRate`; over HTTP, its exchange is lost (section 15.7). An envelope that would take
+`MinResponseDataRate`. Over HTTP each answer has a deadline of its own, and is judged by its own
+bytes: it waits until its socket took the last of them, whatever that socket takes after it, and one
+that still waits past its deadline loses its exchange (section 15.7). Over HTTP/2 it waits for its
+stream's window and its session's as it waits for the socket
+([RFC 9113 §5.2.1](https://www.rfc-editor.org/rfc/rfc9113#section-5.2.1)), and past its deadline its
+stream alone is reset, `INTERNAL_ERROR`, its session kept with its other streams
+([RFC 9113 §5.4.2](https://www.rfc-editor.org/rfc/rfc9113#section-5.4.2)). Where one socket carries
+several answers, the time one waits behind another it was handed before, and which waits still, moves
+its deadline by as much. An envelope that would take
 what waits for a WebSocket's socket past `maximumUnsentBytes` drops it too. The server reports each
 drop, naming the bound. A dropped WebSocket connection closes with no closing handshake, its close
 unclean, since a peer that does not read would read no close frame waiting behind what it does not
@@ -1928,15 +2021,17 @@ A socket an HTTP server reads heads on — its transport's, a gateway's, a WebSo
 its upgrade — with no answer under way reads a request's head whole within `headersTimeout`, or its
 server closes it ([RFC 9112 §9.5](https://www.rfc-editor.org/rfc/rfc9112#section-9.5)). The time
 counts from its open, under TLS from its handshake's end, and again in full from the end of its last
-answer; a head read whole stops it. Over HTTP/2 the same holds of a session: a PING
+answer, or from its drop past its deadline; a head read whole stops it. Over HTTP/2 the same holds
+of a session: a PING
 ([RFC 9113 §6.7](https://www.rfc-editor.org/rfc/rfc9113#section-6.7)) or a SETTINGS stops nothing,
-and a session with an answer under way is kept. It closes past its time, and within 2 seconds of
-it, on the platform's clock: over HTTP/1.1 without another response, or with HTTP's 408 where the
-socket sent nothing, as its platform writes it; over HTTP/2 by a GOAWAY of `NO_ERROR` where its
-platform writes one ([RFC 9113 §6.8](https://www.rfc-editor.org/rfc/rfc9113#section-6.8)), its
-socket closed within 2 seconds more, a GOAWAY written or not. A TLS handshake not done within
-`headersTimeout` is closed without a word. A head's own time counts from its first byte at the
-latest; a platform that counts it from the start of the time above is a row of
+and a session with an answer under way is kept. An answer dropped past its deadline is no longer
+under way, though its reset still waits for a socket that takes nothing. It closes past its time,
+and within 2 seconds of it, on the platform's clock: over HTTP/1.1 without another response, or with
+HTTP's 408 where the socket sent nothing, as its platform writes it; over HTTP/2 by a GOAWAY of
+`NO_ERROR` where its platform writes one
+([RFC 9113 §6.8](https://www.rfc-editor.org/rfc/rfc9113#section-6.8)), its socket closed
+within 2 seconds more, a GOAWAY written or not. A TLS handshake not done within `headersTimeout` is
+closed without a word. A head's own time counts from its first byte at the latest; a platform that counts it from the start of the time above is a row of
 [`docs/support.md`](../docs/support.md). So is a platform that answers a head, or closes such a
 socket, before its time or later than 2 seconds past it. The close of such a socket closes no Bead connection.
 
@@ -2387,7 +2482,10 @@ _Vectors: `connectTargets`, `connectTargetRefusals`._
 `transportClient.connectTimeout`, runs out; or its application disposes of its client, ending the
 attempt under way. Each of the last three ends what it awaits at once: its credential, its server's
 answer, what sends its requests or its upgrade, its own or one its application supplies. The connect
-fails, told apart as cancelled, timed out or disposed, and its client is closed. A reconnection's
+fails, told apart as cancelled, timed out or disposed, and its client is closed.
+The first of these ends to come is the one it fails by. A dispose or a timeout that finds the signal
+already ended comes second to it. A refusal the connect already read is what it fails with, and an
+end that comes after it replaces nothing. A reconnection's
 attempt so ended leaves the reconnection to go on, unless the reconnection's own signal ends it, or
 its client's dispose, which ends it as that signal does. The attempt's end is told to what it
 awaits: its credential's ask hears it by the signal it is asked with, whether the attempt opened or
@@ -2410,15 +2508,31 @@ transport client judges these before anything of its connect moves, in this orde
 that fails refuses it: its dispose; its timeout (section 1.4); what its transport is given to reach
 its server; its state; then a signal that has already ended it. Over HTTP or over a WebSocket, what
 it is given is its port, a whole number from 0 to 65,535, refused as its timeout is; its host
-(section 13.4); its path (section 15.40); over a WebSocket, a credential and a credential provider
-both, then a credential that is no field value (section 15.5), then a credential or a provider it
-would carry off the machine in the clear, judged on the host it read; then a credential its
-platform's WebSocket cannot write ([`docs/support.md`](../docs/support.md), "Differences"). In
-memory it is its server, its address, then its port; over a broker, its server's name, then its
-participant's dispose (section 15.21); over a Web Worker, nothing. A connect so refused moves
-nothing of its client: its state, its security and the target a reconnection connects to stay as
-they were. A refusal of its host names nothing of it, nor carries a reading of it as its
-cause, as no refusal of a broker's URL does (section 15.26).
+(section 13.4); its path (section 15.40); over a WebSocket, a credential that is no field value
+(section 15.5), then one, given or still to be asked of its provider, that it would carry off the
+machine in the clear, judged on the host it read; then a credential its platform's WebSocket cannot
+write ([`docs/support.md`](../docs/support.md), "Differences"). In memory it is its server, its
+address, then its port; over a broker, its server's name, then its participant's dispose (section
+15.21); over a Web Worker, nothing. A connect so refused moves nothing of its client: its state, its
+security and the target a reconnection connects to stay as they were. A refusal of its host names
+nothing of it, nor carries a reading of it as its cause, as no refusal of a broker's URL does
+(section 15.26).
+
+A connect whose timeout its clock cannot arm fails before anything goes to its server, its client
+closed: none goes on without the bound it was given. A clock that arms no timer is its application's
+misuse. A reconnection ends at the attempt or the wait that met it. Over HTTP, a client whose clock
+refuses it the wait before a listen, the wait before it sends again or its `inactivityTimeout` loses
+its connection: its `error` tells what the clock refused, then its close comes, unclean.
+
+A client is reconnecting before its application is told of the reconnection, and nothing goes on the
+connection it replaces from then on. A send, a disconnect, a connect and a second reconnection asked
+by a listener it tells are refused. A dispose made there ends the reconnection. The replaced
+connection's server is told of its end, and the application is told no close.
+
+A reconnection ended as its last attempt opened closes what that attempt opened, as a disconnect
+does, and settles once that close is told. Where that connection is already closing or gone, by a
+dispose, a disconnect or its server, it settles at once, and that close is told on its own. It
+closes no connection its client opened since, and writes nothing over its state.
 
 ### Broker
 
@@ -2693,10 +2807,10 @@ of each name its broker holds or was asked to hold for it, and closes each conne
 of 1001, its names' unsubscriptions handed to its adapter first, never behind a subscription's
 answer. It settles once its broker's word on each name came, within its adapter's bound (section
 15.24), or once its participant heard the link that asked it lost; its participant's link is kept.
-Two stops letting a
-name go ask its broker once, and each awaits that answer. A link its participant heard lost, whether
-linked, linking or stopping, answers nothing more on any link: its session ends with it, and nothing
-of it is sent again
+One that stops as it starts no longer waits for that link, which its participant goes on starting.
+Two stops letting a name go ask its broker once, and each awaits that answer. A link its participant
+heard lost, whether linked, linking or stopping, answers nothing more on any link: its session ends
+with it, and nothing of it is sent again
 ([MQTT 5.0 §3.1.2.11.2, §4.1, §4.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html);
 [AMQP 1.0 §2.5.2](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-sessions)).
 What its names' operations asked of it settles as its participant hears it lost, and nothing of it

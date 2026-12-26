@@ -9,18 +9,16 @@ use bytes::Bytes;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-use crate::clock::SharedClock;
-use crate::constants::{CredentialScheme, ProtocolCode};
-use crate::duration::{NEVER, hold};
+use crate::debug::metrics::{CallEnding, ProcedureSeries};
+use crate::envelope::constants::{CredentialScheme, ProtocolCode};
 use crate::envelope::{
     CancelHeader, ChunkHeader, Credential, Envelope, EnvelopeHeader, RequestHeader, header_bytes_of,
 };
-use crate::errors::{CallError, ProgrammerError};
-use crate::failure::{Failure, ProcedureAddress, byte_count_of};
-use crate::metrics::{CallEnding, ProcedureSeries};
+use crate::failures::errors::{CallError, ProgrammerError};
+use crate::failures::failure::{Failure, ProcedureAddress, byte_count_of};
 use crate::router::core::{
-    Answer, CallSignal, Deliver, Side, admit, deliver, microseconds_of, receive_unplaced, reported,
-    send_credits, send_reporting,
+    Answer, CallSignal, Deliver, Side, admit, deliver, grant_credit, microseconds_of,
+    receive_unplaced, reported, reported_call, send_reporting,
 };
 use crate::router::parts::{
     CallReply, OnSent, OpeningOf, PendingRequest, Placed, Placement, Reservation, ResultReceiving,
@@ -31,6 +29,8 @@ use crate::router::types::{
     CallAddress, ConnectionHandle, ResolvedRequestOptions, RouterActivity, RouterResult,
     reservation_of,
 };
+use crate::runtime::clock::SharedClock;
+use crate::runtime::duration::{NEVER, hold};
 use crate::transport::caught;
 
 /// A side's own step on its state as a call's id is drawn.
@@ -153,7 +153,8 @@ fn reserved_for(request: &PendingRequest, transfer_inactivity: Duration) -> Opti
 }
 
 /// Reserves this side's `call_id` on its connection for `timeout`, or the default time for none
-/// or never: reserved twice, the later end stands.
+/// or never: reserved twice, the later end stands. One whose timer the clock refuses lasts until its
+/// connection closes: ! never free before its later end (spec 10.3; decision 0011).
 pub(crate) fn reserve<S: Side>(state: &mut S, (call, timeout): (&CallAddress, Option<Duration>)) {
     let core = state.core();
     let lasts = reservation_of(timeout);
@@ -184,23 +185,15 @@ pub(crate) fn reserve<S: Side>(state: &mut S, (call, timeout): (&CallAddress, Op
         state.core().pending.forget_reservation(&forgotten, id);
     });
 
-    let Some(timer) = super::core::timer_of(state, (timer, &call.connection_handle)) else {
-        return;
-    };
+    let timer = super::core::timer_of(state, (timer, &call.connection_handle));
+
     state
         .core()
         .pending
         .reservations
         .entry(Arc::clone(&call.connection_handle))
         .or_default()
-        .insert(
-            call.call_id,
-            Reservation {
-                ends,
-                id,
-                timer: Some(timer),
-            },
-        );
+        .insert(call.call_id, Reservation { ends, id, timer });
 }
 
 // tells the peer a call this side opened is cancelled, once, and reserves its call id in the same
@@ -279,7 +272,8 @@ fn end_pending<S: Side>(state: &mut S, (reason, call, id): (CallError, &CallAddr
 }
 
 // sets a waiting call's timer going again: past `delay`, it times out; none for never, nor for a
-// call ended already
+// call ended already. One the clock refuses leaves the one before it running, reported, and ends the
+// call with none before (decision 0011)
 fn wait<S: Side>(state: &mut S, (delay, call, id): (Option<Duration>, &CallAddress, u64)) {
     let core = state.core();
 
@@ -303,13 +297,26 @@ fn wait<S: Side>(state: &mut S, (delay, call, id): (Option<Duration>, &CallAddre
         // no cancel and no call id reserved, as the other sides' requesters throw before their
         // delivery; once it went, the peer is told to cancel it
         Err(error) => {
-            let is_sent = state
-                .core()
-                .pending
-                .get(call)
-                .is_some_and(|request| request.id == id && request.is_sent);
+            let core = state.core();
+            let (is_bounded, is_sent) =
+                core.pending
+                    .get(call)
+                    .filter(|request| request.id == id)
+                    .map_or((false, false), |request| {
+                        // a result that waits for the budget bounds its call by its wait (spec 12.4)
+                        let waits = request.receiving.as_ref().is_some_and(|receiving| {
+                            core.receivings.is_waiting(receiving.transfer)
+                        });
 
-            if is_sent {
+                        (request.timer.is_some() || waits, request.is_sent)
+                    });
+
+            if is_bounded {
+                state.report(
+                    reported_call(CallError::Refused(error)),
+                    &call.connection_handle,
+                );
+            } else if is_sent {
                 end_pending(state, (CallError::Refused(error), call, id));
             } else if let Some(mut request) = forget(state, (call, Some(id))) {
                 settle(&mut request, Err(CallError::Refused(error)));
@@ -326,8 +333,9 @@ fn wait<S: Side>(state: &mut S, (delay, call, id): (Option<Duration>, &CallAddre
     }
 }
 
-// arms the wait of a result's opening the budget does not admit yet, in its call's timer: still
-// waiting once it passes, its call ends with the refusal, cancelled, as one past its limit does
+// arms the wait of a result's opening the budget does not admit yet, in its transfer's timer, as a
+// request's is: still waiting once it passes, its call ends with the refusal, cancelled, as one past
+// its limit does
 fn wait_for_budget<S: Side>(
     state: &mut S,
     ((call, id), (transfer, total)): ((&CallAddress, u64), (u64, u64)),
@@ -368,9 +376,15 @@ fn wait_for_budget<S: Side>(
 
     match timer {
         Ok(timer) => {
-            if let Some(request) = state.core().pending.get_mut(call) {
+            let core = state.core();
+
+            // held by its wait alone, which its admission lets go of
+            if let Some(request) = core.pending.get_mut(call) {
                 cancel_timer(&mut request.timer);
-                request.timer = Some(timer);
+            }
+
+            if let Some(receiving) = core.receivings.get_mut(transfer) {
+                receiving.timer = Some(timer);
             } else {
                 timer.cancel();
             }
@@ -380,7 +394,7 @@ fn wait_for_budget<S: Side>(
     }
 }
 
-/// A request's transfer progressing: its call waits on its inactivity anew.
+/// A call's transfer progressing, or its result admitted: it waits on its inactivity anew.
 pub(crate) fn request_progress<S: Side>(state: &mut S, (call, id): (&CallAddress, u64)) {
     let inactivity = state.core().limits.transfer_inactivity_timeout;
 
@@ -898,14 +912,7 @@ pub(crate) fn receive_result_chunk<S: Side>(
         Ok(ChunkOutcome::Placed) => {
             request_progress(state, (&call, id));
 
-            let credits = state
-                .core()
-                .receivings
-                .grant(transfer)
-                .into_iter()
-                .collect();
-
-            send_credits(state, credits);
+            grant_credit(state, transfer);
         }
         Ok(ChunkOutcome::Complete) => {
             let core = state.core();
@@ -1076,22 +1083,15 @@ pub(crate) fn receive_answer<S: Side>(
                 });
             }
 
-            // * one that waits for the budget is held by its wait alone, in its call's timer, and
-            // granted nothing until admitted (spec 12.4, 12.8)
+            // * one that waits for the budget is held by its wait alone, in its transfer's timer,
+            // and granted nothing until admitted (spec 12.4, 12.8)
             if !admitted {
                 return wait_for_budget(state, ((&call, id), (transfer, total)));
             }
 
             request_progress(state, (&call, id));
 
-            let credits = state
-                .core()
-                .receivings
-                .grant(transfer)
-                .into_iter()
-                .collect();
-
-            send_credits(state, credits);
+            grant_credit(state, transfer);
         }
     }
 }

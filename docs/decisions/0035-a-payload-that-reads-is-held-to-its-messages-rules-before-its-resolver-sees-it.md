@@ -137,11 +137,9 @@ side alone. `beadc breaking` reports `PROCEDURE_RULES_TIGHTENED`, a `WIRE` rule,
 earlier peer sends that the current refuses; a rule loosened moves the revision alone. Generated
 code holds the validators from contract 4 on, by
 [0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)'s
-counter. The TypeScript and C# runtimes hold 6 and 7, `GENERATED_CODE_SUPPORTS_VERSION_6` and `_7`,
-`GeneratedCode.SupportsVersion6` and `SupportsVersion7`, whose code calls the runtime codec
-of a schema
+counter. A service's file names 11, whose code calls the runtime codec of a schema
 ([0042](0042-a-proto-message-that-leaves-a-required-field-unset-neither-reads-nor-writes-and-a-gateway-refuses-it-where-its-server-would.md)),
-and beside them 5, a route table's
+and which the TypeScript and C# runtimes hold beside 5, a route table's
 ([0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)),
 and 8, the served file's, `bead_served.ts` and `BeadServed.cs`, which hand each transport of a
 server its procedures ([0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md));

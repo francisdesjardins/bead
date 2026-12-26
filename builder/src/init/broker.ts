@@ -54,8 +54,8 @@ export const BROKER_SCRIPTS_ATTRIBUTES = 'broker/*.sh text eol=lf';
  * `tools/amqp-broker.mjs`); the builder's tests hold the two alike.
  */
 export const BROKER_IMAGES: Readonly<Record<BrokerKind, string>> = Object.freeze({
-  mqtt: 'eclipse-mosquitto:2.1.2-alpine@sha256:860aeb5d63ce509508f6dcfb2bc8a1c1dd2bc60555b562b45ce90e52d8dabb0f',
-  amqp: 'rabbitmq:4.4.0-management@sha256:c200fd496482cda18c412be4e6f244830e1e75949b8cf5f0e887cea9ea456109',
+  mqtt: 'eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4',
+  amqp: 'rabbitmq:4.4.2-management@sha256:55a4d0c7057da93a9888eaba861745a673c863b6fd161e2bb01f0de4802c1df5',
 });
 
 // each broker's port, the one its kind's URL names by default
@@ -441,9 +441,11 @@ export const brokerFilesOf = (project: IBrokerProject): ReadonlyMap<string, stri
             : '      - ./broker/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro',
           `      - ./broker/${script}-start.sh:/bead/start.sh:ro`,
           '    healthcheck:',
+          // ! never one of RabbitMQ's commands: run as root ahead of the server, it makes the Erlang
+          // cookie its own, which the server cannot read, so the broker exits as it starts
           kind === 'mqtt'
             ? '      test: ["CMD", "nc", "-z", "127.0.0.1", "1883"]'
-            : '      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_listener", "5672"]',
+            : '      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/5672"]',
           '      interval: 2s',
           '      timeout: 10s',
           '      retries: 60',

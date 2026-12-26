@@ -8,13 +8,13 @@
 
 use std::sync::LazyLock;
 
-use bead::internal::hosts::{
+use bead::internal::hosts_and_origins::{
     HostRequest, TakenOrigins, authority_of, credential_of, host_part_of, is_authority,
     is_listed_origin, is_taken_host, is_taken_origin, is_visible_field, is_well_formed_host,
     origin_of, own_authority_of, request_target_of,
 };
-use bead::internal::items::parse_item;
-use bead::internal::proxies::{
+use bead::internal::structured_fields::parse_item;
+use bead::internal::trusted_proxies::{
     ClientAddressOptions, TrustedProxies, address_of_entry, client_address_of, trusted_proxies_of,
 };
 use libfuzzer_sys::fuzz_target;

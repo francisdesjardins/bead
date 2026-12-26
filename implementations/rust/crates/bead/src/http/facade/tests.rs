@@ -16,15 +16,17 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use super::{HttpClient, HttpClientOptions, HttpServer, HttpServerOptions};
-use crate::constants::ProcedureKind;
-use crate::errors::CallError;
-use crate::http::client::{HttpTransportClientConnectOptions, HttpTransportClientOptions};
-use crate::identity::Procedure;
-use crate::managers::service::{
+use crate::envelope::constants::ProcedureKind;
+use crate::envelope::payloads::TextCodec;
+use crate::failures::errors::CallError;
+use crate::http::transport_client::{
+    HttpTransportClientConnectOptions, HttpTransportClientOptions,
+};
+use crate::server::HealthStatus;
+use crate::service::identity::Procedure;
+use crate::service::manager::{
     RequestDependencies, RequestOptions, RequestResolverDependencies, ServiceCall,
 };
-use crate::payloads::TextCodec;
-use crate::server::HealthStatus;
 use crate::testing::{patience, rest};
 use crate::transport::TransportServerStartOptions;
 
@@ -263,7 +265,7 @@ fn drawn() -> Scripted {
         201,
         (
             &[(
-                crate::http::fields::CONNECTION_TOKEN_HEADER,
+                crate::http::server_fields::CONNECTION_TOKEN_HEADER,
                 "TTTTTTTTTTTTTTTTTTTTTQ",
             )],
             &[],
@@ -383,7 +385,7 @@ async fn scripted(answering: Answering) -> Script {
 fn request_in(body: &[u8]) -> Option<(u32, Bytes)> {
     match crate::envelope::read_envelope(
         &Bytes::copy_from_slice(body),
-        crate::constants::RouterSide::Server,
+        crate::envelope::constants::RouterSide::Server,
         &crate::envelope::ReadEnvelopeOptions::default(),
     ) {
         Ok(Some(crate::envelope::Envelope::Request { header, payload })) => {
@@ -393,7 +395,6 @@ fn request_in(body: &[u8]) -> Option<(u32, Bytes)> {
     }
 }
 
-// a result of `payload` to `call_id`, written
 fn result_of(call_id: u32, payload: &[u8]) -> Vec<u8> {
     crate::envelope::write_envelope(
         &crate::envelope::Envelope::Result {

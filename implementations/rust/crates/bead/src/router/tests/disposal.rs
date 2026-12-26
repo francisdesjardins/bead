@@ -9,17 +9,21 @@ use std::sync::{Arc, Mutex, Weak};
 use bytes::Bytes;
 
 use super::server::{Served, first, request_of};
-use crate::constants::ProcedureKind;
+use crate::envelope::constants::ProcedureKind;
+use crate::envelope::payloads::RawCodec;
 use crate::envelope::{Envelope, RequestHeader};
-use crate::errors::ResolverError;
-use crate::identity::Procedure;
-use crate::managers::service::{
+use crate::failures::errors::ResolverError;
+use crate::router::core::RequestResolverProps;
+use crate::router::server::{RouterServer, RouterServerOptions};
+use crate::router::types::{BoxFuture, RouterAnswer, RouterError, TransportMessage};
+use crate::service::identity::Procedure;
+use crate::service::manager::{
     RequestResolverDependencies, Response, ServiceManager, ServiceManagerOptions, ServiceRouter,
 };
-use crate::payloads::RawCodec;
-use crate::router::core::RequestResolverProps;
-use crate::router::server::RouterServerOptions;
-use crate::router::types::{BoxFuture, RouterAnswer, RouterError, TransportMessage};
+use crate::testing::acting::{
+    ActingServer, Breaking, Heard, ITS_OWN, RefusingClock, UNANSWERED, UNCLEARED, call_of_server,
+    holding_one, settled,
+};
 use crate::testing::pair::echo;
 use crate::testing::patience;
 use crate::transport::RouterClientTransport;
@@ -27,7 +31,7 @@ use crate::transport::RouterClientTransport;
 // a counter of the times a resolver ran
 fn counting() -> (
     Arc<AtomicUsize>,
-    crate::managers::service::ResolverCallback<RawCodec, RawCodec>,
+    crate::service::manager::ResolverCallback<RawCodec, RawCodec>,
 ) {
     let resolved = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&resolved);
@@ -36,7 +40,7 @@ fn counting() -> (
         resolved,
         Arc::new(move |_request, response: Response<RawCodec>| {
             counted.fetch_add(1, Ordering::SeqCst);
-            response.result(Bytes::from_static(b"ok"))
+            response.answer(Bytes::from_static(b"ok"))
         }),
     )
 }
@@ -67,7 +71,7 @@ async fn a_request_its_transport_tells_once_its_router_is_disposed_reaches_no_re
         .transport
         .deliver(&request_of((1, &echo(), "hi")), &first());
     served.settle().await;
-    disposed.await;
+    disposed.await.expect("disposed");
 
     assert_eq!(resolved.load(Ordering::SeqCst), 0, "no resolver ran");
     assert!(served.sent_since().is_empty(), "nothing answered");
@@ -111,7 +115,7 @@ async fn a_command_its_transport_tells_once_its_router_is_disposed_reaches_no_re
         payload: Bytes::new(),
     });
     scripted.settle().await;
-    disposed.await;
+    disposed.await.expect("disposed");
 
     assert_eq!(resolved.load(Ordering::SeqCst), 0, "no resolver ran");
     assert!(
@@ -140,7 +144,7 @@ async fn a_call_made_before_its_router_s_dispose_goes_and_one_made_after_it_fail
         .expect("a call made after");
 
     scripted.settle().await;
-    disposed.await;
+    disposed.await.expect("disposed");
 
     let sent: Vec<Bytes> = scripted
         .transport
@@ -221,7 +225,7 @@ async fn retains_a_router_never_disposed_and_the_resolver_its_service_manager_re
             .expect("a command resolver")
             .on(Arc::new(move |_request, response: Response<RawCodec>| {
                 drop(Arc::clone(&held));
-                response.result(Bytes::new())
+                response.answer(Bytes::new())
             }))
             .expect("registered");
         scripted.settle().await;
@@ -312,7 +316,8 @@ async fn a_router_its_transport_holds_answers_still_once_its_application_let_go_
 #[tokio::test]
 async fn routers_never_disposed_over_the_in_memory_transport_end_once_nothing_holds_them() {
     let clock = crate::testing::SteppingClock::new(super::january_first());
-    let shared: crate::clock::SharedClock = Arc::<crate::testing::SteppingClock>::clone(&clock);
+    let shared: crate::runtime::clock::SharedClock =
+        Arc::<crate::testing::SteppingClock>::clone(&clock);
     let (server_held, client_held) = (Arc::new(Held), Arc::new(Held));
     let kept = (Arc::downgrade(&server_held), Arc::downgrade(&client_held));
 
@@ -325,11 +330,8 @@ async fn routers_never_disposed_over_the_in_memory_transport_end_once_nothing_ho
             },
         )
         .expect("a server transport");
-        let server = crate::router::server::RouterServer::new(
-            Arc::new(memory.clone()),
-            &RouterServerOptions::default(),
-        )
-        .expect("a server's router");
+        let server = RouterServer::new(Arc::new(memory.clone()), &RouterServerOptions::default())
+            .expect("a server's router");
 
         memory.start().await.expect("started");
 
@@ -373,7 +375,7 @@ async fn routers_never_disposed_over_the_in_memory_transport_end_once_nothing_ho
 }
 
 // what was sent as a call was made within a telling, and the dispose made after it
-type Made = (usize, BoxFuture<()>);
+type Made = (usize, BoxFuture<Result<(), RouterError>>);
 
 // the payloads of the requests `scripted`'s transport heard, in order
 fn requests_heard(scripted: &super::Scripted) -> Vec<Bytes> {
@@ -411,7 +413,8 @@ async fn an_awaited_dispose_settles_once_a_call_made_before_it_went() {
 
     patience(super::PATIENCE, scripted.router.dispose())
         .await
-        .expect("disposed in time");
+        .expect("disposed in time")
+        .expect("disposed");
     assert_eq!(
         requests_heard(&scripted),
         [Bytes::from_static(b"outside")],
@@ -461,10 +464,105 @@ async fn an_awaited_dispose_settles_once_a_call_made_before_it_went() {
     assert_eq!(sent_within, 0, "nothing sent within the telling");
     patience(super::PATIENCE, disposing)
         .await
-        .expect("disposed in time");
+        .expect("disposed in time")
+        .expect("disposed");
     assert_eq!(
         requests_heard(&scripted),
         [Bytes::from_static(b"within")],
         "heard by the time the dispose settled"
     );
+}
+
+// decision 0044: `error` hears nothing of what each dispose gives; the clock's cancels panicking
+// too, it hears the clock alone
+#[tokio::test]
+async fn a_server_s_router_with_no_server_lets_go_of_all_it_holds_though_its_transport_throws_as_it_is_let_go_of_and_gives_the_throw()
+ {
+    for is_refusing in [false, true] {
+        let clock = RefusingClock::new();
+        let transport = ActingServer::new(Arc::<RefusingClock>::clone(&clock));
+        let router = RouterServer::new(
+            Arc::<ActingServer>::clone(&transport),
+            &RouterServerOptions::default(),
+        )
+        .expect("a router");
+        let heard = Heard::of_server(&router);
+
+        transport.inner.open(&first(), true);
+        clock.stepping.settle().await;
+
+        let waiting = call_of_server(&router);
+
+        clock.stepping.settle().await;
+        transport.unlistening.panics("its own");
+        clock.refuse(is_refusing);
+
+        // * one made as the first is under way, one once it settled
+        let disposed = [router.dispose(), router.dispose()];
+
+        for disposing in disposed {
+            assert_eq!(
+                settled(disposing).await,
+                Err(ITS_OWN.to_owned()),
+                "refusing {is_refusing}"
+            );
+        }
+
+        assert_eq!(settled(router.dispose()).await, Err(ITS_OWN.to_owned()));
+        assert_eq!(transport.inner.listener_count(), 1, "refused each time");
+        clock.stepping.settle().await;
+
+        let failed = settled(waiting).await;
+
+        if is_refusing {
+            failed.expect_err("failed as its router ended");
+            assert_eq!(heard.words(), [UNCLEARED]);
+        } else {
+            assert_eq!(failed, Err(UNANSWERED.to_owned()));
+            assert!(heard.words().is_empty(), "{heard:?}");
+            // * a later dispose takes off the listener whose removal panicked
+            transport.unlistening.does(|| {});
+            assert_eq!(settled(router.dispose()).await, Err(ITS_OWN.to_owned()));
+            assert_eq!(transport.inner.listener_count(), 0, "taken off");
+        }
+    }
+}
+
+// decision 0044: a listener of errors that panics is dropped, its payload's own panic too
+#[tokio::test]
+async fn a_server_s_router_gives_its_transport_s_throw_though_a_listener_of_errors_panics_with_a_payload_that_panics_as_it_is_dropped()
+ {
+    let clock = RefusingClock::new();
+    let transport = ActingServer::new(Arc::<RefusingClock>::clone(&clock));
+    let router = RouterServer::new(
+        Arc::<ActingServer>::clone(&transport),
+        &RouterServerOptions {
+            intake: Some(holding_one()),
+            ..RouterServerOptions::default()
+        },
+    )
+    .expect("a router");
+    let within = Arc::new(Mutex::new(None));
+    let (kept, disposing) = (Arc::clone(&within), router.clone());
+
+    router.on_error(Arc::new(|_error, _handle| std::panic::panic_any(Breaking)));
+    transport.inner.open(&first(), true);
+    clock.stepping.settle().await;
+    transport.pausing.does(move || {
+        kept.lock()
+            .expect("its lock")
+            .get_or_insert_with(|| disposing.dispose());
+    });
+    // * told on `error` ahead of the listener it is taken off
+    transport.resuming.panics("no resume");
+    transport.unlistening.panics("its own");
+    transport
+        .inner
+        .deliver(&crate::testing::acting::request_of(2), &first());
+    clock.stepping.settle().await;
+
+    let made = within.lock().expect("its lock").take().expect("made");
+
+    assert_eq!(settled(made).await, Err(ITS_OWN.to_owned()));
+    assert_eq!(settled(router.dispose()).await, Err(ITS_OWN.to_owned()));
 }

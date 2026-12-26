@@ -9,33 +9,31 @@ use core::pin::Pin;
 use core::task::{Context, Poll};
 use core::time::Duration;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
-use crate::call_session::{Carriage, connection_session_of, presented_credential_of, uncarried_of};
-use crate::clock::{SharedClock, Timer};
-use crate::constants::{CredentialScheme, ProtocolCode, RouterSide, SESSION_TOKEN_BYTES};
+use crate::credentials::call_session::{
+    Carriage, connection_session_of, presented_credential_of, uncarried_of,
+};
+use crate::credentials::session_token::SessionToken;
 use crate::credentials::{
     CredentialRequest, CredentialResolver, Credentials, assert_limits_hold_jwt, takes_jwt,
 };
+use crate::debug::metrics::{MetricsRegistry, NotificationSeries, ProcedureSeries, RouterMetrics};
 use crate::debug::{DebugDirection, TracedEnvelope};
-use crate::duration::{LONGEST_TIMER, hold};
+use crate::envelope::constants::{CredentialScheme, ProtocolCode, RouterSide, SESSION_TOKEN_BYTES};
 use crate::envelope::{
     Credential, CreditHeader, Envelope, EnvelopeHeader, FailureHeader, FailureRecord, RequestHeader,
 };
-use crate::errors::{CallError, ProgrammerError};
-use crate::failure::{Failure, ProcedureAddress};
-use crate::identity::{DeclarationWay, Procedure, check_declaration, check_procedure_kind};
-use crate::managers::notification::{
+use crate::failures::errors::{CallError, ProgrammerError};
+use crate::failures::failure::{Failure, ProcedureAddress};
+use crate::notifications::{
     NotificationKey, NotificationManager, PacingLimitsOptions, PacingOutcome, SubscribingCall,
-    pacing_limits_of,
+    Subscription, pacing_limits_of,
 };
-use crate::metrics::{MetricsRegistry, NotificationSeries, ProcedureSeries, RouterMetrics};
-use crate::ordered::Ordered;
-use crate::owner::{Owner, WeakOwner};
 use crate::router::core::{
     BeforeAnswer, CallAnswer, CallSignal, Core, Dispatch, Disposal, Handler, Resolution, Resolved,
     Resolvers, Responded, SessionRequest as CoreSessionRequest, Side, Undo, Unresolved,
@@ -45,13 +43,22 @@ use crate::router::intake::Intake;
 use crate::router::requester::CoreRequest;
 use crate::router::types::{
     AccessRefusal, BoxFuture, CallAddress, CallSession, ConnectionHandle, Gauges,
-    IntakeLimitsOptions, NotifyRequest, RequestCredential, RouterActivity, RouterAnswer,
-    RouterError, RouterLimits, RouterLimitsOptions, RouterRequest, RouterResult, SessionIdentifier,
-    Signal, TransportMessage, intake_limits_of, limits_of, session_key_of,
+    IntakeLimitsOptions, NotifyRequest, PresentedSession, Recipients, RequestCredential,
+    RouterActivity, RouterAnswer, RouterError, RouterLimits, RouterLimitsOptions, RouterRequest,
+    RouterResult, SessionIdentifier, Signal, Subscriber, SubscriberFilter, TransportMessage,
+    intake_limits_of, limits_of, session_key_of,
 };
-use crate::session_token::SessionToken;
+use crate::runtime::clock::{SharedClock, Timer};
+use crate::runtime::duration::{LONGEST_TIMER, hold};
+use crate::runtime::lock::locked;
+use crate::runtime::ordered::Ordered;
+use crate::runtime::owner::{Owner, WeakOwner};
+use crate::service::identity::{
+    DeclarationWay, Procedure, check_declaration, check_procedure_kind,
+};
 use crate::transport::{
-    Listened, ListenerId, Panicked, Sent, ServerListener, ServerTransport, caught, caught_future,
+    Listened, ListenerId, Listeners, Panicked, Sent, ServerListener, ServerTransport, caught,
+    caught_future,
 };
 
 // the failure of a subscription its credential's session ends
@@ -139,16 +146,22 @@ impl fmt::Debug for RouterServerOptions {
 
 // ── The credentials' sessions a server's connections keep ─────────────────────────────────
 
-// a credential's session a connection keeps (spec 13.10): its identifier, its end, the later of
-// those its calls resolved to, the timer toward it, how many times it was timed, and its calls
+// a credential's session a connection keeps (spec 13.10): its calls, the timer toward its end, how
+// many times it was timed, and what the call that gives it its data presented. ! that call's session
+// is held at the end kept, the later of those its calls resolved to: a filter reads it as it is
 #[derive(Debug)]
 pub(crate) struct Kept {
     id: u64,
     calls: Vec<u32>,
-    end: Option<i64>,
-    identifier: SessionIdentifier,
+    presented: PresentedSession,
     timer: Option<Arc<dyn Timer>>,
     timing: u64,
+}
+
+impl Kept {
+    fn end(&self) -> Option<i64> {
+        self.presented.session.end
+    }
 }
 
 // ── Subscription places ──────────────────────────────────────────────────────────────────
@@ -196,6 +209,12 @@ pub(crate) struct ServerState {
     session_token_of: Option<SessionTokenProvider>,
 }
 
+impl Drop for ServerState {
+    fn drop(&mut self) {
+        crate::router::core::gone(self);
+    }
+}
+
 impl fmt::Debug for ServerState {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -223,28 +242,19 @@ impl fmt::Debug for ServerListeners {
 }
 
 impl ServerListeners {
-    // each listener within a guard (spec 15.1): what one panics is reported, and the others heard
-    fn guarded<T: Clone, C: Fn(&T)>(
+    // each listener within a guard (spec 9.0): what one panics is reported, and the others heard
+    fn guarded<L: ?Sized, C: Fn(&L)>(
         &self,
-        (listeners, call): (&Listened<T>, C),
+        (listeners, call): (&Listeners<L>, C),
         handle: Option<&ConnectionHandle>,
     ) {
-        for listener in listeners.all() {
-            let called = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(&listener)));
-
-            if let Err(panicked) = called {
-                self.report(&crate::transport::panic_error(&*panicked), handle);
-            }
-        }
+        listeners.each((call, |error| self.report(&error, handle)));
     }
 
     pub(crate) fn report(&self, error: &RouterError, handle: Option<&ConnectionHandle>) {
         for listener in self.error.all() {
             // ! a listener of errors that panics would loop: its panic is dropped (spec 15.1)
-            let called =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener(error, handle)));
-
-            drop(called);
+            caught(("a listener", || listener(error, handle))).ok();
         }
     }
 }
@@ -262,9 +272,12 @@ impl Side for ServerState {
         let listeners = Arc::clone(&self.listeners);
 
         listeners.guarded(
-            (&listeners.activity, |listener: &ActivityListener| {
-                listener(activity, connection_handle);
-            }),
+            (
+                &listeners.activity,
+                |listener: &(dyn Fn(RouterActivity, &ConnectionHandle) + Send + Sync + 'static)| {
+                    listener(activity, connection_handle);
+                },
+            ),
             Some(connection_handle),
         );
     }
@@ -278,8 +291,8 @@ impl Side for ServerState {
         crate::router::relay::handler_of(self, destination_id)
     }
 
-    fn is_two_way(&self, connection_handle: &ConnectionHandle) -> bool {
-        self.asked((connection_handle, |transport: &dyn ServerTransport| {
+    fn is_two_way(&self, connection_handle: &ConnectionHandle) -> Option<bool> {
+        self.said((connection_handle, |transport: &dyn ServerTransport| {
             transport.is_two_way(connection_handle)
         }))
     }
@@ -288,11 +301,14 @@ impl Side for ServerState {
         &self,
         connection_handle: &ConnectionHandle,
         address: ProcedureAddress,
-    ) -> bool {
-        !self.names_procedures
-            || self.asked((connection_handle, |transport: &dyn ServerTransport| {
-                transport.takes_procedure(connection_handle, address)
-            }))
+    ) -> Option<bool> {
+        if !self.names_procedures {
+            return Some(true);
+        }
+
+        self.said((connection_handle, |transport: &dyn ServerTransport| {
+            transport.takes_procedure(connection_handle, address)
+        }))
     }
 
     fn before_answer(&mut self, answer: BeforeAnswer) -> Option<Undo<Self>> {
@@ -301,18 +317,17 @@ impl Side for ServerState {
             header,
             is_failure,
             handler,
-            session,
+            presented,
         } = answer;
-        let (end, identifier) = subscribing_of(session.as_deref());
         let call_id = header.call_id;
 
         // a call in flight whose credential's session ended meanwhile keeps it anew as its answer
         // subscribes it, once that answer went
-        if !is_failure && let Some(identifier) = identifier.clone() {
+        if !is_failure && let Some(presented) = presented.clone() {
             let handle = Arc::clone(&connection_handle);
 
             self.core.later(move |state: &mut Self| {
-                held(state, (call_id, &handle, end, identifier));
+                held(state, (call_id, &handle, &presented));
             });
         }
 
@@ -331,8 +346,7 @@ impl Side for ServerState {
                 SubscribingCall {
                     call_id,
                     connection_handle,
-                    end,
-                    identifier,
+                    presented,
                     paced: header.paced,
                     series,
                 },
@@ -395,15 +409,24 @@ impl Side for ServerState {
         let traced = TracedEnvelope::new(connection_handle, header);
 
         listeners.guarded(
-            (&listeners.debug, |listener: &EnvelopeListener| {
-                listener(direction, &traced);
-            }),
+            (
+                &listeners.debug,
+                |listener: &(dyn Fn(DebugDirection, &TracedEnvelope) + Send + Sync + 'static)| {
+                    listener(direction, &traced);
+                },
+            ),
             Some(connection_handle),
         );
     }
 
     fn report(&mut self, error: RouterError, connection_handle: &ConnectionHandle) {
         self.listeners.report(&error, Some(connection_handle));
+    }
+
+    fn reporter(&self) -> crate::router::core::Report {
+        let listeners = Arc::clone(&self.listeners);
+
+        Box::new(move |error| listeners.report(error, None))
     }
 
     // ! the application's transport, asked within the turn, its close waited on off the owner: what
@@ -450,11 +473,24 @@ impl Side for ServerState {
             .unwrap_or_else(|panicked| Err(panicked.into()))
     }
 
-    // its calls failed with the panic, then let go of as its dispose does, the panic reported
+    // the panic told, its transport let go of, a server's too, since its owner runs no later job,
+    // then its calls failed with that panic, and the rest let go of as its dispose does.
+    // ! what its transport panicked with is told here and kept nowhere: the disposes to come give
+    // none
     fn ended(&mut self, panicked: &Panicked) {
+        self.core.mark_ended();
+        self.listeners.report(&panicked.clone().into(), None);
+        resume(self);
+
+        // * tried a last time where a dispose met a panic, which that dispose gives
+        if let Err(panicked) = unlisten(self)
+            && self.core.disposal.outcome().is_ok()
+        {
+            self.listeners.report(&panicked.into(), None);
+        }
+
         crate::router::core::end(self, panicked);
         dispose(self);
-        self.listeners.report(&panicked.clone().into(), None);
     }
 
     fn is_telling_refusals(&self) -> bool {
@@ -467,9 +503,12 @@ impl Side for ServerState {
         let handle = Arc::clone(&refusal.connection_handle);
 
         listeners.guarded(
-            (&listeners.access_refused, |listener: &RefusalListener| {
-                listener(&refusal);
-            }),
+            (
+                &listeners.access_refused,
+                |listener: &(dyn Fn(&AccessRefusal) + Send + Sync + 'static)| {
+                    listener(&refusal);
+                },
+            ),
             Some(&handle),
         );
     }
@@ -548,10 +587,10 @@ impl Side for ServerState {
 
     fn resolved(
         &mut self,
-        session: CallSession,
+        presented: PresentedSession,
         connection_handle: &ConnectionHandle,
-    ) -> CallSession {
-        resolved_session(self, (session, connection_handle))
+    ) -> (Arc<CallSession>, Option<PresentedSession>) {
+        resolved_session(self, (presented, connection_handle))
     }
 }
 
@@ -561,44 +600,35 @@ impl ServerState {
         self.transport.upgrade()
     }
 
-    /// What its transport says of `connection_handle`, asked within the turn: ! the application's
-    /// transport, whose panic is reported with the connection and answers no, as one gone does.
-    pub(crate) fn asked<A: FnOnce(&dyn ServerTransport) -> bool>(
+    // what its transport says, asked within the turn, false for one gone; none for one that panics,
+    // reported with the connection
+    fn said<A: FnOnce(&dyn ServerTransport) -> bool>(
         &self,
         (connection_handle, ask): (&ConnectionHandle, A),
-    ) -> bool {
-        self.transport().is_some_and(|transport| {
-            caught(("a transport", || ask(&*transport))).unwrap_or_else(|panicked| {
+    ) -> Option<bool> {
+        self.says(ask)
+            .map_err(|panicked| {
                 self.listeners
                     .report(&panicked.into(), Some(connection_handle));
-
-                false
             })
+            .ok()
+    }
+
+    /// What its transport says as `ask` asks it, false for one gone, or what it panicked with, its
+    /// caller's to report.
+    pub(crate) fn says<A: FnOnce(&dyn ServerTransport) -> bool>(
+        &self,
+        ask: A,
+    ) -> Result<bool, Panicked> {
+        self.transport().map_or(Ok(false), |transport| {
+            caught(("a transport", || ask(&*transport)))
         })
     }
 
     // the series a subscription of `procedure` counts into, as it subscribes
     fn series_of_procedure(&self, procedure: ProcedureAddress) -> Option<NotificationSeries> {
         self.core.metrics.as_ref()?;
-        self.notifyings
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&procedure)
-            .cloned()
-    }
-}
-
-// what a subscribing call holds its subscription in, beside its address: a credential's session's
-// end and identifier; nothing for its connection's
-fn subscribing_of(session: Option<&CallSession>) -> (Option<i64>, Option<SessionIdentifier>) {
-    match session.and_then(|session| {
-        session
-            .identifier
-            .clone()
-            .map(|identifier| (session.end, identifier))
-    }) {
-        Some((end, identifier)) => (end, Some(identifier)),
-        None => (None, None),
+        locked(&self.notifyings).get(&procedure).cloned()
     }
 }
 
@@ -610,11 +640,8 @@ fn register_tracked(
 ) -> Result<u32, ProgrammerError> {
     let call_id = state.notifications.register(procedure, call)?;
 
-    if let Some(identifier) = call.identifier.clone() {
-        keep(
-            state,
-            (call_id, &call.connection_handle, call.end, identifier),
-        );
+    if let Some(presented) = &call.presented {
+        keep(state, (call_id, &call.connection_handle, presented));
     }
 
     Ok(call_id)
@@ -660,85 +687,90 @@ fn later_of(first: Option<i64>, second: Option<i64>) -> Option<i64> {
 }
 
 fn wall_milliseconds(state: &ServerState) -> i64 {
-    crate::clock::milliseconds_since_epoch(state.core.clock.wall())
+    crate::runtime::clock::milliseconds_since_epoch(state.core.clock.wall())
 }
 
-// * the wall clock read again, never counted down: the time left ends the session, or arms the
-// timer toward its end in place of the one before
-fn time(state: &mut ServerState, (handle, key): (&ConnectionHandle, &str)) {
-    // * read only for a session that ends (spec/debugging.md 3.1)
-    let now = state
+// the session kept under `key`, while it is still the one timed as `timing` says
+fn timed_as<'state>(
+    state: &'state ServerState,
+    ((handle, key), (id, timing)): ((&ConnectionHandle, &String), (u64, u64)),
+) -> Option<&'state Kept> {
+    state
         .kept
         .get(handle)
-        .and_then(|sessions| sessions.get(&key.to_owned()))
-        .and_then(|session| session.end)
-        .map(|_end| wall_milliseconds(state));
-    let Some(session) = state
+        .and_then(|sessions| sessions.get(key))
+        .filter(|session| session.id == id && session.timing == timing)
+}
+
+// * the wall clock read again, never counted down: the time left to `next` ends the session, or arms
+// the timer toward it. Gives whether the session took that end: a renewal whose timer the clock
+// refuses does not
+fn time(
+    state: &mut ServerState,
+    ((handle, key), next): ((&ConnectionHandle, &String), Option<i64>),
+) -> bool {
+    let Some((held, id, timing)) = state
         .kept
-        .get_mut(handle)
-        .and_then(|sessions| sessions.get_mut(&key.to_owned()))
+        .get(handle)
+        .and_then(|sessions| sessions.get(key))
+        .map(|session| (session.end(), session.id, session.timing.saturating_add(1)))
     else {
-        return;
+        return false;
     };
+    // * read only for a session that ends (spec/debugging.md 3.1)
+    let remaining = next
+        .map(|end| end.saturating_sub(wall_milliseconds(state)))
+        .and_then(|remaining| u64::try_from(remaining).ok())
+        .filter(|&remaining| remaining > 0);
+    let (timed_handle, timed_key) = (Arc::clone(handle), key.clone());
+    let mut timer = None;
 
-    if let Some(timer) = session.timer.take() {
-        timer.cancel();
+    // ! armed before the one it replaces is let go of (decision 0011)
+    if let Some(remaining) = remaining {
+        let delay = Duration::from_millis(remaining).min(LONGEST_TIMER);
+        let (timed_handle, timed_key) = (Arc::clone(handle), key.clone());
+        let armed = state.core.after(delay, move |state: &mut ServerState| {
+            if let Some(session) = timed_as(state, ((&timed_handle, &timed_key), (id, timing))) {
+                let end = session.end();
+
+                time(state, ((&timed_handle, &timed_key), end));
+            }
+        });
+
+        timer = super::core::timer_of(state, (armed, handle));
+
+        if timer.is_none() && next != held {
+            return false;
+        }
     }
-
-    session.timing = session.timing.saturating_add(1);
-
-    let (Some(end), Some(now)) = (session.end, now) else {
-        return;
-    };
-    let remaining = end.saturating_sub(now);
-    let (id, timing) = (session.id, session.timing);
-    let (handle, key) = (Arc::clone(handle), key.to_owned());
 
     // ! ended in a turn of its own, no timer armed: a session kept by a subscribing call ends past
     // that answer; one timed again or forgotten meanwhile ends nothing
-    if remaining <= 0 {
-        return state.core.later(move |state: &mut ServerState| {
-            let is_same = state
-                .kept
-                .get(&handle)
-                .and_then(|sessions| sessions.get(&key))
-                .is_some_and(|session| session.id == id && session.timing == timing);
-
-            if is_same {
-                end_kept(state, (&handle, &key));
+    if next.is_some() && timer.is_none() {
+        state.core.later(move |state: &mut ServerState| {
+            if timed_as(state, ((&timed_handle, &timed_key), (id, timing))).is_some() {
+                end_kept(state, (&timed_handle, &timed_key));
             }
         });
     }
 
-    let delay =
-        Duration::from_millis(u64::try_from(remaining).unwrap_or(u64::MAX)).min(LONGEST_TIMER);
-    let (timed_handle, timed_key) = (Arc::clone(&handle), key.clone());
-    let timer = state.core.after(delay, move |state: &mut ServerState| {
-        let is_same = state
-            .kept
-            .get(&timed_handle)
-            .and_then(|sessions| sessions.get(&timed_key))
-            .is_some_and(|session| session.id == id && session.timing == timing);
-
-        if is_same {
-            time(state, (&timed_handle, &timed_key));
-        }
-    });
-
-    let Some(timer) = super::core::timer_of(state, (timer, &handle)) else {
-        return;
-    };
-    match state
+    if let Some(session) = state
         .kept
-        .get_mut(&handle)
-        .and_then(|sessions| sessions.get_mut(&key))
+        .get_mut(handle)
+        .and_then(|sessions| sessions.get_mut(key))
     {
-        Some(session) => session.timer = Some(timer),
-        None => timer.cancel(),
+        if let Some(before) = session.timer.take() {
+            before.cancel();
+        }
+
+        session.timer = timer;
+        session.timing = timing;
+        session.presented.session = ending_at(&session.presented.session, next);
     }
+
+    true
 }
 
-// forgets a session kept, and stops its timer
 fn forget_kept(state: &mut ServerState, (handle, key): (&ConnectionHandle, &str)) -> Option<Kept> {
     let sessions = state.kept.get_mut(handle)?;
     let mut session = sessions.remove(&key.to_owned())?;
@@ -762,32 +794,94 @@ fn end_kept(state: &mut ServerState, (handle, key): (&ConnectionHandle, &str)) {
             .failure(ProtocolCode::SESSION_REQUIRED)
             .saying(CREDENTIAL_SESSION_ENDED);
 
-        end_session(state, (handle, Some(&session.identifier), failure));
+        end_session(
+            state,
+            (
+                handle,
+                session.presented.session.identifier.as_ref(),
+                failure,
+            ),
+        );
     }
 }
 
-// a subscription of a call's session, kept from its first: its end the later of those it holds
+fn is_jwts(session: &CallSession) -> bool {
+    matches!(
+        session.identifier,
+        Some(SessionIdentifier::JwtSid { .. } | SessionIdentifier::JwtSub { .. })
+    )
+}
+
+// whether `next` gives a session its data in place of `held`: of two `JWT`s, the one that ends last,
+// and the one taken last of two that end together; of two `ELSEWHERE`s, the one taken last
+fn gives_data(next: &PresentedSession, held: &PresentedSession) -> bool {
+    if is_jwts(&next.session) && next.own_end != held.own_end {
+        later_of(next.own_end, held.own_end) == next.own_end
+    } else {
+        next.number > held.number
+    }
+}
+
+// `session` at `end`: itself when it ends then, and otherwise a copy
+fn ending_at(session: &Arc<CallSession>, end: Option<i64>) -> Arc<CallSession> {
+    if session.end == end {
+        Arc::clone(session)
+    } else {
+        Arc::new(CallSession {
+            end,
+            ..CallSession::clone(session)
+        })
+    }
+}
+
+// what a call presented, brought to the session kept, whatever the order resolutions settle in: its
+// end the later of the two, timed anew when it moves, and its data one of the two's
+fn bring(state: &mut ServerState, (handle, presented): (&ConnectionHandle, &PresentedSession)) {
+    let key = session_key_of(presented.session.identifier.as_ref());
+    let Some(held) = state
+        .kept
+        .get(handle)
+        .and_then(|sessions| sessions.get(&key))
+        .map(Kept::end)
+    else {
+        return;
+    };
+    let moved = later_of(held, presented.own_end);
+    let is_taken = moved == held || time(state, ((handle, &key), moved));
+    let Some(kept) = state
+        .kept
+        .get_mut(handle)
+        .and_then(|sessions| sessions.get_mut(&key))
+    else {
+        return;
+    };
+    let end = kept.end();
+
+    // ! a `JWT`'s data is that of the token whose end the session keeps (spec 13.10): one whose end
+    // it did not take gives it none
+    if gives_data(presented, &kept.presented) && (is_taken || !is_jwts(&presented.session)) {
+        kept.presented = presented.clone();
+        kept.presented.session = ending_at(&kept.presented.session, end);
+    }
+}
+
+// a subscription of a call's session, kept from its first
 fn keep(
     state: &mut ServerState,
-    (call_id, handle, end, identifier): (u32, &ConnectionHandle, Option<i64>, SessionIdentifier),
+    (call_id, handle, presented): (u32, &ConnectionHandle, &PresentedSession),
 ) {
-    let key = identifier.key();
+    let key = session_key_of(presented.session.identifier.as_ref());
 
     if let Some(session) = state
         .kept
         .get_mut(handle)
         .and_then(|sessions| sessions.get_mut(&key))
     {
-        let moved = later_of(session.end, end);
-
         if !session.calls.contains(&call_id) {
             session.calls.push(call_id);
         }
 
-        if moved != session.end {
-            session.end = moved;
-            time(state, (handle, &key));
-        }
+        bring(state, (handle, presented));
 
         return;
     }
@@ -803,15 +897,19 @@ fn keep(
             Kept {
                 id,
                 calls: vec![call_id],
-                end,
-                identifier,
+                // ! it opens at its credential's own end: the end its call ran with may be that of a
+                // session kept before, and ended since
+                presented: PresentedSession {
+                    session: ending_at(&presented.session, presented.own_end),
+                    ..presented.clone()
+                },
                 timer: None,
                 timing: 0,
             },
         );
     }
 
-    time(state, (handle, &key));
+    time(state, ((handle, &key), presented.own_end));
 }
 
 // a subscription gone: its session, once it holds none, is kept no more
@@ -841,9 +939,9 @@ fn release(
 // the call was in flight
 fn held(
     state: &mut ServerState,
-    (call_id, handle, end, identifier): (u32, &ConnectionHandle, Option<i64>, SessionIdentifier),
+    (call_id, handle, presented): (u32, &ConnectionHandle, &PresentedSession),
 ) {
-    let key = identifier.key();
+    let key = session_key_of(presented.session.identifier.as_ref());
     let subscription = state
         .notifications
         .subscriptions(Some(handle))
@@ -864,40 +962,72 @@ fn held(
         return;
     }
 
-    keep(state, (call_id, handle, end, identifier));
+    keep(state, (call_id, handle, presented));
 }
 
-// the session a call of `handle` runs in, its credential resolved to `session`: one the connection
-// keeps under its identifier takes the later of the two ends, timed anew
+// the session a call of `handle` runs in, `presented` what its credential resolved to, and what it
+// presented for that session; none for its connection's. One the connection keeps under its
+// identifier takes what it brings, and the call runs with the end kept
 fn resolved_session(
     state: &mut ServerState,
-    (session, handle): (CallSession, &ConnectionHandle),
-) -> CallSession {
-    let Some(key) = session.identifier.as_ref().map(SessionIdentifier::key) else {
-        return session;
+    (mut presented, handle): (PresentedSession, &ConnectionHandle),
+) -> (Arc<CallSession>, Option<PresentedSession>) {
+    let Some(identifier) = presented.session.identifier.as_ref() else {
+        return (presented.session, None);
     };
-    let Some(kept) = state
-        .kept
-        .get_mut(handle)
-        .and_then(|sessions| sessions.get_mut(&key))
-    else {
-        return session;
-    };
-    let moved = later_of(kept.end, session.end);
+    let key = identifier.key();
 
-    // a renewal moves the end, whatever the order resolutions settle in
-    if moved != kept.end {
-        kept.end = moved;
-        time(state, (handle, &key));
-    }
+    bring(state, (handle, &presented));
 
     let end = state
         .kept
         .get(handle)
         .and_then(|sessions| sessions.get(&key))
-        .and_then(|kept| kept.end);
+        .map_or(presented.own_end, Kept::end);
 
-    CallSession { end, ..session }
+    Arc::make_mut(&mut presented.session).end = end;
+
+    (Arc::clone(&presented.session), Some(presented))
+}
+
+// the session a subscription is in, as a filter reads it: its connection's or, for a credential's,
+// the one kept, a call in flight whose session is kept no more reading its own. No data is read past
+// the end of the credential it came with
+fn session_read_by(state: &ServerState, subscription: &Subscription) -> Option<Arc<CallSession>> {
+    let handle = &subscription.connection_handle;
+    let Some(own) = state
+        .notifications
+        .presented_of(subscription.call_id, handle)
+    else {
+        return crate::server::sessions_of(state)
+            .and_then(|sessions| {
+                connection_session_of(
+                    None,
+                    (sessions.token_of(handle).as_ref(), sessions.data_of(handle)),
+                )
+            })
+            .map(Arc::new);
+    };
+    let kept = state
+        .kept
+        .get(handle)
+        .and_then(|sessions| sessions.get(&session_key_of(subscription.identifier.as_ref())));
+    let (presented, end) = kept.map_or((own, own.own_end), |kept| (&kept.presented, kept.end()));
+
+    Some(
+        if presented
+            .own_end
+            .is_some_and(|own_end| own_end <= wall_milliseconds(state))
+        {
+            Arc::new(CallSession {
+                data: None,
+                end,
+                identifier: subscription.identifier.clone(),
+            })
+        } else {
+            ending_at(&presented.session, end)
+        },
+    )
 }
 
 /// Ends the credential's session `identifier` names on every connection that keeps it.
@@ -923,10 +1053,12 @@ pub(crate) fn end_sessions_of(state: &mut ServerState, issuer: &str) {
         .flat_map(|(handle, sessions)| {
             sessions
                 .iter()
-                .filter(|(_, session)| match &session.identifier {
-                    SessionIdentifier::JwtSid { issuer: held, .. }
-                    | SessionIdentifier::JwtSub { issuer: held, .. } => held == issuer,
-                    SessionIdentifier::Elsewhere { .. } => false,
+                .filter(|(_, session)| match &session.presented.session.identifier {
+                    Some(
+                        SessionIdentifier::JwtSid { issuer: held, .. }
+                        | SessionIdentifier::JwtSub { issuer: held, .. },
+                    ) => held == issuer,
+                    Some(SessionIdentifier::Elsewhere { .. }) | None => false,
                 })
                 .map(|(key, _)| (Arc::clone(handle), key.clone()))
                 .collect::<Vec<_>>()
@@ -994,10 +1126,7 @@ fn hand_over(state: &mut ServerState, (successor, handle): (Option<Waiting>, &Co
     if state.connections.contains_key(handle)
         && state
             .notifications
-            .subscription_of(
-                successor.procedure,
-                (handle, successor.call.identifier.as_ref()),
-            )
+            .subscription_of(successor.procedure, (handle, successor.call.identifier()))
             .is_none()
     {
         let registered = register_tracked(state, (successor.procedure, &successor.call));
@@ -1027,7 +1156,7 @@ fn drop_places(
 
     if let Some(calls) = state.waiting.get_mut(handle) {
         calls.retain(|_, successor| {
-            let is_of = session_key_of(successor.call.identifier.as_ref()) == key;
+            let is_of = session_key_of(successor.call.identifier()) == key;
 
             if is_of {
                 successors.push((successor.call.call_id, successor.call.series.clone()));
@@ -1132,10 +1261,9 @@ fn settle_place(
 
     let holder = notifies
         .then(|| {
-            state.notifications.subscription_of(
-                procedure,
-                (&call.connection_handle, call.identifier.as_ref()),
-            )
+            state
+                .notifications
+                .subscription_of(procedure, (&call.connection_handle, call.identifier()))
         })
         .flatten();
 
@@ -1194,10 +1322,10 @@ fn subscribe_place(
     state: &mut ServerState,
     (call, procedure): (&SubscribingCall, ProcedureAddress),
 ) -> Result<u32, CallError> {
-    if let Some(holder) = state.notifications.subscription_of(
-        procedure,
-        (&call.connection_handle, call.identifier.as_ref()),
-    ) {
+    if let Some(holder) = state
+        .notifications
+        .subscription_of(procedure, (&call.connection_handle, call.identifier()))
+    {
         return Ok(holder);
     }
 
@@ -1242,17 +1370,11 @@ fn subscribe(state: &mut ServerState, dispatch: &Arc<Dispatch>) -> Result<u32, C
         service_id: header.service_id,
         procedure_id: header.procedure_id,
     };
-    let session = dispatch
-        .session
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
-    let (end, identifier) = subscribing_of(session.as_deref());
+    let presented = locked(&dispatch.presented).clone();
     let call = SubscribingCall {
         call_id: header.call_id,
         connection_handle: Arc::clone(handle),
-        end,
-        identifier,
+        presented,
         paced: header.paced,
         series: state.series_of_procedure(procedure),
     };
@@ -1388,36 +1510,43 @@ pub(crate) fn end_session(
     }
 }
 
-/// Which subscriptions a notification goes to, and the key a paced queue keeps the last of.
-pub(crate) type Notifying = (Option<NotifyFilter>, Option<NotificationKey>);
+/// Which connections a notification goes to, which of their subscriptions, and the key a paced queue
+/// keeps the last of.
+pub(crate) type Notifying = (
+    Recipients,
+    Option<SubscriberFilter>,
+    Option<NotificationKey>,
+);
 
-/// What a notification goes to: each subscription a filter keeps, by its subscriber.
-pub type NotifyFilter =
-    Arc<dyn Fn(&ConnectionHandle, Option<&SessionIdentifier>) -> bool + Send + Sync>;
-
-/// Sends a notification's payload to each subscription its procedure holds that `filter` keeps; or,
-/// given why its value does not write, sends it to none, counts it failed, and reports why once.
+/// Sends a notification's payload to each subscription its procedure holds on the connections
+/// `recipients` names that `filter` keeps; or, given why its value does not write, sends it to
+/// none, counts it failed, and reports why once.
 pub(crate) fn notify(
     state: &mut ServerState,
-    (payload, procedure, (filter, key)): (Result<Bytes, RouterError>, ProcedureAddress, Notifying),
+    (payload, procedure, (recipients, filter, key)): (
+        Result<Bytes, RouterError>,
+        ProcedureAddress,
+        Notifying,
+    ),
 ) -> Result<(), RouterError> {
     // who gets it is settled before any is sent
     let mut targets = Vec::new();
 
-    for subscription in state.notifications.candidates(procedure) {
+    for subscription in state.notifications.candidates(procedure, &recipients) {
         let kept = filter.as_ref().map_or(Ok(true), |filter| {
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                filter(
-                    &subscription.connection_handle,
-                    subscription.identifier.as_ref(),
-                )
-            }))
-            .map_err(|panicked| {
-                RouterError::Other(Arc::new(crate::transport::panicked_of((
-                    "a notification filter",
-                    &*panicked,
-                ))))
-            })
+            let subscriber = Subscriber {
+                connection_handle: Arc::clone(&subscription.connection_handle),
+                session: session_read_by(state, &subscription),
+            };
+
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| filter(&subscriber))).map_err(
+                |panicked| {
+                    RouterError::Other(Arc::new(crate::transport::panicked_of((
+                        "a notification filter",
+                        &*panicked,
+                    ))))
+                },
+            )
         })?;
 
         if kept {
@@ -1482,6 +1611,11 @@ pub(crate) fn on_message(
     state: &mut ServerState,
     (message, handle): (TransportMessage, &ConnectionHandle),
 ) {
+    // ! read here as in the core's `receive`: the connection is added ahead of it
+    if state.core.is_disposed() {
+        return;
+    }
+
     // a connection that speaks is open, even one opened before the router was built
     state.connections.insert(Arc::clone(handle), ());
     crate::router::relay::opened(&state.relay, handle);
@@ -1489,6 +1623,11 @@ pub(crate) fn on_message(
 }
 
 pub(crate) fn on_connection(state: &mut ServerState, handle: &ConnectionHandle) {
+    // ! its bridge posts it whatever the handle's mark: the dispose may have run ahead of this job
+    if state.core.is_disposed() {
+        return;
+    }
+
     state.connections.insert(Arc::clone(handle), ());
     crate::router::relay::opened(&state.relay, handle);
 }
@@ -1521,23 +1660,11 @@ pub(crate) fn dispose(state: &mut ServerState) {
         drop_with(state, handle);
     }
 
-    // * a transport outlives its router: each connection it paused resumed before it hears no
-    // more, and none paused after (decision 0046)
-    let transport = state.transport();
+    resume(state);
 
-    state.intake.end(|handle| {
-        if let Some(transport) = &transport {
-            caught(("a transport", || transport.resume(handle))).ok();
-        }
-    });
-
-    if let Some(listener) = state
-        .listener
-        .take()
-        .and_then(|listener| listener.upgrade())
-        && let Some(transport) = transport
-    {
-        transport.unlisten(&listener);
+    // * under a server, the listener is that server's, which its own dispose takes off
+    if state.facade.is_none() {
+        let_go(state);
     }
 
     state.connections.clear();
@@ -1558,6 +1685,54 @@ pub(crate) fn dispose(state: &mut ServerState) {
     }
 }
 
+// * a transport outlives its router: each connection it paused is resumed, and none paused after
+// (decision 0046). A router alone resumes them before its transport is let go of. A server lets go
+// of its transport first, so that a clock that panics loses nothing of that transport's panic
+fn resume(state: &ServerState) {
+    let transport = state.transport();
+    let mut unresumed = Vec::new();
+
+    state.intake.end(|handle| {
+        if let Some(transport) = &transport
+            && let Err(panicked) = caught(("a transport", || transport.resume(handle)))
+        {
+            unresumed.push((Arc::clone(handle), panicked));
+        }
+    });
+
+    // ! told once the count's lock is let go of: a listener of errors is the application's
+    for (handle, panicked) in unresumed {
+        state.listeners.report(&panicked.into(), Some(&handle));
+    }
+}
+
+/// Takes its listener off its transport, what that transport panics kept for each dispose to give:
+/// the listener stays the router's then, for a later dispose to take off.
+pub(crate) fn let_go(state: &mut ServerState) {
+    let listener = state.listener.clone();
+    let unlistened = unlisten(state);
+
+    if unlistened.is_err() {
+        state.listener = listener;
+    }
+
+    state.core.disposal.keep(unlistened);
+}
+
+// takes its listener off its transport, and gives what that transport panicked with
+fn unlisten(state: &mut ServerState) -> Result<(), Panicked> {
+    if let Some(listener) = state
+        .listener
+        .take()
+        .and_then(|listener| listener.upgrade())
+        && let Some(transport) = state.transport()
+    {
+        return caught(("a transport", || transport.unlisten(&listener)));
+    }
+
+    Ok(())
+}
+
 // what posts a transport's events at its router's owner's queue's tail, in the order the transport
 // tells them, one told from within its router's turn too, taken in a later turn (spec 9.0): ! a
 // handle to the owner, so a router lives as long as its transport holds it (decision 0044); its
@@ -1569,17 +1744,6 @@ struct Bridge {
     // holds it, paused and resumed by it (decision 0046)
     intake: Arc<Intake>,
     transport: Weak<dyn ServerTransport>,
-}
-
-impl Bridge {
-    // ! what its transport tells once its handle is disposed is dropped, as both other sides stop
-    // listening within their dispose: the rest of the dispose, its unlisten among it, comes in a
-    // later turn (decision 0045)
-    fn offer(&self, job: Box<dyn FnOnce(&mut ServerState) + Send>) {
-        if !self.disposal.is_set() {
-            self.owner.offer(job);
-        }
-    }
 }
 
 // the transport paused or resumed on a connection, what it panicked with given back to be reported
@@ -1601,10 +1765,13 @@ fn paced(
     .err()
 }
 
+// * a server hears its transport until its own dispose, though its router alone was disposed before
+// (spec 13.7): past the handle's mark, only the router's part is dropped (decision 0045)
 impl ServerListener for Bridge {
     fn on_connection(&self, connection_handle: &ConnectionHandle) {
         let handle = Arc::clone(connection_handle);
-        self.offer(Box::new(move |state: &mut ServerState| {
+        // each part reads its own mark in the job
+        self.owner.offer(Box::new(move |state: &mut ServerState| {
             crate::server::on_connection(state, &handle);
             on_connection(state, &handle);
         }));
@@ -1614,11 +1781,17 @@ impl ServerListener for Bridge {
     // that takes it returned; a turn that panics ends the owner, whose end resumes every
     // connection (decisions 0044 and 0046)
     fn on_message(&self, message: TransportMessage, connection_handle: &ConnectionHandle) {
+        let handle = Arc::clone(connection_handle);
+
+        // no turn of the router's takes it: nothing to count
         if self.disposal.is_set() {
+            self.owner.offer(Box::new(move |state: &mut ServerState| {
+                crate::server::on_message(state, &handle);
+            }));
+
             return;
         }
 
-        let handle = Arc::clone(connection_handle);
         let bytes = u64::try_from(message.data.len()).unwrap_or(u64::MAX);
         // ! counted before its job is posted, so no turn releases what is not counted yet; the
         // transport paused under the count's lock, and its pair takes no lock it holds as it tells
@@ -1627,11 +1800,12 @@ impl ServerListener for Bridge {
             broken = paced(&self.transport, (held, true));
         });
 
-        // what its transport panicked with as it paused, reported in a turn of its own
+        // what its transport panicked with as it paused, reported in a turn of its own, whether or
+        // not the router was disposed meanwhile
         if let Some(panicked) = broken {
             let reported = Arc::clone(&handle);
 
-            self.offer(Box::new(move |state: &mut ServerState| {
+            self.owner.offer(Box::new(move |state: &mut ServerState| {
                 state.listeners.report(&panicked.into(), Some(&reported));
             }));
         }
@@ -1666,15 +1840,19 @@ impl ServerListener for Bridge {
 
     fn on_close(&self, _was_clean: bool, connection_handle: &ConnectionHandle) {
         let handle = Arc::clone(connection_handle);
-        self.offer(Box::new(move |state: &mut ServerState| {
+        let is_routed = !self.disposal.is_set();
+        self.owner.offer(Box::new(move |state: &mut ServerState| {
             crate::server::on_close(state, &handle);
-            on_close(state, &handle);
+
+            if is_routed {
+                on_close(state, &handle);
+            }
         }));
     }
 
     fn on_listen(&self, is_held: bool, connection_handle: &ConnectionHandle) {
         let handle = Arc::clone(connection_handle);
-        self.offer(Box::new(move |state: &mut ServerState| {
+        self.owner.offer(Box::new(move |state: &mut ServerState| {
             crate::server::on_listen(state, (is_held, &handle));
         }));
     }
@@ -1784,8 +1962,8 @@ impl RouterServer {
             || Ok(crate::router::parts::PendingCalls::new(RouterSide::Server)),
             |last| crate::router::parts::PendingCalls::bounded(RouterSide::Server, last),
         )?;
-        let runtime = crate::platform::runtime_of(options.runtime.as_ref(), "a router")?;
-        let clock = crate::clock::clock_of(&crate::clock::LayeredClocks {
+        let runtime = crate::runtime::platform::runtime_of(options.runtime.as_ref(), "a router")?;
+        let clock = crate::runtime::clock::clock_of(&crate::runtime::clock::LayeredClocks {
             beneath: &transport.clock(),
             given: options.clock.as_ref(),
             layer: "a server's router",
@@ -1893,20 +2071,12 @@ impl RouterServer {
 
     #[cfg(test)]
     pub(crate) fn observe_requester(&self, probe: crate::testing::scripted::RequesterProbe) {
-        *self
-            .shared
-            .requester_probe
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(probe);
+        *locked(&self.shared.requester_probe) = Some(probe);
     }
 
     #[cfg(test)]
     fn requester_probe(&self) -> Option<crate::testing::scripted::RequesterProbe> {
-        self.shared
-            .requester_probe
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        locked(&self.shared.requester_probe).clone()
     }
 
     // marks it disposed at once, before what it holds is let go in a later turn (spec 9.0)
@@ -1951,7 +2121,8 @@ impl RouterServer {
     }
 
     /// Hears what it did on a connection from now on; the id given takes it off again, with
-    /// [`RouterServer::off`].
+    /// [`RouterServer::off`]. What a listener panics is reported with that connection and changes
+    /// nothing.
     pub fn on_activity(&self, listener: ActivityListener) -> ListenerId {
         self.shared.listeners.activity.add(listener)
     }
@@ -2019,15 +2190,15 @@ impl RouterServer {
 
         let series = crate::router::core::register_resolver(
             &self.shared.resolvers,
-            (procedure, handler, self.shared.metrics.as_ref()),
+            (
+                procedure,
+                handler,
+                (self.shared.metrics.as_ref(), &self.shared.disposal),
+            ),
         )?;
 
         if let Some(notifying) = series.and_then(|series| series.notifying) {
-            self.shared
-                .notifyings
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(procedure.address(), notifying);
+            locked(&self.shared.notifyings).insert(procedure.address(), notifying);
         }
 
         Ok(())
@@ -2064,9 +2235,10 @@ impl RouterServer {
         request_on(&self.shared.owner.downgrade(), ((payload, request), signal))
     }
 
-    /// Sends a notification's payload to each subscription its procedure holds that `filter`
-    /// keeps; or, given why its value does not write, to none. Its future gives the outcome of
-    /// choosing its subscribers; each transport's send failure is reported with its connection.
+    /// Sends a notification's payload to each subscription its procedure holds on the connections
+    /// `recipients` names that `filter` keeps; or, given why its value does not write, to none.
+    /// Its future gives the outcome of choosing its subscribers; each transport's send failure is
+    /// reported with its connection.
     ///
     /// # Errors
     ///
@@ -2078,6 +2250,7 @@ impl RouterServer {
     ) -> BoxFuture<Result<(), RouterError>> {
         let NotifyRequest {
             procedure,
+            recipients,
             filter,
             key,
         } = request;
@@ -2087,10 +2260,9 @@ impl RouterServer {
             return Box::pin(async { Ok(()) });
         }
 
-        let posted = self
-            .shared
-            .owner
-            .run(move |state: &mut ServerState| notify(state, (payload, procedure, (filter, key))));
+        let posted = self.shared.owner.run(move |state: &mut ServerState| {
+            notify(state, (payload, procedure, (recipients, filter, key)))
+        });
 
         Box::pin(async move { posted.await.unwrap_or(Ok(())) })
     }
@@ -2195,14 +2367,45 @@ impl RouterServer {
     /// Disposes of it: every call ends, and nothing more goes out. Disposed at once, a call made
     /// after it fails unsent; what it holds is let go in a later turn, behind what came before it,
     /// a call made before it among it, and a listener's dispose too (spec 9.0, 9.1).
-    pub fn dispose(&self) -> BoxFuture<()> {
+    ///
+    /// A server's own part goes on until the server's dispose: it hears its transport, and closes a
+    /// connection silent past its timeout. Dispose of the server, not of its router alone, before
+    /// you drop it.
+    ///
+    /// It lets go of its resolvers without waiting for what they hold to drop: a panic of a
+    /// destructor is reported on `error`, maybe after the dispose settled. Give what may fail or
+    /// wait as it closes a method of its own, and call it before you dispose.
+    ///
+    /// # Errors
+    ///
+    /// What its transport panicked with as it is let go of, once the rest is let go of too. A
+    /// server's lets go of that transport itself, and gives it; where it panicked, a later dispose of
+    /// that server's router takes the listener off.
+    pub fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
         self.shared.disposal.set();
 
-        let disposed = self.shared.owner.run(dispose);
+        let disposed = self.shared.owner.run(|state: &mut ServerState| {
+            dispose(state);
+
+            // * the listener it shares with its server, which that one's dispose tried once and left on
+            if state.facade.is_some() && state.core.disposal.outcome().is_err() {
+                let_go(state);
+            }
+        });
+        let disposal = self.shared.disposal.clone();
 
         Box::pin(async move {
+            // * an owner that is gone has nothing more to tell: the panic that ended it was
+            // reported on `error`
             disposed.await.ok();
+
+            disposal.outcome()
         })
+    }
+
+    /// The mark its state and its handle share, which keeps what each dispose gives.
+    pub(crate) fn disposal(&self) -> Disposal {
+        self.shared.disposal.clone()
     }
 
     /// Whether the side settled: nothing queued, nothing running, nothing covered on a test's clock.
@@ -2365,38 +2568,41 @@ pub(crate) fn request_on(
                 (None, None)
             }
         };
-        // a credential its transport cannot carry fails the call before it goes: nothing was tried
-        let uncarried = is_open
-            .then(|| {
-                let takes_credential = state.asked((&named, |transport: &dyn ServerTransport| {
-                    transport.carries_credential(&named)
-                }));
-                let is_secure = state.asked((&named, |transport: &dyn ServerTransport| {
-                    transport.is_secure(&named)
-                }));
-
-                uncarried_of(
-                    credential.as_ref(),
-                    &Carriage {
-                        carried: carried.as_deref(),
-                        takes: &|_carried: &str| takes_credential,
-                        side: RouterSide::Server,
-                        is_secure,
-                    },
-                )
-            })
-            .flatten();
 
         if !is_open {
             own_refusal = Some(CallError::Disconnected(format!(
                 "{named} is not an open connection"
             )));
-        } else if own_refusal.is_none()
-            && let Some(uncarried) = uncarried
-        {
-            own_refusal = Some(CallError::Failure(
-                uncarried.of_call(Some(procedure), options.destination_id),
-            ));
+        } else if own_refusal.is_none() {
+            let transport = state.transport();
+            // a credential its transport cannot carry fails the call before it goes: nothing was
+            // tried. So does what the transport panics with; one gone carries nothing
+            let uncarried = caught(("a transport", || {
+                uncarried_of(
+                    credential.as_ref(),
+                    &Carriage {
+                        carried: carried.as_deref(),
+                        takes: &|_carried: &str| {
+                            transport
+                                .as_ref()
+                                .is_some_and(|transport| transport.carries_credential(&named))
+                        },
+                        side: RouterSide::Server,
+                        is_secure: &|| {
+                            transport
+                                .as_ref()
+                                .is_some_and(|transport| transport.is_secure(&named))
+                        },
+                    },
+                )
+            }));
+
+            own_refusal = match uncarried {
+                Ok(uncarried) => uncarried.map(|uncarried| {
+                    CallError::Failure(uncarried.of_call(Some(procedure), options.destination_id))
+                }),
+                Err(panicked) => Some(CallError::Other(Arc::new(panicked))),
+            };
         }
 
         crate::router::requester::request(

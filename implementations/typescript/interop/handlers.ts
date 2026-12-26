@@ -9,15 +9,15 @@
 // dependencies
 
 import { codePointLength, type IViolationRule, judgeRules } from '../src/proto/validate';
-import type { IDestinationRegistration } from '../src/router/server/types';
-import { sessionKeyOf } from '../src/router/shared/call-session';
-import { CredentialScheme } from '../src/router/shared/constants';
-import type { ICallSession, SessionIdentifier } from '../src/router/shared/types';
-import type { IJudged, IValidateOptions } from '../src/router/shared/violations';
-import type { IServer, IServerTransportLike } from '../src/server/types';
+import type { IDestinationRegistration } from '../src/router/server-types';
+import { sessionKeyOf } from '../src/credentials/call-session';
+import { CredentialScheme } from '../src/envelope/constants';
+import type { ICallSession, SessionIdentifier } from '../src/router/types';
+import type { IJudged, IValidateOptions } from '../src/failures/violations';
+import type { IServer, IServerTransportLike } from '../src/server-types';
 import { createServiceServer, type IServiceServer, requestOf } from '../src/service/service';
-import type { TransportServerConnectionHandle } from '../src/transport/server/types';
-import { assertHeldFinite } from '../src/transport/shared/clock';
+import type { TransportServerConnectionHandle } from '../src/transport/server-types';
+import { assertHeldFinite } from '../src/runtime/clock';
 import { type InteropClient, InteropFailures, InteropProcedures } from './generated/interop_bead';
 
 // interfaces
@@ -81,6 +81,13 @@ const nameOf = (session: ICallSession | undefined): unknown => {
   }
 
   return (session.data as { sub?: unknown } | undefined)?.sub ?? null;
+};
+
+/** Whether a session names `role`: the name `login` gave, or one of its claims' `roles`. */
+const namesRole = (session: ICallSession | undefined, role: string): boolean => {
+  const { roles } = (session?.data ?? {}) as { roles?: unknown };
+
+  return session?.data === role || (Array.isArray(roles) && roles.includes(role));
 };
 
 /**
@@ -209,11 +216,11 @@ const INTEROP_PROCEDURES = Object.freeze({
  */
 export const offerInterop = (
   server: IServer<IServerTransportLike, string>
-): IServiceServer<typeof INTEROP_PROCEDURES, string> => {
+): IServiceServer<typeof INTEROP_PROCEDURES> => {
   const { router, sessions } = server;
   const { failures } = router;
   // * the generated server's own body, over its procedures and `checked` with its rules
-  const interop = createServiceServer<typeof INTEROP_PROCEDURES, string>(INTEROP_PROCEDURES, {
+  const interop = createServiceServer<typeof INTEROP_PROCEDURES>(INTEROP_PROCEDURES, {
     admissions: {
       nobody: {
         admits: () => {
@@ -372,20 +379,20 @@ export const offerInterop = (
     }
   });
 
-  // notifies the subscription its call's session holds on its connection, then lets the ticks of
-  // that session it was the last for answer, before it does
+  // notifies the subscription its call's session holds on its connection, or, given a role, each one
+  // there whose session names it, then lets the ticks of its call's session it was the last for
+  // answer, before it does
   interop.on('tick', async (request, response) => {
-    const { key, value } = request.payload as { key?: string; value: unknown };
+    const { key, role, value } = request.payload as { key?: string; role?: string; value: unknown };
     const { connectionHandle, session } = request;
     const sessionKey = sessionKeyOf(session?.identifier);
     const held = holdsKeyOf(request);
 
-    await interop.notify.ticks(value, {
-      filter: (subscriber) => {
-        return (
-          subscriber.connectionHandle === connectionHandle &&
-          sessionKeyOf(subscriber.identifier) === sessionKey
-        );
+    await interop.to(connectionHandle).notify.ticks(value, {
+      filter: ({ session: subscribed }) => {
+        return role === undefined
+          ? sessionKeyOf(subscribed?.identifier) === sessionKey
+          : namesRole(subscribed, role);
       },
       ...(key === undefined ? {} : { key }),
     });
@@ -450,10 +457,9 @@ export const offerInterop = (
 
   // the server asks its client back, by a command, before it answers
   interop.on('ask', async (request, response) => {
-    const time = await interop.command.clock(QUESTION)({
-      connectionHandle: request.connectionHandle,
-      timeout: CLOCK_MILLISECONDS,
-    });
+    const time = await interop
+      .to(request.connectionHandle)
+      .command.clock(QUESTION, { timeout: CLOCK_MILLISECONDS });
 
     return response(time);
   });

@@ -7,17 +7,9 @@
 
 // dependencies
 
-import {
-  CredentialScheme,
-  FailureScope,
-  ProtocolCode,
-} from '../../src/router/client/router-client';
-import { EnvelopeKind } from '../../src/router/shared/constants';
-import {
-  type IReadViolations,
-  type IViolation,
-  violationsOf,
-} from '../../src/router/shared/violations';
+import { CredentialScheme, FailureScope, ProtocolCode } from '../../src/router/router-client';
+import { EnvelopeKind } from '../../src/envelope/constants';
+import { type IReadViolations, type IViolation, violationsOf } from '../../src/failures/violations';
 import type { IErrorRecord } from '../messages';
 
 // interfaces
@@ -201,7 +193,7 @@ export const failureWordsOf = (error: IErrorRecord): string => {
 /** Where a failure was raised, in words. */
 export const originWordsOf = (error: IErrorRecord): string | undefined => {
   if (error.origin === 'local') {
-    return 'raised here, by this page’s router';
+    return "raised here, by this page's router";
   }
 
   if (error.origin === 'peer') {

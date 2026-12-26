@@ -26,7 +26,7 @@ use core::future::Future;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use core::time::Duration;
 use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
 use tokio::runtime::Handle;
@@ -37,7 +37,6 @@ use crate::broker::adapter::{
     BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerDown, BrokerError, BrokerListener,
     BrokerMessage, BrokerPublication, BrokerPublished, BrokerStart, BrokerSubscription,
 };
-use crate::broker::client::{BrokerTransportClient, BrokerTransportClientOptions};
 use crate::broker::heartbeat::{Heartbeat, HeartbeatHooks};
 use crate::broker::parcel::{
     LARGEST_BOUND, LARGEST_SEQUENCE, LAYOUT, LEAST_BOUND, Parcel, ParcelRead, codes, flags,
@@ -45,20 +44,23 @@ use crate::broker::parcel::{
     write_parcel,
 };
 use crate::broker::sequence::{Budget, PartTaking, Parts, PartsBounds, Sequence, Taking, cut};
-use crate::broker::server::{
+use crate::broker::transport_client::{BrokerTransportClient, BrokerTransportClientOptions};
+use crate::broker::transport_server::{
     BrokerTransportServer, BrokerTransportServerOptions, NameRecords, ServerInner, end_names,
     first_refused,
 };
-use crate::clock::{SharedClock, SystemClock};
 use crate::debug::DebugDirection;
 use crate::debug::participant::{ParcelVerdict, ParticipantDebugEvent, ParticipantDebugListener};
-use crate::duration::{NEVER, hold, hold_finite};
-use crate::errors::{ConnectError, ProgrammerError, TransportError};
-use crate::failure::byte_count_of;
-use crate::owner::{Owner, WeakOwner};
+use crate::failures::errors::{ConnectError, ProgrammerError, TransportError};
+use crate::failures::failure::byte_count_of;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
+use crate::runtime::clock::{SharedClock, SystemClock};
+use crate::runtime::duration::{NEVER, hold, hold_finite};
+use crate::runtime::lock::locked;
+use crate::runtime::owner::{Owner, WeakOwner};
 use crate::transport::{
-    ListenerId, Listeners, TransportClientReconnectOptions, attempting, hold_reconnection, joined,
+    CONNECT_CANCELLED, ListenerId, Listeners, TransportClientReconnectOptions, attempting,
+    hold_reconnection, joined,
 };
 
 /// How long a connection is silent before it is pinged, and a ping unanswered before it is closed,
@@ -85,10 +87,6 @@ pub(crate) type Pair = (u64, u64);
 
 /// What hears what a participant reports of its own.
 pub type ParticipantErrorListener = Arc<dyn Fn(&RouterError) + Send + Sync>;
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// What a participant reports: an error of its own, its message as the other sides word it.
 pub(crate) fn reported(message: String) -> RouterError {
@@ -282,7 +280,6 @@ impl Connection {
 pub(crate) struct Setup {
     /// What its end is told of it.
     pub(crate) owner: Arc<dyn ConnectionOwner>,
-    /// Its pair.
     pub(crate) pair: Pair,
     /// Its peer, as its OPEN or its ACCEPT named it.
     pub(crate) peer: Peer,
@@ -945,7 +942,7 @@ impl Drop for Ended {
 
 // * a job of the participant's that panics, a listener's being guarded, ends it: what waits on it
 // hears it gone
-impl crate::owner::Owned for ParticipantState {}
+impl crate::runtime::owner::Owned for ParticipantState {}
 
 /// What a participant's owner holds: its connections, the connects awaiting their answer, the
 /// departures it subscribes. Touched in its turn alone.
@@ -1096,14 +1093,12 @@ impl ParticipantState {
         self.connects.remove(&opener);
     }
 
-    /// Whether the connection of `pair` stands open.
     pub(crate) fn is_open(&self, pair: Pair) -> bool {
         self.connections
             .get(&pair)
             .is_some_and(|connection| connection.state == State::Open)
     }
 
-    /// Whether the connection of `pair` stands half-open.
     pub(crate) fn is_half_open(&self, pair: Pair) -> bool {
         self.connections
             .get(&pair)
@@ -2081,7 +2076,7 @@ impl ParticipantState {
                 if let ParcelRead::Parcel(open) = read
                     && open.kind == kinds::OPEN
                 {
-                    crate::broker::server::refuse_open(self, (&open, 503));
+                    crate::broker::transport_server::refuse_open(self, (&open, 503));
                 }
             }
         }
@@ -2888,8 +2883,10 @@ impl BrokerParticipant {
             )));
         }
 
-        let runtime =
-            crate::platform::runtime_of(options.runtime.as_ref(), "a broker's participant")?;
+        let runtime = crate::runtime::platform::runtime_of(
+            options.runtime.as_ref(),
+            "a broker's participant",
+        )?;
         #[expect(
             clippy::disallowed_methods,
             reason = "where a stack starts: its platform's clock"
@@ -3361,7 +3358,7 @@ impl BrokerParticipant {
             cancelled
                 .as_mut()
                 .poll(context)
-                .map(|()| Err(TransportError::cancelled("the connect was cancelled")))
+                .map(|()| Err(TransportError::cancelled(CONNECT_CANCELLED)))
         })
         .await
     }
@@ -3381,6 +3378,8 @@ impl BrokerParticipant {
     /// reconnection over it links it anew as another incarnation, its transports kept, and resets
     /// each peer whose CLOSE its broker did not take. A stop called again before its next link's
     /// start settles with the first, and tells nothing; a participant no longer in use is disposed.
+    /// An adapter that awaits its participant's stop from within one of its own calls waits on
+    /// itself.
     pub fn stop(&self) -> BoxFuture<()> {
         let config = &self.inner.config;
         let (record, told, (relinking, relinked)) = {
@@ -3530,7 +3529,8 @@ impl BrokerParticipant {
     /// Stops it, then ends it for good (spec 15.21): its listener on its adapter let go of, its
     /// adapter the application's to dispose. Its start, and a client's connect or reconnection or a
     /// server's start over it, made after it, is its application's misuse, refused before anything
-    /// moves; a stop or a dispose after it settles with it.
+    /// moves; a stop or a dispose after it settles with it. An adapter that awaits it from within
+    /// one of its own calls waits on itself.
     pub fn dispose(&self) -> BoxFuture<()> {
         let config = &self.inner.config;
         let (record, told) = {
@@ -3601,7 +3601,7 @@ impl BrokerParticipant {
     pub(crate) fn run<T: Send + 'static, J: FnOnce(&mut ParticipantState) -> T + Send + 'static>(
         &self,
         job: J,
-    ) -> crate::owner::Pending<T> {
+    ) -> crate::runtime::owner::Pending<T> {
         self.inner.owner.run(job)
     }
 

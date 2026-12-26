@@ -81,6 +81,20 @@ public static class InteropHandlers
         };
     }
 
+    // whether a session names a role: the name login gave, or one of its claims' roles
+    private static bool NamesRole(CallSession? session, string role)
+    {
+        return session?.Data switch
+        {
+            string name => name == role,
+            JsonElement { ValueKind: JsonValueKind.Object } data when data.TryGetProperty("roles", out var roles) && roles.ValueKind == JsonValueKind.Array => roles.EnumerateArray().Any((each) =>
+            {
+                return each.ValueKind == JsonValueKind.String && each.GetString() == role;
+            }),
+            _ => false,
+        };
+    }
+
     // a credential's session's identifier, as endSession takes it: an object of these members alone,
     // each a string — {"issuer","sub"} or {"issuer","sid"}, a JWT's; {"id"}, an ELSEWHERE's
     private static SessionIdentifier IdentifierOf(JsonElement request)
@@ -267,7 +281,7 @@ public static class InteropHandlers
     /// <c>endSessionsOf</c>, every credential's session of an issuer alike. One service a server:
     /// the counts are its connections'.
     /// </summary>
-    public static ServiceServer<InteropProcedures, string> Offer(IBeadServer<string> server)
+    public static ServiceServer<InteropProcedures> Offer(IBeadServer<string> server)
     {
         ArgumentNullException.ThrowIfNull(server);
 
@@ -275,7 +289,7 @@ public static class InteropHandlers
         var router = server.Router;
 
         // * the generated server's own body, over its procedures and checked with its rules
-        var interop = new ServiceServer<InteropProcedures, string>(Procedures, new ServiceServerOptions<InteropProcedures>
+        var interop = new ServiceServer<InteropProcedures>(Procedures, new ServiceServerOptions<InteropProcedures>
         {
             Admissions = new InteropAdmissions
             {
@@ -290,9 +304,6 @@ public static class InteropHandlers
             },
         });
 
-        // its command and its notifier, made as the generated server makes them
-        var clock = interop.CommandOf(InteropProcedures.Clock);
-        var ticks = interop.NotifierOf(InteropProcedures.Ticks);
         var cancellations = new ConcurrentDictionary<string, int>();
 
         // by connection and session, its call's — none for its connection's — the ticks held
@@ -393,11 +404,9 @@ public static class InteropHandlers
         // the server asks its client back, by a command, before it answers
         interop.On(InteropProcedures.Ask, async (request, response) =>
         {
-            var time = await clock(JsonSerializer.SerializeToElement(Question))(new CommandOptions
-            {
-                ConnectionHandle = request.ConnectionHandle,
-                Timeout = ClockTimeout,
-            });
+            var time = await interop.CommandOf(InteropProcedures.Clock, request.ConnectionHandle)(
+                JsonSerializer.SerializeToElement(Question),
+                new CommandOptions { Timeout = ClockTimeout });
 
             await response.Answer(time);
         });
@@ -453,22 +462,25 @@ public static class InteropHandlers
             }
         });
 
-        // notifies the subscription its call's session holds on its own connection, then lets the
-        // ticks of that session it was the last for answer, before it does
+        // notifies the subscription its call's session holds on its own connection, or, given a role,
+        // each one there whose session names it, then lets the ticks of its call's session it was the
+        // last for answer, before it does
         interop.On(InteropProcedures.Tick, async (request, response) =>
         {
             var connectionHandle = request.ConnectionHandle;
             var session = request.Session?.Identifier;
             var key = request.Payload.TryGetProperty("key", out var given) ? given.GetString() : null;
+            var role = request.Payload.TryGetProperty("role", out var named) ? named.GetString() : null;
             var due = new List<Hold>();
 
-            await ticks(
+            // its notifier to one connection, made as the generated server's To makes it
+            await interop.NotifierOf(InteropProcedures.Ticks, Recipients.To(connectionHandle))(
                 request.Payload.GetProperty("value"),
                 new NotifyOptions
                 {
                     Filter = (subscriber) =>
                     {
-                        return subscriber.ConnectionHandle == connectionHandle && subscriber.Identifier == session;
+                        return role is null ? subscriber.Session?.Identifier == session : NamesRole(subscriber.Session, role);
                     },
                     Key = key,
                 });

@@ -15,7 +15,7 @@ namespace Bead.Transcoding;
 /// or a result or a notification once its failure ended it, is its caller's bug, an
 /// <see cref="InvalidOperationException"/>.
 /// </summary>
-public sealed class HttpEvents
+internal sealed class HttpEvents
 {
     private readonly Lock _gate = new();
     private readonly Func<ReadOnlyMemory<byte>, Task> _write;
@@ -190,8 +190,10 @@ public sealed class HttpEvents
     private static void Settle(Task written, TaskCompletionSource taken)
     {
         written.ContinueWith(
-            (_) =>
+            (done) =>
             {
+                // read: a write that failed as its client left is no unobserved exception
+                _ = done.Exception;
                 taken.TrySetResult();
             },
             CancellationToken.None,
@@ -217,7 +219,7 @@ public sealed class HttpEvents
 }
 
 /// <summary>An event as a stream writes it (8.5): its data, its id, and its name where it has one.</summary>
-public sealed record ServerSentEvent
+internal sealed record ServerSentEvent
 {
     /// <summary>One JSON text.</summary>
     public required ReadOnlyMemory<byte> Data { get; init; }

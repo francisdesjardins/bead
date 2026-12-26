@@ -7,9 +7,9 @@ use bytes::Bytes;
 use super::locked;
 use super::router_core_requester::quiet;
 use super::router_core_sessions::{failures, handler, receive, serving};
-use crate::constants::{FailureScope, ProtocolCode, RouterSide};
+use crate::envelope::constants::{FailureScope, ProtocolCode, RouterSide};
 use crate::envelope::{Envelope, FailureHeader, FailureRecord, RequestHeader, ResultHeader};
-use crate::failure::Failure;
+use crate::failures::failure::Failure;
 use crate::router::core::{self as router_core, AdmissionRefusal};
 use crate::router::types::RouterAnswer;
 use crate::testing::core_port::scripted_header;
@@ -33,8 +33,11 @@ async fn refuses_a_request_that_opens_a_subscription_on_a_connection_that_carrie
             let mut procedure = echo();
             procedure.procedure_id = 2;
             procedure.procedure_name = "guarded".to_owned();
-            router_core::register_resolver(&state.core.resolvers, (&procedure, guarded, None))
-                .expect("guarded registered");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&procedure, guarded, (None, &state.core.disposal)),
+            )
+            .expect("guarded registered");
             for (call_id, procedure_id, opens_subscription, handle, total) in [
                 (1, 1, true, "a", None),
                 (3, 2, true, "a", None),

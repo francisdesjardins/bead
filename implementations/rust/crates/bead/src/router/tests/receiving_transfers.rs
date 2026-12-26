@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 
-use crate::constants::{ProtocolCode, RouterSide};
-use crate::failure::Failure;
+use crate::envelope::constants::{ProtocolCode, RouterSide};
+use crate::failures::failure::Failure;
 use crate::router::parts::{Admitted, Opened, OpeningOf, ReceivingTransfers};
 use crate::router::transfer::{Chunk, ChunkOutcome};
 use crate::router::types::{CallAddress, LIMIT_DEFAULTS, RouterLimits};
@@ -536,7 +536,7 @@ async fn timed_peer_within(budget: u64) -> crate::testing::core_port::Peer {
                         forwards_credentials: false,
                         notifies: false,
                     },
-                    None,
+                    (None, &state.core.disposal),
                 ),
             )
             .expect("echo registered");

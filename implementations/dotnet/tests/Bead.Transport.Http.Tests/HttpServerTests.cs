@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Channels;
+using Bead.Tests;
 using Bead.Transport.WebSockets;
 using Microsoft.Extensions.Time.Testing;
 
@@ -32,8 +33,6 @@ public sealed class HttpServerTests
         // before its chunk and window are set from it (spec 15.11)
         Assert.Equal("MaximumEnvelopeBytes is a whole number from 64 to 1073741823, not 1073741824", refusal.Message);
     }
-
-    // constants
 
     [Fact]
     public async Task Runs_its_router_on_its_transports_clock_which_a_facade_is_given_through_its_transports_options_and_refuses_a_router_on_another()
@@ -94,13 +93,13 @@ public sealed class HttpServerTests
         return Convert.ToHexStringLower(SHA256.HashData(payload));
     }
 
-    private static Func<string, BoundCall<string>> TextRequester(IServiceManagerClient services, Procedure procedure)
+    private static Request<string, string> TextRequester(IServiceManagerClient services, Procedure procedure)
     {
         return services.GetRequest(procedure, new RequestDependencies<string, string> { Serializer = Text });
     }
 
     // a server's command of text, which names its connection
-    private static Func<string, BoundCommand<string>> TextCommander(IServiceManagerServer services, Procedure procedure)
+    private static CommandRequester<string, string> TextCommander(IServiceManagerServer services, Procedure procedure)
     {
         return services.GetCommand(procedure, new RequestDependencies<string, string> { Serializer = Text });
     }
@@ -259,13 +258,13 @@ public sealed class HttpServerTests
 
         Assert.Equal((ushort)ProtocolCode.SessionRequired, (await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return reading("0")().WaitAsync(Patience, Cancelled);
+            return reading("0").WaitAsync(Patience, Cancelled);
         })).Code);
-        Assert.Equal("opened", await TextRequester(connected.Client.Services, OpenSession)("me")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("opened", await TextRequester(connected.Client.Services, OpenSession)("me").WaitAsync(Patience, Cancelled));
 
         // the session announced on that answer, and kept by the connection drawn
         Assert.NotNull(connected.Client.Router.SessionToken);
-        Assert.Equal("0", await reading("0")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("0", await reading("0").WaitAsync(Patience, Cancelled));
 
         // each layer counts the one connection, the transport's own counts among them, and holds up
         var gauges = await connected.Server.Gauges();
@@ -280,13 +279,13 @@ public sealed class HttpServerTests
     {
         await using var connected = await ConnectHttp();
 
-        await TextRequester(connected.Client.Services, OpenSession)("me")().WaitAsync(Patience, Cancelled);
+        await TextRequester(connected.Client.Services, OpenSession)("me").WaitAsync(Patience, Cancelled);
 
         var reading = TextRequester(connected.Client.Services, Read);
         string[] waits = ["60", "30", "0"];
         var answered = await Task.WhenAll(waits.Select((wait) =>
         {
-            return reading(wait)().WaitAsync(Patience, Cancelled);
+            return reading(wait).WaitAsync(Patience, Cancelled);
         }));
 
         Assert.Equal(["60", "30", "0"], answered);
@@ -305,19 +304,19 @@ public sealed class HttpServerTests
 
         var uploading = connected.Client.Services.GetRequest(Upload, new RequestDependencies<byte[], byte[]> { Serializer = Bytes });
 
-        await TextRequester(connected.Client.Services, OpenSession)("me")().WaitAsync(Patience, Cancelled);
-        Assert.Equal(DigestOf(payload), Encoding.UTF8.GetString(await uploading(payload)(new RequestOptions { Timeout = TimeSpan.FromSeconds(30) }).WaitAsync(TimeSpan.FromSeconds(30), Cancelled)));
+        await TextRequester(connected.Client.Services, OpenSession)("me").WaitAsync(Patience, Cancelled);
+        Assert.Equal(DigestOf(payload), Encoding.UTF8.GetString(await uploading(payload, new RequestOptions { Timeout = TimeSpan.FromSeconds(30) }).WaitAsync(TimeSpan.FromSeconds(30), Cancelled)));
         Assert.Equal((0, 0), (connected.Client.Router.Limits.MaximumTransfers, connected.Server.Router.Limits.MaximumTransfers));
 
         // no transfer over HTTP: past what one envelope holds, refused before anything goes
         await using var small = new BeadHttpClient(new BeadHttpClientOptions { Limits = RouterLimits.Default with { MaximumEnvelopeBytes = 1_024 } });
 
         await small.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = connected.Port, CancellationToken = Cancelled });
-        await TextRequester(small.Services, OpenSession)("me")().WaitAsync(Patience, Cancelled);
+        await TextRequester(small.Services, OpenSession)("me").WaitAsync(Patience, Cancelled);
 
         var refused = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return small.Services.GetRequest(Upload, new RequestDependencies<byte[], byte[]> { Serializer = Bytes })(new byte[2_000])().WaitAsync(Patience, Cancelled);
+            return small.Services.GetRequest(Upload, new RequestDependencies<byte[], byte[]> { Serializer = Bytes })(new byte[2_000]).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal(
@@ -337,7 +336,7 @@ public sealed class HttpServerTests
 
         await client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = connected.Port, CancellationToken = Cancelled });
 
-        var slow = TextRequester(client.Services, Slow)("wait")(new RequestOptions { Timeout = TimeSpan.FromMilliseconds(100) });
+        var slow = TextRequester(client.Services, Slow)("wait", new RequestOptions { Timeout = TimeSpan.FromMilliseconds(100) });
 
         await Eventually(() =>
         {
@@ -370,7 +369,7 @@ public sealed class HttpServerTests
             return notification.Register("subscribe", (_) =>
             {
                 return Task.CompletedTask;
-            })().WaitAsync(Patience, Cancelled);
+            }).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal(((ushort)ProtocolCode.SubscriptionUnsupported, (RouterSide?)RouterSide.Server), (refused.Code, refused.Side));
@@ -378,7 +377,7 @@ public sealed class HttpServerTests
         var connectionHandle = connected.Server.Transport.ConnectionHandles.Single();
         var commanded = await Record.ExceptionAsync(() =>
         {
-            return TextCommander(connected.Server.Services, Ping)("ping")(new CommandOptions { ConnectionHandle = connectionHandle, Timeout = TimeSpan.FromSeconds(1) })
+            return TextCommander(connected.Server.Services, Ping).To(connectionHandle)("ping", new CommandOptions { Timeout = TimeSpan.FromSeconds(1) })
                 .WaitAsync(Patience, Cancelled);
         });
 
@@ -407,7 +406,7 @@ public sealed class HttpServerTests
             });
             await Record.ExceptionAsync(() =>
             {
-                return TextRequester(connected.Client.Services, Read)("0")().WaitAsync(Patience, Cancelled);
+                return TextRequester(connected.Client.Services, Read)("0").WaitAsync(Patience, Cancelled);
             });
             Assert.Equal((false, false), await closed.Task.WaitAsync(Patience, Cancelled));
         }
@@ -428,6 +427,64 @@ public sealed class HttpServerTests
         {
             return server.Transport.ConnectionHandles.Count == 0;
         });
+    }
+
+    // spec 13.7. Over HTTP, whose transport tells its close within the call that asks for it, and over
+    // every other transport too: the router hears the close behind the event that met the refusal, or
+    // it keeps a connection that is gone
+    [Fact]
+    public async Task Closes_a_connection_whose_timer_its_clock_refuses_as_it_opens_the_refusal_reported_with_it_and_nothing_keeps_it()
+    {
+        // a duration no transport's own timer has
+        var timeout = TimeSpan.FromSeconds(77);
+
+        foreach (var transport in new[] { TransportTypes.Http, TransportTypes.WebSocket, TransportTypes.Memory, TransportTypes.Broker })
+        {
+            foreach (var isOpenFirst in new[] { false, true })
+            {
+                var clock = new RefusingClock(TimeProvider.System);
+                await using var link = await Link.Over(transport, clock);
+                var opened = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var closed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var reports = new System.Collections.Concurrent.ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
+
+                link.Server.Connection += opened.SetResult;
+
+                if (isOpenFirst)
+                {
+                    await link.Connect().WaitAsync(Patience, Cancelled);
+                    await opened.Task.WaitAsync(Patience, Cancelled);
+                }
+
+                await using var server = new Server<string>(link.Server, new ServerOptions { ConnectionInactivityTimeout = timeout });
+
+                server.Router.Error += (reason, connectionHandle) =>
+                {
+                    reports.Enqueue((reason, connectionHandle));
+                };
+                link.Server.Close += (_, connectionHandle) =>
+                {
+                    closed.SetResult(connectionHandle);
+                };
+                clock.Refused = timeout;
+
+                // the client may hear of the close before its connect or its send settled
+                await Record.ExceptionAsync(() =>
+                {
+                    return (isOpenFirst
+                        ? link.Client.Send(new TransportMessage(EnvelopeCodec.WriteEnvelope(new Envelope { Header = new RequestHeader { CallId = 1, ServiceId = 1, ProcedureId = 99 } }), false))
+                        : link.Connect()).WaitAsync(Patience, Cancelled);
+                });
+
+                var connectionHandle = await closed.Task.WaitAsync(Patience, Cancelled);
+                var gauges = await server.Gauges().WaitAsync(Patience, Cancelled);
+
+                Assert.Equal(await opened.Task, connectionHandle);
+                Assert.Equal<(Exception, string?)>([(clock.Refusal, connectionHandle)], reports);
+                Assert.Equal((transport, isOpenFirst, 0, 0, 0), (transport, isOpenFirst, gauges.Router.Counts["connections"], gauges.Server.Counts["connections"], gauges.Router.Orphans));
+                Assert.Equal(HealthStatus.Pass, (await server.Health().WaitAsync(Patience, Cancelled)).Status);
+            }
+        }
     }
 
     // ConnectHttp builds its server on the system's clock: this one runs on the test's
@@ -459,12 +516,12 @@ public sealed class HttpServerTests
             dropped.TrySetResult((procedure.ProcedureName, failure?.Code));
         };
         await client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = address.Port, CancellationToken = Cancelled });
-        await TextRequester(client.Services, OpenSession)("me")().WaitAsync(Patience, Cancelled);
+        await TextRequester(client.Services, OpenSession)("me").WaitAsync(Patience, Cancelled);
 
         await using var subscribed = await client.Services.GetNotification(News, new NotificationDependencies<string, string, string> { Serializer = Text }).Register("subscribe", (_) =>
         {
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
         // the client holds a listen, which the server's clock, the test's, never ends by itself
         await Eventually(() =>
@@ -498,7 +555,7 @@ public sealed class HttpServerTests
             }
 
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
         await connected.Notify("first");
         await connected.Notify("second");
@@ -517,7 +574,7 @@ public sealed class HttpServerTests
         });
         Assert.Equal(
             "ping pong",
-            await TextCommander(server.Services, Ping)("ping")(new CommandOptions { ConnectionHandle = connectionHandle, Timeout = TimeSpan.FromSeconds(5) }).WaitAsync(Patience, Cancelled));
+            await TextCommander(server.Services, Ping).To(connectionHandle)("ping", new CommandOptions { Timeout = TimeSpan.FromSeconds(5) }).WaitAsync(Patience, Cancelled));
 
         // a call another client makes, relayed to this one
         await using var requester = new BeadHttpClient();
@@ -528,8 +585,8 @@ public sealed class HttpServerTests
         });
         server.Router.RegisterDestination(new ConnectionTarget(connectionHandle), new DestinationOptions { DestinationId = 5 });
         await requester.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = connected.Port, CancellationToken = Cancelled });
-        await TextRequester(requester.Services, OpenSession)("me")().WaitAsync(Patience, Cancelled);
-        Assert.Equal("HI", await TextRequester(requester.Services, Echo)("hi")(new RequestOptions { DestinationId = 5 }).WaitAsync(Patience, Cancelled));
+        await TextRequester(requester.Services, OpenSession)("me").WaitAsync(Patience, Cancelled);
+        Assert.Equal("HI", await TextRequester(requester.Services, Echo)("hi", new RequestOptions { DestinationId = 5 }).WaitAsync(Patience, Cancelled));
     }
 
     [Fact]
@@ -554,10 +611,10 @@ public sealed class HttpServerTests
         connected.Server.Router.RegisterDestination(toTarget.Router, new DestinationOptions { DestinationId = 7 });
         Assert.Equal((ushort)ProtocolCode.SessionRequired, (await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return echoing("hi")(new RequestOptions { DestinationId = 7 }).WaitAsync(Patience, Cancelled);
+            return echoing("hi", new RequestOptions { DestinationId = 7 }).WaitAsync(Patience, Cancelled);
         })).Code);
-        await TextRequester(connected.Client.Services, OpenSession)("me")().WaitAsync(Patience, Cancelled);
-        Assert.Equal("HI", await echoing("hi")(new RequestOptions { DestinationId = 7 }).WaitAsync(Patience, Cancelled));
+        await TextRequester(connected.Client.Services, OpenSession)("me").WaitAsync(Patience, Cancelled);
+        Assert.Equal("HI", await echoing("hi", new RequestOptions { DestinationId = 7 }).WaitAsync(Patience, Cancelled));
     }
 
     [Fact]
@@ -569,11 +626,11 @@ public sealed class HttpServerTests
         hub.Value = connected.Server;
 
         connected.Server.Router.RegisterDestination(new ConnectionTarget(connected.Server.Transport.ConnectionHandles.Single()), new DestinationOptions { DestinationId = 9 });
-        await TextRequester(connected.Client.Services, OpenSession)("me")().WaitAsync(Patience, Cancelled);
+        await TextRequester(connected.Client.Services, OpenSession)("me").WaitAsync(Patience, Cancelled);
 
         var refused = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return TextRequester(connected.Client.Services, Echo)("hi")(new RequestOptions { DestinationId = 9 }).WaitAsync(Patience, Cancelled);
+            return TextRequester(connected.Client.Services, Echo)("hi", new RequestOptions { DestinationId = 9 }).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal(((ushort)ProtocolCode.DestinationUnreachable, "destination 9 is unreachable: its connection carries no request"), (refused.Code, refused.Detail));
@@ -592,10 +649,10 @@ public sealed class HttpServerTests
         await connecting.WaitAsync(Patience, Cancelled);
         hub.Value = connected.Server;
         connected.Server.Router.RegisterDestination(legB.Router, new DestinationOptions { DestinationId = 7 });
-        await TextRequester(connected.Client.Services, OpenSession)("me")().WaitAsync(Patience, Cancelled);
+        await TextRequester(connected.Client.Services, OpenSession)("me").WaitAsync(Patience, Cancelled);
 
         var echoing = TextRequester(connected.Client.Services, Echo);
-        var refused = echoing("hi")(new RequestOptions { DestinationId = 7 });
+        var refused = echoing("hi", new RequestOptions { DestinationId = 7 });
         var busy = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
 
         busy.Headers.Add(HttpTransport.RefusalHeader, HttpRefusals.Busy);
@@ -608,7 +665,7 @@ public sealed class HttpServerTests
 
         Assert.Equal(((ushort)ProtocolCode.DestinationUnreachable, (byte)0), (unreachable.Code, unreachable.Relays));
 
-        var lost = echoing("hi")(new RequestOptions { DestinationId = 7 });
+        var lost = echoing("hi", new RequestOptions { DestinationId = 7 });
 
         (await handler.Next()).Answer.SetException(new HttpRequestException("the network failed"));
 
@@ -635,7 +692,7 @@ public sealed class HttpServerTests
         var echoing = TextRequester(connected.Client.Services, Echo);
 
         // an ELSEWHERE: leg A's Authorization written to leg B's as it came, the block holding nothing
-        var elsewhere = echoing("hi")(new RequestOptions { Credential = Credential.Elsewhere("Interop  sub=ada"), DestinationId = 7 });
+        var elsewhere = echoing("hi", new RequestOptions { Credential = Credential.Elsewhere("Interop  sub=ada"), DestinationId = 7 });
         var (authorization, body) = await listener.Posted.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled);
         var header = (RequestHeader)EnvelopeCodec.ReadEnvelope(body, new EnvelopeReadOptions { Side = RouterSide.Server, MaximumEnvelopeBytes = int.MaxValue })!.Header;
 
@@ -645,7 +702,7 @@ public sealed class HttpServerTests
 
         // a JWT: its same bytes in the block, and no Authorization, which leg A's never had
         var token = $"{Base64Url.EncodeToString("""{"alg":"HS256","typ":"at+jwt"}"""u8)}.{Base64Url.EncodeToString("""{"aud":"bead-interop"}"""u8)}.c2ln";
-        var jwt = echoing("ho")(new RequestOptions { Credential = Credential.Jwt(token), DestinationId = 7 });
+        var jwt = echoing("ho", new RequestOptions { Credential = Credential.Jwt(token), DestinationId = 7 });
 
         (authorization, body) = await listener.Posted.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled);
         header = (RequestHeader)EnvelopeCodec.ReadEnvelope(body, new EnvelopeReadOptions { Side = RouterSide.Server, MaximumEnvelopeBytes = int.MaxValue })!.Header;
@@ -762,7 +819,7 @@ public sealed class HttpServerTests
         // its transport takes maximumWaitingExchanges from its router's maximumAnsweringCalls
         await using var connected = await ConnectHttp(new ServerOptions { Limits = RouterLimits.Default with { MaximumAnsweringCalls = 1_073_741_824 } });
 
-        Assert.Equal("opened", await TextRequester(connected.Client.Services, OpenSession)("me")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("opened", await TextRequester(connected.Client.Services, OpenSession)("me").WaitAsync(Patience, Cancelled));
     }
 
     [Fact]
@@ -861,6 +918,109 @@ public sealed class HttpServerTests
         }).Message, StringComparison.Ordinal);
     }
 
+    // a server's transport of one type, started, on the clock given, and a client's of the same
+    private sealed class Link : IAsyncDisposable
+    {
+        private readonly List<IAsyncDisposable> _held = [];
+
+        public required IServerTransport Server { get; init; }
+
+        public required IRouterClientTransport Client { get; init; }
+
+        public required Func<Task> Connect { get; init; }
+
+        public static async Task<Link> Over(string type, TimeProvider clock)
+        {
+            var start = new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled };
+
+            switch (type)
+            {
+                case TransportTypes.Http:
+                    {
+                        var server = new HttpTransportServer(new HttpTransportServerOptions { Clock = clock });
+                        var client = new HttpTransportClient(new HttpTransportClientOptions { IsListening = false });
+                        var address = await server.Start(start);
+
+                        return new Link
+                        {
+                            Server = server,
+                            Client = client,
+                            Connect = () =>
+                            {
+                                return client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = address.Port, CancellationToken = Cancelled });
+                            },
+                            _held = { client, server },
+                        };
+                    }
+                case TransportTypes.WebSocket:
+                    {
+                        var server = new WebSocketTransportServer(new WebSocketTransportServerOptions { Clock = clock });
+                        var client = new WebSocketTransportClient();
+                        var address = await server.Start(start);
+
+                        return new Link
+                        {
+                            Server = server,
+                            Client = client,
+                            Connect = () =>
+                            {
+                                return client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = address.Port, CancellationToken = Cancelled });
+                            },
+                            _held = { client, server },
+                        };
+                    }
+                case TransportTypes.Memory:
+                    {
+                        var server = new MemoryTransportServer(new MemoryTransportServerOptions { Clock = clock });
+                        var client = new MemoryTransportClient();
+
+                        await server.Start();
+
+                        return new Link
+                        {
+                            Server = server,
+                            Client = client,
+                            Connect = () =>
+                            {
+                                return client.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = Cancelled });
+                            },
+                            _held = { client, server },
+                        };
+                    }
+                default:
+                    {
+                        var broker = new MemoryBroker();
+                        var serving = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }), new BrokerParticipantOptions { Clock = clock });
+                        var asking = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "client" }));
+                        var server = serving.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+                        var client = asking.Client();
+
+                        await server.Start();
+                        await asking.Start();
+
+                        return new Link
+                        {
+                            Server = server,
+                            Client = client,
+                            Connect = () =>
+                            {
+                                return client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+                            },
+                            _held = { client, server, asking, serving },
+                        };
+                    }
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            foreach (var held in _held)
+            {
+                await held.DisposeAsync();
+            }
+        }
+    }
+
     // an HTTP server and its client, connected: taken apart once each layer keeps nothing of the
     // client gone
     private sealed class Connected((HttpServer<string> Server, BeadHttpClient Client) ends, (int Port, List<string> Aborted, INotificationResolver<string> News) made) : IAsyncDisposable
@@ -874,7 +1034,6 @@ public sealed class HttpServerTests
         // the calls to slow whose signal was cancelled
         public List<string> Aborted { get; } = made.Aborted;
 
-        // what tells the subscribers to news
         public Task Notify(string value)
         {
             return made.News.Notify(value);
@@ -919,7 +1078,6 @@ public sealed class HttpServerTests
         }
     }
 
-    // bytes as they are, both ways
     private sealed class BytesPayloads : IRequestSerializerClient<byte[], byte[]>, IRequestSerializerServer<byte[], byte[]>
     {
         public ReadOnlyMemory<byte> Encode(byte[] payload)
@@ -963,8 +1121,9 @@ public sealed class HttpServerTests
         public async ValueTask DisposeAsync()
         {
             await _stopping.CancelAsync();
-            _tcp.Stop();
 
+            // ! its accept loop first: a listener stopped between two accepts fails the next with a
+            // NullReferenceException
             try
             {
                 await _accepting;
@@ -974,6 +1133,7 @@ public sealed class HttpServerTests
                 // stopped as it accepted
             }
 
+            _tcp.Stop();
             _stopping.Dispose();
         }
 

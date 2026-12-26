@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::oneshot;
 
-use crate::clock::{Schedule, SharedClock, Timer};
-use crate::duration::NEVER;
-use crate::errors::ProgrammerError;
+use crate::failures::errors::ProgrammerError;
 use crate::router::types::BoxFuture;
+use crate::runtime::clock::{Schedule, SharedClock, Timer};
+use crate::runtime::duration::NEVER;
 use crate::transcoding::problems::Problem;
 
 #[cfg(test)]
@@ -25,8 +25,7 @@ pub const HEARTBEAT_COMMENT: &str = ":\n";
 
 /// An event as a stream writes it (8.5): its data, its id, and its name where it has one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct ServerSentEvent {
+pub(crate) struct ServerSentEvent {
     /// `result` or `failure`; none for a notification, a plain event.
     pub name: Option<&'static str>,
     /// Its count in the stream, from 1.
@@ -36,19 +35,9 @@ pub struct ServerSentEvent {
 }
 
 impl ServerSentEvent {
-    /// The event of `data`, counted `id`, a plain one.
-    #[must_use]
-    pub const fn new(id: u64, data: String) -> Self {
-        Self {
-            name: None,
-            id,
-            data,
-        }
-    }
-
     /// Its lines (8.5): its name where it has one, its id, its data, then the empty line.
     #[must_use]
-    pub fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         let name = self
             .name
             .map_or_else(String::new, |name| format!("event: {name}\n"));

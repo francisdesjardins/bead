@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using Bead.Interop;
@@ -23,9 +24,18 @@ public sealed class ServerTests : IAsyncLifetime
     // how long a command waits for its answer here
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromMilliseconds(10);
 
+    // how long a connection may stay silent, in the tests of a dispose
+    private static readonly TimeSpan Silence = TimeSpan.FromSeconds(5);
+
+    // how long a call waits that no test means to time out
+    private static readonly TimeSpan Hour = TimeSpan.FromHours(1);
+
+    // an intake whose first envelope untaken pauses its connection
+    private static readonly IntakeLimits One = new() { MaximumUntakenEnvelopes = 1 };
+
     private readonly FakeTimeProvider _time = new();
     private readonly SerialScheduler _scheduler = new();
-    private readonly ScriptedTransport _transport;
+    private ScriptedTransport _transport;
     private Server<string>? _server;
 
     // the transport runs on the test's clock, which every layer of the server takes
@@ -61,6 +71,42 @@ public sealed class ServerTests : IAsyncLifetime
         InteropHandlers.Offer(Server);
     }
 
+    // a server on a transport and a clock of its own, which refuses a timer when a test tells it to
+    private RefusingClock StartRefusing(TimeSpan connectionInactivityTimeout)
+    {
+        var clock = new RefusingClock(_time);
+
+        _transport = new ScriptedTransport { Clock = clock };
+        Start(connectionInactivityTimeout);
+
+        return clock;
+    }
+
+    // what the server's router reports from now on, each with its connection and how many closes its
+    // transport was asked before it
+    private List<(Exception Reason, string? ConnectionHandle, int Closes)> Reporting()
+    {
+        var reports = new List<(Exception Reason, string? ConnectionHandle, int Closes)>();
+        var transport = _transport;
+
+        Server.Router.Error += (reason, connectionHandle) =>
+        {
+            reports.Add((reason, connectionHandle, transport.Closed.Count));
+        };
+
+        return reports;
+    }
+
+    // a request for echo delivered, and its answer read
+    private async Task Echoed(uint callId)
+    {
+        var sent = _transport.Sent.Count;
+
+        await Deliver(RequestOf(callId, ("echo", false)));
+        Assert.Equal(sent + 1, _transport.Sent.Count);
+        Assert.Equal(callId, Assert.IsType<ResultHeader>(_transport.Read(sent).Header).CallId);
+    }
+
     // disposes the server within its test, so the test's end does not again
     private async Task<Server<string>> DisposeServer()
     {
@@ -82,6 +128,132 @@ public sealed class ServerTests : IAsyncLifetime
     {
         _time.Advance(by);
         await _scheduler.WhenIdle();
+    }
+
+    // a server of the test's schedulers over a transport that acts as its test tells it, and what its
+    // router's `Error` heard
+    private (Server<string> Server, List<(string Message, string? ConnectionHandle)> Errors) ServerOver(ActingServerTransport transport, ServerOptions? options = null)
+    {
+        var server = new Server<string>(transport, (options ?? new ServerOptions()) with { ResolverScheduler = _scheduler, Scheduler = _scheduler });
+        var errors = new List<(string, string?)>();
+
+        server.Router.Error += (reason, connectionHandle) =>
+        {
+            errors.Add((reason.Message, connectionHandle));
+        };
+
+        return (server, errors);
+    }
+
+    // what the schedulers of a server hold, run, and what that queued behind it
+    private async Task Settle()
+    {
+        for (var round = 0; round < 3; round += 1)
+        {
+            await _scheduler.WhenIdle();
+        }
+    }
+
+    // a server over a clock that throws as a timer is let go of once told to, a connection open and a
+    // call it answers, waiting on its signal; the connection in a session that has both timeouts when asked
+    private async Task<Timing> StartTiming(bool hasSession = false)
+    {
+        var clock = new UnclearingClock(_time);
+        var transport = new ActingServerTransport { Clock = clock };
+        var (server, errors) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence });
+        var signals = new List<CancellationToken>();
+
+        server.Router.RegisterResolver(new UnansweringResolver(signals.Add));
+        transport.Open(Handle);
+
+        if (hasSession)
+        {
+            server.Sessions.Set(server.Sessions.Create(Handle) with { ConnectionInactivityTimeout = Silence, SessionInactivityTimeout = Silence * 10 });
+        }
+
+        transport.Deliver(Acting.RequestOf(1), Handle);
+        await Settle();
+        Assert.Single(signals);
+
+        return new Timing(clock, transport, server) { Errors = errors, Signals = signals };
+    }
+
+    private sealed record Timing(UnclearingClock Clock, ActingServerTransport Transport, Server<string> Server)
+    {
+        public required List<(string Message, string? ConnectionHandle)> Errors { get; init; }
+
+        public required List<CancellationToken> Signals { get; init; }
+    }
+
+    // three calls of the server's, ended as told once its clock throws as each timer is let go of
+    private async Task EndsEachCall(string ending, bool hasSession)
+    {
+        var timing = await StartTiming(hasSession);
+        var (transport, server) = (timing.Transport, timing.Server);
+        var timeout = TimeSpan.FromMilliseconds(200);
+        var callIds = new List<uint>();
+        var calls = Enumerable.Range(0, 3).Select((_) =>
+        {
+            return Acting.CallOf(server.Router, (Handle, ending == "timeouts" ? timeout : Hour, callIds));
+        }).ToList();
+        Task? disposed = null;
+
+        await Settle();
+        Assert.Equal(3, callIds.Count);
+        timing.Clock.Refuse();
+
+        switch (ending)
+        {
+            case "answers":
+                foreach (var callId in callIds)
+                {
+                    transport.Deliver(Acting.ResultOf(callId), Handle);
+                }
+
+                break;
+            case "close":
+                transport.CloseFromPeer(Handle);
+                break;
+            case "dispose":
+                disposed = server.DisposeAsync().AsTask();
+                break;
+            default:
+                _time.Advance(timeout);
+                break;
+        }
+
+        var outcomes = await Task.WhenAll(calls.Select(Acting.OutcomeOf));
+
+        await Settle();
+        Assert.All(outcomes, (outcome) =>
+        {
+            Assert.Contains(
+                ending switch
+                {
+                    "answers" => Acting.Settled,
+                    "close" => "the connection closed before the answer",
+                    "dispose" => Acting.Unanswered,
+                    _ => "200 milliseconds",
+                },
+                outcome,
+                StringComparison.Ordinal);
+        });
+        Assert.Equal([Acting.Uncleared], timing.Errors.Select((error) =>
+        {
+            return error.Message;
+        }).Distinct());
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(disposed ?? Task.CompletedTask));
+
+        if (ending is "close" or "dispose")
+        {
+            var gauges = await server.Gauges();
+
+            Assert.True(timing.Signals[0].IsCancellationRequested);
+            Assert.Empty(Acting.Kept(gauges.Server, gauges.Sessions));
+        }
+
+        // ! gone before the next play moves the clock they share
+        await server.DisposeAsync();
     }
 
     private static Envelope RequestOf(uint callId, (string ProcedureName, bool OpensSubscription) call)
@@ -127,13 +299,50 @@ public sealed class ServerTests : IAsyncLifetime
 
         return Record.ExceptionAsync(() =>
         {
-            return clock(JsonSerializer.SerializeToElement(0))(new CommandOptions
-            {
-                CloseOnTimeout = closeOnTimeout,
-                ConnectionHandle = Handle,
-                Timeout = CommandTimeout,
-            });
+            return clock.To(Handle)(JsonSerializer.SerializeToElement(0), new CommandOptions { CloseOnTimeout = closeOnTimeout, Timeout = CommandTimeout });
         }).AsTask();
+    }
+
+    // the clock command as a session listener asks it of its connection, the first time alone: how each
+    // call it made settled
+    private (Action Ask, List<Task<string>> Made) Asking()
+    {
+        var clock = Server.Services.GetCommand(
+            InteropProcedures.Clock.Procedure,
+            new RequestDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() });
+        var made = new List<Task<string>>();
+
+        return (() =>
+        {
+            if (made.Count == 0)
+            {
+                made.Add(Acting.OutcomeOf(clock.To(Handle)(JsonSerializer.SerializeToElement(0))));
+            }
+        }, made);
+    }
+
+    // what the client reads, in order: a request by its procedure, a failure by its code
+    private List<string> ReadByClient()
+    {
+        return [.. Enumerable.Range(0, _transport.Sent.Count).Select((index) =>
+        {
+            var envelope = _transport.Read(index);
+
+            return envelope switch
+            {
+                { Header: RequestHeader header } => $"REQUEST {header.ProcedureId}",
+                { Failure: { } failure } => $"FAILURE {(ProtocolCode)failure.Code}",
+                _ => envelope.Header.Kind.ToString().ToUpperInvariant(),
+            };
+        })];
+    }
+
+    private static string ClockRead
+    {
+        get
+        {
+            return $"REQUEST {InteropProcedures.Clock.Procedure.ProcedureId}";
+        }
     }
 
     // what the clock command fails with once its timeout passed, unanswered
@@ -165,7 +374,6 @@ public sealed class ServerTests : IAsyncLifetime
         };
     }
 
-    // a token of 16 bytes of `value`
     private static SessionToken TokenOf(byte value)
     {
         var bytes = new byte[SessionToken.Bytes];
@@ -496,7 +704,7 @@ public sealed class ServerTests : IAsyncLifetime
     }
 
     // no twin in server.test.ts: the TypeScript side shows this on its router's core and on its
-    // announcements module (router-core.test.ts:1756, announcements.test.ts:91), a module this side
+    // announcements module (router/__tests__/core.test.ts:1756, announcements.test.ts:91), a module this side
     // does not have; through a server is where it shows here
     [Theory]
     [InlineData(true)]
@@ -515,7 +723,7 @@ public sealed class ServerTests : IAsyncLifetime
     }
 
     // no twin in server.test.ts: the TypeScript side shows this on its router's core and on its
-    // announcements module (router-core.test.ts:1831, announcements.test.ts:122), a module this side
+    // announcements module (router/__tests__/core.test.ts:1831, announcements.test.ts:122), a module this side
     // does not have; through a server is where it shows here
     [Fact]
     public async Task Forgets_what_a_connection_was_told_once_it_closed()
@@ -1044,7 +1252,7 @@ public sealed class ServerTests : IAsyncLifetime
         {
             told.Add("refusal");
         };
-        Action<Exception, string> error = (_, _) =>
+        Action<Exception, string?> error = (_, _) =>
         {
             told.Add("error");
         };
@@ -1079,7 +1287,7 @@ public sealed class ServerTests : IAsyncLifetime
 
         _transport.Report(thrown, Handle);
         _transport.Refuse(refusal);
-        // a refusal's listener's throw, reported with the empty handle
+        // a refusal's listener's throw, reported with no handle
         _transport.Report(thrown, string.Empty);
 
         Assert.Equal(
@@ -1356,7 +1564,7 @@ public sealed class ServerTests : IAsyncLifetime
         var clock = Server.Services.GetCommand(
             InteropProcedures.Clock.Procedure,
             new RequestDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() });
-        var waiting = clock(JsonSerializer.SerializeToElement("ping"))(new CommandOptions { ConnectionHandle = Handle });
+        var waiting = clock.To(Handle)(JsonSerializer.SerializeToElement("ping"));
 
         await _scheduler.WhenIdle();
 
@@ -1373,6 +1581,768 @@ public sealed class ServerTests : IAsyncLifetime
         {
             return server.Sessions.Set(server.Sessions.Create(Handle));
         });
+    }
+
+    [Fact]
+    public async Task A_server_s_second_dispose_settles_with_the_first_its_transport_disposed_once()
+    {
+        const string Unclosed = "the transport would not close";
+
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transport = new ActingServerTransport
+        {
+            Clock = _time,
+            Ending = async () =>
+            {
+                await gate.Task;
+
+                throw new IOException(Unclosed);
+            },
+        };
+        var (server, _) = ServerOver(transport);
+        var order = new ConcurrentQueue<string>();
+        var settling = Enumerable.Range(0, 2).Select((_) =>
+        {
+            return Settling(server.DisposeAsync().AsTask());
+        }).ToList();
+
+        await transport.Asked.WaitAsync(Patience, TestContext.Current.CancellationToken);
+        await _scheduler.WhenIdle();
+        await Task.Yield();
+        order.Enqueue("released");
+        gate.SetResult();
+        await Task.WhenAll(settling);
+
+        Assert.Equal(["released", Unclosed, Unclosed], order);
+        Assert.Equal(Unclosed, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+        Assert.Equal(1, transport.Ended);
+
+        async Task Settling(Task disposed)
+        {
+            order.Enqueue(await Acting.OutcomeOf(disposed));
+        }
+    }
+
+    [Theory]
+    [InlineData("a connection")]
+    [InlineData("a message")]
+    public async Task A_server_disposed_as_its_transport_tells_a_connection_or_a_message_keeps_nothing_and_arms_nothing(string told)
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        Server<string>? server = null;
+        Task? disposed = null;
+
+        // * heard ahead of the server's own listeners, which hear the event all the same
+        transport.Connection += (_) =>
+        {
+            DisposeAt("a connection");
+        };
+        transport.Message += (_, _) =>
+        {
+            DisposeAt("a message");
+        };
+        (server, _) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence });
+
+        if (told == "a connection")
+        {
+            transport.Open(Handle);
+        }
+        else
+        {
+            transport.Deliver(Acting.RequestOf(1), Handle);
+        }
+
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(disposed)));
+
+        var gauges = await server.Gauges();
+
+        Assert.Equal((0, 0), (gauges.Server.Counts["idle"], gauges.Server.Counts["connections"]));
+        Assert.Equal((0, 0), (gauges.Router.Counts["connections"], gauges.Router.Orphans));
+        Assert.Equal(HealthStatus.Pass, (await server.Health()).Status);
+        await Advance(Silence * 2);
+        Assert.Empty(transport.Closed);
+
+        void DisposeAt(string what)
+        {
+            if (what == told)
+            {
+                disposed ??= server?.DisposeAsync().AsTask();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_server_disposes_of_all_it_holds_though_its_transport_throws_as_it_is_let_go_of_and_fails_with_it()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence });
+
+        transport.Open(Handle);
+        server.Sessions.Set(server.Sessions.Create(Handle));
+
+        var waiting = Acting.CallOf(server.Router, (Handle, Hour, []));
+
+        await Settle();
+        transport.Removing = Acting.Refusing();
+        // * the last to fail, which the dispose does not give
+        transport.Ending = () =>
+        {
+            return Task.FromException(new IOException("the close"));
+        };
+
+        var first = server.DisposeAsync().AsTask();
+        var second = server.DisposeAsync().AsTask();
+
+        Assert.Equal((Acting.ItsOwn, Acting.ItsOwn), (await Acting.OutcomeOf(first), await Acting.OutcomeOf(second)));
+        Assert.Equal(1, transport.Ended);
+        Assert.Equal(Acting.Unanswered, await Acting.OutcomeOf(waiting));
+
+        var gauges = await server.Gauges();
+
+        Assert.Empty(Acting.Kept(gauges.Server, gauges.Router, gauges.Sessions));
+
+        // * one removal that throws leaves its own listener on the transport, and no other
+        var once = new ActingServerTransport { Clock = _time };
+        var (other, _) = ServerOver(once);
+
+        once.Removing = Acting.Refusing(1);
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(other.DisposeAsync().AsTask()));
+        Assert.Equal((1, 1), (once.Listeners, once.Ended));
+    }
+
+    [Fact]
+    public async Task A_server_disposed_as_a_session_s_end_ends_its_subscription_arms_nothing()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence });
+        var sessionTimeout = TimeSpan.FromSeconds(1);
+        Task? disposed = null;
+
+        InteropHandlers.Offer(server);
+        transport.Open(Handle);
+        server.Sessions.Set(server.Sessions.Create(Handle) with { SessionInactivityTimeout = sessionTimeout });
+        transport.Deliver(Acting.MessageOf(RequestOf(1, ("ticks", true))), Handle);
+        await Settle();
+        server.Router.Debug += (_, _) =>
+        {
+            disposed ??= server.DisposeAsync().AsTask();
+        };
+        await Advance(sessionTimeout);
+
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(disposed)));
+        Assert.Empty(Acting.Kept((await server.Gauges()).Server));
+        await Advance(Silence * 2);
+        Assert.Empty(transport.Closed);
+    }
+
+    [Fact]
+    public async Task A_call_made_once_a_second_dispose_returned_the_first_letting_go_of_its_transport_fails_unsent()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+        Task? call = null;
+        Task? second = null;
+
+        transport.Open(Handle);
+        await Settle();
+        transport.Removing = () =>
+        {
+            if (call is not null)
+            {
+                return;
+            }
+
+            // ! set first: this second dispose may take listeners off within its call too
+            call = Task.CompletedTask;
+            second = server.DisposeAsync().AsTask();
+            call = Acting.CallOf(server.Router, (Handle, Hour, []));
+        };
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(second)));
+        Assert.Equal(1, transport.Ended);
+        await Settle();
+
+        Assert.Equal((Acting.Unsent, 0), (await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(call)), transport.Sent));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_server_disposed_as_its_transport_pauses_a_connection_opens_no_call_for_the_message_taken_behind(bool isText)
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, errors) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence, Intake = One });
+        var ran = 0;
+        Task? disposed = null;
+
+        server.Router.RegisterResolver(new UnansweringResolver((_) =>
+        {
+            ran += 1;
+        }));
+        transport.Open(Handle);
+        await Settle();
+
+        // ! one dispose alone: a second, made to wait, would let go again of what the first left
+        transport.Pausing = () =>
+        {
+            disposed ??= server.DisposeAsync().AsTask();
+        };
+        transport.Deliver(isText ? Acting.Text : Acting.RequestOf(1), Handle);
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(disposed)));
+        await Settle();
+
+        var gauges = await server.Gauges();
+
+        Assert.Equal((0, 0, 0), (gauges.Router.Counts["answeringCalls"], gauges.Router.Orphans, ran));
+        Assert.Equal(HealthStatus.Pass, (await server.Health()).Status);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public async Task What_a_transport_throws_as_a_server_s_dispose_resumes_a_connection_is_told_on_error_the_dispose_settling()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, errors) = ServerOver(transport, new ServerOptions { Intake = One });
+        Task? disposed = null;
+
+        transport.Open(Handle);
+        await Settle();
+        transport.Pausing = () =>
+        {
+            disposed ??= server.DisposeAsync().AsTask();
+        };
+        transport.Resuming = () =>
+        {
+            throw new InvalidOperationException("no resume");
+        };
+        transport.Deliver(Acting.RequestOf(1), Handle);
+
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(disposed)));
+        await Settle();
+        Assert.Equal([("no resume", Handle)], errors);
+    }
+
+    [Fact]
+    public async Task What_a_transport_throws_as_it_pauses_a_connection_is_told_on_error_though_its_server_is_disposed_meanwhile()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, errors) = ServerOver(transport, new ServerOptions { Intake = One });
+        Task? disposed = null;
+
+        transport.Open(Handle);
+        await Settle();
+        transport.Pausing = () =>
+        {
+            disposed ??= server.DisposeAsync().AsTask();
+
+            throw new InvalidOperationException("no pause");
+        };
+        transport.Deliver(Acting.RequestOf(1), Handle);
+
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(disposed)));
+        await Settle();
+        Assert.Equal([("no pause", Handle)], errors);
+    }
+
+    [Fact]
+    public async Task A_server_whose_clock_throws_as_a_timer_is_cleared_has_each_call_settle_the_throw_told_on_error()
+    {
+        foreach (var hasSession in new[] { false, true })
+        {
+            foreach (var ending in new[] { "answers", "close", "dispose", "timeouts" })
+            {
+                await EndsEachCall(ending, hasSession);
+            }
+        }
+
+        // * a silence timer it did not let go of closes no connection that spoke since, and one that
+        // goes silent is closed once
+        var speaking = await StartTiming();
+
+        speaking.Clock.Refuse(1);
+
+        for (var spoken = 0u; spoken < 8; spoken += 1)
+        {
+            speaking.Transport.Deliver(Acting.ResultOf(900 + (spoken * 2)), Handle);
+            await Settle();
+            await Advance(Silence / 4);
+        }
+
+        Assert.Contains(speaking.Errors, (error) =>
+        {
+            return error.Message == Acting.Uncleared;
+        });
+        Assert.Empty(speaking.Transport.Closed);
+        await Advance(Silence * 2);
+        Assert.Equal([Handle], speaking.Transport.Closed);
+        await speaking.Server.DisposeAsync();
+
+        // * nor does it once its server is disposed
+        var silent = await StartTiming();
+
+        silent.Clock.Refuse();
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(silent.Server.DisposeAsync().AsTask()));
+        await Advance(Silence * 2);
+        Assert.Empty(silent.Transport.Closed);
+
+        // * a listener of `Error` that disposes of the server as it hears the clock leaves it nothing
+        var hearing = await StartTiming();
+        Task? disposed = null;
+
+        hearing.Server.Router.Error += (_, _) =>
+        {
+            disposed ??= hearing.Server.DisposeAsync().AsTask();
+        };
+        hearing.Clock.Refuse(1);
+        hearing.Transport.Deliver(Acting.ResultOf(900), Handle);
+        await Settle();
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(disposed)));
+        Assert.Empty(Acting.Kept((await hearing.Server.Gauges()).Server));
+        await Advance(Silence * 2);
+        Assert.Empty(hearing.Transport.Closed);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(int.MaxValue)]
+    public async Task A_server_whose_own_router_was_disposed_first_gives_what_its_transport_throws_as_it_is_let_go_of(int times)
+    {
+        var transport = new ActingServerTransport { Clock = _time, Removing = Acting.Refusing(times) };
+        var (server, errors) = ServerOver(transport);
+
+        Assert.Equal(Acting.ItsOwn, Acting.ThrownBy(server.Router.Dispose));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+        await Settle();
+        Assert.Empty(errors);
+        Assert.Equal(1, transport.Ended);
+    }
+
+    // * its inner disposes made within the second removal, the first one having thrown, or within the
+    // first, ahead of its throw; on the same thread, or on another
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    public async Task A_dispose_made_while_its_router_s_first_one_runs_gives_what_that_one_threw(bool isThreaded, bool isAhead, bool isThrowingAtOnce)
+    {
+        var transport = new ActingServerTransport
+        {
+            Clock = _time,
+            // * a later failure, which no dispose gives, thrown as it is asked or given by its task
+            Ending = () =>
+            {
+                var failure = new IOException("the close");
+
+                return isThrowingAtOnce ? throw failure : Task.FromException(failure);
+            },
+        };
+        var (server, _) = ServerOver(transport);
+        var refusing = Acting.Refusing(1);
+        string? own = null;
+        Task<string>? whole = null;
+        var isServers = false;
+
+        transport.Removing = () =>
+        {
+            // * the server's own listeners alone are left: what they throw is not what it gives
+            if (isServers)
+            {
+                throw new InvalidOperationException(Acting.NextOne);
+            }
+
+            if (isAhead && own is null)
+            {
+                Within();
+                // ! time for a server that waits for no router's dispose to settle ahead of the throw
+                transport.Asked.Wait(TimeSpan.FromMilliseconds(200), Cancelled);
+
+                throw new InvalidOperationException(Acting.ItsOwn);
+            }
+
+            if (!isAhead)
+            {
+                refusing();
+            }
+
+            if (own is null)
+            {
+                Within();
+            }
+        };
+
+        Assert.Equal(Acting.ItsOwn, Acting.ThrownBy(server.Router.Dispose));
+        // * the router's own is a later one, which returns
+        Assert.Equal(Acting.Settled, own);
+        Assert.Equal(Acting.ItsOwn, await Assert.IsAssignableFrom<Task<string>>(whole));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+
+        void Within()
+        {
+            // ! set first: these disposes take listeners off too
+            own = "not made";
+
+            if (isThreaded)
+            {
+                Task.Run(Dispose, Cancelled).Wait(Patience, Cancelled);
+            }
+            else
+            {
+                Dispose();
+            }
+        }
+
+        void Dispose()
+        {
+            own = Acting.ThrownBy(server.Router.Dispose);
+            isServers = true;
+            whole = Acting.OutcomeOf(server.DisposeAsync().AsTask());
+        }
+    }
+
+    // decision 0003
+    [Fact]
+    public async Task A_later_synchronous_dispose_of_a_server_s_router_returns_in_silence_trying_again_the_listeners_that_stayed()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+        var asked = 0;
+
+        transport.Removing = Acting.Refusing();
+        Assert.Equal((Acting.ItsOwn, Acting.Settled), (Acting.ThrownBy(server.Router.Dispose), Acting.ThrownBy(server.Router.Dispose)));
+        transport.Removing = () =>
+        {
+            asked += 1;
+        };
+
+        // * its three listeners, then none left
+        Assert.Equal((Acting.Settled, 3), (Acting.ThrownBy(server.Router.Dispose), asked));
+        Assert.Equal((Acting.Settled, 3), (Acting.ThrownBy(server.Router.Dispose), asked));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+
+        // * a dispose made within a removal takes none off: each is the first dispose's
+        var acting = new ActingServerTransport { Clock = _time };
+        var (next, _) = ServerOver(acting);
+        var within = new List<string>();
+        var removals = 0;
+
+        acting.Removing = () =>
+        {
+            removals += 1;
+
+            // ! bounded, and counted ahead of the dispose: asked again, each would make another without end
+            if (removals <= 10)
+            {
+                within.Add(Acting.ThrownBy(next.Router.Dispose));
+            }
+        };
+        next.Router.Dispose();
+        Assert.Equal(3, removals);
+        Assert.Equal([Acting.Settled, Acting.Settled, Acting.Settled], within);
+        acting.Removing = null;
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(next.DisposeAsync().AsTask()));
+    }
+
+    // decision 0003
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Leaves_its_router_s_listeners_to_the_first_dispose_while_that_one_runs_which_gives_the_first_throw(bool isServers)
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+
+        transport.Removing = () =>
+        {
+            var count = transport.Removals.Count;
+
+            // * the router's own three, its first dispose under way. ! Bounded: a later dispose that took
+            // a listener off would make another within it
+            if (count <= 3)
+            {
+                Acting.ThrownBy(server.Router.Dispose);
+            }
+
+            throw new InvalidOperationException($"{count}");
+        };
+
+        // * each asked once: the router's three, then its server's own four
+        Assert.Equal("1", isServers ? await Acting.OutcomeOf(server.DisposeAsync().AsTask()) : Acting.ThrownBy(server.Router.Dispose));
+        Assert.Equal(isServers ? 7 : 3, transport.Removals.Count);
+        Assert.Equal(7, transport.Listeners);
+    }
+
+    // * the second removal alone throws: a later dispose that held it past the end of the first would
+    // tell it to nobody
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Leaves_its_router_s_listeners_to_the_first_dispose_though_another_thread_makes_a_later_one(bool isServers)
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+        using var isLaterOver = new ManualResetEventSlim();
+        using var isFirstOver = new ManualResetEventSlim();
+        Task<string>? later = null;
+        int? laters = null;
+
+        transport.Removing = () =>
+        {
+            var count = transport.Removals.Count;
+
+            if (count == 1)
+            {
+                later = Task.Run(
+                    () =>
+                    {
+                        laters = Environment.CurrentManagedThreadId;
+
+                        var thrown = Acting.ThrownBy(server.Router.Dispose);
+
+                        isLaterOver.Set();
+
+                        return thrown;
+                    },
+                    Cancelled);
+                isLaterOver.Wait(Patience, Cancelled);
+            }
+            else if (Environment.CurrentManagedThreadId == laters)
+            {
+                isLaterOver.Set();
+                isFirstOver.Wait(Patience, Cancelled);
+            }
+
+            if (count == 2)
+            {
+                throw new InvalidOperationException(Acting.ItsOwn);
+            }
+        };
+
+        var given = isServers ? await Acting.OutcomeOf(server.DisposeAsync().AsTask()) : Acting.ThrownBy(server.Router.Dispose);
+
+        isFirstOver.Set();
+        Assert.Equal((Acting.ItsOwn, Acting.Settled), (given, await Assert.IsAssignableFrom<Task<string>>(later).WaitAsync(Patience, Cancelled)));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+    }
+
+    // decision 0045
+    [Fact]
+    public async Task A_server_disposed_while_its_router_s_first_dispose_runs_asks_its_transport_once_what_that_router_held_was_let_go()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+        using var turn = new ManualResetEventSlim();
+        Task? whole = null;
+
+        transport.Open(Handle);
+
+        var waiting = Acting.CallOf(server.Router, (Handle, Hour, []));
+
+        await Settle();
+        // * a turn under way, which what the router lets go of waits behind
+        server.Router.Post(() =>
+        {
+            turn.Wait(Patience, Cancelled);
+        });
+        transport.Removing = () =>
+        {
+            if (whole is null)
+            {
+                // ! set first: this dispose takes listeners off too
+                whole = Task.CompletedTask;
+                whole = server.DisposeAsync().AsTask();
+            }
+        };
+        server.Router.Dispose();
+
+        // ! past the two seconds of spec 15.12, Node's one-second check and Kestrel's heartbeat
+        await Task.WhenAny(transport.Asked, Task.Delay(TimeSpan.FromSeconds(2.5), Cancelled));
+        Assert.Equal((0, false), (transport.Ended, waiting.IsCompleted));
+        turn.Set();
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(whole)));
+        Assert.Equal((Acting.Unanswered, 1), (await Acting.OutcomeOf(waiting), transport.Ended));
+    }
+
+    // decision 0003
+    [Fact]
+    public async Task Takes_its_router_s_listeners_off_its_transport_first_then_its_own_and_gives_the_first_refusal()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+
+        transport.Removing = () =>
+        {
+            throw new InvalidOperationException($"no {transport.Removals.Last()}");
+        };
+        Assert.Equal("no connection", await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+        Assert.Equal(["connection", "message", "close", "connection", "message", "listen", "close"], transport.Removals);
+    }
+
+    // spec 13.7
+    [Fact]
+    public async Task Hears_a_connection_close_as_any_listener_is_taken_off_its_transport_and_tells_its_session_ended()
+    {
+        for (var which = 1; which <= 7; which += 1)
+        {
+            var transport = new ActingServerTransport { Clock = _time };
+            var (server, _) = ServerOver(transport);
+            var ended = 0;
+            var closing = which;
+
+            transport.Open(Handle);
+            server.Sessions.Set(server.Sessions.Create(Handle));
+            server.Sessions.Deleted += (_) =>
+            {
+                ended += 1;
+            };
+            transport.Removing = () =>
+            {
+                if (transport.Removals.Count == closing)
+                {
+                    transport.CloseFromPeer(Handle);
+                }
+            };
+            Assert.Equal(Acting.Settled, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+            Assert.Equal((which, 1), (closing, ended));
+        }
+    }
+
+    [Fact]
+    public async Task A_router_disposed_cleanly_gives_nothing_on_a_later_dispose_though_its_transport_throws_since()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+        var refusing = Acting.Refusing();
+        var asked = 0;
+
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+
+        // * counted, since a later dispose returns whatever its transport throws
+        transport.Removing = () =>
+        {
+            asked += 1;
+            refusing();
+        };
+        Assert.Equal((Acting.Settled, 0), (Acting.ThrownBy(server.Router.Dispose), asked));
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+        Assert.Equal((0, 1), (transport.Listeners, transport.Ended));
+    }
+
+    // spec 13.7
+    [Fact]
+    public async Task What_a_server_whose_router_alone_was_disposed_hears_of_its_transport()
+    {
+        const string second = "type=WS;ip=127.0.0.1;port=50002;ordinal=1";
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence });
+        var deleted = new List<string>();
+
+        server.Sessions.Deleted += (session) =>
+        {
+            deleted.Add(session.ConnectionHandle);
+        };
+        transport.Open(Handle);
+        server.Sessions.Set(server.Sessions.Create(Handle));
+        server.Router.Dispose();
+        await Settle();
+        transport.CloseFromPeer(Handle);
+        await Settle();
+
+        var gauges = await server.Gauges();
+
+        Assert.Equal((0, 0), (gauges.Server.Counts["connections"], gauges.Sessions.Counts["sessions"]));
+        Assert.Equal([Handle], deleted);
+
+        transport.Open(second);
+        await Settle();
+        gauges = await server.Gauges();
+        Assert.Equal((1, 1), (gauges.Server.Counts["connections"], gauges.Server.Counts["idle"]));
+
+        // * a message puts its close off, a listen held stops it, and that listen's end counts it afresh
+        await Advance(Silence * 0.75);
+        transport.Deliver(Acting.RequestOf(1), second);
+        await Advance(Silence * 0.75);
+        Assert.Empty(transport.Closed);
+        transport.TellListen(true, second);
+        await Advance(Silence * 2);
+        Assert.Empty(transport.Closed);
+        transport.TellListen(false, second);
+        await Advance(Silence * 2);
+        Assert.Equal([second], transport.Closed);
+
+        transport.CloseFromPeer(second);
+        await Settle();
+        gauges = await server.Gauges();
+        Assert.Empty(Acting.Kept(gauges.Server));
+        await server.DisposeAsync();
+    }
+
+    // spec 15.21
+    [Fact]
+    public async Task Ends_its_transport_s_start_as_it_is_disposed()
+    {
+        var calling = new CallingAdapter(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "server" })) { HoldsStart = 0 };
+        await using var participant = new BrokerParticipant(calling);
+        var transport = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var server = new Server<string>(transport);
+        var starting = transport.Start();
+
+        try
+        {
+            await BrokerPair.Until(
+                () =>
+                {
+                    return calling.Holding == 1;
+                },
+                "its adapter starting");
+
+            // * its adapter's start held still
+            Assert.Equal(Acting.Settled, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+            Assert.Equal(ReadyState.Closed, transport.ReadyState);
+            Assert.Equal("the transport server stopped as it started", (await Assert.ThrowsAsync<IOException>(() =>
+            {
+                return starting.WaitAsync(BrokerPair.Patience, Cancelled);
+            })).Message);
+        }
+        finally
+        {
+            // ! a test that fails first would wait on it for good, its participant's dispose awaiting it
+            calling.Release();
+        }
+    }
+
+    // decision 0003
+    [Fact]
+    public async Task Disposes_its_transport_for_good_a_start_after_it_refused()
+    {
+        var transport = new Bead.Transport.WebSockets.WebSocketTransportServer();
+
+        await new Server<string>(transport).DisposeAsync();
+        Assert.Equal("the transport server is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+        {
+            return transport.Start();
+        })).Message);
+        Assert.Equal(ReadyState.Uninitialized, transport.ReadyState);
+
+        // * one that has no dispose is stopped, once
+        var stopped = new ScriptedTransport();
+
+        await new Server<string>(stopped).DisposeAsync();
+        Assert.Equal(1, stopped.Shutdowns);
+
+        // * what a dispose throws within its call is what the server's fails with
+        var throwing = new ActingServerTransport
+        {
+            Ending = () =>
+            {
+                throw new IOException("thrown at once");
+            },
+        };
+
+        Assert.Equal("thrown at once", await Acting.OutcomeOf(new Server<string>(throwing).DisposeAsync().AsTask()));
     }
 
     [Fact]
@@ -1405,6 +2375,672 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Equal(new ResultHeader { CallId = 7 }, _transport.Read(4).Header);
         Assert.Equal(5, _transport.Sent.Count);
         Assert.IsType<InvalidOperationException>(Assert.Single(errors));
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task A_session_listener_that_throws_as_a_call_changes_a_session_is_reported_on_the_router_with_its_connection_the_listeners_after_it_told_and_the_change_stands()
+    {
+        var thrown = new InvalidOperationException("a session listener that throws");
+        var heard = new List<string>();
+        var second = TimeSpan.FromSeconds(1);
+
+        // two listeners of one event: the first throws, the second notes the session's connection
+        void Listen<T>(Action<Action<T>> add, Func<T, Session<string>> sessionOf)
+        {
+            add((_) =>
+            {
+                throw thrown;
+            });
+            add((told) =>
+            {
+                heard.Add(sessionOf(told).ConnectionHandle);
+            });
+        }
+
+        static Session<string> Itself(Session<string> session)
+        {
+            return session;
+        }
+
+        // each event: its listeners, whether a session is stored first, and the call that tells it,
+        // which gives the session it leaves
+        (string Event, bool IsStored, Action<SessionManager<string>> Listen, Func<SessionManager<string>, Session<string>, Session<string>?> Call)[] rows =
+        [
+            (nameof(SessionManager<string>.Created), false, (sessions) =>
+            {
+                Listen<Session<string>>((listener) => { sessions.Created += listener; }, Itself);
+            }, (sessions, session) =>
+            {
+                return sessions.Set(session);
+            }),
+            (nameof(SessionManager<string>.Updated), true, (sessions) =>
+            {
+                Listen<Session<string>>((listener) => { sessions.Updated += listener; }, Itself);
+            }, (sessions, session) =>
+            {
+                var updated = sessions.Set(session with { Data = "bob" });
+
+                Assert.Equal("bob", updated.Data);
+
+                return updated;
+            }),
+            (nameof(SessionManager<string>.DataChanged), true, (sessions) =>
+            {
+                Listen<SessionChange<string, string?>>((listener) => { sessions.DataChanged += listener; }, (change) => { return change.Session; });
+            }, (sessions, session) =>
+            {
+                var updated = sessions.UpdateData(session with { Data = "bob" });
+
+                Assert.Equal("bob", updated?.Data);
+
+                return updated;
+            }),
+            (nameof(SessionManager<string>.ConnectionInactivityTimeoutChanged), true, (sessions) =>
+            {
+                Listen<SessionChange<string, TimeSpan>>((listener) => { sessions.ConnectionInactivityTimeoutChanged += listener; }, (change) => { return change.Session; });
+            }, (sessions, session) =>
+            {
+                var updated = sessions.UpdateConnectionInactivityTimeout(session with { ConnectionInactivityTimeout = second });
+
+                Assert.Equal(second, updated?.ConnectionInactivityTimeout);
+
+                return updated;
+            }),
+            (nameof(SessionManager<string>.SessionInactivityTimeoutChanged), true, (sessions) =>
+            {
+                Listen<SessionChange<string, TimeSpan>>((listener) => { sessions.SessionInactivityTimeoutChanged += listener; }, (change) => { return change.Session; });
+            }, (sessions, session) =>
+            {
+                var updated = sessions.UpdateSessionInactivityTimeout(session with { SessionInactivityTimeout = second });
+
+                Assert.Equal(second, updated?.SessionInactivityTimeout);
+
+                return updated;
+            }),
+            (nameof(SessionManager<string>.LastActivityChanged), true, (sessions) =>
+            {
+                Listen<SessionChange<string, DateTimeOffset>>((listener) => { sessions.LastActivityChanged += listener; }, (change) => { return change.Session; });
+            }, (sessions, session) =>
+            {
+                _time.Advance(second);
+
+                var updated = sessions.UpdateLastActivity(session);
+
+                Assert.Equal(_time.GetUtcNow(), updated?.LastActivity);
+
+                return updated;
+            }),
+            (nameof(SessionManager<string>.Deleted), true, (sessions) =>
+            {
+                Listen<Session<string>>((listener) => { sessions.Deleted += listener; }, Itself);
+            }, (sessions, _) =>
+            {
+                Assert.True(sessions.Delete(Handle));
+
+                return null;
+            }),
+        ];
+
+        foreach (var row in rows)
+        {
+            heard.Clear();
+            Start(Timeout.InfiniteTimeSpan);
+
+            var sessions = Server.Sessions;
+            var reports = Reporting();
+
+            _transport.Open(Handle);
+
+            var session = sessions.Create(Handle) with { Data = "ada" };
+
+            if (row.IsStored)
+            {
+                session = sessions.Set(session);
+            }
+
+            row.Listen(sessions);
+            Assert.Equal((row.Event, row.Call(sessions, session)), (row.Event, sessions.Get(Handle)));
+            await _scheduler.WhenIdle();
+            Assert.Equal((row.Event, Handle), (row.Event, Assert.Single(heard)));
+            Assert.Equal((row.Event, thrown, Handle, 0), (row.Event, Assert.Single(reports).Reason, reports[0].ConnectionHandle, reports[0].Closes));
+            await DisposeServer();
+        }
+    }
+
+    // spec 9.0 and 13.7
+    [Fact]
+    public async Task A_session_listener_that_throws_as_a_timer_reaches_its_timeout_is_reported_on_the_router_with_its_connection_the_listeners_after_it_told_and_the_timeout_does_what_it_does()
+    {
+        var thrown = new InvalidOperationException("a session listener that throws");
+        var timeout = TimeSpan.FromSeconds(1);
+
+        foreach (var isConnection in new[] { true, false })
+        {
+            var heard = new List<string>();
+            Action<Session<string>> throwing = (_) =>
+            {
+                throw thrown;
+            };
+            Action<Session<string>> hearing = (session) =>
+            {
+                heard.Add(session.ConnectionHandle);
+            };
+
+            Start(Timeout.InfiniteTimeSpan);
+            _transport.Closed.Clear();
+
+            var sessions = Server.Sessions;
+            var reports = Reporting();
+
+            _transport.Open(Handle);
+
+            if (isConnection)
+            {
+                sessions.ConnectionInactivityTimeoutReached += throwing;
+                sessions.ConnectionInactivityTimeoutReached += hearing;
+                sessions.Set(sessions.Create(Handle) with { ConnectionInactivityTimeout = timeout });
+            }
+            else
+            {
+                sessions.SessionInactivityTimeoutReached += throwing;
+                sessions.SessionInactivityTimeoutReached += hearing;
+                sessions.Set(sessions.Create(Handle) with { SessionInactivityTimeout = timeout });
+            }
+
+            await Advance(timeout);
+            Assert.Equal([Handle], heard);
+            Assert.Equal((thrown, Handle), (Assert.Single(reports).Reason, reports[0].ConnectionHandle));
+
+            // the connection's timeout closes it; the session's ends the session alone
+            Assert.Equal(isConnection, sessions.Has(Handle));
+            Assert.Equal(isConnection ? [Handle] : [], _transport.Closed);
+            await DisposeServer();
+        }
+    }
+
+    // spec 9.0 and 15.1; over a transport that guards its listeners, which the scripted one does not
+    [Fact]
+    public async Task What_a_session_listener_throws_as_a_message_or_a_close_comes_is_told_on_the_router_s_error_never_the_transport_s()
+    {
+        await using var link = await ServiceLink.Open();
+        var changing = new InvalidOperationException("a lastActivityChanged listener that throws");
+        var deleting = new InvalidOperationException("a deleted listener that throws");
+        var reports = new List<(Exception Reason, string? ConnectionHandle)>();
+        var elsewhere = new List<Exception>();
+        var heard = new List<string>();
+        var sessions = link.Server.Sessions;
+
+        InteropHandlers.Offer(link.Server);
+        link.Server.Router.Error += (reason, connectionHandle) =>
+        {
+            reports.Add((reason, connectionHandle));
+        };
+        link.Transport.Error += (reason, _) =>
+        {
+            elsewhere.Add(reason);
+        };
+
+        // its last activity long past, so the message moves it whatever the clock reads
+        sessions.Set(sessions.Create(ServiceLink.Handle) with { LastActivity = DateTimeOffset.UnixEpoch });
+        sessions.LastActivityChanged += (_) =>
+        {
+            throw changing;
+        };
+        sessions.LastActivityChanged += (_) =>
+        {
+            heard.Add("changed");
+        };
+        sessions.Deleted += (_) =>
+        {
+            throw deleting;
+        };
+        sessions.Deleted += (_) =>
+        {
+            heard.Add("deleted");
+        };
+
+        var echo = link.Client.Services.GetRequest(
+            InteropProcedures.Echo.Procedure,
+            new RequestDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() });
+
+        await echo(JsonSerializer.SerializeToElement("hi")).WaitAsync(Patience, Cancelled);
+
+        // settled once the close was told, and the gauges behind every turn that telling posted
+        Assert.True(await link.Transport.CloseConnection(ServiceLink.Handle).WaitAsync(Patience, Cancelled));
+        await link.Server.Gauges().WaitAsync(Patience, Cancelled);
+        Assert.Equal(["changed", "deleted"], heard);
+        Assert.Equal<(Exception, string?)>([(changing, ServiceLink.Handle), (deleting, ServiceLink.Handle)], reports);
+        Assert.Empty(elsewhere);
+        Assert.False(sessions.Has(ServiceLink.Handle));
+    }
+
+    [Fact]
+    public void The_listeners_left_hear_a_session_deleted_by_the_listener_before_them_in_this_side_s_order()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var sessions = Server.Sessions;
+        var deleted = new List<bool>();
+        var heard = new List<string>();
+
+        sessions.Created += (session) =>
+        {
+            deleted.Add(sessions.Delete(session.ConnectionHandle));
+        };
+        sessions.Created += (_) =>
+        {
+            heard.Add("created");
+        };
+        sessions.Deleted += (_) =>
+        {
+            heard.Add("deleted");
+        };
+        _transport.Open(Handle);
+        sessions.Set(sessions.Create(Handle));
+
+        Assert.Equal([true], deleted);
+        Assert.Equal(["deleted", "created"], heard);
+        Assert.False(sessions.Has(Handle));
+    }
+
+    // spec 9.0; docs/support.md, the row on a session a listener deletes
+    [Fact]
+    public async Task A_filter_asked_after_one_that_deletes_its_connection_s_session_reads_that_session_or_none_as_this_side_has_it()
+    {
+        const string second = "type=WS;ip=127.0.0.1;port=50002;ordinal=2";
+        var ticks = RequestOf(1, ("ticks", true));
+        var named = (RequestHeader)ticks.Header;
+
+        Start(Timeout.InfiniteTimeSpan);
+
+        foreach (var handle in new[] { Handle, second })
+        {
+            _transport.Open(handle);
+            Server.Sessions.Set(Server.Sessions.Create(handle));
+            _transport.Deliver(EnvelopeCodec.WriteEnvelope(ticks), handle);
+            await Settle();
+        }
+
+        var answered = _transport.Sent.Count;
+        var read = new List<bool>();
+
+        await Server.Router.Notify(Encoding.UTF8.GetBytes("1"), new NotifyRequest
+        {
+            Procedure = new ProcedureAddress(named.ServiceId, named.ProcedureId),
+            Filter = (subscriber) =>
+            {
+                read.Add(subscriber.Session is not null);
+
+                if (subscriber.ConnectionHandle == Handle)
+                {
+                    Server.Sessions.Delete(second);
+                }
+
+                return subscriber.Session is not null;
+            },
+        });
+        await Settle();
+
+        Assert.Equal([true, false], read);
+        Assert.Equal([Handle, second], _transport.SentTo.Skip(answered).Order(StringComparer.Ordinal));
+        Assert.Equal(["FAILURE SessionRequired", "NOTIFICATION"], ReadByClient().Skip(answered).Order(StringComparer.Ordinal));
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task A_call_a_session_listener_makes_as_a_message_comes_and_what_that_message_s_turn_answers_go_in_this_side_s_order()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var (ask, _) = Asking();
+
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        Server.Sessions.LastActivityChanged += (_) =>
+        {
+            ask();
+        };
+
+        // * its activity is told once the millisecond changed
+        await Advance(TimeSpan.FromMilliseconds(1));
+        await Deliver(new Envelope { Header = new RequestHeader { CallId = 1, ServiceId = 99, ProcedureId = 1 }, Payload = Encoding.UTF8.GetBytes("null") });
+        await Settle();
+
+        Assert.Equal([ClockRead, "FAILURE ServiceUnknown"], ReadByClient());
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task The_failures_of_the_subscriptions_of_a_session_its_listener_deletes_as_a_message_comes_and_what_that_message_s_turn_answers_go_in_this_side_s_order()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        await Deliver(RequestOf(1, ("ticks", true)));
+        await Settle();
+        Assert.Equal(["RESULT"], ReadByClient());
+        Server.Sessions.LastActivityChanged += (_) =>
+        {
+            Server.Sessions.Delete(Handle);
+        };
+
+        await Advance(TimeSpan.FromMilliseconds(1));
+        await Deliver(new Envelope { Header = new RequestHeader { CallId = 3, ServiceId = 99, ProcedureId = 1 }, Payload = Encoding.UTF8.GetBytes("null") });
+        await Settle();
+
+        Assert.Equal(["RESULT", "FAILURE SessionRequired", "FAILURE ServiceUnknown"], ReadByClient());
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task A_call_a_session_listener_makes_as_a_message_comes_goes_among_what_that_message_s_turn_defers_in_the_order_deferred()
+    {
+        Start(new ServerOptions
+        {
+            Credentials = new Credentials
+            {
+                Verify = (_, _) =>
+                {
+                    return ValueTask.FromResult<ElsewhereSession?>(null);
+                },
+            },
+        });
+
+        var (ask, _) = Asking();
+
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        Server.Sessions.LastActivityChanged += (_) =>
+        {
+            ask();
+        };
+        await Advance(TimeSpan.FromMilliseconds(1));
+
+        // * its transport carried nothing beside it: the refusal is deferred
+        var request = RequestOf(1, ("echo", false));
+
+        await Deliver(new Envelope { Header = (RequestHeader)request.Header with { Credential = Credential.Elsewhere() }, Payload = request.Payload });
+        await Settle();
+
+        Assert.Equal([ClockRead, "FAILURE SessionRequired"], ReadByClient());
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task A_call_a_session_listener_makes_as_its_connection_closes_fails_sent_or_unsent_as_this_side_has_it()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var (ask, made) = Asking();
+        var traced = new List<string>();
+
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        await _scheduler.WhenIdle();
+        Server.Router.Debug += (direction, envelope) =>
+        {
+            traced.Add($"{direction} {envelope.Header.Kind}");
+        };
+        Server.Sessions.Deleted += (_) =>
+        {
+            ask();
+        };
+        _transport.CloseFromPeer(Handle);
+
+        Assert.Equal(["the connection closed before the answer"], await Task.WhenAll(made));
+        await Settle();
+        Assert.Equal(["Tx Request"], traced);
+    }
+
+    // spec 13.7
+    [Fact]
+    public async Task A_call_a_session_listener_makes_as_a_session_timeout_ends_its_session_goes_behind_the_failures_of_its_subscriptions()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var (ask, _) = Asking();
+        var timeout = TimeSpan.FromSeconds(1);
+
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle) with { SessionInactivityTimeout = timeout });
+        await Deliver(RequestOf(1, ("ticks", true)));
+        await Settle();
+        Assert.Equal(["RESULT"], ReadByClient());
+
+        Server.Sessions.SessionInactivityTimeoutReached += (_) =>
+        {
+            ask();
+        };
+        await Advance(timeout);
+        await Settle();
+
+        Assert.Equal(["RESULT", "FAILURE SessionRequired", ClockRead], ReadByClient());
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task A_call_a_session_listener_makes_as_a_resolver_stores_its_session_goes_ahead_of_what_that_resolver_answers()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var (ask, _) = Asking();
+
+        _transport.Open(Handle);
+        Server.Sessions.Created += (_) =>
+        {
+            ask();
+        };
+        await Deliver(RequestOf(1, ("login", false), "{\"name\":\"ada\"}"));
+        await Settle();
+
+        Assert.Equal([ClockRead, "RESULT"], ReadByClient());
+    }
+
+    // spec 13.7
+    [Fact]
+    public async Task A_resolver_reads_its_session_s_activity_as_of_its_own_message()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var active = new Procedure { ServiceId = 99, ProcedureId = 1, ProcedureName = "active", ServiceRevision = 1 };
+        var read = new List<DateTimeOffset?>();
+
+        Server.Services.GetRequestResolver(active, new RequestResolverDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() })((request, response) =>
+        {
+            read.Add(Server.Sessions.Get(request.ConnectionHandle)?.LastActivity);
+
+            return response.Answer(request.Payload);
+        });
+        _transport.Open(Handle);
+
+        var stored = Server.Sessions.Set(Server.Sessions.Create(Handle));
+
+        await Advance(TimeSpan.FromMilliseconds(60));
+        await Deliver(new Envelope { Header = new RequestHeader { CallId = 1, ServiceId = 99, ProcedureId = 1 }, Payload = Encoding.UTF8.GetBytes("null") });
+        await Settle();
+
+        Assert.Equal(["RESULT"], ReadByClient());
+        Assert.Equal([stored.LastActivity + TimeSpan.FromMilliseconds(60)], read);
+    }
+
+    // spec 13.7
+    [Fact]
+    public async Task Closes_a_connection_whose_timer_its_clock_refuses_as_its_session_ends_the_refusal_reported_with_it_and_the_delete_returns()
+    {
+        var timeout = TimeSpan.FromSeconds(2);
+        var clock = StartRefusing(timeout);
+        var reports = Reporting();
+
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        clock.Refused = timeout;
+        Assert.True(Server.Sessions.Delete(Handle));
+        await _scheduler.WhenIdle();
+
+        // reported first, no close asked yet
+        Assert.Equal<(Exception, string?, int)>([(clock.Refusal, Handle, 0)], reports);
+        Assert.Equal([Handle], _transport.Closed);
+    }
+
+    // spec 13.7
+    [Fact]
+    public async Task Closes_a_connection_whose_timer_its_clock_refuses_as_its_last_listen_ends_the_refusal_reported_with_it()
+    {
+        var own = TimeSpan.FromSeconds(2);
+        var ofSession = TimeSpan.FromSeconds(3);
+
+        foreach (var refused in new[] { ofSession, own })
+        {
+            var clock = StartRefusing(own);
+            var reports = Reporting();
+
+            _transport.Open(Handle);
+
+            if (refused == ofSession)
+            {
+                Server.Sessions.Set(Server.Sessions.Create(Handle) with { ConnectionInactivityTimeout = ofSession });
+            }
+
+            _transport.Listening(true);
+            clock.Refused = refused;
+            _transport.Listening(false);
+            await _scheduler.WhenIdle();
+            Assert.Equal<(Exception, string?, int)>([(clock.Refusal, Handle, 0)], reports);
+            Assert.Equal([Handle], _transport.Closed);
+            await DisposeServer();
+        }
+    }
+
+    // spec 13.7
+    [Fact]
+    public async Task Keeps_a_connection_whose_timer_its_clock_refuses_as_a_message_comes_the_refusal_reported_with_it_its_call_answered_and_the_timer_it_had_running_on()
+    {
+        var timeout = TimeSpan.FromSeconds(2);
+        var millisecond = TimeSpan.FromMilliseconds(1);
+
+        foreach (var timer in new[] { "the server's own", "a session's connection", "a session's session" })
+        {
+            var clock = StartRefusing(timer == "the server's own" ? timeout : Timeout.InfiniteTimeSpan);
+            var reports = Reporting();
+            var sessions = Server.Sessions;
+
+            _transport.Open(Handle);
+
+            if (timer != "the server's own")
+            {
+                sessions.Set(timer == "a session's connection"
+                    ? sessions.Create(Handle) with { ConnectionInactivityTimeout = timeout }
+                    : sessions.Create(Handle) with { SessionInactivityTimeout = timeout });
+            }
+
+            await Advance(timeout / 2);
+            clock.Refused = timeout;
+            await Echoed(1);
+            Assert.Equal<(Exception, string?, int)>([(clock.Refusal, Handle, 0)], reports);
+
+            // the timer from before the message runs on, to its first due
+            await Advance(timeout / 2 - millisecond);
+            Assert.Empty(_transport.Closed);
+            Assert.Equal(timer != "the server's own", sessions.Has(Handle));
+            await Advance(millisecond);
+            Assert.Equal(timer == "a session's session" ? [] : [Handle], _transport.Closed);
+            Assert.Equal(timer == "a session's connection", sessions.Has(Handle));
+            Assert.Single(reports);
+            await DisposeServer();
+        }
+    }
+
+    // spec 13.7
+    [Fact]
+    public async Task Keeps_a_connection_whose_timer_its_clock_refuses_as_a_message_comes_during_a_listen_its_call_answered_and_no_connection_timer_left_running()
+    {
+        var ofConnection = TimeSpan.FromSeconds(3);
+        var ofSession = TimeSpan.FromSeconds(4);
+
+        foreach (var refused in new[] { ofConnection, ofSession })
+        {
+            var clock = StartRefusing(TimeSpan.FromSeconds(2));
+            var reports = Reporting();
+
+            _transport.Open(Handle);
+            Server.Sessions.Set(Server.Sessions.Create(Handle) with { ConnectionInactivityTimeout = ofConnection, SessionInactivityTimeout = ofSession });
+            _transport.Listening(true);
+            clock.Refused = refused;
+            await Echoed(1);
+            Assert.Equal<(Exception, string?, int)>([(clock.Refusal, Handle, 0)], reports);
+            Assert.DoesNotContain(ofConnection, clock.Running);
+            Assert.Contains(ofSession, clock.Running);
+            await Advance(ofConnection);
+            Assert.Empty(_transport.Closed);
+            Assert.True(Server.Sessions.Has(Handle));
+            await DisposeServer();
+        }
+    }
+
+    [Fact]
+    public async Task An_update_a_reset_or_a_touch_whose_timer_its_clock_refuses_fails_its_caller_the_timer_before_it_running_on_and_nothing_is_reported()
+    {
+        var ofConnection = TimeSpan.FromSeconds(3);
+        var ofSession = TimeSpan.FromSeconds(4);
+        var other = TimeSpan.FromSeconds(5);
+        var millisecond = TimeSpan.FromMilliseconds(1);
+
+        (TimeSpan Refused, Action<SessionManager<string>, Session<string>> Call)[] cases =
+        [
+            (other, (sessions, session) =>
+            {
+                sessions.UpdateConnectionInactivityTimeout(session with { ConnectionInactivityTimeout = other });
+            }),
+            (other, (sessions, session) =>
+            {
+                sessions.UpdateSessionInactivityTimeout(session with { SessionInactivityTimeout = other });
+            }),
+            (other, (sessions, session) =>
+            {
+                sessions.ResetConnectionInactivityTimeout(session, other);
+            }),
+            (other, (sessions, session) =>
+            {
+                sessions.ResetSessionInactivityTimeout(session, other);
+            }),
+            (ofConnection, (sessions, _) =>
+            {
+                sessions.Touch(Handle);
+            }),
+        ];
+
+        foreach (var (refused, call) in cases)
+        {
+            var clock = StartRefusing(Timeout.InfiniteTimeSpan);
+            var reports = Reporting();
+            var sessions = Server.Sessions;
+
+            _transport.Open(Handle);
+
+            var session = sessions.Set(sessions.Create(Handle) with { ConnectionInactivityTimeout = ofConnection, SessionInactivityTimeout = ofSession });
+
+            await Advance(TimeSpan.FromSeconds(1));
+            clock.Refused = refused;
+            Assert.Same(clock.Refusal, Assert.Throws<InvalidOperationException>(() =>
+            {
+                call(sessions, session);
+            }));
+
+            var stored = sessions.Get(Handle);
+
+            Assert.Equal((ofConnection, ofSession), (stored?.ConnectionInactivityTimeout, stored?.SessionInactivityTimeout));
+            await Advance(TimeSpan.FromSeconds(2) - millisecond);
+            Assert.Empty(_transport.Closed);
+            await Advance(millisecond);
+            Assert.Equal([Handle], _transport.Closed);
+            await Advance(TimeSpan.FromSeconds(1) - millisecond);
+            Assert.True(sessions.Has(Handle));
+            await Advance(millisecond);
+            Assert.False(sessions.Has(Handle));
+            Assert.Empty(reports);
+            await DisposeServer();
+        }
     }
 
     // how the next send fails, once
@@ -1449,7 +3085,7 @@ public sealed class ServerTests : IAsyncLifetime
 
         public event Action<TransportServerRefusal>? Refusal;
 
-        public event Action<Exception, string>? Error;
+        public event Action<Exception, string?>? Error;
 
         public List<ReadOnlyMemory<byte>> Sent { get; } = [];
 
@@ -1466,7 +3102,6 @@ public sealed class ServerTests : IAsyncLifetime
         // what a close resolves to: false for a connection the transport no longer holds
         public bool CloseResult { get; set; } = true;
 
-        // what a close throws, when set
         public Exception? CloseFailure { get; set; }
 
         // what a close waits on before it settles, when set
@@ -1512,9 +3147,9 @@ public sealed class ServerTests : IAsyncLifetime
             Refusal?.Invoke(refusal);
         }
 
-        public void Deliver(byte[] bytes)
+        public void Deliver(byte[] bytes, string connectionHandle = Handle)
         {
-            Message?.Invoke(new TransportMessage(bytes, false), Handle);
+            Message?.Invoke(new TransportMessage(bytes, false), connectionHandle);
         }
 
         public void CloseFromPeer(string connectionHandle)

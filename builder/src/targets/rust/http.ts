@@ -22,7 +22,8 @@ import type {
   IProcedureEntry,
   IServiceEntry,
 } from '../../model/blueprint.ts';
-import { messagesOf, routesOf } from '../../model/routes.ts';
+import { type IRouteEntry, routeTableOf } from '../../model/routes.ts';
+import { bindingsOf, deprecationOf, isMessage } from '../../model/service.ts';
 import { INDENT } from '../lines.ts';
 import type { IHttpInput } from '../target.ts';
 import { identifierOf, snakeIdentifierOf, toSnakeCase } from './names.ts';
@@ -76,20 +77,6 @@ const METHODS: Readonly<Record<HttpMethod, string>> = Object.freeze({
 
 // helpers
 
-const isMessage = (binding: IBinding): binding is IBinding & { readonly message: string } => {
-  return binding.encoding === 'proto' && binding.message !== undefined;
-};
-
-// the bindings of a procedure: its request, its result, and its notification where it has one
-const bindingsOf = (procedure: IProcedureEntry): IBinding[] => {
-  return [
-    procedure.request,
-    procedure.result,
-    ...(procedure.notification === undefined ? [] : [procedure.notification]),
-  ];
-};
-
-// `text` as an optional string of a route's
 const optionalOf = (text: string | undefined): string => {
   return text === undefined ? 'None' : `Some(${literalOf(text)}.to_owned())`;
 };
@@ -104,7 +91,7 @@ const subscriberOf = (procedure: IProcedureEntry): string => {
 /** The lines of `bead_http.rs` below its header: `HttpRoutes`, the document, the problem types, each client and the contract. */
 export const printRustHttp = (options: IRustHttpOptions): string[] => {
   const { blueprint, http, messageOf, moduleOf } = options;
-  const messages = messagesOf(blueprint);
+  const table = routeTableOf(blueprint, http.prefix);
   const at = `${INDENT}${INDENT}`;
   const shownOf = (service: IServiceEntry): string => {
     return `\`${service.proto?.fullName ?? service.serviceName}\``;
@@ -124,12 +111,8 @@ export const printRustHttp = (options: IRustHttpOptions): string[] => {
     })
     .join(', ');
   // * the table: each procedure a client calls, in the blueprint's order, its index the client's
-  const entries = blueprint.services.flatMap((service) => {
-    return service.procedures.flatMap((procedure) => {
-      const routes = routesOf(service, { procedure, messages, prefix: http.prefix });
-
-      return routes.length === 0 ? [] : [{ service, procedure, routes }];
-    });
+  const entries = table.flatMap((each) => {
+    return each.entries;
   });
   const binds = entries.some(({ procedure }) => {
     return bindingsOf(procedure).some(isMessage);
@@ -139,25 +122,20 @@ export const printRustHttp = (options: IRustHttpOptions): string[] => {
       return bindingsOf(procedure).filter(isMessage);
     })
     .at(0);
-  const tabled = [
-    ...new Set(
-      entries.map(({ service }) => {
-        return service;
-      })
-    ),
-  ];
+  const tabled = table
+    .filter((each) => {
+      return each.entries.length > 0;
+    })
+    .map(({ service }) => {
+      return service;
+    });
   // the binding of each service's procedures in `made`, never `form`'s name
   const bindingOf = (service: IServiceEntry): string => {
     return `${toSnakeCase(service.serviceName)}_procedures`;
   };
-  const indexOf = new Map(
-    entries.map((entry, index) => {
-      return [entry.procedure, index] as const;
-    })
-  );
   // * a route's function: its procedure's init, `route_of` judging it
-  const routeFunctionOf = (entry: (typeof entries)[number], index: number): string[] => {
-    const { service, procedure, routes } = entry;
+  const routeFunctionOf = (entry: IRouteEntry): string[] => {
+    const { service, procedure, index, routes, noSideEffects } = entry;
     const procedures = proceduresOf(service);
     const failures = `${moduleOf(service)}${service.serviceName}Failures`;
     const listed = service.failures.map((failure) => {
@@ -175,7 +153,7 @@ export const printRustHttp = (options: IRustHttpOptions): string[] => {
       `${at}${INDENT}result: ${payloadOf(procedure.result)},`,
       `${at}${INDENT}notification: ${procedure.notification === undefined ? 'None' : `Some(${payloadOf(procedure.notification)})`},`,
       `${at}${INDENT}failures: ${listed.length === 0 ? '::std::vec::Vec::new()' : `::std::vec![${listed.join(', ')}]`},`,
-      `${at}${INDENT}no_side_effects: ${String(procedure.http?.idempotencyLevel === 'NO_SIDE_EFFECTS')},`,
+      `${at}${INDENT}no_side_effects: ${String(noSideEffects)},`,
       `${at}${INDENT}routes: ::std::vec![`,
       ...routes.map((route) => {
         return `${at}${INDENT}${INDENT}::bead::HttpRouteTemplate { method: ${METHODS[route.method]}, template: ${literalOf(route.template)}.to_owned(), body: ${optionalOf(route.body)}, response_body: ${optionalOf(route.responseBody)} },`;
@@ -185,7 +163,7 @@ export const printRustHttp = (options: IRustHttpOptions): string[] => {
       `${INDENT}}`,
     ];
   };
-  const table = [
+  const routeLines = [
     ...docOf(
       {
         summary: `The HTTP routes of ${services}, a gateway's table (decision 0037): each procedure a client calls, by its descriptor, its messages' JSON forms, which a gateway reads and writes their JSON by, whether it is marked \`NO_SIDE_EFFECTS\`, its service's catalogue, and its routes, its default ones first, then its \`google.api.http\` rules in their order.`,
@@ -235,7 +213,7 @@ export const printRustHttp = (options: IRustHttpOptions): string[] => {
       ? [`${at}${INDENT}all: ::std::vec::Vec::new(),`]
       : [
           `${at}${INDENT}all: ::std::vec![`,
-          ...entries.map(({ service, procedure }, index) => {
+          ...entries.map(({ service, procedure, index }) => {
             const usesForm = bindingsOf(procedure).some(isMessage);
 
             return `${at}${INDENT}${INDENT}Self::route_${String(index)}(${bindingOf(service)}${usesForm ? ', &form' : ''})?,`;
@@ -255,12 +233,9 @@ export const printRustHttp = (options: IRustHttpOptions): string[] => {
   ];
   // * each service's client: a requester of each procedure a client calls, and a subscriber of each
   // that notifies, on its default route
-  const clients = blueprint.services.flatMap((service) => {
+  const clients = table.flatMap(({ service, entries: called }) => {
     const name = `${service.serviceName}${HTTP_CLIENT_SUFFIX}`;
     const shown = shownOf(service);
-    const called = service.procedures.filter((procedure) => {
-      return indexOf.has(procedure);
-    });
     const mark = deprecatedOf(service.deprecation, '');
     const head = [
       ...docOf(
@@ -300,7 +275,7 @@ export const printRustHttp = (options: IRustHttpOptions): string[] => {
       ];
     }
 
-    const fields = called.flatMap((procedure) => {
+    const fields = called.flatMap(({ procedure }) => {
       const field = snakeIdentifierOf(procedure.procedureName);
       const pair = `${codecTypeOf(procedure.request)}, ${codecTypeOf(procedure.result)}`;
 
@@ -313,24 +288,23 @@ export const printRustHttp = (options: IRustHttpOptions): string[] => {
             ]),
       ];
     });
-    const made = called.flatMap((procedure) => {
+    const made = called.flatMap(({ procedure, index }) => {
       const field = snakeIdentifierOf(procedure.procedureName);
-      const index = String(indexOf.get(procedure));
       const notifies = procedure.notification !== undefined;
       const descriptor = notifies ? `procedures.${field}.descriptor()` : `&procedures.${field}`;
 
       return [
-        `${at}${INDENT}${field}: caller.requester_of(routes.at(${index})?, ${descriptor})?,`,
+        `${at}${INDENT}${field}: caller.requester_of(routes.at(${String(index)})?, ${descriptor})?,`,
         ...(notifies
           ? [
-              `${at}${INDENT}${subscriberOf(procedure)}: caller.subscriber_of(routes.at(${index})?, &procedures.${field})?,`,
+              `${at}${INDENT}${subscriberOf(procedure)}: caller.subscriber_of(routes.at(${String(index)})?, &procedures.${field})?,`,
             ]
           : []),
       ];
     });
-    const methods = called.flatMap((procedure) => {
+    const methods = called.flatMap(({ procedure }) => {
       const field = snakeIdentifierOf(procedure.procedureName);
-      const procedureMark = deprecatedOf(procedure.deprecation ?? service.deprecation, INDENT);
+      const procedureMark = deprecatedOf(deprecationOf(service, procedure), INDENT);
       const request = codecValueOf(procedure.request);
       const result = codecValueOf(procedure.result);
       const parameters = `&self, request: &${request}, options: &::bead::HttpCallOptions`;
@@ -393,7 +367,7 @@ export const printRustHttp = (options: IRustHttpOptions): string[] => {
   });
 
   return [
-    ...table,
+    ...routeLines,
     `/// The document beadc wrote of the blueprint, byte for byte, which a gateway serves at \`/openapi.json\` (transcoding 11.1).`,
     `pub const OPENAPI_DOCUMENT: &str = ${literalOf(http.document)};`,
     '',

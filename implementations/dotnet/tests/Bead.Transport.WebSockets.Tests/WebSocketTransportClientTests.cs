@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Security;
@@ -13,6 +14,7 @@ using Bead.Tests;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 
@@ -671,6 +673,9 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         });
 
         Assert.Equal(SocketError.ConnectionRefused, Assert.IsType<SocketException>(failure.GetBaseException()).SocketErrorCode);
+
+        // * and says it
+        Assert.EndsWith($": {failure.InnerException?.InnerException?.Message}", failure.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -818,12 +823,12 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             connecting = _client.Connect(Target with
             {
                 CancellationToken = Cancelled,
-                CredentialProvider = (_) =>
+                Credential = new((_) =>
                 {
                     asked.Enqueue(isCalling.Value);
 
                     return ValueTask.FromResult(Bearer);
-                },
+                }),
             });
         }
         finally
@@ -906,16 +911,18 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         var given = new WebSocketTransportClientConnectOptions { Host = "127.0.0.1", Port = 8080, Credential = "Bearer good" };
         var asked = given with
         {
-            Credential = null,
-            CredentialProvider = (_) =>
+            Credential = new((_) =>
             {
                 return ValueTask.FromResult("Bearer good");
-            },
+            }),
         };
 
         Assert.DoesNotContain("good", given.ToString(), StringComparison.Ordinal);
-        Assert.StartsWith("WebSocketTransportClientConnectOptions { Host = 127.0.0.1, Port = 8080, Secured = False, Pathname = /, Protocols = , Timeout = 00:00:30, Credential = set, CredentialProvider = none, CancellationToken = ", given.ToString(), StringComparison.Ordinal);
-        Assert.Contains("Credential = none, CredentialProvider = set", asked.ToString(), StringComparison.Ordinal);
+        Assert.StartsWith("WebSocketTransportClientConnectOptions { Host = 127.0.0.1, Port = 8080, Secured = False, Pathname = /, Protocols = , Timeout = 00:00:30, Credential = set, CancellationToken = ", given.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Credential = set, CancellationToken = ", asked.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Credential = none, CancellationToken = ", (given with { Credential = null }).ToString(), StringComparison.Ordinal);
+        Assert.Equal("CredentialSource { Value = set }", given.Credential.ToString());
+        Assert.Equal("CredentialSource { Provider = set }", asked.Credential.ToString());
     }
 
     [Fact]
@@ -1221,11 +1228,11 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         client.Error += errors.Add;
         await client.Connect(Target with
         {
-            CredentialProvider = (token) =>
+            Credential = new((token) =>
             {
                 token.Register(() => { callback.TrySetResult(); throw reason; });
                 return ValueTask.FromResult(Bearer);
-            },
+            }),
             CancellationToken = Cancelled,
         }).WaitAsync(Patience, Cancelled);
         await callback.Task.WaitAsync(Patience, Cancelled);
@@ -1246,11 +1253,11 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         {
             return client.Connect(Target with
             {
-                CredentialProvider = async (_) =>
+                Credential = new(async (_) =>
                 {
                     await client.DisposeAsync();
                     return Bearer;
-                },
+                }),
                 CancellationToken = Cancelled,
             }).WaitAsync(Patience, Cancelled);
         });
@@ -1274,7 +1281,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             using var cancelling = new CancellationTokenSource();
             using var handler = new PendingUpgrade();
             await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Clock = time, Handler = handler });
-            var connecting = client.Connect(Target with { Timeout = TimeSpan.FromMilliseconds(100), CredentialProvider = (_) => { entered.TrySetResult(); return new ValueTask<string>(answer.Task); }, CancellationToken = cancelling.Token });
+            var connecting = client.Connect(Target with { Timeout = TimeSpan.FromMilliseconds(100), Credential = new((_) => { entered.TrySetResult(); return new ValueTask<string>(answer.Task); }), CancellationToken = cancelling.Token });
             var outcome = Record.ExceptionAsync(() => { return connecting; });
             await entered.Task.WaitAsync(Patience, Cancelled);
             if (ending == "cancel") { await cancelling.CancelAsync(); }
@@ -1305,7 +1312,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
                 var answer = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
                 using var cancelling = new CancellationTokenSource();
                 await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Clock = time });
-                var connecting = client.Connect(Target with { Timeout = TimeSpan.FromMilliseconds(100), CredentialProvider = (token) => { entered.TrySetResult(token); return new ValueTask<string>(answer.Task); }, CancellationToken = cancelling.Token });
+                var connecting = client.Connect(Target with { Timeout = TimeSpan.FromMilliseconds(100), Credential = new((token) => { entered.TrySetResult(token); return new ValueTask<string>(answer.Task); }), CancellationToken = cancelling.Token });
                 var outcome = Record.ExceptionAsync(() => { return connecting; });
                 var providerToken = await entered.Task.WaitAsync(Patience, Cancelled);
                 if (ending == "cancel") { await cancelling.CancelAsync(); }
@@ -1354,18 +1361,18 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             };
             try
             {
-                var first = client.Connect(Target with { CredentialProvider = provider, CancellationToken = cancelling.Token });
+                var first = client.Connect(Target with { Credential = new(provider), CancellationToken = cancelling.Token });
                 var failed = Record.ExceptionAsync(() => { return first; });
                 await entered.Task.WaitAsync(Patience, Cancelled);
                 await cancelling.CancelAsync();
                 Assert.IsAssignableFrom<OperationCanceledException>(await failed.AsTask().WaitAsync(Patience, Cancelled));
-                await client.Connect(Target with { CredentialProvider = (_) => { otherCalls++; return ValueTask.FromResult(Bearer); }, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+                await client.Connect(Target with { Credential = new((_) => { otherCalls++; return ValueTask.FromResult(Bearer); }), CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
                 Assert.Equal(1, otherCalls);
                 Assert.Equal(1, calls);
                 Assert.Equal(ReadyState.Open, client.ReadyState);
                 Assert.True(client.Carries(Bearer));
                 await client.CloseConnection(new TransportClientDisconnectOptions { IsQuick = true });
-                var held = client.Connect(Target with { CredentialProvider = provider, Timeout = TimeSpan.FromMilliseconds(100), CancellationToken = Cancelled });
+                var held = client.Connect(Target with { Credential = new(provider), Timeout = TimeSpan.FromMilliseconds(100), CancellationToken = Cancelled });
                 var refused = Record.ExceptionAsync(() => { return held; });
                 time.Advance(TimeSpan.FromMilliseconds(100));
                 Assert.IsType<TimeoutException>(await refused.AsTask().WaitAsync(Patience, Cancelled));
@@ -1373,7 +1380,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
                 Assert.Equal(1, calls);
                 if (late == "failure") { answer.TrySetException(new InvalidOperationException("abandoned provider failure")); }
                 else { answer.TrySetResult("Bearer abandoned"); }
-                await client.Connect(Target with { CredentialProvider = provider, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+                await client.Connect(Target with { Credential = new(provider), CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
                 Assert.Equal(2, calls);
                 Assert.Equal(1, otherCalls);
                 Assert.Equal(ReadyState.Open, client.ReadyState);
@@ -1404,7 +1411,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
                 var settled = false;
                 var options = Target with
                 {
-                    CredentialProvider = async (token) =>
+                    Credential = new(async (token) =>
                     {
                         calls++;
                         if (calls == 1)
@@ -1424,7 +1431,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
                         var result = await renewed.Task;
                         token.ThrowIfCancellationRequested();
                         return result;
-                    },
+                    }),
                 };
                 try
                 {
@@ -1491,14 +1498,14 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
                 var calls = 0;
                 var options = Target with
                 {
-                    CredentialProvider = async (token) =>
+                    Credential = new(async (token) =>
                     {
                         calls++;
                         entered.TrySetResult();
                         var value = await answer.Task;
                         token.ThrowIfCancellationRequested();
                         return value;
-                    },
+                    }),
                 };
                 try
                 {
@@ -1539,7 +1546,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     {
         var reason = new OperationCanceledException("provider cancelled");
         await using var client = new WebSocketTransportClient();
-        var refused = await Assert.ThrowsAsync<WebSocketException>(() => { return client.Connect(Target with { CredentialProvider = (_) => { throw reason; }, CancellationToken = Cancelled }); });
+        var refused = await Assert.ThrowsAsync<WebSocketException>(() => { return client.Connect(Target with { Credential = new((_) => { throw reason; }), CancellationToken = Cancelled }); });
         Assert.Equal("the credential provider failed", refused.Message);
         Assert.Same(reason, refused.InnerException);
         Assert.Equal(ReadyState.Closed, client.ReadyState);
@@ -1557,11 +1564,11 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         var connecting = client.Connect(Target with
         {
             Timeout = TimeSpan.FromMilliseconds(100),
-            CredentialProvider = (token) =>
+            Credential = new((token) =>
             {
                 token.Register(() => { callback.TrySetResult(); throw reason; });
                 entered.TrySetResult(); return new ValueTask<string>(answer.Task);
-            },
+            }),
             CancellationToken = Cancelled,
         });
         var outcome = Record.ExceptionAsync(() => { return connecting; });
@@ -1584,12 +1591,12 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         {
             return client.Connect(Target with
             {
-                CredentialProvider = (_) =>
+                Credential = new((_) =>
                 {
                     entered.TrySetResult();
                     release.Wait(Cancelled);
                     return ValueTask.FromResult(Bearer);
-                },
+                }),
                 CancellationToken = Cancelled,
             });
         }, Cancelled);
@@ -1618,11 +1625,11 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         {
             var connecting = client.Connect(Target with
             {
-                CredentialProvider = (token) =>
+                Credential = new((token) =>
                 {
                     token.Register(() => { entered.TrySetResult(); release.Wait(Cancelled); left.TrySetResult(); });
                     return ValueTask.FromResult(Bearer);
-                },
+                }),
                 CancellationToken = Cancelled,
             });
             await entered.Task.WaitAsync(Patience, Cancelled);
@@ -1843,10 +1850,9 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             ("its host before its path", new() { Host = "x y", Port = 8_080, Pathname = "bead%00path" }, NoHost),
             ("its path before a credential in the clear", new() { Host = "evil.example", Port = 8_080, Pathname = "bead%00path", Credential = Bearer }, "the pathname \"bead%00path\" writes a path that holds %00, which no Bead server takes"),
             ("its host before its credential, which a host refused leaves unjudged", new() { Host = "x y", Port = 8_080, Credential = Bearer }, NoHost),
-            ("a credential and a provider both before a credential in the clear", new() { Host = "evil.example", Port = 8_080, Credential = Bearer, CredentialProvider = provider }, "a connect takes a credential or a credential provider, not both"),
             ("a credential that is no field value before a credential in the clear", new() { Host = "evil.example", Port = 8_080, Credential = $" {Bearer}" }, "a credential holds visible ASCII, spaces and tabs alone, none first or last"),
             ("a credential in the clear", new() { Host = "evil.example", Port = 8_080, Credential = Bearer }, InTheClear),
-            ("a provider in the clear", new() { Host = "evil.example", Port = 8_080, CredentialProvider = provider }, InTheClear),
+            ("a provider in the clear", new() { Host = "evil.example", Port = 8_080, Credential = new(provider) }, InTheClear),
         ];
         using var observed = new ObservedRequests(true);
 
@@ -2268,6 +2274,10 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             {
                 return reconnecting.WaitAsync(Patience, Cancelled);
             });
+
+            // ! the client lets go of it first: closed under a request being cancelled, it is dialed
+            // again by the platform, and the listener's next connection is one that never speaks
+            Assert.True(await IsClosed(unanswered));
         }
 
         // closed by a connect that started and failed: its server refusing it
@@ -3013,6 +3023,35 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         Assert.Equal(new string[][] { [Bearer], [], [], [] }, upgrades);
     }
 
+    [Fact]
+    public async Task Binds_a_connects_credential_from_configuration()
+    {
+        using var listener = new Listener(IPAddress.Loopback);
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Bead:Host"] = Host,
+                ["Bead:Port"] = listener.Port.ToString(CultureInfo.InvariantCulture),
+                ["Bead:Credential"] = Bearer,
+            })
+            .Build();
+        var bound = configuration.GetSection("Bead").Get<WebSocketTransportClientConnectOptions>();
+
+        Assert.NotNull(bound);
+
+        var connecting = _client.Connect(bound with { CancellationToken = Cancelled });
+        var (peer, head) = await listener.Next();
+
+        using (peer)
+        using (await Listener.Answer(peer, head))
+        {
+            await connecting.WaitAsync(Patience, Cancelled);
+            Assert.Equal([Bearer], AuthorizationsOf(head));
+            Assert.True(_client.Carries(Bearer));
+            await _client.CloseConnection(new TransportClientDisconnectOptions { IsQuick = true });
+        }
+    }
+
     // spec 15.2, 15.15
     [Fact]
     public async Task Calls_its_credential_provider_at_each_attempt_a_reconnection_s_included_and_carries_the_bytes_it_handed()
@@ -3025,14 +3064,14 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         {
             Host = Host,
             Port = listener.Port,
-            CredentialProvider = (token) =>
+            Credential = new((token) =>
             {
                 tokens.Add(token);
                 handed += 1;
 
                 // * its second call throws: that attempt fails, its throw the cause, and the next calls it again
                 return handed == 2 ? throw new InvalidOperationException("the token store is away") : ValueTask.FromResult($"Bearer token-{handed}");
-            },
+            }),
         };
         var connecting = client.Connect(target with { CancellationToken = Cancelled });
         var (peer, head) = await listener.Next();
@@ -3073,10 +3112,10 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             return failing.Connect(
                 target with
                 {
-                    CredentialProvider = (_) =>
+                    Credential = new((_) =>
                     {
                         throw away;
-                    },
+                    }),
                     CancellationToken = Cancelled,
                 });
         });
@@ -3111,7 +3150,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             return ValueTask.FromResult(Bearer);
         };
 
-        foreach (var faraway in new[] { target with { Host = "192.0.2.1", Credential = Bearer }, target with { Host = "example.com", CredentialProvider = provider } })
+        foreach (var faraway in new[] { target with { Host = "192.0.2.1", Credential = Bearer }, target with { Host = "example.com", Credential = new(provider) } })
         {
             Assert.Equal(
                 "a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback (Parameter 'options')",
@@ -3130,6 +3169,25 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         });
         Assert.False(listener.IsPending);
 
+        // a provider that gives none against its type, refused too: it never connects as nobody
+        await using var unprovided = new WebSocketTransportClient();
+
+        Assert.Equal(
+            "a credential holds visible ASCII, spaces and tabs alone, none first or last (Parameter 'credential')",
+            (await Assert.ThrowsAsync<ArgumentException>(() =>
+            {
+                return unprovided.Connect(
+                    target with
+                    {
+                        Credential = new((_) =>
+                        {
+                            return ValueTask.FromResult<string>(null!);
+                        }),
+                        CancellationToken = Cancelled,
+                    });
+            })).Message);
+        Assert.False(listener.IsPending);
+
         // a provider's value, held alike once handed: the connect fails, and a reconnection does not
         // try again what no attempt would mend
         await using var client = new WebSocketTransportClient();
@@ -3137,12 +3195,12 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         var connecting = client.Connect(
             target with
             {
-                CredentialProvider = (_) =>
+                Credential = new((_) =>
                 {
                     called += 1;
 
                     return ValueTask.FromResult(handed);
-                },
+                }),
                 CancellationToken = Cancelled,
             });
         var (peer, head) = await listener.Next();
@@ -3184,12 +3242,12 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
 
         var connecting = _client.Connect(Target with
         {
-            CredentialProvider = (token) =>
+            Credential = new((token) =>
             {
                 entered.TrySetResult(token);
 
                 return new ValueTask<string>(answer.Task);
-            },
+            }),
             CancellationToken = cancelling.Token,
         });
         var providerToken = await entered.Task.WaitAsync(Patience, Cancelled);
@@ -3211,27 +3269,6 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         Assert.Equal(0, _connections.Reader.Count);
         Assert.Equal(0, closes.Reader.Count);
         Assert.Empty(errors);
-    }
-
-    [Fact]
-    public async Task Refuses_a_credential_and_a_credential_provider_given_together()
-    {
-        var both = Target with
-        {
-            Credential = Bearer,
-            CredentialProvider = (_) =>
-            {
-                return ValueTask.FromResult(Bearer);
-            },
-        };
-
-        Assert.Equal(
-            "a connect takes a credential or a credential provider, not both (Parameter 'options')",
-            (await Assert.ThrowsAsync<ArgumentException>(() =>
-            {
-                return _client.Connect(both with { CancellationToken = Cancelled });
-            })).Message);
-        Assert.Equal(ReadyState.Uninitialized, _client.ReadyState);
     }
 
     // spec 15.3
@@ -5122,6 +5159,78 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         Assert.False(listener.IsPending);
     }
 
+    // spec 1.4
+    [Fact]
+    public async Task Refuses_a_fixed_delay_out_of_bounds_as_reconnect_is_called_nothing_changed()
+    {
+        var closes = ClosesOf(_client);
+        var reconnects = 0;
+
+        await _client.Connect(Target with { CancellationToken = Cancelled });
+        await Next(_connections);
+        ((IRouterClientTransport)_client).Reconnect += () =>
+        {
+            Interlocked.Increment(ref reconnects);
+        };
+
+        // * refused as it is called: after its state's guards, before its token
+        foreach (var (delay, written) in new[]
+        {
+            (TimeSpan.FromTicks(4_000), "0.4"),
+            (TimeSpan.FromMilliseconds(2_147_483_648), "2147483648"),
+            (Timeout.InfiniteTimeSpan, "infinite"),
+        })
+        {
+            var refused = await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            {
+                return _client.Reconnect(new TransportClientReconnectOptions { Delay = DelayOf(delay), CancellationToken = new CancellationToken(true) });
+            });
+
+            Assert.Equal($"a delay is 0 for at once, or a number of milliseconds from 1 to 2147483647, not {written} (Parameter 'Delay')", refused.Message);
+        }
+
+        // nothing changed: open, no connection drawn, no reconnect told and no close
+        Assert.Equal((ReadyState.Open, 0), (_client.ReadyState, reconnects));
+        Assert.Single(_server.ConnectionHandles);
+        Assert.Equal((0, 0), (_connections.Reader.Count, closes.Reader.Count));
+
+        // its state's guards first: a client never connected says so
+        await using var never = new WebSocketTransportClient();
+
+        Assert.Equal("the transport client was never connected", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return never.Reconnect(new TransportClientReconnectOptions { Delay = DelayOf(Timeout.InfiniteTimeSpan) });
+        })).Message);
+    }
+
+    [Fact]
+    public async Task Cancels_a_reconnection_before_its_first_attempt_when_its_start_listener_cancels()
+    {
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var closes = ClosesOf(_client);
+        var reconnects = 0;
+
+        ((IRouterClientTransport)_client).Reconnect += source.Cancel;
+        ((IRouterClientTransport)_client).Reconnect += () =>
+        {
+            Interlocked.Increment(ref reconnects);
+        };
+        await _client.Connect(Target with { CancellationToken = Cancelled });
+
+        var replaced = await Next(_connections);
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return _client.Reconnect(new TransportClientReconnectOptions { MaximumAttempts = 1, CancellationToken = source.Token }).WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal("the reconnection was cancelled", cancelled.Message);
+        Assert.Equal((ReadyState.Closed, 1), (_client.ReadyState, reconnects));
+        // the connection it replaced let go of, no attempt made, no close told
+        Assert.Equal(replaced, (await Next(_closes)).ConnectionHandle);
+        Assert.Empty(_server.ConnectionHandles);
+        Assert.Equal((0, 0), (_connections.Reader.Count, closes.Reader.Count));
+    }
+
     [Fact]
     public async Task Cancels_the_attempt_in_flight_when_its_token_is_cancelled()
     {
@@ -5406,10 +5515,13 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             await using var front = TlsFront.Start(_port, new TlsFrontOptions { Serving = serving });
             await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Tls = tls });
 
-            await Assert.ThrowsAnyAsync<Exception>(() =>
+            var refused = await Assert.ThrowsAnyAsync<Exception>(() =>
             {
                 return client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = front.Port, Secured = true, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
             });
+
+            // * and says it, where the platform's own words send to the inner exception
+            Assert.EndsWith($": {refused.GetBaseException().Message}", refused.Message, StringComparison.Ordinal);
             Assert.Equal(ReadyState.Closed, client.ReadyState);
         }
     }
@@ -5531,5 +5643,352 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         await using var taken = new WebSocketTransportClient(new WebSocketTransportClientOptions { Handler = handler, Tls = new TlsOptions() });
 
         Assert.Equal(ReadyState.Uninitialized, taken.ReadyState);
+    }
+
+    // one behaviour, whatever the transport (decision 0063)
+
+    private sealed class Benches : IClientBenches
+    {
+        public async Task<ClientBench> Live(TimeProvider clock)
+        {
+            var server = new WebSocketTransportServer();
+            var listening = await server.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled });
+
+            return Of(new WebSocketTransportClientOptions { Clock = clock }, new BenchEnds
+            {
+                Port = listening.Port,
+                Server = server,
+                Release = () =>
+                {
+                    return server.DisposeAsync().AsTask();
+                },
+            });
+        }
+
+        public Task<ClientBench> Silent(TimeProvider clock)
+        {
+            var silent = new SilentListener();
+
+            return Task.FromResult(Of(new WebSocketTransportClientOptions { Clock = clock }, new BenchEnds
+            {
+                Port = silent.Port,
+                Reached = () =>
+                {
+                    return silent.Reached;
+                },
+                Release = () =>
+                {
+                    return silent.DisposeAsync().AsTask();
+                },
+            }));
+        }
+
+        // a client whose upgrade goes through the handler given, to no server
+        public static ClientBench Over(HttpMessageHandler handler)
+        {
+            return Of(new WebSocketTransportClientOptions { Handler = handler }, new BenchEnds
+            {
+                Port = 8_080,
+                Release = () =>
+                {
+                    return Task.CompletedTask;
+                },
+            });
+        }
+
+        private static ClientBench Of(WebSocketTransportClientOptions options, BenchEnds ends)
+        {
+            var client = new WebSocketTransportClient(options);
+
+            return new ClientBench(client, new ClientBenchOptions
+            {
+                State = () =>
+                {
+                    return client.ReadyState;
+                },
+                Connect = (call) =>
+                {
+                    return client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = ends.Port, Timeout = call.Timeout, CancellationToken = call.Token });
+                },
+                DisposedAs = typeof(WebSocketException),
+                Holding = ends.Server is { } server
+                    ? () =>
+                    {
+                        return new HeldServer(server);
+                    }
+                : null,
+                Server = ends.Server,
+                Reached = ends.Reached,
+                Quiet = Quiet,
+                Release = ends.Release,
+            });
+        }
+
+        private sealed record BenchEnds
+        {
+            public required int Port { get; init; }
+
+            public IServerTransport? Server { get; init; }
+
+            public Func<int>? Reached { get; init; }
+
+            public required Func<Task> Release { get; init; }
+        }
+    }
+
+    // past what could still tell something once both ends told all they had to
+    private static Task Quiet()
+    {
+        return Task.Delay(TimeSpan.FromSeconds(2), TimeProvider.System, Cancelled);
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task Tells_reconnect_once_its_client_is_reconnecting_a_send_a_disconnect_a_connect_and_a_second_reconnect_its_listener_asks_are_refused_and_no_close_is_told()
+    {
+        return ClientContract.TellsReconnectOnceReconnecting(new Benches());
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task A_dispose_made_by_a_listener_of_reconnect_leaves_its_client_closed_the_reconnection_cancelled()
+    {
+        return ClientContract.DisposedByAListenerOfReconnect(new Benches());
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Closes_what_the_last_attempt_of_a_reconnection_opened_as_it_was_ended_and_nothing_its_client_opened_since()
+    {
+        await ClientContract.ClosesWhatTheLastAttemptOpened(new Benches());
+
+        // its server withholds its Close: the reconnection settles while the client still closes
+        using var listener = new Listener(IPAddress.Loopback);
+        using var source = new CancellationTokenSource();
+        var clock = new HookedClock(TimeProvider.System);
+        await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Clock = clock });
+        var closes = ClosesOf(client);
+        var target = new WebSocketTransportClientConnectOptions { Host = Host, Port = listener.Port, Timeout = ClientBench.Opening, CancellationToken = Cancelled };
+        var peers = new List<IDisposable>();
+        Task? closing = null;
+
+        try
+        {
+            var connecting = client.Connect(target);
+
+            await Answered();
+            await connecting.WaitAsync(Patience, Cancelled);
+            clock.LetGo = (due) =>
+            {
+                if (due == ClientBench.Opening && client.ReadyState == ReadyState.Open)
+                {
+                    clock.LetGo = null;
+                    closing = client.CloseConnection();
+                    source.Cancel();
+                }
+            };
+
+            var reconnecting = client.Reconnect(new TransportClientReconnectOptions { MaximumAttempts = 1, CancellationToken = source.Token });
+            var withholding = await Answered();
+
+            Assert.Equal("the reconnection was cancelled", (await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            {
+                return reconnecting.WaitAsync(Patience, Cancelled);
+            })).Message);
+            Assert.NotNull(closing);
+            Assert.Equal((ReadyState.Closing, false), (client.ReadyState, closing.IsCompleted));
+            Assert.Equal("the transport client is already closing", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            {
+                return client.Connect(target);
+            })).Message);
+
+            Assert.Equal(WebSocketMessageType.Close, (await withholding.ReceiveAsync(new byte[16], Cancelled).WaitAsync(Patience, Cancelled)).MessageType);
+            await withholding.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, Cancelled);
+            await closing.WaitAsync(Patience, Cancelled);
+            Assert.Equal((true, false), await Next(closes));
+
+            // opened since, and kept
+            var again = client.Connect(target);
+
+            await Answered();
+            await again.WaitAsync(Patience, Cancelled);
+            await Quiet();
+            Assert.Equal((ReadyState.Open, 0), (client.ReadyState, closes.Reader.Count));
+        }
+        finally
+        {
+            // ! let go of before the client's dispose, which would wait on servers that answer nothing
+            foreach (var peer in peers)
+            {
+                peer.Dispose();
+            }
+        }
+
+        async Task<WebSocket> Answered()
+        {
+            var (peer, head) = await listener.Next();
+            var server = await Listener.Answer(peer, head);
+
+            peers.Add(server);
+            peers.Add(peer);
+
+            return server;
+        }
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task Fails_a_connect_whose_timeout_its_clock_cannot_arm_its_client_closed_its_server_never_reached()
+    {
+        return ClientContract.FailsAConnectItsClockCannotArm(new Benches());
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Fails_a_connect_by_the_first_of_its_ends_to_come_cancelled_disposed_or_timed_out()
+    {
+        await ClientContract.FailsByTheFirstOfItsEnds(new Benches());
+
+        // disposed by another thread over the first 200 µs of its connect. Which step of it a round
+        // meets is a matter of chance, and none of them words the dispose otherwise.
+        // ! an authority of its own: an empty TlsOptions counts as none, and its client then shares
+        // the invoker every client has, which no dispose lets go of
+        var tls = new TlsOptions { Authorities = Pki.Read("root.pem") };
+        const int Rounds = 1_000;
+
+        // ! a place for each round: a server that lets go of them late refuses the next 503, its
+        // address's bound met, and that refusal then comes before the dispose
+        await using var server = new WebSocketTransportServer(new WebSocketTransportServerOptions { MaximumConnectionsPerAddress = Rounds });
+        var target = Target with { Port = (await server.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port, CancellationToken = Cancelled };
+
+        for (var round = 0; round < Rounds; round += 1)
+        {
+            await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Tls = tls });
+            using var ready = new Barrier(2);
+            var after = TimeSpan.FromMicroseconds(round % 200);
+            var connecting = Task.Run(
+                () =>
+                {
+                    ready.SignalAndWait(Cancelled);
+
+                    return client.Connect(target);
+                },
+                Cancelled);
+            var disposing = Task.Run(
+                async () =>
+                {
+                    ready.SignalAndWait(Cancelled);
+
+                    var since = Stopwatch.GetTimestamp();
+
+                    while (Stopwatch.GetElapsedTime(since) < after)
+                    {
+                        Thread.SpinWait(1);
+                    }
+
+                    await client.DisposeAsync();
+                },
+                Cancelled);
+
+            await disposing.WaitAsync(Patience, Cancelled);
+
+            var failure = await Record.ExceptionAsync(() =>
+            {
+                return connecting.WaitAsync(Patience, Cancelled);
+            });
+
+            if (failure is ObjectDisposedException)
+            {
+                // the dispose came before it: refused, nothing moved
+                Assert.Equal("the transport client is disposed", failure.Message);
+            }
+            else if (failure is not null)
+            {
+                Assert.Equal((typeof(WebSocketException), "the transport client was disposed as it connected"), (failure.GetType(), failure.Message));
+                Assert.Null(failure.InnerException);
+            }
+
+            Assert.Equal(ReadyState.Closed, client.ReadyState);
+        }
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Keeps_the_refusal_a_connect_already_read_when_its_client_is_disposed_after_it()
+    {
+        // the invoker every client shares, then one of its own, which its dispose lets go of
+        foreach (var tls in new[] { null, new TlsOptions { Authorities = Pki.Read("root.pem") } })
+        {
+            using var listener = new Listener(IPAddress.Loopback);
+            await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Tls = tls });
+            var continuations = new HeldContinuations((Patience, Cancelled));
+            var connecting = continuations.Begin(() =>
+            {
+                return client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = listener.Port, CancellationToken = Cancelled });
+            });
+            var (peer, _) = await listener.Next();
+
+            await Listener.Refuse(peer, 403);
+
+            // the turn that reads the refusal, held while its client is disposed
+            var reads = await continuations.Next();
+            var disposing = client.DisposeAsync().AsTask();
+
+            reads();
+            await continuations.Until(connecting);
+
+            Assert.StartsWith("the server refused the upgrade: 403", (await Assert.ThrowsAsync<WebSocketException>(() =>
+            {
+                return connecting;
+            })).Message, StringComparison.Ordinal);
+            await disposing.WaitAsync(Patience, Cancelled);
+            Assert.Equal(ReadyState.Closed, client.ReadyState);
+        }
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task A_dispose_as_its_connect_opens_leaves_no_connection_open_behind_it()
+    {
+        return ClientContract.DisposedAsItOpens(new Benches(), 0);
+    }
+
+    [Fact]
+    public async Task Refuses_a_text_message_before_it_goes_its_connection_kept_spec_15_2()
+    {
+        var heard = Channel.CreateUnbounded<TransportMessage>();
+        var text = new TransportMessage("text"u8.ToArray(), true);
+
+        _server.Message += (message, _) =>
+        {
+            heard.Writer.TryWrite(message);
+        };
+        await _client.Connect(Target with { CancellationToken = Cancelled });
+
+        Assert.Equal("a WebSocket connection carries envelopes, as bytes (Parameter 'message')", (await Assert.ThrowsAsync<ArgumentException>(() =>
+        {
+            return _client.Send(text).WaitAsync(Patience, Cancelled);
+        })).Message);
+
+        // the bytes sent next come first and alone
+        await _client.Send(new TransportMessage("bytes"u8.ToArray(), false)).WaitAsync(Patience, Cancelled);
+
+        var first = await Next(heard);
+
+        Assert.Equal(("bytes", false), (Encoding.ASCII.GetString(first.Bytes.Span), first.IsText));
+        Assert.Equal((ReadyState.Open, 0), (_client.ReadyState, heard.Reader.Count));
+
+        // its state judged first
+        await _client.CloseConnection().WaitAsync(Patience, Cancelled);
+        await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return _client.Send(text).WaitAsync(Patience, Cancelled);
+        });
+    }
+
+    [Fact]
+    public Task A_dispose_settles_though_a_callback_on_its_connect_s_token_throws()
+    {
+        return ClientContract.DisposedWhateverItsHandlerRegistered(Benches.Over);
     }
 }

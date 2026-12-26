@@ -52,11 +52,14 @@ updates:
       # the half's `typescript` is the side's `typescript-7` alias, which Dependabot leaves alone,
       # as it does every `npm:` alias: both move by hand
       - dependency-name: typescript
+      # the half takes the side by `portal:`, and npm answers 404 for it, which fails the whole run
+      - dependency-name: '@francisdesjardins/bead'
 
   # Each other Yarn project by its own lock, a pull request a week for its minor and patch updates
   # and one for its majors: beadc, the page's render, and the two folders of Jazzer.js, which only
   # the weekly campaign installs. beadc's floor of @bufbuild/protobuf, an `npm:` alias, and every
-  # `peerDependencies` range are not Dependabot's to move.
+  # `peerDependencies` range are not Dependabot's to move: tools/check-examples.mjs fails its pull
+  # request until the peer follows the devDependency it moved.
   - package-ecosystem: npm
     directories:
       - /builder
@@ -89,11 +92,13 @@ updates:
         update-types: ['version-update:semver-major']
 
   # ── C# ───────────────────────────────────────────────────────────────────────
-  # One Directory.Packages.props for the side and examples/hello's C# half, which imports it: one
-  # pull request a dependency moves both folders' packages.lock.json, which CI restores locked.
+  # One Directory.Packages.props for the side, examples/hello's C# half, which imports it, and that
+  # half's external one, outside the side's solution: one pull request a dependency moves the three
+  # folders' packages.lock.json, which CI restores locked.
   - package-ecosystem: nuget
     directories:
       - /implementations/dotnet
+      - /implementations/dotnet/tools/Hello.External
       - /examples/hello/dotnet
     schedule:
       interval: weekly
@@ -146,14 +151,15 @@ updates:
 
   # ── Rust ─────────────────────────────────────────────────────────────────────
   # The workspace, the fuzz targets, the conformance suite's testee, the protovalidate
-  # differential's testee and hello's Rust half, each a project of its own with its own lock. The
-  # toolchain moves by a commit of its own, never here.
+  # differential's testee, hello's external Rust half and hello's own, each a project of its own with
+  # its own lock. The toolchain moves by a commit of its own, never here.
   - package-ecosystem: cargo
     directories:
       - /implementations/rust
       - /implementations/rust/fuzz
       - /implementations/rust/tools/protobuf-conformance
       - /implementations/rust/tools/protovalidate-differential
+      - /implementations/rust/tools/hello-external
       - /examples/hello/rust
     schedule:
       interval: weekly

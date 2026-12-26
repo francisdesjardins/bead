@@ -412,7 +412,7 @@ internal sealed class ViolationSink(ValidateOptions options) : IViolationSink
                     path.Append(step.Unsigned == 1 ? "[true]" : "[false]");
                     break;
                 case StepKind.Text:
-                    path.Append('[').Append(Violations.KeySubscriptOf(step.Text!)).Append(']');
+                    path.Append('[').Append(Violations.KeySubscriptOf(step.Text)).Append(']');
                     break;
                 default:
                     break;
@@ -429,6 +429,6 @@ internal sealed class ViolationSink(ValidateOptions options) : IViolationSink
 
         public ulong Unsigned { get; init; }
 
-        public string? Text { get; init; }
+        public string Text { get; init; } = "";
     }
 }

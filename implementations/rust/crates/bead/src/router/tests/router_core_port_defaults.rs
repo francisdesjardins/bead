@@ -6,15 +6,15 @@ use bytes::Bytes;
 
 use super::router_core_sessions::handler;
 use super::{Handed, locked};
-use crate::clock::SharedClock;
-use crate::constants::{ProtocolCode, RouterSide};
+use crate::envelope::constants::{ProtocolCode, RouterSide};
 use crate::envelope::{CreditHeader, Envelope, NotificationHeader, RequestHeader, ResultHeader};
-use crate::failure::Failure;
-use crate::owner::Owner;
+use crate::failures::failure::Failure;
 use crate::router::core::{self as router_core, AdmissionRefusal, Core, Side};
 use crate::router::types::{
     ConnectionHandle, RouterAnswer, RouterError, RouterLimitsOptions, TransportMessage, limits_of,
 };
+use crate::runtime::clock::SharedClock;
+use crate::runtime::owner::Owner;
 use crate::testing::core_port::scripted_header;
 use crate::testing::pair::echo;
 use crate::testing::{SteppingClock, instants, scripted};
@@ -68,7 +68,8 @@ async fn default_core_hooks_ignore_notifications_credits_traces_and_access_refus
  {
     let clock = SteppingClock::new(instants::new_year());
     let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
-    let runtime = crate::platform::runtime_of(None, "a quiet port's core").expect("a runtime");
+    let runtime =
+        crate::runtime::platform::runtime_of(None, "a quiet port's core").expect("a runtime");
     let owner = Owner::spawn((&runtime, &shared), |owner| Quiet {
         core: Core::new(
             owner,
@@ -93,8 +94,11 @@ async fn default_core_hooks_ignore_notifications_credits_traces_and_access_refus
                         .saying("not admitted"),
                 )))
             }));
-            router_core::register_resolver(&state.core.resolvers, (&echo(), resolving, None))
-                .expect("echo registered");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&echo(), resolving, (None, &state.core.disposal)),
+            )
+            .expect("echo registered");
             for envelope in [
                 Envelope::Notification {
                     header: NotificationHeader { call_id: 3 },
@@ -171,7 +175,8 @@ impl Side for Plain {
 fn plain() -> (Owner<Plain>, Arc<SteppingClock>) {
     let clock = SteppingClock::new(instants::new_year());
     let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
-    let runtime = crate::platform::runtime_of(None, "a plain port's core").expect("a runtime");
+    let runtime =
+        crate::runtime::platform::runtime_of(None, "a plain port's core").expect("a runtime");
     let owner = Owner::spawn((&runtime, &shared), |owner| Plain {
         core: Core::new(
             owner,
@@ -195,8 +200,11 @@ async fn keeps_every_default_of_a_port_that_says_nothing_but_its_side_and_how_it
     let resolving = handler((&handed, &Arc::default()));
     owner
         .run(move |state| {
-            router_core::register_resolver(&state.core.resolvers, (&echo(), resolving, None))
-                .expect("echo registered");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&echo(), resolving, (None, &state.core.disposal)),
+            )
+            .expect("echo registered");
             for envelope in [
                 Envelope::Request {
                     header: RequestHeader {
@@ -255,8 +263,11 @@ pub(super) async fn assert_sessionless_answer() {
     let resolving = handler((&handed, &Arc::default()));
     owner
         .run(move |state| {
-            router_core::register_resolver(&state.core.resolvers, (&echo(), resolving, None))
-                .expect("echo registered");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&echo(), resolving, (None, &state.core.disposal)),
+            )
+            .expect("echo registered");
             router_core::receive(
                 state,
                 (

@@ -8,21 +8,21 @@ use tokio_util::sync::CancellationToken;
 use super::server::{Served, first, header_of, news, second, subscribing_of};
 use super::{locked, token};
 use crate::NotificationResolverDependencies;
-use crate::constants::{ProtocolCode, RouterSide};
+use crate::envelope::constants::{ProtocolCode, RouterSide};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Credential, Envelope, FailureHeader, RequestHeader};
-use crate::errors::ResolverError;
-use crate::failure::Failure;
-use crate::identity::Procedure;
-use crate::managers::service::{RequestResolverDependencies, Response};
-use crate::payloads::TextCodec;
+use crate::failures::errors::ResolverError;
+use crate::failures::failure::Failure;
 use crate::router::server::RouterServerOptions;
 use crate::router::types::{ConnectionHandle, RouterError};
+use crate::service::identity::Procedure;
+use crate::service::manager::{RequestResolverDependencies, Response};
 use crate::testing::pair::echo;
 use crate::testing::scripted::Sending;
 
 fn resolve(served: &Served, (procedure, release): (&Procedure, Option<CancellationToken>)) {
     let procedure = Procedure {
-        procedure_kind: Some(crate::constants::ProcedureKind::Notifies),
+        procedure_kind: Some(crate::envelope::constants::ProcedureKind::Notifies),
         ..procedure.clone()
     };
     served
@@ -44,9 +44,9 @@ fn resolve(served: &Served, (procedure, release): (&Procedure, Option<Cancellati
                         .await
                         .map_err(ResolverError::other)?;
                     release.cancelled().await;
-                    response.result("late".to_owned()).await
+                    response.answer("late".to_owned()).await
                 } else {
-                    response.result("ok".to_owned()).await
+                    response.answer("ok".to_owned()).await
                 }
             })
         }))

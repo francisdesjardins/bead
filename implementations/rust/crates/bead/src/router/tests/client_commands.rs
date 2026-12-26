@@ -6,15 +6,15 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 
 use super::{Scripted, cancel_of, january_first, locked, request_header_of};
-use crate::clock::SharedClock;
-use crate::constants::{EnvelopeKind, ProtocolCode};
+use crate::envelope::constants::{EnvelopeKind, ProtocolCode};
 use crate::envelope::{Envelope, RequestHeader};
-use crate::errors::ResolverError;
-use crate::errors::TransportError;
+use crate::failures::errors::ResolverError;
+use crate::failures::errors::TransportError;
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::core::{Handler, RequestResolverProps, ResolveFn};
 use crate::router::types::BoxFuture;
 use crate::router::types::{RouterAnswer, RouterError, RouterLimitsOptions, TransportMessage};
+use crate::runtime::clock::SharedClock;
 use crate::testing::SteppingClock;
 use crate::testing::scripted::{ScriptedClient, Sending};
 use crate::transport::TransportClientDisconnectOptions;
@@ -97,9 +97,9 @@ fn unclosable(options: &RouterClientOptions) -> (Scripted, Arc<AtomicUsize>) {
     )
 }
 
-fn echo() -> crate::identity::Procedure {
-    crate::identity::Procedure {
-        procedure_kind: Some(crate::constants::ProcedureKind::Command),
+fn echo() -> crate::service::identity::Procedure {
+    crate::service::identity::Procedure {
+        procedure_kind: Some(crate::envelope::constants::ProcedureKind::Command),
         ..crate::testing::pair::echo()
     }
 }
@@ -426,8 +426,8 @@ async fn reports_a_resolver_that_throws_before_it_returns_and_keeps_taking_envel
 
 #[tokio::test]
 async fn fails_a_command_to_a_connection_not_open() {
-    use crate::managers::service::{CommandOptions, RequestDependencies};
-    use crate::payloads::TextCodec;
+    use crate::envelope::payloads::TextCodec;
+    use crate::service::manager::{CommandOptions, RequestDependencies};
     use crate::testing::pair::{Pair, PairOptions};
 
     let pair = Pair::connected(january_first(), &PairOptions::default())
@@ -439,19 +439,17 @@ async fn fails_a_command_to_a_connection_not_open() {
         .get_command(&echo(), RequestDependencies::new(TextCodec, TextCodec))
         .expect("command declared");
     let missing = command
+        .to(&Arc::from("type=WS;ip=127.0.0.1;port=1;ordinal=1"))
         .call(
             "now".to_owned(),
-            &CommandOptions {
-                timeout: Some(super::TIMEOUT),
-                ..CommandOptions::new(Arc::from("type=WS;ip=127.0.0.1;port=1;ordinal=1"))
-            },
+            &CommandOptions::default().timeout(super::TIMEOUT),
         )
         .expect("a command names a connection");
     assert!(matches!(
         crate::testing::patience(super::PATIENCE, missing)
             .await
             .expect("settled"),
-        Err(crate::errors::CallError::Disconnected(_))
+        Err(crate::failures::errors::CallError::Disconnected(_))
     ));
     pair.client.dispose().await.expect("disposed");
     pair.server.dispose().await.expect("disposed");

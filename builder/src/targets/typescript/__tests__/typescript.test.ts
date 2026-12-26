@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, join, posix, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { expect, test } from '@playwright/test';
@@ -41,13 +41,10 @@ const COMMENTS_PROTO = 'bead/comments/v1/comments.proto';
 const CONSUMER = fileURLToPath(
   new URL('../../../../test/consumer/use-deprecated.ts', import.meta.url)
 );
-// a consumer of the split output's server and client, which `yarn type-check` compiles
-const SUBSETS_CONSUMER = fileURLToPath(
-  new URL('../../../../test/consumer/use-subsets.ts', import.meta.url)
-);
-// a consumer of the wired output's records and options, which `yarn type-check` compiles
-const WIRING_CONSUMER = fileURLToPath(
-  new URL('../../../../test/consumer/use-wiring.ts', import.meta.url)
+// the consumers of the goldens, and the compiler `yarn type-check` compiles them by
+const CONSUMERS = fileURLToPath(new URL('../../../../test/consumer/', import.meta.url));
+const TSC = fileURLToPath(
+  new URL('../../../../node_modules/typescript-7/bin/tsc', import.meta.url)
 );
 const CONSUMER_CONFIG = fileURLToPath(
   new URL('../../../../test/consumer/tsconfig.json', import.meta.url)
@@ -123,6 +120,30 @@ const fixtureInput = (root: string, files?: readonly string[]): ITargetInput => 
   };
 };
 
+// spec/transcoding.proto through check, its warnings the gateway's gates answer and no error, beside
+// the document a gateway's output embeds
+const transcodingInput = (): {
+  readonly input: ITargetInput & { readonly set: Uint8Array };
+  readonly document: string;
+} => {
+  const checked = checkRoots([SPEC], { files: [TRANSCODING_PROTO] });
+
+  expect(hasError(checked.diagnostics)).toBe(false);
+
+  if (checked.blueprint === undefined || checked.set === undefined) {
+    throw new Error('spec/transcoding.proto: no blueprint');
+  }
+
+  return {
+    input: {
+      blueprint: checked.blueprint,
+      set: checked.set,
+      sources: { proto: new Map([[TRANSCODING_PROTO, '../spec/transcoding.proto']]) },
+    },
+    document: documentOf(checked.blueprint, { prefix: '/api' }),
+  };
+};
+
 // what an output holds: the messages, then the services
 const outputOf = (input: ITargetInput, options: ITypeScriptOptions): readonly IGeneratedFile[] => {
   return [
@@ -165,6 +186,45 @@ const filesUnder = (folder: string): string[] => {
     .map((entry) => {
       return relative(folder, join(entry.parentPath, entry.name)).split(sep).join('/');
     });
+};
+
+// what the compiler says of the consumer `name` once each of `directives` is taken out, compiled
+// beside it: every use it marks is then an error of its own
+const refusedOf = (name: string, directives: readonly string[]): string => {
+  const consumer = readFileSync(join(CONSUMERS, name), 'utf8');
+
+  for (const directive of directives) {
+    expect(consumer.split(directive), directive).toHaveLength(2);
+  }
+
+  const folder = test.info().outputPath('consumer');
+
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(
+    join(folder, name),
+    directives
+      .reduce((text, directive) => {
+        return text.replace(directive, '');
+      }, consumer)
+      .replaceAll("'../golden/typescript/", `'${relative(folder, GOLDEN).split(sep).join('/')}/`)
+  );
+  writeFileSync(
+    join(folder, 'tsconfig.json'),
+    JSON.stringify({
+      extends: relative(folder, CONSUMER_CONFIG).split(sep).join('/'),
+      include: [name],
+    })
+  );
+
+  const refused = spawnSync(
+    process.execPath,
+    [TSC, '-p', join(folder, 'tsconfig.json'), '--noEmit', '--pretty', 'false'],
+    { encoding: 'utf8' }
+  );
+
+  expect(refused.status).not.toBe(0);
+
+  return refused.stdout;
 };
 
 test("writes the comments fixture's and the messages fixture's goldens byte for byte, today's versions in their header", () => {
@@ -210,21 +270,7 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
 });
 
 test("writes spec/transcoding.proto's output with a gateway as its goldens byte for byte: its route table, the document embedded as beadc writes it", () => {
-  // * the spec's own .proto, its warnings the gateway's gates answer, no error
-  const checked = checkRoots([SPEC], { files: [TRANSCODING_PROTO] });
-
-  expect(hasError(checked.diagnostics)).toBe(false);
-
-  if (checked.blueprint === undefined || checked.set === undefined) {
-    throw new Error('spec/transcoding.proto: no blueprint');
-  }
-
-  const document = documentOf(checked.blueprint, { prefix: '/api' });
-  const input: ITargetInput = {
-    blueprint: checked.blueprint,
-    set: checked.set,
-    sources: { proto: new Map([[TRANSCODING_PROTO, '../spec/transcoding.proto']]) },
-  };
+  const { input, document } = transcodingInput();
   const written = outputOf(input, {
     ...DEFAULTS,
     http: {
@@ -255,10 +301,7 @@ test("writes spec/transcoding.proto's output with a gateway as its goldens byte 
 
   for (const file of written) {
     expect(file.content, file.name).toBe(
-      today(
-        readFileSync(join(GOLDEN, HTTP_GOLDEN, file.name), 'utf8'),
-        checked.blueprint.specVersion
-      )
+      today(readFileSync(join(GOLDEN, HTTP_GOLDEN, file.name), 'utf8'), input.blueprint.specVersion)
     );
   }
 
@@ -362,10 +405,12 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
     );
   }
 
-  // * the wiring and a file that prints a command's record name the runtime's contract 9
-  expect(contentOf(written, 'bead_wiring.ts')).toContain('void GENERATED_CODE_SUPPORTS_VERSION_9;');
+  // * the wiring and the service's file name the runtime's contract 11
+  expect(contentOf(written, 'bead_wiring.ts')).toContain(
+    'void GENERATED_CODE_SUPPORTS_VERSION_11;'
+  );
   expect(contentOf(written, 'station_bead.ts')).toContain(
-    'void GENERATED_CODE_SUPPORTS_VERSION_9;'
+    'void GENERATED_CODE_SUPPORTS_VERSION_11;'
   );
 });
 
@@ -391,112 +436,60 @@ test("a client-only wiring declares no server member and imports no server's opt
 });
 
 test('a server class refuses a resolver of a procedure it does not serve', () => {
-  const tsc = fileURLToPath(
-    new URL('../../../../node_modules/typescript-7/bin/tsc', import.meta.url)
-  );
-  const consumer = readFileSync(SUBSETS_CONSUMER, 'utf8');
-  const expected =
-    "  // @ts-expect-error listOrders is called here, not served\n  server.on('listOrders', ";
-  // * the consumer as the goldens' type-check compiles it: each expected error is one
-  const compiled = spawnSync(process.execPath, [tsc, '-p', CONSUMER_CONFIG, '--noEmit'], {
+  // * the consumers as the goldens' type-check compiles them: each expected error is one
+  const compiled = spawnSync(process.execPath, [TSC, '-p', CONSUMER_CONFIG, '--noEmit'], {
     encoding: 'utf8',
   });
 
-  expect(consumer).toContain(expected);
   expect(compiled.stdout, compiled.stderr).toBe('');
   expect(compiled.status).toBe(0);
 
-  // * the same use without its directive, beside it: the name is refused
-  const folder = test.info().outputPath('consumer');
-  const probe = join(folder, 'use-subsets.ts');
+  // * one error, the resolver's name: no other line of the consumer moved
+  const refused = refusedOf('use-subsets.ts', [
+    '  // @ts-expect-error listOrders is called here, not served\n',
+  ]);
 
-  mkdirSync(folder, { recursive: true });
-  writeFileSync(
-    probe,
-    consumer
-      .replace(expected, "  server.on('listOrders', ")
-      .replaceAll(
-        "'../golden/typescript/subsets/",
-        `'${relative(folder, join(GOLDEN, SUBSETS_GOLDEN)).split(sep).join('/')}/`
-      )
-  );
-  writeFileSync(
-    join(folder, 'tsconfig.json'),
-    JSON.stringify({
-      extends: relative(folder, CONSUMER_CONFIG).split(sep).join('/'),
-      include: ['use-subsets.ts'],
-    })
-  );
-
-  const refused = spawnSync(
-    process.execPath,
-    [tsc, '-p', join(folder, 'tsconfig.json'), '--noEmit', '--pretty', 'false'],
-    { encoding: 'utf8' }
-  );
-
-  // * one error, the resolver's name: no other line of the probe moved
-  expect(refused.status).not.toBe(0);
-  expect(refused.stdout.match(/error TS\d+/gu)).toHaveLength(1);
-  expect(refused.stdout).toMatch(
+  expect(refused.match(/error TS\d+/gu)).toHaveLength(1);
+  expect(refused).toMatch(
     /use-subsets\.ts\(\d+,\d+\): error TS2345: Argument of type '"listOrders"' is not assignable/u
   );
 });
 
-test('a wiring refuses a record missing a resolver, options missing a transport, and a server given a clock or sessions', () => {
-  const tsc = fileURLToPath(
-    new URL('../../../../node_modules/typescript-7/bin/tsc', import.meta.url)
+test("a function that gathers resolvers refuses one left out, a command's and other dependencies, and a resolver is given no offer", () => {
+  const refused = refusedOf('use-resolvers.ts', [
+    "  // @ts-expect-error watch's resolver is left out\n",
+    '    // @ts-expect-error askName is answered by a client, not by the server\n',
+    '  // @ts-expect-error the weather is missing\n',
+    '    // @ts-expect-error a resolver offers nothing\n',
+  ]);
+
+  expect(refused.match(/error TS\d+/gu)).toHaveLength(4);
+  expect(refused).toMatch(/use-resolvers\.ts\(\d+,\d+\): error TS2741: Property 'watch'/u);
+  expect(refused).toMatch(
+    /use-resolvers\.ts\(\d+,\d+\): error TS2353: Object literal may only specify known properties, and 'askName'/u
   );
-  const consumer = readFileSync(WIRING_CONSUMER, 'utf8');
-  const directives = [
+  expect(refused).toMatch(/use-resolvers\.ts\(\d+,\d+\): error TS2741: Property 'weather'/u);
+  expect(refused).toMatch(
+    /use-resolvers\.ts\(\d+,\d+\): error TS2339: Property 'offer' does not exist/u
+  );
+});
+
+test('a wiring refuses a record missing a resolver, options missing a transport, and a server given a clock or sessions', () => {
+  const refused = refusedOf('use-wiring.ts', [
     "    // @ts-expect-error watch's resolver is missing\n",
     "    // @ts-expect-error the client's transports are missing\n",
     "        // @ts-expect-error the server's clock is its transports'\n",
     "        // @ts-expect-error the server's sessions are its layers' on this side\n",
-  ];
+  ]);
 
-  for (const directive of directives) {
-    expect(consumer).toContain(directive);
-  }
-
-  // * the same uses without their directives, beside them: each is refused, by its missing member
-  // or its excess one
-  const folder = test.info().outputPath('consumer');
-  const probe = join(folder, 'use-wiring.ts');
-
-  mkdirSync(folder, { recursive: true });
-  writeFileSync(
-    probe,
-    directives
-      .reduce((text, directive) => {
-        return text.replace(directive, '');
-      }, consumer)
-      .replaceAll(
-        "'../golden/typescript/wiring/",
-        `'${relative(folder, join(GOLDEN, WIRING_GOLDEN)).split(sep).join('/')}/`
-      )
-  );
-  writeFileSync(
-    join(folder, 'tsconfig.json'),
-    JSON.stringify({
-      extends: relative(folder, CONSUMER_CONFIG).split(sep).join('/'),
-      include: ['use-wiring.ts'],
-    })
-  );
-
-  const refused = spawnSync(
-    process.execPath,
-    [tsc, '-p', join(folder, 'tsconfig.json'), '--noEmit', '--pretty', 'false'],
-    { encoding: 'utf8' }
-  );
-
-  expect(refused.status).not.toBe(0);
-  expect(refused.stdout.match(/error TS\d+/gu)).toHaveLength(4);
-  expect(refused.stdout).toMatch(/use-wiring\.ts\(\d+,\d+\): error TS2741: Property 'watch'/u);
-  expect(refused.stdout).toMatch(/use-wiring\.ts\(\d+,\d+\): error TS2741: Property 'client'/u);
-  expect(refused.stdout).toMatch(
+  // * each by its missing member or its excess one
+  expect(refused.match(/error TS\d+/gu)).toHaveLength(4);
+  expect(refused).toMatch(/use-wiring\.ts\(\d+,\d+\): error TS2741: Property 'watch'/u);
+  expect(refused).toMatch(/use-wiring\.ts\(\d+,\d+\): error TS2741: Property 'client'/u);
+  expect(refused).toMatch(
     /use-wiring\.ts\(\d+,\d+\): error TS2353: Object literal may only specify known properties, and 'clock'/u
   );
-  expect(refused.stdout).toMatch(
+  expect(refused).toMatch(
     /use-wiring\.ts\(\d+,\d+\): error TS2353: Object literal may only specify known properties, and 'sessions'/u
   );
 });
@@ -623,9 +616,9 @@ test('writes two services of one .proto in one file, the contract with the runti
     'bead/comments/v1/comments_bead.ts'
   );
 
-  expect(content).toContain('export class CommentsServer<Data = unknown> {');
-  expect(content).toContain('export class OtherServer<Data = unknown> {');
-  expect(content.match(/GENERATED_CODE_SUPPORTS_VERSION_7;/gu)).toHaveLength(1);
+  expect(content).toContain('export class CommentsServer {');
+  expect(content).toContain('export class OtherServer {');
+  expect(content.match(/GENERATED_CODE_SUPPORTS_VERSION_11;/gu)).toHaveLength(1);
   expect(content.match(/^\/\/ @generated/gmu)).toHaveLength(1);
 });
 
@@ -709,7 +702,7 @@ test('puts the header above the imports', () => {
     `// Messages: protoc-gen-es ${protocGenEsVersion()}, for @bufbuild/protobuf ${PROTOBUF_FLOOR} or later.`,
     '/* eslint-disable */',
     '',
-    `import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceCommandResolvers, ServiceResolverCallback, ServiceResolvers, ServiceServerOptions } from "${DEFAULT_RUNTIME}";`,
+    `import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "${DEFAULT_RUNTIME}";`,
   ]);
   expect(content.split('eslint-disable')).toHaveLength(2);
 });
@@ -727,7 +720,7 @@ test('aliases a runtime type a class of the service takes the name of', () => {
   );
 
   expect(content).toContain(
-    'import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceCommandResolvers as ServiceCommandResolvers$1, ServiceResolvers as ServiceResolvers$1, ServiceServerOptions as ServiceServerOptions$1 }'
+    'import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers as ServiceCommandResolvers$1, ServiceDefiners, ServiceResolvers as ServiceResolvers$1, ServiceServerOptions as ServiceServerOptions$1 }'
   );
   expect(content).toContain(
     'export type ServiceCommandResolvers = ServiceCommandResolvers$1<typeof ServiceProcedures>;'
@@ -754,6 +747,48 @@ test("imports an external output's messages from messagesOut, at each file's dep
     'import { Farewell_ReplySchema, FarewellSchema, Greeting_ReplySchema, GreetingSchema } from "../../../../messages/bead/messages/v1/messages_pb.ts";\n'
   );
   expect(content).not.toContain('// Messages:');
+});
+
+test("an external output is generate's line for line, but for the line that names the messages' generator and the place they come from", () => {
+  const transcoding = transcodingInput();
+  const http = { prefix: '/api', document: transcoding.document, runtime: DEFAULT_HTTP_RUNTIME };
+  const messages = fixtureInput(MESSAGES);
+  const messagesHttp = { ...http, document: documentOf(messages.blueprint, { prefix: '/api' }) };
+  // the header's line, which only an output whose messages beadc writes has
+  const generator = /^\/\/ Messages: .+\n/mu;
+
+  for (const [input, options] of [
+    [messages, { ...DEFAULTS, http: messagesHttp }],
+    [transcoding.input, { ...DEFAULTS, http }],
+  ] as const) {
+    const generated = typescriptTarget.generate(input, options);
+    const external = typescriptTarget.generate(input, {
+      ...options,
+      messages: Messages.EXTERNAL,
+      messagesOut: '../messages',
+    });
+
+    expect(
+      generated.some((file) => {
+        return generator.test(file.content);
+      })
+    ).toBe(true);
+    expect(external).toEqual(
+      generated.map((file) => {
+        const folder = posix.dirname(file.name);
+
+        return {
+          ...file,
+          content: file.content
+            .replace(generator, '')
+            // a messages file at its .proto's path under messagesOut, from the file's own folder
+            .replaceAll(/(?<= from ")\.[^"]*_pb\.ts(?=";$)/gmu, (path) => {
+              return posix.relative(folder, posix.join('../messages', folder, path));
+            }),
+        };
+      })
+    );
+  }
 });
 
 test("writes the interop's file as implementations/typescript commits it", () => {
@@ -818,12 +853,14 @@ test('marks every type of a deprecated service', () => {
     'const OldCommentsProcedures',
     'const OldCommentsFailures',
     'type OldCommentsResolvers',
+    'type OldCommentsOutbound',
     'type OldCommentsServerOptions',
     'type OldCommentsAdmissions',
     'type OldCommentsClientOptions',
     'type OldCommentsWindows',
     'class OldCommentsServer',
     'class OldCommentsClient',
+    'const oldCommentsDefiners',
   ]) {
     expect(content, declaration).toContain(
       ` * @deprecated Use CommentsService.\n */\nexport ${declaration}`
@@ -831,7 +868,7 @@ test('marks every type of a deprecated service', () => {
   }
 
   // and its procedure, deprecated through it: its descriptor, its requester and its overload
-  expect(content.split('@deprecated Use CommentsService.')).toHaveLength(13);
+  expect(content.split('@deprecated Use CommentsService.')).toHaveLength(15);
 });
 
 test('marks a deprecated failure where a caller and a resolver name it', () => {

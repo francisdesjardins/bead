@@ -85,9 +85,9 @@ internal static class AmqpEndpoints
     /// <summary>
     /// Ends <paramref name="amqpObject"/> and awaits its peer's answer within its bound, on the
     /// platform's clock its adapter holds, whatever ends it first; nothing it throws reaches the
-    /// caller, since its end is what was asked.
+    /// caller, since its end is what was asked. Gives whether it ended within that bound.
     /// </summary>
-    public static async Task Ending(AmqpObject amqpObject, (TimeSpan Bound, TimeProvider Platform) within)
+    public static async Task<bool> Ending(AmqpObject amqpObject, (TimeSpan Bound, TimeProvider Platform) within)
     {
         ArgumentNullException.ThrowIfNull(amqpObject);
 
@@ -97,10 +97,12 @@ internal static class AmqpEndpoints
         {
             CloseAtOnce(amqpObject);
             await ended.WaitAsync(within.Bound, within.Platform);
+
+            return true;
         }
         catch (Exception reason) when (reason is AmqpException or TimeoutException or ObjectDisposedException or InvalidOperationException or IOException)
         {
-            // ended all the same, or past its bound
+            return reason is not TimeoutException;
         }
     }
 

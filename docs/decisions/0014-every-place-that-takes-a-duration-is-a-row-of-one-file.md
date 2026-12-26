@@ -194,10 +194,10 @@ excuses its language from, at whichever level.
 
 **Each side plays the file in one harness, through one helper.** The helper reads the file whole,
 from `spec/`, never a copy, and gives the inputs as its side is given them: on the TypeScript side
-`transport/shared/__tests__/durations.ts`, on the C# side `tests/Shared/Durations.cs`, linked with
+`runtime/__tests__/durations.ts`, on the C# side `tests/Shared/Durations.cs`, linked with
 the file into each test project that uses it, on the Rust side its test kit's
 `src/testing/durations.rs`. The harness is the TypeScript side's
-`server/__tests__/durations.test.ts`, in the folder whose tests already build every layer, the C#
+`__tests__/durations.test.ts`, in the folder whose tests already build every layer, the C#
 side's `DurationsTests`, in `Bead.Transport.Http.Tests`, which references every assembly holding a
 place, and the Rust side's `crates/bead/tests/durations.rs`, its core's, which plays the places its
 core holds, each other one ahead with the stage that brings it. Each keeps a table from each place

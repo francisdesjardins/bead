@@ -147,8 +147,8 @@ export interface IFitFinding {
 const WIDE = new Set<ScalarName>(['int64', 'uint64', 'sint64', 'fixed64', 'sfixed64']);
 const REAL = new Set<ScalarName>(['float', 'double']);
 
-/** The type members a field's rules may hold, by the scalar each judges: a number's, a bool's... */
-const SCALAR_MEMBERS = new Set<string>([
+/** The type members of a field's rules that judge a number, by its scalar. */
+export const NUMBER_TYPE_MEMBERS: readonly string[] = Object.freeze([
   'float',
   'double',
   'int32',
@@ -161,10 +161,10 @@ const SCALAR_MEMBERS = new Set<string>([
   'fixed64',
   'sfixed32',
   'sfixed64',
-  'bool',
-  'string',
-  'bytes',
 ]);
+
+/** The type members a field's rules may hold, by the scalar each judges: a number's, a bool's... */
+const SCALAR_MEMBERS = new Set<string>([...NUMBER_TYPE_MEMBERS, 'bool', 'string', 'bytes']);
 const TYPE_MEMBERS = new Set<string>([...SCALAR_MEMBERS, 'enum', 'repeated', 'map']);
 
 // the words of a native rule, protovalidate's own (spec 18.8.6)
@@ -195,6 +195,18 @@ export const scalarOf = (type: FieldType): ScalarName | undefined => {
 /** Whether a value's plan judges anything: a judgment of its own, or the message it holds. */
 export const hasWork = (value: IValuePlan | undefined): boolean => {
   return value !== undefined && (value.judgments.length > 0 || value.message !== undefined);
+};
+
+/** Whether a field's plan judges a value, whatever its `required`: its own, an item, a key or a map's value. */
+export const judgesValues = (plan: IFieldPlan): boolean => {
+  return [plan.value, plan.items, plan.keys, plan.values].some(hasWork);
+};
+
+/** The numbers of an `in` or a `not_in` a set can hold: NaN equals nothing, and a set may take it as itself. */
+export const settableOf = (values: readonly INumber[]): INumber[] => {
+  return values.filter((each) => {
+    return each.text !== 'NaN';
+  });
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => {
@@ -286,7 +298,6 @@ const siteOf = (details: {
   };
 };
 
-// the type a scalar member's rules judge, by its member's name
 const memberOfType = (type: FieldType): string | undefined => {
   if ('scalar' in type) {
     return type.scalar;

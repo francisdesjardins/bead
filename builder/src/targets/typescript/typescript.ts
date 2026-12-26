@@ -20,6 +20,7 @@ import { create, createRegistry, type DescMessage, fromBinary } from '@bufbuild/
 import { CodeGeneratorRequestSchema, FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
 import { createEcmaScriptPlugin } from '@bufbuild/protoplugin';
 
+import { foundOf } from '../../descriptors.ts';
 import {
   type IServiceEntry,
   LEGACY_REQUIRED_FEATURE,
@@ -27,10 +28,11 @@ import {
 } from '../../model/blueprint.ts';
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
 import { cutOf, type TransportKind } from '../../model/selection.ts';
+import { bindingsOf, bindsMessages, isMessage, serviceModelOf } from '../../model/service.ts';
+import { wiringModelOf } from '../../model/wiring.ts';
 import { beadcVersion, PROTOBUF_FLOOR, protocGenEsVersion } from '../../version.ts';
 import { lowerFirst } from '../names.ts';
 import {
-  bindsMessages,
   headerOf,
   type IGeneratedFile,
   type ITarget,
@@ -80,11 +82,11 @@ const isDeprecated = (message: DescMessage): boolean => {
 // the full names of the messages `service` binds
 const boundOf = (service: IServiceEntry): string[] => {
   return service.procedures.flatMap((procedure) => {
-    return [procedure.request, procedure.result, procedure.notification].flatMap((binding) => {
-      return binding?.encoding === 'proto' && binding.message !== undefined
-        ? [binding.message]
-        : [];
-    });
+    return bindingsOf(procedure)
+      .filter(isMessage)
+      .map((binding) => {
+        return binding.message;
+      });
   });
 };
 
@@ -141,13 +143,7 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
       generateTs: (schema) => {
         const registry = createRegistry(...schema.allFiles);
         const messageOf = (fullName: string): DescMessage => {
-          const message = registry.getMessage(fullName);
-
-          if (message === undefined) {
-            throw new Error(`${fullName}: no message of buf's set`);
-          }
-
-          return message;
+          return foundOf(registry.getMessage(fullName), fullName);
         };
 
         for (const [name, services] of files) {
@@ -173,20 +169,14 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
             messageOf,
           });
 
-          let commandResolvers = false;
-
           for (const service of services) {
-            const printed = printService(f, {
-              service,
+            printService(f, {
+              model: serviceModelOf(service, cut),
               runtime,
               protoRuntime,
               messageOf,
               validators,
-              served: cut.served?.get(service.serviceName),
-              called: cut.called?.get(service.serviceName),
             });
-
-            commandResolvers ||= printed.commandResolvers;
           }
 
           f.print();
@@ -194,13 +184,7 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
             '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here'
           );
           f.print(CONTRACT_DIRECTIVE);
-          f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_7', runtime), ';');
-
-          // * a record of command resolvers names the runtime's type of contract 9
-          if (commandResolvers) {
-            f.print(CONTRACT_DIRECTIVE);
-            f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_9', runtime), ';');
-          }
+          f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_11', runtime), ';');
         }
 
         // * an output whose server names its transports: the procedures each takes, beside the
@@ -215,10 +199,7 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
         // * an output with wiring: createWiring, over the services and the procedures served
         if (cut.wiring !== undefined && blueprint.services.length > 0) {
           printWiring(schema.generateFile(WIRING_FILE), {
-            services: blueprint.services,
-            served: cut.served,
-            called: cut.called,
-            wiring: cut.wiring,
+            model: wiringModelOf(cut, cut.wiring),
             runtime,
             servedModule: `./${SERVED_FILE.replace(/\.ts$/u, '.js')}`,
             httpModule: `./${HTTP_FILE.replace(/\.ts$/u, '.js')}`,

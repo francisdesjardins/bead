@@ -5,12 +5,12 @@
 // again: its writer refuses exactly those it refuses by design, a layout other than `0xB1`, an
 // advisory kind or one not assigned, an OPEN or an ACCEPT that names no token or a receive bound out
 // of range (15.18), and never with its read-back refusal; what it writes reads as the same parcel
-// and writes again to the same bytes, as `broker-parcel-fuzz.test.ts` holds of the vectors'
+// and writes again to the same bytes, as `broker/__tests__/parcel-fuzz.test.ts` holds of the vectors'
 // mutations. The C# side's `BrokerParcelTarget` and the Rust side's `broker-parcel` are its twins.
 
 // dependencies
 
-import { parcelBreakOf } from '../../src/transport/shared/__tests__/parcel-properties';
+import { parcelBreakOf } from '../../src/broker/__tests__/parcel-properties';
 import { hexadecimalOf } from './refusal';
 
 // definition

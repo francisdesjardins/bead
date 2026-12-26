@@ -7,12 +7,12 @@ use bytes::Bytes;
 use super::locked;
 use super::router_core_sessions::handler;
 use super::router_core_transfer_refusals::{pattern, reports};
-use crate::constants::RouterSide;
 use crate::envelope::Envelope;
-use crate::errors::ResolverError;
-use crate::identity::Procedure;
+use crate::envelope::constants::RouterSide;
+use crate::failures::errors::ResolverError;
 use crate::router::core as router_core;
 use crate::router::types::{RouterAnswer, RouterLimitsOptions};
+use crate::service::identity::Procedure;
 use crate::testing::core_port::{Peer, completed, request_of};
 use crate::testing::{pair::echo, scripted};
 
@@ -116,8 +116,11 @@ async fn reply(
     });
     peer.owner
         .run(move |state| {
-            router_core::register_resolver(&state.core.resolvers, (&procedure, handler, None))
-                .expect("the replying resolver registered");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&procedure, handler, (None, &state.core.disposal)),
+            )
+            .expect("the replying resolver registered");
         })
         .await
         .expect("the replying peer ready");

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -127,7 +128,7 @@ internal static class JsonText
     {
         try
         {
-            return reader.GetString()!;
+            return reader.GetString() ?? throw new UnreachableException();
         }
         catch (InvalidOperationException reason)
         {

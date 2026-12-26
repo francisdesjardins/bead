@@ -56,7 +56,7 @@ public sealed partial class DurationsTests
         };
         manager.Deprecated += deprecated.Add;
 
-        var calling = manager.GetRequest(Echo with { Deprecation = new ProcedureDeprecation() }, Asked)([1])(new RequestOptions { Timeout = given });
+        var calling = manager.GetRequest(Echo with { Deprecation = new ProcedureDeprecation() }, Asked)([1], new RequestOptions { Timeout = given });
 
         try
         {
@@ -150,7 +150,7 @@ public sealed partial class DurationsTests
             return Refused(refused);
         }
 
-        await manager.GetRequest(Echo, Asked)([1])().WaitAsync(Patience, Cancelled);
+        await manager.GetRequest(Echo, Asked)([1]).WaitAsync(Patience, Cancelled);
 
         return HeldAt(Assert.Single(router.Requests).Timeout);
     }
@@ -560,7 +560,6 @@ public sealed partial class DurationsTests
         }
     }
 
-    // a payload as it is: bytes, either way
     private sealed class Bytes : IRequestSerializerClient<byte[], byte[]>
     {
         public ReadOnlyMemory<byte> Encode(byte[] request)

@@ -9,9 +9,9 @@ use super::{
     Dispatch, Handler, close_answering, end_answering, register_resolver, reject_pending,
     take_answering,
 };
-use crate::constants::RouterSide;
+use crate::debug::metrics::{CallEnding, MetricsRegistry, MetricsRegistryOptions};
 use crate::envelope::Envelope;
-use crate::metrics::{CallEnding, MetricsRegistry, MetricsRegistryOptions};
+use crate::envelope::constants::RouterSide;
 use crate::router::types::{CallAddress, RouterLimitsOptions};
 use crate::testing::core_port::{Peer, scripted_header};
 
@@ -32,7 +32,7 @@ async fn counted() -> (Peer, MetricsRegistry) {
                         forwards_credentials: false,
                         notifies: false,
                     },
-                    None,
+                    (None, &state.core.disposal),
                 ),
             )
             .expect("echo registered");
@@ -50,6 +50,7 @@ fn dispatch((call_id, name): (u32, &str), id: u64) -> Dispatch {
         header: scripted_header(call_id),
         handler: Mutex::new(None),
         session: Mutex::new(None),
+        presented: Mutex::new(None),
         answered: Mutex::new(None),
         origin: (None, None),
         run: crate::router::parts::ResolverRun::default(),

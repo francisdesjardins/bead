@@ -29,7 +29,6 @@ public sealed class WebSocketServerTests
 
     private static readonly TransportServerStartOptions Loopback = new() { Address = Host, FindOpenPort = true };
 
-    // envelopes of 1 024 bytes, a window of 8 KiB
     private static readonly RouterLimits Small = new() { ChunkBytes = 1_024, MaximumEnvelopeBytes = 1_024, WindowBytes = 8_192 };
 
     // what a registration keeps on purpose, whether its connection stands or not
@@ -470,7 +469,6 @@ public sealed class WebSocketServerTests
         Assert.Equal(ReadyState.Uninitialized, server.Transport.ReadyState);
         Assert.Same(server.Transport, server.Router.Transport);
         Assert.Empty(server.Sessions.GetAll());
-        // the router is built with the server's limits
         Assert.Equal(limits, server.Router.Limits);
     }
 
@@ -561,17 +559,13 @@ public sealed class WebSocketServerTests
         });
 
         await Connect(ends.Client, port);
-        await ends.Client.Services.GetRequest(OpenSession, TextAsked)("me")().WaitAsync(Patience, Cancelled);
+        await ends.Client.Services.GetRequest(OpenSession, TextAsked)("me").WaitAsync(Patience, Cancelled);
 
         var connectionHandle = await opened.Task.WaitAsync(Patience, Cancelled);
 
         await Assert.ThrowsAsync<TimeoutException>(() =>
         {
-            return ends.Server.Services.GetCommand(Ping, TextAsked)("ping")(new CommandOptions
-            {
-                ConnectionHandle = connectionHandle,
-                Timeout = TimeSpan.FromMilliseconds(50),
-            }).WaitAsync(Patience, Cancelled);
+            return ends.Server.Services.GetCommand(Ping, TextAsked).To(connectionHandle)("ping", new CommandOptions { Timeout = TimeSpan.FromMilliseconds(50) }).WaitAsync(Patience, Cancelled);
         });
         Assert.True(await Eventually(() =>
         {
@@ -605,13 +599,9 @@ public sealed class WebSocketServerTests
         });
 
         // the clock is no part of it: a generous timeout
-        var resulted = await ends.Client.Services.GetRequest(Echo, BytesAsked)(request)(new RequestOptions { Timeout = Generous })
+        var resulted = await ends.Client.Services.GetRequest(Echo, BytesAsked)(request, new RequestOptions { Timeout = Generous })
             .WaitAsync(Generous, Cancelled);
-        var answered = await ends.Server.Services.GetCommand(Ping, BytesAsked)(command)(new CommandOptions
-        {
-            ConnectionHandle = await opened.Task.WaitAsync(Patience, Cancelled),
-            Timeout = Generous,
-        }).WaitAsync(Generous, Cancelled);
+        var answered = await ends.Server.Services.GetCommand(Ping, BytesAsked).To(await opened.Task.WaitAsync(Patience, Cancelled))(command, new CommandOptions { Timeout = Generous }).WaitAsync(Generous, Cancelled);
 
         Assert.Equal(new[] { DigestOf(result), DigestOf(answer) }, new[] { DigestOf(resulted), DigestOf(answered) });
         Assert.Equal([DigestOf(request), DigestOf(command)], heard);
@@ -625,7 +615,7 @@ public sealed class WebSocketServerTests
 
         var refused = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return ends.Client.Services.GetRequest(Echo, BytesAsked)(PatternOf(20 * Mebibyte))().WaitAsync(Patience, Cancelled);
+            return ends.Client.Services.GetRequest(Echo, BytesAsked)(PatternOf(20 * Mebibyte)).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal(
@@ -646,7 +636,7 @@ public sealed class WebSocketServerTests
             return response.Answer(result);
         });
 
-        var resulted = await ends.Client.Services.GetRequest(Echo, BytesAsked)(request)().WaitAsync(Patience, Cancelled);
+        var resulted = await ends.Client.Services.GetRequest(Echo, BytesAsked)(request).WaitAsync(Patience, Cancelled);
 
         Assert.Equal(DigestOf(result), DigestOf(resulted));
         Assert.InRange(ends.TakenByServer.Concat(ends.TakenByClient).Max(), 1, 1_024);
@@ -718,7 +708,7 @@ public sealed class WebSocketServerTests
 
         Task<Exception?> Ask(Procedure procedure)
         {
-            return Caught(ends.Client.Services.GetRequest(procedure, BytesAsked)(PatternOf(102_400))());
+            return Caught(ends.Client.Services.GetRequest(procedure, BytesAsked)(PatternOf(102_400)));
         }
 
         _ = Ask(held);
@@ -772,19 +762,19 @@ public sealed class WebSocketServerTests
         // a relay is a door: without a session, nothing goes through it, and the device sees nothing
         var shut = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return echoing("hi")(seven).WaitAsync(Patience, Cancelled);
+            return echoing("hi", seven).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal(((ushort)ProtocolCode.SessionRequired, (byte)0, FailureOrigin.Peer), (shut.Code, shut.Relays, shut.Origin));
         Assert.Empty(presented);
 
-        await ends.Client.Services.GetRequest(OpenSession, TextAsked)("me")().WaitAsync(Patience, Cancelled);
+        await ends.Client.Services.GetRequest(OpenSession, TextAsked)("me").WaitAsync(Patience, Cancelled);
 
-        Assert.Equal("HI", await echoing("hi")(seven).WaitAsync(Patience, Cancelled));
+        Assert.Equal("HI", await echoing("hi", seven).WaitAsync(Patience, Cancelled));
 
         var refused = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return ends.Client.Services.GetRequest(Echo with { ProcedureId = 99, ProcedureName = "unknown" }, TextAsked)("hi")(seven)
+            return ends.Client.Services.GetRequest(Echo with { ProcedureId = 99, ProcedureName = "unknown" }, TextAsked)("hi", seven)
                 .WaitAsync(Patience, Cancelled);
         });
 
@@ -816,10 +806,10 @@ public sealed class WebSocketServerTests
 
         var echoing = ends.Client.Services.GetRequest(Echo, TextAsked);
 
-        Assert.Equal("HI", await echoing("hi")(new RequestOptions { DestinationId = 7 }).WaitAsync(Patience, Cancelled));
+        Assert.Equal("HI", await echoing("hi", new RequestOptions { DestinationId = 7 }).WaitAsync(Patience, Cancelled));
         Assert.Equal((ushort)ProtocolCode.AccessDenied, (await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return echoing("hi")(new RequestOptions { DestinationId = 8 }).WaitAsync(Patience, Cancelled);
+            return echoing("hi", new RequestOptions { DestinationId = 8 }).WaitAsync(Patience, Cancelled);
         })).Code);
     }
 
@@ -852,9 +842,9 @@ public sealed class WebSocketServerTests
 
             return response.Answer(result);
         });
-        await ends.Client.Services.GetRequest(OpenSession, TextAsked)("me")().WaitAsync(Patience, Cancelled);
+        await ends.Client.Services.GetRequest(OpenSession, TextAsked)("me").WaitAsync(Patience, Cancelled);
 
-        var resulted = await ends.Client.Services.GetRequest(Echo, BytesAsked)(request)(new RequestOptions { DestinationId = 7, Timeout = Generous })
+        var resulted = await ends.Client.Services.GetRequest(Echo, BytesAsked)(request, new RequestOptions { DestinationId = 7, Timeout = Generous })
             .WaitAsync(Generous, Cancelled);
 
         Assert.Equal(DigestOf(result), DigestOf(resulted));
@@ -889,9 +879,9 @@ public sealed class WebSocketServerTests
                 await stopped.Task;
             }
         });
-        await ends.Client.Services.GetRequest(OpenSession, TextAsked)("me")().WaitAsync(Patience, Cancelled);
+        await ends.Client.Services.GetRequest(OpenSession, TextAsked)("me").WaitAsync(Patience, Cancelled);
 
-        var asking = Caught(ends.Client.Services.GetRequest(held, TextAsked)("wait")(new RequestOptions
+        var asking = Caught(ends.Client.Services.GetRequest(held, TextAsked)("wait", new RequestOptions
         {
             DestinationId = 7,
             CancellationToken = cancelling.Token,
@@ -948,23 +938,22 @@ public sealed class WebSocketServerTests
         // nothing but the procedure that opens a session answers without one: the server refuses
         var refused = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return echoing("hi")().WaitAsync(Patience, Cancelled);
+            return echoing("hi").WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal(
             ((ushort)ProtocolCode.SessionRequired, FailureOrigin.Peer, (RouterSide?)RouterSide.Server),
             (refused.Code, refused.Origin, refused.Side));
 
-        var sessionToken = await ends.Client.Services.GetRequest(OpenSession, TextAsked)("me")().WaitAsync(Patience, Cancelled);
+        var sessionToken = await ends.Client.Services.GetRequest(OpenSession, TextAsked)("me").WaitAsync(Patience, Cancelled);
         var connectionHandle = await opened.Task.WaitAsync(Patience, Cancelled);
 
-        // the same token at both ends
         Assert.Equal(sessionToken, server.Sessions.SessionTokenOf(connectionHandle)?.ToString());
         Assert.Equal(sessionToken, ends.Client.Router.SessionToken?.ToString());
-        Assert.Equal("HI", await echoing("hi")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("HI", await echoing("hi").WaitAsync(Patience, Cancelled));
 
         // the server commands the client it names
-        Assert.Equal("pong", await server.Services.GetCommand(Ping, TextAsked)("ping")(new CommandOptions { ConnectionHandle = connectionHandle })
+        Assert.Equal("pong", await server.Services.GetCommand(Ping, TextAsked).To(connectionHandle)("ping")
             .WaitAsync(Patience, Cancelled));
 
         // silent past its connection timeout, the client is closed, and its session goes with it
@@ -978,6 +967,66 @@ public sealed class WebSocketServerTests
         {
             return server.Sessions.GetAll().Count == 0;
         }));
+    }
+
+    // decision 0013: a listener that blocks its thread holds what that thread serves alone
+    [Fact]
+    public async Task A_session_listener_that_blocks_over_a_WebSocket_holds_no_connection_but_its_own()
+    {
+        await using var server = new WebSocketServer<string>();
+        await using var held = new WebSocketClient();
+        await using var other = new WebSocketClient();
+        using var gate = new ManualResetEventSlim();
+        var blocked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var opened = new ConcurrentQueue<string>();
+
+        server.Services.GetRequestResolver(OpenSession, TextAnswered)((request, response) =>
+        {
+            // its last activity long past, so the next message moves it whatever the clock reads
+            server.Sessions.Set(server.Sessions.Create(request.ConnectionHandle) with { LastActivity = DateTimeOffset.UnixEpoch });
+            opened.Enqueue(request.ConnectionHandle);
+
+            return response.Answer("");
+        });
+        server.Services.GetRequestResolver(Echo, TextAnswered)((request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+
+        var port = await PortOf(server);
+
+        foreach (var client in new[] { held, other })
+        {
+            await Connect(client, port);
+            await client.Services.GetRequest(OpenSession, TextAsked)("me").WaitAsync(Patience, Cancelled);
+        }
+
+        Assert.True(opened.TryPeek(out var first));
+        server.Sessions.LastActivityChanged += (change) =>
+        {
+            if (change.Session.ConnectionHandle == first)
+            {
+                blocked.TrySetResult(true);
+                // ! bounded: a gate nobody opens would hold the server's dispose
+                gate.Wait(Generous, CancellationToken.None);
+            }
+        };
+
+        try
+        {
+            var waiting = held.Services.GetRequest(Echo, TextAsked)("held");
+
+            // the listener is within its wait before the other connection speaks
+            Assert.True(await blocked.Task.WaitAsync(Patience, Cancelled));
+            Assert.Equal("other", await other.Services.GetRequest(Echo, TextAsked)("other").WaitAsync(Patience, Cancelled));
+
+            gate.Set();
+            Assert.Equal("held", await waiting.WaitAsync(Patience, Cancelled));
+        }
+        finally
+        {
+            gate.Set();
+        }
     }
 
     [Fact]
@@ -1013,14 +1062,14 @@ public sealed class WebSocketServerTests
         {
             Unsubscribe = (callId, _) =>
             {
-                return unsubscribing(callId.ToString(CultureInfo.InvariantCulture))();
+                return unsubscribing(callId.ToString(CultureInfo.InvariantCulture));
             },
         }).Register("subscribe", (payload) =>
         {
             heard.Enqueue(payload);
 
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
         Assert.True(await Eventually(() =>
         {
@@ -1054,7 +1103,7 @@ public sealed class WebSocketServerTests
             heard.Enqueue($"first {payload}");
 
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
         await first.Unregister().WaitAsync(Patience, Cancelled);
         Assert.True(await Eventually(async () =>
@@ -1067,7 +1116,7 @@ public sealed class WebSocketServerTests
             heard.Enqueue($"again {payload}");
 
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
         await news.Notify("flash").WaitAsync(Patience, Cancelled);
 
         Assert.True(await Eventually(() =>
@@ -1098,15 +1147,11 @@ public sealed class WebSocketServerTests
         ends.Client.Services.GetCommandResolver(Ping, TextAnswered)(StoppedOnCancel(cancels, started));
 
         await Connect(ends.Client, port);
-        await ends.Client.Services.GetRequest(OpenSession, TextAsked)("me")().WaitAsync(Patience, Cancelled);
+        await ends.Client.Services.GetRequest(OpenSession, TextAsked)("me").WaitAsync(Patience, Cancelled);
 
         var connectionHandle = await opened.Task.WaitAsync(Patience, Cancelled);
 
-        var asking = ends.Server.Services.GetCommand(Ping, TextAsked)("ping")(new CommandOptions
-        {
-            ConnectionHandle = connectionHandle,
-            Timeout = timeout,
-        });
+        var asking = ends.Server.Services.GetCommand(Ping, TextAsked).To(connectionHandle)("ping", new CommandOptions { Timeout = timeout });
 
         // ! a cancel read before the resolver runs ends the call with no resolver to hear it
         await started.Task.WaitAsync(Patience, Cancelled);
@@ -1146,7 +1191,7 @@ public sealed class WebSocketServerTests
 
         await Connect(ends.Client, port);
 
-        var asking = ends.Client.Services.GetRequest(Echo, TextAsked)("hi")(new RequestOptions { Timeout = timeout });
+        var asking = ends.Client.Services.GetRequest(Echo, TextAsked)("hi", new RequestOptions { Timeout = timeout });
 
         // ! a cancel read before the resolver runs ends the call with no resolver to hear it
         await started.Task.WaitAsync(Patience, Cancelled);
@@ -1189,7 +1234,7 @@ public sealed class WebSocketServerTests
         });
 
         await Connect(ends.Client, port);
-        await ends.Client.Services.GetRequest(OpenSession, TextAsked)("me")().WaitAsync(Patience, Cancelled);
+        await ends.Client.Services.GetRequest(OpenSession, TextAsked)("me").WaitAsync(Patience, Cancelled);
 
         var dropped = new TaskCompletionSource<Procedure>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -1203,7 +1248,7 @@ public sealed class WebSocketServerTests
         await notification.Register("subscribe", (_) =>
         {
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
         Assert.NotNull(ends.Client.Router.SessionToken);
         Assert.Equal(News, await dropped.Task.WaitAsync(Patience, Cancelled));
@@ -1216,7 +1261,7 @@ public sealed class WebSocketServerTests
             return notification.Register("subscribe", (_) =>
             {
                 return Task.CompletedTask;
-            })().WaitAsync(Patience, Cancelled);
+            }).WaitAsync(Patience, Cancelled);
         })).Code);
     }
 
@@ -1252,14 +1297,14 @@ public sealed class WebSocketServerTests
             heard.Enqueue(payload);
 
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
         var plain = ends.Client.Services.GetRequest(News, TextAsked);
 
-        Assert.Equal("ok", await plain("again")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("ok", await plain("again").WaitAsync(Patience, Cancelled));
         Assert.Equal((ushort)ProtocolCode.ProcedureFailed, (await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return plain("fail")().WaitAsync(Patience, Cancelled);
+            return plain("fail").WaitAsync(Patience, Cancelled);
         })).Code);
 
         await news.Notify("still").WaitAsync(Patience, Cancelled);
@@ -1308,7 +1353,7 @@ public sealed class WebSocketServerTests
             });
 
             await alice.Connect(new WebSocketTransportClientConnectOptions { Host = "127.0.0.1", Port = port, CancellationToken = Cancelled });
-            await alice.Services.GetRequest(OpenSession, TextAsked)("alice")().WaitAsync(Patience, Cancelled);
+            await alice.Services.GetRequest(OpenSession, TextAsked)("alice").WaitAsync(Patience, Cancelled);
             await other.Connect(new WebSocketTransportClientConnectOptions { Host = "127.0.0.2", Port = port, CancellationToken = Cancelled });
 
             // ! the client's connect settles on the 101, which the server writes before it keeps the
@@ -1326,12 +1371,12 @@ public sealed class WebSocketServerTests
 
             var refused = await Assert.ThrowsAsync<FailureException>(() =>
             {
-                return other.Services.GetRequest(Whoami, TextAsked)("")().WaitAsync(Patience, Cancelled);
+                return other.Services.GetRequest(Whoami, TextAsked)("").WaitAsync(Patience, Cancelled);
             });
 
             Assert.Equal((ushort)ProtocolCode.SessionRequired, refused.Code);
-            Assert.Equal("alice", await alice.Services.GetRequest(Whoami, TextAsked)("")().WaitAsync(Patience, Cancelled));
-            Assert.Equal("HI", await alice.Services.GetRequest(Echo, TextAsked)("hi")().WaitAsync(Patience, Cancelled));
+            Assert.Equal("alice", await alice.Services.GetRequest(Whoami, TextAsked)("").WaitAsync(Patience, Cancelled));
+            Assert.Equal("HI", await alice.Services.GetRequest(Echo, TextAsked)("hi").WaitAsync(Patience, Cancelled));
 
             // the stop reaches each, going away, and resolves
             await server.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
@@ -1367,7 +1412,7 @@ public sealed class WebSocketServerTests
             },
             Transport = new WebSocketTransportServerOptions { MaximumUnsentBytes = 256 },
         });
-        var reported = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var reported = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
         var opened = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         hub.Transport.Error += (reason, connectionHandle) =>
@@ -1401,7 +1446,7 @@ public sealed class WebSocketServerTests
         // a request leg B cannot hold waiting for its socket: leg B is dropped, and leg A answered
         var lost = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return requester.Services.GetRequest(Echo, TextAsked)(new string('x', 400))(new RequestOptions { DestinationId = 7 }).WaitAsync(Patience, Cancelled);
+            return requester.Services.GetRequest(Echo, TextAsked)(new string('x', 400), new RequestOptions { DestinationId = 7 }).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal((ushort)ProtocolCode.DestinationLost, lost.Code);

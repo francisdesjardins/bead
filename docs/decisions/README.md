@@ -191,7 +191,11 @@ that meets the Tenth Man:
   bytes of the calls a connection has answered, as HTTP/2's connection window; a raise of
   `maximumAnsweringCalls` for one trusted connection; a requester's queue past it; a budget of
   what waits for every socket together, as `bodyBytesBudget` is for bodies; a bound of its own for
-  an HTTP socket's idle span, apart from `headersTimeout`, on every side at once; and a probe of a
+  an HTTP socket's idle span, apart from `headersTimeout`, on every side at once; an HTTP/2 session
+  ended sooner, once its socket took nothing for `headersTimeout` past a dropped answer, on every
+  side; the connection of an answer lost another way, as its client goes or with its session, closed
+  as spec 15.7 asks, on every side; the end of an HTTP/2 answer told on the TypeScript side to a
+  client that keeps a window full, as the C# and Rust sides tell it; and a probe of a
   timer of the C# transport's own that watches a head's first byte, to learn whether it closes an
   idle HTTP/1.1 socket within 15.12's 2 seconds;
 - what
@@ -207,13 +211,13 @@ that meets the Tenth Man:
   `tools/protobuf-conformance.mjs differential` holds a `proto` payload
   ([0028](0028-a-proto-payloads-records-are-read-against-its-message-before-its-library-reads-them.md)):
   the parsers the sides fuzz, the ten every side shares
-  ([the root README](../../README.md#fuzzing)), each read on one corpus by every side and compared,
+  ([Fuzzing](../maintaining.md#fuzzing)), each read on one corpus by every side and compared,
   beside the seeded mutations of the envelope and the parcel that each side's suite reads alike and
   judges alone; and the `envelope` target's writer held to the refusals it documents, as
   `broker-parcel`'s is ([0006](0006-a-rule-has-its-gate.md));
 - what [0030](0030-a-server-believes-x-forwarded-for-from-the-proxies-it-names-and-counts.md)
   names: `Forwarded`, an IPv6 client keyed by its prefix, and a per-address value fit for a NAT,
-  for an HTTP server and a WebSocket server at once;
+  for an HTTP server and a WebSocket server at once; and a gauge of a gateway's bounds per address;
 - a hook that verifies a WebSocket's credential at its upgrade, refusing before the 101, and a
   credential replaced in place on a live connection
   ([0032](0032-a-websocket-upgrade-from-no-page-carries-its-credential-beside-every-envelope.md));
@@ -228,6 +232,10 @@ that meets the Tenth Man:
   tells `Lagged`, for the TypeScript and C# sides at once with an iterator on the C# side, the Rust
   side's events being callbacks
   ([0023](0023-a-transport-goes-on-through-its-listeners-throw-and-takes-nothing-new-as-it-stops.md));
+- what [0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)
+  keeps ahead of a service manager typed by its side: on the TypeScript and C# sides, a wrapper per
+  side that proves its router's side, refused at construction over a router of the other side, by a
+  round of its own;
 - what [0047](0047-every-side-shows-one-public-surface.md) keeps ahead of the public surface: the
   C# side's twins of the declared defaults the TypeScript and Rust sides export, and the twins of
   the TypeScript defaults that `tools/names.tsv` marks `alone`, additions that break nothing; and
@@ -304,12 +312,12 @@ that meets the Tenth Man:
   keeps ahead of each release's libraries: packed reproducibly by one tool, and packed again from a
   fresh clone of the tag to be compared byte for byte; attached once, from a draft that holds every
   file, checked, then published by its id; immutable releases, checked by the run once it
-  publishes; the dispatch on the tag alone; the attestation's one bundle attached; the README's
+  publishes; the dispatch on the tag alone; the attestation's one bundle attached; Installing Bead's
   check in POSIX shell and PowerShell 7, by the tag's commit held on `main`, every sum, GitHub's CLI
-  and cosign; the README's C# part judged by what restore took, and a Rust block that checks the
-  commit `Cargo.lock` holds; the README's blocks run before publishing, and by `guides.yml` on
-  every push that changes them, beside the guide's library block; `BEADC-TODO.md` giving the
-  README's check whole; and beadc's image's signature weighed against its attestation, in a round of
+  and cosign; its C# part judged by what restore took, and a Rust block that checks the
+  commit `Cargo.lock` holds; its blocks run before publishing, and by `guides.yml` on
+  every push that changes them, beside Getting started's library block; `BEADC-TODO.md` giving
+  that check whole; and beadc's image's signature weighed against its attestation, in a round of
   0055's own.
 
 A part that lands leaves this list, and brings its gates to [0006](0006-a-rule-has-its-gate.md)'s
@@ -368,6 +376,7 @@ table.
 | [0053](0053-a-client-presents-the-tls-certificate-and-trusts-the-authorities-its-application-names-in-one-shape-on-every-side.md) | A client presents the TLS certificate and trusts the authorities its application names, in one shape on every side                                                 | accepted |
 | [0054](0054-a-client-connects-the-loopbacks-names-to-the-loopback-itself-through-no-resolver-and-no-proxy.md)                     | A client connects the loopback's names to the loopback itself, through no resolver and no proxy                                                                    | accepted |
 | [0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)                                         | A client's dispose lets its router finish, then ends its transport for good                                                                                        | accepted |
+| [0063](0063-a-transport-client-behaves-alike-whatever-its-transport.md)                                                           | A transport client behaves alike, whatever its transport: its reconnection, the end its connect fails by, a clock that refuses it a timer, and what its send takes | accepted |
 
 ### Over a broker
 
@@ -431,7 +440,7 @@ table.
 
 ## Writing one
 
-The next decision is 0063. Its file is `NNNN-the-decision-in-a-few-words.md`, and its title states
+The next decision is 0064. Its file is `NNNN-the-decision-in-a-few-words.md`, and its title states
 the decision, not its subject. The title may grow with the record; the file's name stays, unless it
 would mislead.
 

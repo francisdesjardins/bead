@@ -1,0 +1,6 @@
+# The messages, by protoc-gen-es at the side's pin; beadc.yaml's messagesOut names their folder.
+version: v2
+plugins:
+  - local: [node, ../../node_modules/@bufbuild/protoc-gen-es/bin/protoc-gen-es]
+    out: .work/messages
+    opt: [target=ts, erasable_syntax=true, import_extension=ts]

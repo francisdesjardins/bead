@@ -40,7 +40,7 @@ async fn rounds_an_end_up_to_a_millisecond_half_a_millisecond_past_the_wall_cloc
         ..Credentials::default()
     });
     assert_eq!(
-        crate::clock::Clock::wall(&*clock),
+        crate::runtime::clock::Clock::wall(&*clock),
         crate::testing::instants::new_year()
     );
     for expected in [
@@ -110,7 +110,7 @@ async fn fails_a_session_whose_end_is_not_a_number_within_2_53_and_one_whose_id_
             };
             assert!(
                 error
-                    .downcast_ref::<crate::errors::ProgrammerError>()
+                    .downcast_ref::<crate::failures::errors::ProgrammerError>()
                     .is_some()
             );
             assert_eq!(
@@ -146,8 +146,10 @@ async fn holds_an_end_before_the_epoch_that_a_wall_clock_before_it_has_not_reach
             .checked_sub(Duration::from_secs(10))
             .expect("before the epoch"),
     );
-    let shared: crate::clock::SharedClock = Arc::<crate::testing::SteppingClock>::clone(&clock);
-    let runtime = crate::platform::runtime_of(None, "a test's resolver").expect("a runtime");
+    let shared: crate::runtime::clock::SharedClock =
+        Arc::<crate::testing::SteppingClock>::clone(&clock);
+    let runtime =
+        crate::runtime::platform::runtime_of(None, "a test's resolver").expect("a runtime");
     let resolver = crate::credentials::CredentialResolver::new(
         &Credentials {
             verify: Some(Arc::new(|_, _| {

@@ -8,14 +8,14 @@ use bytes::Bytes;
 
 use super::server::{Served, first, news, second, subscribing_of};
 use super::{answered, locked, options_of, token};
-use crate::constants::EnvelopeKind;
+use crate::credentials::session_token::SessionToken;
+use crate::envelope::constants::EnvelopeKind;
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Envelope, NotificationHeader};
-use crate::errors::{CallError, ResolverError};
-use crate::managers::service::{NotifyOptions, RequestResolverDependencies, Response};
-use crate::payloads::TextCodec;
+use crate::failures::errors::{CallError, ResolverError};
 use crate::router::server::{RouterServer, RouterServerOptions};
 use crate::router::types::RouterLimitsOptions;
-use crate::session_token::SessionToken;
+use crate::service::manager::{NotifyOptions, RequestResolverDependencies, Response};
 use crate::testing::pair::echo;
 use crate::{NotificationResolverDependencies, NotifyRequest, RouterRequest};
 
@@ -269,7 +269,7 @@ async fn notify_sends_a_notification_in_one_envelope_of_the_routers_limits_or_re
         .expect("a command");
     served.settle().await;
     assert_eq!(*locked(&heard), [true]);
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
     assert!(matches!(
         answered(asking).await,
         Err(CallError::Disconnected(_))
@@ -336,7 +336,7 @@ async fn disposed_callback_subscription() {
         .expect("news registered");
     served.transport.deliver(&subscribing_of(1), &first());
     served.settle().await;
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
     served.settle().await;
     assert!(matches!(
         locked(&thrown).as_slice(),

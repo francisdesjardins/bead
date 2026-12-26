@@ -195,6 +195,90 @@ impl WordedOptions {
     }
 }
 
+// ── The setters ──────────────────────────────────────────────────────────────────────────────
+
+/// A setter beside each optional field, its required member set by `new` alone.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct SetOptions {
+    pub server: String,
+    pub timeout: Option<Duration>,
+    pub give: Option<core::option::Option<Vec<u8>>>,
+}
+
+impl SetOptions {
+    pub fn new(server: String) -> Self {
+        Self {
+            server,
+            timeout: None,
+            give: None,
+        }
+    }
+
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+
+        self
+    }
+
+    pub fn give(mut self, give: core::option::Option<Vec<u8>>) -> Self {
+        self.give = Some(give);
+
+        self
+    }
+}
+
+/// One setter left out, one that takes an `Option`, one of another type.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct HalfSetOptions {
+    pub timeout: Option<Duration>,
+    // refused: no setter beside it
+    pub label: Option<String>,
+    pub key: Option<Bytes>,
+}
+
+impl HalfSetOptions {
+    // refused: a caller would write `Some` again
+    pub fn timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.timeout = timeout;
+
+        self
+    }
+
+    // refused: its field's type is another
+    pub fn key(mut self, key: String) -> Self {
+        self.key = Some(key.into());
+
+        self
+    }
+}
+
+/// Set under another word.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct WithOptions {
+    // refused: no setter of its name beside it
+    pub timeout: Option<Duration>,
+}
+
+impl WithOptions {
+    // refused: no field of its name
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+
+        self
+    }
+}
+
+/// One a call takes, by its name, with no setter at all.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct NotifyOptions {
+    // refused: no setter beside it
+    pub key: Option<Bytes>,
+}
+
 // ── Within a module ──────────────────────────────────────────────────────────────────────────
 
 pub mod inner {

@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext, type Page, type Worker } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { EnvelopeKind } from '../../src/router/shared/constants';
+import { EnvelopeKind } from '../../src/envelope/constants';
 import type { ICallRecord, IEnvelopeRecord } from '../messages';
 import type { ILog } from '../model/log';
 import {
@@ -217,7 +217,7 @@ test.describe('the hook, the bridge and the background', () => {
   test.describe('over MQTT 5', () => {
     test.describe.configure({ mode: 'default' });
 
-    test('shows the participant’s parcels and a link lost then restored over MQTT 5', async () => {
+    test("shows the participant's parcels and a link lost then restored over MQTT 5", async () => {
       const hasBroker =
         process.env['BEAD_MQTT_URL'] !== undefined && process.env['BEAD_MQTT_WS_URL'] !== undefined;
       const noBroker = 'no broker: BEAD_MQTT_URL or BEAD_MQTT_WS_URL is not set';
@@ -293,7 +293,7 @@ test.describe('the hook, the bridge and the background', () => {
       }
     });
 
-    test('follows the page’s calls, each service debug step and its envelopes to the panel over MQTT 5', async () => {
+    test("follows the page's calls, each service debug step and its envelopes to the panel over MQTT 5", async () => {
       const noBroker =
         'no broker: BEAD_MQTT_URL or BEAD_MQTT_WS_URL is not set (node tools/mqtt-broker.mjs start)';
       const hasBroker =
@@ -474,7 +474,7 @@ test.describe('the hook, the bridge and the background', () => {
     });
   });
 
-  test('defines the hook in the page’s world before its scripts run, under the package’s key, unlisted', async () => {
+  test("defines the hook in the page's world before its scripts run, under the package's key, unlisted", async () => {
     const { context, page, served } = await openPlayground();
 
     expect(
@@ -495,7 +495,7 @@ test.describe('the hook, the bridge and the background', () => {
     await served.close();
   });
 
-  test('follows the page’s calls and envelopes, and what its registry counts, to the panel on its tab', async () => {
+  test("follows the page's calls and envelopes, and what its registry counts, to the panel on its tab", async () => {
     const { context, extensionId, page, served, worker } = await openPlayground();
     const tabId = await tabIdOf(worker);
     const panel = await openPanel(context, { extensionId, tabId });

@@ -7,7 +7,7 @@
 // matches reaches every area.
 //
 // The rules follow what each job reads, not the folders' names: `spec` reads every side's tests,
-// the builder's, `docs/support.md` and the README; `typescript` reads the builder's sources, which
+// the builder's, `docs/support.md` and `spec/README.md`; `typescript` reads the builder's sources, which
 // the demo imports, and `site/`, which its accessibility sweep serves; `dotnet` and `rust` compile
 // the builder's goldens; `builder` checks the code it generates into each side; `examples`, `init`
 // and both conformance jobs build every side's runtime, `init` from beadc's init and the wiring it
@@ -191,10 +191,12 @@ export const RULES = Object.freeze([
       'osv-scanner.toml',
       '.claude/**',
       '.githooks/**',
+      'README.md',
       '.github/dependabot.yml',
       '.github/workflows/{bench,drift,fuzz,guides,image,packages}.yml',
       'docs/decisions/**',
       'docs/guides/**',
+      'docs/building.md',
       'docs/maintaining.md',
       'builder/README.md',
       'implementations/dotnet/README.md',
@@ -205,7 +207,7 @@ export const RULES = Object.freeze([
   },
   {
     why: 'the counts spec/check.py holds to the files they count',
-    patterns: ['README.md', 'docs/support.md'],
+    patterns: ['docs/support.md', 'spec/README.md'],
     areas: ['commits', 'spec'],
   },
   {
@@ -229,6 +231,7 @@ export const RULES = Object.freeze([
         'git-floor',
         'check-unchanged',
         'caches',
+        'probe-tree',
         'bench-compare',
         'bench-release',
         'fuzz',
@@ -292,6 +295,11 @@ export const RULES = Object.freeze([
   {
     why: 'what the examples copy',
     patterns: tool('check-examples'),
+    areas: ['commits', 'examples'],
+  },
+  {
+    why: "hello's external halves, prepared and built, and the pairs that play them with hello's own",
+    patterns: [...tool('hello-external', 'hello-pairs'), 'tools/hello-transcript.txt'],
     areas: ['commits', 'examples'],
   },
   {
@@ -414,9 +422,9 @@ export const RULES = Object.freeze([
     areas: ['examples', 'builder'],
   },
   {
-    why: "the TypeScript side's README, whose examples yarn check holds",
+    why: "the TypeScript side's README: yarn check holds its examples, check-examples its peers' ranges",
     patterns: ['implementations/typescript/README.md'],
-    areas: ['commits', 'typescript'],
+    areas: ['commits', 'typescript', 'examples'],
   },
   {
     why: "the demo's service, which beadc generates",
@@ -424,6 +432,7 @@ export const RULES = Object.freeze([
       'implementations/typescript/demo/beadc.yaml',
       'implementations/typescript/demo/proto/**',
       'implementations/typescript/demo/gen/**',
+      'implementations/typescript/demo/generated/**',
     ],
     areas: ['typescript', 'mqtt', 'builder'],
   },
@@ -444,6 +453,11 @@ export const RULES = Object.freeze([
     why: 'the TypeScript testee of the protovalidate differential',
     patterns: ['implementations/typescript/tools/protovalidate-differential/**'],
     areas: ['typescript', 'protovalidate-differential'],
+  },
+  {
+    why: "hello's external TypeScript half, whose files yarn check lays out",
+    patterns: ['implementations/typescript/tools/hello-external/**'],
+    areas: ['typescript', 'examples'],
   },
   {
     why: "the TypeScript side's own configuration, which no other job reads",
@@ -471,6 +485,11 @@ export const RULES = Object.freeze([
     why: 'the C# testee of the protovalidate differential',
     patterns: ['implementations/dotnet/tools/Bead.ProtovalidateDifferential/**'],
     areas: ['protovalidate-differential'],
+  },
+  {
+    why: "hello's external C# half, outside the side's solution",
+    patterns: ['implementations/dotnet/tools/Hello.External/**'],
+    areas: ['examples'],
   },
   {
     why: "the C# side's bench and fuzz harness, which the .NET job builds",
@@ -518,6 +537,11 @@ export const RULES = Object.freeze([
     why: 'the Rust testee of the protovalidate differential, whose dependencies the Rust job holds',
     patterns: ['implementations/rust/tools/protovalidate-differential/**'],
     areas: ['rust', 'protovalidate-differential'],
+  },
+  {
+    why: "hello's external Rust half, whose dependencies the Rust job holds",
+    patterns: ['implementations/rust/tools/hello-external/**'],
+    areas: ['rust', 'examples'],
   },
   {
     why: "the Rust side's own: its fuzz targets, its benches, its goldens' crate, its house rules",
@@ -824,7 +848,7 @@ export const LOCAL = Object.freeze({
     step(
       DOTNET,
       'dotnet test --solution Bead.slnx --coverage --coverage-output-format cobertura --results-directory TestResults/coverage --filter-not-trait "server=Rust"',
-      { suite: true, note: 'BEAD_INTEROP_REQUIRED=1 in the environment, as CI sets it' }
+      { suite: true }
     ),
     step(
       DOTNET,
@@ -859,6 +883,7 @@ export const LOCAL = Object.freeze({
       'fuzz/Cargo.toml',
       'tools/protobuf-conformance/Cargo.toml',
       'tools/protovalidate-differential/Cargo.toml',
+      'tools/hello-external/Cargo.toml',
       '../../examples/hello/rust/Cargo.toml',
     ].map((manifest) => {
       return step(RUST, `cargo deny --manifest-path ${manifest} --locked check`);
@@ -883,7 +908,7 @@ export const LOCAL = Object.freeze({
     step(RUST, 'cargo build -p francisdesjardins-bead-interop-server --locked'),
     step(RUST, 'cargo test -p francisdesjardins-bead-interop-server --test interop --locked', {
       suite: true,
-      note: 'BEAD_INTEROP_RUST=1, and BEAD_INTEROP_RUST_SERVER the binary built above, in the environment',
+      note: 'BEAD_INTEROP_RUST_SERVER the binary built above, in the environment',
     }),
     step(TYPESCRIPT, 'yarn test:interop --grep "the Rust server"', { suite: true }),
     step(DOTNET, 'dotnet test --project tests/Bead.Interop.Tests --filter-trait "server=Rust"', {
@@ -892,10 +917,14 @@ export const LOCAL = Object.freeze({
     step(TYPESCRIPT, 'yarn test:browser', { suite: true }),
   ],
   mqtt: [
-    step(TYPESCRIPT, 'node ../../tools/mqtt-broker.mjs run -- yarn test:mqtt', {
-      suite: true,
-      unless: APPS_ALONE,
-    }),
+    step(
+      TYPESCRIPT,
+      'node ../../tools/mqtt-broker.mjs run -- yarn test:mqtt --grep-invert "the Rust server"',
+      {
+        suite: true,
+        unless: APPS_ALONE,
+      }
+    ),
     step(
       TYPESCRIPT,
       'node ../../tools/mqtt-broker.mjs run -- yarn test:demo --project unit --grep "over MQTT 5"',
@@ -908,7 +937,7 @@ export const LOCAL = Object.freeze({
     ),
     step(
       DOTNET,
-      'node ../../tools/mqtt-broker.mjs run -- dotnet test --project tests/Bead.Interop.Tests --filter-trait "transport=MQTT"',
+      'node ../../tools/mqtt-broker.mjs run -- dotnet test --project tests/Bead.Interop.Tests --filter-query "/[(server!=Rust)&(transport=MQTT)]"',
       { suite: true, unless: APPS_ALONE }
     ),
     step(TYPESCRIPT, 'node ../../tools/mqtt-broker.mjs run -- yarn test:browser --grep "MQTT 5"', {
@@ -944,7 +973,7 @@ export const LOCAL = Object.freeze({
     step(
       RUST,
       'node ../../tools/mqtt-broker.mjs run -- cargo test -p francisdesjardins-bead-interop-server --locked --test interop -- ::mqtt::',
-      { suite: true, unless: APPS_ALONE, note: 'BEAD_INTEROP_RUST=1 in the environment' }
+      { suite: true, unless: APPS_ALONE }
     ),
     step(
       TYPESCRIPT,
@@ -996,17 +1025,18 @@ export const LOCAL = Object.freeze({
     step('examples/hello', 'node ../../tools/check-unchanged.mjs .'),
     step('examples/hello/typescript', 'yarn install --immutable'),
     step('examples/hello/typescript', 'yarn check'),
-    step('examples/hello/typescript', 'yarn build && yarn build:external'),
-    step('examples/hello/dotnet', 'dotnet format Hello.csproj --verify-no-changes --exclude gen'),
-    step('examples/hello/dotnet', 'dotnet build && dotnet build -p:HelloMessages=external'),
-    step('examples/hello/rust', 'cargo fmt --check'),
+    step('examples/hello/typescript', 'yarn build'),
     step(
-      'examples/hello/rust',
-      'cargo clippy --all-targets --locked && cargo clippy --all-targets --features external --locked',
-      { note: "BUF names hello's TypeScript buf executable, as the examples job sets it" }
+      'examples/hello/dotnet',
+      'dotnet format Hello.csproj --verify-no-changes --exclude generated'
     ),
-    step('examples/hello/rust', 'cargo build --locked && cargo build --features external --locked'),
-    step('.', 'node examples/hello/pairs.mjs', { suite: true }),
+    step('examples/hello/dotnet', 'dotnet build'),
+    step('examples/hello/rust', 'cargo fmt --check'),
+    step('examples/hello/rust', 'cargo clippy --all-targets --locked'),
+    step('examples/hello/rust', 'cargo build --locked'),
+    step(TYPESCRIPT, 'yarn install --immutable'),
+    step('.', 'node tools/hello-external.mjs build'),
+    step('.', 'node tools/hello-external.mjs pairs', { suite: true }),
   ],
   init: [
     step('.', 'node tools/check-init.mjs --rows'),
@@ -1052,6 +1082,19 @@ export const LOCAL = Object.freeze({
   ],
 });
 
+/**
+ * What an area's commands find in their environment over the caller's, a variable given `undefined`
+ * unset: the whole interop asked for where ci.yml's job asks for it, and the Rust side's own suite and
+ * its coverage without the interop's trials, which CI's floor does not count.
+ */
+export const ENVIRONMENTS = Object.freeze({
+  dotnet: Object.freeze({ BEAD_INTEROP_REQUIRED: '1' }),
+  rust: Object.freeze({ BEAD_INTEROP_REQUIRED: undefined }),
+  'interop-rust': Object.freeze({ BEAD_INTEROP_REQUIRED: '1' }),
+  mqtt: Object.freeze({ BEAD_INTEROP_REQUIRED: '1' }),
+  amqp: Object.freeze({ BEAD_INTEROP_REQUIRED: '1' }),
+});
+
 // the C# test projects a change touches, where those alone reach the .NET job; undefined where the
 // solution is owed whole
 const DOTNET_PROJECT = /^implementations\/dotnet\/tests\/([^/]+)\//;
@@ -1072,12 +1115,15 @@ export const dotnetProjectsOf = (paths) => {
 
 const dotnetNarrowed = (projects) => {
   const steps = projects.flatMap((project) => {
+    // the cases against the Rust server are interop-rust's, as in the solution's run
+    const filter = project === 'Bead.Interop.Tests' ? ' --filter-not-trait "server=Rust"' : '';
+
     return [
       step(
         DOTNET,
         `dotnet format tests/${project}/${project}.csproj --verify-no-changes ${DOTNET_EXCLUDED}`
       ),
-      step(DOTNET, `dotnet test --project tests/${project}`, { suite: true }),
+      step(DOTNET, `dotnet test --project tests/${project}${filter}`, { suite: true }),
     ];
   });
   if (projects.includes('Bead.Interop.Tests')) {
@@ -1122,6 +1168,7 @@ export const stepsOf = (areas, paths, options = {}) => {
       steps.push({
         ...each,
         area,
+        env: ENVIRONMENTS[area],
         skip: (options.platform ?? process.platform) === 'win32' ? each.windows : undefined,
       });
     }
@@ -1151,6 +1198,11 @@ const scriptOf = (steps, base, head = 'HEAD') => {
     if (each.area !== area) {
       back();
       lines.push({ line: `# ${each.area}` });
+      for (const [name, value] of Object.entries(each.env ?? {})) {
+        lines.push({
+          line: `# ${name}${value === undefined ? ' unset' : `=${value}`} in the environment of its commands`,
+        });
+      }
       area = each.area;
     }
     if (each.skip) {
@@ -1170,6 +1222,7 @@ const scriptOf = (steps, base, head = 'HEAD') => {
     lines.push({
       line: each.command.replace('{base}', base).replace('{head}', head),
       folder: each.folder,
+      env: each.env,
     });
   }
   back();
@@ -1183,7 +1236,8 @@ export const linesOf = (steps, base, head = 'HEAD') => {
 };
 
 // * bash on Windows and sh on Linux read the commands' quotes and globs alike; cmd.exe does not.
-// Every command starts in its own folder under the root and inherits the caller's environment.
+// Every command starts in its own folder under the root and inherits the caller's environment, its
+// area's ENVIRONMENTS over it.
 // The spawn function is replaceable in tests, as flow.mjs replaces gh.
 // With quiet, a command's output is held: one that passes says so with its time, and one that
 // fails shows the end of what it printed, its standard error in its place.
@@ -1201,7 +1255,7 @@ export const runSteps = (steps, options = {}) => {
     log = console.log,
     error = console.error,
   } = options;
-  for (const { line, folder } of scriptOf(steps, base, head)) {
+  for (const { line, folder, env } of scriptOf(steps, base, head)) {
     log(line);
     if (folder === undefined) {
       continue;
@@ -1212,7 +1266,7 @@ export const runSteps = (steps, options = {}) => {
       ['-c', quiet ? `exec 2>&1; ${line}` : line],
       {
         cwd: resolve(ROOT, folder),
-        env: process.env,
+        env: env === undefined ? process.env : { ...process.env, ...env },
         // ! held whole: a limit would kill a long suite's run partway
         ...(quiet
           ? { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: Infinity }

@@ -5,9 +5,9 @@ use std::sync::Arc;
 use bytes::Bytes;
 
 use super::server::{Served, first, second};
-use crate::constants::{FailureScope, ProtocolCode};
+use crate::credentials::admissions::BeforeRequest;
+use crate::envelope::constants::{FailureScope, ProtocolCode};
 use crate::envelope::{CancelHeader, Envelope, RequestHeader, ResultHeader};
-use crate::router::admissions::BeforeRequest;
 use crate::router::relay::{Destination, DestinationOptions, RelayOptions, RelayTarget};
 use crate::router::server::RouterServerOptions;
 use crate::router::types::{LIMIT_DEFAULTS, RouterLimitsOptions};
@@ -56,7 +56,7 @@ async fn asks_a_connection_of_its_own_by_a_command_cancels_it_with_leg_a_answers
     let sent = served.transport.sent();
     let sent = crate::testing::scripted::envelope_of(
         &sent[0].1.data,
-        crate::constants::RouterSide::Client,
+        crate::envelope::constants::RouterSide::Client,
     );
     assert_eq!(
         sent,
@@ -155,7 +155,7 @@ async fn replacement(
         .transport
         .deliver(&request((11, 9), "again"), &first());
     served.settle().await;
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
     served.settle().await;
     assert!(!registration.unregister());
     assert_eq!(served.sent_since(), [format!("{newcomer} request 8 again")]);
@@ -240,5 +240,5 @@ async fn holds_a_connection_of_its_own_to_the_routers_own_limits_and_passes_noth
         failure.detail,
         "destination 11 is unreachable: its connection carries no request"
     );
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }

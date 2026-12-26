@@ -9,18 +9,9 @@
 
 // dependencies
 
-import {
-  filterDebug,
-  filterEnvelopeDebug,
-  parseDebugFilter,
-} from '../../src/router/shared/debug-filter';
-import type {
-  DebugDirection,
-  DebugType,
-  IDebugEvent,
-  IDebugFilter,
-} from '../../src/router/shared/types';
-import { ProgrammerError } from '../../src/transport/shared/errors';
+import { filterDebug, filterEnvelopeDebug, parseDebugFilter } from '../../src/debug/filter';
+import type { DebugDirection, DebugType, IDebugEvent, IDebugFilter } from '../../src/router/types';
+import { ProgrammerError } from '../../src/transport/errors';
 import { isRefused } from './refusal';
 
 // constants

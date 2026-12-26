@@ -154,50 +154,267 @@ public sealed class HttpGatewayTests
     }
 
     [Fact]
-    public async Task Settles_a_start_its_stop_or_its_dispose_overtook_with_its_address_and_listens_on_none_once_that_settles()
+    public async Task Fails_a_start_its_stop_or_its_dispose_met_and_listens_on_none_once_that_settles()
     {
         await using var service = await TranscodingService.Start();
 
-        foreach (var overtaking in new[] { "stop", "dispose" })
+        foreach (var how in new[] { "stop", "dispose" })
         {
             var (gateway, held) = HeldGatewayOf(service);
-            var settled = new ConcurrentQueue<string>();
-
-            async Task Noted(Task settling, string name)
-            {
-                await settling;
-                settled.Enqueue(name);
-            }
 
             // ! its port probed once it let it go: one below the ephemeral range, which no other test's
             // bind of port 0 takes meanwhile
-            var starting = gateway.Start(new HttpGatewayStartOptions { Address = "127.0.0.1", Port = NonEphemeralPorts.Drawn(), CancellationToken = Cancelled });
-            var started = Noted(starting, "start");
+            var port = NonEphemeralPorts.Drawn();
+            var starting = gateway.Start(new HttpGatewayStartOptions { Address = "127.0.0.1", Port = port, CancellationToken = Cancelled });
 
             await held.Binding.Task.WaitAsync(Patience, Cancelled);
 
-            var ending = Noted(overtaking == "stop" ? gateway.Stop() : gateway.DisposeAsync().AsTask(), overtaking);
+            var ending = EndedBy(gateway, how);
 
             await Task.Delay(TimeSpan.FromMilliseconds(20), Cancelled);
 
-            // * the stop waits for the start that binds
-            Assert.Empty(settled);
+            // * it waits for the start that binds
+            Assert.False(ending.IsCompleted, how);
+            Assert.False(starting.IsCompleted, how);
             held.Bound.SetResult();
-            await Task.WhenAll(started, ending).WaitAsync(Patience, Cancelled);
+            await ending.WaitAsync(Patience, Cancelled);
+            await AssertNoneListens(port);
 
-            var address = await starting;
-
-            Assert.True(address.Port > 0, overtaking);
-            Assert.Equal(["start", overtaking], settled);
-
-            // * nothing listens on it once that settles
-            using var tcp = new TcpClient();
-
-            await Assert.ThrowsAnyAsync<SocketException>(() =>
+            var failed = await Assert.ThrowsAsync<IOException>(() =>
             {
-                return tcp.ConnectAsync(IPAddress.Loopback, address.Port, Cancelled).AsTask();
+                return starting.WaitAsync(Patience, Cancelled);
             });
+
+            Assert.Equal("the gateway stopped as it started", failed.Message);
+
+            // * past Kestrel's one-second heartbeat: a listener that came back is seen
+            await Task.Delay(TimeSpan.FromMilliseconds(2_500), Cancelled);
+            await AssertNoneListens(port);
             await gateway.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Settles_a_second_dispose_with_the_first()
+    {
+        await using var service = await TranscodingService.Start();
+        var (gateway, held) = HeldGatewayOf(service);
+        var starting = gateway.Start(new HttpGatewayStartOptions { Address = "127.0.0.1", FindOpenPort = true, CancellationToken = Cancelled });
+
+        await held.Binding.Task.WaitAsync(Patience, Cancelled);
+
+        var first = gateway.DisposeAsync().AsTask();
+        var second = gateway.DisposeAsync().AsTask();
+
+        await Task.Delay(TimeSpan.FromMilliseconds(20), Cancelled);
+
+        // the first held by the start that binds
+        Assert.False(first.IsCompleted);
+        Assert.False(second.IsCompleted);
+        held.Bound.SetResult();
+        await Task.WhenAll(first, second).WaitAsync(Patience, Cancelled);
+        await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return starting.WaitAsync(Patience, Cancelled);
+        });
+    }
+
+    [Fact]
+    public async Task Takes_nothing_on_its_own_listener_once_its_stop_began()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var bound = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var port = NonEphemeralPorts.Drawn();
+        var calls = 0;
+
+        // one connection a call
+        service.Memory.Connection += (_) => { Interlocked.Increment(ref calls); };
+        gateway.Bound = () =>
+        {
+            bound.SetResult();
+
+            return released.Task;
+        };
+
+        var starting = gateway.Start(new HttpGatewayStartOptions { Address = "127.0.0.1", Port = port, CancellationToken = Cancelled });
+
+        await bound.Task.WaitAsync(Patience, Cancelled);
+
+        using var before = await Opened(port, []);
+        var ending = gateway.Stop();
+
+        try
+        {
+            using var after = await Opened(port, []);
+            var call = Encoding.ASCII.GetBytes($"POST /api/Transcoding/echo HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{{}}");
+
+            foreach (var socket in new[] { before, after })
+            {
+                await socket.SendAsync(call, Cancelled);
+                Assert.Equal("", await ReadToCut(socket));
+            }
+
+            // * past Kestrel's one-second heartbeat: a call made late is counted
+            await Task.Delay(TimeSpan.FromMilliseconds(2_500), Cancelled);
+            Assert.Equal(0, Volatile.Read(ref calls));
+        }
+        finally
+        {
+            // ! its stop waits for the start held
+            released.SetResult();
+            await ending.WaitAsync(Patience, Cancelled);
+        }
+
+        await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return starting.WaitAsync(Patience, Cancelled);
+        });
+    }
+
+    [Theory]
+    [InlineData("stop")]
+    [InlineData("dispose")]
+    public async Task Ends_at_its_stop_each_exchange_its_application_routes_to_it_its_listener_never_started(string how)
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var (application, port) = await MountedBehindReader(gateway);
+
+        try
+        {
+            var calls = 0;
+
+            // one connection a call
+            service.Memory.Connection += (_) => { Interlocked.Increment(ref calls); };
+
+            using var underWay = await UnderWayOn(port, (gateway, service));
+
+            await EndedBy(gateway, how).WaitAsync(Patience, Cancelled);
+            await Task.Delay(TimeSpan.FromMilliseconds(900), Cancelled);
+
+            try
+            {
+                await underWay.Late.SendAsync("}"u8.ToArray(), Cancelled);
+            }
+            catch (SocketException)
+            {
+                // its connection was cut
+            }
+
+            await AssertCut(underWay);
+            await Until(() => { return service.Cancelled == 1; });
+            // * past Kestrel's one-second heartbeat: a call of the late body would be made by now
+            await Task.Delay(TimeSpan.FromMilliseconds(2_500), Cancelled);
+            Assert.Equal(2, Volatile.Read(ref calls));
+
+            // its application's listener goes on, and what it routes to the gateway is answered
+            var after = await Over(port, ("/api/Transcoding/echo", ["connection: close"]));
+
+            Assert.Equal((200, "{}"), (after.Status, after.Body));
+        }
+        finally
+        {
+            await application.StopAsync(Cancelled);
+            await application.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Resets_over_HTTP_2_at_its_stop_the_stream_of_each_exchange_its_application_routes_to_it_INTERNAL_ERROR()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var (application, port) = await MountedBehindReader(gateway, HttpProtocols.Http2);
+
+        try
+        {
+            using var client = new HttpClient
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+                DefaultRequestVersion = HttpVersion.Version20,
+                DefaultVersionPolicy = HttpVersionPolicy.RequestVersionExact,
+            };
+            using var hang = Json("/api/Transcoding/hang", "{}");
+            using var watch = Json("/api/Transcoding/watch", "{}");
+
+            foreach (var request in new[] { hang, watch })
+            {
+                request.Version = HttpVersion.Version20;
+                request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            }
+
+            watch.Headers.Add("accept", "text/event-stream");
+
+            var call = client.SendAsync(hang, Cancelled);
+            using var answered = await client.SendAsync(watch, HttpCompletionOption.ResponseHeadersRead, Cancelled);
+            await using var stream = await answered.Content.ReadAsStreamAsync(Cancelled);
+            var read = new byte[4_096];
+            var text = "";
+
+            while (!text.Contains("event: result\nid: 1\n", StringComparison.Ordinal))
+            {
+                var count = await stream.ReadAsync(read, Cancelled).AsTask().WaitAsync(Patience, Cancelled);
+
+                Assert.True(count > 0, text);
+                text += Encoding.UTF8.GetString(read, 0, count);
+            }
+
+            await Until(() => { return service.Hanging == 1; });
+            await gateway.Stop().WaitAsync(Patience, Cancelled);
+
+            // * each read fails: NO_ERROR would end it as a whole answer does
+            Assert.Equal(0x2, ResetOf(await Assert.ThrowsAnyAsync<Exception>(() => { return call.WaitAsync(Patience, Cancelled); })));
+            Assert.Equal(0x2, ResetOf(await Assert.ThrowsAnyAsync<Exception>(async () =>
+            {
+                while (await stream.ReadAsync(read, Cancelled).AsTask().WaitAsync(Patience, Cancelled) > 0)
+                {
+                    // what was still on its way
+                }
+            })));
+        }
+        finally
+        {
+            await application.StopAsync(Cancelled);
+            await application.DisposeAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData("stop")]
+    [InlineData("dispose")]
+    public async Task Ends_at_its_stop_each_exchange_under_way_on_its_own_listener_and_half_a_head_an_answer_already_whole_still_read_whole(string how)
+    {
+        var document = new string('a', 200);
+        var started = await Started((options) => { return options with { Document = Encoding.ASCII.GetBytes(document) }; });
+
+        try
+        {
+            using var underWay = await UnderWayOn(started.Port, (started.Gateway, started.Service));
+            using var half = await Opened(started.Port, "POST /api/Transcoding/echo HTTP/1.1\r\nhost: 127"u8.ToArray());
+            using var whole = await Opened(started.Port, Encoding.ASCII.GetBytes($"GET /openapi.json HTTP/1.1\r\nhost: 127.0.0.1:{started.Port}\r\n\r\n"));
+
+            // its answer waits in its client's socket, unread, and left the gateway whole
+            Assert.True(whole.Poll(Patience, SelectMode.SelectRead));
+            await Until(() => { return started.Gateway.UnderWayCount == 3; });
+
+            var since = TimeProvider.System.GetTimestamp();
+
+            await EndedBy(started.Gateway, how).WaitAsync(Patience, Cancelled);
+            Assert.InRange(TimeProvider.System.GetElapsedTime(since), TimeSpan.Zero, TimeSpan.FromSeconds(5));
+            await AssertCut(underWay);
+            Assert.Equal("", await ReadToCut(half));
+            await Task.Delay(TimeSpan.FromMilliseconds(200), Cancelled);
+
+            var read = await ReadToCut(whole);
+
+            Assert.StartsWith("HTTP/1.1 200 OK\r\n", read, StringComparison.Ordinal);
+            Assert.Equal(document, read[(read.IndexOf("\r\n\r\n", StringComparison.Ordinal) + 4)..]);
+        }
+        finally
+        {
+            await Stopped(started);
         }
     }
 
@@ -362,11 +579,11 @@ public sealed class HttpGatewayTests
     }
 
     [Fact]
-    public async Task Reads_a_held_body_past_its_grace_when_its_rate_is_0_until_its_exchange_ends()
+    public async Task Reads_a_held_body_past_its_grace_while_its_bytes_keep_its_rate_until_its_exchange_ends()
     {
         await using var service = await TranscodingService.Start();
         var clock = new FakeTimeProvider();
-        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { MaximumBodyBytes = 16, BodyBytesBudget = 1024, MinimumBodyBytesPerSecond = 0, BodyGracePeriod = TimeSpan.FromMilliseconds(50), Clock = clock });
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { MaximumBodyBytes = 16, BodyBytesBudget = 1024, MinimumBodyBytesPerSecond = 1, BodyGracePeriod = TimeSpan.FromMilliseconds(50), Clock = clock });
         using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
         using var body = new HeldAfterOneByte();
         using var response = new MemoryStream();
@@ -388,6 +605,8 @@ public sealed class HttpGatewayTests
             await cancelling.CancelAsync();
             await serving.WaitAsync(Patience, Cancelled);
             Assert.Empty(reported);
+            // its exchange ended, never refused as too slow
+            Assert.Equal((0L, StatusCodes.Status200OK), (response.Length, context.Response.StatusCode));
         }
         finally
         {
@@ -730,6 +949,91 @@ public sealed class HttpGatewayTests
         };
 
         return (gateway, held);
+    }
+
+    // three exchanges under way at a gateway, each on a socket of its own: a call that waits, a stream
+    // with one event sent, and a request whose body has one byte to come, its 100 read
+    private static async Task<UnderWay> UnderWayOn(int port, (HttpGateway Gateway, TranscodingService Service) of)
+    {
+        byte[] Asked((string Path, string Field, string Body) asked)
+        {
+            return Encoding.ASCII.GetBytes($"POST /api/Transcoding/{asked.Path} HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\ncontent-type: application/json\r\ncontent-length: 2\r\n{asked.Field}\r\n{asked.Body}");
+        }
+
+        var call = await Opened(port, Asked(("hang", "", "{}")));
+        var stream = await Opened(port, Asked(("watch", "accept: text/event-stream\r\n", "{}")));
+        var late = await Opened(port, Asked(("echo", "expect: 100-continue\r\n", "")));
+
+        await ReadUntil(stream, "event: result\nid: 1\n");
+        await ReadUntil(late, "HTTP/1.1 100 Continue\r\n\r\n");
+        await late.SendAsync("{"u8.ToArray(), Cancelled);
+        await Until(() => { return of.Service.Hanging == 1 && of.Gateway.UnderWayCount == 3; });
+
+        return new UnderWay(call, stream, late);
+    }
+
+    private static Task EndedBy(HttpGateway gateway, string how)
+    {
+        return how == "stop" ? gateway.Stop() : gateway.DisposeAsync().AsTask();
+    }
+
+    // each exchange of UnderWayOn ended unanswered, its connection closed: no last chunk of the
+    // stream's, and no event of a failure
+    private static async Task AssertCut(UnderWay underWay)
+    {
+        Assert.Equal("", await ReadToCut(underWay.Call));
+        Assert.Equal("", await ReadToCut(underWay.Late));
+
+        var stream = await ReadToCut(underWay.Stream);
+
+        Assert.DoesNotContain("event: failure", stream, StringComparison.Ordinal);
+        Assert.False(stream.EndsWith("0\r\n\r\n", StringComparison.Ordinal), stream);
+    }
+
+    // a connection to the port refused
+    private static async Task AssertNoneListens(int port)
+    {
+        using var tcp = new TcpClient();
+
+        await Assert.ThrowsAnyAsync<SocketException>(() =>
+        {
+            return tcp.ConnectAsync(IPAddress.Loopback, port, Cancelled).AsTask();
+        });
+    }
+
+    // what a socket still brings, to its close or its reset
+    private static async Task<string> ReadToCut(Socket socket)
+    {
+        var came = new List<byte>();
+        var buffer = new byte[4_096];
+
+        try
+        {
+            while (await socket.ReceiveAsync(buffer, Cancelled).AsTask().WaitAsync(Patience, Cancelled) is > 0 and var count)
+            {
+                came.AddRange(buffer.AsSpan(0, count));
+            }
+        }
+        catch (SocketException)
+        {
+            // reset
+        }
+
+        return Encoding.UTF8.GetString([.. came]);
+    }
+
+    // the code an HTTP/2 stream was reset with, as its client's failure tells it
+    private static long? ResetOf(Exception failure)
+    {
+        for (var reason = failure; reason is not null; reason = reason.InnerException)
+        {
+            if (reason is HttpProtocolException reset)
+            {
+                return reset.ErrorCode;
+            }
+        }
+
+        return null;
     }
 
     private static async Task Stopped(Fixture started)
@@ -1830,6 +2134,29 @@ public sealed class HttpGatewayTests
     }
 
     [Fact]
+    public async Task Reads_as_empty_a_body_whose_read_the_server_it_is_mounted_on_cancelled_never_as_one_too_slow()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var reported = ReportedBy(gateway);
+        var (application, port) = await MountedBehindReader(gateway);
+
+        try
+        {
+            var empty = await Exchanged(port, EchoOctetsOf(port, (["content-length: 0", "connection: close"], "")));
+            var cancelled = await Exchanged(port, EchoOctetsOf(port, (["content-length: 13", "connection: close", "x-reader: cancelled"], "{\"anInt32\":1}")));
+
+            Assert.Equal((400, null, empty.Body), (cancelled.Status, cancelled.Fields.GetValueOrDefault("bead-refusal"), cancelled.Body));
+            Assert.Empty(reported);
+        }
+        finally
+        {
+            await application.StopAsync(Cancelled);
+            await application.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task Reads_from_its_start_a_body_the_server_it_is_mounted_on_buffered()
     {
         await using var service = await TranscodingService.Start();
@@ -2120,6 +2447,7 @@ public sealed class HttpGatewayTests
             ["MaximumExchanges"] = options with { MaximumExchanges = 0 },
             ["MaximumExchangesPerAddress"] = options with { MaximumExchangesPerAddress = 0 },
             ["MaximumUnsentBytes"] = options with { MaximumUnsentBytes = 0 },
+            ["MinimumBodyBytesPerSecond"] = options with { MinimumBodyBytesPerSecond = 0 },
             ["Window"] = options with { Window = 0 },
         })
         {
@@ -2129,20 +2457,13 @@ public sealed class HttpGatewayTests
             }).Message, StringComparison.Ordinal);
         }
 
-        // a rate of 0 holds none
-        foreach (var (name, refused) in new Dictionary<string, HttpGatewayOptions>
+        Assert.StartsWith("MinimumSendBytesPerSecond is a whole number, not -1", Assert.ThrowsAny<ArgumentException>(() =>
         {
-            ["MinimumBodyBytesPerSecond"] = options with { MinimumBodyBytesPerSecond = -1 },
-            ["MinimumSendBytesPerSecond"] = options with { MinimumSendBytesPerSecond = -1 },
-        })
-        {
-            Assert.StartsWith($"{name} is a whole number, not -1", Assert.ThrowsAny<ArgumentException>(() =>
-            {
-                _ = new HttpGateway(refused);
-            }).Message, StringComparison.Ordinal);
-        }
+            _ = new HttpGateway(options with { MinimumSendBytesPerSecond = -1 });
+        }).Message, StringComparison.Ordinal);
 
-        await using var unpaced = new HttpGateway(options with { MinimumBodyBytesPerSecond = 0, MinimumSendBytesPerSecond = 0 });
+        // a rate of 0 holds none, of what it sends alone
+        await using var unpaced = new HttpGateway(options with { MinimumSendBytesPerSecond = 0 });
     }
 
     [Fact]
@@ -3774,7 +4095,12 @@ public sealed class HttpGatewayTests
             using var own = await client.GetAsync(new Uri("/own", UriKind.Relative), Cancelled);
             using var book = await client.GetAsync(new Uri("/v1/books/2", UriKind.Relative), Cancelled);
             using var none = await client.GetAsync(new Uri("/nope", UriKind.Relative), Cancelled);
+            // paths whose last segment has a dot, which ASP.NET Core's own fallback takes for files
+            using var document = await client.GetAsync(new Uri("/openapi.json", UriKind.Relative), Cancelled);
+            using var file = await client.GetAsync(new Uri("/nope.txt", UriKind.Relative), Cancelled);
 
+            Assert.Equal(HttpStatusCode.OK, document.StatusCode);
+            Assert.Equal(("path-unknown", HttpStatusCode.NotFound), (file.Headers.GetValues("bead-refusal").Single(), file.StatusCode));
             Assert.Equal("its own", await own.Content.ReadAsStringAsync(Cancelled));
             Assert.Equal("{\"name\":\"2\",\"title\":\"A tale\"}", await book.Content.ReadAsStringAsync(Cancelled));
             Assert.Equal(("path-unknown", HttpStatusCode.NotFound), (none.Headers.GetValues("bead-refusal").Single(), none.StatusCode));
@@ -4120,6 +4446,88 @@ public sealed class HttpGatewayTests
             var head = await new Exchanges.Reader(socket).ReadHead().WaitAsync(Patience, Cancelled);
 
             Assert.Equal((503, "busy", "1"), (head.Status, head.Fields.GetValueOrDefault("bead-refusal"), head.Fields.GetValueOrDefault("retry-after")));
+        }
+        finally
+        {
+            await Stopped(started);
+        }
+    }
+
+    // spec 15.12; transcoding 10.2; RFC 9113 §6.9.1
+    [Fact]
+    public async Task Resets_over_HTTP_2_the_response_left_unread_past_its_deadline_and_keeps_one_that_waits_behind_it_for_their_session_s_window()
+    {
+        await using var service = await TranscodingService.Start();
+
+        // a slice of the document takes 2.2 s at the rate, and the echo of 20,000 characters 0.7 s
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { Document = new byte[1_048_576], MinimumSendBytesPerSecond = 30_000, SendGracePeriod = TimeSpan.FromMilliseconds(200) });
+        var reported = ReportedBy(gateway);
+        var (application, port) = await MountedOverTls(gateway);
+
+        await using (application)
+        {
+            // ! its streams' windows are wide, so what holds a response is its session's, 65,535 octets
+            await using var tls = await TlsWire.Open(port, (Certificate.Value, SslApplicationProtocol.Http2));
+
+            tls.InitialWindow = 8 * 1_048_576;
+
+            static bool IsOver(TlsStream stream)
+            {
+                return stream.IsWhole || stream.Reset is not null;
+            }
+
+            var unread = await tls.Post([(":method", "GET"), (":path", "/openapi.json"), (":authority", $"127.0.0.1:{port}")], []);
+
+            await tls.Taken((stream) =>
+            {
+                return stream.Octets == 65_535;
+            }, Patience);
+
+            var behind = await tls.Post([(":path", "/api/Transcoding/echo"), (":authority", $"127.0.0.1:{port}"), ("content-type", "application/json")], Encoding.ASCII.GetBytes($"{{\"aString\":\"{new string('a', 20_000)}\"}}"));
+
+            Assert.Equal(new TlsStream(unread, 65_535, false, 0x2), await tls.Taken(IsOver, Patience));
+
+            // its client gives the window back, and the second is read whole
+            await tls.Widen(0, 65_535);
+
+            var read = await tls.Taken(IsOver, Patience);
+
+            Assert.Equal((behind, true, null), (read.Stream, read.IsWhole, read.Reset));
+            Assert.InRange(read.Octets, 20_000, 21_000);
+        }
+
+        Assert.Equal(["the response is dropped: minimumSendBytesPerSecond 30000 after sendGracePeriod 200ms"], reported);
+    }
+
+    // spec 15.12; transcoding 10.2
+    [Fact]
+    public async Task Keeps_a_client_that_reads_all_along_through_a_small_response_then_a_large_one_on_one_socket()
+    {
+        var document = new byte[16 * 1_048_576];
+
+        // the small one has 1 s, and a slice of the document 13 s; read at 300,000 bytes a second for
+        // 5 s, then freely: the grace, a second of check, one of Kestrel's heartbeat and the 2 s of 15.12
+        var started = await Started((options) =>
+        {
+            return options with { Document = document, MinimumSendBytesPerSecond = 5_000, SendGracePeriod = TimeSpan.FromSeconds(1) };
+        });
+        var reported = ReportedBy(started.Gateway);
+
+        try
+        {
+            await using var relay = new SlowRelay((started.Port, 300_000));
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{relay.Port}") };
+            using var small = await client.SendAsync(Json("/api/Transcoding/echo", "{}"), Cancelled);
+
+            await small.Content.ReadAsByteArrayAsync(Cancelled);
+
+            var reading = client.GetByteArrayAsync("/openapi.json", Cancelled);
+
+            await Task.Delay(TimeSpan.FromSeconds(5), Cancelled);
+            Assert.False(reading.IsCompleted);
+            relay.Free();
+            Assert.Equal(document.Length, (await reading.WaitAsync(Patience, Cancelled)).Length);
+            Assert.Empty(reported);
         }
         finally
         {
@@ -4810,15 +5218,15 @@ public sealed class HttpGatewayTests
 
     // transcoding 10.2
     [Fact]
-    public async Task Reads_a_held_body_past_its_grace_when_its_minimum_rate_is_zero()
+    public async Task Reads_a_held_body_past_its_grace_while_its_bytes_keep_its_minimum_rate()
     {
         await using var service = await TranscodingService.Start();
         var clock = new FakeTimeProvider();
         await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with
         {
-            BodyGracePeriod = TimeSpan.FromSeconds(1),
+            BodyGracePeriod = TimeSpan.FromMilliseconds(50),
             Clock = clock,
-            MinimumBodyBytesPerSecond = 0,
+            MinimumBodyBytesPerSecond = 1,
         });
         using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
         using var body = new HeldRequestBody();
@@ -4839,7 +5247,9 @@ public sealed class HttpGatewayTests
         try
         {
             await body.Reading.Task.WaitAsync(Patience, Cancelled);
-            clock.Advance(TimeSpan.FromSeconds(2));
+
+            // past its grace, and within the second that the byte it brought gives it
+            clock.Advance(TimeSpan.FromMilliseconds(200));
 
             Assert.False(serving.IsCompleted);
             Assert.Empty(service.Memory.ConnectionHandles);
@@ -4862,12 +5272,28 @@ public sealed class HttpGatewayTests
 
     private sealed class HeldRequestBody() : MemoryStream("{}"u8.ToArray())
     {
+        private bool _isBegun;
+
         public TaskCompletionSource Reading { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public TaskCompletionSource Released { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
+            // a read of no byte, by which its reader waits, takes none
+            if (buffer.IsEmpty)
+            {
+                return await base.ReadAsync(buffer, cancellationToken);
+            }
+
+            // its first byte before it holds: with none come, a body is due at its grace
+            if (!_isBegun)
+            {
+                _isBegun = true;
+
+                return await base.ReadAsync(buffer[..1], cancellationToken);
+            }
+
             Reading.TrySetResult();
             await Released.Task.WaitAsync(cancellationToken);
 
@@ -5436,6 +5862,142 @@ public sealed class HttpGatewayTests
         {
             await cancelling.CancelAsync();
             await serving.WaitAsync(Patience, Cancelled);
+        }
+    }
+
+    // Kestrel hands the context of an HTTP/2 stream that ended to the next one of its connection
+    [Fact]
+    public async Task Writes_nothing_of_a_stream_whose_client_left_on_the_context_its_host_gives_the_next_exchange()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var context = PaceContext("event", cancelling.Token);
+        using var body = new DeafStreamBody();
+        context.Response.Body = body;
+        var reported = ReportedBy(gateway);
+        var serving = gateway.Answer(context);
+
+        await body.FirstWritten.Task.WaitAsync(Patience, Cancelled);
+        await service.Watched(2);
+        await body.Held.Task.WaitAsync(Patience, Cancelled);
+
+        // * its client leaves as a notification is written: the failure that ends it waits behind that write
+        await cancelling.CancelAsync();
+        await serving.WaitAsync(Patience, Cancelled);
+        await Until(() => { return service.Memory.ConnectionHandles.Count == 0; });
+
+        using var next = new MemoryStream();
+        context.Features.Set<IHttpResponseFeature>(new HttpResponseFeature());
+        context.Features.Set<IHttpResponseBodyFeature>(new StreamResponseBodyFeature(next));
+        context.RequestAborted = Cancelled;
+        body.Released.TrySetResult();
+        await Task.Delay(TimeSpan.FromMilliseconds(200), Cancelled);
+
+        Assert.Null(context.Response.ContentType);
+        Assert.Empty(context.Response.Headers);
+        Assert.Empty(next.ToArray());
+        Assert.Empty(reported);
+    }
+
+    // Kestrel holds the write a stuck HTTP/2 socket has not taken past the reset of its stream
+    [Fact]
+    public async Task Leaves_the_context_of_a_stream_whose_client_left_to_its_host_once_the_write_it_holds_passes_its_deadline()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { Heartbeat = Timeout.InfiniteTimeSpan, MinimumSendBytesPerSecond = 1_000_000, SendGracePeriod = TimeSpan.FromMilliseconds(500) });
+        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var context = PaceContext("event", cancelling.Token);
+        using var body = new DeafStreamBody();
+        context.Response.Body = body;
+        var serving = gateway.Answer(context);
+
+        await body.FirstWritten.Task.WaitAsync(Patience, Cancelled);
+        await service.Watched(2);
+        await body.Held.Task.WaitAsync(Patience, Cancelled);
+        await cancelling.CancelAsync();
+        await serving.WaitAsync(Patience, Cancelled);
+
+        // * its host's again, and the next exchange's
+        using var next = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var lifetime = new DeadlineLifetime(next);
+        context.Features.Set<IHttpRequestLifetimeFeature>(lifetime);
+
+        // the deadline and two checks of its pace
+        await Task.Delay(TimeSpan.FromMilliseconds(2_500), Cancelled);
+        body.Released.TrySetResult();
+
+        Assert.Equal(0, lifetime.Aborts);
+    }
+
+    // transcoding 10.2; a stream's exchange waits for none of its writes, so none of their drops
+    [Fact]
+    public async Task Leaves_the_context_of_a_stream_whose_client_left_to_its_host_as_the_drop_of_its_write_is_reported()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { Heartbeat = Timeout.InfiniteTimeSpan, MinimumSendBytesPerSecond = 1_000_000, SendGracePeriod = TimeSpan.FromMilliseconds(1) });
+        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var context = PaceContext("event", cancelling.Token);
+        using var body = new DeafStreamBody();
+        context.Response.Body = body;
+
+        var reporting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var told = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var mayReturn = new ManualResetEventSlim();
+
+        gateway.Error += (_) =>
+        {
+            reporting.TrySetResult();
+            mayReturn.Wait(Patience, Cancelled);
+            told.TrySetResult();
+        };
+
+        var serving = gateway.Answer(context);
+
+        await body.FirstWritten.Task.WaitAsync(Patience, Cancelled);
+        await service.Watched(2);
+
+        // its client leaves as the drop of its second event is reported
+        await reporting.Task.WaitAsync(Patience, Cancelled);
+        await cancelling.CancelAsync();
+        await serving.WaitAsync(Patience, Cancelled);
+
+        using var next = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var lifetime = new DeadlineLifetime(next);
+
+        context.Features.Set<IHttpRequestLifetimeFeature>(lifetime);
+        mayReturn.Set();
+        await told.Task.WaitAsync(Patience, Cancelled);
+        await Task.Delay(TimeSpan.FromMilliseconds(200), Cancelled);
+        body.Released.TrySetResult();
+
+        Assert.Equal(0, lifetime.Aborts);
+    }
+
+    // its second write is held whatever cancels it
+    private sealed class DeafStreamBody : MemoryStream
+    {
+        private int _writes;
+
+        public TaskCompletionSource FirstWritten { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Released { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            _writes += 1;
+
+            if (_writes == 1)
+            {
+                FirstWritten.TrySetResult();
+
+                return;
+            }
+
+            Held.TrySetResult();
+            await Released.Task;
         }
     }
 
@@ -6260,8 +6822,8 @@ public sealed class HttpGatewayTests
 
     // a request's body read before the gateway takes it, by its x-reader: taken whole, two bytes
     // peeked, its reader completed, its first read examined and left, or buffered and read whole,
-    // in part or through its reader, or copied into a stream of the middleware's own; any other,
-    // untouched
+    // in part or through its reader, copied into a stream of the middleware's own, or its next read
+    // cancelled; any other, untouched
     private static async Task ReadBefore(HttpContext context, RequestDelegate next)
     {
         var request = context.Request;
@@ -6323,6 +6885,12 @@ public sealed class HttpGatewayTests
 
                     await request.Body.CopyToAsync(copy, aborted);
                     request.Body = copy;
+
+                    break;
+                }
+            case "cancelled":
+                {
+                    request.BodyReader.CancelPendingRead();
 
                     break;
                 }
@@ -6395,6 +6963,17 @@ public sealed class HttpGatewayTests
 
     // a gateway of the service started, its client, and the port it listens on
     private sealed record Fixture(TranscodingService Service, HttpGateway Gateway, HttpClient Client, int Port);
+
+    // the sockets of three exchanges under way: a call, a stream, and a body still coming
+    private sealed record UnderWay(Socket Call, Socket Stream, Socket Late) : IDisposable
+    {
+        public void Dispose()
+        {
+            Call.Dispose();
+            Stream.Dispose();
+            Late.Dispose();
+        }
+    }
 
     // a start held as it binds: told once it binds, and let bind once the test says
     private sealed class HeldBinding

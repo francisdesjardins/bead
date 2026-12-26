@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { FailureScope, ProtocolCode } from '../../../src/router/client/router-client';
-import { CredentialScheme, EnvelopeKind } from '../../../src/router/shared/constants';
-import { writeEnvelope } from '../../../src/router/shared/envelope';
+import { FailureScope, ProtocolCode } from '../../../src/router/router-client';
+import { CredentialScheme, EnvelopeKind } from '../../../src/envelope/constants';
+import { writeEnvelope } from '../../../src/envelope/envelope';
 import { readBody } from '../../wire';
 import { codeOfCall, conversationOf } from '../snippets';
 import { trafficCall } from './book';
@@ -13,13 +13,15 @@ const encoder = new TextEncoder();
 // definition
 
 test.describe('codeOfCall', () => {
-  test('writes a call made as a snippet that makes it again by the page’s own service manager, its payload whole', () => {
+  test("writes a call made as a snippet that makes it again by the page's own service manager, its payload whole", () => {
     const code = codeOfCall(trafficCall('relayed')) ?? '';
 
     expect(code).toContain(
-      'await services.getRequest({ procedureId: 3, procedureName: "increment", serviceId: 1, serviceRevision: 1 }, { serializer })(1)({ destinationId: 7 });'
+      'await services.getRequest({ procedureId: 3, procedureName: "increment", serviceId: 1, serviceRevision: 1 }, { serializer })(1, { destinationId: 7 });'
     );
-    expect(codeOfCall(trafficCall('counter'))).toContain('services.getNotification(');
+    expect(codeOfCall(trafficCall('counter'))).toContain(
+      'const registration = await services.getNotification('
+    );
     expect(codeOfCall(trafficCall('whoami'))).toContain('it presented a credential, JWT');
   });
 

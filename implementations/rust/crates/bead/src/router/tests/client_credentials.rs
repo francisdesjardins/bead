@@ -6,21 +6,21 @@ use bytes::Bytes;
 
 use super::client::Notified;
 use super::{Scripted, TIMEOUT, answered, failure_of, locked, request_of, result_of, token};
-use crate::clock::SharedClock;
-use crate::constants::{CredentialScheme, FailureScope, ProtocolCode, RouterSide};
+use crate::credentials::jwt_verifier::{JwtAlgorithm, JwtKey};
 use crate::credentials::{Credentials, JwtKeySet};
+use crate::envelope::constants::{CredentialScheme, FailureScope, ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope};
-use crate::errors::CallError;
-use crate::failure::{Failure, FailureOrigin};
-use crate::jwt_verifier::{JwtAlgorithm, JwtKey};
+use crate::failures::errors::CallError;
+use crate::failures::failure::{Failure, FailureOrigin};
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::server::Call;
 use crate::router::types::{RequestCredential, RouterError, RouterLimitsOptions, TransportMessage};
+use crate::runtime::clock::SharedClock;
 use crate::testing::SteppingClock;
 use crate::testing::scripted::{ScriptedClient, bytes_of, envelope_of};
 use crate::testing::surface::Consumer;
 
-use crate::errors::TransportError;
+use crate::failures::errors::TransportError;
 use crate::router::types::BoxFuture;
 use crate::transport::TransportClientDisconnectOptions;
 use crate::transport::{ClientListener, ReadyState, RouterClientTransport, Sent};
@@ -219,8 +219,8 @@ async fn fails_an_elsewhere_over_a_transport_that_carries_none_before_it_goes_or
     assert_eq!(over_upgrade.router.credential(), Some(elsewhere()));
     assert_eq!(*locked(&withdrawn), []);
     assert_eq!(over_upgrade.codes(), Vec::<String>::new());
-    over_upgrade.router.dispose().await;
-    scripted.router.dispose().await;
+    over_upgrade.router.dispose().await.expect("disposed");
+    scripted.router.dispose().await.expect("disposed");
 }
 
 fn jwt() -> RequestCredential {
@@ -504,7 +504,7 @@ async fn refuses_as_it_is_built_keys_or_a_key_set_without_an_audience() {
         )
         .expect("an audience given");
         assert_eq!(router.credential(), None);
-        router.dispose().await;
+        router.dispose().await.expect("disposed");
     }
 }
 
@@ -778,4 +778,37 @@ async fn withdraws_nothing_when_session_required_that_ends_a_subscription_overta
     assert_eq!(*locked(&withdrawn), Vec::new());
     assert_eq!(scripted.router.credential(), Some(jwt()));
     assert_eq!(scripted.codes(), ["CALL_UNKNOWN"]);
+}
+
+// spec 9.0
+#[tokio::test]
+async fn a_credential_withdrawn_listener_that_throws_is_reported_the_listeners_after_it_told_and_the_call_fails_as_its_server_refused_it()
+ {
+    let scripted = scripted(jwt());
+
+    scripted
+        .router
+        .on_credential_withdrawn(Arc::new(|scheme| panic!("{scheme:?} panics")));
+
+    let withdrawn = withdrawals(&scripted);
+    let call = ask(&scripted, None);
+
+    scripted.settle().await;
+    scripted
+        .transport
+        .deliver(&failure_of(1, (ProtocolCode::SESSION_REQUIRED, None)));
+
+    let failure = required(call).await;
+
+    scripted.settle().await;
+    assert_eq!(failure.origin(), FailureOrigin::Peer);
+    assert_eq!(*locked(&withdrawn), [CredentialScheme::JWT]);
+    assert_eq!(
+        scripted.codes(),
+        [format!(
+            "a listener panicked: {:?} panics",
+            CredentialScheme::JWT
+        )]
+    );
+    scripted.router.dispose().await.expect("disposed");
 }

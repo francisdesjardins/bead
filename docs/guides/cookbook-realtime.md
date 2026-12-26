@@ -1,27 +1,27 @@
 # Real-time recipes
 
-Recipes for the questions a team meets once [the getting-started project](getting-started.md)
-runs: who may call, what happens when a connection drops, how to watch the server, and how to see
-a page's calls. Each builds on `StationService` and its C# server over WebSocket, at Bead 0.19.0.
+These recipes pick up where [the getting-started project](getting-started.md) ends: who may call, how a
+resolver signs someone in, whom to notify, what happens when a connection drops, how to test a resolver, how
+to watch the server, and how to see a page's calls. They use Bead 0.20.0. Most build on the project's
+`StationService` and its C# server over WebSocket. The recipes on sessions and roles use an
+[office's service](#the-offices-service), and the one on tests uses [`examples/hello`](../../examples/hello).
 
-> **How a team takes Bead.** Each release attaches the TypeScript tarball and the C# packages to
-> its GitHub Release, with SHA-256 sums and build provenance, and the Rust crates are taken by the
-> release's Git tag ([Install](../../README.md#install)). No package goes to npm, NuGet or
-> crates.io: their publication is ahead. beadc's image of the release comes from ghcr.io, verified
-> and pinned by its digest. [The getting-started guide](getting-started.md) takes all of them for
-> 0.19.0.
+> Bead's libraries come from its GitHub release and `beadc` from GitHub's container registry. Nothing is
+> on npm, NuGet or crates.io yet ([Installing Bead](installing.md)). The [support matrix](../support.md)
+> says what each side has.
 
 ## Authenticate calls with a JWT and admission hooks
 
-Bead authenticates a **call**, not a connection: a request presents a credential, the server
-verifies it, and the call runs in the session it resolves to. A `JWT` travels in the request's own
-envelope. The scheme `ELSEWHERE` stands for the credential the transport carries beside the envelope,
-such as the `Authorization` a client outside a browser writes on its WebSocket upgrade. A `JWT` is
-verified as an access token of RFC 9068's profile, by keys the server is given, each with its
-issuer and its one algorithm, `ES256` or `HS256`, for the audience the server names.
+In Bead each call presents its credential, and the server verifies it and finds the session it belongs to.
+A `JWT` travels in the request's own envelope. It is verified as an
+access token of RFC 9068's profile, for the audience the server names, by keys you give the server. Each key
+has its issuer and one algorithm, `ES256` or `HS256`.
+
+A client outside a browser can also write an `Authorization` header on its WebSocket upgrade. The scheme
+`ELSEWHERE` stands for a credential the transport carries like that, beside the envelope.
 
 **The server verifies.** `ServerOptions.Credentials` holds the keys and the audience. This
-compiles against the 0.19.0 packages, beside the getting-started project's `MetricsRegistry`:
+compiles against the 0.20.0 packages, beside the getting-started project's `MetricsRegistry`:
 
 ```csharp
     public static ServerOptions Options(JsonElement jwk, MetricsRegistry metrics)
@@ -42,8 +42,8 @@ compiles against the 0.19.0 packages, beside the getting-started project's `Metr
     }
 ```
 
-A credential that does not hold, another token or an expired `JWT`, is refused `SESSION_REQUIRED`;
-a request presenting a scheme the server was given nothing for is refused `CREDENTIAL_UNSUPPORTED`.
+A `JWT` that is expired or does not verify is refused `SESSION_REQUIRED`. A scheme the server was not set up
+for is refused `CREDENTIAL_UNSUPPORTED`.
 
 **The `.proto` says who is admitted.** Admission is `none`, `session` (a call in a session), or a
 `hook` by name, set on the file, the service or the procedure, the nearest winning. Here is
@@ -60,10 +60,13 @@ a request presenting a scheme the server was given nothing for is refused `CREDE
 ```
 
 beadc writes a member for each hook into the service's `<Name>Admissions`, and the generated
-server class requires every hook its procedures name. hello's C# server gives it so:
+server class requires every hook its procedures name. hello's C# half gives its hook in the server options
+its wiring takes, `Options = HelloResolversOf.ServerOptions(dependencies)`:
 
 ```csharp
-        var hello = new HelloServer<TData>(new ServiceServerOptions<HelloProcedures>
+    public static ServiceServerOptions<HelloProcedures> ServerOptions(Dependencies dependencies)
+    {
+        return new()
         {
             Admissions = new HelloAdmissions
             {
@@ -71,17 +74,18 @@ server class requires every hook its procedures name. hello's C# server gives it
                 {
                     Admits = (request) =>
                     {
-                        return greeted.ContainsKey(request.ConnectionHandle);
+                        return dependencies.Greeted.ContainsKey(request.ConnectionHandle);
                     },
                     Detail = "say hello first",
                 },
             },
-        });
+        };
+    }
 ```
 
 **A hook reads the call's session.** A hook is synchronous: it sees the request's connection and
 header, never its payload, and its call's session, `request.Session`. A `JWT`'s session data is
-its claims set, a `JsonElement`, so a hook admits on a claim. This one compiles against the 0.19.0
+its claims set, a `JsonElement`, so a hook admits on a claim. This one compiles against the 0.20.0
 packages too:
 
 ```csharp
@@ -107,7 +111,7 @@ A call a hook refuses is answered `ACCESS_DENIED`, with the hook's `Detail`.
 **The client presents.** A TypeScript client gives its default credential as it is built, and
 renews it when a call is refused `SESSION_REQUIRED`: the router withdraws it, and every call that
 would present it fails before it goes until the application gives it another. From the
-[TypeScript side's README](../../implementations/typescript/README.md#the-bead-envelope):
+[TypeScript side's README](../../implementations/typescript/README.md#credentials):
 
 ```ts
 const client = createWebSocketClient({ credential: { scheme: CredentialScheme.JWT, token } });
@@ -133,9 +137,641 @@ What to know before shipping it:
   terminates TLS. A server on the loopback counts as secure; one behind a proxy on the same machine
   that serves the network in the clear says `Secure = false`. Behind a proxy, `TrustedProxies` and
   `UnnamedProxies` say whose `X-Forwarded-For` the server believes
-  ([the C# side's README](../../implementations/dotnet/README.md)).
+  ([the C# side's README](../../implementations/dotnet/README.md#hosts-origins-and-proxies)).
 - A token renewed that resolves to the same identifier, its issuer with its `sid` or its `sub`,
   keeps the subscriptions its session bounds.
+
+## Open or end a session from a resolver
+
+A connection has one session of its own, which the server opens and ends by its connection handle. A
+procedure admitted by `session` takes a call that runs in one, so a resolver that signs someone in
+opens the session, and one that signs them out ends it.
+
+### The office's service
+
+The recipes on sessions and roles use this service. `signIn` takes any call, `signOut` a call in a
+session, and `orderChanged` the calls a hook named `admins` admits. Here it is without its messages and
+its command:
+
+```proto
+service OfficeService {
+  option (bead.service) = {
+    id: 2
+    revision: 1
+    admission: {
+      none: {}
+    }
+    failures: "OfficeFailure"
+  };
+
+  // Opens its connection's session, for a name and its password.
+  rpc SignIn(SignInRequest) returns (SignInResponse) {
+    option (bead.procedure) = {
+      id: 1
+      failures: ["OFFICE_FAILURE_WRONG_PASSWORD"]
+    };
+  }
+
+  // Ends its connection's session.
+  rpc SignOut(SignOutRequest) returns (SignOutResponse) {
+    option (bead.procedure) = {
+      id: 2
+      admission: {session: {}}
+    };
+  }
+
+  // Subscribes to the messages people post.
+  rpc MessagePosted(MessagePostedRequest) returns (MessagePostedResponse) {
+    option (bead.procedure) = {
+      id: 3
+      notifies: {message: "office.v1.Message"}
+    };
+  }
+
+  // Subscribes to the orders' changes, for the admins its hook admits.
+  rpc OrderChanged(OrderChangedRequest) returns (OrderChangedResponse) {
+    option (bead.procedure) = {
+      id: 4
+      notifies: {message: "office.v1.Order"}
+      admission: {hook: "admins"}
+    };
+  }
+}
+```
+
+Its server was written by `beadc init`, whose `main` gives each service to the
+[generated wiring](../../builder/README.md#the-wiring).
+
+### The dependencies hold the server's sessions
+
+A resolver reaches the server's sessions through its dependencies. The wiring calls each service's
+`server` function once the server is made, with that server, and the dependencies are made there.
+
+In TypeScript, `accounts` being the application's own table:
+
+```ts
+// src/dependencies.ts
+import type { ISessionManager } from '@francisdesjardins/bead/server';
+import type { IAccount, IAccounts } from './accounts.ts';
+
+/** What the resolvers are given. */
+export interface IDependencies {
+  readonly accounts: IAccounts;
+  readonly sessions: ISessionManager<IAccount>;
+}
+```
+
+```ts
+// src/main.ts, in the wiring's services
+      office: {
+        server: ({ sessions }) => {
+          const dependencies: IDependencies = { accounts, sessions };
+
+          return {
+            options: officeServerOptionsOf(dependencies),
+            resolvers: (office) => {
+              return officeResolversOf(dependencies, office);
+            },
+          };
+        },
+      },
+```
+
+In C#:
+
+```csharp
+/// <summary>What the resolvers are given.</summary>
+internal sealed class Dependencies(IAccounts accounts, SessionManager<Account> sessions)
+{
+    public IAccounts Accounts { get; } = accounts;
+
+    public SessionManager<Account> Sessions { get; } = sessions;
+}
+```
+
+```csharp
+// Program.cs, in the wiring's services
+Office = new BeadWiringOfficeService<Account>
+{
+    Server = (server) =>
+    {
+        var dependencies = new Dependencies(accounts, server.Sessions);
+
+        return new()
+        {
+            Options = OfficeResolversOf.ServerOptions(dependencies),
+            Resolvers = (office) =>
+            {
+                return OfficeResolversOf.Of(dependencies, office);
+            },
+        };
+    },
+},
+```
+
+In Rust:
+
+```rust
+// src/dependencies.rs
+/// What the resolvers are given.
+#[derive(Debug)]
+pub struct Dependencies {
+    /// Where the application keeps its accounts.
+    pub accounts: Arc<dyn Accounts>,
+    /// The server's sessions.
+    pub sessions: SessionManager,
+}
+```
+
+```rust
+// src/main.rs, in the wiring's services
+office: WiringOfficeService {
+    server: Arc::new(move |server| {
+        let dependencies = Arc::new(Dependencies {
+            accounts: Arc::clone(&accounts),
+            sessions: server.sessions().clone(),
+        });
+
+        WiringOfficeOffer {
+            options: resolvers::office::server_options(&dependencies),
+            resolvers: Box::new(move |office| resolvers::office::resolvers(&dependencies, office)),
+        }
+    }),
+},
+```
+
+A server written without the wiring does the same in order: make the server, make the dependencies of its
+sessions (`server.sessions`, `server.Sessions`, `server.sessions()`), then offer the service.
+
+### Signing in, and out
+
+`signIn` opens the session before it answers, so the client's next call finds it. `signOut` ends it before it
+answers, so its answer tells the client that the session ended
+([the specification](../../spec/spec.md#13-sessions), 13.3 and 13.5). In TypeScript:
+
+```ts
+// src/resolvers/office/sign-in.ts
+import { officeDefiners, OfficeFailures } from '../../../generated/office/v1/office_bead.ts';
+import type { IDependencies } from '../../dependencies.ts';
+
+export const signIn = officeDefiners<IDependencies>().signIn(({ accounts, sessions }) => {
+  return async ({ connectionHandle, payload }, response) => {
+    const account = await accounts.find(payload.name, payload.password);
+
+    if (account === undefined) {
+      return response(
+        null,
+        OfficeFailures.of('WRONG_PASSWORD', 'no account of that name and password')
+      );
+    }
+
+    // * opened before the answer: the client's next call finds its session
+    sessions.set({ ...sessions.create(connectionHandle), data: account });
+
+    return response({});
+  };
+});
+```
+
+```ts
+// src/resolvers/office/sign-out.ts
+import { officeDefiners } from '../../../generated/office/v1/office_bead.ts';
+import type { IDependencies } from '../../dependencies.ts';
+
+export const signOut = officeDefiners<IDependencies>().signOut(({ sessions }) => {
+  return async ({ connectionHandle }, response) => {
+    // * ended before the answer, which then tells the client so
+    sessions.delete(connectionHandle);
+
+    return response({});
+  };
+});
+```
+
+In C#, the two resolvers' bodies:
+
+```csharp
+return async (request, response) =>
+{
+    var account = await dependencies.Accounts.Find(request.Payload.Name, request.Payload.Password);
+
+    if (account is null)
+    {
+        await response.Fail(OfficeFailures.SignIn.WrongPassword, "no account of that name and password");
+
+        return;
+    }
+
+    // * opened before the answer: the client's next call finds its session
+    dependencies.Sessions.Set(new Session<Account> { ConnectionHandle = request.ConnectionHandle, Data = account });
+    await response.Answer(new SignInResponse());
+};
+```
+
+```csharp
+return async (request, response) =>
+{
+    // * ended before the answer, which then tells the client so
+    dependencies.Sessions.Delete(request.ConnectionHandle);
+    await response.Answer(new SignOutResponse());
+};
+```
+
+In Rust, `accounts.find` gives the account as a `serde_json::Value`, which is what a session holds:
+
+```rust
+// src/resolvers/office/sign_in.rs
+pub async fn answer(
+    given: Given,
+    call: ResolverCall<ProtoCodec<SignInRequest>, ProtoCodec<SignInResponse>>,
+) -> Result<(), ResolverError> {
+    let ResolverCall {
+        request, response, ..
+    } = call;
+    let Dependencies { accounts, sessions } = &*given.dependencies;
+
+    let Some(account) = accounts
+        .find(&request.payload.name, &request.payload.password)
+        .await
+    else {
+        return response
+            .fail(&OfficeFailures::WRONG_PASSWORD.of("no account of that name and password"))
+            .await;
+    };
+
+    // * opened before the answer: the client's next call finds its session
+    let mut session = sessions.create(request.connection_handle);
+
+    session.data = Some(account);
+    sessions
+        .set(session)
+        .map_err(ResolverError::other)?
+        .await
+        .map_err(ResolverError::other)?;
+
+    response.answer(SignInResponse::default()).await
+}
+```
+
+```rust
+// src/resolvers/office/sign_out.rs
+pub async fn answer(
+    given: Given,
+    call: ResolverCall<ProtoCodec<SignOutRequest>, ProtoCodec<SignOutResponse>>,
+) -> Result<(), ResolverError> {
+    let ResolverCall {
+        request, response, ..
+    } = call;
+
+    // * ended before the answer, which then tells the client so
+    given
+        .dependencies
+        .sessions
+        .delete(request.connection_handle)
+        .await;
+
+    response.answer(SignOutResponse::default()).await
+}
+```
+
+What this gives:
+
+- The client changes nothing. Once `signIn` has answered, a call of that connection which presents no
+  credential runs in the session, and `signOut` before it is refused `SESSION_REQUIRED`.
+- A hook reads the account as `request.session.data`, and a filter as its subscriber's.
+- The connection's subscriptions made with no credential, before the sign-in or after, belong to that
+  session. Ending it ends them, and their client hears `SESSION_REQUIRED`.
+- A session goes with its connection. A person who reconnects signs in again.
+- `signOut` ends the connection's session alone. A call that presents a `JWT` or an `ELSEWHERE` runs in
+  that credential's session, which is ended
+  [by its identifier](#withdraw-a-role-before-its-token-ends).
+
+**In Rust, a clone of `server.sessions()` holds the server's router**, so it lives as long as the
+server's own handle does. Dispose of the server when you are done, `wiring.stop()` or
+`server.dispose()`, and its resolvers go with it. What a resolver holds is then dropped, and a drop can
+neither fail nor wait. Give a pool to close or a worker to join a method of its own, and call it before
+you dispose of the server.
+
+## Choose whom to notify
+
+A resolver is given what its service sends, `OfficeOutbound` here. The application has the same on the
+server class. In TypeScript, `{ notify, to, toEach, toOthers }` taken from either:
+
+```ts
+await notify.messagePosted(message); // every subscriber
+await to(connectionHandle).notify.messagePosted(message); // one connection
+await toOthers(connectionHandle).notify.messagePosted(message); // every connection but one
+await toEach(room.handles).notify.messagePosted(message); // the connections of a list
+await notify.messagePosted(message, { filter: isAdmin }); // those a rule keeps
+```
+
+In C#, `office` being the outbound:
+
+```csharp
+await office.Notify.MessagePosted(message); // every subscriber
+await office.To(connectionHandle).Notify.MessagePosted(message); // one connection
+await office.ToOthers(connectionHandle).Notify.MessagePosted(message); // every connection but one
+await office.ToEach(room.Handles).Notify.MessagePosted(message); // the connections of a list
+await office.Notify.MessagePosted(message, new NotifyOptions { Filter = (subscriber) => { return Roles.IsAdmin(subscriber.Session); } }); // those a rule keeps
+```
+
+In Rust, where a notifier takes its options every time:
+
+```rust
+let options = NotifyOptions::default();
+let admins = NotifyOptions::default()
+    .filter(Arc::new(|subscriber| is_admin(subscriber.session.as_deref())));
+
+office.notify().message_posted.notify(message.clone(), &options).await; // every subscriber
+office.to(&handle).notify().message_posted.notify(message.clone(), &options).await; // one connection
+office.to_others(&handle).notify().message_posted.notify(message.clone(), &options).await; // every connection but one
+office.to_each(&room.handles).notify().message_posted.notify(message.clone(), &options).await; // the connections of a list
+office.notify().message_posted.notify(message, &admins).await; // those a rule keeps
+```
+
+What to know:
+
+- Only connections that subscribed to the procedure are notified, whichever line is used.
+- `toOthers` leaves out a connection, never a person. Someone with two pages open has two connections,
+  and the second is notified.
+- An empty list reaches nobody, and so does a list whose connections have all closed.
+- An application that keeps a handle for each person has none for someone who left. Return early:
+
+  ```ts
+  const ada = handles.get('ada');
+
+  if (ada === undefined) {
+    return;
+  }
+
+  await to(ada).notify.messagePosted(message);
+  ```
+
+- What `to` gives may be kept, for a stream say, as `watchTelemetry` does in
+  [the getting-started project](getting-started.md#the-resolvers). Keep it whole, under a name:
+  `const caller = to(connectionHandle)`, then `caller.notify.messagePosted(…)`. Never take its `notify`
+  out where the service's own `notify` is in scope: the two have the same type, and one reaches everyone.
+- A command waits for one connection's answer, so `to` alone gives one. hello's resolver asks its caller's
+  name so, by `to(connectionHandle).command.askName(…)`.
+
+## Notify by role
+
+A filter is asked about each subscriber as the notification goes. It is given the subscriber's
+connection handle and its session, so it can keep the admins alone. One function reads the roles, for
+the hook that admits the subscription and for the filter alike.
+
+In TypeScript:
+
+```ts
+// src/roles.ts
+import type { ICallSession } from '@francisdesjardins/bead/server';
+
+// the claim that holds a session's roles
+const ROLES_CLAIM = 'roles';
+
+// the `jti` of each credential withdrawn before its end
+const withdrawn = new Set<unknown>();
+
+export const withdraw = (jti: string): void => {
+  withdrawn.add(jti);
+};
+
+export const isWithdrawn = (jti: unknown): boolean => {
+  return withdrawn.has(jti);
+};
+
+/** A session's roles: none of a credential withdrawn, and none of no session. */
+const rolesOf = (session: ICallSession | undefined): readonly unknown[] => {
+  const claims = (session?.data ?? {}) as Readonly<Record<string, unknown>>;
+  const roles = claims[ROLES_CLAIM];
+
+  return isWithdrawn(claims['jti']) || !Array.isArray(roles) ? [] : roles;
+};
+
+/** Whether an admission's request, or a notification's subscriber, is in an admin's session. */
+export const isAdmin = ({ session }: { readonly session?: ICallSession | undefined }): boolean => {
+  return rolesOf(session).includes('admin');
+};
+```
+
+```ts
+// src/resolvers/office.ts: the hook the .proto names
+export const officeServerOptionsOf = (_dependencies: IDependencies): OfficeServerOptions => {
+  return {
+    admissions: {
+      admins: { admits: isAdmin, detail: 'admins only' },
+    },
+  };
+};
+```
+
+```ts
+await notify.orderChanged(order, { filter: isAdmin });
+```
+
+In C#, a `JWT`'s session holds its claims as a `JsonElement`, and the connection's own what `signIn` set:
+
+```csharp
+// Roles.cs
+using System.Collections.Concurrent;
+using System.Text.Json;
+using Bead;
+
+namespace OfficeServer;
+
+/// <summary>The roles of a session.</summary>
+internal static class Roles
+{
+    // the claim that holds a session's roles
+    private const string RolesClaim = "roles";
+
+    // the `jti` of each token withdrawn before its end
+    private static readonly ConcurrentDictionary<string, bool> Withdrawn = new();
+
+    /// <summary>Withdraws a token by its <c>jti</c>.</summary>
+    public static void Withdraw(string jti)
+    {
+        Withdrawn[jti] = true;
+    }
+
+    /// <summary>Whether a session is an admin's: never a token withdrawn, nor no session.</summary>
+    public static bool IsAdmin(CallSession? session)
+    {
+        // the connection's own session, which signIn opened
+        if (session?.Data is Account account)
+        {
+            return account.Roles.Contains("admin");
+        }
+
+        // a JWT's, its claims
+        if (session?.Data is not JsonElement claims || !claims.TryGetProperty(RolesClaim, out var roles) || roles.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        if (claims.TryGetProperty("jti", out var jti) && jti.ValueKind == JsonValueKind.String && Withdrawn.ContainsKey(jti.GetString() ?? ""))
+        {
+            return false;
+        }
+
+        return roles.EnumerateArray().Any((role) =>
+        {
+            return role.ValueKind == JsonValueKind.String && role.ValueEquals("admin");
+        });
+    }
+}
+```
+
+```csharp
+// Resolvers/OfficeResolversOf.cs: the hook the .proto names
+Admins = new AdmissionHook
+{
+    Admits = (request) =>
+    {
+        return Roles.IsAdmin(request.Session);
+    },
+    Detail = "admins only",
+},
+```
+
+```csharp
+await office.Notify.OrderChanged(order, new NotifyOptions
+{
+    Filter = (subscriber) =>
+    {
+        return Roles.IsAdmin(subscriber.Session);
+    },
+});
+```
+
+In Rust, a session's data is a `serde_json::Value` whatever the session:
+
+```rust
+// src/roles.rs
+use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex, PoisonError};
+
+use bead::CallSession;
+
+/// The claim that holds a session's roles.
+const ROLES_CLAIM: &str = "roles";
+
+/// The `jti` of each token withdrawn before its end.
+static WITHDRAWN: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+
+/// Withdraws a token by its `jti`.
+pub fn withdraw(jti: &str) {
+    WITHDRAWN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(jti.to_owned());
+}
+
+/// Whether a session is an admin's: never a token withdrawn, nor no session.
+pub fn is_admin(session: Option<&CallSession>) -> bool {
+    let Some(claims) = session.and_then(|session| session.data.as_ref()) else {
+        return false;
+    };
+    let is_withdrawn = claims["jti"].as_str().is_some_and(|jti| {
+        WITHDRAWN
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(jti)
+    });
+
+    !is_withdrawn
+        && claims[ROLES_CLAIM]
+            .as_array()
+            .is_some_and(|roles| roles.iter().any(|role| role == "admin"))
+}
+```
+
+The hook gives it `request.session.as_deref()`, and the filter `subscriber.session.as_deref()`.
+
+A subscriber in no session has no `session`, and the function above leaves it out. A procedure admitted
+by `none` can have some. A filter that throws notifies nobody.
+
+### Which data the filter reads
+
+It reads the session's data at that moment, which may differ from what the call that subscribed ran
+with.
+
+- **A `JWT`'s session** holds the claims of the token that ends last, among the one that opened it and
+  those presented while it is kept. Between two that end together, it holds those of the one presented
+  last. A token of 24 hours that says `admin` keeps the role until its end, even if every token presented
+  after it is shorter and lacks it.
+- **A `JWT` a relay verified for a destination alone** gives nothing to a session of the relay, neither
+  its data nor its end. One whose audience names the relay's server too counts as if it were
+  presented to that server.
+- **An `ELSEWHERE`'s session** holds what the verifier made of the credential presented last. Once that
+  credential's own end has passed, the session has no data until a call brings its own.
+- **The connection's own session** holds what the application set, the account of
+  [Open or end a session from a resolver](#open-or-end-a-session-from-a-resolver).
+
+### Withdraw a role before its token ends
+
+Ending a session refuses no credential. A token that still holds would open the session anew, so the
+application refuses the token first.
+
+For a `JWT`, in two steps:
+
+1. Keep the `jti` of the token withdrawn. [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068#section-2.2)
+   requires one in every access token. The hook and the filter both read that list, by the function
+   above. The subscriber stops being notified at once, and a new subscription is refused `ACCESS_DENIED`.
+2. End the session by its identifier, so that the client is told. Its subscriptions end with
+   `SESSION_REQUIRED`.
+
+```ts
+withdraw(jti);
+await server.router.endSession({ scheme: CredentialScheme.JWT, issuer, sub });
+```
+
+```csharp
+Roles.Withdraw(jti);
+await server.Router.EndSession(new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = issuer, Sub = sub });
+```
+
+A token that has a `sid` is identified by it, in place of its `sub`. The hook guards the procedures that
+name it, so give it to each procedure the role opens.
+
+For an `ELSEWHERE`, in three:
+
+1. The verifier puts in the session's data what the application withdraws by, here its ticket's `id`. The
+   hook and the filter read the list, as above.
+2. The verifier refuses that credential from then on.
+3. End the session by its identifier, the `id` the verifier gave.
+
+```ts
+// src/tickets.ts: the server's `credentials`
+export const ticketCredentials = (tickets: ITickets): ICredentials => {
+  return {
+    verify: async (carried, signal) => {
+      const ticket = await tickets.find(carried, signal);
+
+      // * a ticket withdrawn is refused from then on
+      if (ticket === undefined || isWithdrawn(ticket.id)) {
+        return undefined;
+      }
+
+      return {
+        data: { jti: ticket.id, roles: ticket.roles },
+        end: ticket.end,
+        id: ticket.id,
+      };
+    },
+  };
+};
+```
+
+```ts
+withdraw(ticket.id); // steps 1 and 2: both read this list
+await server.router.endSession({ scheme: CredentialScheme.ELSEWHERE, id: ticket.id });
+```
+
+On the C# side the verifier is `Credentials.Verify`, which gives an `ElsewhereSession`.
+
+An application that keeps no list issues tokens of a short life, and a role lasts as long as its token
+at most. In the same way, a verifier that gives an `end` bounds how long its data is read.
 
 ## Survive a dropped connection
 
@@ -152,21 +788,22 @@ A connection's life, on the client:
   anew: the application subscribes again, and reads the state anew.
 - **A command resolver stays.** What `station.on('promptOperator', …)` registered answers on the
   new connection too.
-- **A peer gone without a word** is dropped within four heartbeats at most by an end that pings.
-  That end pings a connection silent for a heartbeat, 30 s by default. It drops the connection once
-  the pong echoing that ping has not come within another heartbeat. Each step may come up to one
-  heartbeat late, as its platform's timer runs
-  ([the specification](../../spec/spec.md#websocket), 15.3). The C# server pings. A client on the
-  global `WebSocket` cannot ping, in a page or in Node; it answers the server's pings by itself, so
-  the server's heartbeat covers it.
-- **The server closes a connection that breaks its bounds.** A message past `MaximumMessageBytes`
-  closes its connection with 1009, and one past `MaximumMessageFrames`, 16,384 by default, closes it
-  with 1008. A message slower than `MinimumBodyBytesPerSecond`, 240 by default, once
-  `BodyGracePeriod`, 5 seconds by default, has passed, closes it with 1008 too. The messages still
-  arriving are charged to `MessageBytesBudget`, 256 MiB across the connections by default. Past it,
-  the server closes as few connections as bring the sum back under it, with 1013: the one whose
-  message holds the most first and, between equals, the one whose message began first. It reports
-  each close through `server.Transport.Error`, naming the bound and its value.
+- **A peer gone without a word** is dropped by an end that pings. That end pings when the connection has been
+  silent for a heartbeat, 30 s by default, and drops it when no answer comes within another. Timers may run
+  late, so the drop comes within four heartbeats at most ([the specification](../../spec/spec.md#websocket), 15.3). The C# server pings. A
+  client on the global `WebSocket`, in a page or in Node, cannot ping, but it answers the server's.
+- **The server closes a connection that breaks its bounds**, and reports it through
+  `server.Transport.Error` with the bound and its value:
+
+  | Bound                                                        | Default                                      | Close code |
+  | ------------------------------------------------------------ | -------------------------------------------- | ---------- |
+  | `MaximumMessageBytes`, a message's size                      | 16,778,240 bytes                             | 1009       |
+  | `MaximumMessageFrames`, its frames                           | 16,384                                       | 1008       |
+  | `MinimumBodyBytesPerSecond`, its pace                        | 240, once `BodyGracePeriod`, 5 s, has passed | 1008       |
+  | `MessageBytesBudget`, what all connections are still sending | 256 MiB                                      | 1013       |
+
+  Past the budget, it closes as few connections as it can, the one whose message holds the most first. Between
+  equals, it closes the one whose message began first.
 
 On both sides, the bound on a message is 16,778,240 bytes by default, and a whole number from 64 to
 1,073,741,823. A TypeScript client takes it as its transport's option `maximumMessageBytes`, for use
@@ -182,87 +819,87 @@ subscribed again, and answered the server's command on the new connection:
 // The cookbook's reconnection recipe, run against the getting-started server while it is killed and
 // started again. `node src/reconnect.ts <port>`.
 
-import { escapedOf, FailureError } from '@francisdesjardins/bead/client';
+import { errorLineOf, escapedOf } from '@francisdesjardins/bead/client';
 import { createWebSocketClient } from '@francisdesjardins/bead/websocket-client';
 import type { INotificationRegistration } from '@francisdesjardins/bead/service';
-import { StationClient } from '../gen/station/v1/station_bead.ts';
+import { StationClient } from '../generated/station/v1/station_bead.ts';
 
 const say = (line: string): void => {
   process.stdout.write(`${line}\n`);
 };
 
-// an error's line: a failure's message as the library wrote it, escaped already; any other escaped
-const lineOf = (error: unknown): string => {
-  return error instanceof FailureError
-    ? error.message
-    : escapedOf(error instanceof Error ? error.message : String(error));
-};
+// * the run: its last error a line, then exit 1 once it is out
+try {
+  const port = Number(process.argv[2]);
 
-const port = Number(process.argv[2]);
+  await using client = createWebSocketClient();
+  const station = new StationClient(client, { windows: { watchTelemetry: 1 } });
 
-await using client = createWebSocketClient();
-const station = new StationClient(client, { windows: { watchTelemetry: 1 } });
+  station.on('promptOperator', async (request, response) => {
+    say(`client: promptOperator asked "${escapedOf(request.payload.question)}"`);
+    await response({ acknowledged: true, note: 'after a reconnection' });
+  });
 
-station.on('promptOperator', async (request, response) => {
-  say(`client: promptOperator asked "${escapedOf(request.payload.question)}"`);
-  await response({ acknowledged: true, note: 'after a reconnection' });
-});
+  let registration: INotificationRegistration | undefined;
+  let received = 0;
+  const second = Promise.withResolvers<void>();
 
-let registration: INotificationRegistration | undefined;
-let received = 0;
-const second = Promise.withResolvers<void>();
+  const watch = async (): Promise<void> => {
+    registration = await station.notifications.watchTelemetry(
+      { stationId: 'ST-001', samples: 20 },
+      (sample) => {
+        received += 1;
 
-const watch = async (): Promise<void> => {
-  registration = await station.notifications.watchTelemetry(
-    { stationId: 'ST-001', samples: 20 },
-    (sample) => {
-      received += 1;
-
-      if (sample.sequence === 20) {
-        say(`client: watchTelemetry reached #20 (${received} received so far)`);
+        if (sample.sequence === 20) {
+          say(`client: watchTelemetry reached #20 (${received} received so far)`);
+        }
       }
+    );
+  };
+
+  // * a subscription does not outlive its connection: the client drops it, and says so
+  client.services.on('dropped', (procedure, failure) => {
+    say(
+      `client: dropped ${procedure.procedureName}, ${failure === undefined ? 'with its connection' : 'by the server'}`
+    );
+    registration = undefined;
+  });
+
+  // ! no reconnection is automatic: the application asks for it, then subscribes again
+  client.transport.on('close', (clean) => {
+    if (!clean) {
+      say('client: connection lost, reconnecting');
+      client
+        .reconnect({ maximumAttempts: 10, signal: AbortSignal.timeout(30_000) })
+        .then(async () => {
+          say('client: reconnected');
+          await watch();
+          say('client: subscribed again');
+
+          const status = await station.getStationStatus({ stationId: 'ST-002' });
+
+          say(
+            `client: getStationStatus ST-002 answered operatorAnswer="${escapedOf(status.operatorAnswer)}"`
+          );
+          second.resolve();
+        })
+        .catch(second.reject);
     }
-  )();
-};
+  });
 
-// * a subscription does not outlive its connection: the client drops it, and says so
-client.services.on('dropped', (procedure, failure) => {
-  say(
-    `client: dropped ${procedure.procedureName}, ${failure === undefined ? 'with its connection' : 'by the server'}`
-  );
-  registration = undefined;
-});
+  await client.connect({ host: '127.0.0.1', port });
+  await watch();
+  say('client: subscribed');
 
-// ! no reconnection is automatic: the application asks for it, then subscribes again
-client.transport.on('close', (clean) => {
-  if (!clean) {
-    say('client: connection lost, reconnecting');
-    client
-      .reconnect({ maximumAttempts: 10, signal: AbortSignal.timeout(30_000) })
-      .then(async () => {
-        say('client: reconnected');
-        await watch();
-        say('client: subscribed again');
+  await second.promise;
+} catch (error) {
+  // where the disconnect failed too, why the run did
+  const reason: unknown = error instanceof SuppressedError ? error.suppressed : error;
 
-        const status = await station.getStationStatus({ stationId: 'ST-002' })();
-
-        say(
-          `client: getStationStatus ST-002 answered operatorAnswer="${escapedOf(status.operatorAnswer)}"`
-        );
-        second.resolve();
-      })
-      .catch((reason: unknown) => {
-        say(`client: reconnection failed: ${lineOf(reason)}`);
-        second.reject(reason);
-      });
-  }
-});
-
-await client.connect({ host: '127.0.0.1', port });
-await watch();
-say('client: subscribed');
-
-await second.promise;
+  process.stderr.write(`client: ${errorLineOf(reason)}\n`, () => {
+    process.exit(1);
+  });
+}
 ```
 
 ```text
@@ -285,20 +922,247 @@ goes with its connection.
 1 MiB waiting, the server's pacing limits), it ends `CAPACITY_EXCEEDED`, and the client subscribes
 again and reads the state anew.
 
-On the server, a connection's end is its transport's `Close` event, which hello's C# server uses to
-forget what it kept for that connection:
+On the server, a connection's end is its transport's `Close` event. hello's C# half listens to it where its
+wiring gives it the server, to forget what it kept for that connection:
 
 ```csharp
-        server.Transport.Close += (_, connectionHandle) =>
-        {
-            greeted.TryRemove(connectionHandle, out _);
-        };
+server.Transport.Close += (_, connectionHandle) =>
+{
+    dependencies.Greeted.TryRemove(connectionHandle, out var _);
+};
 ```
 
-A server keeps a subscriber's connection and identifier, never the request that subscribed it: a
+A server keeps a subscriber's connection and its session, never the request that subscribed it: a
 notifier outside a resolver keeps its own map from connection to what each subscribed to. A page
 that goes can tell the server at once rather than leave its connection to time out, as Bead's demo
 does on `pagehide` with `client.transport.disconnect()`.
+
+## Test a resolver
+
+A resolver takes its dependencies and what its service sends, so a test gives it fake ones. Offer the
+service on a server over the in-memory transport, and call it by its own client: nothing listens on a
+port, and the call still goes through the service's codecs and its admission. These tests are of
+[`examples/hello`](../../examples/hello)'s `sayHello`, which asks its caller's name when it is given none.
+
+In TypeScript, with Node's own test runner:
+
+```ts
+// src/resolvers/hello/__tests__/say-hello.test.ts
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createClient } from '@francisdesjardins/bead/client';
+import { createMemoryTransportClient } from '@francisdesjardins/bead/memory-transport-client';
+import { createMemoryTransportServer } from '@francisdesjardins/bead/memory-transport-server';
+import { createServer } from '@francisdesjardins/bead/server';
+import { HelloClient, HelloServer } from '../../../../generated/hello/v1/hello_bead.ts';
+import type { IDependencies } from '../../../dependencies.ts';
+import { helloServerOptionsOf } from '../../hello.ts';
+import { sayHello } from '../say-hello.ts';
+
+test('sayHello asks the name it is not given', async () => {
+  const dependencies: IDependencies = { greeted: new Set() };
+  const memory = createMemoryTransportServer();
+  await using server = createServer({ transport: memory });
+  const hello = new HelloServer(helloServerOptionsOf(dependencies));
+
+  hello.on('sayHello', sayHello(dependencies, hello));
+  hello.offer(server);
+  await memory.start();
+
+  const client = createClient({ transport: createMemoryTransportClient() });
+  const caller = new HelloClient(client);
+
+  caller.on('askName', async (_request, response) => {
+    return response({ name: 'Ada' });
+  });
+  await client.connect({ server: memory });
+
+  const { greeting } = await caller.sayHello({ name: '' });
+
+  assert.equal(greeting, 'Hello, Ada!');
+  assert.equal(dependencies.greeted.size, 1);
+});
+```
+
+In C#, with xUnit. hello's resolvers are `internal`, so its project needs an `InternalsVisibleTo` item that
+names the test project's assembly:
+
+```csharp
+using System.Collections.Concurrent;
+using Bead;
+using Hello.Resolvers;
+using Hello.Resolvers.Hello;
+using Hello.V1;
+using Xunit;
+
+namespace Hello.Tests;
+
+public sealed class SayHelloTests
+{
+    [Fact]
+    public async Task Asks_the_name_it_is_not_given()
+    {
+        var dependencies = new Dependencies(new ConcurrentDictionary<string, bool>());
+        await using var memory = new MemoryTransportServer();
+        await using var server = new Server<string>(memory);
+        var hello = new HelloServer(HelloResolversOf.ServerOptions(dependencies));
+
+        hello.On(HelloProcedures.SayHello, SayHello.Of(dependencies, hello.Outbound));
+        hello.Offer(server);
+        await memory.Start();
+
+        await using var client = new Client<MemoryTransportClient>(new MemoryTransportClient());
+        var caller = new HelloClient(client);
+
+        caller.On(HelloProcedures.AskName, async (request, response) =>
+        {
+            await response.Answer(new AskNameResponse { Name = "Ada" });
+        });
+        await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = memory });
+
+        var answer = await caller.SayHello(new SayHelloRequest());
+
+        Assert.Equal("Hello, Ada!", answer.Greeting);
+        Assert.Single(dependencies.Greeted);
+    }
+}
+```
+
+In Rust, in a module beside the resolver, with tokio's `macros` and `rt` as features of a development
+dependency:
+
+```rust
+// src/resolvers/hello/say_hello/tests.rs
+use std::error::Error;
+use std::sync::Arc;
+
+use bead::{
+    Client, ClientOptions, MemoryTransportClient, MemoryTransportClientConnectOptions,
+    MemoryTransportClientOptions, MemoryTransportServer, MemoryTransportServerOptions,
+    RequestOptions, Server, ServerOptions,
+};
+
+use crate::dependencies::{Dependencies, locked};
+use crate::generated::messages::hello::v1::{AskNameResponse, SayHelloRequest};
+use crate::generated::services::hello::v1::{HelloClient, HelloClientOptions, HelloServer};
+use crate::resolvers::hello::{resolvers, server_options};
+
+#[tokio::test]
+async fn asks_the_name_it_is_not_given() -> Result<(), Box<dyn Error>> {
+    let dependencies = Arc::new(Dependencies::default());
+    let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default())?;
+    let server = Server::new(Arc::new(memory.clone()), &ServerOptions::default())?;
+    let hello = HelloServer::new(&server_options(&dependencies))?;
+
+    hello.on(resolvers(&dependencies, &hello.outbound()))?;
+    hello.offer(&server)?;
+    memory.start().await?;
+
+    let transport = MemoryTransportClient::new(&MemoryTransportClientOptions::default())?;
+    let client = Client::new(Arc::new(transport.clone()), &ClientOptions::default())?;
+    let caller = HelloClient::new(&client, &HelloClientOptions::default())?;
+
+    caller.on_ask_name(|_request, response| {
+        response.answer(AskNameResponse {
+            name: "Ada".to_owned(),
+            ..AskNameResponse::default()
+        })
+    })?;
+    transport
+        .connect(&MemoryTransportClientConnectOptions::new(memory))
+        .await?;
+
+    let answer = caller
+        .request()
+        .say_hello
+        .call(SayHelloRequest::default(), &RequestOptions::default())?
+        .await?;
+
+    assert_eq!(answer.greeting, "Hello, Ada!", "the name asked is greeted");
+    assert_eq!(
+        locked(&dependencies.greeted).len(),
+        1,
+        "the caller is greeted once"
+    );
+
+    server.dispose().await?;
+
+    Ok(())
+}
+```
+
+**A fake in place of the caller.** In TypeScript and C#, `HelloOutbound` is an object of plain
+functions, so a test can write one, and check what a resolver sends without a client that answers its
+commands:
+
+```ts
+const notify: HelloOutbound['notify'] = {
+  countDown: async () => {},
+};
+
+/** What HelloService sends, its caller's name always Ada. */
+const fake: HelloOutbound = {
+  notify,
+  to: () => {
+    return {
+      command: {
+        askName: async () => {
+          return { $typeName: 'hello.v1.AskNameResponse', name: 'Ada' };
+        },
+      },
+      notify,
+    };
+  },
+  toEach: () => {
+    return { notify };
+  },
+  toOthers: () => {
+    return { notify };
+  },
+};
+
+hello.on('sayHello', sayHello(dependencies, fake));
+```
+
+```csharp
+var notify = new HelloNotifiers
+{
+    CountDown = (tick, options) =>
+    {
+        return Task.CompletedTask;
+    },
+};
+var fake = new HelloOutbound
+{
+    Notify = notify,
+    To = (connectionHandle) =>
+    {
+        return new()
+        {
+            Command = new HelloCommands
+            {
+                AskName = (request, options) =>
+                {
+                    return Task.FromResult(new AskNameResponse { Name = "Ada" });
+                },
+            },
+            Notify = notify,
+        };
+    },
+    ToEach = (connectionHandles) =>
+    {
+        return new() { Notify = notify };
+    },
+    ToOthers = (connectionHandle) =>
+    {
+        return new() { Notify = notify };
+    },
+};
+
+hello.On(HelloProcedures.SayHello, SayHello.Of(dependencies, fake));
+```
+
+In Rust, what a service sends comes from its server class, so a test uses the client.
 
 ## Expose Prometheus metrics from .NET
 
@@ -309,13 +1173,16 @@ application serves the text where it likes. The getting-started host gives the s
 ```csharp
 var metrics = new MetricsRegistry();
 
-await using var webSocket = new WebSocketTransportServer(new WebSocketTransportServerOptions
+var server = new WebSocketServer<string>(new WebSocketServerOptions
 {
-    // ! a page's upgrade is refused 403 unless its Origin is the server's own or one listed here,
-    // exactly; a client outside a browser sends none
-    Origins = ["http://localhost:5173"],
+    Server = new ServerOptions { MetricsRegistry = metrics },
+    Transport = new WebSocketTransportServerOptions
+    {
+        // ! a page's upgrade is refused 403 unless its Origin is the server's own or one listed here,
+        // exactly; a client outside a browser sends none
+        Origins = ["http://localhost:5173"],
+    },
 });
-await using var server = new Server<string>(webSocket, new ServerOptions { MetricsRegistry = metrics });
 ```
 
 ```csharp
@@ -325,8 +1192,9 @@ var builder = WebApplication.CreateSlimBuilder();
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 // its first line on the standard output is the ports', not the host's log
 builder.Logging.ClearProviders();
+builder.Services.AddSingleton<IHostLifetime, QuietLifetime>();
 
-await using var application = builder.Build();
+var application = builder.Build();
 
 application.MapGet("/metrics", () =>
 {
@@ -334,13 +1202,17 @@ application.MapGet("/metrics", () =>
 
     return Results.Text(exposition.Text, exposition.ContentType);
 });
-await application.StartAsync();
 ```
+
+It starts that application by `await application.StartAsync()`, once Bead's server listens. `QuietLifetime` is
+[that project's own class](getting-started.md#the-host): ASP.NET Core's host takes SIGINT and SIGTERM for
+itself, and the project hears them in its `main`. An ASP.NET Core application you already have maps `/metrics`
+on itself and needs none of this.
 
 ASP.NET Core comes with the `FrancisDesjardins.Bead.Transport.WebSockets` package, which references
 its framework, so a `Microsoft.NET.Sdk` project needs no package for it; it writes its `using` lines
-itself: `Microsoft.AspNetCore.Builder`, `.Hosting`, `.Http`, and `Microsoft.Extensions.Logging` for
-`ClearProviders`.
+itself: `Microsoft.AspNetCore.Builder`, `.Hosting`, `.Http`, `Microsoft.Extensions.Logging` for
+`ClearProviders`, and `Microsoft.Extensions.DependencyInjection` and `.Hosting` for the lifetime.
 
 `Exposition()` gives the text in Prometheus's text format 0.0.4 with its content type,
 `text/plain; version=0.0.4; charset=utf-8`, which a Prometheus 3 scrape requires. The walkthrough's
@@ -373,12 +1245,12 @@ the application serves at a `/health` of its own; the library opens no endpoint 
 The WebSocket transport's own gauges are among them: `connections`, `largestAddressConnections`,
 `unsentBytes`, `largestUnsentBytes`, and `messageBytes`, the bytes of the messages still arriving,
 whose ceiling is `MessageBytesBudget`. They are gauges, not Prometheus families. A host can read
-them from its transport too, here as it stops, after its standard input closes:
+them from its transport too, here once a signal has come, before it stops:
 
 ```csharp
 // the transport's gauges, beside the metrics: messageBytes is what messages partway hold, under
 // MessageBytesBudget; no Prometheus family carries it
-var gauges = webSocket.Gauges();
+var gauges = server.Transport.Gauges();
 
 Console.Error.Write($"server: gauges messageBytes={gauges.Counts["messageBytes"]} of {gauges.Ceilings["messageBytes"]}, connections={gauges.Counts["connections"]}\n");
 ```
@@ -405,7 +1277,7 @@ The release attaches no extension. To run the panel of the same release as the p
 build it from Bead's sources at the release's tag:
 
 ```sh
-git clone --branch v0.19.0 https://github.com/francisdesjardins/bead bead-source
+git clone --branch v0.20.0 https://github.com/francisdesjardins/bead bead-source
 cd bead-source/implementations/typescript
 node .yarn/releases/yarn-4.18.1.cjs install --immutable
 node .yarn/releases/yarn-4.18.1.cjs devtools:build   # unpacked, into devtools/dist/
@@ -413,7 +1285,7 @@ node .yarn/releases/yarn-4.18.1.cjs devtools:build   # unpacked, into devtools/d
 
 Yarn 4 is vendored under `.yarn/releases/`; where `yarn` is installed, `yarn install --immutable`
 and `yarn devtools:build` are the same. The extension's manifest names the package's version,
-0.19.0. Then, in Chrome, open `chrome://extensions`, turn on developer mode, choose
+0.20.0. Then, in Chrome, open `chrome://extensions`, turn on developer mode, choose
 **Load unpacked**, and pick `devtools/dist/`.
 
 The panel shows what came after it opened, and the getting-started page makes its calls as it

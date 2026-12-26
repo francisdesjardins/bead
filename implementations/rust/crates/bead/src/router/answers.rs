@@ -4,12 +4,14 @@
 
 use std::sync::Arc;
 
-use crate::constants::ProtocolCode;
+use crate::debug::metrics::CallEnding;
+use crate::envelope::constants::ProtocolCode;
 use crate::envelope::{Envelope, FailureHeader, ResultHeader};
-use crate::errors::CallError;
-use crate::metrics::CallEnding;
+use crate::failures::errors::CallError;
+use crate::failures::failure::Failure;
 use crate::router::core::{
-    Deliver, Dispatch, Responded, Side, Undo, close_answering, deliver, send_reporting, signal_of,
+    Deliver, Dispatch, Responded, Side, Undo, close_answering, deliver, reported_call,
+    send_reporting, signal_of,
 };
 use crate::router::parts::{HeldTimer, Placement, SendingFor, cancel_timer};
 use crate::router::transfer::{Chunk, OutgoingTransfer};
@@ -130,9 +132,51 @@ fn fail<S: Side>(state: &mut S, (id, error): (u64, CallError)) {
     answer(state, (id, Err(error)));
 }
 
+// why a result's transfer ends short: what its answer fails with, and what the peer is told
+struct Short<'failure> {
+    error: CallError,
+    failure: &'failure Failure,
+}
+
+// ends a result's transfer short of its result
+fn cut<S: Side>(state: &mut S, (id, Short { error, failure }): (u64, Short<'_>)) {
+    let Some(dispatch) = state
+        .core()
+        .results
+        .get(&id)
+        .map(|sending| Arc::clone(&sending.dispatch))
+    else {
+        return;
+    };
+    let call = call_of(&dispatch);
+
+    end_counted(
+        state,
+        (
+            &dispatch,
+            CallEnding::of_failure(failure.code(), failure.scope()),
+        ),
+    );
+    fail(state, (id, error));
+    send_reporting(
+        state,
+        (
+            Envelope::Failure {
+                header: FailureHeader {
+                    call_id: call.call_id,
+                    credential: None,
+                },
+                failure: failure.record(),
+            },
+            &call.connection_handle,
+        ),
+    );
+}
+
 /// What the transfer does sets its timer going again; silent too long, it ends, and the peer is
-/// told.
-pub(crate) fn progress<S: Side>(state: &mut S, (_call, id): (&CallAddress, u64)) {
+/// told. One the clock refuses leaves the one before it running, reported, and ends the transfer
+/// with none before: nothing would bound its wait for a credit (decision 0011).
+pub(crate) fn progress<S: Side>(state: &mut S, (call, id): (&CallAddress, u64)) {
     let core = state.core();
 
     if !core.results.contains_key(&id) {
@@ -141,39 +185,24 @@ pub(crate) fn progress<S: Side>(state: &mut S, (_call, id): (&CallAddress, u64))
 
     let timeout = core.limits.transfer_inactivity_timeout;
     let timer = core.after(timeout, move |state: &mut S| {
-        let core = state.core();
-        let Some(dispatch) = core
-            .results
-            .get(&id)
-            .map(|sending| Arc::clone(&sending.dispatch))
-        else {
-            return;
-        };
-        let stalled = core.failure(ProtocolCode::TRANSFER_STALLED).saying(format!(
-            "no credit came for {} milliseconds",
-            timeout.as_millis()
-        ));
-        let call = call_of(&dispatch);
+        let stalled = state
+            .core()
+            .failure(ProtocolCode::TRANSFER_STALLED)
+            .saying(format!(
+                "no credit came for {} milliseconds",
+                timeout.as_millis()
+            ));
 
-        end_counted(
+        let error = CallError::Failure(stalled.clone());
+
+        cut(
             state,
             (
-                &dispatch,
-                CallEnding::of_failure(stalled.code(), stalled.scope()),
-            ),
-        );
-        fail(state, (id, CallError::Failure(stalled.clone())));
-        send_reporting(
-            state,
-            (
-                Envelope::Failure {
-                    header: FailureHeader {
-                        call_id: call.call_id,
-                        credential: None,
-                    },
-                    failure: stalled.record(),
+                id,
+                Short {
+                    error,
+                    failure: &stalled,
                 },
-                &call.connection_handle,
             ),
         );
     });
@@ -181,8 +210,33 @@ pub(crate) fn progress<S: Side>(state: &mut S, (_call, id): (&CallAddress, u64))
     let timer = match timer {
         Ok(timer) => timer,
         Err(error) => {
-            fail(state, (id, CallError::Refused(error)));
-            return;
+            let core = state.core();
+
+            if core
+                .results
+                .get(&id)
+                .is_some_and(|sending| sending.timer.is_some())
+            {
+                return state.report(
+                    reported_call(CallError::Refused(error)),
+                    &call.connection_handle,
+                );
+            }
+
+            let failure = core.failure(ProtocolCode::PROCEDURE_FAILED);
+
+            let error = CallError::Refused(error);
+
+            return cut(
+                state,
+                (
+                    id,
+                    Short {
+                        error,
+                        failure: &failure,
+                    },
+                ),
+            );
         }
     };
     if let Some(sending) = state.core().results.get_mut(&id) {
@@ -303,6 +357,11 @@ pub(crate) fn send_result<S: Side>(
     }
 
     progress(state, (&call, id));
+
+    // a transfer its clock refused a timer ended before it opened
+    if !state.core().results.contains_key(&id) {
+        return;
+    }
 
     let mut options = Deliver::to(&call.connection_handle);
 

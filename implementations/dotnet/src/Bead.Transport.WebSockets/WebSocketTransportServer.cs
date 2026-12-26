@@ -348,7 +348,7 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
         _isSecure = _options.Secure ?? false;
         _listeners = new ListenerGuard((reason, connectionHandle) =>
         {
-            ListenerGuard.TellError(Error, (reason, connectionHandle ?? ""));
+            ListenerGuard.TellError(Error, (reason, connectionHandle));
         });
     }
 
@@ -384,14 +384,17 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
     /// without its closing handshake, its TCP connection ended or reset, which its unclean
     /// <see cref="Close"/> tells, nor a peer its heartbeat drops, nor its own abort of a peer that
     /// never answered a close within <see cref="WebSocketTransportServerOptions.CloseTimeout"/>. With
-    /// an empty handle for a throw of a <see cref="Refusal"/> listener alone, which names no
+    /// no handle for a throw of a <see cref="Refusal"/> listener alone, which names no
     /// connection; never the server's own failure, as the TypeScript side's can be: Kestrel tells a
     /// failure after it listens only to its logs.
     /// </summary>
-    public event Action<Exception, string>? Error;
+    public event Action<Exception, string?>? Error;
 
     /// <summary>Each application a start builds, as it is built: the tests' way to see it disposed.</summary>
     internal event Action<WebApplication>? Built;
+
+    /// <summary>What a start awaits once its host listens, before it settles: the tests' way to hold it there.</summary>
+    internal Func<Task>? Bound { get; set; }
 
     /// <summary>
     /// Each stop, once its application is gone: the tests' way to make one throw, as the TypeScript
@@ -536,23 +539,28 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
     /// Listens, and gives where. Refused with an <see cref="ObjectDisposedException"/> once disposed,
     /// its state kept; then with an <see cref="InvalidOperationException"/> unless Uninitialized or
     /// Closed — a second start even while the first is under way; one that fails ends Closed, ready
-    /// to start again.
+    /// to start again. It takes no connection before it settled. It fails with an
+    /// <see cref="IOException"/> when a stop or a dispose comes as it starts, once that settled, its
+    /// port free.
     /// </summary>
     public Task<TransportServerAddress> Start(TransportServerStartOptions? options = null)
     {
         var start = options ?? new TransportServerStartOptions();
 
-        return _life.Start(() =>
-        {
-            return Starting((start, start.CancellationToken));
-        });
+        return _life.Start(
+            (ending) =>
+            {
+                return Starting((start, ending));
+            },
+            start.CancellationToken);
     }
 
     /// <summary>
     /// Closes every connection with 1001, going away, each within its close timeout and its close
     /// raised, then stops listening; it ends Closed, even when it throws. It settles at once when
     /// Uninitialized or Closed; a second stop, or one from a close listener, shares the stop under
-    /// way; one while starting is an <see cref="InvalidOperationException"/>.
+    /// way; one that comes as it starts ends that start, which fails with an
+    /// <see cref="IOException"/>.
     /// </summary>
     public Task Stop()
     {
@@ -580,6 +588,11 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
         _isSecure = _options.Secure ?? TransportSecurity.IsSecure((false, address));
         _application = application;
 
+        if (Bound is { } held)
+        {
+            await held();
+        }
+
         return new TransportServerAddress(address, port);
     }
 
@@ -600,6 +613,7 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
             {
                 sockets.MaxReadBufferSize = ServerBounds.SocketReadBufferBytes;
             });
+            builder.Services.AddSingleton<IHostLifetime, QuietHostLifetime>();
             builder.Logging.ClearProviders();
             builder.Services.Configure<HostOptions>((host) =>
             {
@@ -677,7 +691,7 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
         return true;
     }
 
-    /// <summary>As <see cref="Stop"/>: a server's facade stops its transport with it.</summary>
+    /// <summary>As <see cref="Stop"/>, by the name every server's transport has.</summary>
     public Task Shutdown()
     {
         return Stop();
@@ -744,9 +758,18 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
         }
     }
 
-    /// <inheritdoc/>
+    /// <summary>
+    /// Hands the bytes of <paramref name="message"/> to its connection, as binary; what goes to a
+    /// connection not open goes nowhere, and says nothing. A text message, which is no envelope, is
+    /// an <see cref="ArgumentException"/>, whichever connection it is given for (spec 15.1).
+    /// </summary>
     public Task Send(TransportMessage message, string connectionHandle)
     {
+        if (message.IsText)
+        {
+            return Task.FromException(new ArgumentException(WebSocketConnection.TextRefused, nameof(message)));
+        }
+
         // as the TypeScript side's: what goes to a connection not open goes nowhere, and says nothing,
         // for the router refuses what is for a connection it does not hold itself
         return _connections.TryGetValue(connectionHandle, out var held) && held.Connection.Socket.State == WebSocketState.Open
@@ -836,13 +859,13 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
     }
 
     // * a place taken as an upgrade is judged, before its handshake completes, under the lock, so
-    // upgrades that cross take no more places than are left; none past either bound, nor once a stop
-    // began (spec 15.2, step 8)
+    // upgrades that cross take no more places than are left; none past either bound, nor before its
+    // start settled, nor once a stop began (spec 15.2, step 8)
     private bool TakePlace(string address)
     {
         lock (_gate)
         {
-            if (_life.IsStopping || _places >= _options.MaximumConnections || _perAddress.GetValueOrDefault(address) >= _options.MaximumConnectionsPerAddress)
+            if (!_life.IsOpen || _places >= _options.MaximumConnections || _perAddress.GetValueOrDefault(address) >= _options.MaximumConnectionsPerAddress)
             {
                 return false;
             }
@@ -1102,7 +1125,7 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
         // ! a stop that began as this registered, past its snapshot, closes it with its own, going
         // away: its close is sent on its own, the read below driving the handshake to its end, and
         // the host's stop waits on this request until it ends, within its shutdown timeout
-        if (_life.IsStopping)
+        if (!_life.IsOpen)
         {
             _ = connection.Close(WebSocketCloseStatus.EndpointUnavailable);
         }

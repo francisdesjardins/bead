@@ -1,0 +1,55 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0": {
+      "Google.Protobuf": {
+        "type": "Direct",
+        "requested": "[3.36.2, )",
+        "resolved": "3.36.2",
+        "contentHash": "Ci1q1iJg74qAE5riTA2FbMS0wPbpruPQI/JQ9DrAsRo2VsSxgt1e/pmxGxgrci+pXJEgrSYg2vPl8rrStZkclQ=="
+      },
+      "Grpc.Tools": {
+        "type": "Direct",
+        "requested": "[2.86.0, )",
+        "resolved": "2.86.0",
+        "contentHash": "JkqBry18MoDq1aycMNT6VVDl4QXZHvmqqVM2OCxrBIuEiglrPmnJekcL6NWTlpfllzXjxzzFBNvpyqH2PrWzyQ=="
+      },
+      "Microsoft.VisualStudio.Threading.Analyzers": {
+        "type": "Direct",
+        "requested": "[18.13.4, )",
+        "resolved": "18.13.4",
+        "contentHash": "R/EkzNp9FRxDC5m81PVtytvlXgy04CKEv6YL4gvcooK1/UcfFfMyN6dec27O4kcmRc7dhooZZ2jkRsE2Ajv9uw=="
+      },
+      "FrancisDesjardins.Bead.Core": {
+        "type": "Project"
+      },
+      "FrancisDesjardins.Bead.Protobuf": {
+        "type": "Project",
+        "dependencies": {
+          "FrancisDesjardins.Bead.Core": "[0.20.0, )",
+          "Google.Protobuf": "[3.36.2, )"
+        }
+      },
+      "FrancisDesjardins.Bead.Transcoding": {
+        "type": "Project",
+        "dependencies": {
+          "FrancisDesjardins.Bead.Core": "[0.20.0, )",
+          "FrancisDesjardins.Bead.Protobuf": "[0.20.0, )",
+          "Google.Protobuf": "[3.36.2, )"
+        }
+      },
+      "FrancisDesjardins.Bead.Transcoding.Http": {
+        "type": "Project",
+        "dependencies": {
+          "FrancisDesjardins.Bead.Transcoding": "[0.20.0, )"
+        }
+      },
+      "FrancisDesjardins.Bead.Transport.WebSockets": {
+        "type": "Project",
+        "dependencies": {
+          "FrancisDesjardins.Bead.Core": "[0.20.0, )"
+        }
+      }
+    }
+  }
+}

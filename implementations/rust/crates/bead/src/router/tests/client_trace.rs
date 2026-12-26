@@ -5,17 +5,17 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 
 use super::{Scripted, failure_of, locked, notification_of};
-use crate::constants::{EnvelopeKind, ProtocolCode};
 use crate::debug::{DebugDirection, DebugType};
+use crate::envelope::constants::{EnvelopeKind, ProtocolCode};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Envelope, EnvelopeHeader, ResultHeader};
-use crate::errors::CallError;
-use crate::managers::service::{
+use crate::failures::errors::CallError;
+use crate::router::client::RouterClientOptions;
+use crate::router::types::RouterLimitsOptions;
+use crate::service::manager::{
     NotificationDependencies, RegistrationOptions, RequestDependencies, RequestOptions,
     ServiceManager, ServiceManagerOptions, ServiceRouter,
 };
-use crate::payloads::TextCodec;
-use crate::router::client::RouterClientOptions;
-use crate::router::types::RouterLimitsOptions;
 use crate::testing::pair::echo;
 
 fn services(scripted: &Scripted) -> ServiceManager {

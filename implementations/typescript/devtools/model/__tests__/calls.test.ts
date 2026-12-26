@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { EnvelopeKind } from '../../../src/router/shared/constants';
+import { EnvelopeKind } from '../../../src/envelope/constants';
 import { IDS, T0, TRAFFIC } from '../../__tests__/traffic';
 import type { ActivityRecord, ICallRecord, IEnvelopeRecord } from '../../messages';
 import { createCallBook, type ICallBook, NOTIFICATIONS_KEPT } from '../calls';
@@ -77,7 +77,7 @@ test.describe('createCallBook', () => {
     expect(command?.answer?.direction).toBe('tx');
   });
 
-  test('meets a notification’s step with the envelope heard before it, and a subscription’s end by its failure', () => {
+  test("meets a notification's step with the envelope heard before it, and a subscription's end by its failure", () => {
     const counter = callOf(bookOf(TRAFFIC), { callId: IDS.counter });
 
     expect(
@@ -119,7 +119,7 @@ test.describe('createCallBook', () => {
     expect(book.calls[0]?.request).toBeUndefined();
   });
 
-  test('keeps a subscription’s last notifications and counts the others, and its last calls past what it keeps', () => {
+  test("keeps a subscription's last notifications and counts the others, and its last calls past what it keeps", () => {
     const notifications = Array.from(
       { length: NOTIFICATIONS_KEPT + 3 },
       (_, index): IEnvelopeRecord => {

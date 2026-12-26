@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // node --expose-gc implementations/typescript/tools/bench.mjs [--runs 3] [--seconds 3] [--json] [--transcoding] [--filter id-or-name]
-// The README defines bead-bench/1 and the scope of each measurement.
+// docs/maintaining.md defines bead-bench/1 and the scope of each measurement.
 
 import { build } from 'esbuild';
 import { execFileSync, spawn } from 'node:child_process';
@@ -48,17 +48,17 @@ for (let at = 0; at < args.length; at++) {
 
 const entry = `
   export { WebSocket, WebSocketServer } from 'ws';
-  export { createWebSocketClient } from './src/client/websocket-client.ts';
-  export { createWebSocketServer } from './src/server/websocket-server.ts';
-  export { createHTTPClient } from './src/client/http-client.ts';
-  export { createHTTPServer } from './src/server/http-server.ts';
-  export { createClient } from './src/client/client.ts';
-  export { createServer } from './src/server/server.ts';
-  export { createMemoryTransportClient } from './src/transport/client/memory-transport-client.ts';
-  export { createMemoryTransportServer } from './src/transport/server/memory-transport-server.ts';
-  export { EnvelopeKind, SERVER_FAILURES } from './src/router/shared/constants.ts';
-  export { readEnvelope, writeEnvelope } from './src/router/shared/envelope.ts';
-  export { PAYLOAD_CODECS } from './src/router/shared/payloads.ts';
+  export { createWebSocketClient } from './src/websocket/websocket-client.ts';
+  export { createWebSocketServer } from './src/websocket/websocket-server.ts';
+  export { createHTTPClient } from './src/http/http-client.ts';
+  export { createHTTPServer } from './src/http/http-server.ts';
+  export { createClient } from './src/client.ts';
+  export { createServer } from './src/server.ts';
+  export { createMemoryTransportClient } from './src/memory/memory-transport-client.ts';
+  export { createMemoryTransportServer } from './src/memory/memory-transport-server.ts';
+  export { EnvelopeKind, SERVER_FAILURES } from './src/envelope/constants.ts';
+  export { readEnvelope, writeEnvelope } from './src/envelope/envelope.ts';
+  export { PAYLOAD_CODECS } from './src/envelope/payloads.ts';
   export { InteropClient } from './interop/generated/interop_bead.ts';
   export { offerInterop } from './interop/handlers.ts';
   export { fromBinary, fromJsonString, toBinary, toJsonString } from '@bufbuild/protobuf';
@@ -423,7 +423,7 @@ const notifications = async (connection, reader, { transport }) => {
     if (!sending && durations.length === sent) {
       drained.resolve();
     }
-  })();
+  });
   try {
     const started = performance.now();
     const end = started + options.seconds * 1_000;
@@ -469,7 +469,7 @@ const notifications = async (connection, reader, { transport }) => {
 const transfer = async (connection, transport) => {
   const body = 'x'.repeat(TRANSFER_SIZE);
   const call = () => {
-    return connection.interop.echo(body)({ timeout: 30_000 });
+    return connection.interop.echo(body, { timeout: 30_000 });
   };
   if ((await call()) !== body) {
     throw new Error('large echo differs from its payload');
@@ -578,7 +578,7 @@ try {
           await calls(
             (body) => {
               return () => {
-                return connection.interop.echo(body)();
+                return connection.interop.echo(body);
               };
             },
             { scenario, transport }
@@ -606,7 +606,7 @@ try {
         const dimensions = { scenario: 'local', transport: 'memory' };
         await calls((body) => {
           return () => {
-            return connection.interop.echo(body)();
+            return connection.interop.echo(body);
           };
         }, dimensions);
         await calls(
@@ -615,7 +615,7 @@ try {
               const client = memoryClientOf(reader);
               try {
                 await client.connect({ server: connection.server.transport });
-                return await new reader.InteropClient(client).echo(body)();
+                return await new reader.InteropClient(client).echo(body);
               } finally {
                 await client[Symbol.asyncDispose]();
               }

@@ -571,7 +571,39 @@ test("reads init's choices, a contract's version, a source's contract, each tran
   ).toMatchObject({ init: { beadc: '0.18.0', name: 'station' }, contract: { version: '0.1.0' } });
 });
 
-test('refuses a wiring on two outputs, a transport of it with no kind and two that listen of one type, in the order it reads them', () => {
+test('takes a wiring on each output of a file, and holds each to its own transports', () => {
+  const of = (kind: string): string => {
+    return [
+      'version: 1',
+      'source:',
+      '  proto: [proto]',
+      'outputs:',
+      ...['gen', 'other'].flatMap((out, at) => {
+        return [
+          '  - language: typescript',
+          `    out: ${out}`,
+          '    server:',
+          '      transports:',
+          `        webSocket: {${at === 0 ? ' kind: websocket ' : kind}}`,
+          '    wiring: {}',
+        ];
+      }),
+      '',
+    ].join('\n');
+  };
+  const details = { folder: '/work', path: path.posix };
+
+  expect(
+    parseConfig(of(' kind: websocket '), details).outputs?.map((output) => {
+      return output.wiring;
+    })
+  ).toEqual([true, true]);
+  expect(() => {
+    return parseConfig(of(''), details);
+  }).toThrow(/outputs\[1\]\.server.*webSocket names no kind.*\(WIRING_KIND_MISSING\)/u);
+});
+
+test('refuses a transport of a wiring with no kind and two that listen of one type, in the order it reads them', () => {
   const folder = '/work';
   const posix = path.posix;
   const output = (sides: string, out = 'gen'): string => {
@@ -596,9 +628,6 @@ test('refuses a wiring on two outputs, a transport of it with no kind and two th
   };
   const webSocket = '        webSocket: { kind: websocket }\n';
 
-  expect(
-    refusalOf(of(`${output(server(webSocket))}${output(server(webSocket), 'other')}`))
-  ).toMatch(/outputs\[1\]\.wiring: .*\(WIRING_TWICE\): several services in one folder are ahead/u);
   expect(refusalOf(of(output(server('        webSocket: {}\n'))))).toMatch(
     /webSocket names no kind.*\(WIRING_KIND_MISSING\)/u
   );

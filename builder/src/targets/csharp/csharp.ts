@@ -25,6 +25,7 @@ import {
   FileDescriptorSetSchema,
 } from '@bufbuild/protobuf/wkt';
 
+import { foundOf } from '../../descriptors.ts';
 import {
   type IServiceEntry,
   LEGACY_REQUIRED_FEATURE,
@@ -32,10 +33,11 @@ import {
 } from '../../model/blueprint.ts';
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
 import { cutOf, type TransportKind } from '../../model/selection.ts';
+import { bindsMessages, serviceModelOf } from '../../model/service.ts';
+import { wiringModelOf } from '../../model/wiring.ts';
 import { csharpPathOf, protocPin } from '../../protoc.ts';
 import { csharpNamespaceOf } from '../names.ts';
 import {
-  bindsMessages,
   DEPRECATION_ID,
   headerOf,
   type IGeneratedFile,
@@ -118,22 +120,10 @@ export const csharpTarget: ITarget<ICSharpOptions> = Object.freeze({
     const registry = set === undefined ? undefined : createFileRegistry(set);
     const rules = judgedMessagesOf(blueprint);
     const descOf = (fullName: string): DescMessage => {
-      const message = registry?.getMessage(fullName);
-
-      if (message === undefined) {
-        throw new Error(`${fullName}: no message of buf's set`);
-      }
-
-      return message;
+      return foundOf(registry?.getMessage(fullName), fullName);
     };
     const messageOf = (fullName: string): string => {
-      const type = types.get(fullName);
-
-      if (type === undefined) {
-        throw new Error(`${fullName}: no message of buf's set`);
-      }
-
-      return type;
+      return foundOf(types.get(fullName), fullName);
     };
     // a file a `.proto` file, or a service with no `proto` member: never two sources in one, so
     // `generate` sees, and refuses, two files at one path
@@ -190,11 +180,9 @@ export const csharpTarget: ITarget<ICSharpOptions> = Object.freeze({
         ...services.flatMap((service) => {
           return [
             '',
-            ...printService(service, {
+            ...printService(serviceModelOf(service, cut), {
               messageOf,
               validators: validators.classes,
-              served: cut.served?.get(service.serviceName),
-              called: cut.called?.get(service.serviceName),
             }),
           ];
         }),
@@ -203,7 +191,7 @@ export const csharpTarget: ITarget<ICSharpOptions> = Object.freeze({
         '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
         'file static class GeneratedCodeContract',
         '{',
-        '    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion7;',
+        '    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;',
         '}',
         '',
       ];
@@ -251,10 +239,7 @@ export const csharpTarget: ITarget<ICSharpOptions> = Object.freeze({
                 source: sourceNameOf(input.sources, first.proto?.file),
                 marker: GENERATED_MARKER,
               })}${printCSharpWiring({
-                services: blueprint.services,
-                served: cut.served,
-                called: cut.called,
-                wiring: cut.wiring,
+                model: wiringModelOf(cut, cut.wiring),
                 namespace: firstFile.namespace,
                 namespaceOf: namespaceOfService,
               }).join('\n')}`,

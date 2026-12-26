@@ -6,7 +6,7 @@
     "taken reads held from the built limits; refused names the first limit or rule that fails.",
     "takesJwt builds the side with a JWT to take or present, a gateway under bearer-jwt among them, so 12.2's floor applies; messageBytes is the message bound a WebSocket facade is given (15.3); beside gives one option of a facade's transport, or of a gateway's own, which its limits come before; ceilings are the transport's gauges' ceilings, read back unstarted on a taken facade case."
   ],
-  "specVersion": "0.22.0",
+  "specVersion": "0.23.0",
   "ranges": [
     {
       "limit": "bufferedBytesBudget",

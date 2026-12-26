@@ -6,12 +6,12 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 
 use super::{locked, token};
-use crate::constants::{ProtocolCode, RouterSide};
-use crate::envelope::{Credential, RequestHeader};
-use crate::failure::Failure;
-use crate::router::admissions::{
+use crate::credentials::admissions::{
     BeforeRequest, require_credential, require_session, share_leg_b_session,
 };
+use crate::envelope::constants::{ProtocolCode, RouterSide};
+use crate::envelope::{Credential, RequestHeader};
+use crate::failures::failure::Failure;
 use crate::router::core::{AdmissionRequest, Carried};
 use crate::router::types::CallSession;
 use crate::testing::core_port::scripted_header;
@@ -262,7 +262,7 @@ fn hands_before_request_the_connection_the_header_and_the_calls_session_alone_ne
 // built unless its refusal is one of the two of its own side, and no value but a failure is given
 #[tokio::test]
 async fn is_one_of_the_two_admission_failures_of_the_tables_own_side_and_nothing_else() {
-    use crate::constants::ProtocolCode;
+    use crate::envelope::constants::ProtocolCode;
     use crate::router::relay::RelayOptions;
     use crate::router::server::{RouterServer, RouterServerOptions};
     use crate::testing::SteppingClock;
@@ -286,7 +286,8 @@ async fn is_one_of_the_two_admission_failures_of_the_tables_own_side_and_nothing
         built(Failure::protocol(code, RouterSide::Server))
             .expect("an admission failure of its own side")
             .dispose()
-            .await;
+            .await
+            .expect("disposed");
     }
 
     // the other side's, another code, or the procedure's own
@@ -314,7 +315,7 @@ fn throws_what_the_admission_throws() {
         .expect_err("what it panicked with");
 
     assert!(
-        matches!(&thrown, crate::errors::ResolverError::Other(error) if error.to_string() == "an admission panicked: no admission today"),
+        matches!(&thrown, crate::failures::errors::ResolverError::Other(error) if error.to_string() == "an admission panicked: no admission today"),
         "{thrown:?}"
     );
 }

@@ -1,11 +1,11 @@
 //! A retained OPAQUE scheme has no token, and cannot become a wire credential.
 
 use super::{request, result};
-use crate::constants::{CredentialScheme, ProtocolCode, RouterSide};
+use crate::credentials::session_token::SessionToken;
+use crate::envelope::constants::{CredentialScheme, ProtocolCode, RouterSide};
 use crate::envelope::{
     Credential, EnvelopeHeader, FailureHeader, header_bytes_of, read_header, write_header,
 };
-use crate::session_token::SessionToken;
 
 fn headers(credential: &Credential) -> [EnvelopeHeader; 3] {
     [

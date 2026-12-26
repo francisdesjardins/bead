@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { CallEnding, createMetricsRegistry } from '../../src/router/shared/metrics-registry';
+import {
+  CallEnding,
+  createMetricsRegistry,
+  type IMetricsRegistryInternal,
+} from '../../src/debug/metrics-registry';
 import { answeredOf, metricsOf, quantileOf, samplesOf } from '../exposition';
 
 // helpers
@@ -25,7 +29,7 @@ const STATS = Object.freeze({
 
 /** A server's registry that answered `read` three times, one of them refused, and notified. */
 const answeredExposition = (): string => {
-  const registry = createMetricsRegistry();
+  const registry = createMetricsRegistry() as IMetricsRegistryInternal;
   const server = registry.attach('server');
   const read = server.declareResolver(READ, { notifies: false });
   const counter = server.declareResolver(COUNTER, { notifies: true });
@@ -90,7 +94,7 @@ test.describe('quantileOf', () => {
 });
 
 test.describe('metricsOf', () => {
-  test('gives each procedure’s calls, outcomes and durations, its subscriptions’ on its request, and leaves out what it is told to', () => {
+  test("gives each procedure's calls, outcomes and durations, its subscriptions' on its request, and leaves out what it is told to", () => {
     const rows = metricsOf(answeredExposition(), ['stats']);
     const read = rows.find(({ procedure }) => {
       return procedure === 'read';
@@ -118,7 +122,7 @@ test.describe('metricsOf', () => {
   });
 
   test('sorts by procedure and by type, made before answered', () => {
-    const registry = createMetricsRegistry();
+    const registry = createMetricsRegistry() as IMetricsRegistryInternal;
     const clock = Object.freeze({
       procedureId: 11,
       procedureName: 'clock',
@@ -141,7 +145,7 @@ test.describe('metricsOf', () => {
 });
 
 test.describe('answeredOf', () => {
-  test('sums every procedure’s calls answered, their mean and their median, in milliseconds', () => {
+  test("sums every procedure's calls answered, their mean and their median, in milliseconds", () => {
     const answered = answeredOf(metricsOf(answeredExposition(), []));
 
     expect(answered.count).toBe(4);

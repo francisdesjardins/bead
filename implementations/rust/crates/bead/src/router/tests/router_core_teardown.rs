@@ -8,14 +8,14 @@ use tokio::sync::oneshot;
 
 use super::locked;
 use super::router_core_requester::{limits, pattern};
-use crate::constants::RouterSide;
-use crate::duration::NEVER;
+use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions};
 use crate::envelope::Envelope;
-use crate::errors::CallError;
-use crate::metrics::{MetricsRegistry, MetricsRegistryOptions};
+use crate::envelope::constants::RouterSide;
+use crate::failures::errors::CallError;
 use crate::router::core::{self as router_core, Handler};
 use crate::router::requester;
 use crate::router::types::{Gauges, RouterAnswer, Signal, SignalReason};
+use crate::runtime::duration::NEVER;
 use crate::testing::core_port::{Peer, completed, request_of, scripted_header};
 use crate::testing::pair::echo;
 
@@ -114,7 +114,7 @@ async fn close_awaiting((forward, incoming): (bool, u32)) -> usize {
                         forwards_credentials: false,
                         notifies: false,
                     },
-                    Some(&metrics),
+                    (Some(&metrics), &state.core.disposal),
                 ),
             )
             .expect("echo registered");

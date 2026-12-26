@@ -5,15 +5,15 @@
 
 import { fromBinary, toBinary } from '@bufbuild/protobuf';
 import type { GivenOf, ValueOf } from '../service/descriptors';
-import { FailureScope, LIMIT_DEFAULTS, ProtocolCode } from '../router/shared/constants';
-import { FailureError } from '../router/shared/errors';
-import { PAYLOAD_CODECS } from '../router/shared/payloads';
-import { ProgrammerError } from '../transport/shared/errors';
-import { isFieldValue } from '../transport/client/transport-client';
-import { PLATFORM_CLOCK } from '../transport/shared/clock';
-import { createUndiciDialer, loopbackFailureOf } from '../transport/shared/loopback';
-import { isHostName, isLoopbackUrl, isSecureUrl } from '../transport/shared/secure';
-import { isNode } from '../transport/shared/tls';
+import { FailureScope, LIMIT_DEFAULTS, ProtocolCode } from '../envelope/constants';
+import { FailureError } from '../failures/errors';
+import { PAYLOAD_CODECS } from '../envelope/payloads';
+import { credentialRefusal, ProgrammerError } from '../transport/errors';
+import { isFieldValue } from '../transport/field-value';
+import { PLATFORM_CLOCK } from '../runtime/clock';
+import { createUndiciDialer, loopbackFailureOf } from '../net/loopbacks';
+import { isHostName, isLoopbackUrl, isSecureUrl } from '../net/security';
+import { isNode } from '../net/tls';
 import { base64Of, createJsonForm } from './json-form';
 import type { HttpPayload, IHttpRouteInit } from './routes';
 
@@ -449,9 +449,7 @@ export const createHTTPCaller = (
     }
 
     if (credential !== undefined && !isFieldValue(credential)) {
-      throw new ProgrammerError(
-        'a credential holds visible ASCII, spaces and tabs alone, none first or last'
-      );
+      throw credentialRefusal();
     }
 
     const authorization = credential === '' ? undefined : credential;

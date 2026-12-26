@@ -6,7 +6,7 @@
 
 // definition
 
-export const GENERATED_CODE_SUPPORTS_VERSION_7 = true;
+export const GENERATED_CODE_SUPPORTS_VERSION_11 = true;
 
 export const PAYLOAD_CODECS = Object.freeze({ raw: {}, text: {}, json: {} });
 
@@ -20,6 +20,22 @@ export const commandOf = <Init>(init: Init): Init => {
 
 export const failuresOf = <Codes>(_serviceId: number, codes: Codes): Codes => {
   return codes;
+};
+
+/** Each definer gives its resolver back, as the layer's do. */
+export const definersOf = (): ((procedures: object) => object) => {
+  return (procedures) => {
+    return Object.fromEntries(
+      Object.keys(procedures).map((name) => {
+        return [
+          name,
+          (resolver: unknown): unknown => {
+            return resolver;
+          },
+        ];
+      })
+    );
+  };
 };
 
 export const createServiceServer = (): object => {

@@ -7,10 +7,10 @@ use bytes::Bytes;
 use super::server::{Served, first, second};
 use super::{answered, options_of};
 use crate::RouterRequest;
-use crate::constants::ProtocolCode;
+use crate::envelope::constants::ProtocolCode;
 use crate::envelope::{Credential, Envelope};
-use crate::errors::{CallError, ProgrammerError};
-use crate::failure::FailureOrigin;
+use crate::failures::errors::{CallError, ProgrammerError};
+use crate::failures::failure::FailureOrigin;
 use crate::router::server::{Call, RouterServerOptions};
 use crate::router::types::{ConnectionHandle, RequestCredential};
 use crate::testing::pair::echo;
@@ -100,7 +100,7 @@ async fn fails_a_command_presenting_elsewhere_over_a_transport_that_carries_none
         assert_eq!(header.credential, Some(credential));
         assert!(payload.is_empty());
     }
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
     for call in [jwt, elsewhere] {
         assert!(matches!(
             answered(call).await,
@@ -124,5 +124,5 @@ async fn refuses_a_command_presenting_a_jwt_with_no_token_an_elsewhere_that_give
     served.settle().await;
     assert_eq!(served.transport.take(), Vec::new());
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }

@@ -7,9 +7,9 @@ use tokio::sync::oneshot;
 
 use super::locked;
 use super::router_core_sessions::{handler, request};
-use crate::constants::RouterSide;
+use crate::envelope::constants::RouterSide;
 use crate::envelope::{CancelHeader, Envelope};
-use crate::errors::ResolverError;
+use crate::failures::errors::ResolverError;
 use crate::router::core as router_core;
 use crate::router::types::{RouterAnswer, RouterLimitsOptions, SignalReason};
 use crate::testing::core_port::{Peer, completed};
@@ -45,8 +45,11 @@ async fn forget_a_call_its_requester_cancels_then_abort_its_signal_nothing_answe
     });
     peer.owner
         .run(move |state| {
-            router_core::register_resolver(&state.core.resolvers, (&echo(), resolver, None))
-                .expect("the cancellable resolver");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&echo(), resolver, (None, &state.core.disposal)),
+            )
+            .expect("the cancellable resolver");
         })
         .await
         .expect("the resolver installed");

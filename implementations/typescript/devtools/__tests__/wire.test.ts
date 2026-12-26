@@ -1,11 +1,7 @@
 import { expect, test } from '@playwright/test';
-import {
-  CredentialScheme,
-  FailureScope,
-  ProtocolCode,
-} from '../../src/router/client/router-client';
-import { EnvelopeKind } from '../../src/router/shared/constants';
-import { writeEnvelope } from '../../src/router/shared/envelope';
+import { CredentialScheme, FailureScope, ProtocolCode } from '../../src/router/router-client';
+import { EnvelopeKind } from '../../src/envelope/constants';
+import { writeEnvelope } from '../../src/envelope/envelope';
 import { bytesOfContent, isBeadType, readBody } from '../wire';
 
 // helpers
@@ -58,7 +54,7 @@ const batchOf = (...envelopes: Uint8Array[]): Uint8Array => {
 // definition
 
 test.describe('isBeadType', () => {
-  test('knows Bead’s media type, its parameters and its case aside', () => {
+  test("knows Bead's media type, its parameters and its case aside", () => {
     expect(isBeadType('application/prs.bead')).toBe(true);
     expect(isBeadType('Application/PRS.Bead; charset=binary')).toBe(true);
     expect(isBeadType('application/json')).toBe(false);
@@ -77,7 +73,7 @@ test.describe('bytesOfContent', () => {
 });
 
 test.describe('readBody', () => {
-  test('reads a POST’s body as one envelope, its credential by its scheme alone', () => {
+  test("reads a POST's body as one envelope, its credential by its scheme alone", () => {
     const reading = readBody(REQUEST, 'envelope');
 
     expect(reading).toEqual({

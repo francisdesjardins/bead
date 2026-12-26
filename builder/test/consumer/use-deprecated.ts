@@ -14,11 +14,13 @@ import {
   OldCommentsClient,
   OldCommentsProcedures,
   type OldCommentsResolvers,
+  oldCommentsDefiners,
 } from '../golden/typescript/bead/comments/v1/comments_bead.ts';
 import {
   GreeterClient,
   GreeterProcedures,
   type GreeterResolvers,
+  greeterDefiners,
   GreeterServer,
   type GreeterWindows,
 } from '../golden/typescript/bead/messages/v1/messages_bead.ts';
@@ -26,6 +28,7 @@ import {
 // types
 
 declare const beadClient: ConstructorParameters<typeof GreeterClient>[0];
+declare const connectionHandle: Parameters<GreeterServer['to']>[0];
 
 // definition
 
@@ -83,19 +86,22 @@ export const implementerUses = (): readonly unknown[] => {
 
   return [
     // reported: `name` is deprecated. No replacement is named.
-    server.command.name,
+    server.to(connectionHandle).command.name,
     // reported: `watch` is deprecated. Use sayHello.
     server.notify.watch,
   ];
 };
 
-/** A resolver by its key, and a window by its key. */
+/** A resolver by its key, a definer by its key, and a window by its key. */
 export const resolvers: Partial<GreeterResolvers> = {
   // reported: `watch` is deprecated. Use sayHello.
   watch: async (request, response) => {
     await response({ name: request.payload.name });
   },
 };
+
+// reported: `watch` is deprecated. Use sayHello.
+export const definer: unknown = greeterDefiners().watch;
 
 // reported: `watch` is deprecated. Use sayHello.
 export const windows: GreeterWindows = { watch: 5 };
@@ -107,6 +113,9 @@ export const serviceUses = (): readonly unknown[] => {
   // reported: `OldCommentsResolvers` is deprecated. Use CommentsService.
   const escapes: OldCommentsResolvers['escapes'] | undefined = undefined;
 
+  // reported: `oldCommentsDefiners` is deprecated. Use CommentsService.
+  const definers = oldCommentsDefiners();
+
   // reported: `OldCommentsProcedures` is deprecated. Use CommentsService.
-  return [old, escapes, OldCommentsProcedures];
+  return [old, escapes, definers, OldCommentsProcedures];
 };

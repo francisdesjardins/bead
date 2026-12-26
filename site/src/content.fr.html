@@ -3,44 +3,46 @@
     <p class="eyebrow">bead {{fact of="version"}} · spécification {{fact of="spec"}} · dispositions 0xA1 et 0xB1</p>
     <h1>Bead</h1>
     <p class="lede">
-      Un contrat typé pour les équipes qui s’appellent en TypeScript, en C# et en Rust, depuis un
+      Un contrat typé pour les équipes qui s'appellent en TypeScript, en C# et en Rust, depuis un
       navigateur, un service ou un appareil derrière un courtier MQTT.
     </p>
     <p class="intro">
       Un service se déclare une fois, dans un <code>.proto</code>. <code>beadc</code> en génère le
-      serveur et le client typés dans chaque langage. Une passerelle qu’offre chaque côté sert les
+      serveur et le client typés dans chaque langage. Une passerelle qu'offre chaque côté sert les
       mêmes procédures en HTTP et en JSON, pour les équipes qui ne parlent pas Bead. Une
       spécification tient les côtés à un même comportement, et chacun joue ses fichiers de
-      conformance. La liaison AMQP 1.0 du côté Rust est à venir, et avec elle les cas d’AMQP 1.0
+      conformance. La liaison AMQP 1.0 du côté Rust est à venir, et avec elle les cas d'AMQP 1.0
       de ces fichiers. La matrice de support liste chaque endroit où les côtés diffèrent encore.
     </p>
   </header>
   <section id="statut" class="status" data-toc="Où en est Bead">
     <h2 id="methode-h">Où en est Bead</h2>
     <p>
-      Bead est le projet d’une personne, mené au rythme de son auteur. Il n’a pas atteint 1.0.0, et
-      il n’a pas tourné en production. Il n’est pas offert comme un produit dont dépendre. C’est une
-      vision du protocole propre à une entreprise. Une équipe reprend Bead en entier et le fait sien,
-      protocole compris. L’équipe change la spécification selon ses besoins, et les fichiers de
-      conformance et <a href="{{blob path="docs/maintaining.md"}}">la méthode</a> tiennent les
-      implantations de Bead à un même comportement. Cette méthode est dans le dépôt, avec ses
-      portes, <a href="{{tree path=".claude/workflows"}}">ses workflows</a> et les consignes de ses
-      agents, si bien qu’une équipe peut poursuivre Bead avec un agent.
+      Bead est une expérience, pour voir jusqu'où peuvent aller un protocole binaire sur mesure et
+      un seul fichier <code>.proto</code>. C'est le projet d'une personne, mené au rythme de son
+      auteur. Il n'a pas atteint 1.0.0, et il n'a pas tourné en production. Il n'est pas offert
+      comme un produit dont dépendre. C'est une vision du protocole propre à une entreprise. Une
+      équipe reprend Bead en entier et le fait sien, protocole compris. L'équipe change la
+      spécification selon ses besoins, et les fichiers de conformance et
+      <a href="{{blob path="docs/maintaining.md"}}">la méthode</a> tiennent les implantations de
+      Bead à un même comportement. Cette méthode est dans le dépôt, avec ses portes,
+      <a href="{{tree path=".claude/workflows"}}">ses workflows</a> et les consignes de ses agents,
+      si bien qu'une équipe peut poursuivre Bead avec un agent.
     </p>
     <p id="methode-agents">
       Les idées, les valeurs du projet, la conception du protocole et les décisions sont de son
       auteur, ainsi que les premières versions du côté TypeScript. Une bonne part du reste a été
-      écrite par des agents d’IA sous les portes du dépôt : les autres implantations, le
+      écrite par des agents d'IA sous les portes du dépôt : les autres implantations, le
       générateur, une grande partie de ce qui a changé depuis du côté TypeScript, et bien des
       lectures que la spécification fait des normes. Ces lectures et les idiomes de chaque langage
       ont été vérifiés par les tests, les rondes de conception et les revues des agents. Le cœur de
-      Bead, sa sécurité et sa lecture des normes qu’il suit n’ont été revus par personne qui ait les
+      Bead, sa sécurité et sa lecture des normes qu'il suit n'ont été revus par personne qui ait les
       connaissances pour en juger ; une équipe qui le reprend le revoit comme son propre code.
     </p>
     <p id="methode">
       Sur <a href="https://francisdesjardins.ca/?lng=fr#method">francisdesjardins.ca</a>, son auteur
-      raconte comment Bead se fait : l’expérience derrière cette méthode, et ce qu’elle montre
-      jusqu’ici.
+      raconte comment Bead se fait : l'expérience derrière cette méthode, et ce qu'elle montre
+      jusqu'ici.
     </p>
   </section>
   <div class="invite invite-open">
@@ -50,7 +52,7 @@
       <a href="https://github.com/francisdesjardins/bead">Le code sur GitHub</a>
     </div>
     <p>
-      Une page avec un bouton par genre d’appel, et chaque appel noté avec ses enveloppes. Son
+      Une page avec un bouton par genre d'appel, et chaque appel noté avec ses enveloppes. Son
       serveur tourne dans le navigateur, dans un Web Worker.
     </p>
   </div>
@@ -61,9 +63,9 @@
   <p class="gist">
     Bead est un protocole binaire pour les appels entre un client et un serveur. Une requête
     reçoit son résultat ou son échec, un abonnement ses notifications, et le serveur peut appeler
-    son client à son tour. Une grosse charge part en morceaux, et un appel s’annule en cours de
-    route. Chaque enveloppe s’ouvre sur le même préfixe de 8 octets. Le préfixe donne la longueur
-    de l’en-tête, jamais celle de l’enveloppe : c’est le transport qui délimite chaque enveloppe.
+    son client à son tour. Une grosse charge part en morceaux, et un appel s'annule en cours de
+    route. Chaque enveloppe s'ouvre sur le même préfixe de 8 octets. Le préfixe donne la longueur
+    de l'en-tête, jamais celle de l'enveloppe : c'est le transport qui délimite chaque enveloppe.
     Voici une requête entière, octet par octet.
   </p>
   {{bytes of="request" hero="true"}}
@@ -76,24 +78,27 @@
   </ul>
   <p class="space">
     Une fois que <code>beadc</code> a <a href="#implantations-beadc">généré</a> le serveur et le
-    client d’un service, il reste à écrire les résolveurs, les admissions et les appels, ici abrégés de
-    <a href="{{tree path="examples/hello"}}"><code>examples/hello</code></a> :
+    client d'un service, il reste à écrire les résolveurs, les admissions, les appels et un
+    <code>main</code>. Le code ci-dessous est adapté de
+    <a href="{{tree path="examples/hello"}}"><code>examples/hello</code></a>. Il joint à la main le
+    serveur et le client à leurs transports, là où l'exemple emploie le câblage qu'écrit
+    <code>beadc</code>.
   </p>
   {{code of="hello"}}
-  <p class="space">Les questions qu’une équipe pose avant d’adopter Bead, chacune avec sa réponse plus bas :</p>
+  <p class="space">Les questions qu'une équipe pose avant d'adopter Bead, chacune avec sa réponse plus bas :</p>
   <ol>
     <li>
       <a href="#contrat">Nos équipes, dans trois langages, peuvent-elles partager un même contrat typé ?</a>
     </li>
     <li>
-      <a href="#transcodage">Une équipe qui n’adopte pas Bead peut-elle quand même appeler nos services ?</a>
+      <a href="#transcodage">Une équipe qui n'adopte pas Bead peut-elle quand même appeler nos services ?</a>
     </li>
     <li>
-      <a href="#versions">Qu’est-ce qui casse quand le contrat change, et comment le savoir avant de déployer ?</a>
+      <a href="#versions">Qu'est-ce qui casse quand le contrat change, et comment le savoir avant de déployer ?</a>
     </li>
     <li><a href="#transports">Quel transport pour quelle partie de notre système ?</a></li>
     <li>
-      <a href="#implantations">Chaque côté se comporte-t-il de la même façon, jusqu’aux échecs et aux délais ?</a>
+      <a href="#implantations">Chaque côté se comporte-t-il de la même façon, jusqu'aux échecs et aux délais ?</a>
     </li>
     <li><a href="#debogage">Quand un appel échoue, comment voir ce qui est passé ?</a></li>
     <li>
@@ -101,7 +106,7 @@
     </li>
   </ol>
   <p>
-    Chaque section donne d’abord l’essentiel, et les plus longs détails sont repliés sous un
+    Chaque section donne d'abord l'essentiel, et les plus longs détails sont repliés sous un
     triangle. Après les questions vient <a href="#protocole">le protocole en détail</a>.
   </p>
 </section>
@@ -109,7 +114,7 @@
 <section id="pourquoi" data-toc="Où Bead diffère">
   <h2 id="pourquoi-h">Où Bead diffère, et où il ne diffère pas</h2>
   <p class="gist">
-    Bead n’invente pas le contrat typé, et il n’est pas seul à en porter un jusqu’au navigateur. Il
+    Bead n'invente pas le contrat typé, et il n'est pas seul à en porter un jusqu'au navigateur. Il
     diffère sur quatre points précis.
   </p>
   <ul class="rules">
@@ -124,27 +129,26 @@
     <li>
       <strong>Un courtier est un transport de plus</strong
       ><span>Sur MQTT 5 de tous les côtés, et sur AMQP 1.0 avec RabbitMQ 4 côtés TypeScript et C#,
-        les deux bouts gardent l’API qu’ils ont sur un WebSocket.</span>
+        les deux bouts gardent l'API qu'ils ont sur un WebSocket.</span>
     </li>
     <li>
       <strong>Un même crédit cadence un abonnement comme un transfert</strong
-      ><span>Un client qui le demande ne prend des notifications qu’aussi vite qu’il les traite. Ce
-        qui attend peut se garder par clé, si bien qu’un état garde sa dernière valeur.</span>
+      ><span>Un client qui le demande ne prend des notifications qu'aussi vite qu'il les traite. Ce
+        qui attend peut se garder par clé, si bien qu'un état garde sa dernière valeur.</span>
     </li>
     <li>
       <strong>Les fichiers de conformance sont la forme exécutable de la spécification</strong
-      ><span>Chaque côté joue ces fichiers plutôt qu’une copie à lui. Là où un côté ne joue pas une
-        entrée, une ligne de la matrice de support dit pourquoi. La liaison AMQP 1.0 du côté Rust
-        est à venir, et avec elle les cas d’AMQP 1.0 de ces fichiers.</span>
+      ><span>Chaque côté joue ces fichiers plutôt qu'une copie à lui. Là où un côté ne joue pas une
+        entrée, une ligne de la matrice de support dit pourquoi.</span>
     </li>
   </ul>
   <p class="space">
-    Le guide d’architecture place Bead
+    Le guide d'architecture place Bead
     <a href="{{blob path="docs/guides/architecture-overview.md"}}#bead-beside-grpc-web-connect-and-signalr">à côté de gRPC-Web, Connect et SignalR</a>.
-    Son tableau cite ou résume les pages propres aux trois autres projets. Parmi ce qui manque à Bead à
-    côté d’eux : aucun registre de paquets ne porte ses bibliothèques, et il parle moins de langages
-    que Connect. Chaque version joint les bibliothèques TypeScript et C# à sa GitHub Release, et le
-    côté Rust se prend par son tag Git. Après une connexion perdue, l’application demande la
+    Son tableau cite ou résume les pages propres aux trois autres projets. Il manque à Bead une
+    partie de ce qu'ils ont. Aucun registre de paquets ne porte ses bibliothèques, et il parle moins
+    de langages que Connect. Chaque version joint les bibliothèques TypeScript et C# à sa GitHub Release, et le
+    côté Rust se prend par son tag Git. Après une connexion perdue, l'application demande la
     reconnexion, puis se réabonne ; le client de SignalR peut se reconnecter seul.
   </p>
 </section>
@@ -159,39 +163,39 @@
   </p>
   <p>
     Une équipe écrit le <code>.proto</code> avec les options de Bead, un <code>beadc.yaml</code>,
-    les résolveurs, les admissions et les appels. Pour commencer, <code>beadc init</code> écrit, dans
-    le langage et sur le transport qu’on lui donne, un service qui compile, démarre et répond. Le contrat qu’il écrit a une seule procédure, <code>Echo</code>,
-    qui répond par le texte de sa requête. Pour toute autre procédure, comme celles d’un contrat que
-    l’équipe nomme avec <code class="flag">--contract</code>, il écrit un résolveur qui fait échouer son appel
-    tant que l’équipe ne l’a pas écrit. <code>beadc</code> écrit le reste, dans chaque langage : les messages, le serveur et le client
+    les résolveurs, les admissions, les appels et un <code>main</code>. Pour commencer, <code>beadc init</code> écrit, dans
+    le langage et sur le transport qu'on lui donne, un service qui compile, démarre et répond. Le contrat qu'il écrit a une seule procédure, <code>Echo</code>,
+    qui répond par le texte de sa requête. Pour toute autre procédure, comme celles d'un contrat que
+    l'équipe nomme avec <code class="flag">--contract</code>, il écrit un résolveur qui fait échouer son appel
+    tant que l'équipe ne l'a pas écrit. <code>beadc</code> écrit le reste, dans chaque langage : les messages, le serveur et le client
     typés, les validateurs et le câblage qui les joint à leurs transports. Pour une passerelle, il
     écrit aussi la table des routes, le document OpenAPI et le client HTTP.
   </p>
   <p>
-    Les règles d’une charge font aussi partie du contrat, écrites avec les options de protovalidate
-    dans le <code>.proto</code> : <a href="#regles">les règles d’une charge</a> montrent comment.
+    Les règles d'une charge font aussi partie du contrat, écrites avec les options de protovalidate
+    dans le <code>.proto</code> : <a href="#regles">les règles d'une charge</a> montrent comment.
   </p>
   <p>
     <a href="{{tree path="examples/hello"}}"><code>examples/hello</code></a> est le même programme
     en TypeScript, en C# et en Rust. Dans la CI, chaque client appelle chaque serveur, et chaque
-    client écrit les mêmes lignes. Pour en démarrer un hors de ce dépôt,
+    client écrit les mêmes lignes. Pour démarrer votre propre projet,
     <a href="{{blob path="docs/guides/getting-started.md"}}">le guide de démarrage</a> bâtit un
-    serveur C# et un client TypeScript à partir d’un dossier vide.
+    serveur C# et un client TypeScript à partir d'un dossier vide.
   </p>
-  <h3 id="implantations-beadc">Généré d’un <code>.proto</code></h3>
+  <h3 id="implantations-beadc">Généré d'un <code>.proto</code></h3>
   <p>
     <code>beadc</code>, le générateur, compile un <code>.proto</code> avec buf et en tire un
-    blueprint. Le blueprint est un fichier JSON qui décrit l’API sans dépendre d’aucun langage.
+    blueprint. Le blueprint est un fichier JSON qui décrit l'API sans dépendre d'aucun langage.
     <code>beadc check</code> le juge par ses règles, et place chaque refus à sa ligne et sa colonne
     dans le <code>.proto</code>. La cible de chaque langage écrit ensuite son code à partir du
     blueprint, et <code>beadc breaking</code> le tient à <a href="#versions">une version
     antérieure</a>. <code>beadc</code> tourne dans une image Docker. Chaque version la publie sur le
     registre de conteneurs de GitHub, attestée et signée. Un contrat donne plusieurs paquets, chacun avec sa sélection de procédures.
-    <a href="/playground/#packages">L’onglet Packages de la démo</a> découpe un blueprint en
+    <a href="/playground/#packages">L'onglet Packages de la démo</a> découpe un blueprint en
     paquets avec le code même de <code>beadc</code>.
   </p>
   <details class="more">
-    <summary>Le chemin jusqu’au code de chaque langage, dessiné</summary>
+    <summary>Le chemin jusqu'au code de chaque langage, dessiné</summary>
     <figure class="figure">
       <figcaption>Du .proto au code de chaque langage</figcaption>
       {{diagram of="builder"}}
@@ -203,52 +207,52 @@
   <h2 id="transcodage-h">Les équipes qui ne parlent pas Bead</h2>
   <p class="gist">
     Une équipe qui ne parle pas Bead appelle les mêmes procédures en HTTP et en JSON, par une
-    passerelle qu’offre chaque côté. Il ne lui faut aucun client Bead : <code>curl</code>, le
-    <code>fetch</code> d’une page, ou un client tiré du document OpenAPI qu’écrit <code>beadc</code>.
+    passerelle qu'offre chaque côté. Il ne lui faut aucun client Bead : <code>curl</code>, le
+    <code>fetch</code> d'une page, ou un client tiré du document OpenAPI qu'écrit <code>beadc</code>.
   </p>
   <p>
     La passerelle est un client de plus du serveur de son application, par le
     <a href="#memoire">transport en mémoire</a>. Chaque échange HTTP tire sa propre connexion Bead,
     fermée quand sa réponse finit. Une session ou un abonnement, que Bead lie à une connexion, reste
     ainsi à un seul appelant. Une connexion partagée prêterait au suivant la session du premier
-    (CWE-441). Les appels de la passerelle passent par le routeur, l’admission, les sessions
+    (CWE-441). Les appels de la passerelle passent par le routeur, l'admission, les sessions
     et les règles du serveur, comme ceux de tout client.
   </p>
   <p>
     Un compagnon de la spécification, <code>spec/transcoding.md</code>, la décrit sous sa propre
     version, {{fact of="transcoding"}}. La passerelle écoute sur son propre port,
-    <code>localhost</code> par défaut, ou se monte dans le serveur web de l’application.
+    <code>localhost</code> par défaut, ou se monte dans le serveur web de l'application.
   </p>
   <p>
-    Par une passerelle, la session d’une connexion finit avec son échange, et aucune commande
-    n’atteint l’appelant. L’appelant ne nomme pas non plus de fenêtre : la passerelle crédite un
+    Par une passerelle, la session d'une connexion finit avec son échange, et aucune commande
+    n'atteint l'appelant. L'appelant ne nomme pas non plus de fenêtre : la passerelle crédite un
     flux dans une fenêtre à elle, 16 par défaut. Chacun de ces trois points est une ligne du
     registre <a href="{{blob path="docs/support.md"}}#leveled-down">« Leveled down »</a> de la
-    matrice de support (§2.5, §2.6 et §8.8 du compagnon). La reprise d’un flux y a aussi sa ligne
-    (§8.3) : les Server-Sent Events l’offrent, et un abonnement Bead ne garde aucune notification
+    matrice de support (§2.5, §2.6 et §8.8 du compagnon). La reprise d'un flux y a aussi sa ligne
+    (§8.3) : les Server-Sent Events l'offrent, et un abonnement Bead ne garde aucune notification
     après sa fin.
   </p>
   <figure class="figure">
-    <figcaption>Une connexion par échange : ce qu’elle tient finit avec lui</figcaption>
+    <figcaption>Une connexion par échange : ce qu'elle tient finit avec lui</figcaption>
     {{diagram of="gateway"}}
   </figure>
   <p class="space">
-    Le justificatif d’un appel est le champ <code>authorization</code> de sa requête. Par défaut,
+    Le justificatif d'un appel est le champ <code>authorization</code> de sa requête. Par défaut,
     la passerelle le présente sous le schéma <code>ELSEWHERE</code>, et le vérificateur du serveur
-    en fait ce que l’application décide. Avec son option <code>authorization</code> à <code>bearer-jwt</code>, elle présente le
-    jeton d’un champ
-    <code>Bearer</code> comme un JWT, que le serveur vérifie. Elle ne lit aucun justificatif d’un
-    cookie ni d’une chaîne de requête.
+    en fait ce que l'application décide. Avec son option <code>authorization</code> à <code>bearer-jwt</code>, elle présente le
+    jeton d'un champ
+    <code>Bearer</code> comme un JWT, que le serveur vérifie. Elle ne lit aucun justificatif d'un
+    cookie ni d'une chaîne de requête.
   </p>
   <p>Un appel avec <code>curl</code> à la passerelle du <a href="#memoire">serveur aux transports joints</a>, sur le port 8081 :</p>
   {{code of="curl" language="shell"}}
   <h3 id="transcodage-routes">Les routes</h3>
   <p>
-    Chaque procédure qu’un client appelle répond à
+    Chaque procédure qu'un client appelle répond à
     <code>POST /api/&lt;Service&gt;/&lt;procédure&gt;</code>. Elle répond aussi à <code>GET</code>
     quand le <code>.proto</code> la marque <code>idempotency_level = NO_SIDE_EFFECTS</code>, la
-    règle du protocole Connect. Ce <code>GET</code> n’existe pas quand la requête tient un champ
-    qu’une chaîne de requête ne peut porter, une map ou un message répété par exemple. Chaque règle
+    règle du protocole Connect. Ce <code>GET</code> n'existe pas quand la requête tient un champ
+    qu'une chaîne de requête ne peut porter, une map ou un message répété par exemple. Chaque règle
     <code>google.api.http</code> de sa méthode ajoute aussi une route REST à côté des routes par
     défaut. Ces règles sont la norme que lisent grpc-gateway et Envoy. Un chemin inconnu reçoit 404,
     une méthode refusée 405.
@@ -258,38 +262,38 @@
     <p>
       Le chemin se lit brut, sans normalisation. Quand deux routes correspondent, un littéral passe
       avant <code>*</code>, et <code>*</code> avant <code>**</code>. Une requête se lie de ses
-      variables, de sa chaîne de requête et de son corps, et un champ que posent deux d’entre eux est
+      variables, de sa chaîne de requête et de son corps, et un champ que posent deux d'entre eux est
       refusé.
-      Une route dont le corps est la requête entière, comme le <code>POST</code> d’une route par
+      Une route dont le corps est la requête entière, comme le <code>POST</code> d'une route par
       défaut, ne prend aucun paramètre de requête. Une requête à une règle <code>PATCH</code> dont le
       corps nomme un champ message reçoit un <code>update_mask</code> des clés de ce corps quand
-      elle n’en pose aucun, comme le veut AIP-134.
+      elle n'en pose aucun, comme le veut AIP-134.
     </p>
     <p>
       <code>beadc</code> écrit la table des routes de chaque côté. Il écrit aussi un
-      document OpenAPI 3.1.1 : des procédures que choisit la <code>gateway</code> d’une sortie, ou
+      document OpenAPI 3.1.1 : des procédures que choisit la <code>gateway</code> d'une sortie, ou
       de tout le blueprint par défaut. Un blueprint donne les mêmes octets, quel que soit ce qui
-      l’écrit. La passerelle le sert à
-      <code>/openapi.json</code>, avec un <code>etag</code>. Les règles d’une charge y sont écrites
+      l'écrit. La passerelle le sert à
+      <code>/openapi.json</code>, avec un <code>etag</code>. Les règles d'une charge y sont écrites
       dans les mots de JSON Schema 2020-12. Les détails sont aux §3, §4 et §11 du compagnon.
     </p>
   </details>
-  <h3 id="transcodage-json">Le JSON d’un message</h3>
+  <h3 id="transcodage-json">Le JSON d'un message</h3>
   <p>
-    Une charge <code>proto</code> s’écrit dans le mapping JSON de protobuf. Une charge
+    Une charge <code>proto</code> s'écrit dans le mapping JSON de protobuf. Une charge
     <code>json</code> passe telle quelle, une <code>text</code> en <code>text/plain</code>, une
     <code>raw</code> en <code>application/octet-stream</code>. Les bibliothèques protobuf courantes
-    ne s’accordent pas sur ce mapping, alors Bead a son propre lecteur et son propre écrivain, de
-    chaque côté. Il écrit une seule forme : aucun blanc, les membres dans l’ordre des numéros de
-    champ, les entrées d’une map triées. Dans la CI, la suite de conformance de protobuf joue ce
+    ne s'accordent pas sur ce mapping, alors Bead a son propre lecteur et son propre écrivain, de
+    chaque côté. Il écrit une seule forme : aucun blanc, les membres dans l'ordre des numéros de
+    champ, les entrées d'une map triées. Dans la CI, la suite de conformance de protobuf joue ce
     mapping de chaque côté par ses tests JSON, et le codec de chaque côté par ses tests binaires.
   </p>
   <h3 id="transcodage-echecs">Un échec, un problème</h3>
   <p>
     La passerelle répond à chaque échec par un problème de la RFC 9457,
     <code>application/problem+json</code>. <code>code</code> et <code>scope</code> portent ce que le
-    fil porte, et <code>detail</code> le détail de l’échec. Le statut dépend de là où l’échec est
-    né : ce que l’appelant peut réparer donne un 4xx, et ce qu’il ne peut pas réparer, dans le
+    fil porte, et <code>detail</code> le détail de l'échec. Le statut dépend de là où l'échec est
+    né : ce que l'appelant peut réparer donne un 4xx, et ce qu'il ne peut pas réparer, dans le
     serveur, dans la passerelle ou entre les deux, un 5xx.
   </p>
   {{statuses}}
@@ -312,9 +316,9 @@
   <p>
     Une requête à une procédure qui notifie ouvre un abonnement quand son <code>accept</code>
     demande <code>text/event-stream</code>. Le résultat part en premier, <code>event: result</code>. Chaque notification suit
-    sans nom d’évènement, pour qu’un <code>EventSource</code> l’entende sur
-    <code>onmessage</code>. L’échec qui finit l’abonnement part en <code>event: failure</code>. La
-    passerelle cadence l’abonnement au rythme où le lecteur prend les évènements, et un lecteur en
+    sans nom d'évènement, pour qu'un <code>EventSource</code> l'entende sur
+    <code>onmessage</code>. L'échec qui finit l'abonnement part en <code>event: failure</code>. La
+    passerelle cadence l'abonnement au rythme où le lecteur prend les évènements, et un lecteur en
     retard tient la file du serveur, jamais la mémoire de la passerelle.
   </p>
   {{code of="events" language="plaintext"}}
@@ -322,7 +326,7 @@
     <summary>Ses portes et ses bornes</summary>
     <p>
       La passerelle juge une requête par les portes du transport HTTP, dans le même ordre. Après
-      celle de l’origine, elle ajoute une porte de Fetch Metadata : une requête sans
+      celle de l'origine, elle ajoute une porte de Fetch Metadata : une requête sans
       <code>origin</code> dont le <code>sec-fetch-site</code> est <code>same-site</code> ou
       <code>cross-site</code> est refusée 403, sauf une navigation <code>GET</code> vers
       <code>/openapi.json</code> ou vers une procédure marquée <code>NO_SIDE_EFFECTS</code>. Un appel attend
@@ -330,12 +334,12 @@
       Une requête abandonnée ferme sa connexion, et le serveur annule ses appels.
     </p>
   </details>
-  <h3 id="transcodage-client">Le client qu’écrit beadc</h3>
+  <h3 id="transcodage-client">Le client qu'écrit beadc</h3>
   <p>
-    Pour une sortie avec <code>gateway</code>, <code>beadc</code> écrit aussi un client typé des
-    routes par défaut des procédures que choisit cette <code>gateway</code> : sur
+    Pour une sortie avec <code>gateway</code>, <code>beadc</code> écrit aussi un client HTTP typé. Il
+    appelle la route par défaut de chaque procédure que choisit cette <code>gateway</code>, sur
     <code>fetch</code> côté TypeScript, sur <code>HttpClient</code> côté C# et sur hyper côté Rust.
-    Le client lit chaque problème comme un échec Bead, et un flux comme une suite asynchrone. L’interop appelle la passerelle de chaque côté
+    Le client lit chaque problème comme un échec Bead, et un flux comme une suite asynchrone. L'interop appelle la passerelle de chaque côté
     avec le client de chacun des autres.
   </p>
 </section>
@@ -343,8 +347,8 @@
 <section id="versions" data-toc="Évoluer sans casser">
   <h2 id="versions-h">Évoluer sans casser</h2>
   <p class="gist">
-    Un contrat change pendant que d’anciens clients tournent encore. <code>beadc breaking</code>
-    dit ce qu’un changement casse avant qu’il parte, et sur le fil chaque octet que la disposition
+    Un contrat change pendant que d'anciens clients tournent encore. <code>beadc breaking</code>
+    dit ce qu'un changement casse avant qu'il parte, et sur le fil chaque octet que la disposition
     <code>0xA1</code> ne définit pas a déjà un sort.
   </p>
   <h3 id="versions-contrat">Votre contrat</h3>
@@ -354,17 +358,18 @@
     ce qui casse : une procédure supprimée, un message remplacé par un autre, une admission
     resserrée, une route masquée. Sous <code>WIRE</code>, un pair bâti sur la version précédente
     doit encore parler avec un pair bâti sur la courante. Sous <code>API</code>, la catégorie par
-    défaut, chaque règle de <code>WIRE</code> tient, et le code écrit contre l’API générée
-    précédente doit en plus encore compiler et vouloir dire la même chose.
+    défaut, chaque règle de <code>WIRE</code> tient, et le code écrit contre l'API générée
+    précédente doit en plus encore compiler et vouloir dire la même chose. Sous l'une comme sous
+    l'autre, un client des routes HTTP de la version précédente doit encore joindre chacune d'elles.
   </p>
   <p>
-    Les identifiants sont pour la vie. Une version garde l’identifiant d’un service et celui d’une
-    procédure, ou réserve celui d’un service ou d’une procédure qu’elle retire, et ne le donne
-    jamais à un autre. Le fil porte l’identifiant, pas le nom.
+    Les identifiants sont pour la vie. Une version garde l'identifiant d'un service et celui d'une
+    procédure, ou réserve celui d'un service ou d'une procédure qu'elle retire, et ne le donne
+    jamais à un autre. Le fil porte l'identifiant, pas le nom.
   </p>
   <h3 id="versions-fil">Le fil</h3>
   <p>
-    Un pair qui ne connaît pas une version plus récente refuse ce qu’il ne lit pas, au lieu de le
+    Un pair qui ne connaît pas une version plus récente refuse ce qu'il ne lit pas, au lieu de le
     lire de travers.
   </p>
   <ul class="rules">
@@ -389,12 +394,12 @@
     </li>
     <li>
       <strong>Les limites</strong
-      ><span>Rien ne les annonce. Ce qui dépasse la limite de l’autre est refusé, jamais
-        tronqué. Seul le détail d’un échec est coupé à sa borne, à la frontière d’un caractère.</span>
+      ><span>Rien ne les annonce. Ce qui dépasse la limite de l'autre est refusé, jamais
+        tronqué. Seul le détail d'un échec est coupé à sa borne, à la frontière d'un caractère.</span>
     </li>
     <li>
       <strong>Tout autre bit</strong
-      ><span>Un drapeau que son genre ne prend pas, ou un bit gardé, rend l’enveloppe
+      ><span>Un drapeau que son genre ne prend pas, ou un bit gardé, rend l'enveloppe
         malformée.</span>
     </li>
   </ul>
@@ -411,14 +416,16 @@
 <section id="transports" data-toc="Les transports">
   <h2 id="transports-h">Les transports</h2>
   <p class="gist">
-    Les deux bouts gardent la même API, quel que soit ce qui porte les enveloppes, si bien qu’une
-    équipe choisit le transport selon l’endroit où passent ses appels.
+    Les deux bouts gardent la même API, quel que soit ce qui porte les enveloppes, si bien qu'une
+    équipe choisit le transport selon l'endroit où passent ses appels.
   </p>
   {{transports}}
   <p class="space">
-    Dans une page ou dans Node, le côté TypeScript ne dépend d’aucun paquet. Un projet ajoute les pairs facultatifs qu’il utilise : protobuf-es, MQTT.js,
-    rhea ou undici. Un serveur WebSocket dans Node prend aussi le <code>WebSocketServer</code> de
-    <code>ws</code>, que son application installe et lui passe.
+    Dans une page ou dans Node, le côté TypeScript ne dépend d'aucun paquet. Un projet ajoute les pairs facultatifs qu'il utilise : protobuf-es, MQTT.js,
+    rhea ou undici. Un serveur WebSocket dans Node a aussi besoin de <code>ws</code>, que son
+    application installe et que le serveur charge lui-même. Un client WebSocket dans Node en a besoin
+    aussi pour l'option <code>tls</code>, un justificatif sur sa poignée de main ou un battement de
+    cœur à lui. Son application lui donne alors le <code>WebSocket</code> de <code>ws</code>.
   </p>
 </section>
 
@@ -428,9 +435,9 @@
     Les trois côtés répondent à une même spécification et à ses fichiers de conformance. Chaque
     unité de la spécification est citée par un fichier, ou porte la raison pour laquelle aucun ne
     la cite. Chaque côté joue ces fichiers depuis <code>spec/</code>,
-    et les trois s’appellent les uns les autres dans la CI. La liaison AMQP 1.0 du côté Rust est
-    à venir, et avec elle les cas d’AMQP 1.0 de ces fichiers. Là où les côtés diffèrent encore,
-    chaque écart est une ligne de la matrice de support, avec son test s’il en a un.
+    et les trois s'appellent les uns les autres dans la CI. La liaison AMQP 1.0 du côté Rust est
+    à venir, et avec elle les cas d'AMQP 1.0 de ces fichiers. Là où les côtés diffèrent encore,
+    chaque écart est une ligne de la matrice de support, avec son test s'il en a un.
   </p>
   <p>
     TypeScript et C# sont à parité de comportement. Chaque écart entre eux est une ligne de la
@@ -440,16 +447,16 @@
   </p>
   {{implementations}}
   <p class="space">
-    La parité tient jusqu’au champ. Là où une plateforme ne peut pas ce qu’une autre peut, l’écart
-    reste entre les côtés ou il est nivelé : tous les côtés s’en tiennent alors à ce que cette
-    plateforme peut. Un champ de 64 bits, la position d’un morceau par exemple, est nivelé : il s’arrête
-    partout à 2<sup>53</sup> − 1, ce qu’un nombre de JavaScript tient exactement.
+    La parité tient jusqu'au champ. Là où une plateforme ne peut pas ce qu'une autre peut, l'écart
+    reste entre les côtés ou il est nivelé : tous les côtés s'en tiennent alors à ce que cette
+    plateforme peut. Un champ de 64 bits, la position d'un morceau par exemple, est nivelé : il s'arrête
+    partout à 2<sup>53</sup> − 1, ce qu'un nombre de JavaScript tient exactement.
     <a href="{{blob path="docs/support.md"}}">La matrice de support</a> garde chacune de ces limites
     dans son registre « Leveled down ».
   </p>
   <p>
     Les côtés se mesurent aussi. TypeScript et C# mesurent les mêmes couches dans les mêmes
-    unités : le codec de l’enveloppe, une charge JSON, le mapping JSON de protobuf, un
+    unités : le codec de l'enveloppe, une charge JSON, le mapping JSON de protobuf, un
     <code>echo</code> sur HTTP, sur WebSocket et en mémoire, des notifications cadencées et un
     écho de 20 Mio. Rust mesure son codec, son mapping JSON et son <code>echo</code> en
     mémoire ; ses couches sur la boucle locale sont à venir. Sur la
@@ -459,7 +466,7 @@
   </p>
   <h3 id="implantations-conformite">Ce que chaque implantation joue</h3>
   <p>
-    Dans la CI, les trois côtés s’appellent les uns les autres sur WebSocket, HTTP/1.1 et MQTT 5, et
+    Dans la CI, les trois côtés s'appellent les uns les autres sur WebSocket, HTTP/1.1 et MQTT 5, et
     par leurs passerelles, et les côtés TypeScript et C# aussi sur AMQP 1.0.
   </p>
   <details class="more">
@@ -467,53 +474,53 @@
     <ul>
       <li><strong>Les unités</strong> : {{fact of="units"}} pour la spécification,
         {{fact of="unitsDebugging"}} pour le débogage et {{fact of="unitsTranscoding"}} pour le
-        transcodage, chacune tenue par l’empreinte sha256 de son texte.</li>
+        transcodage, chacune tenue par l'empreinte sha256 de son texte.</li>
       <li><strong>Les vecteurs</strong> : {{fact of="vectors"}}, en {{fact of="vectorGroups"}}
-        groupes. Ils tiennent les octets des en-têtes, des enveloppes et des échecs, et ce qu’un
-        lecteur en refuse ; le détail d’un échec tel que chaque côté l’échappe dans le message de
-        son erreur ; le chemin qu’un transport écrit d’un <code>pathname</code>, et chaque
-        <code>pathname</code> qu’il refuse ; l’hôte auquel un client se connecte, tel qu’il le lit,
-        et chaque hôte ou port qu’il refuse ; les verdicts d’un JWT et les justificatifs refusés ;
-        les parcelles d’un courtier ; la PUBLISH de MQTT 5 et le message d’AMQP 1.0 qui portent une
-        parcelle, comptés à l’octet ; les drapeaux et les propriétés d’un CONNECT de MQTT 5 ; et les
+        groupes. Ils tiennent les octets des en-têtes, des enveloppes et des échecs, et ce qu'un
+        lecteur en refuse ; le détail d'un échec tel que chaque côté l'échappe dans le message de
+        son erreur ; le chemin qu'un transport écrit d'un <code>pathname</code>, et chaque
+        <code>pathname</code> qu'il refuse ; l'hôte auquel un client se connecte, tel qu'il le lit,
+        et chaque hôte ou port qu'il refuse ; les verdicts d'un JWT et les justificatifs refusés ;
+        les parcelles d'un courtier ; la PUBLISH de MQTT 5 et le message d'AMQP 1.0 qui portent une
+        parcelle, comptés à l'octet ; les drapeaux et les propriétés d'un CONNECT de MQTT 5 ; et les
         Reason Codes que nomme chaque accusé de MQTT 5.</li>
       <li><strong>Les conversations</strong> : {{fact of="conversations"}}, chacune un script entre
-        des clients et le serveur d’interop, relais compris.</li>
+        des clients et le serveur d'interop, relais compris.</li>
       <li><strong>Les cas des transports</strong> : {{fact of="transportCases"}}, chacun au bord
-        d’un transport, sur HTTP, sur WebSocket et sur un courtier, écrit octet par octet.</li>
+        d'un transport, sur HTTP, sur WebSocket et sur un courtier, écrit octet par octet.</li>
       <li><strong>Les durées</strong> : {{fact of="durationPlaces"}} endroits qui prennent une
         durée, et ce que chacun fait de {{fact of="durationInputs"}} entrées.</li>
       <li><strong>Les limites</strong> : {{fact of="limits"}} cas des {{fact of="limitRanges"}}
-        bornes d’octets et compteurs avec lesquels un routeur se construit : la plage de chacun,
-        l’ordre dans lequel un routeur les vérifie, les règles qui les font tenir ensemble, la
-        borne d’un message d’un côté WebSocket, et les limites que pose un côté HTTP, où une charge
-        est ce que tient une seule enveloppe.</li>
+        bornes d'octets et compteurs avec lesquels un routeur se construit : la plage de chacun,
+        l'ordre dans lequel un routeur les vérifie, les règles qui les font tenir ensemble, la
+        borne d'un message d'un côté WebSocket, et les limites que pose un côté HTTP.</li>
       <li><strong>Les charges</strong> : {{fact of="payloads"}} charges lues et
         {{fact of="values"}} valeurs écrites, en <code>raw</code>, <code>text</code>,
         <code>json</code> et <code>proto</code>.</li>
-      <li><strong>Les règles d’une charge</strong> : {{fact of="verdicts"}} verdicts et
+      <li><strong>Les règles d'une charge</strong> : {{fact of="verdicts"}} verdicts et
         {{fact of="details"}} détails.</li>
       <li><strong>Le transcodage</strong> : {{fact of="templates"}} gabarits,
         {{fact of="readings"}} lectures, {{fact of="writings"}} écritures,
         {{fact of="bindings"}} liaisons, {{fact of="transcodingFailures"}} échecs,
-        {{fact of="events"}} flux d’évènements et {{fact of="exchanges"}} échanges.</li>
+        {{fact of="events"}} flux d'évènements et {{fact of="exchanges"}} échanges.</li>
       <li><strong>Les identités</strong> : {{fact of="identityNames"}} noms de procédure, chacun
         pris ou refusé pour sa raison.</li>
-      <li><strong>Les horloges</strong> : {{fact of="clocks"}} cas de ce que fait l’horloge de test
-        de chaque côté quand un test l’avance.</li>
+      <li><strong>Les horloges</strong> : {{fact of="clocks"}} cas de ce que fait l'horloge de test
+        de chaque côté quand un test l'avance.</li>
       <li><strong>Le débogage</strong> : {{fact of="debugFilters"}} filtres de débogage, chacun avec
-        ce qu’il garde ou pourquoi il est refusé ; pour les métriques, {{fact of="expositions"}}
-        expositions, le texte qu’écrit un registre, octet pour octet, et {{fact of="exits"}} issues
-        d’un appel, avec les séries que chacune fait bouger.</li>
+        ce qu'il garde ou pourquoi il est refusé ; pour les métriques, {{fact of="expositions"}}
+        expositions, le texte qu'écrit un registre, octet pour octet, et {{fact of="exits"}} issues
+        d'un appel, d'une notification ou d'un abonnement, avec les séries que chacune fait
+        bouger.</li>
       <li><strong>Le fuzzing</strong> : chaque suite passe ses lecteurs au fuzzing sur des
         mutations des vecteurs.</li>
     </ul>
   </details>
   <details class="more" id="methode-spec">
-    <summary>La spécification d’abord</summary>
+    <summary>La spécification d'abord</summary>
     <p>
-      Un comportement s’écrit dans
-      <a href="{{blob path="spec/spec.md"}}"><code>spec/spec.md</code></a> avant d’être codé, ses
+      Un comportement s'écrit dans
+      <a href="{{blob path="spec/spec.md"}}"><code>spec/spec.md</code></a> avant d'être codé, ses
       MUST et SHOULD au sens du BCP 14 (RFC 2119, RFC 8174). Les fichiers de conformance le jouent
       ensuite. Là où aucun fichier ne le joue,
       chaque côté qui le porte a un test jumeau, nommé par une même phrase dans la casse de chaque
@@ -529,44 +536,44 @@
   <details class="more" id="methode-horloge">
     <summary>Le temps donné</summary>
     <p>
-      Chaque côté prend le délai d’un appel, et presque tout ce que la spécification chronomètre,
-      d’une horloge qu’on lui donne. Un battement de cœur tourne plutôt sur l’horloge de la
-      plateforme. Les bornes d’une fermeture aussi, et celles que la spécification impose au socket
-      et à l’analyseur d’une plateforme. <code>spec/clocks.json</code> tient ce que
-      fait l’horloge de test de chaque côté. L’horloge du côté TypeScript est la part des globales
-      qu’il appelle, si bien qu’un test lui donne une horloge qu’il avance à la main, et qu’un délai
+      Chaque côté prend le délai d'un appel, et presque tout ce que la spécification chronomètre,
+      d'une horloge qu'on lui donne. Le battement de cœur d'une connexion sur WebSocket ou sur un
+      courtier tourne plutôt sur l'horloge de la plateforme. Les bornes d'une fermeture aussi, et celles que la spécification impose au socket
+      et à l'analyseur d'une plateforme. <code>spec/clocks.json</code> tient ce que
+      fait l'horloge de test de chaque côté. L'horloge du côté TypeScript est la part des globales
+      qu'il appelle, si bien qu'un test lui donne une horloge qu'il avance à la main, et qu'un délai
       expire quand le test le dit :
     </p>
-    {{excerpt path="implementations/typescript/src/transport/shared/clock.ts" lines="export interface IClock -> =}"}}
+    {{excerpt path="implementations/typescript/src/runtime/clock.ts" lines="export interface IClock -> =}"}}
     <p class="space">
       Côté Rust, lancer une tâche et lire le temps passent par un seul module,
-      <code>crate::platform</code>, et par l’horloge seule. Le cœur se compile donc aussi pour le
-      WebAssembly d’un navigateur, <code>wasm32-unknown-unknown</code>, ce que la CI vérifie. Le
+      <code>crate::runtime::platform</code>, et par l'horloge seule. Le cœur se compile donc aussi pour le
+      WebAssembly d'un navigateur, <code>wasm32-unknown-unknown</code>, ce que la CI vérifie. Le
       faire tourner dans une page est à venir. Le <code>disallowed-methods</code> et le <code>disallowed-types</code> de Clippy refusent tout
       autre chemin :
     </p>
     {{excerpt path="implementations/rust/clippy.toml" language="toml" lines="# The core spawns -> disallowed-methods = [ ;; Handle::spawn -> Handle::spawn ;; tokio::task::spawn -> tokio::task::spawn ;; tokio::time::sleep -> tokio::time::sleep ;; SystemTime::now -> SystemTime::now ;; disallowed-types -> =]"}}
   </details>
   <p class="space">
-    Les fichiers n’atteignent pas tout. Les revues avant chaque sortie trouvent encore des écarts
-    entre les côtés qu’aucun fichier n’avait relevés, et chacun est corrigé ou devient une ligne de
+    Les fichiers n'atteignent pas tout. Les revues avant chaque sortie trouvent encore des écarts
+    entre les côtés qu'aucun fichier n'avait relevés, et chacun est corrigé ou devient une ligne de
     la matrice de support.
   </p>
   <h3 id="methode-portes">Ce que tient la CI</h3>
   <ul>
     <li>
-      Les fichiers de conformance de chaque côté, et les côtés qui s’appellent les uns les autres,
+      Les fichiers de conformance de chaque côté, et les côtés qui s'appellent les uns les autres,
       dans les deux sens.
     </li>
     <li>La suite de conformance de protobuf, sur le mapping JSON et le codec de chaque côté.</li>
-    <li>Un différentiel contre protovalidate-es, pour les règles d’une charge.</li>
+    <li>Un différentiel contre protovalidate-es, pour les règles d'une charge.</li>
     <li>
       Une campagne de fuzzing chaque semaine sur les analyseurs de chaque côté, guidée par la
       couverture, et des planchers de couverture.
     </li>
     <li>
-      La surface publique de chaque côté fixée à sa liste, et chaque nom public apparié d’un langage
-      à l’autre.
+      La surface publique de chaque côté fixée à sa liste, et chaque nom public apparié d'un langage
+      à l'autre.
     </li>
   </ul>
 </section>
@@ -574,28 +581,29 @@
 <section id="debogage" data-toc="Déboguer et observer">
   <h2 id="debogage-h">Déboguer et observer</h2>
   <p class="gist">
-    Chaque côté raconte ce qui passe : chaque étape d’un appel, chaque enveloppe, chaque parcelle
-    d’un courtier, sans rien coûter tant que personne n’écoute. Ses métriques puisent dans
-    les conventions RPC d’OpenTelemetry et dans l’A66 de gRPC, au format de Prometheus. Un panneau dans les DevTools de Chrome montre les
-    appels d’une page, même vers un serveur dans un Web Worker.
+    Chaque côté raconte ce qui passe : chaque étape d'un appel, chaque enveloppe, chaque parcelle
+    d'un courtier, sans rien coûter tant que personne n'écoute. Ses métriques puisent dans
+    les conventions RPC d'OpenTelemetry et dans l'A66 de gRPC, au format de Prometheus. Un panneau dans les DevTools de Chrome montre les
+    appels d'une page, même vers un serveur dans un Web Worker.
   </p>
   <p>
-    L’évènement <code>debug</code> du gestionnaire de services raconte chaque étape d’un appel :
+    L'évènement <code>debug</code> du gestionnaire de services raconte chaque étape d'un appel :
     <code>tx</code> pour une étape qui sort, <code>rx</code> pour une étape qui entre. Chaque étape
-    donne son type, sa procédure, son callId, ce qui est sorti et entré, décodé, et sa durée. Le
+    donne son type, sa procédure, et ce qui est sorti et entré, décodé. Les étapes d'un appel donnent
+    aussi son callId, dès qu'il en a un, et l'étape qui termine l'appel donne sa durée. Le
     <code>debug</code> de chaque
     routeur raconte chaque enveloppe, son en-tête copié sans son justificatif. Le
-    <code>debug</code> d’un participant de courtier raconte ses parcelles, les transitions de son
+    <code>debug</code> d'un participant de courtier raconte ses parcelles, les transitions de son
     lien, ses noms et ses rapports.
   </p>
   <p>
-    Sans écouteur ni registre, un appel ne lit aucune horloge et n’alloue rien pour le débogage :
+    Sans écouteur ni registre, un appel ne lit aucune horloge et n'alloue rien pour le débogage :
     une vérification par appel, une par enveloppe, une par parcelle. Un écouteur qui lève une exception ne change jamais un appel. Son
-    erreur part sur l’évènement <code>error</code>, et l’appel garde la même issue et les mêmes
+    erreur part sur l'évènement <code>error</code>, et l'appel garde la même issue et les mêmes
     octets sur le fil.
   </p>
   <p>
-    Un serveur dit aussi ce qu’il tient. <code>gauges()</code> compte, couche par couche, les
+    Un serveur dit aussi ce qu'il tient. <code>gauges()</code> compte, couche par couche, les
     appels, les transferts, les abonnements et les sessions. <code>health()</code> en tire un
     verdict au format du brouillon IETF des health checks : une couche qui garde quelque chose pour
     une connexion disparue est une fuite, et échoue. Chaque test de bout en bout finit sur un
@@ -608,37 +616,37 @@
     interrupteurs et de rester conforme au fil. Un côté C contraint qui le fait est à venir.
   </p>
   <p>
-    La trace de Bead est propre à chaque côté. Elle ne porte aucun contexte de trace d’un pair à
-    l’autre, si bien qu’un appel qui traverse un relais ou une passerelle n’est pas joint en une
+    La trace de Bead est propre à chaque côté. Elle ne porte aucun contexte de trace d'un pair à
+    l'autre, si bien qu'un appel qui traverse un relais ou une passerelle n'est pas joint en une
     seule trace distribuée.
   </p>
 
-  <h3 id="debogage-devtools">L’extension DevTools</h3>
+  <h3 id="debogage-devtools">L'extension DevTools</h3>
   <p>
     Un panneau Bead dans les DevTools de Chrome montre les appels, les enveloppes et les métriques
-    de chaque client qu’une page construit. Il montre aussi les appels qu’une page fait à un
-    serveur dans un Web Worker. L’onglet Réseau ne voit pas ces messages. Le panneau Bead a aussi
-    une vue Broker, qui suit les participants d’un courtier et leurs parcelles. Un client s’annonce
-    de lui-même à l’extension, sauf avec <code>devtools: false</code>. L’extension est sur le <a href="https://chromewebstore.google.com/detail/bead-devtools/pdlhlgpjgmcckfahnhmankffnpjkgplc">Chrome Web Store</a>, et se
+    de chaque client qu'une page construit. Il montre aussi les appels qu'une page fait à un
+    serveur dans un Web Worker. L'onglet Réseau ne voit pas ces messages. Le panneau Bead a aussi
+    une vue Broker, qui suit les participants d'un courtier et leurs parcelles. Un client s'annonce
+    de lui-même à l'extension, sauf avec <code>devtools: false</code>. L'extension est sur le <a href="https://chromewebstore.google.com/detail/bead-devtools/pdlhlgpjgmcckfahnhmankffnpjkgplc">Chrome Web Store</a>, et se
     construit aussi depuis <a href="{{tree path="implementations/typescript/devtools"}}">le dépôt</a>.
   </p>
 
   <h3 id="debogage-ecouteur">Ce que reçoit un écouteur</h3>
   <p>
-    Relevé sur un client WebSocket : une requête <code>echo</code> qui réussit. L’écouteur reçoit
-    <code>(error, info)</code>, et <code>error</code> reste <code>null</code> tant que l’appel
-    n’échoue pas.
+    Relevé sur un client WebSocket : une requête <code>echo</code> qui réussit. L'écouteur reçoit
+    <code>(error, info)</code>, et <code>error</code> reste <code>null</code> tant que l'appel
+    n'échoue pas.
   </p>
   {{code of="debug-call"}}
   <details class="more">
-    <summary>Un échec, une notification, et les enveloppes d’un routeur</summary>
+    <summary>Un échec, une notification, et les enveloppes d'un routeur</summary>
     <p>
-      Un échec arrive en <code>error</code>, une <code>FailureError</code> qui dit qui l’a levé et
-      où. Une notification entendue n’est qu’une étape qui entre, sans options ni durée.
+      Un échec arrive en <code>error</code>, une <code>FailureError</code> qui dit qui l'a levé et
+      où. Une notification entendue n'est qu'une étape qui entre, sans options ni durée.
     </p>
     {{code of="debug-failure"}}
     <p>
-      L’écouteur d’un routeur reçoit l’en-tête de chaque enveloppe et sa connexion. Ici, le serveur
+      L'écouteur d'un routeur reçoit l'en-tête de chaque enveloppe et sa connexion. Ici, le serveur
       annonce la session sur son premier RESULT, puis le client lâche un abonnement.
     </p>
     {{code of="debug-envelope"}}
@@ -686,28 +694,30 @@
     Un registre de métriques, <code>createMetricsRegistry()</code>, se donne à un routeur. Le
     routeur compte à ses portes, par service et par procédure : les appels qui commencent et ceux
     qui finissent, par issue, côté client et côté serveur. Ses durées suivent les conventions RPC
-    d’OpenTelemetry, sous des noms qui commencent par <code>bead_</code>, et vont dans les seaux de
-    l’A66 de gRPC, de 0 à 100 s. Ses comptes des appels qui commencent suivent aussi l’A66, et ceux
+    d'OpenTelemetry, sous des noms qui commencent par <code>bead_</code>, et vont dans les seaux de
+    l'A66 de gRPC, de 0 à 100 s. Ses comptes des appels qui commencent suivent aussi l'A66, et ceux
     des appels qui finissent prennent la forme de go-grpc-middleware.
-    <code>exposition()</code> écrit le registre au format texte de Prometheus. L’application le
-    sert à <code>/metrics</code> : Bead n’ouvre aucun port.
+    <code>exposition()</code> écrit le registre au format texte de Prometheus. L'application le
+    sert à <code>/metrics</code> : Bead n'ouvre aucun port.
   </p>
   {{code of="metrics"}}
   <details class="more" id="debogage-durci">
-    <summary>Un extrait d’exposition, et ce que le filtre et les métriques garantissent</summary>
+    <summary>Un extrait d'exposition, et ce que le filtre et les métriques garantissent</summary>
     <p>
       Neuf appels à <code>echo</code>, dont la réponse vient de 0 µs à 100 s plus 1 µs, tels que
       <code>spec/metrics.json</code> les fixe octet pour octet.
     </p>
     {{exposition}}
     <ul class="space">
-      <li>Un filtre ne fait jamais échouer l’appel qu’il trace. Un sens, un type ou un genre qui
-        n’existe pas est refusé, jamais oublié en silence.</li>
-      <li>Chaque série existe à 0 dès que sa procédure est déclarée, si bien qu’une alerte la lit
+      <li>Un filtre ne fait jamais échouer l'appel qu'il trace. Celui qui nomme un sens, un type ou un
+        genre qui n'existe pas est refusé quand son écouteur est construit. Un filtre donné comme
+        fonction est interrogé de nouveau à chaque évènement : si ce qu'elle donne ne tient plus, le
+        dernier filtre qui tenait reste, et rien ne le signale.</li>
+      <li>Chaque série existe à 0 dès que sa procédure est déclarée, si bien qu'une alerte la lit
         depuis son début.</li>
-      <li>Aucune étiquette n’est une connexion, une session, un callId ni un justificatif : un pair
+      <li>Aucune étiquette n'est une connexion, une session, un callId ni un justificatif : un pair
         ne fait pas grossir le registre.</li>
-      <li>Ce qui est en cours ne se lit jamais sous 0, et un <code>_sum</code> s’écrit
+      <li>Ce qui est en cours ne se lit jamais sous 0, et un <code>_sum</code> s'écrit
         exactement.</li>
     </ul>
   </details>
@@ -717,20 +727,20 @@
   <h2 id="securite-h">La sécurité, simplement</h2>
   <p class="gist">
     Un serveur Bead se garde par six portes, de la plus extérieure à la plus intérieure. Chaque
-    porte tient une chose dehors, et chaque refus, sauf celui de l’adresse, dit pourquoi.
+    porte tient une chose dehors, et chaque refus, sauf celui de l'adresse, dit pourquoi.
   </p>
   <div class="table-wrap" tabindex="0">
     <table>
       <thead>
         <tr>
           <th scope="col">La porte</th>
-          <th scope="col">Ce qu’elle arrête</th>
+          <th scope="col">Ce qu'elle arrête</th>
           <th scope="col">Son refus</th>
         </tr>
       </thead>
       <tbody>
         <tr>
-          <td>L’adresse d’écoute</td>
+          <td>L'adresse d'écoute</td>
           <td>Une autre machine, tant que le serveur écoute sur la boucle locale</td>
           <td>Aucun : le système refuse la connexion</td>
         </tr>
@@ -741,7 +751,7 @@
         </tr>
         <tr>
           <td><code>origins</code></td>
-          <td>Une page d’une origine que le serveur ne nomme pas</td>
+          <td>Une page d'une origine que le serveur ne nomme pas</td>
           <td>403 <code>origin-refused</code></td>
         </tr>
         <tr>
@@ -750,8 +760,8 @@
           <td><code>CREDENTIAL_UNSUPPORTED</code> (36) ou <code>SESSION_REQUIRED</code> (32), comme un 401</td>
         </tr>
         <tr>
-          <td>L’admission</td>
-          <td>Un appelant sans le droit d’appeler cette procédure, ou un appel sans justificatif ni session là où la procédure veut une session</td>
+          <td>L'admission</td>
+          <td>Un appelant sans le droit d'appeler cette procédure, ou un appel sans justificatif ni session là où la procédure veut une session</td>
           <td><code>ACCESS_DENIED</code> (33), comme un 403, ou <code>SESSION_REQUIRED</code> (32), comme un 401</td>
         </tr>
         <tr>
@@ -763,34 +773,34 @@
     </table>
   </div>
   <figure class="figure">
-    <figcaption>Le chemin d’une requête dans un serveur : les six portes, et les deux vérifications du routeur avant le justificatif</figcaption>
+    <figcaption>Le chemin d'une requête dans un serveur : les six portes, et les deux vérifications du routeur avant le justificatif</figcaption>
     {{diagram of="guards"}}
     <p class="note">
       Les trois premières portes sont celles des transports HTTP et WebSocket : le refus de
-      l’adresse est celui du système, sans réponse, et ceux des hôtes et des origines sont des
+      l'adresse est celui du système, sans réponse, et ceux des hôtes et des origines sont des
       statuts HTTP. Les suivantes sont celles du routeur, sur tout transport, et leurs refus
-      sont des FAILURE sur le callId de l’appel. Avant le justificatif, le routeur refuse aussi un
-      appel au-delà des places de sa connexion et un appel à une procédure qu’il ne connaît pas.
+      sont des FAILURE sur le callId de l'appel. Avant le justificatif, le routeur refuse aussi un
+      appel au-delà des places de sa connexion et un appel à une procédure qu'il ne connaît pas.
     </p>
   </figure>
 
   <h3 id="securite-justificatif">Un justificatif, une session</h3>
   <p>
-    En HTTP, on dit qui l’on est par un cookie de session ou par un jeton
+    En HTTP, on dit qui l'on est par un cookie de session ou par un jeton
     <code>Authorization: Bearer</code>. Bead a un équivalent de chacun, et une troisième façon.
   </p>
   <ul>
     <li>
-      <strong><code>OPAQUE</code></strong> : le jeton qu’a tiré le serveur quand une procédure a
-      ouvert la session. Il tient le rôle d’un cookie de session, lié à sa connexion.
+      <strong><code>OPAQUE</code></strong> : le jeton qu'a tiré le serveur quand une procédure a
+      ouvert la session. Il tient le rôle d'un cookie de session, lié à sa connexion.
     </li>
     <li>
-      <strong><code>JWT</code></strong> : un jeton d’accès signé, que chaque serveur vérifie
+      <strong><code>JWT</code></strong> : un jeton d'accès signé, que chaque serveur vérifie
       lui-même, avec les clés ou le jeu de clés que son application lui donne.
     </li>
     <li>
       <strong><code>ELSEWHERE</code></strong> : le justificatif voyage dans le transport, et le
-      vérificateur de l’application en tire la session.
+      vérificateur de l'application en tire la session.
     </li>
   </ul>
   <p><a href="#sessions">Les sessions</a> disent comment chacun se vérifie et finit.</p>
@@ -798,72 +808,72 @@
   <h3 id="securite-hotes">Les origines et les hôtes</h3>
   <p>
     La menace ici est une page web. Une page que vous ouvrez peut envoyer des requêtes à un serveur
-    de votre machine, et c’est votre navigateur qui les envoie. Un WebSocket n’a aucune politique
-    de même origine : une page de n’importe quel site peut en ouvrir un.
+    de votre machine, et c'est votre navigateur qui les envoie. Un WebSocket n'a aucune politique
+    de même origine : une page de n'importe quel site peut en ouvrir un.
   </p>
   <p>
-    <code>origins</code> arrête une page d’une autre origine. Le navigateur écrit l’origine de la
+    <code>origins</code> arrête une page d'une autre origine. Le navigateur écrit l'origine de la
     page dans <code>Origin</code>, et la page ne peut pas la changer. Le serveur prend une requête
-    sans <code>Origin</code>, de sa propre origine ou d’une origine nommée, et refuse toute autre.
+    sans <code>Origin</code>, de sa propre origine ou d'une origine nommée, et refuse toute autre.
   </p>
   <p>
     <code>hosts</code> arrête une page qui fait pointer son propre nom vers le serveur, le
     <em>DNS rebinding</em>. Sa requête porte alors son nom dans <code>Host</code>. Le serveur ne
     prend que <code>localhost</code>, les noms sous <code>.localhost</code>, les adresses IP, et
-    les hôtes qu’on lui nomme. Un serveur joint par un nom public le nomme donc.
+    les hôtes qu'on lui nomme. Un serveur joint par un nom public le nomme donc.
   </p>
   <p>
     Ces deux portes gardent le serveur des pages. Un programme écrit le <code>Host</code> et
-    l’<code>Origin</code> qu’il veut, et contre lui restent l’adresse d’écoute et le justificatif.
+    l'<code>Origin</code> qu'il veut, et contre lui restent l'adresse d'écoute et le justificatif.
   </p>
 
   <h3 id="securite-certificat">TLS et le certificat du client</h3>
   <p>
-    Un client hors d’une page prend de son application les autorités
+    Un client hors d'une page prend de son application les autorités
     auxquelles il se fie et un certificat avec sa clé, et présente ce certificat quand son serveur en
     demande un. Quand Bead gère TLS directement, il ne prend le certificat du serveur que si ce
-    certificat nomme l’hôte demandé par le client. Le TLS d’une page est celui de son
-    navigateur. Un connecteur fourni par l’application ou la plateforme suit ses propres règles
+    certificat nomme l'hôte demandé par le client. Le TLS d'une page est celui de son
+    navigateur. Un connecteur fourni par l'application ou la plateforme suit ses propres règles
     TLS.
   </p>
   <p>
     Un certificat de client authentifie son client auprès de ce qui termine TLS, jamais une
-    requête : le justificatif d’un appel n’est toujours lu que par le routeur.
+    requête : le justificatif d'un appel n'est toujours lu que par le routeur.
     <a href="#suite">Un serveur qui prend le certificat de son pair comme identité à son admission est à venir.</a>
   </p>
 
-  <h3 id="securite-limites">Ce qu’il faut retenir</h3>
+  <h3 id="securite-limites">Ce qu'il faut retenir</h3>
   <ul class="rules">
     <li>
       <strong>Le chiffrement</strong
-      ><span>C’est TLS : <code>https</code> vers un serveur HTTP, <code>https</code> ou <code>wss</code>
+      ><span>C'est TLS : <code>https</code> vers un serveur HTTP, <code>https</code> ou <code>wss</code>
         vers un mandataire devant le serveur, <code>mqtts</code>, <code>amqps</code> ou
         <code>wss</code> vers un courtier.</span>
     </li>
     <li>
-      <strong>L’autorisation</strong
-      ><span>Elle revient à l’admission de chaque procédure, que l’application écrit.
-        <code>beadc check</code> refuse un service quand ni lui ni son fichier n’en déclare
+      <strong>L'autorisation</strong
+      ><span>Elle revient à l'admission de chaque procédure, que l'application écrit.
+        <code>beadc check</code> refuse un service quand ni lui ni son fichier n'en déclare
         une.</span>
     </li>
     <li>
       <strong>Le débit</strong
-      ><span>Bead borne ce qu’un pair tient d’un serveur, et tient un pair lent à un rythme
+      ><span>Bead borne ce qu'un pair tient d'un serveur, et tient un pair lent à un rythme
         minimal, mais ne plafonne aucun débit. La limitation de débit revient au déploiement.</span>
     </li>
     <li>
       <strong>Un jeton volé</strong
-      ><span>Un JWT vaut pour qui le tient, jusqu’à son <code>exp</code> plus 60 s. Bead ne le lie
+      ><span>Un JWT vaut pour qui le tient, jusqu'à son <code>exp</code> plus 60 s. Bead ne le lie
         ni à une connexion ni à une clé du client.</span>
     </li>
     <li>
-      <strong>Le sens d’une charge</strong
+      <strong>Le sens d'une charge</strong
       ><span>Bead en borne la taille et la juge par ses règles. Un solde ou un droit restent à la
         procédure.</span>
     </li>
     <li>
       <strong>Les secrets dans les journaux</strong
-      ><span>Rien de ce qu’un côté rapporte ne porte les octets d’un justificatif, seulement son
+      ><span>Rien de ce qu'un côté rapporte ne porte les octets d'un justificatif, seulement son
         schéma.</span>
     </li>
   </ul>
@@ -871,8 +881,8 @@
   <details class="more" id="securite-appel">
     <summary>Comment un appel présente son justificatif</summary>
     <p>
-      Chaque appel porte le sien, si bien que deux appels d’une même connexion peuvent parler au nom
-      de deux personnes. Un client refuse d’envoyer un justificatif porteur en clair à un hôte qu’il
+      Chaque appel porte le sien, si bien que deux appels d'une même connexion peuvent parler au nom
+      de deux personnes. Un client refuse d'envoyer un justificatif porteur en clair à un hôte qu'il
       juge, à son nom, hors de sa machine.
       <a href="#sessions-client">Le justificatif du client</a> détaille le défaut, son retrait et
       la règle de TLS.
@@ -883,7 +893,7 @@
     <p>
       Un relais termine chaque jambe et fait suivre un justificatif porteur tel quel à la
       destination que choisit le demandeur, qui le vérifie. Il refuse par défaut un appel sans justificatif, ou OPAQUE, pour ne pas prêter
-      sa propre session à n’importe quel demandeur. <a href="#relais">Les relais</a> détaillent le
+      sa propre session à n'importe quel demandeur. <a href="#relais">Les relais</a> détaillent le
       tout.
     </p>
   </details>
@@ -892,19 +902,19 @@
     <p>
       Le serveur HTTP applique le protocole CORS du Fetch Standard aux origines que nomme
       <code>origins</code>, et à nulle autre. Aucune réponse ne porte
-      <code>Access-Control-Allow-Credentials</code> : le justificatif de Bead n’est jamais un
-      cookie. Aucun navigateur ne demande CORS pour une poignée de main WebSocket : là, c’est
-      <code>origins</code> qui refuse une page dont le serveur ne prend pas l’origine. Un mandataire devant le serveur qui ajoute ses propres
+      <code>Access-Control-Allow-Credentials</code> : le justificatif de Bead n'est jamais un
+      cookie. Aucun navigateur ne demande CORS pour une poignée de main WebSocket : là, c'est
+      <code>origins</code> qui refuse une page dont le serveur ne prend pas l'origine. Un mandataire devant le serveur qui ajoute ses propres
       champs CORS casse chaque page listée.
     </p>
   </details>
   <details class="more" id="securite-adresse">
-    <summary>L’adresse où il écoute</summary>
+    <summary>L'adresse où il écoute</summary>
     <p>
       Par défaut, un serveur écoute sur <code>localhost</code>, sur les deux boucles locales :
       <code>127.0.0.1</code> puis <code>::1</code>. Le réseau ne le joint pas (CWE-1327). Un
-      conteneur, ou un serveur qu’une autre machine joint, écoute sur <code>0.0.0.0</code> ou
-      <code>::</code>, et nomme ses hôtes. L’adresse tient le réseau dehors, et <code>hosts</code>
+      conteneur, ou un serveur qu'une autre machine joint, écoute sur <code>0.0.0.0</code> ou
+      <code>::</code>, et nomme ses hôtes. L'adresse tient le réseau dehors, et <code>hosts</code>
       les pages de la machine même.
     </p>
   </details>
@@ -913,39 +923,39 @@
     <p>
       Les enveloppes et les jetons de Bead passent tels quels dans le transport. Sur HTTP en clair, quiconque lit le trafic lit aussi le jeton de la connexion et
       parle en son nom. Hors de la machine, HTTP et WebSocket se servent donc sous TLS, et les
-      certificats sont l’affaire du déploiement.
+      certificats sont l'affaire du déploiement.
     </p>
   </details>
   <details class="more" id="securite-refus">
-    <summary>L’évènement <code>refusal</code></summary>
+    <summary>L'évènement <code>refusal</code></summary>
     <p>
-      Une page dont le WebSocket est refusé ne voit qu’une fermeture, 1006, sans raison. Chaque
-      serveur dit donc à son application chaque refus qu’il juge : le statut, la raison, l’autorité
-      et l’origine de la requête, l’adresse et le port du client. Jamais la cible, ni un jeton.
+      Une page dont le WebSocket est refusé ne voit qu'une fermeture, 1006, sans raison. Chaque
+      serveur dit donc à son application chaque refus qu'il juge : le statut, la raison, l'autorité
+      et l'origine de la requête, l'adresse et le port du client. Jamais la cible, ni un jeton.
       Derrière un mandataire, il ne croit <code>X-Forwarded-For</code> que des mandataires que
-      nomme <code>trustedProxies</code>, et d’autant d’autres qu’en compte
+      nomme <code>trustedProxies</code>, et d'autant d'autres qu'en compte
       <code>unnamedProxies</code>.
     </p>
     {{code of="refusal"}}
   </details>
   <details class="more" id="securite-acces">
-    <summary>L’évènement <code>accessRefused</code></summary>
+    <summary>L'évènement <code>accessRefused</code></summary>
     <p>
-      Chaque serveur dit aussi chaque appel que son routeur refuse au justificatif ou à l’admission :
-      l’étape, le code, la raison en un mot, le schéma, ce qui a été appelé, la connexion, et
-      l’adresse et le port de la requête. Quand un JWT est refusé pour <code>exp</code> ou <code>kid</code>, cette raison dit
-      à l’exploitant si une horloge a dérivé ou si une clé a tourné (§13.12). L’évènement ne porte
-      jamais le justificatif ni ses claims : l’ASVS 5.0 de l’OWASP veut qu’un échec
-      d’authentification ou d’autorisation soit journalisé sans ses secrets.
+      Chaque serveur dit aussi chaque appel que son routeur refuse au justificatif ou à l'admission :
+      l'étape, le code, la raison en un mot, le schéma, ce qui a été appelé, la connexion, et
+      l'adresse et le port de la requête. Quand un JWT est refusé pour <code>exp</code> ou <code>kid</code>, cette raison dit
+      à l'exploitant si une horloge a dérivé ou si une clé a tourné (§13.12). L'évènement ne porte
+      jamais le justificatif ni ses claims : l'ASVS 5.0 de l'OWASP veut qu'un échec
+      d'authentification ou d'autorisation soit journalisé sans ses secrets.
     </p>
     {{code of="access"}}
   </details>
   <details class="more" id="securite-bornes">
-    <summary>Ce qu’un pair tient d’un serveur</summary>
+    <summary>Ce qu'un pair tient d'un serveur</summary>
     <p>
       Un pair qui retient un serveur lui coûte de la mémoire, des sockets et du temps. Chaque côté
-      borne donc ce qu’un pair tient de lui. Un appel au-delà des appels à la fois est refusé, comme
-      un point de terminaison HTTP/2 refuse un flux au-delà de ceux qu’il laisse ouvrir à son pair.
+      borne donc ce qu'un pair tient de lui. Un appel au-delà des appels à la fois est refusé, comme
+      un point de terminaison HTTP/2 refuse un flux au-delà de ceux qu'il laisse ouvrir à son pair.
       Leur nombre, 64, est propre à Bead. Le rythme le plus lent auquel un client peut lire est
       celui de Kestrel : 240 octets par seconde, après un délai de grâce de 5 s. Chaque borne se
       règle.
@@ -956,7 +966,7 @@
           <tr>
             <th scope="col">Borne</th>
             <th scope="col">Par défaut</th>
-            <th scope="col">Ce qu’elle tient</th>
+            <th scope="col">Ce qu'elle tient</th>
           </tr>
         </thead>
         <tbody>
@@ -968,27 +978,27 @@
           <tr>
             <td><code>maximumConnections</code>, <code>…PerAddress</code></td>
             <td class="code-num">10 000, 64</td>
-            <td>Les connexions d’un serveur, en tout et par adresse</td>
+            <td>Les connexions d'un serveur, en tout et par adresse</td>
           </tr>
           <tr>
             <td><code>minimumSendBytesPerSecond</code></td>
             <td class="code-num">240</td>
-            <td>Le rythme auquel un client prend ce qui l’attend</td>
+            <td>Le rythme auquel un client prend ce qui l'attend</td>
           </tr>
           <tr>
             <td><code>maximumUnsentBytes</code></td>
             <td class="code-num">184 551 424</td>
-            <td>Ce qui attend le socket d’un client WebSocket, ou un courtier</td>
+            <td>Ce qui attend le socket d'un client WebSocket, ou un courtier</td>
           </tr>
           <tr>
             <td><code>headersTimeout</code></td>
             <td class="code-num">30 s</td>
-            <td>Le temps qu’a la tête d’une requête pour venir, et que reste un socket inactif</td>
+            <td>Le temps qu'a la tête d'une requête pour venir, et que reste un socket inactif</td>
           </tr>
           <tr>
             <td><code>minimumBodyBytesPerSecond</code></td>
             <td class="code-num">240</td>
-            <td>Le rythme d’un corps sur HTTP, d’un message WebSocket, ou des parties d’une enveloppe sur un courtier</td>
+            <td>Le rythme d'un corps sur HTTP, d'un message WebSocket, ou des parties d'une enveloppe sur un courtier</td>
           </tr>
           <tr>
             <td><code>maximumMessageBytes</code></td>
@@ -998,12 +1008,12 @@
           <tr>
             <td><code>maximumMessageFrames</code></td>
             <td class="code-num">16 384</td>
-            <td>Les trames d’un message WebSocket ; au-delà, 1008</td>
+            <td>Les trames d'un message WebSocket ; au-delà, 1008</td>
           </tr>
           <tr>
             <td><code>messageBytesBudget</code></td>
             <td class="code-num">268 435 456</td>
-            <td>Les messages WebSocket qu’un serveur tient en cours ; au-delà, une connexion est écartée avec 1013</td>
+            <td>Les messages WebSocket qu'un serveur tient en cours ; au-delà, une connexion est écartée avec 1013</td>
           </tr>
         </tbody>
       </table>
@@ -1028,13 +1038,13 @@
   </p>
   <ul class="chips space" aria-label="En chiffres">
     <li>8 octets de préfixe</li>
-    <li>23 codes d’échec</li>
+    <li>23 codes d'échec</li>
     <li>{{fact of="units"}} unités dans la spécification</li>
   </ul>
   <p class="space">
     Trois buts guident chaque choix. Un décodeur écrit à la main lit chaque champ à sa place, sans
-    rien analyser. Une charge n’est bornée que par les limites des deux bouts. Un refus dit
-    jusqu’où la requête est allée.
+    rien analyser. Une charge n'est bornée que par les limites des deux bouts. Un refus dit
+    jusqu'où la requête est allée.
   </p>
   <div class="table-wrap" tabindex="0">
     <table class="compare">
@@ -1047,14 +1057,14 @@
       </thead>
       <tbody>
         <tr>
-          <th scope="row">L’unité</th>
+          <th scope="row">L'unité</th>
           <td>Des octets bruts derrière un préfixe de 8 octets</td>
           <td>Un codec écrit à la main, sans cadriciel de sérialisation</td>
         </tr>
         <tr>
           <th scope="row">La longueur</th>
-          <td>L’enveloppe n’en porte aucune : son transport la délimite</td>
-          <td>Aucun plafond fixé par un champ de longueur. Une grosse charge part en transfert, jusqu’à la limite que règlent les deux bouts : 16 Mio par défaut, 1 Gio moins un octet au plus.</td>
+          <td>L'enveloppe ne porte pas sa propre longueur : c'est son transport qui délimite l'enveloppe</td>
+          <td>Aucun plafond fixé par un champ de longueur. Une grosse charge part en transfert, jusqu'à la limite que règlent les deux bouts : 16 Mio par défaut, 1 Gio moins un octet au plus.</td>
         </tr>
         <tr>
           <th scope="row">Les champs</th>
@@ -1062,22 +1072,22 @@
           <td>Chaque champ se lit entier à sa place ; un drapeau est un bit à tester</td>
         </tr>
         <tr>
-          <th scope="row">L’échec</th>
-          <td>Une seule fois, dans la charge d’une FAILURE</td>
+          <th scope="row">L'échec</th>
+          <td>Une seule fois, dans la charge d'une FAILURE</td>
           <td>Un seul endroit où le lire</td>
         </tr>
         <tr>
           <th scope="row">Les codes</th>
-          <td>Par blocs de 16, selon l’étape atteinte</td>
-          <td>Un pair qui ignore un code en connaît l’étape</td>
+          <td>Par blocs de 16, selon l'étape atteinte</td>
+          <td>Un pair qui ignore un code en connaît l'étape</td>
         </tr>
         <tr>
-          <th scope="row">L’en-tête</th>
+          <th scope="row">L'en-tête</th>
           <td>
             12 octets pour une requête, 16 pour un morceau ou un crédit, 8 pour les autres, avant ses
             blocs
           </td>
-          <td>Une taille connue par le genre, les drapeaux et la longueur d’un justificatif</td>
+          <td>Une taille connue par le genre, les drapeaux et la longueur d'un justificatif</td>
         </tr>
       </tbody>
     </table>
@@ -1088,24 +1098,25 @@
   </p>
 </section>
 
-<section id="enveloppe" data-toc="L’enveloppe">
-  <h2 id="enveloppe-h">L’enveloppe</h2>
+<section id="enveloppe" data-toc="L'enveloppe">
+  <h2 id="enveloppe-h">L'enveloppe</h2>
   <p class="gist">
     Chaque enveloppe commence par le même préfixe de 8 octets. Le genre et les drapeaux y ajoutent
-    des champs à positions fixes, puis la charge court jusqu’à la fin du message.
+    des champs à positions fixes, puis la charge court jusqu'à la fin du message.
   </p>
   <p>
-    Le préfixe tient, dans l’ordre du réseau, la disposition (<code>0xA1</code>), le genre, les
-    drapeaux, la longueur de l’en-tête en mots de 4 octets et le callId sur 4 octets. Une REQUEST y
+    Le préfixe tient, dans l'ordre du réseau, la disposition (<code>0xA1</code>), le genre, les
+    drapeaux, la longueur de l'en-tête en mots de 4 octets et le callId sur 4 octets. Une REQUEST y
     ajoute son service et sa procédure, sur 2 octets chacun.
   </p>
   <p>
-    Les drapeaux du quartet bas ajoutent des blocs, dans l’ordre de leurs bits. DESTINATION
-    (<code>0x02</code>) nomme en 4 octets la cible d’un relais. TRANSFER (<code>0x04</code>) donne
-    en 8 octets le total d’un transfert. CREDENTIAL (<code>0x08</code>) vient en dernier, et c’est
+    Les drapeaux du quartet bas ajoutent des blocs, dans l'ordre de leurs bits. DESTINATION
+    (<code>0x02</code>) nomme en 4 octets la cible d'un relais. TRANSFER (<code>0x04</code>) donne
+    en 8 octets le total d'un transfert. CREDENTIAL (<code>0x08</code>) vient en dernier, et c'est
     le seul bloc de longueur variable. Il se dispose comme une extension de TLS : un schéma sur 2
-    octets, une longueur sur 2, les octets, puis des zéros jusqu’au mot suivant. Les drapeaux du
-    quartet haut n’ajoutent rien : SUBSCRIPTION (<code>0x10</code>), PACED (<code>0x20</code>) et
+    octets, une longueur sur 2, puis les octets. Si les octets finissent au milieu d'un mot, des
+    zéros en remplissent le reste. Les drapeaux du
+    quartet haut n'ajoutent rien : SUBSCRIPTION (<code>0x10</code>), PACED (<code>0x20</code>) et
     MORE (<code>0x40</code>). Le bit <code>0x01</code> est gardé pour un bloc à venir, et
     <code>0x80</code> pour un drapeau à venir. Un en-tête tient 1 020 octets au plus (§2 à §4).
   </p>
@@ -1137,19 +1148,19 @@
           <td><code>FAILURE</code></td>
           <td class="code-num">0x12</td>
           <td>8 octets</td>
-          <td>L’échec : code, relais, drapeaux, détail</td>
+          <td>L'échec : code, relais, drapeaux, détail</td>
         </tr>
         <tr>
           <td><code>NOTIFICATION</code></td>
           <td class="code-num">0x13</td>
           <td>8 octets</td>
-          <td>Ce que l’abonnement annonce</td>
+          <td>Ce que l'abonnement annonce</td>
         </tr>
         <tr>
           <td><code>CHUNK</code></td>
           <td class="code-num">0x14</td>
           <td>16 octets, avec sa position</td>
-          <td>Des octets d’un transfert</td>
+          <td>Des octets d'un transfert</td>
         </tr>
         <tr>
           <td><code>CREDIT</code></td>
@@ -1168,10 +1179,10 @@
   </div>
   <p class="space">
     Un pair aiguille chaque enveloppe lisible par son genre. Une REQUEST passe ses contrôles (§9.2), puis va
-    à sa procédure. Un RESULT ou une FAILURE règle l’appel qui attend ce callId. Une NOTIFICATION
-    va à l’abonnement de ce callId. Un CHUNK se place dans son transfert, et un CREDIT fait avancer
-    un transfert envoyé ou un abonnement cadencé. Un CANCEL fait oublier l’appel. Une commande, la
-    requête du serveur à son client, n’est qu’une REQUEST sur un callId pair.
+    à sa procédure. Un RESULT ou une FAILURE règle l'appel qui attend ce callId. Une NOTIFICATION
+    va à l'abonnement de ce callId. Un CHUNK se place dans son transfert, et un CREDIT fait avancer
+    un transfert envoyé ou un abonnement cadencé. Un CANCEL fait oublier l'appel. Une commande, la
+    requête du serveur à son client, n'est qu'une REQUEST sur un callId pair.
   </p>
   <details class="more">
     <summary>Trois autres enveloppes, octet par octet</summary>
@@ -1182,12 +1193,12 @@
     </div>
     <div class="example">
       <h3 id="exemple-request">Une REQUEST qui ouvre un abonnement</h3>
-      <p>Le drapeau 0x10 n’ajoute aucun bloc : l’en-tête reste à 3 mots.</p>
+      <p>Le drapeau 0x10 n'ajoute aucun bloc : l'en-tête reste à 3 mots.</p>
       {{bytes of="subscribe"}}
     </div>
     <div class="example">
       <h3 id="exemple-notification">Une NOTIFICATION</h3>
-      <p>Elle porte le callId de la requête qui s’est abonnée.</p>
+      <p>Elle porte le callId de la requête qui s'est abonnée.</p>
       {{bytes of="notification"}}
     </div>
   </details>
@@ -1197,30 +1208,30 @@
   <h2 id="callid-h">Le callId apparie tout</h2>
   <p class="gist">
     Chaque réponse, notification, morceau, crédit ou annulation porte le callId de son appel. Un
-    callId impair vient d’un appel ouvert par le client, un callId pair d’un appel ouvert par le
+    callId impair vient d'un appel ouvert par le client, un callId pair d'un appel ouvert par le
     serveur.
     Les deux côtés tirent ainsi dans deux moitiés distinctes, et le serveur peut lui aussi appeler
     son client. Un tel appel se nomme une commande.
   </p>
   <p>
     Chaque côté parcourt sa moitié des callId, environ 2<sup>31</sup>, en sautant ceux qui sont en
-    usage ou réservés. À 10 000 appels par seconde, le tour prend deux jours et demi. Quand tous sont pris, l’appel
+    usage ou réservés. À 10 000 appels par seconde, le tour prend deux jours et demi. Quand tous sont pris, l'appel
     échoue sur place avec <code>CAPACITY_EXCEEDED</code>.
   </p>
   <p>
-    Par défaut, au plus 64 appels d’un pair attendent leur réponse à la fois sur une connexion :
-    <code>maximumAnsweringCalls</code>. HTTP/2 borne aussi les flux qu’un pair ouvre, et en
-    annonce la borne dans une trame SETTINGS. Rien n’annonce celle de Bead : les deux bouts la règlent de la même façon. Le demandeur s’y tient. Le
+    Par défaut, au plus 64 appels d'un pair attendent leur réponse à la fois sur une connexion :
+    <code>maximumAnsweringCalls</code>. HTTP/2 borne aussi les flux qu'un pair ouvre, et en
+    annonce la borne dans une trame SETTINGS. Rien n'annonce celle de Bead : les deux bouts la règlent de la même façon. Le demandeur s'y tient : un appel de plus échoue avant de partir. Le
     récepteur refuse une requête de plus avec <code>CAPACITY_EXCEEDED</code> dès que son en-tête
-    se lit, avant d’en regarder la route, le justificatif ou la charge (§9.2). Un résolveur qui
-    tourne encore après la réponse ou l’annulation de son appel compte jusqu’à ce qu’il se règle.
+    se lit, avant d'en regarder la route, le justificatif ou la charge (§9.2). Un résolveur qui
+    tourne encore après la réponse ou l'annulation de son appel compte jusqu'à ce qu'il se règle.
     Ensemble, les appels en cours de réponse et ces résolveurs ne dépassent jamais deux fois la
-    borne. Un pair qui annule chaque requête qu’il envoie ne fait donc jamais tourner plus de
+    borne. Un pair qui annule chaque requête qu'il envoie ne fait donc jamais tourner plus de
     résolveurs que cela.
   </p>
   <p>
-    Une réponse ne part qu’une fois, et seulement tant que son appel est ouvert. Celle qui arrive
-    après une annulation ou une fermeture ne va nulle part, pour ne jamais régler l’appel d’un
+    Une réponse ne part qu'une fois, et seulement tant que son appel est ouvert. Celle qui arrive
+    après une annulation ou une fermeture ne va nulle part, pour ne jamais régler l'appel d'un
     autre.
   </p>
   <figure class="figure">
@@ -1232,29 +1243,29 @@
 <section id="echecs" data-toc="Les échecs">
   <h2 id="echecs-h">Un échec voyage une fois</h2>
   <p class="gist">
-    Sur le fil, un échec voyage dans la charge d’une FAILURE, et nulle part ailleurs. Il tient un code sur 2 octets, le
+    Sur le fil, un échec voyage dans la charge d'une FAILURE, et nulle part ailleurs. Il tient un code sur 2 octets, le
     nombre de relais traversés, un octet de drapeaux, puis un détail lisible en UTF-8.
   </p>
   <p>
     Le bit <code>0x01</code> des drapeaux dit que le code appartient à la procédure. Le code 19
-    d’un service ne passe donc jamais pour <code>PROCEDURE_UNKNOWN</code>. Le détail tient 1 024
+    d'un service ne passe donc jamais pour <code>PROCEDURE_UNKNOWN</code>. Le détail tient 1 024
     octets au plus par défaut, <code>maximumDetailBytes</code>. Un échec qui répond à une erreur
     propre au côté, comme un résolveur qui lève une
-    exception, ne porte aucun détail. L’erreur reste chez ce
+    exception, ne porte aucun détail. L'erreur reste chez ce
     côté, qui la signale à son application.
   </p>
   {{bytes of="failure"}}
   <p class="space">
-    Les codes du protocole vont par blocs de 16, selon l’étape atteinte : l’enveloppe, la route,
-    l’admission, la charge, la procédure. Un pair qui ne connaît pas un code en connaît au moins
-    l’étape. Un échec a cinq sorts possibles. Un code marqué de plusieurs en connaît un, ou est à la
-    fois répondu et signalé, selon le côté qui le lève et ce qu’il refuse.
+    Les codes du protocole vont par blocs de 16, selon l'étape atteinte : l'enveloppe, la route,
+    l'admission, la charge, la procédure. Un pair qui ne connaît pas un code en connaît au moins
+    l'étape. Un échec a cinq sorts possibles. Un code peut en avoir plusieurs : le côté qui le lève et
+    ce qu'il refuse déterminent lequel s'applique. Certains échecs sont à la fois répondus et signalés.
   </p>
-  <ul class="fates" aria-label="Le sort d’un échec">
+  <ul class="fates" aria-label="Le sort d'un échec">
     <li><span class="fate fate-answered">répondu</span>envoyé au pair, sur le callId de la requête</li>
     <li><span class="fate fate-reported">signalé</span>remonté localement, jamais envoyé</li>
-    <li><span class="fate fate-rejected">rejeté</span>l’appel échoue avant de partir</li>
-    <li><span class="fate fate-ended">terminé</span>le demandeur termine son appel avec lui, sur une réponse qu’il ne peut prendre</li>
+    <li><span class="fate fate-rejected">rejeté</span>l'appel échoue avant de partir</li>
+    <li><span class="fate fate-ended">terminé</span>le demandeur termine son appel avec lui, sur une réponse qu'il ne peut prendre</li>
     <li>
       <span class="fate fate-gate">porte</span><span>répondu, terminé, ignoré en silence ou
       signalé, selon ce que trouve <a href="#porte">la porte</a></span>
@@ -1266,7 +1277,7 @@
     Côté TypeScript, le demandeur reçoit une <code>FailureError</code> : <code>isProtocol</code>
     teste un code du protocole. Un échec propre à la procédure se teste par le catalogue que beadc
     génère depuis le <code>.proto</code>, ici <code>EchoFailures.is</code>. Ce test vérifie aussi
-    que l’échec vient de ce service. La <code>FailureException</code> du côté C# et la
+    que l'échec vient de ce service. La <code>FailureException</code> du côté C# et la
     <code>Failure</code> du côté Rust posent les mêmes questions.
   </p>
   {{code of="failure"}}
@@ -1275,13 +1286,13 @@
 <section id="porte" data-toc="Ce qui ne se lit pas">
   <h2 id="porte-h">Ce qui ne se lit pas</h2>
   <p class="gist">
-    Une enveloppe illisible n’a pas de callId sûr. Y répondre au hasard pourrait régler l’appel de
-    quelqu’un d’autre, alors tout passe par une seule porte (§9.6).
+    Une enveloppe illisible n'a pas de callId sûr. Y répondre au hasard pourrait régler l'appel de
+    quelqu'un d'autre, alors tout passe par une seule porte (§9.6).
   </p>
   <p>
     Une REQUEST qui ne se lit pas reçoit une FAILURE sur son callId si son préfixe se lit, et si ce
     callId est libre et de la parité du pair. Quand un RESULT ou une FAILURE de la disposition <code>0xA1</code> ne se
-    lit pas, l’appel qui l’attend échoue, et le pair reçoit un CANCEL. Un CHUNK illisible de cette
+    lit pas, l'appel qui l'attend échoue, et le pair reçoit un CANCEL. Un CHUNK illisible de cette
     disposition met fin à son transfert avec <code>CHUNK_INVALID</code>. Ce qui arrive en retard,
     sur un callId réservé ou pour un transfert déjà fini, est ignoré en silence. Tout le reste est
     signalé localement, et ne reçoit jamais de réponse.
@@ -1292,20 +1303,20 @@
   </figure>
 </section>
 
-<section id="regles" data-toc="Les règles d’une charge">
-  <h2 id="regles-h">Les règles d’une charge</h2>
+<section id="regles" data-toc="Les règles d'une charge">
+  <h2 id="regles-h">Les règles d'une charge</h2>
   <p class="gist">
     Une requête doit souvent tenir plus que son encodage : un compte de 10 au plus, un nom de 1 à
-    63 caractères. Ces règles s’écrivent dans le <code>.proto</code> avec les options de
-    protovalidate, la norme de l’écosystème protobuf. <code>beadc</code> les compile en
+    63 caractères. Ces règles s'écrivent dans le <code>.proto</code> avec les options de
+    protovalidate, la norme de l'écosystème protobuf. <code>beadc</code> les compile en
     validateurs natifs, en TypeScript, en C# et en Rust.
   </p>
   {{code of="rules-proto" language="plaintext"}}
   <p class="space">
     Le serveur juge chaque requête une fois sa charge lue, avant son résolveur. Une requête que ses
     règles refusent reçoit <code>PAYLOAD_INVALID</code> (52), et son résolveur ne la voit jamais.
-    Un client peut aussi juger sa valeur avant l’envoi, avec l’option <code>validates</code> :
-    l’appel échoue alors sur place, du même code et du même détail. Les règles ne jugent que la
+    Un client peut aussi juger sa valeur avant l'envoi, avec l'option <code>validates</code> :
+    l'appel échoue alors sur place, du même code et du même détail. Les règles ne jugent que la
     charge. Un nom déjà pris, un solde ou un droit restent au résolveur, qui répond un échec de sa
     procédure.
   </p>
@@ -1316,11 +1327,11 @@
   </div>
   {{code of="rules-detail" language="json"}}
   <p class="space">
-    Chaque ligne est un objet JSON à la forme canonique de la RFC 8785 : le chemin du champ, l’id
+    Chaque ligne est un objet JSON à la forme canonique de la RFC 8785 : le chemin du champ, l'id
     de la règle tiré de protovalidate, ses bornes et son message. La dernière ligne compte les
-    violations laissées de côté, <code>{"more":N}</code>, ou dit que le côté s’est arrêté à la
+    violations laissées de côté, <code>{"more":N}</code>, ou dit que le côté s'est arrêté à la
     première, <code>{"stopped":true}</code>. La valeur fautive ne voyage jamais, car
-    elle peut être un secret. La clé d’une map fait seule exception : le chemin nomme une entrée
+    elle peut être un secret. La clé d'une map fait seule exception : le chemin nomme une entrée
     par sa clé, 64 octets au plus (§18.4).
   </p>
   <figure class="figure">
@@ -1332,42 +1343,42 @@
     <p>
       <code>beadc</code> compile <code>required</code>, <code>ignore</code> et le
       <code>oneof</code>. Il compile une constante sur tout scalaire ou une énumération, et une liste
-      de valeurs pour un nombre, une chaîne ou une énumération. Il compile aussi les bornes d’un
-      nombre et la finitude d’un flottant, les longueurs, le préfixe, le suffixe et le contenu d’une
-      chaîne ou d’octets, le motif d’une chaîne, les valeurs définies d’une énumération, et les règles
-      d’une liste et d’une map.
+      de valeurs pour un nombre, une chaîne ou une énumération. Il compile aussi les bornes d'un
+      nombre et la finitude d'un flottant, les longueurs, le préfixe, le suffixe et le contenu d'une
+      chaîne ou d'octets, le motif d'une chaîne, les valeurs définies d'une énumération, et les règles
+      d'une liste et d'une map.
       Il refuse toute autre règle avec <code>VALIDATE_RULE_UNSUPPORTED</code>, CEL et le motif
-      d’octets parmi elles. Il n’en ignore aucune : une règle écrite et non jouée laisserait passer
-      ce qu’un serveur protovalidate refuse. Bead ne juge que les requêtes : les règles d’un message
-      qu’aucune requête n’atteint valent un avertissement, <code>VALIDATE_RULES_UNPLAYED</code>.
-      <a href="#suite">Les règles en CEL sont à venir, puis le reste des règles qu’il refuse.</a>
+      d'octets parmi elles. Il n'en ignore aucune : une règle écrite et non jouée laisserait passer
+      ce qu'un serveur protovalidate refuse. Bead ne juge que les requêtes : les règles d'un message
+      qu'aucune requête n'atteint valent un avertissement, <code>VALIDATE_RULES_UNPLAYED</code>.
+      <a href="#suite">Les règles en CEL sont à venir, puis le reste des règles qu'il refuse.</a>
     </p>
     <p>
       Un motif suit la syntaxe de RE2 et se juge en temps linéaire, sans retour arrière
-      (CWE-1333). <code>beadc</code> en construit d’avance l’automate, tiré de ses propres tables
-      d’Unicode, et chaque validateur lit une cellule par caractère. Un motif dont la table
+      (CWE-1333). <code>beadc</code> en construit d'avance l'automate, tiré de ses propres tables
+      d'Unicode, et chaque validateur lit une cellule par caractère. Un motif dont la table
       dépasserait 16 384 cellules est refusé, avec <code>VALIDATE_PATTERN_LARGE</code>. Les violations suivent un ordre fixé
-      par Bead, champ par champ. L’ordre, les chemins et le format du détail sont au §18.
+      par Bead, champ par champ. L'ordre, les chemins et le format du détail sont au §18.
     </p>
   </details>
 </section>
 
-<section id="annulation" data-toc="L’annulation">
-  <h2 id="annulation-h">L’annulation</h2>
+<section id="annulation" data-toc="L'annulation">
+  <h2 id="annulation-h">L'annulation</h2>
   <p class="gist">
     Un demandeur qui abandonne un appel le dit au pair avec un CANCEL, 8 octets sur le callId de
-    l’appel. Un CANCEL ne reçoit jamais de réponse (§10).
+    l'appel. Un CANCEL ne reçoit jamais de réponse (§10).
   </p>
   {{bytes of="cancel"}}
   <p class="space">
-    Il l’envoie quand son délai expire, quand son signal l’interrompt, quand il lâche un
+    Le demandeur l'envoie quand son délai expire, quand son signal l'interrompt, quand il lâche un
     abonnement, ou quand il ne peut prendre la réponse : une réponse illisible, ou un transfert
-    qu’il refuse. L’autre bout oublie l’appel, défait l’abonnement et interrompt le signal de son
-    résolveur. Le demandeur réserve le callId en même temps qu’il envoie le CANCEL. La réservation
-    dure le délai de l’appel, ou 5 s s’il n’en avait pas. Si l’appel recevait déjà son résultat en
+    qu'il refuse. L'autre bout oublie l'appel, défait l'abonnement et interrompt le signal de son
+    résolveur. Le demandeur réserve le callId en même temps qu'il envoie le CANCEL. La réservation
+    dure le délai de l'appel, ou 5 s s'il n'en avait pas. Si l'appel recevait déjà son résultat en
     transfert, elle dure au moins 30 s par défaut. Ce qui arrive en retard sur ce callId est ignoré.
     Un CANCEL est le <code>RST_STREAM</code> de HTTP/2, restreint au demandeur. Celui qui
-    répond termine un appel par une FAILURE, qui porte un code, et n’a donc pas besoin de CANCEL.
+    répond termine un appel par une FAILURE, qui porte un code, et n'a donc pas besoin de CANCEL.
   </p>
   <figure class="figure">
     <figcaption>Un appel abandonné</figcaption>
@@ -1382,42 +1393,43 @@
     serveur notifie ensuite sous son callId (§11).
   </p>
   <p>
-    La requête dit son intention : une requête ordinaire vers la même procédure n’ouvre aucun
+    La requête dit son intention : une requête ordinaire vers la même procédure n'ouvre aucun
     abonnement. Le client écoute le
     callId avant
-    d’envoyer la requête, si bien qu’une notification arrivée avant le RESULT est entendue.
-    L’abonnement finit au désabonnement, à l’annulation, à la fermeture de la connexion, à la fin
-    de sa session, ou sur un échec que l’application choisit. Une connexion tient un abonnement par
+    d'envoyer la requête, si bien qu'une notification arrivée avant le RESULT est entendue.
+    L'abonnement finit au désabonnement, à l'annulation, à la fermeture de la connexion, à la fin
+    de sa session, ou sur un échec que l'application choisit. Une connexion tient un abonnement par
     procédure et par session.
   </p>
   <h3 id="abonnements-rythme">Au rythme du client</h3>
   <p>
-    Avec PACED à côté de SUBSCRIPTION, le serveur n’envoie que les notifications que le client a
+    Avec PACED à côté de SUBSCRIPTION, le serveur n'envoie que les notifications que le client a
     accordées. Le client accorde à mesure que ses rappels finissent. Un rappel asynchrone finit une
-    fois son travail fait. Avec une fenêtre d’une notification, le client accorde la suivante quand
-    ses rappels ont fini avec la précédente. Avec une fenêtre plus large, il accorde aussi loin que la fenêtre
-    porte au-delà de ce qu’ils ont fini, et accorde de nouveau
-    chaque fois qu’ils ont fini une demi-fenêtre de plus. Il
+    fois son travail fait. Avec une fenêtre d'une notification, le client accorde la suivante quand
+    ses rappels ont fini avec la précédente. Avec une fenêtre plus large, il accorde une fenêtre entière
+    au-delà de ce qu'ils ont fini. Il accorde de nouveau
+    chaque fois qu'ils ont fini une demi-fenêtre de plus. Il
     accorde par un CREDIT qui porte PACED. Ce crédit compte des notifications, et il est
-    absolu, comme le crédit d’un transfert.
+    absolu, comme le crédit d'un transfert.
   </p>
   <p>
     Au-delà de son crédit, une notification attend dans une file. Le serveur peut lui donner une
-    clé. Une notification de même clé remplace celle qui attend, et l’état d’une entité ne garde
-    ainsi que sa dernière valeur. Disons qu’un client à fenêtre d’une notification suit un article
-    qui change quarante-cinq fois, chaque changement sous la clé de l’article. Le premier changement
-    part aussitôt. Son rappel va chercher les données de l’article pendant que les quarante-quatre
-    autres arrivent, et seul le dernier d’entre eux est gardé. Le client reçoit deux notifications :
-    le premier changement, puis le dernier. Sans clé, chaque événement est gardé, dans l’ordre. Une file pleine, 64 notifications
-    ou 1 Mio par défaut, termine l’abonnement par <code>CAPACITY_EXCEEDED</code>. Rien ne se perd en
-    silence : l’application du client se réabonne et relit l’état.
+    clé. Une notification de même clé remplace celle qui attend, et l'état d'une entité ne garde
+    ainsi que sa dernière valeur. Disons qu'un client à fenêtre d'une notification suit un article
+    qui change quarante-cinq fois, chaque changement sous la clé de l'article. Le premier changement
+    part aussitôt. Son rappel va chercher les données de l'article pendant que les quarante-quatre
+    autres arrivent, et seul le dernier d'entre eux est gardé. Le client reçoit deux notifications :
+    le premier changement, puis le dernier. Sans clé, chaque évènement est gardé, dans l'ordre. Une notification qui
+    porte la file au-delà de ses bornes, 64 notifications ou 1 Mio par défaut, termine l'abonnement
+    par <code>CAPACITY_EXCEEDED</code>. Rien ne se perd en
+    silence : l'application du client se réabonne et relit l'état.
   </p>
   <figure class="figure">
     <figcaption>Un abonnement cadencé, son rappel qui va chercher</figcaption>
     {{diagram of="paced"}}
   </figure>
   <details class="more">
-    <summary>Les deux enveloppes d’un abonnement cadencé</summary>
+    <summary>Les deux enveloppes d'un abonnement cadencé</summary>
     <div class="example">
       <h3 id="exemple-paced">Une REQUEST qui ouvre un abonnement cadencé</h3>
       <p>La première notification est accordée par la requête elle-même.</p>
@@ -1434,22 +1446,22 @@
 <section id="sessions" data-toc="Les sessions">
   <h2 id="sessions-h">Les sessions</h2>
   <p class="gist">
-    Une session est ce dans quoi un appel tourne : un identifiant, des données que l’admission et
+    Une session est ce dans quoi un appel tourne : un identifiant, des données que l'admission et
     la procédure lisent, et une fin. Chaque appel tourne dans la session où son justificatif le
     mène (§13).
   </p>
   <p>
-    Il y en a deux sortes. La <em>session d’une connexion</em> s’ouvre par une requête, une
-    procédure d’authentification par exemple, et le serveur la garde avec un jeton de 128 bits tiré au
-    hasard. La <em>session d’un justificatif</em> est ce qu’un vérificateur tire d’un JWT ou d’un
+    Il y en a deux sortes. La <em>session d'une connexion</em> s'ouvre par une requête, une
+    procédure d'authentification par exemple, et le serveur la garde avec un jeton de 128 bits tiré au
+    hasard. La <em>session d'un justificatif</em> est ce qu'un vérificateur tire d'un JWT ou d'un
     justificatif porté par le transport. Un appel sans justificatif tourne dans la session de sa
-    connexion, s’il y en a une.
+    connexion, s'il y en a une.
   </p>
   <p>
-    Le serveur annonce la session de la connexion dans le bloc CREDENTIAL d’un RESULT ou d’une
-    FAILURE, et seulement quand elle change : OPAQUE et son jeton quand elle s’ouvre, NONE quand
-    elle finit. Le client ne la présente que sur l’appel qui le demande. Quand une session finit et
-    que la connexion reste, chaque abonnement qu’elle bornait reçoit
+    Le serveur annonce la session de la connexion dans le bloc CREDENTIAL d'un RESULT ou d'une
+    FAILURE, et seulement quand elle change : OPAQUE et son jeton quand elle s'ouvre, NONE quand
+    elle finit. Le client ne la présente que sur l'appel qui le demande. Quand une session finit et
+    que la connexion reste, chaque abonnement qu'elle bornait reçoit
     <code>SESSION_REQUIRED</code>.
   </p>
   <figure class="figure">
@@ -1457,10 +1469,10 @@
     {{diagram of="session"}}
   </figure>
 
-  <h3 id="sessions-justificatif">Le justificatif d’une requête</h3>
+  <h3 id="sessions-justificatif">Le justificatif d'une requête</h3>
   <p>
     Une requête présente un justificatif dans son bloc CREDENTIAL. Son schéma nomme un format, comme
-    HTTP nomme le schéma d’une authentification : un pair sait ce que sont les octets sans les
+    HTTP nomme le schéma d'une authentification : un pair sait ce que sont les octets sans les
     lire.
   </p>
   <div class="table-wrap" tabindex="0">
@@ -1483,25 +1495,25 @@
         <tr>
           <td class="code-num">1</td>
           <td><code>OPAQUE</code></td>
-          <td>Le jeton d’une session, 16 octets</td>
+          <td>Le jeton d'une session, 16 octets</td>
           <td>La session de sa connexion, si le jeton est le sien</td>
         </tr>
         <tr>
           <td class="code-num">2</td>
           <td><code>JWT</code></td>
-          <td>Un jeton d’accès signé (RFC 9068)</td>
+          <td>Un jeton d'accès signé (RFC 9068)</td>
           <td>La session que portent ses claims, une fois vérifié</td>
         </tr>
         <tr>
           <td class="code-num">3</td>
           <td><code>ELSEWHERE</code></td>
           <td>Aucun : le transport porte le justificatif</td>
-          <td>La session que le vérificateur de l’application en tire</td>
+          <td>La session que le vérificateur de l'application en tire</td>
         </tr>
         <tr>
           <td class="code-num">4 et plus</td>
           <td>à venir</td>
-          <td>Ceux d’un format à venir</td>
+          <td>Ceux d'un format à venir</td>
           <td>Lu, puis refusé <code>CREDENTIAL_UNSUPPORTED</code></td>
         </tr>
       </tbody>
@@ -1511,39 +1523,39 @@
     <summary>Deux enveloppes de session, octet par octet</summary>
     <div class="example">
       <h3 id="exemple-jwt">Une REQUEST qui présente un JWT</h3>
-      <p>Le bloc tient son schéma, sa longueur, puis le jeton, complété de zéros jusqu’au mot.</p>
+      <p>Le bloc tient son schéma, sa longueur, puis le jeton, complété de zéros jusqu'au mot.</p>
       {{bytes of="jwt"}}
     </div>
     <div class="example">
       <h3 id="exemple-fin-session">Une FAILURE qui annonce la fin</h3>
-      <p>NONE n’a aucun octet : le bloc tient en 4.</p>
+      <p>NONE n'a aucun octet : le bloc tient en 4.</p>
       {{bytes of="ended"}}
     </div>
   </details>
 
-  <h3 id="sessions-appel">La session de l’appel</h3>
+  <h3 id="sessions-appel">La session de l'appel</h3>
   <p>
-    Le serveur juge le justificatif, puis l’admission, sur l’en-tête seul. Un schéma qu’il ne prend
-    pas reçoit <code>CREDENTIAL_UNSUPPORTED</code> (36), et le détail nomme ceux qu’il prend, comme
+    Le serveur juge le justificatif, puis l'admission, sur l'en-tête seul. Un schéma qu'il ne prend
+    pas reçoit <code>CREDENTIAL_UNSUPPORTED</code> (36), et le détail nomme ceux qu'il prend, comme
     un 401 les nomme dans <code>WWW-Authenticate</code>. Un justificatif qui ne tient pas reçoit
     <code>SESSION_REQUIRED</code> (32), quoi que veuille la procédure, comme un jeton porteur
     invalide reçoit un 401. Un vérificateur qui échoue donne <code>PROCEDURE_FAILED</code>. Enfin
-    l’admission décide sur la session de l’appel, que le résolveur reçoit ensuite.
+    l'admission décide sur la session de l'appel, que le résolveur reçoit ensuite.
   </p>
   <p>
-    Une procédure ne reçoit pas le justificatif porteur de son appel. Le jeton ne va qu’au
+    Une procédure ne reçoit pas le justificatif porteur de son appel. Le jeton ne va qu'au
     vérificateur et, à travers un relais, à la destination. Une option qui le remet à la procédure
     qui le demande est à venir.
   </p>
 
-  <h3 id="sessions-jwt">Un JWT, vérifié d’une seule façon</h3>
+  <h3 id="sessions-jwt">Un JWT, vérifié d'une seule façon</h3>
   <p>
-    Un JWT est un jeton d’accès du profil de la RFC 9068, et chaque côté le vérifie de la même
+    Un JWT est un jeton d'accès du profil de la RFC 9068, et chaque côté le vérifie de la même
     façon, comme le recommande la RFC 8725. Son <code>typ</code> est <code>at+jwt</code>, ou <code>application/at+jwt</code>, ce qui
-    écarte un jeton d’identité du même émetteur. Sa clé est l’une de celles que l’application
+    écarte un jeton d'identité du même émetteur. Sa clé est l'une de celles que l'application
     donne, chacune avec son émetteur et un seul algorithme, ES256 ou HS256. Son <code>iss</code>
-    doit être l’émetteur de cette clé, son <code>exp</code> tenir avec 60 s de marge, et son
-    <code>aud</code> nommer l’audience du pair. Un jeton ne choisit jamais sa propre clé :
+    doit être l'émetteur de cette clé, son <code>exp</code> tenir avec 60 s de marge, et son
+    <code>aud</code> nommer l'audience du pair. Un jeton ne choisit jamais sa propre clé :
     <code>jwk</code>, <code>jku</code>, <code>x5u</code> et <code>x5c</code> ne sont jamais lus. Sa
     session se nomme par son émetteur et son <code>sid</code>, ou à défaut son <code>sub</code>.
   </p>
@@ -1551,40 +1563,40 @@
     <summary>Un jeu de clés, en plus des clés</summary>
     <p>
       Une application peut donner un jeu de clés pour certains émetteurs. Bead le demande quand
-      le <code>kid</code> du jeton ne nomme aucune clé valable de son émetteur, ou quand le jeton n’a
-      pas de <code>kid</code> et que son émetteur n’a aucune clé valable. Il le demande au plus une fois par
-      minute et par émetteur, si bien qu’aucun pair ne peut le faire interroger à sa guise. Les clés
-      reçues valent dix minutes. Par défaut, au plus 64 appels d’un émetteur attendent sa prochaine
-      demande, et l’appel suivant reçoit <code>CAPACITY_EXCEEDED</code>. Un appel qui attend une
-      demande en cours n’est jamais compté. Bead ne va rien chercher de lui-même : la fonction qui
-      rapporte les clés appartient à l’application (§13.9).
+      le <code>kid</code> du jeton ne nomme aucune clé valable de son émetteur, ou quand le jeton n'a
+      pas de <code>kid</code> et que son émetteur n'a aucune clé valable. Il le demande au plus une fois par
+      minute et par émetteur, si bien qu'aucun pair ne peut le faire interroger à sa guise. Les clés
+      reçues valent dix minutes. Par défaut, au plus 64 appels d'un émetteur attendent sa prochaine
+      demande, et l'appel suivant reçoit <code>CAPACITY_EXCEEDED</code>. Un appel qui attend une
+      demande en cours n'est jamais compté. Bead ne va rien chercher de lui-même : la fonction qui
+      rapporte les clés appartient à l'application (§13.9).
     </p>
   </details>
 
-  <h3 id="sessions-fin">La fin d’une session de justificatif</h3>
+  <h3 id="sessions-fin">La fin d'une session de justificatif</h3>
   <p>
-    La session d’un JWT finit à son <code>exp</code> plus 60 s. Celle d’un justificatif porté par
-    le transport finit quand son vérificateur le dit. Le serveur ne la garde que tant qu’elle borne
+    La session d'un JWT finit à son <code>exp</code> plus 60 s. Celle d'un justificatif porté par
+    le transport finit quand son vérificateur le dit. Le serveur ne la garde que tant qu'elle borne
     un abonnement, et un jeton renouvelé du même identifiant repousse sa fin. À sa fin, chaque
-    abonnement reçoit <code>SESSION_REQUIRED</code>. L’application peut aussi la finir par son
-    identifiant, <code>endSession</code>, ou finir toutes celles d’un émetteur dont une clé a fui,
-    <code>endSessionsOf</code>. Ce n’est pas une révocation : un jeton encore valide rouvre la
+    abonnement reçoit <code>SESSION_REQUIRED</code>. L'application peut aussi la finir par son
+    identifiant, <code>endSession</code>, ou finir toutes celles d'un émetteur dont une clé a fui,
+    <code>endSessionsOf</code>. Ce n'est pas une révocation : un jeton encore valide rouvre la
     session.
   </p>
 
   <h3 id="sessions-client">Le justificatif du client</h3>
   <p>
     Un client présente un justificatif par défaut, donné dans ses options, ou un justificatif
-    propre à un appel. Un appel peut aussi n’en présenter aucun. ELSEWHERE laisse le justificatif
+    propre à un appel. Un appel peut aussi n'en présenter aucun. ELSEWHERE laisse le justificatif
     au transport : le champ <code>Authorization</code> de chaque <code>POST</code> sur HTTP, celui
-    de la poignée de main d’un client WebSocket hors navigateur, la parcelle qui porte une requête
-    sur un courtier, ou ce qu’un client en mémoire remet avec chaque requête. Sur WebSocket, le
-    client TypeScript n’écrit le champ <code>Authorization</code> que par <code>ws</code>.
+    de la poignée de main d'un client WebSocket hors navigateur, la parcelle qui porte une requête
+    sur un courtier, ou ce qu'un client en mémoire remet avec chaque requête. Sur WebSocket, le
+    client TypeScript n'écrit le champ <code>Authorization</code> que par <code>ws</code>.
   </p>
   <p>
     Quand un appel qui présentait le défaut reçoit <code>SESSION_REQUIRED</code>, le client retire
-    ce défaut et le dit à l’application, <code>credentialWithdrawn</code>. Jusqu’à ce que
-    l’application en donne un neuf, chaque appel qui le présenterait échoue avant de partir. Aucun
+    ce défaut et le dit à l'application, <code>credentialWithdrawn</code>. Jusqu'à ce que
+    l'application en donne un neuf, chaque appel qui le présenterait échoue avant de partir. Aucun
     appel ne tombe ainsi en silence dans une autre session. Un échec qui met fin à un abonnement
     auquel le serveur a déjà répondu ne retire rien, puisque le justificatif peut tenir encore.
     Pour la même raison, une admission répond <code>ACCESS_DENIED</code>, jamais
@@ -1596,24 +1608,24 @@
     locale, un Web Worker ou un routeur du même processus suffisent. Un appel qui présente un
     justificatif porteur sur un transport qui quitte la machine en clair échoue avant de partir,
     avec <code>DESTINATION_UNREACHABLE</code>, et son justificatif reste. Un serveur derrière un
-    mandataire TLS se déclare sûr par l’option <code>secure</code>.
+    mandataire TLS se déclare sûr par l'option <code>secure</code>.
   </p>
   <p>
-    Le client lit l’hôte et vérifie qu’il s’agit d’un nom d’hôte. Il juge la boucle locale à ce
+    Le client lit l'hôte et vérifie qu'il s'agit d'un nom d'hôte. Il juge la boucle locale à ce
     seul nom. Il connecte un nom <code>localhost</code> à la boucle locale elle-même, sans rien
     demander à un résolveur, et joint un hôte de la boucle locale sans passer par un mandataire.
-    Dans une page, c’est le navigateur qui établit cette connexion. Dans Node sans undici, les
-    clients WebSocket et HTTP du côté TypeScript laissent cette connexion à Node. Node demande
+    Dans une page, c'est le navigateur qui établit cette connexion. Dans Node sans undici, le
+    client HTTP du côté TypeScript et son client WebSocket par défaut laissent cette connexion à Node. Node demande
     alors un nom <code>localhost</code> au résolveur de la plateforme. Sous
-    <code>NODE_USE_ENV_PROXY</code>, il envoie chaque hôte au mandataire de l’environnement. Le
-    client juge toujours l’hôte à son nom.
+    <code>NODE_USE_ENV_PROXY</code>, il envoie chaque hôte au mandataire de l'environnement. Le
+    client juge toujours l'hôte à son nom.
   </p>
 </section>
 
 <section id="transferts" data-toc="Les transferts">
   <h2 id="transferts-h">Les transferts</h2>
   <p class="gist">
-    Une charge dont l’enveloppe dépasserait un morceau, 1 Mio par défaut, part en transfert. Elle
+    Une charge dont l'enveloppe dépasserait un morceau, 1 Mio par défaut, part en transfert. Elle
     avance par morceaux, au rythme du crédit que le récepteur accorde, pendant que les autres
     appels continuent (§12).
   </p>
@@ -1621,39 +1633,39 @@
     La REQUEST ou le RESULT qui ouvre le transfert porte le bloc TRANSFER, qui tient le total sur
     8 octets. Les premiers octets de la charge suivent, envoyés sans crédit. Le récepteur répond
     par un CREDIT : la position
-    sous laquelle l’expéditeur peut envoyer. Ce crédit est absolu, comme le
-    <code>MAX_STREAM_DATA</code> de QUIC, si bien qu’un crédit répété ou en retard n’accorde jamais
+    sous laquelle l'expéditeur peut envoyer. Ce crédit est absolu, comme le
+    <code>MAX_STREAM_DATA</code> de QUIC, si bien qu'un crédit répété ou en retard n'accorde jamais
     trop. Le récepteur accorde une fenêtre de 4 Mio, renouvelée à sa moitié.
   </p>
   <p>
-    L’expéditeur envoie des CHUNK, chacun avec sa position sur 8 octets et MORE sur tous sauf le
+    L'expéditeur envoie des CHUNK, chacun avec sa position sur 8 octets et MORE sur tous sauf le
     dernier. Chaque morceau est exactement plein, sauf le dernier. Le récepteur les place dans
-    n’importe quel ordre, jette ce qu’il a déjà, puis remet la charge entière à la procédure ou au
+    n'importe quel ordre, jette ce qu'il a déjà, puis remet la charge entière à la procédure ou au
     demandeur. Un transfert de 20 Mio demande que les deux bouts portent
     <code>maximumPayloadBytes</code>, 16 Mio par défaut, à 20 Mio au moins. Il part en une ouverture,
     dix-neuf morceaux pleins et un dernier de 324 octets.
   </p>
   <p>
     Un transfert est refusé avant que sa masse ne passe. Son ouverture passe la route, le
-    justificatif, l’admission et les limites avant qu’un seul octet soit accordé. Par défaut, un
-    récepteur prend quatre transferts à la fois par connexion, et 256 Mio pour tous ceux qu’il
+    justificatif, l'admission et les limites avant qu'un seul octet soit accordé. Par défaut, un
+    récepteur prend quatre transferts à la fois par connexion, et 256 Mio pour tous ceux qu'il
     reçoit, sur toutes ses connexions.
   </p>
   <figure class="figure">
-    <figcaption>Un transfert, puis un refus à l’ouverture</figcaption>
+    <figcaption>Un transfert, puis un refus à l'ouverture</figcaption>
     {{diagram of="transfer"}}
   </figure>
   <p class="space">
-    Le demandeur arrête un transfert par un CANCEL. Celui qui répond l’arrête par une FAILURE :
+    Le demandeur arrête un transfert par un CANCEL. Celui qui répond l'arrête par une FAILURE :
     <code>TRANSFER_STALLED</code> après 30 s sans rien, <code>CHUNK_INVALID</code> ou
     <code>CREDIT_EXCEEDED</code> pour un morceau hors des règles. Une NOTIFICATION, une FAILURE et
-    le résultat d’un appel qui ouvre un abonnement ne sont jamais découpés.
+    le résultat d'un appel qui ouvre un abonnement ne sont jamais découpés.
   </p>
   <details class="more">
     <summary>Un transfert de 20 Mio, octet par octet</summary>
     <div class="example">
-      <h3 id="transfert-ouverture">L’ouverture</h3>
-      <p>Le drapeau 0x04 ajoute le total : l’en-tête passe à 5 mots.</p>
+      <h3 id="transfert-ouverture">L'ouverture</h3>
+      <p>Le drapeau 0x04 ajoute le total : l'en-tête passe à 5 mots.</p>
       {{bytes of="opening"}}
     </div>
     <div class="example">
@@ -1663,17 +1675,16 @@
     </div>
     <div class="example">
       <h3 id="transfert-chunk">Un CHUNK, puis le dernier</h3>
-      <p>Une position, et aucune longueur : le transport délimite l’enveloppe.</p>
+      <p>Une position, et aucune longueur : le transport délimite l'enveloppe.</p>
       {{bytes of="chunk"}}
       {{bytes of="last"}}
     </div>
   </details>
   <details class="more" id="limites">
-    <summary>Les limites, et ce qu’un transport doit à Bead</summary>
+    <summary>Les limites, et ce qu'un transport doit à Bead</summary>
     <p>
-      Rien n’annonce les limites : les deux bouts d’une connexion les règlent de la même
-      façon, sauf celles
-      de la dernière ligne, que chaque côté règle pour lui-même (§12.2, §15.12).
+      Rien n'annonce les limites. Les deux bouts d'une connexion les règlent de la même façon, sauf
+      celles de la dernière ligne, que chaque côté règle pour lui-même (§12.2, §15.12).
     </p>
     <div class="table-wrap" tabindex="0">
       <table>
@@ -1681,24 +1692,24 @@
           <tr>
             <th scope="col">Limite</th>
             <th scope="col">Par défaut</th>
-            <th scope="col">Ce qu’elle borne</th>
+            <th scope="col">Ce qu'elle borne</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td><code>maximumEnvelopeBytes</code></td>
             <td class="code-num">16 778 240</td>
-            <td>Toute enveloppe autre qu’une requête ou un résultat</td>
+            <td>Toute enveloppe autre qu'une requête ou un résultat</td>
           </tr>
           <tr>
             <td><code>chunkBytes</code></td>
             <td class="code-num">1 048 576</td>
-            <td>Une requête ou un résultat, entiers ou l’ouverture d’un transfert, et un morceau dans son transfert</td>
+            <td>Une requête ou un résultat, entiers ou l'ouverture d'un transfert, et un morceau dans son transfert</td>
           </tr>
           <tr>
             <td><code>windowBytes</code></td>
             <td class="code-num">4 194 304</td>
-            <td>L’avance qu’un récepteur accorde</td>
+            <td>L'avance qu'un récepteur accorde</td>
           </tr>
           <tr>
             <td><code>maximumPayloadBytes</code></td>
@@ -1708,7 +1719,7 @@
           <tr>
             <td><code>bufferedBytesBudget</code></td>
             <td class="code-num">268 435 456</td>
-            <td>Ce qu’un côté réserve pour les transferts reçus</td>
+            <td>Ce qu'un côté réserve pour les transferts reçus</td>
           </tr>
           <tr>
             <td><code>maximumTransfers</code></td>
@@ -1718,36 +1729,36 @@
           <tr>
             <td><code>maximumChunkRuns</code></td>
             <td class="code-num">1 024</td>
-            <td>Les plages d’octets séparées qu’un transfert tient avant d’être entier</td>
+            <td>Les plages d'octets séparées qu'un transfert tient avant d'être entier</td>
           </tr>
           <tr>
             <td><code>transferInactivityTimeout</code></td>
             <td class="code-num">30 000 ms</td>
-            <td>L’attente du prochain morceau ou crédit</td>
+            <td>L'attente du prochain morceau ou crédit</td>
           </tr>
           <tr>
             <td><code>maximumDetailBytes</code></td>
             <td class="code-num">1 024</td>
-            <td>Le détail d’un échec</td>
+            <td>Le détail d'un échec</td>
           </tr>
           <tr>
             <td><code>maximumAnsweringCalls</code></td>
             <td class="code-num">64</td>
-            <td>Les appels d’un pair qui attendent leur réponse à la fois sur une connexion</td>
+            <td>Les appels d'un pair qui attendent leur réponse à la fois sur une connexion</td>
           </tr>
           <tr>
             <td><code>maximumUntakenEnvelopes</code>, <code>maximumUntakenBytes</code></td>
             <td class="code-num">64, 1 048 576</td>
-            <td>Ce qu’un routeur n’a pas encore pris d’une connexion. Atteindre l’une des deux bornes suspend cette connexion jusqu’à ce que chaque compte soit revenu à la moitié.</td>
+            <td>Ce qu'un routeur n'a pas encore pris d'une connexion. Atteindre l'une des deux bornes suspend cette connexion jusqu'à ce que chaque compte soit revenu à la moitié.</td>
           </tr>
         </tbody>
       </table>
     </div>
     <p class="space">
       Le transport délimite ses messages, porte les deux sens et remet chaque enveloppe une fois,
-      dans l’ordre. Savoir si une connexion vit lui revient aussi : aucune enveloppe de Bead n’est
+      dans l'ordre. Savoir si une connexion vit lui revient aussi : aucune enveloppe de Bead n'est
       un ping. <a href="#http">WebSocket</a> fait tout cela (§1.3, §15.1 à §15.3). HTTP ne garde
-      aucun ordre entre les échanges d’un client, si bien qu’un CANCEL peut arriver avant sa
+      aucun ordre entre les échanges d'un client, si bien qu'un CANCEL peut arriver avant sa
       REQUEST (§15.1, §15.5). Sur un courtier, Bead tient son propre battement (§15.21).
     </p>
   </details>
@@ -1765,22 +1776,22 @@
     destination, et chacune a ses callId, ses limites et sa session. Seules trois choses
     traversent : les octets non décodés de la charge, le justificatif que le relais fait suivre, et
     la réponse. Chaque
-    refus tombe à l’ouverture, et un CANCEL sur la jambe A annule la jambe B.
+    refus tombe à l'ouverture, et un CANCEL sur la jambe A annule la jambe B.
   </p>
   <p>
     Le relais fait suivre un justificatif porteur, et la destination le vérifie. Une destination
-    est inscrite avec l’audience qu’elle vérifie, ou sans audience. Cette audience la nomme comme
+    est inscrite avec l'audience qu'elle vérifie, ou sans audience. Cette audience la nomme comme
     la RFC 8707 nomme une ressource pour un jeton. Une destination inscrite sans audience ne prend aucun
     justificatif porteur. Par défaut,
-    l’admission du relais, <code>requireCredential</code>,
-    n’admet qu’un justificatif qu’il peut faire suivre. Un appel sans justificatif, ou OPAQUE,
+    l'admission du relais, <code>requireCredential</code>,
+    n'admet qu'un justificatif qu'il peut faire suivre. Un appel sans justificatif, ou OPAQUE,
     reçoit <code>ACCESS_DENIED</code>. Sinon, tous ces demandeurs partageraient la session de la
     jambe B, et le relais prêterait sa propre autorité (CWE-441). Un relais qui partage le dit dans
     son code : un <code>beforeRoute</code> qui vérifie la destination contre la session du
     demandeur, ou <code>shareLegBSession</code>.
   </p>
   <figure class="figure">
-    <figcaption>Un appel relayé, puis un refus à l’ouverture</figcaption>
+    <figcaption>Un appel relayé, puis un refus à l'ouverture</figcaption>
     {{diagram of="relay"}}
   </figure>
   <div class="table-wrap" tabindex="0">
@@ -1794,7 +1805,7 @@
       <tbody>
         <tr>
           <td>Un résultat, ou un échec de la destination</td>
-          <td>Ce résultat, ou cet échec compté d’un relais de plus</td>
+          <td>Ce résultat, ou cet échec compté d'un relais de plus</td>
         </tr>
         <tr>
           <td>
@@ -1805,7 +1816,7 @@
         </tr>
         <tr>
           <td>Toute autre erreur avant que son transport ait la requête</td>
-          <td><code>DESTINATION_UNREACHABLE</code> (17) : rien n’a été tenté</td>
+          <td><code>DESTINATION_UNREACHABLE</code> (17) : rien n'a été tenté</td>
         </tr>
         <tr>
           <td>Une erreur après, la connexion perdue par exemple</td>
@@ -1818,28 +1829,28 @@
     La passerelle de Bead rend ces deux codes en 503 et 502, comme une passerelle HTTP.
   </p>
   <details class="more">
-    <summary>Ce qu’un relais ne fait pas, et ce que ses demandeurs partagent</summary>
+    <summary>Ce qu'un relais ne fait pas, et ce que ses demandeurs partagent</summary>
     <p>
-      Un relais ne porte aucun abonnement : il en refuse l’ouverture avec
+      Un relais ne porte aucun abonnement : il en refuse l'ouverture avec
       <code>SUBSCRIPTION_UNSUPPORTED</code>. Il ne forme pas de chaîne, car la jambe B ne nomme
       aucune destination. Ses échecs ne nomment aucune adresse derrière lui.
       <a href="#suite">Un relais qui porte un abonnement est à venir.</a>
     </p>
     <p>
-      Tous les demandeurs d’un relais partagent sa jambe B : un seul espace de callId, les mêmes 64
+      Tous les demandeurs d'un relais partagent sa jambe B : un seul espace de callId, les mêmes 64
       appels à la fois, la même capacité de transferts. Un demandeur qui présente un JWT ou un ELSEWHERE tourne à la
       destination dans sa propre session, que la destination vérifie. Un demandeur qui ne présente
-      rien ou OPAQUE n’y partage la session de la jambe B que si l’application le lui permet. Ses
-      droits ne sont alors vérifiés qu’au relais, et seulement par un <code>beforeRoute</code> propre
-      à l’application, qui voit la procédure et la destination. <code>shareLegBSession</code> n’en
+      rien ou OPAQUE n'y partage la session de la jambe B que si l'application le lui permet. Ses
+      droits ne sont alors vérifiés qu'au relais, et seulement par un <code>beforeRoute</code> propre
+      à l'application, qui voit la procédure et la destination. <code>shareLegBSession</code> n'en
       vérifie aucun. Par défaut, le relais ne vérifie pas un JWT
-      qu’il fait suivre. Un demandeur muni d’un jeton forgé apprend ainsi quelles destinations existent
-      avant que la destination refuse ce jeton. Avec l’option <code>verifies</code>, le relais vérifie le jeton
+      qu'il fait suivre. Un demandeur muni d'un jeton forgé apprend ainsi quelles destinations existent
+      avant que la destination refuse ce jeton. Avec l'option <code>verifies</code>, le relais vérifie le jeton
       lui-même, dès sa première étape.
     </p>
     <p>
       Une destination portée par une connexion meurt avec elle. Elle reste inscrite, injoignable,
-      jusqu’à ce que l’application la retire, ou inscrive le nouveau venu à sa place,
+      jusqu'à ce que l'application la retire, ou inscrive le nouveau venu à sa place,
       <code>replaces</code>.
     </p>
   </details>
@@ -1853,75 +1864,76 @@
     <code>POST</code> porte une enveloppe (§15.2 à §15.12).
   </p>
   <p>
-    Là où sa plateforme le permet, chaque bout d’un WebSocket envoie un ping sur une connexion
+    Là où sa plateforme le permet, chaque bout d'un WebSocket envoie un ping sur une connexion
     restée silencieuse 30 s, et la coupe si aucun pong ne lui fait écho. Un pair parti
-    sans un mot est ainsi coupé. Le <code>WebSocket</code> global, celui d’une
-    page ou de Node, n’en envoie aucun, et les pings du serveur en tiennent lieu. Un client qui utilise le <code>WebSocket</code> de sa plateforme, comme la page ou le client Node par défaut, suit les limites de messages et de trames de cette plateforme.
+    sans un mot est ainsi coupé. Le <code>WebSocket</code> global, celui d'une
+    page ou de Node, n'en envoie aucun, et les pings du serveur en tiennent lieu. Un client qui utilise le <code>WebSocket</code> de sa plateforme, dans une page ou par défaut
+    dans Node, suit les limites de messages et de trames de cette plateforme.
     Là où Bead applique ses propres limites, un message au-delà de <code>maximumMessageBytes</code> ferme la connexion
-    avec le code 1009 (RFC 6455), un message au-delà de <code>maximumMessageFrames</code> avec 1008, et une trame que la RFC 6455 interdit avec 1002. Là où sa plateforme lui montre la tête d’une trame, un bout juge la trame à ce moment, avant que sa charge arrive.
+    avec le code 1009 (RFC 6455), un message au-delà de <code>maximumMessageFrames</code> avec 1008, et une trame que la RFC 6455 interdit avec 1002. Là où sa plateforme lui montre la tête d'une trame, un bout juge la trame à ce moment, avant que sa charge arrive.
   </p>
   <p>
     Un <code>POST</code> sans corps connecte. Le serveur répond 201 avec un jeton de 16 octets dans
     le champ <code>bead-connection-token</code>, que chaque échange suivant présente, et un
     <code>DELETE</code> termine la connexion. Le routeur, les sessions et les relais y voient une
     connexion comme sur un socket. Chaque enveloppe a le type <code>application/prs.bead</code>. Le
-    transport n’en lit que la disposition, le genre et le callId, aux positions fixes du préfixe,
-    pour remettre chaque réponse à l’échange de sa requête.
+    transport n'en lit que la disposition, le genre et le callId, aux positions fixes du préfixe,
+    pour remettre chaque réponse à l'échange de sa requête.
   </p>
   <p>
     Le transport marque chacun de ses propres refus dans le champ <code>bead-refusal</code>, et seul
-    un refus marqué fait échouer l’envoi sans doute : rien n’a été tenté. Tout autre statut qu’un
-    2xx, le 502 d’une passerelle par exemple, a pu venir après que la requête a tourné, et compte
+    un refus marqué rend certain l'échec de l'envoi : rien n'a été tenté. Tout autre statut qu'un
+    2xx, le 502 d'une passerelle par exemple, a pu venir après que la requête a tourné, et compte
     comme un échange perdu. Un relais distingue ainsi toujours <code>DESTINATION_UNREACHABLE</code> de
     <code>DESTINATION_LOST</code>. Un client ne suit aucune redirection : elle porterait le jeton de
-    la connexion là où personne ne l’a jugé.
+    la connexion là où personne ne l'a jugé.
   </p>
   <p>
     Un appel qui présente ELSEWHERE porte son justificatif dans le champ <code>Authorization</code>
-    de son <code>POST</code>, si bien qu’un jeton se renouvelle sans se reconnecter. Le serveur ne prend que les hôtes et les origines qu’il
-    connaît : <a href="#securite-hotes">la sécurité</a> l’explique.
+    de son <code>POST</code>, si bien qu'un jeton se renouvelle sans se reconnecter. Le serveur ne prend que les hôtes et les origines qu'il
+    connaît : <a href="#securite-hotes">la sécurité</a> l'explique.
   </p>
   <h3 id="http-ecoute">Ce que le serveur envoie de lui-même</h3>
   <p>
-    Une notification, une commande ou une requête relayée n’ont pas d’échange où aller. Elles
-    attendent, numérotées, dans la boîte d’envoi de la connexion. Le client écoute par un
-    <code>GET /bead</code> que le serveur tient jusqu’à ce que quelque chose arrive, 30 s au plus par défaut.
+    Une notification, une commande ou une requête relayée n'ont pas d'échange où aller. Elles
+    attendent, numérotées, dans la boîte d'envoi de la connexion. Le client écoute par un
+    <code>GET /bead</code> que le serveur tient jusqu'à ce que quelque chose arrive, 30 s au plus par défaut.
     Le serveur rapporte alors un lot, chaque enveloppe précédée de sa longueur sur 4 octets.
-    L’écoute suivante accuse ce qui a été entendu par son champ <code>bead-after</code>, et le
+    L'écoute suivante accuse ce qui a été entendu par son champ <code>bead-after</code>, et le
     reste revient.
   </p>
   <p>
-    Une écoute perdue reprend là où elle en était, aussitôt, puis après 1, 2, 4 s et jusqu’à 30, chaque attente
+    Une écoute perdue reprend là où elle en était, aussitôt, puis après 1, 2, 4 s et jusqu'à 30, chaque attente
     tirée au hasard. Une brève coupure ne coûte donc rien : la même connexion, sa session, ses
-    abonnements, et tout ce qui est arrivé entre-temps, dans l’ordre. C’est une écoute longue
-    (RFC 6202) : aucun battement, et rien qu’un intermédiaire tamponne.
+    abonnements, et tout ce qui est arrivé entre-temps, dans l'ordre. C'est une écoute longue
+    (RFC 6202) : aucun battement, et rien qu'un intermédiaire tamponne.
   </p>
   <figure class="figure">
     <figcaption>Une écoute longue : un lot, son accusé, puis rien</figcaption>
     {{diagram of="listen"}}
   </figure>
   <p class="space">
-    Un client qui n’écoute pas ne reçoit ni abonnement, ni commande, ni requête relayée. HTTP ne
-    porte pas de transfert : le corps d’une requête arrive avant que sa réponse parte, et aucun
-    crédit ne pourrait revenir. Sous TLS, le serveur sert HTTP/1.1 et HTTP/2 sur un même port.
+    Un client qui n'écoute pas ne reçoit ni abonnement, ni commande, ni requête relayée. HTTP ne
+    porte pas de transfert : le corps d'une requête arrive avant que sa réponse parte, et aucun
+    crédit ne pourrait revenir. Sous TLS, le serveur peut servir HTTP/1.1 et HTTP/2 sur un même port.
   </p>
   <details class="more">
-    <summary>Les délais d’une requête, et la poignée de main de WebSocket</summary>
+    <summary>Les délais d'une requête, et la poignée de main de WebSocket</summary>
     <p>
-      La tête d’une requête doit venir entière en 30 s, <code>headersTimeout</code>. Sinon le
+      La tête d'une requête doit venir entière en 30 s, <code>headersTimeout</code>. Sinon le
       serveur HTTP répond 408, non marqué, avant que le transport en lise quoi que ce soit. Un socket ou une session HTTP/2
       sans rien en cours, ou une poignée de main TLS, se ferme passé les mêmes 30 s. Un corps doit venir à 240 octets par seconde au moins, passé un délai de
       grâce de 5 s, sinon il reçoit 408 <code>too-slow</code>. Un champ qui porte un caractère de
-      contrôle autre qu’une tabulation, ou un octet au-delà de l’ASCII, est refusé avant tout le
+      contrôle autre qu'une tabulation, ou un octet au-delà de l'ASCII, est refusé avant tout le
       reste, 400 non marqué sur HTTP/1.1 (§15.12).
     </p>
     <p>
       La poignée de main de WebSocket est une requête HTTP. Le serveur WebSocket la juge par ses
       propres <code>hosts</code> et <code>origins</code>, aux mêmes règles, et borne ses connexions
       comme un serveur HTTP. Une poignée de main sans
-      <code>Origin</code>, celle d’un client hors navigateur, porte son <code>Authorization</code> à
-      côté de chaque enveloppe de sa connexion. Celle d’une page n’en porte aucun, car son navigateur
-      y ajoute de lui-même l’authentification de son utilisateur, comme il y ajoute les cookies. Une
+      <code>Origin</code>, celle d'un client hors navigateur, porte son <code>Authorization</code> à
+      côté de chaque enveloppe de sa connexion. Celle d'une page n'en porte aucun, car son navigateur
+      y ajoute de lui-même l'authentification de son utilisateur, comme il y ajoute les cookies. Une
       page présente donc un JWT.
     </p>
   </details>
@@ -1930,25 +1942,25 @@
 <section id="memoire" data-toc="En mémoire">
   <h2 id="memoire-h">En mémoire, et plusieurs transports</h2>
   <p class="gist">
-    Le transport en mémoire connecte le routeur d’un client et celui d’un serveur dans un même
+    Le transport en mémoire connecte le routeur d'un client et celui d'un serveur dans un même
     processus. Le transport joint donne à un serveur ses connexions de plusieurs transports à la
     fois (§15.13, §15.14).
   </p>
   <p>
-    En mémoire, chaque enveloppe est copiée au départ, puis remise entière, une fois, dans l’ordre,
-    à un tour suivant. Le transport porte un justificatif à côté d’une requête, comme
+    En mémoire, chaque enveloppe est copiée au départ, puis remise entière, une fois, dans l'ordre,
+    à un tour suivant. Le transport porte un justificatif à côté d'une requête, comme
     <code>Authorization</code> sur HTTP. Le transport ne quitte jamais le processus, et ses deux bouts sont
     donc sûrs. Chaque côté joue à
-    travers une paire de ce transport chaque conversation de conformance qu’une telle paire peut
+    travers une paire de ce transport chaque conversation de conformance qu'une telle paire peut
     porter.
   </p>
   <p>
     Le transport joint donne un seul routeur, une admission, une gestion des sessions, et chaque
-    service offert une fois, quel que soit le transport de l’appel. C’est <code>joinTransports</code>
-    côté TypeScript, et <code>JoinedServerTransport</code> côtés C# et Rust. Chaque
-    connexion reste celle de son transport. C’est par là que la
+    service offert une fois, quel que soit le transport de l'appel. C'est <code>joinTransports</code>
+    côté TypeScript, et <code>JoinedTransportServer</code> côtés C# et Rust. Chaque
+    connexion reste celle de son transport. C'est par là que la
     <a href="#transcodage">passerelle HTTP/JSON</a> appelle le serveur de son application. Chaque
-    transport prend les procédures qu’on lui donne, toutes par défaut. Une requête à toute autre
+    transport prend les procédures qu'on lui donne, toutes par défaut. Une requête à toute autre
     reçoit la réponse faite à une procédure absente, <code>SERVICE_UNKNOWN</code> ou
     <code>PROCEDURE_UNKNOWN</code>, avant que son justificatif soit lu (§9.11).
   </p>
@@ -1962,13 +1974,13 @@
 <section id="courtier" data-toc="Sur un courtier">
   <h2 id="courtier-h">Sur un courtier</h2>
   <p class="gist">
-    Un courtier de publication-abonnement à sujets est un transport de plus, et Bead n’y devient
+    Un courtier de publication-abonnement à sujets est un transport de plus, et Bead n'y devient
     jamais un réseau à lui. Chaque côté tient le cœur de ce transport et un courtier en mémoire
     pour les tests. Les liaisons sont MQTT 5 de tous les côtés, et AMQP 1.0 sur RabbitMQ 4 des
     côtés TypeScript et C# (§15.16 à §15.38).
   </p>
   <p>
-    Un participant est le lien d’un côté vers son courtier. Son identifiant est l’identité que le
+    Un participant est le lien d'un côté vers son courtier. Son identifiant est l'identité que le
     courtier authentifie, et sa boîte, le sujet <code>bead/i/&lt;id&gt;</code>, reçoit tout ce qui
     vient vers lui. Un serveur sert un nom, <code>bead/s/&lt;nom&gt;</code>, seul ou dans un groupe
     de participants qui se le partagent. MQTT 5 écrit ces sujets avec des barres obliques. AMQP 1.0
@@ -1976,12 +1988,12 @@
   </p>
   <p>
     Un courtier joint souvent déjà des services et des appareils. Bead y ajoute ce que les sujets
-    seuls n’ont pas : des appels avec leurs réponses et leurs échecs, l’annulation, le rythme de
+    seuls n'ont pas : des appels avec leurs réponses et leurs échecs, l'annulation, le rythme de
     chaque client et les transferts sous crédit.
   </p>
   <p>
     Une connexion est placée une seule fois, à son ouverture, et nommée par ses deux bouts, comme
-    une connexion TCP l’est par deux sockets. Le client publie un OPEN au nom du serveur. Le
+    une connexion TCP l'est par deux sockets. Le client publie un OPEN au nom du serveur. Le
     courtier le remet à un seul membre du groupe, qui répond un ACCEPT à la boîte du client. Le
     client confirme par un PING, la troisième jambe, comme celle de la poignée de main de TCP.
     Ensuite, tout va de boîte à boîte.
@@ -1992,11 +2004,11 @@
   </figure>
   <p class="space">
     Chaque enveloppe voyage dans une parcelle, avec un en-tête de 28 octets de disposition
-    <code>0xB1</code>. Chaque bout numérote ce qu’il envoie. Une copie que le courtier a remise deux
+    <code>0xB1</code>. Chaque bout numérote ce qu'il envoie. Une copie que le courtier a remise deux
     fois est jetée avant le routeur, et une perte fait tomber la connexion. Une enveloppe trop
     grande pour la boîte du pair se découpe en parts. Bead garde ses propres règles par-dessus : le
-    crédit d’un abonnement, un battement sur une connexion silencieuse, et le justificatif d’une
-    requête, qui ne va qu’au serveur.
+    crédit d'un abonnement, un battement sur une connexion silencieuse, et le justificatif d'une
+    requête, qui ne va qu'au serveur.
   </p>
   <details class="more">
     <summary>Les deux liaisons, MQTT 5 et AMQP 1.0</summary>
@@ -2006,7 +2018,7 @@
       Clean Start et une session qui expire à 0. Chaque parcelle est une PUBLISH de QoS 1, ou de
       QoS 0 sur un lien réglé pour livrer au plus une fois. Un nom servi par un groupe est un
       abonnement partagé, <code>$share/&lt;nom&gt;/bead/s/&lt;nom&gt;</code>. Chaque paquet est
-      compté à l’octet sous la taille maximale de chaque bout. Le testament d’un participant
+      compté à l'octet sous la taille maximale de chaque bout. Le testament d'un participant
       annonce son départ aux pairs. Le côté TypeScript passe par MQTT.js, et le côté C# par
       MQTTnet. Le côté Rust passe par un client à lui, la fonctionnalité <code>mqtt</code> de son
       cœur. Un lien passe par TCP, TLS ou un WebSocket. Les trois côtés sont joués contre Mosquitto
@@ -2016,7 +2028,7 @@
     <p>
       Un arrêt envoie le DISCONNECT de MQTT, si bien que le courtier ne publie pas le testament.
       Sur un WebSocket, une trame de fermeture de code 1000 le suit. Quel que soit le transport du
-      lien, l’arrêt attend ensuite la fin de la connexion, dans la limite de cinq secondes et du
+      lien, l'arrêt attend ensuite la fin de la connexion, dans la limite de cinq secondes et du
       temps qui reste au DISCONNECT. Un échec du démarrage ou une perte du lien est signalé
       aussitôt.
     </p>
@@ -2024,14 +2036,14 @@
     <p>
       La liaison vise RabbitMQ 4. Chaque lien est une connexion neuve, et sa boîte une file exclusive
       qui finit avec elle. Le déploiement provisionne la file de chaque nom, et le courtier en remet
-      chaque message à un seul membre. Chaque message suit un seul profil, compté à l’octet.
-      AMQP 1.0 n’a pas de testament, donc le battement de Bead dit qu’un pair s’est tu. Le côté
+      chaque message à un seul membre. Chaque message suit un seul profil, compté à l'octet.
+      AMQP 1.0 n'a pas de testament, donc le battement de Bead dit qu'un pair s'est tu. Le côté
       TypeScript passe par rhea, le côté C# par AMQPNetLite, et les deux sont joués contre
-      RabbitMQ 4. Aucune page n’atteint un courtier AMQP 1.0.
+      RabbitMQ 4. Aucune page n'atteint un courtier AMQP 1.0.
     </p>
     <p>
-      Dans les deux cas, le courtier d’un déploiement authentifie chaque lien, par un mot de passe
-      ou un certificat client TLS, et son contrôle d’accès laisse un participant seul lire sa boîte.
+      Dans les deux cas, le courtier d'un déploiement authentifie chaque lien, par un mot de passe
+      ou un certificat client TLS, et son contrôle d'accès laisse un participant seul lire sa boîte.
     </p>
   </details>
 </section>
@@ -2040,18 +2052,18 @@
   <h2 id="suite-h">Ce qui vient</h2>
   <p class="gist">
     Les quatre premiers viennent dans cet ordre, les autres sans ordre fixé.
-    <a href="{{blob path="docs/decisions/README.md"}}#where-bead-goes">L’index des décisions</a>
+    <a href="{{blob path="docs/decisions/README.md"}}#where-bead-goes">L'index des décisions</a>
     liste le reste.
   </p>
   <ul class="rules">
     <li>
-      <strong>L’AMQP 1.0 de Rust</strong
+      <strong>L'AMQP 1.0 de Rust</strong
       ><span>Sa liaison sur AMQP 1.0, par une décision à elle.</span>
     </li>
     <li>
       <strong>Des règles en CEL</strong
       ><span>Les règles écrites en CEL, un sous-ensemble que <code>beadc</code> compile dans chaque
-        côté, puis le reste des règles qu’il refuse, dont les formats connus d’une chaîne.</span>
+        côté, puis le reste des règles qu'il refuse, dont les formats connus d'une chaîne.</span>
     </li>
     <li>
       <strong>Le code de fermeture</strong
@@ -2064,32 +2076,32 @@
     </li>
     <li>
       <strong>Le gestionnaire de services de Rust</strong
-      ><span>Un gestionnaire de services sur un routeur propre à l’application, comme en ont les
+      ><span>Un gestionnaire de services sur un routeur propre à l'application, comme en ont les
         côtés TypeScript et C#.</span>
     </li>
     <li>
       <strong>Le cœur dans une page</strong
-      ><span>Les côtés C# et Rust dans une page et dans un worker, avec le crochet de l’extension
+      ><span>Les côtés C# et Rust dans une page et dans un worker, avec le crochet de l'extension
         DevTools.</span>
     </li>
     <li>
       <strong>Plus de tests partagés</strong
       ><span>La partie client des transports dans la conformance, sur HTTP et WebSocket, un relais
-        entre langages dans l’interop, et un même corpus lu à l’identique par les analyseurs de chaque
+        entre langages dans l'interop, et un même corpus lu à l'identique par les analyseurs de chaque
         côté.</span>
     </li>
     <li>
-      <strong>L’âge d’une connexion</strong
+      <strong>L'âge d'une connexion</strong
       ><span>Une vidange en douceur des connexions longues, comme le <code>GOAWAY</code> de
         HTTP/2.</span>
     </li>
     <li>
       <strong>DevTools sur Firefox</strong
-      ><span>L’extension sur un deuxième navigateur.</span>
+      ><span>L'extension sur un deuxième navigateur.</span>
     </li>
     <li>
-      <strong>Le coût d’un appel compté</strong
-      ><span>De chaque côté, un appel compté mesuré contre un appel qui ne l’est pas. Cette mesure
+      <strong>Le coût d'un appel compté</strong
+      ><span>De chaque côté, un appel compté mesuré contre un appel qui ne l'est pas. Cette mesure
         vient à côté de celles des bancs.</span>
     </li>
     <li>
@@ -2097,7 +2109,7 @@
       ><span>Le débogage laissé hors de sa compilation par ses interrupteurs.</span>
     </li>
     <li>
-      <strong>Le certificat d’un pair comme identité</strong
+      <strong>Le certificat d'un pair comme identité</strong
       ><span>Un serveur qui prend le certificat de son pair comme identité à son admission.</span>
     </li>
     <li>
@@ -2111,7 +2123,7 @@
   <h2 id="code-h">Dans le code</h2>
   <p class="gist">
     Bead vit dans le routeur, la couche du milieu. Le transport en dessous déplace les enveloppes
-    et n’en lit pas plus que le préfixe. Les services au-dessus appellent et répondent sans voir un
+    et n'en lit pas plus que le préfixe. Les services au-dessus appellent et répondent sans voir un
     octet.
   </p>
   <figure class="figure">
@@ -2121,11 +2133,11 @@
   <h3 id="code-fil">Le code du fil</h3>
   <p class="space">
     Dix fichiers du côté TypeScript écrivent et lisent Bead, sans dépendance. Le préfixe se lit à
-    positions fixes, avant tout le reste de l’enveloppe :
+    positions fixes, avant tout le reste de l'enveloppe :
   </p>
-  {{excerpt path="implementations/typescript/src/router/shared/header.ts" lines="export const readPrefix = ( -> =};"}}
-  <p class="space">Et un en-tête s’écrit champ par champ, chacun à sa position :</p>
-  {{excerpt path="implementations/typescript/src/router/shared/header.ts" lines="export const writeHeader -> export const writeHeader ;; const view = viewOf(bytes); -> view.setUint32(4, header.callId); ;; return headerBytes; -> =};"}}
+  {{excerpt path="implementations/typescript/src/envelope/header.ts" lines="export const readPrefix = ( -> =};"}}
+  <p class="space">Et un en-tête s'écrit champ par champ, chacun à sa position :</p>
+  {{excerpt path="implementations/typescript/src/envelope/header.ts" lines="export const writeHeader -> export const writeHeader ;; const view = viewOf(bytes); -> view.setUint32(4, header.callId); ;; return headerBytes; -> =};"}}
   <p class="space">Chacun des dix, sur GitHub :</p>
   {{wire}}
 </section>
@@ -2148,12 +2160,12 @@
   <p>
     Le nom vient des grains de Baily, ces points de lumière qui percent au bord de la Lune pendant
     une éclipse. Il se lit aussi autrement : chaque enveloppe est un grain, enfilé sur sa connexion,
-    dans l’ordre, au rythme de celui qui reçoit. Bead est conçu par
+    dans l'ordre, au rythme de celui qui reçoit. Bead est conçu par
     <a href="https://francisdesjardins.ca/?lng=fr">Francis Desjardins</a> et distribué sous la licence
     Apache-2.0.
   </p>
   <p>
     La <a href="/privacy/?lng=fr">politique de confidentialité de Bead DevTools</a> dit ce que
-    l’extension lit, garde et envoie.
+    l'extension lit, garde et envoie.
   </p>
 </footer>

@@ -143,7 +143,7 @@ fn routers() -> Result<Routers, ProgrammerError> {
 }
 
 fn answering() -> bead::ResolverCallback<JsonCodec, JsonCodec> {
-    Arc::new(|request, response: Response<JsonCodec>| response.result(request.payload))
+    Arc::new(|request, response: Response<JsonCodec>| response.answer(request.payload))
 }
 
 // declares `procedure` the way `way` names

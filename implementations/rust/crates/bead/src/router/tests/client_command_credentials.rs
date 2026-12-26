@@ -6,17 +6,17 @@ use bytes::Bytes;
 
 use super::client_commands::{command, failures, handler};
 use super::{Scripted, locked, request_header_of, result_of, token};
-use crate::constants::{ProcedureKind, ProtocolCode, RouterSide};
 use crate::credentials::{Credentials, ElsewhereSession};
+use crate::envelope::constants::{ProcedureKind, ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope, RequestHeader};
-use crate::failure::Failure;
+use crate::failures::failure::Failure;
 use crate::router::client::RouterClientOptions;
 use crate::router::core::{AdmissionRefusal, ResolveFn};
 use crate::router::types::{CallSession, RouterAnswer, SessionIdentifier, TransportMessage};
 use crate::testing::scripted::bytes_of;
 
-fn echo() -> crate::identity::Procedure {
-    crate::identity::Procedure {
+fn echo() -> crate::service::identity::Procedure {
+    crate::service::identity::Procedure {
         procedure_kind: Some(ProcedureKind::Command),
         ..crate::testing::pair::echo()
     }
@@ -33,7 +33,7 @@ fn answering(sessions: &SessionManager) -> ResolveFn {
                 .answerer
                 .respond(RouterAnswer::Result(Bytes::new()))
                 .await
-                .map_err(crate::errors::ResolverError::other)
+                .map_err(crate::failures::errors::ResolverError::other)
         })
     })
 }
@@ -102,7 +102,7 @@ async fn command_credentials() {
         &scripted,
         RequestHeader {
             credential: Some(Credential::Opaque(
-                crate::session_token::SessionToken::new([
+                crate::credentials::session_token::SessionToken::new([
                     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
                 ])
                 .expect("another token"),

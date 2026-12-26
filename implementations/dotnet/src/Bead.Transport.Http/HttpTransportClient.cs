@@ -199,8 +199,8 @@ public sealed class HttpTransportClient : IClientTransport
     // the target its last connect read from those options, which it is judged secure by
     private ConnectTarget? _lastConnectTarget;
 
-    // what aborts a connect under way: a dispose does
-    private CancellationTokenSource? _connecting;
+    // the connect under way, by its end
+    private ConnectEnd? _connecting;
 
     // the connection the server drew; one this side let go of is none, and its end tells nothing
     private Drawn? _drawn;
@@ -252,7 +252,7 @@ public sealed class HttpTransportClient : IClientTransport
             Tls = Bead.Tls.Assert(given.Tls, nameof(options)),
             InactivityTimeout = Clocks.AssertHeld((nameof(HttpTransportClientOptions.InactivityTimeout), nameof(HttpTransportClientOptions.InactivityTimeout)), given.InactivityTimeout),
             ExchangeTimeout = Clocks.AssertHeld((nameof(HttpTransportClientOptions.ExchangeTimeout), nameof(HttpTransportClientOptions.ExchangeTimeout)), given.ExchangeTimeout),
-            MaximumBodyBytes = (int)ServerBounds.AssertCount((nameof(HttpTransportClientOptions.MaximumBodyBytes), given.MaximumBodyBytes ?? LimitDefaults.MaximumEnvelopeBytes)),
+            MaximumBodyBytes = _maximumBodyBytes = (int)ServerBounds.AssertCount((nameof(HttpTransportClientOptions.MaximumBodyBytes), given.MaximumBodyBytes ?? LimitDefaults.MaximumEnvelopeBytes)),
             Pause = Clocks.AssertHeldDelay((nameof(HttpTransportClientOptions.Pause), nameof(HttpTransportClientOptions.Pause)), given.Pause),
             Wait = Clocks.AssertHeldDelay((nameof(HttpTransportClientOptions.Wait), nameof(HttpTransportClientOptions.Wait)), given.Wait),
         };
@@ -260,7 +260,6 @@ public sealed class HttpTransportClient : IClientTransport
         _platform = _options.Platform ?? TimeProvider.System;
 #pragma warning restore RS0030
         _clock = _options.Clock ?? _platform;
-        _maximumBodyBytes = _options.MaximumBodyBytes!.Value;
         _listeners = new ListenerGuard((reason, _) =>
         {
             ListenerGuard.TellError(Error, reason);
@@ -426,8 +425,8 @@ public sealed class HttpTransportClient : IClientTransport
     /// Posts one envelope, with its credential in the <c>Authorization</c> field when it has one,
     /// settling on the head of its answer; refused unless Open, before its open with a
     /// <see cref="ReadyStateException"/>, once its state is a close's with a
-    /// <see cref="DisconnectException"/> (debugging 9.7), and with an <see cref="ArgumentException"/>, its connection kept, for a credential no
-    /// field carries. A refusal the server marks is an <see cref="IOException"/>: nothing of it was
+    /// <see cref="DisconnectException"/> (debugging 9.7), and with an <see cref="ArgumentException"/>, its connection kept, for a text message
+    /// or a credential no field carries. A refusal the server marks is an <see cref="IOException"/>: nothing of it was
     /// tried.
     /// </summary>
     public Task Send(TransportMessage message)
@@ -444,6 +443,11 @@ public sealed class HttpTransportClient : IClientTransport
         if (readyState != ReadyState.Open || connection is null)
         {
             return Task.FromException(NotOpen.Of(readyState));
+        }
+
+        if (message.IsText)
+        {
+            return Task.FromException(new ArgumentException(HttpTransport.EnvelopeRefused, nameof(message)));
         }
 
         // refused before it goes, the connection kept: a field could not carry it as it is (RFC 9110
@@ -463,17 +467,25 @@ public sealed class HttpTransportClient : IClientTransport
     /// at once, the server told unwaited. A dispose meanwhile cuts it short and raises its close
     /// itself, once, before it settles. Refused with a <see cref="ReadyStateException"/> unless Open.
     /// </summary>
-    public async Task CloseConnection(TransportClientDisconnectOptions? options = null)
+    public Task CloseConnection(TransportClientDisconnectOptions? options = null)
+    {
+        return Closing(options, null);
+    }
+
+    // its close; of what the reconnection of the token `attempted` opened alone, when one is given
+    private async Task Closing(TransportClientDisconnectOptions? options, CancellationToken? attempted)
     {
         var isClean = options?.IsClean ?? true;
         var isQuick = options?.IsQuick ?? false;
         var dropped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Drawn connection;
+
+        // what its DELETE goes through; none where it is quick, which waits on none
         HttpClient? http = null;
 
         lock (_gate)
         {
-            if (_readyState != ReadyState.Open || _drawn is null)
+            if (_readyState != ReadyState.Open || _drawn is null || (attempted is { } reconnection && !_life.IsAttemptOf(reconnection)))
             {
                 throw new ReadyStateException(_readyState, ReadyState.Open);
             }
@@ -493,60 +505,50 @@ public sealed class HttpTransportClient : IClientTransport
 
         // ! nothing awaited between closing and its close: a dispose made right after it finds the
         // client closed, its close told
-        if (isQuick)
+        if (http is null)
         {
-            try
-            {
-                CancelExchanges(connection);
-            }
-            finally
-            {
-                Release(connection);
+            CancelExchanges(connection);
+            Release(connection);
 
-                lock (_gate)
-                {
-                    _readyState = ReadyState.Closed;
-                }
-
-                _listeners.Tell(Close, (isClean, true));
+            lock (_gate)
+            {
+                _readyState = ReadyState.Closed;
             }
+
+            _listeners.Tell(Close, (isClean, true));
 
             return;
         }
 
-        var deleting = Deleting(connection, http!);
+        var deleting = Deleting(connection, http);
         var failure = await Task.WhenAny(deleting, dropped.Task) == deleting ? await deleting : null;
 
-        try
+        CancelExchanges(connection);
+
+        bool isDropped;
+
+        lock (_gate)
         {
-            CancelExchanges(connection);
-        }
-        finally
-        {
-            bool isDropped;
+            isDropped = _disconnecting?.Dropped != dropped;
 
-            lock (_gate)
-            {
-                isDropped = _disconnecting?.Dropped != dropped;
-
-                if (!isDropped)
-                {
-                    _disconnecting = null;
-                }
-
-                _readyState = ReadyState.Closed;
-            }
-
-            // a drop let it go meanwhile: it tells no close, and a dispose tells it
             if (!isDropped)
             {
-                if (failure is not null)
-                {
-                    ListenerGuard.TellError(Error, failure);
-                }
-
-                _listeners.Tell(Close, (isClean, false));
+                _disconnecting = null;
             }
+
+            _readyState = ReadyState.Closed;
+        }
+
+        // a drop let it go meanwhile: it tells no close, and a dispose tells it
+        if (!isDropped)
+        {
+            if (failure is not null)
+            {
+                ListenerGuard.TellError(Error, failure);
+            }
+
+            // unclean where its DELETE failed, whatever it asked (spec 15.1)
+            _listeners.Tell(Close, (isClean && failure is null, false));
         }
     }
 
@@ -587,30 +589,8 @@ public sealed class HttpTransportClient : IClientTransport
 
         lock (_gate)
         {
-            if (_readyState == ReadyState.Reconnecting)
-            {
-                throw new InvalidOperationException("the transport client is already reconnecting");
-            }
-
-            if (_lastConnectOptions is null)
-            {
-                throw new InvalidOperationException("the transport client was never connected");
-            }
-
-            if (_readyState is ReadyState.Connecting or ReadyState.Closing)
-            {
-                throw new InvalidOperationException($"the transport client cannot reconnect while {NameOf(_readyState)}");
-            }
-
-            // * a fixed delay held as it is called, after the state's guards and before its token,
-            // so a refused one moves nothing (spec 1.4)
-            TransportReconnection.Held(reconnect);
-
-            // before the drop below, so a token cancelled already leaves an open connection alone
-            if (token.IsCancellationRequested)
-            {
-                throw new OperationCanceledException(TransportReconnection.Cancelled, token);
-            }
+            TransportClientLife.AssertReconnects(_readyState, _lastConnectOptions);
+            TransportReconnection.AssertStarts(reconnect);
 
             // taken out as the state turns to reconnecting, so its end, however soon, tells nothing
             target = _lastConnectOptions;
@@ -632,7 +612,7 @@ public sealed class HttpTransportClient : IClientTransport
             {
                 if (replaced is not null)
                 {
-                    await replaced.Exchanges.CancelAsync();
+                    CancelExchanges(replaced);
                     Release(replaced);
                 }
             }
@@ -643,21 +623,6 @@ public sealed class HttpTransportClient : IClientTransport
                     return Connecting(target, (token, true));
                 },
                 (reconnect, _clock));
-
-            // the last attempt opened as the token was cancelled: what it opened goes with it
-            if (token.IsCancellationRequested)
-            {
-                try
-                {
-                    await CloseConnection();
-                }
-                catch (ReadyStateException)
-                {
-                    // closed meanwhile: there is nothing left to close
-                }
-
-                throw new OperationCanceledException(TransportReconnection.Cancelled, token);
-            }
         }
         catch
         {
@@ -668,6 +633,21 @@ public sealed class HttpTransportClient : IClientTransport
 
             throw;
         }
+
+        // ! an attempt opened: the state is its connection's from here on, never this reconnection's
+        if (token.IsCancellationRequested)
+        {
+            try
+            {
+                await Closing(null, token);
+            }
+            catch (ReadyStateException)
+            {
+                // its client let go of it already
+            }
+
+            throw new OperationCanceledException(TransportReconnection.Cancelled, token);
+        }
     }
 
     // its dispose's own part, its reconnection cancelled: an open connection closed cleanly, then
@@ -676,6 +656,18 @@ public sealed class HttpTransportClient : IClientTransport
     {
         try
         {
+            ConnectEnd? connecting;
+
+            // ! its connect taken first: nothing opens from here on, so the state read next is the
+            // last word
+            lock (_gate)
+            {
+                connecting = _connecting;
+                _connecting = null;
+            }
+
+            connecting?.Disposed();
+
             if (_readyState == ReadyState.Open)
             {
                 try
@@ -690,22 +682,17 @@ public sealed class HttpTransportClient : IClientTransport
 
             // * a disconnect still waiting on its server, cut short: its close told once, as it
             // asked, before the disconnect settles and before the dispose does
-            if (await LettingGo(true) is { } dropped)
+            if (LettingGo(true) is { } dropped)
             {
-                try
-                {
-                    CancelExchanges(dropped.Connection);
-                }
-                finally
-                {
-                    lock (_gate)
-                    {
-                        _readyState = ReadyState.Closed;
-                    }
+                CancelExchanges(dropped.Connection);
 
-                    _listeners.Tell(Close, (dropped.IsClean, false));
-                    dropped.Dropped.TrySetResult(true);
+                lock (_gate)
+                {
+                    _readyState = ReadyState.Closed;
                 }
+
+                _listeners.Tell(Close, (dropped.IsClean, false));
+                dropped.Dropped.TrySetResult(true);
             }
         }
         finally
@@ -719,27 +706,21 @@ public sealed class HttpTransportClient : IClientTransport
 
     // lets go of what it holds without a close, and tells nothing of it: a connect under way fails,
     // a disconnect still waiting on its server settles, an open client ends Closed
-    internal async Task Drop()
+    internal void Drop()
     {
-        if (await LettingGo(false) is { } dropped)
+        if (LettingGo(false) is { } dropped)
         {
-            try
-            {
-                CancelExchanges(dropped.Connection);
-            }
-            finally
-            {
-                dropped.Dropped.TrySetResult(true);
-            }
+            CancelExchanges(dropped.Connection);
+            dropped.Dropped.TrySetResult(true);
         }
     }
 
     // what a drop lets go of, and its HTTP client with it when it is final, taken in one lock: a
     // connection it lets go of after that goes through a client of its own. It gives back the
     // disconnect it took still waiting on its server, for its caller to settle
-    private async Task<(Drawn Connection, TaskCompletionSource<bool> Dropped, bool IsClean)?> LettingGo(bool isFinal)
+    private (Drawn Connection, TaskCompletionSource<bool> Dropped, bool IsClean)? LettingGo(bool isFinal)
     {
-        CancellationTokenSource? connecting;
+        ConnectEnd? connecting;
         Drawn? connection;
         (Drawn Connection, TaskCompletionSource<bool> Dropped, bool IsClean)? dropped;
         HttpClient? http = null;
@@ -762,7 +743,10 @@ public sealed class HttpTransportClient : IClientTransport
             // * for good: no connect builds it anew
             if (isFinal)
             {
-                http = _http;
+                // ! one over a handler given is let go of undisposed: its dispose would only cancel,
+                // within this one, what its requests' own tokens cancelled, and throw what the
+                // handler's callbacks throw
+                http = _options.Handler is null ? _http : null;
                 tls = _httpTls;
                 _http = null;
                 _httpTls = null;
@@ -777,14 +761,11 @@ public sealed class HttpTransportClient : IClientTransport
             }
         }
 
-        if (connecting is not null)
-        {
-            await connecting.CancelAsync();
-        }
+        connecting?.Disposed();
 
         if (connection is not null)
         {
-            await connection.Exchanges.CancelAsync();
+            CancelExchanges(connection);
             Release(connection);
         }
 
@@ -808,12 +789,6 @@ public sealed class HttpTransportClient : IClientTransport
     private static (Listened, InvalidDataException?) UnreadOf(string why)
     {
         return (Listened.Broken, new InvalidDataException($"the connection is closed: a batch that does not read, {why}"));
-    }
-
-    // a state as a message words it: "open", "closing"…
-    private static string NameOf(ReadyState readyState)
-    {
-        return readyState.ToString().ToLowerInvariant();
     }
 
     // http://host:port/pathname, or https://, its host and its port read once (spec 13.4, 15.15), an
@@ -898,10 +873,7 @@ public sealed class HttpTransportClient : IClientTransport
             if (_http is null)
             {
                 // ! none built anew once disposed: nothing would let go of it
-                if (_life.IsDisposed)
-                {
-                    throw TransportClientLife.Disposed();
-                }
+                _life.ThrowIfDisposed();
 
                 _http = NewHttp(out _httpTls);
             }
@@ -944,11 +916,12 @@ public sealed class HttpTransportClient : IClientTransport
         return request;
     }
 
-    // its exchanges cut at once, within its caller's step, where a cancel awaited would yield first:
-    // what tells a close after it tells nothing in between
+    // its exchanges cut at once, within its caller's step: what tells a close after it tells nothing
+    // in between. ! Never awaited, its failure observed: a callback a handler registered on a send's
+    // token neither holds nor fails what ends the connection
     private static void CancelExchanges(Drawn connection)
     {
-        connection.Exchanges.Cancel();
+        LateFailures.Observe(connection.Exchanges.CancelAsync());
     }
 
     // a disconnect's DELETE, under its own bound, which gives back what failed it, classified, and
@@ -998,27 +971,20 @@ public sealed class HttpTransportClient : IClientTransport
     // HTTP client, it goes through one of its own, let go of in turn, so none outlives the client
     private void Release(Drawn connection)
     {
-        HttpClient? own = null;
         TlsCredentials? ownTls = null;
         HttpClient http;
         bool isShared;
 
         lock (_gate)
         {
-            if (_http is null)
-            {
-                own = NewHttp(out ownTls);
-            }
+            isShared = _http is not null;
+            http = _http ?? NewHttp(out ownTls);
 
             // counted through its HTTP client, which a dispose then keeps to its end
-            isShared = _http is not null;
-
             if (isShared)
             {
                 _deletes++;
             }
-
-            http = _http ?? own!;
         }
 
         _ = Released();
@@ -1041,9 +1007,11 @@ public sealed class HttpTransportClient : IClientTransport
                 {
                     DeleteEnded();
                 }
-
-                own?.Dispose();
-                ownTls?.Dispose();
+                else
+                {
+                    http.Dispose();
+                    ownTls?.Dispose();
+                }
             }
         }
     }
@@ -1083,29 +1051,24 @@ public sealed class HttpTransportClient : IClientTransport
             }
         }
 
-        try
+        CancelExchanges(connection);
+
+        // what it held of the connection goes with it; a pause outlasts it
+        _hold.Drop();
+
+        if (isReleased)
         {
-            CancelExchanges(connection);
+            Release(connection);
         }
-        finally
+
+        if (isClosing)
         {
-            // what it held of the connection goes with it; a pause outlasts it
-            _hold.Drop();
-
-            if (isReleased)
+            if (failure is not null)
             {
-                Release(connection);
+                ListenerGuard.TellError(Error, failure);
             }
 
-            if (isClosing)
-            {
-                if (failure is not null)
-                {
-                    ListenerGuard.TellError(Error, failure);
-                }
-
-                _listeners.Tell(Close, (false, false));
-            }
+            _listeners.Tell(Close, (false, false));
         }
     }
 
@@ -1132,23 +1095,14 @@ public sealed class HttpTransportClient : IClientTransport
         };
         var (token, isAttempt) = call;
         var (target, uri) = TargetOf(options);
-        CancellationTokenSource connecting;
+        ConnectEnd connecting;
+        HttpClient http;
 
         lock (_gate)
         {
-            // ! a dispose since its first guard: what it would open, nothing would let go of
-            if (!isAttempt && _life.IsDisposed)
-            {
-                throw TransportClientLife.Disposed();
-            }
+            _life.AssertConnects(_readyState, (token, isAttempt));
 
-            if (isAttempt ? _readyState != ReadyState.Reconnecting : _readyState is not (ReadyState.Uninitialized or ReadyState.Closed))
-            {
-                throw new InvalidOperationException($"the transport client is already {NameOf(_readyState)}");
-            }
-
-            // honoured before anything moves, so one cancelled already leaves the state as it was
-            token.ThrowIfCancellationRequested();
+            http = HttpOf();
 
             _lastConnectOptions = options;
             _lastConnectTarget = target;
@@ -1158,15 +1112,15 @@ public sealed class HttpTransportClient : IClientTransport
                 _readyState = ReadyState.Connecting;
             }
 
-            connecting = _connecting = new CancellationTokenSource();
+            connecting = _connecting = new ConnectEnd(token);
         }
 
         Drawn connection;
 
         try
         {
-            using var timeout = options.Timeout > TimeSpan.Zero ? new CancellationTokenSource(options.Timeout, _clock) : null;
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, connecting.Token, timeout?.Token ?? CancellationToken.None);
+            connecting.Arm(options.Timeout, _clock);
+
             using var request = new HttpRequestMessage(HttpMethod.Post, uri) { Content = new ByteArrayContent([]) };
 
             request.Content.Headers.ContentType = new MediaTypeHeaderValue(HttpTransport.MediaType);
@@ -1180,10 +1134,10 @@ public sealed class HttpTransportClient : IClientTransport
 
             try
             {
-                var opening = HttpOf().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
+                var opening = http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, connecting.Token);
                 try
                 {
-                    response = await opening.WaitAsync(linked.Token);
+                    response = await opening.WaitAsync(connecting.Token);
                 }
                 catch
                 {
@@ -1202,13 +1156,15 @@ public sealed class HttpTransportClient : IClientTransport
                     throw;
                 }
             }
-            catch (OperationCanceledException reason) when (timeout is { IsCancellationRequested: true } && !token.IsCancellationRequested)
+            catch (Exception reason) when (connecting.HasCome && reason is OperationCanceledException or ObjectDisposedException)
             {
-                throw new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"timed out after {options.Timeout.TotalMilliseconds}ms"), reason);
+                throw connecting.Failure(static (words) => { return new HttpRequestException(words); });
             }
-            catch (OperationCanceledException reason) when (connecting.IsCancellationRequested && !token.IsCancellationRequested)
+            catch (HttpRequestException reason) when (ConnectFailure.CauseOf(reason) != reason.Message)
             {
-                throw new HttpRequestException("the transport client was disposed as it connected", reason);
+                // * a certificate it does not trust, say, which the platform's message leaves to its
+                // inner exception
+                throw new HttpRequestException(reason.HttpRequestError, ConnectFailure.CauseOf(reason), reason, reason.StatusCode);
             }
 
             using (response)
@@ -1244,11 +1200,11 @@ public sealed class HttpTransportClient : IClientTransport
             lock (_gate)
             {
                 // a dispose as it opened let it go: there is nothing to keep
-                if (_connecting != connecting)
+                if (_connecting != connecting || connecting.HasCome)
                 {
                     Release(connection);
 
-                    throw new HttpRequestException("the transport client was disposed as it connected");
+                    throw connecting.Failure(static (words) => { return new HttpRequestException(words); });
                 }
 
                 _connecting = null;
@@ -1295,11 +1251,16 @@ public sealed class HttpTransportClient : IClientTransport
         _ = Exchanging(sent, settled).ContinueWith(
             (exchanging) =>
             {
-                settled.TrySetResult();
-                Fail(sent.Connection, ExecutorFailureOf(exchanging.Exception!.GetBaseException(), sent.Connection.Exchanges.Token) ?? exchanging.Exception.GetBaseException());
+                if (exchanging.Exception is { } failed)
+                {
+                    var reason = failed.GetBaseException();
+
+                    settled.TrySetResult();
+                    Fail(sent.Connection, ExecutorFailureOf(reason, sent.Connection.Exchanges.Token) ?? reason);
+                }
             },
             CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
 
         return settled.Task;
@@ -1371,8 +1332,9 @@ public sealed class HttpTransportClient : IClientTransport
         {
             using var request = RequestOf(connection, (HttpMethod.Post, connection.Uri));
 
-            // as it is given: a header parsed would be written again its own way
-            if (message.Credential is { } credential)
+            // as it is given: a header parsed would be written again its own way; none for an empty
+            // one, which is no credential (spec 15.1)
+            if (message.Credential is { Length: > 0 } credential)
             {
                 request.Headers.TryAddWithoutValidation(Microsoft.Net.Http.Headers.HeaderNames.Authorization, credential);
             }
@@ -1575,7 +1537,16 @@ public sealed class HttpTransportClient : IClientTransport
 
                     if (losses == 1 && _options.InactivityTimeout != Timeout.InfiniteTimeSpan)
                     {
-                        expiring = new CancellationTokenSource(_options.InactivityTimeout, _clock);
+                        try
+                        {
+                            expiring = new CancellationTokenSource(_options.InactivityTimeout, _clock);
+                        }
+                        catch (Exception reason)
+                        {
+                            Fail(connection, new ClockRefusedException(reason));
+
+                            return;
+                        }
                     }
 
                     if (expiring is { IsCancellationRequested: true })
@@ -1660,6 +1631,11 @@ public sealed class HttpTransportClient : IClientTransport
         catch (OperationCanceledException)
         {
             // the connection went, and the listening ends; or the timeout did, and the next is the last
+        }
+        catch (Exception reason)
+        {
+            // ! its clock armed no timer: the connection never goes on without its wait (spec 15.15)
+            Fail(pause.Connection, new ClockRefusedException(reason));
         }
     }
 

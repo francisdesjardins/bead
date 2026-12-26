@@ -11,13 +11,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use bytes::Bytes;
 use tokio::sync::{Notify, oneshot, watch};
 
-use crate::clock::SharedClock;
-use crate::constants::RouterSide;
+use crate::debug::metrics::ProcedureSeries;
 use crate::envelope::ResultHeader;
-use crate::errors::{CallError, ProgrammerError};
-use crate::identity::Procedure;
-use crate::managers::service::{RouterLike, ServiceManager, ServiceManagerOptions, ServiceRouter};
-use crate::metrics::ProcedureSeries;
+use crate::envelope::constants::RouterSide;
+use crate::failures::errors::{CallError, ProgrammerError};
 use crate::router::client::{
     NotificationLike, RouterClient, RouterClientOptions, UnregisterNotificationOptions,
 };
@@ -27,6 +24,9 @@ use crate::router::types::{
     BoxFuture, ConnectionHandle, LIMIT_DEFAULTS, RouterError, RouterLimits, RouterRequest,
     RouterResult,
 };
+use crate::runtime::clock::SharedClock;
+use crate::service::identity::Procedure;
+use crate::service::manager::{RouterLike, ServiceManager, ServiceManagerOptions, ServiceRouter};
 use crate::testing::scripted::ScriptedClient;
 use crate::testing::{SteppingClock, instants};
 use crate::transport::RouterClientTransport;

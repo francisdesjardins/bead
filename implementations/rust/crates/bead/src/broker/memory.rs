@@ -13,7 +13,7 @@ use core::fmt;
 use core::future::ready;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::SystemTime;
 
 use tokio::runtime::Handle;
@@ -24,19 +24,16 @@ use crate::broker::adapter::{
     BrokerSubscription, publication_not_of_tokens, subscription_not_of_tokens,
 };
 use crate::broker::parcel::{LARGEST_BOUND, is_of_tokens};
-use crate::clock::{SharedClock, SystemClock};
-use crate::errors::ProgrammerError;
-use crate::failure::byte_count_of;
-use crate::owner::{Owner, WeakOwner};
+use crate::failures::errors::ProgrammerError;
+use crate::failures::failure::byte_count_of;
 use crate::router::types::BoxFuture;
+use crate::runtime::clock::{SharedClock, SystemClock};
+use crate::runtime::lock::locked;
+use crate::runtime::owner::{Owner, WeakOwner};
 use crate::transport::Listeners;
 
 /// The type an in-memory broker's connections' handles name.
 pub const TRANSPORT_BROKER: &str = "BROKER";
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// How an in-memory broker is built.
 #[derive(Debug, Clone, Default)]
@@ -125,7 +122,7 @@ struct Link {
 
 // * a job of the broker's that panics, a listener's being guarded, ends it: what waits on it hears
 // it gone
-impl crate::owner::Owned for BrokerState {}
+impl crate::runtime::owner::Owned for BrokerState {}
 
 struct BrokerState {
     owner: WeakOwner<Self>,
@@ -418,7 +415,8 @@ impl MemoryBroker {
             }
         }
 
-        let runtime = crate::platform::runtime_of(options.runtime.as_ref(), "an in-memory broker")?;
+        let runtime =
+            crate::runtime::platform::runtime_of(options.runtime.as_ref(), "an in-memory broker")?;
         #[expect(
             clippy::disallowed_methods,
             reason = "where a stack starts: its platform's clock"

@@ -6,27 +6,27 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::{AUDIENCE, Fixture, ISSUER, SET_ISSUER, application, locked, resolver};
-use crate::clock::SharedClock;
-use crate::constants::CredentialScheme;
 use crate::credentials::{
     CredentialRequest, CredentialResolver, Credentials, ElsewhereSession, JwtKeySet,
     assert_limits_hold_jwt,
 };
 use crate::envelope::Credential;
+use crate::envelope::constants::CredentialScheme;
 use crate::router::core::Resolved;
 use crate::router::types::{CallSession, LIMIT_DEFAULTS, RouterLimits, SessionIdentifier};
+use crate::runtime::clock::SharedClock;
 use crate::testing::surface::Consumer;
 
 fn configured(
     fixture: &Fixture,
     credentials: &Credentials,
-) -> Result<CredentialResolver, crate::errors::ProgrammerError> {
+) -> Result<CredentialResolver, crate::failures::errors::ProgrammerError> {
     let shared: SharedClock = Arc::<crate::testing::SteppingClock>::clone(&fixture.clock);
     CredentialResolver::new(
         credentials,
         (
             shared,
-            crate::platform::runtime_of(None, "a credential test").expect("a runtime"),
+            crate::runtime::platform::runtime_of(None, "a credential test").expect("a runtime"),
         ),
     )
 }
@@ -235,8 +235,10 @@ async fn refuses_as_it_is_built_a_key_not_shaped_for_its_algorithm_and_an_audien
  {
     let fixture = Fixture::new(vec![]);
     let mut key = application(ISSUER, (1, None));
-    key.jwk
-        .insert("k".to_owned(), json!(crate::base64url::encode(&[1; 31])));
+    key.jwk.insert(
+        "k".to_owned(),
+        json!(crate::runtime::base64url::encode(&[1; 31])),
+    );
     let bad = Credentials {
         audience: Some(AUDIENCE.to_owned()),
         keys: vec![key],
@@ -274,6 +276,6 @@ async fn refuses_limits_whose_chunk_or_envelope_is_under_1024_bytes_and_takes_th
         },
     )
     .expect("a side without JWT needs no 1024-byte envelope");
-    router.dispose().await;
+    router.dispose().await.expect("disposed");
     assert_eq!(transport.listener_count(), 0);
 }

@@ -4,8 +4,8 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use super::{Credential, Envelope, Fixture, ProtocolCode, ServerOptions, locked};
+use crate::credentials::session_manager::SessionEvent;
 use crate::envelope::FailureHeader;
-use crate::managers::sessions::SessionEvent;
 use crate::{Clock, NotifyOptions};
 
 fn milliseconds(count: u64) -> Duration {
@@ -30,7 +30,7 @@ impl Clock for RecordedClock {
     fn arm(
         &self,
         schedule: crate::Schedule,
-        callback: crate::clock::TimerCallback,
+        callback: crate::runtime::clock::TimerCallback,
     ) -> Result<Arc<dyn crate::Timer>, crate::ProgrammerError> {
         let (crate::Schedule::Once(due) | crate::Schedule::Every(due)) = schedule;
         locked(&self.arms).push(due);
@@ -49,25 +49,17 @@ fn recording(options: &ServerOptions) -> (Fixture, Arc<RecordedClock>) {
         arms: std::sync::Mutex::default(),
     });
     let shared: crate::SharedClock = Arc::<RecordedClock>::clone(&recorded);
-    let transport = crate::testing::scripted::ScriptedServer::new(shared);
-    let wire: Arc<dyn crate::ServerTransport> =
-        Arc::<crate::testing::scripted::ScriptedServer>::clone(&transport);
-    let server = crate::Server::new(wire, options).expect("a server");
-    (
-        Fixture {
-            clock,
-            transport,
-            server,
-            first: super::handle_of(1),
-        },
-        recorded,
-    )
+
+    (Fixture::on((shared, clock), options), recorded)
 }
 
 #[tokio::test]
 async fn a_session_unused_past_its_timeout_ends_and_its_connection_stays() {
     let fixture = Fixture::new(&ServerOptions::default());
-    fixture.sessions((Some(crate::duration::NEVER), Some(milliseconds(40))));
+    fixture.sessions((
+        Some(crate::runtime::duration::NEVER),
+        Some(milliseconds(40)),
+    ));
     fixture.ask(1, (1, None)).await;
     assert!(
         fixture
@@ -121,7 +113,10 @@ async fn a_session_that_ended_leaves_its_connection_the_servers_own_timeout_coun
 #[tokio::test]
 async fn a_session_that_ended_takes_its_connections_subscriptions_nothing_more_reaches_it() {
     let fixture = Fixture::new(&ServerOptions::default());
-    fixture.sessions((Some(crate::duration::NEVER), Some(milliseconds(30))));
+    fixture.sessions((
+        Some(crate::runtime::duration::NEVER),
+        Some(milliseconds(30)),
+    ));
     let news = fixture.news();
     fixture.ask(1, (1, None)).await;
     fixture.subscribe(3, None).await;
@@ -130,9 +125,10 @@ async fn a_session_that_ended_takes_its_connections_subscriptions_nothing_more_r
         .router()
         .owner()
         .run(|state| {
-            state
-                .notifications
-                .candidates(super::procedure(5).address())
+            state.notifications.candidates(
+                super::procedure(5).address(),
+                &crate::router::types::Recipients::Every,
+            )
         })
         .await
         .expect("candidates observed");
@@ -302,6 +298,7 @@ async fn removing_every_listener_does_not_unhook_the_timers() {
         .update_connection_inactivity_timeout(session)
         .expect("a held timeout")
         .await
+        .expect("armed")
         .expect("a session");
     let reached = Arc::new(std::sync::Mutex::new(Vec::new()));
     let hearing = Arc::clone(&reached);
@@ -347,7 +344,7 @@ async fn a_session_stored_once_its_connection_closed_goes_at_once_and_a_new_conn
                     .await;
                 finishing.cancel();
                 stored.map_err(crate::ResolverError::other)?;
-                response.result(String::new()).await
+                response.answer(String::new()).await
             })
         }))
         .expect("registered");

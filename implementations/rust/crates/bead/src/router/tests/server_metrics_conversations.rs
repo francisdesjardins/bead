@@ -8,16 +8,16 @@ use std::sync::Arc;
 use super::metrics::counts_of;
 use super::server::{Served, counted_options, first, registry, request_of, second, subscribing_of};
 use super::{cancel_of, locked};
-use crate::constants::{FailureScope, ProcedureKind, ProtocolCode, RouterSide};
+use crate::debug::metrics::MetricsRegistry;
+use crate::envelope::constants::{FailureScope, ProcedureKind, ProtocolCode, RouterSide};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Envelope, FailureHeader, FailureRecord};
-use crate::errors::ResolverError;
-use crate::failure::Failure;
-use crate::identity::Procedure;
-use crate::managers::service::{
+use crate::failures::errors::ResolverError;
+use crate::failures::failure::Failure;
+use crate::service::identity::Procedure;
+use crate::service::manager::{
     CommandOptions, RequestDependencies, RequestOptions, RequestResolverDependencies, Response,
 };
-use crate::metrics::MetricsRegistry;
-use crate::payloads::TextCodec;
 use crate::testing::pair::{Pair, PairOptions, echo};
 
 fn procedure((id, name): (u16, &str)) -> Procedure {
@@ -95,7 +95,7 @@ async fn one_registry_given_to_a_clients_router_and_a_servers_counts_a_call_at_e
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
     services
@@ -105,17 +105,15 @@ async fn one_registry_given_to_a_clients_router_and_a_servers_counts_a_call_at_e
             let command = command.clone();
             Box::pin(async move {
                 let noon = command
+                    .to(&request.connection_handle)
                     .call(
                         "now".to_owned(),
-                        &CommandOptions {
-                            timeout: Some(Duration::from_secs(1)),
-                            ..CommandOptions::new(request.connection_handle)
-                        },
+                        &CommandOptions::default().timeout(Duration::from_secs(1)),
                     )
                     .map_err(ResolverError::other)?
                     .await
                     .map_err(ResolverError::other)?;
-                response.result(noon).await
+                response.answer(noon).await
             })
         }))
         .expect("ask registered");
@@ -128,7 +126,7 @@ async fn one_registry_given_to_a_clients_router_and_a_servers_counts_a_call_at_e
         .expect("clock resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
             assert_eq!(request.payload, "now");
-            response.result("noon".to_owned())
+            response.answer("noon".to_owned())
         }))
         .expect("clock registered");
     for (procedure, payload, expected) in [(echo(), "hi", "hi"), (ask, "", "noon")] {
@@ -213,7 +211,7 @@ async fn answers_a_call_whose_handler_fails_before_it_answers_procedure_failed_a
             "bead_server_call_started_total{service=\"2\",procedure=\"other\",type=\"request\"} 1",
         ]
     );
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -244,7 +242,7 @@ async fn drops_each_subscription_a_close_or_its_disposal_ends_with_no_code_and_n
         dropped(&registry),
         ["bead_subscriptions_dropped_total{service=\"2\",procedure=\"news\"} 1"]
     );
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
     served.settle().await;
     assert_eq!(
         dropped(&registry),
@@ -325,5 +323,5 @@ async fn counts_a_subscription_its_application_drops_under_the_code_of_the_failu
         26
     );
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }

@@ -134,7 +134,6 @@ public sealed class MqttPacketGuardTests
     {
         private readonly Queue<byte[]> _reads = new(scripted);
 
-        // how many reads it was asked
         public int Reads { get; private set; }
 
         public X509Certificate2 ClientCertificate

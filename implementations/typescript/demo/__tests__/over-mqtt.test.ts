@@ -7,8 +7,8 @@
 // dependencies
 
 import { expect, test } from '@playwright/test';
-import { createMetricsRegistry } from '../../src/router/shared/metrics-registry';
-import { SignUpClient } from '../gen/typescript/demo/v1/sign_up_bead';
+import { createMetricsRegistry } from '../../src/debug/metrics-registry';
+import { SignUpClient } from '../generated/demo/v1/sign_up_bead';
 import { offer } from '../offer';
 import { clientOverMqtt, DEMO_NAME, serverOverMqtt } from '../over-mqtt';
 
@@ -22,7 +22,7 @@ const NO_BROKER = 'no broker: BEAD_MQTT_URL is not set (node tools/mqtt-broker.m
 // definition
 
 test.describe('the demo, over MQTT 5', () => {
-  test('signs up over a broker, the page’s client connecting through the server’s name', async () => {
+  test("signs up over a broker, the page's client connecting through the server's name", async () => {
     test.skip(MQTT_URL === undefined && !IS_MQTT_REQUIRED, NO_BROKER);
     expect(MQTT_URL, NO_BROKER).toBeDefined();
 
@@ -43,7 +43,7 @@ test.describe('the demo, over MQTT 5', () => {
       email: 'ada@example.org',
       name: 'ada',
       seats: 2,
-    })();
+    });
 
     expect(welcome).toBe('welcome, ada: 2 seats held, confirmed by email to ada@example.org');
   });

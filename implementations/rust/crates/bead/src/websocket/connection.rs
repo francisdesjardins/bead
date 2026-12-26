@@ -17,7 +17,7 @@ use core::task::{Context, Poll};
 use core::time::Duration;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use futures_util::{Sink, Stream};
@@ -29,16 +29,17 @@ use tungstenite::protocol::frame::CloseFrame;
 use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::protocol::{Message, Role, WebSocketConfig};
 
-use crate::clock::{Schedule, SharedClock, Timer};
-use crate::duration::NEVER;
-use crate::failure::byte_count_of;
-use crate::net::bounds::{SendPace, SendPaceHooks, SendPaceOptions};
-use crate::websocket::budget::{Outside, Partway};
-use crate::websocket::meter::{Meter, MeterVerdict, Verdict};
-use crate::websocket_frame::{
+use crate::failures::failure::byte_count_of;
+use crate::runtime::clock::{Schedule, SharedClock, Timer};
+use crate::runtime::duration::NEVER;
+use crate::runtime::lock::locked;
+use crate::transport::server_bounds::{SendPace, SendPaceHooks, SendPaceOptions};
+use crate::websocket::frame::{
     ABNORMAL_CLOSURE, GOING_AWAY, INVALID_FRAME_PAYLOAD_DATA, MESSAGE_TOO_BIG, NO_STATUS_RECEIVED,
     NORMAL_CLOSURE, POLICY_VIOLATION, PROTOCOL_ERROR, TRY_AGAIN_LATER,
 };
+use crate::websocket::frame_meter::{Meter, MeterVerdict, Verdict};
+use crate::websocket::message_budget::{Outside, Partway};
 
 #[cfg(test)]
 mod tests;
@@ -55,10 +56,6 @@ const REWRITTEN: &str = "Protocol violation";
 
 // what a failed connection reads at once of its socket, and drops
 const DRAINED_BYTES: usize = 16_384;
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// A socket a connection runs over: one it can drop at once, with no closing handshake, its peer
 /// reset (RFC 6455 §7.1.7).
@@ -456,6 +453,7 @@ impl<S: Wire> Connection<S> {
 
             SendPace::new(
                 SendPaceHooks {
+                    queue: None,
                     unsent: Box::new(move || {
                         unsent
                             .upgrade()
@@ -478,7 +476,7 @@ impl<S: Wire> Connection<S> {
                                 return;
                             }
 
-                            *dropped = Some(crate::net::bounds::late_of(&pacing.pace));
+                            *dropped = Some(crate::transport::server_bounds::late_of(&pacing.pace));
                         }
 
                         sender.send(Command::Drop).ok();

@@ -47,7 +47,7 @@ const FONTS = new URL('../../../site/src/fonts/', DEMO);
 const SHEETS: readonly string[] = Object.freeze([
   'skin/tokens.system.css',
   'skin/tokens.skin.base.css',
-  'skin/tokens.system.overrides.css',
+  'skin/tokens.overrides.css',
   'skin/tokens.skin.css',
   'skin/chrome.css',
 ]);
@@ -113,7 +113,6 @@ await cp(FONTS, new URL('fonts/', OUT), { recursive: true });
 
 const page = await readFile(pathOf('index.html'), 'utf8');
 
-// a sheet as the page links it
 const linkOf = (sheet: string): string => {
   return `<link rel="stylesheet" href="${sheet}" />`;
 };

@@ -1,6 +1,6 @@
 {
   "name": "@francisdesjardins/bead",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "private": true,
   "description": "Bead, the binary wire protocol, on the TypeScript side: a WebSocket, an HTTP, a Web Worker, an in-memory and a broker's transport, each a client and a server, an in-memory broker and an adapter of MQTT 5 and one of AMQP 1.0, a server's transports joined into one, a client and a server router with the service, session and notification managers, the client and server over them, and a gateway that answers a service's procedures over HTTP and JSON.",
   "license": "Apache-2.0",
@@ -15,179 +15,174 @@
   ],
   "type": "module",
   "exports": {
-    "./amqp-broker-adapter": "./src/transport/shared/amqp-broker-adapter.ts",
-    "./broker-participant": "./src/transport/shared/broker-participant.ts",
-    "./broker-transport-client": "./src/transport/client/broker-transport-client.ts",
-    "./broker-transport-server": "./src/transport/server/broker-transport-server.ts",
-    "./client": "./src/client/client.ts",
-    "./http-client": "./src/client/http-client.ts",
+    "./amqp-broker-adapter": "./src/amqp/amqp-broker-adapter.ts",
+    "./broker-participant": "./src/broker/broker-participant.ts",
+    "./broker-transport-client": "./src/broker/broker-transport-client.ts",
+    "./broker-transport-server": "./src/broker/broker-transport-server.ts",
+    "./client": "./src/client.ts",
+    "./http-client": "./src/http/http-client.ts",
     "./http-gateway": "./src/transcoding/http-gateway.ts",
-    "./http-server": "./src/server/http-server.ts",
-    "./http-transport-client": "./src/transport/client/http-transport-client.ts",
-    "./http-transport-server": "./src/transport/server/http-transport-server.ts",
-    "./joined-transport-server": "./src/transport/server/joined-transport-server.ts",
-    "./memory-broker": "./src/transport/shared/memory-broker.ts",
-    "./memory-transport-client": "./src/transport/client/memory-transport-client.ts",
-    "./memory-transport-server": "./src/transport/server/memory-transport-server.ts",
-    "./mqtt-broker-adapter": "./src/transport/shared/mqtt-broker-adapter.ts",
-    "./notification-manager": "./src/router/server/notification-manager.ts",
+    "./http-server": "./src/http/http-server.ts",
+    "./http-transport-client": "./src/http/http-transport-client.ts",
+    "./http-transport-server": "./src/http/http-transport-server.ts",
+    "./joined-transport-server": "./src/transport/joined-transport-server.ts",
+    "./memory-broker": "./src/broker/memory-broker.ts",
+    "./memory-transport-client": "./src/memory/memory-transport-client.ts",
+    "./memory-transport-server": "./src/memory/memory-transport-server.ts",
+    "./mqtt-broker-adapter": "./src/mqtt/mqtt-broker-adapter.ts",
     "./proto": "./src/proto/proto.ts",
-    "./router-client": "./src/router/client/router-client.ts",
-    "./router-server": "./src/router/server/router-server.ts",
+    "./router-client": "./src/router/router-client.ts",
+    "./router-server": "./src/router/router-server.ts",
     "./service": "./src/service/service.ts",
-    "./service-manager": "./src/router/shared/service-manager.ts",
-    "./session-manager": "./src/router/server/session-manager.ts",
-    "./server": "./src/server/server.ts",
+    "./service-manager": "./src/service/service-manager.ts",
+    "./session-manager": "./src/credentials/session-manager.ts",
+    "./server": "./src/server.ts",
     "./transcoding": "./src/transcoding/transcoding.ts",
-    "./transport-client": "./src/transport/client/transport-client.ts",
-    "./transport-server": "./src/transport/server/transport-server.ts",
-    "./websocket-client": "./src/client/websocket-client.ts",
-    "./websocket-server": "./src/server/websocket-server.ts",
-    "./websocket-transport-client": "./src/transport/client/websocket-transport-client.ts",
-    "./websocket-transport-server": "./src/transport/server/websocket-transport-server.ts",
-    "./worker-client": "./src/client/worker-client.ts",
-    "./worker-server": "./src/server/worker-server.ts",
-    "./worker-transport-client": "./src/transport/client/worker-transport-client.ts",
-    "./worker-transport-server": "./src/transport/server/worker-transport-server.ts",
+    "./transport-client": "./src/transport/transport-client.ts",
+    "./transport-server": "./src/transport/transport-server.ts",
+    "./websocket-client": "./src/websocket/websocket-client.ts",
+    "./websocket-server": "./src/websocket/websocket-server.ts",
+    "./websocket-transport-client": "./src/websocket/websocket-transport-client.ts",
+    "./websocket-transport-server": "./src/websocket/websocket-transport-server.ts",
+    "./worker-client": "./src/worker/worker-client.ts",
+    "./worker-server": "./src/worker/worker-server.ts",
+    "./worker-transport-client": "./src/worker/worker-transport-client.ts",
+    "./worker-transport-server": "./src/worker/worker-transport-server.ts",
     "./package.json": "./package.json"
   },
   "publishConfig": {
     "exports": {
       "./amqp-broker-adapter": {
-        "types": "./dist/transport/shared/amqp-broker-adapter.d.ts",
-        "default": "./dist/transport/shared/amqp-broker-adapter.js"
+        "types": "./dist/amqp/amqp-broker-adapter.d.ts",
+        "default": "./dist/amqp/amqp-broker-adapter.js"
       },
       "./broker-participant": {
-        "types": "./dist/transport/shared/broker-participant.d.ts",
-        "default": "./dist/transport/shared/broker-participant.js"
+        "types": "./dist/broker/broker-participant.d.ts",
+        "default": "./dist/broker/broker-participant.js"
       },
       "./broker-transport-client": {
-        "types": "./dist/transport/client/broker-transport-client.d.ts",
-        "default": "./dist/transport/client/broker-transport-client.js"
+        "types": "./dist/broker/broker-transport-client.d.ts",
+        "default": "./dist/broker/broker-transport-client.js"
       },
       "./broker-transport-server": {
-        "types": "./dist/transport/server/broker-transport-server.d.ts",
-        "default": "./dist/transport/server/broker-transport-server.js"
+        "types": "./dist/broker/broker-transport-server.d.ts",
+        "default": "./dist/broker/broker-transport-server.js"
       },
       "./client": {
-        "types": "./dist/client/client.d.ts",
-        "default": "./dist/client/client.js"
+        "types": "./dist/client.d.ts",
+        "default": "./dist/client.js"
       },
       "./http-client": {
-        "types": "./dist/client/http-client.d.ts",
-        "default": "./dist/client/http-client.js"
+        "types": "./dist/http/http-client.d.ts",
+        "default": "./dist/http/http-client.js"
       },
       "./http-gateway": {
         "types": "./dist/transcoding/http-gateway.d.ts",
         "default": "./dist/transcoding/http-gateway.js"
       },
       "./http-server": {
-        "types": "./dist/server/http-server.d.ts",
-        "default": "./dist/server/http-server.js"
+        "types": "./dist/http/http-server.d.ts",
+        "default": "./dist/http/http-server.js"
       },
       "./http-transport-client": {
-        "types": "./dist/transport/client/http-transport-client.d.ts",
-        "default": "./dist/transport/client/http-transport-client.js"
+        "types": "./dist/http/http-transport-client.d.ts",
+        "default": "./dist/http/http-transport-client.js"
       },
       "./http-transport-server": {
-        "types": "./dist/transport/server/http-transport-server.d.ts",
-        "default": "./dist/transport/server/http-transport-server.js"
+        "types": "./dist/http/http-transport-server.d.ts",
+        "default": "./dist/http/http-transport-server.js"
       },
       "./joined-transport-server": {
-        "types": "./dist/transport/server/joined-transport-server.d.ts",
-        "default": "./dist/transport/server/joined-transport-server.js"
+        "types": "./dist/transport/joined-transport-server.d.ts",
+        "default": "./dist/transport/joined-transport-server.js"
       },
       "./memory-broker": {
-        "types": "./dist/transport/shared/memory-broker.d.ts",
-        "default": "./dist/transport/shared/memory-broker.js"
+        "types": "./dist/broker/memory-broker.d.ts",
+        "default": "./dist/broker/memory-broker.js"
       },
       "./memory-transport-client": {
-        "types": "./dist/transport/client/memory-transport-client.d.ts",
-        "default": "./dist/transport/client/memory-transport-client.js"
+        "types": "./dist/memory/memory-transport-client.d.ts",
+        "default": "./dist/memory/memory-transport-client.js"
       },
       "./memory-transport-server": {
-        "types": "./dist/transport/server/memory-transport-server.d.ts",
-        "default": "./dist/transport/server/memory-transport-server.js"
+        "types": "./dist/memory/memory-transport-server.d.ts",
+        "default": "./dist/memory/memory-transport-server.js"
       },
       "./mqtt-broker-adapter": {
-        "types": "./dist/transport/shared/mqtt-broker-adapter.d.ts",
-        "default": "./dist/transport/shared/mqtt-broker-adapter.js"
-      },
-      "./notification-manager": {
-        "types": "./dist/router/server/notification-manager.d.ts",
-        "default": "./dist/router/server/notification-manager.js"
+        "types": "./dist/mqtt/mqtt-broker-adapter.d.ts",
+        "default": "./dist/mqtt/mqtt-broker-adapter.js"
       },
       "./proto": {
         "types": "./dist/proto/proto.d.ts",
         "default": "./dist/proto/proto.js"
       },
       "./router-client": {
-        "types": "./dist/router/client/router-client.d.ts",
-        "default": "./dist/router/client/router-client.js"
+        "types": "./dist/router/router-client.d.ts",
+        "default": "./dist/router/router-client.js"
       },
       "./router-server": {
-        "types": "./dist/router/server/router-server.d.ts",
-        "default": "./dist/router/server/router-server.js"
+        "types": "./dist/router/router-server.d.ts",
+        "default": "./dist/router/router-server.js"
       },
       "./service": {
         "types": "./dist/service/service.d.ts",
         "default": "./dist/service/service.js"
       },
       "./service-manager": {
-        "types": "./dist/router/shared/service-manager.d.ts",
-        "default": "./dist/router/shared/service-manager.js"
+        "types": "./dist/service/service-manager.d.ts",
+        "default": "./dist/service/service-manager.js"
       },
       "./session-manager": {
-        "types": "./dist/router/server/session-manager.d.ts",
-        "default": "./dist/router/server/session-manager.js"
+        "types": "./dist/credentials/session-manager.d.ts",
+        "default": "./dist/credentials/session-manager.js"
       },
       "./server": {
-        "types": "./dist/server/server.d.ts",
-        "default": "./dist/server/server.js"
+        "types": "./dist/server.d.ts",
+        "default": "./dist/server.js"
       },
       "./transcoding": {
         "types": "./dist/transcoding/transcoding.d.ts",
         "default": "./dist/transcoding/transcoding.js"
       },
       "./transport-client": {
-        "types": "./dist/transport/client/transport-client.d.ts",
-        "default": "./dist/transport/client/transport-client.js"
+        "types": "./dist/transport/transport-client.d.ts",
+        "default": "./dist/transport/transport-client.js"
       },
       "./transport-server": {
-        "types": "./dist/transport/server/transport-server.d.ts",
-        "default": "./dist/transport/server/transport-server.js"
+        "types": "./dist/transport/transport-server.d.ts",
+        "default": "./dist/transport/transport-server.js"
       },
       "./websocket-client": {
-        "types": "./dist/client/websocket-client.d.ts",
-        "default": "./dist/client/websocket-client.js"
+        "types": "./dist/websocket/websocket-client.d.ts",
+        "default": "./dist/websocket/websocket-client.js"
       },
       "./websocket-server": {
-        "types": "./dist/server/websocket-server.d.ts",
-        "default": "./dist/server/websocket-server.js"
+        "types": "./dist/websocket/websocket-server.d.ts",
+        "default": "./dist/websocket/websocket-server.js"
       },
       "./websocket-transport-client": {
-        "types": "./dist/transport/client/websocket-transport-client.d.ts",
-        "default": "./dist/transport/client/websocket-transport-client.js"
+        "types": "./dist/websocket/websocket-transport-client.d.ts",
+        "default": "./dist/websocket/websocket-transport-client.js"
       },
       "./websocket-transport-server": {
-        "types": "./dist/transport/server/websocket-transport-server.d.ts",
-        "default": "./dist/transport/server/websocket-transport-server.js"
+        "types": "./dist/websocket/websocket-transport-server.d.ts",
+        "default": "./dist/websocket/websocket-transport-server.js"
       },
       "./worker-client": {
-        "types": "./dist/client/worker-client.d.ts",
-        "default": "./dist/client/worker-client.js"
+        "types": "./dist/worker/worker-client.d.ts",
+        "default": "./dist/worker/worker-client.js"
       },
       "./worker-server": {
-        "types": "./dist/server/worker-server.d.ts",
-        "default": "./dist/server/worker-server.js"
+        "types": "./dist/worker/worker-server.d.ts",
+        "default": "./dist/worker/worker-server.js"
       },
       "./worker-transport-client": {
-        "types": "./dist/transport/client/worker-transport-client.d.ts",
-        "default": "./dist/transport/client/worker-transport-client.js"
+        "types": "./dist/worker/worker-transport-client.d.ts",
+        "default": "./dist/worker/worker-transport-client.js"
       },
       "./worker-transport-server": {
-        "types": "./dist/transport/server/worker-transport-server.d.ts",
-        "default": "./dist/transport/server/worker-transport-server.js"
+        "types": "./dist/worker/worker-transport-server.d.ts",
+        "default": "./dist/worker/worker-transport-server.js"
       },
       "./package.json": "./package.json"
     }
@@ -208,7 +203,7 @@
     "lint:fix": "oxlint --type-aware --fix",
     "test": "playwright test",
     "test:coverage": "c8 playwright test",
-    "test:interop": "playwright test src/client/__tests__/interop.test.ts",
+    "test:interop": "playwright test src/__tests__/interop.test.ts",
     "test:mqtt": "playwright test --grep \"over MQTT 5\" --workers 1",
     "test:amqp": "playwright test --grep \"over AMQP 1.0\" --workers 1",
     "test:browser": "playwright test --config playwright.browser.config.ts",
@@ -229,21 +224,21 @@
     "@bufbuild/buf": "1.76.0",
     "@bufbuild/protobuf": "2.17.0",
     "@bufbuild/protoc-gen-es": "2.17.0",
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "@sinonjs/fake-timers": "15.5.0",
     "@types/node": "^24.19.5",
     "@types/ws": "^8.18.2",
     "c8": "12.0.0",
     "esbuild": "0.28.2",
-    "mqtt": "5.17.0",
-    "mqtt-packet": "9.0.2",
-    "oxfmt": "0.82.0",
-    "oxlint": "^1.97.0",
+    "mqtt": "5.18.1",
+    "mqtt-packet": "10.0.0",
+    "oxfmt": "0.83.0",
+    "oxlint": "^1.98.0",
     "oxlint-tsgolint": "7.0.2009",
     "rhea": "3.0.5",
     "typescript-7": "npm:typescript@7.0.2",
-    "undici": "8.12.4",
-    "ws": "^8.23.3",
+    "undici": "8.14.1",
+    "ws": "^8.23.4",
     "yaml": "2.9.1"
   },
   "dependenciesMeta": {
@@ -256,10 +251,10 @@
   },
   "peerDependencies": {
     "@bufbuild/protobuf": "^2.17.0",
-    "mqtt": "^5.17.0",
+    "mqtt": "^5.18.1",
     "rhea": "^3.0.5",
-    "undici": "^8",
-    "ws": "^8.23.0"
+    "undici": "^8.14.1",
+    "ws": "^8.23.4"
   },
   "peerDependenciesMeta": {
     "@bufbuild/protobuf": {

@@ -6,28 +6,30 @@ use core::fmt;
 use core::time::Duration;
 use std::collections::BTreeMap;
 use std::error::Error;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
-use crate::call_session::{Carriage, connection_session_of, presented_credential_of, uncarried_of};
-use crate::clock::SharedClock;
-use crate::constants::{CredentialScheme, ProtocolCode, RouterSide, SERVER_CONNECTION_HANDLE};
+use crate::credentials::call_session::{
+    Carriage, connection_session_of, presented_credential_of, uncarried_of,
+};
+use crate::credentials::session_token::SessionToken;
 use crate::credentials::{
     CredentialRequest, CredentialResolver, Credentials, assert_limits_hold_jwt, takes_jwt,
 };
+use crate::debug::metrics::{MetricsRegistry, NotificationSeries, ProcedureSeries, RouterMetrics};
 use crate::debug::{DebugDirection, TracedEnvelope};
+use crate::envelope::constants::{
+    CredentialScheme, ProtocolCode, RouterSide, SERVER_CONNECTION_HANDLE,
+};
 use crate::envelope::{
     Credential, CreditHeader, Envelope, EnvelopeHeader, FailureHeader, FailureRecord,
     NotificationHeader,
 };
-use crate::errors::{CallError, ProgrammerError};
-use crate::failure::{Failure, FailureOrigin};
-use crate::identity::{DeclarationWay, Procedure, check_declaration, check_procedure_kind};
-use crate::metrics::{MetricsRegistry, NotificationSeries, ProcedureSeries, RouterMetrics};
-use crate::owner::{Owner, WeakOwner};
+use crate::failures::errors::{CallError, ProgrammerError};
+use crate::failures::failure::{Failure, FailureOrigin};
 use crate::router::core::{
     Core, Disposal, Handler, Resolution, Resolved, Resolvers, SessionRequest, Side,
 };
@@ -40,9 +42,14 @@ use crate::router::types::{
     RouterActivity, RouterError, RouterLimits, RouterLimitsOptions, RouterRequest, RouterResult,
     Signal, TransportMessage, intake_limits_of, limits_of,
 };
-use crate::session_token::SessionToken;
+use crate::runtime::clock::SharedClock;
+use crate::runtime::lock::locked;
+use crate::runtime::owner::{Owner, WeakOwner};
+use crate::service::identity::{
+    DeclarationWay, Procedure, check_declaration, check_procedure_kind,
+};
 use crate::transport::{
-    ClientListener, Listened, ListenerId, Panicked, RouterClientTransport, Sent,
+    ClientListener, Listened, ListenerId, Listeners, Panicked, RouterClientTransport, Sent,
     TransportClientDisconnectOptions, caught,
 };
 
@@ -152,29 +159,17 @@ struct ClientListeners {
     withdrawn: Listened<WithdrawnListener>,
 }
 
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl ClientListeners {
     fn report(&self, error: &RouterError) {
         for listener in self.error.all() {
             // ! a listener of errors that panics would loop: its panic is dropped (spec 15.1)
-            let called = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener(error)));
-
-            drop(called);
+            caught(("a listener", || listener(error))).ok();
         }
     }
 
     // each listener within a guard: what one panics is reported, and the others heard
-    fn guarded<T: Clone, C: Fn(&T)>(&self, (listeners, call): (&Listened<T>, C)) {
-        for listener in listeners.all() {
-            let called = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(&listener)));
-
-            if let Err(panicked) = called {
-                self.report(&crate::transport::panic_error(&*panicked));
-            }
-        }
+    fn guarded<L: ?Sized, C: Fn(&L)>(&self, (listeners, call): (&Listeners<L>, C)) {
+        listeners.each((call, |error| self.report(&error)));
     }
 }
 
@@ -213,6 +208,12 @@ pub(crate) struct ClientState {
     listeners: Arc<ClientListeners>,
 }
 
+impl Drop for ClientState {
+    fn drop(&mut self) {
+        crate::router::core::gone(self);
+    }
+}
+
 impl fmt::Debug for ClientState {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -238,25 +239,39 @@ impl ClientState {
     fn dispose(&mut self) {
         self.core.mark_disposed();
 
-        // * a transport outlives its router: resumed before it hears no more, and never paused
-        // after (decision 0046)
+        let unlistened = self.unlisten();
+
+        self.core.disposal.keep(unlistened);
+        *locked(&self.session_token) = None;
+        crate::router::core::dispose(self);
+        self.drop_notifications();
+    }
+
+    // takes its listener off its transport, and gives what that transport panicked with.
+    // * a transport outlives its router: resumed before it hears no more, and never paused after
+    // (decision 0046)
+    fn unlisten(&mut self) -> Result<(), Panicked> {
         let transport = self.transport.upgrade();
+        let mut unresumed = None;
 
         self.intake.end(|_server| {
             if let Some(transport) = &transport {
-                caught(("a transport", || transport.resume())).ok();
+                unresumed = caught(("a transport", || transport.resume())).err();
             }
         });
+
+        // ! told once the count's lock is let go of: a listener of errors is the application's
+        if let Some(panicked) = unresumed {
+            self.report_error(&panicked.into());
+        }
 
         if let Some(listener) = self.listener.take().and_then(|listener| listener.upgrade())
             && let Some(transport) = transport
         {
-            transport.unlisten(&listener);
+            return caught(("a transport", || transport.unlisten(&listener)));
         }
 
-        *locked(&self.session_token) = None;
-        crate::router::core::dispose(self);
-        self.drop_notifications();
+        Ok(())
     }
 
     // a paced subscription credits as far as its window reaches past what settled, once that is
@@ -359,9 +374,12 @@ impl Side for ClientState {
     fn activity(&mut self, activity: RouterActivity, _connection_handle: &ConnectionHandle) {
         let listeners = Arc::clone(&self.listeners);
 
-        listeners.guarded((&listeners.activity, |listener: &ClientActivityListener| {
-            listener(activity);
-        }));
+        listeners.guarded((
+            &listeners.activity,
+            |listener: &(dyn Fn(RouterActivity) + Send + Sync + 'static)| {
+                listener(activity);
+            },
+        ));
     }
 
     fn is_call_id_in_use(&self, call_id: u32, _connection_handle: &ConnectionHandle) -> bool {
@@ -531,13 +549,22 @@ impl Side for ClientState {
         let listeners = Arc::clone(&self.listeners);
         let traced = TracedEnvelope::new(connection_handle, header);
 
-        listeners.guarded((&listeners.debug, |listener: &ClientEnvelopeListener| {
-            listener(direction, &traced);
-        }));
+        listeners.guarded((
+            &listeners.debug,
+            |listener: &(dyn Fn(DebugDirection, &TracedEnvelope) + Send + Sync + 'static)| {
+                listener(direction, &traced);
+            },
+        ));
     }
 
     fn report(&mut self, error: RouterError, _connection_handle: &ConnectionHandle) {
         self.report_error(&error);
+    }
+
+    fn reporter(&self) -> crate::router::core::Report {
+        let listeners = Arc::clone(&self.listeners);
+
+        Box::new(move |error| listeners.report(error))
     }
 
     // ! the application's transport, asked within the turn: what it panics is reported (spec 15.1)
@@ -570,11 +597,20 @@ impl Side for ClientState {
             .unwrap_or_else(|panicked| Err(panicked.into()))
     }
 
-    // its calls failed with the panic, then let go of as its dispose does, the panic reported
+    // the panic told, its transport let go of, then its calls failed with that panic, and the rest
+    // let go of as its dispose does.
+    // ! what its transport panicked with is told here and kept nowhere: the disposes to come give
+    // none
     fn ended(&mut self, panicked: &Panicked) {
+        self.core.mark_ended();
+        self.report_error(&panicked.clone().into());
+
+        if let Err(panicked) = self.unlisten() {
+            self.report_error(&panicked.into());
+        }
+
         crate::router::core::end(self, panicked);
         self.dispose();
-        self.report_error(&panicked.clone().into());
     }
 
     // a command runs in the session this client learned; one presenting a JWT or an ELSEWHERE, in
@@ -668,9 +704,10 @@ impl ClientListener for Bridge {
             broken = paced(&self.transport, true);
         });
 
-        // what its transport panicked with as it paused, reported in a turn of its own
+        // what its transport panicked with as it paused, reported in a turn of its own, whether or
+        // not the router was disposed meanwhile
         if let Some(panicked) = broken {
-            self.offer(Box::new(move |state: &mut ClientState| {
+            self.owner.offer(Box::new(move |state: &mut ClientState| {
                 state.report_error(&panicked.into());
             }));
         }
@@ -796,8 +833,8 @@ impl RouterClient {
             || Ok(crate::router::parts::PendingCalls::new(RouterSide::Client)),
             |last| crate::router::parts::PendingCalls::bounded(RouterSide::Client, last),
         )?;
-        let runtime = crate::platform::runtime_of(options.runtime.as_ref(), "a router")?;
-        let clock = crate::clock::clock_of(&crate::clock::LayeredClocks {
+        let runtime = crate::runtime::platform::runtime_of(options.runtime.as_ref(), "a router")?;
+        let clock = crate::runtime::clock::clock_of(&crate::runtime::clock::LayeredClocks {
             beneath: &transport.clock(),
             given: options.clock.as_ref(),
             layer: "a client's router",
@@ -900,20 +937,12 @@ impl RouterClient {
 
     #[cfg(test)]
     pub(crate) fn observe_requester(&self, probe: crate::testing::scripted::RequesterProbe) {
-        *self
-            .shared
-            .requester_probe
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(probe);
+        *locked(&self.shared.requester_probe) = Some(probe);
     }
 
     #[cfg(test)]
     fn requester_probe(&self) -> Option<crate::testing::scripted::RequesterProbe> {
-        self.shared
-            .requester_probe
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        locked(&self.shared.requester_probe).clone()
     }
 
     /// What a relay's destination names to call through it.
@@ -990,13 +1019,13 @@ impl RouterClient {
     }
 
     /// Hears what it did from now on; the id given takes it off again, with
-    /// [`RouterClient::off`].
+    /// [`RouterClient::off`]. What a listener panics is reported and changes nothing.
     pub fn on_activity(&self, listener: ClientActivityListener) -> ListenerId {
         self.shared.listeners.activity.add(listener)
     }
 
     /// Hears the scheme of each default credential it withdraws from now on; the id given takes it
-    /// off again, with [`RouterClient::off`].
+    /// off again, with [`RouterClient::off`]. What a listener panics is reported and changes nothing.
     pub fn on_credential_withdrawn(&self, listener: WithdrawnListener) -> ListenerId {
         self.shared.listeners.withdrawn.add(listener)
     }
@@ -1051,7 +1080,11 @@ impl RouterClient {
         check_procedure_kind(procedure, DeclarationWay::ClientResolver)?;
         crate::router::core::register_resolver(
             &self.shared.resolvers,
-            (procedure, handler, self.shared.metrics.as_ref()),
+            (
+                procedure,
+                handler,
+                (self.shared.metrics.as_ref(), &self.shared.disposal),
+            ),
         )
         .map(drop)
     }
@@ -1221,28 +1254,32 @@ impl RouterClient {
                 Err(error) => {
                     refusal = Some(error);
 
-                    crate::call_session::Presented::default()
+                    crate::credentials::call_session::Presented::default()
                 }
             };
         let address = procedure.address();
         let transport = Arc::clone(&shared.transport);
-        // a credential its transport cannot carry fails the call before it goes
-        let uncarried = uncarried_of(
-            presented.credential.as_ref(),
-            &Carriage {
-                carried: presented.carried.as_deref(),
-                takes: &|credential: &str| transport.carries(credential),
-                side: RouterSide::Client,
-                is_secure: transport.is_secure(),
-            },
-        );
+        // a credential its transport cannot carry fails the call before it goes. ! So does what the
+        // transport panics with, never its caller's panic (decision 0044)
+        let uncarried = caught(("a transport", || {
+            uncarried_of(
+                presented.credential.as_ref(),
+                &Carriage {
+                    carried: presented.carried.as_deref(),
+                    takes: &|credential: &str| transport.carries(credential),
+                    side: RouterSide::Client,
+                    is_secure: &|| transport.is_secure(),
+                },
+            )
+        }));
 
-        if refusal.is_none()
-            && let Some(uncarried) = uncarried
-        {
-            refusal = Some(CallError::Failure(
-                uncarried.of_call(Some(address), options.destination_id),
-            ));
+        if refusal.is_none() {
+            refusal = match uncarried {
+                Ok(uncarried) => uncarried.map(|uncarried| {
+                    CallError::Failure(uncarried.of_call(Some(address), options.destination_id))
+                }),
+                Err(panicked) => Some(CallError::Other(Arc::new(panicked))),
+            };
         }
 
         // a call that would present a default withdrawn fails before it goes, withdrawing nothing
@@ -1373,16 +1410,29 @@ impl RouterClient {
     /// Disposes of it: every call ends, and nothing more goes out. Disposed at once, a call made
     /// after it fails unsent; what it holds is let go in a later turn, behind what came before it,
     /// a call made before it among it, and a listener's dispose too (spec 9.0, 9.1).
-    pub fn dispose(&self) -> BoxFuture<()> {
+    ///
+    /// It lets go of its resolvers without waiting for what they hold to drop: a panic of a
+    /// destructor is reported on `error`, maybe after the dispose settled. Give what may fail or
+    /// wait as it closes a method of its own, and call it before you dispose.
+    ///
+    /// # Errors
+    ///
+    /// What its transport panicked with as it is let go of, once the rest is let go of too.
+    pub fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
         self.shared.disposal.set();
 
         let disposed = self
             .shared
             .owner
             .run(|state: &mut ClientState| state.dispose());
+        let disposal = self.shared.disposal.clone();
 
         Box::pin(async move {
+            // * an owner that is gone has nothing more to tell: the panic that ended it was
+            // reported on `error`
             disposed.await.ok();
+
+            disposal.outcome()
         })
     }
 
@@ -1400,7 +1450,7 @@ impl RouterClient {
         timeout: Option<Duration>,
     ) -> Result<BoxFuture<()>, ProgrammerError> {
         let timeout = timeout
-            .map(|timeout| crate::duration::hold("a call id's reservation", timeout))
+            .map(|timeout| crate::runtime::duration::hold("a call id's reservation", timeout))
             .transpose()?;
 
         let posted = self.shared.owner.run(move |state: &mut ClientState| {
@@ -1430,7 +1480,7 @@ impl RouterClient {
         timeout: Option<Duration>,
     ) -> Result<BoxFuture<()>, ProgrammerError> {
         let timeout = timeout
-            .map(|timeout| crate::duration::hold("a call id's reservation", timeout))
+            .map(|timeout| crate::runtime::duration::hold("a call id's reservation", timeout))
             .transpose()?;
 
         // ! its handle's mark, read as its job would be posted: once disposed, nothing goes
@@ -1615,9 +1665,12 @@ fn withdraw(
         }
     };
 
-    listeners.guarded((&listeners.withdrawn, |listener: &WithdrawnListener| {
-        listener(scheme);
-    }));
+    listeners.guarded((
+        &listeners.withdrawn,
+        |listener: &(dyn Fn(CredentialScheme) + Send + Sync + 'static)| {
+            listener(scheme);
+        },
+    ));
 }
 
 // a client's router as a relay calls through it, to a server behind the relay

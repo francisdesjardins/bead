@@ -19,47 +19,47 @@ import {
 
 const TYPESCRIPT = [
   './transport-client',
-  '  IMemoryTransportClientOptions\tsrc/transport/client/types.ts',
-  '  MemoryTransportClient\tsrc/transport/client/types.ts',
-  '  TransportClientReconnectDelay\tsrc/transport/client/types.ts',
-  '  TransportClientReconnectDelayResolver\tsrc/transport/client/types.ts',
-  '  BROKER_PUBLISHED\tsrc/transport/shared/constants.ts',
-  '  BrokerPublished\tsrc/transport/shared/types.ts',
-  '  ProtocolCode\tsrc/router/shared/constants.ts',
-  '  SessionToken\tsrc/router/shared/types.ts',
-  '  CallId\tsrc/router/shared/types.ts',
-  '  IBoundCall\tsrc/router/shared/types.ts',
-  '  IRegistrar\tsrc/router/shared/types.ts',
-  '  createMemoryTransportClient\tsrc/transport/client/memory-transport-client.ts',
-  '  requireSession\tsrc/router/server/admissions.ts',
+  '  IMemoryTransportClientOptions\tsrc/transport/client-types.ts',
+  '  MemoryTransportClient\tsrc/transport/client-types.ts',
+  '  TransportClientReconnectDelay\tsrc/transport/client-types.ts',
+  '  TransportClientReconnectDelayResolver\tsrc/transport/client-types.ts',
+  '  BROKER_PUBLISHED\tsrc/transport/constants.ts',
+  '  BrokerPublished\tsrc/transport/types.ts',
+  '  ProtocolCode\tsrc/envelope/constants.ts',
+  '  SessionToken\tsrc/router/types.ts',
+  '  CallId\tsrc/router/types.ts',
+  '  IBoundCall\tsrc/router/types.ts',
+  '  IRegistrar\tsrc/router/types.ts',
+  '  createMemoryTransportClient\tsrc/memory/memory-transport-client.ts',
+  '  requireSession\tsrc/credentials/admissions.ts',
   '',
-  'src/router/server/admissions.ts requireSession',
+  'src/credentials/admissions.ts requireSession',
   "  const requireSession: (({session}: Pick<IAdmissionRequest, 'session'>) => boolean) & {refusal: IProtocolFailure<32>}",
-  'src/router/shared/constants.ts ProtocolCode',
+  'src/envelope/constants.ts ProtocolCode',
   '  const ProtocolCode: Readonly<{readonly ENVELOPE_MALFORMED: 1}>',
-  'src/router/shared/types.ts CallId',
+  'src/router/types.ts CallId',
   '  type CallId = number',
-  'src/router/shared/types.ts IBoundCall',
+  'src/router/types.ts IBoundCall',
   '  interface IBoundCall<Result, Options extends unknown[] = []>',
   '    (...options: Options): Promise<Result>',
-  'src/router/shared/types.ts IRegistrar',
+  'src/router/types.ts IRegistrar',
   '  type IRegistrar = IBoundCall<INotificationRegistration, [options?: IRequestOptions]>',
-  'src/router/shared/types.ts SessionToken',
+  'src/router/types.ts SessionToken',
   "  type SessionToken = string & {readonly [sessionTokenBrand]: 'SessionToken'}",
-  'src/transport/client/memory-transport-client.ts createMemoryTransportClient',
+  'src/memory/memory-transport-client.ts createMemoryTransportClient',
   '  const createMemoryTransportClient(options?: IMemoryTransportClientOptions): MemoryTransportClient',
-  'src/transport/client/types.ts IMemoryTransportClientOptions',
+  'src/transport/client-types.ts IMemoryTransportClientOptions',
   '  interface IMemoryTransportClientOptions',
   '    clock?: IClock | undefined',
-  'src/transport/client/types.ts MemoryTransportClient',
+  'src/transport/client-types.ts MemoryTransportClient',
   '  type MemoryTransportClient = ITransportClient<IMemoryEndLike, IMemoryTransportClientConnectOptions>',
-  'src/transport/client/types.ts TransportClientReconnectDelay',
+  'src/transport/client-types.ts TransportClientReconnectDelay',
   '  type TransportClientReconnectDelay = number | TransportClientReconnectDelayResolver',
-  'src/transport/client/types.ts TransportClientReconnectDelayResolver',
+  'src/transport/client-types.ts TransportClientReconnectDelayResolver',
   '  type TransportClientReconnectDelayResolver = (previousDelay: number | undefined, attempt: number) => number',
-  'src/transport/shared/constants.ts BROKER_PUBLISHED',
+  'src/transport/constants.ts BROKER_PUBLISHED',
   '  const BROKER_PUBLISHED: Readonly<{NO_SUBSCRIBER: "no-subscriber"; TAKEN: "taken"}>',
-  'src/transport/shared/types.ts BrokerPublished',
+  'src/transport/types.ts BrokerPublished',
   '  type BrokerPublished = (typeof BROKER_PUBLISHED)[keyof typeof BROKER_PUBLISHED]',
   '',
 ].join('\n');
@@ -238,7 +238,7 @@ const check = (rows, pins) => {
 };
 
 describe('the lists', () => {
-  test('reads each TypeScript export’s kind from its declaration', () => {
+  test("reads each TypeScript export's kind from its declaration", () => {
     assert.deepEqual(kindsOf(typeScriptNamesOf(TYPESCRIPT)), {
       IMemoryTransportClientOptions: 'record',
       MemoryTransportClient: 'record',
@@ -259,16 +259,16 @@ describe('the lists', () => {
   test('reads a TypeScript function type whose return is a union as a function type, never a choice', () => {
     const surface = [
       './router',
-      '  SessionOf\tsrc/router/shared/types.ts',
+      '  SessionOf\tsrc/router/types.ts',
       '',
-      'src/router/shared/types.ts SessionOf',
+      'src/router/types.ts SessionOf',
       '  type SessionOf = (request: ISessionRequest, signal: AbortSignal) => | ICallSession | undefined | PromiseLike<ICallSession | undefined>',
     ].join('\n');
 
     assert.deepEqual(kindsOf(typeScriptNamesOf(surface)), { SessionOf: 'function type' });
   });
 
-  test('reads each C# type, a static class’s members and every constant, the Unshipped applied', () => {
+  test("reads each C# type, a static class's members and every constant, the Unshipped applied", () => {
     assert.deepEqual(kindsOf(cSharpNamesOf(publicLinesOf(CSHARP_SHIPPED, CSHARP_UNSHIPPED))), {
       Credential: 'record',
       EnvelopeFlags: 'choice',
@@ -287,6 +287,22 @@ describe('the lists', () => {
       TransportClientReconnectDelay: 'record',
       TransportClientReconnectDelayResolver: 'function type',
     });
+  });
+
+  test('reads a C# class whose static members give one of it as one type, never as a static class', () => {
+    const names = cSharpNamesOf(
+      publicLinesOf(
+        [
+          '#nullable enable',
+          'Bead.Recipients',
+          'static Bead.Recipients.Every.get -> Bead.Recipients!',
+          'static Bead.Recipients.To(string! connectionHandle) -> Bead.Recipients!',
+          '',
+        ].join('\n')
+      )
+    );
+
+    assert.deepEqual(kindsOf(names), { Recipients: 'record' });
   });
 
   test('reads a C# static class of constants alone as one name and as each of its members', () => {
@@ -320,7 +336,7 @@ describe('the lists', () => {
     assert.equal(names.has('Violations'), false);
   });
 
-  test('reads each Rust name a root exports where it is defined, and a public module’s items', () => {
+  test("reads each Rust name a root exports where it is defined, and a public module's items", () => {
     const names = rustNamesOf([RUST]);
 
     assert.deepEqual(kindsOf(names), {
@@ -374,7 +390,7 @@ describe('the kind table', () => {
     assert.equal(kindsRender({ typescript: 'choice', csharp: 'record', rust: 'choice' }), true);
   });
 
-  test('holds a delegate to a function’s type, and a variant to a record', () => {
+  test("holds a delegate to a function's type, and a variant to a record", () => {
     assert.equal(kindsRender({ typescript: 'record', csharp: 'function type' }), false);
     assert.equal(kindsRender({ csharp: 'record', rust: 'variant' }), true);
     assert.equal(kindsRender({ typescript: 'scalar', csharp: 'record' }), false);
@@ -382,21 +398,21 @@ describe('the kind table', () => {
 });
 
 describe('the case rules and the renderings', () => {
-  test('drop the case, the underscores and an interface’s I, and keep a value apart from a type', () => {
+  test("drop the case, the underscores and an interface's I, and keep a value apart from a type", () => {
     assert.equal(keyOf('IRouterRequest', 'record'), keyOf('RouterRequest', 'record'));
     assert.equal(keyOf('violations_of', 'function'), keyOf('violationsOf', 'function'));
     assert.equal(keyOf('HttpEvent<,>', 'record'), 'httpevent');
     assert.notEqual(keyOf('IDLE_TIMEOUT', 'constant'), keyOf('DLE_TIMEOUT', 'constant'));
   });
 
-  test('keys a Rust module’s item with its module, and a variant by its own name', () => {
+  test("keys a Rust module's item with its module, and a variant by its own name", () => {
     assert.equal(keyOf('json::read', 'function'), 'jsonread');
     assert.equal(keyOf('json::JsonRefusal', 'choice'), 'jsonjsonrefusal');
     assert.equal(keyOf('CallError::Failure', 'variant'), 'failure');
     assert.notEqual(keyOf('json::read', 'function'), keyOf('read', 'function'));
   });
 
-  test('keeps a C# static member’s own key only where it has two words or more', () => {
+  test("keeps a C# static member's own key only where it has two words or more", () => {
     const cells = (csharp, rust) => {
       return {
         typescript: [],
@@ -629,7 +645,7 @@ describe('the case rules and the renderings', () => {
     );
   });
 
-  test('renders a platform’s own type only as a C# Bead name of a .NET type the tool lists', () => {
+  test("renders a platform's own type only as a C# Bead name of a .NET type the tool lists", () => {
     const cells = (typescript, csharp, rust) => {
       return { typescript, csharp, rust };
     };
@@ -736,7 +752,7 @@ describe('the case rules and the renderings', () => {
     );
   });
 
-  test('renders an error enum’s variant named as a participle, and no other', () => {
+  test("renders an error enum's variant named as a participle, and no other", () => {
     const cells = (typescript, csharp, rust) => {
       return {
         typescript: [{ name: typescript, kind: 'record' }],
@@ -868,7 +884,7 @@ describe('problemsOf', () => {
     );
   });
 
-  test('fails a rendering that cites other records than its rule’s', () => {
+  test("fails a rendering that cites other records than its rule's", () => {
     const rows = [...HELD, ...LEFT].map((row) => {
       return row.startsWith('violationsOf\t')
         ? row.replace('rendered: of (0007, 0044)', 'rendered: of (0049)')
@@ -893,7 +909,7 @@ describe('problemsOf', () => {
     );
   });
 
-  test('fails a C# table placed by its row and by its members’ rows, or by some members alone', () => {
+  test("fails a C# table placed by its row and by its members' rows, or by some members alone", () => {
     const chunk = 'LimitDefaults.ChunkBytes\t-\tLimitDefaults.ChunkBytes [constant]\t-\talone';
 
     assert.deepEqual(check([...HELD, ...LEFT, chunk]), [
@@ -933,12 +949,12 @@ describe('problemsOf', () => {
     const rows = [...HELD, ...LEFT].map((row) => {
       return row.replace(
         "differs: The WebSocket transport's name",
-        'differs: The WebSocket transport’s name'
+        'differs: The WebSocket transport\u2019s name'
       );
     });
 
     assert.deepEqual(check(rows), [
-      'tools/names.tsv:13: "The WebSocket transport’s name" is no row of docs/support.md\'s Differences; a difference is a row there, with its test',
+      'tools/names.tsv:13: "The WebSocket transport\u2019s name" is no row of docs/support.md\'s Differences; a difference is a row there, with its test',
     ]);
   });
 

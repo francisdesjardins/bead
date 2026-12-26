@@ -19,6 +19,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use bead::testing::slow_relay::SlowRelay;
 use bead::testing::wire::{Exchange, ExchangeOptions, Response};
 use bead::testing::{no_host_forms, patience, rest};
 use bead::{
@@ -650,7 +651,8 @@ async fn refuses_an_authorization_but_elsewhere_or_bearer_jwt_and_a_bound_that_i
  {
     // * an authorization but the two is no value of `GatewayAuthorization`, and a stream window of
     // 1.5 none of a `u64`: their types hold them (row `A gateway's stream window that is no whole
-    // number`); each bound of 0 is refused as the gateway is built, but a rate's, which holds none
+    // number`); each bound of 0 is refused as the gateway is built, but the rate an answer is taken at,
+    // which holds none
     let fixture = started().await;
     let options_of = |change: &dyn Fn(&mut HttpGatewayOptions)| {
         let mut options = HttpGatewayOptions::new(fixture.memory.clone(), Vec::new());
@@ -703,6 +705,12 @@ async fn refuses_an_authorization_but_elsewhere_or_bearer_jwt_and_a_bound_that_i
             }),
         ),
         (
+            "minimumBodyBytesPerSecond",
+            options_of(&|options| {
+                options.minimum_body_bytes_per_second = Some(0);
+            }),
+        ),
+        (
             "window",
             options_of(&|options| {
                 options.window = Some(0);
@@ -720,7 +728,6 @@ async fn refuses_an_authorization_but_elsewhere_or_bearer_jwt_and_a_bound_that_i
     }
 
     let unpaced = bead::HttpGateway::new(&options_of(&|options| {
-        options.minimum_body_bytes_per_second = Some(0);
         options.minimum_send_bytes_per_second = Some(0);
     }))
     .expect("a rate of 0 taken");
@@ -4938,6 +4945,14 @@ async fn drops_a_stalled_reader_s_body_at_its_deadline_on_its_own_listener_and_e
 
 // a session over HTTP/2 to a gateway under the fixture's TLS, by ALPN, its connection driven apart
 async fn http2_session(port: u16) -> h2::client::SendRequest<Bytes> {
+    http2_session_of(port, (65_535, 65_535)).await
+}
+
+// a session whose streams' windows and its own are as given
+async fn http2_session_of(
+    port: u16,
+    (of_streams, own): (u32, u32),
+) -> h2::client::SendRequest<Bytes> {
     let mut config = rustls::ClientConfig::clone(
         &bead::testing::tls::client_config().expect("the client's config"),
     );
@@ -4954,7 +4969,12 @@ async fn http2_session(port: u16) -> h2::client::SendRequest<Bytes> {
         )
         .await
         .expect("its handshake");
-    let (session, connection) = h2::client::handshake(secured).await.expect("its session");
+    let (session, connection) = h2::client::Builder::new()
+        .initial_window_size(of_streams)
+        .initial_connection_window_size(own)
+        .handshake::<_, Bytes>(secured)
+        .await
+        .expect("its session");
 
     drop(bead::testing::spawn(async move {
         drop(connection.await);
@@ -6292,7 +6312,7 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_hold
     // route matches among them, and a field past ASCII, each reset before its path is matched,
     // nothing drawn; what its target percent-encodes is no octet of it. A raw octet past ASCII in
     // its `:path` is the HTTP transport's wire's, which h2's client cannot send through
-    // `http::Uri`: `http/server/tests/over_tls.rs` writes its frames by hand
+    // `http::Uri`: `http/transport_server/tests/over_tls.rs` writes its frames by hand
     let fixture = started_with((
         |options: &mut HttpGatewayOptions| {
             options.tls = Some(bead::testing::tls::server_config().expect("the server's config"));
@@ -7588,30 +7608,31 @@ async fn answers_500_a_result_its_mapping_holds_no_form_of_reported_in_the_mappi
 
 // transcoding 10.2
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn reads_a_held_body_past_its_grace_when_its_minimum_rate_is_zero() {
+async fn reads_a_held_body_past_its_grace_while_its_bytes_keep_its_minimum_rate() {
     use tokio::io::AsyncWriteExt as _;
 
     let fixture = started_with((
         |options: &mut HttpGatewayOptions| {
             options.body_grace_period = Some(Duration::from_millis(50));
-            options.minimum_body_bytes_per_second = Some(0);
+            options.minimum_body_bytes_per_second = Some(1);
         },
         true,
     ))
     .await;
     let reported = reported_by(&fixture);
     let mut octets = format!(
-        "POST /api/Transcoding/echo HTTP/1.1\r\nhost: {HOST}:{}\r\n{JSON}\r\ncontent-length: 2\r\nconnection: close\r\n\r\n",
+        "POST /api/Transcoding/echo HTTP/1.1\r\nhost: {HOST}:{}\r\n{JSON}\r\ncontent-length: 9\r\nconnection: close\r\n\r\n",
         fixture.port
     )
     .into_bytes();
 
-    octets.push(b'{');
+    // * at a byte a second, its first eight give the last one eight seconds to come in
+    octets.extend(b"{       ");
 
     let mut socket = sent(fixture.port, &octets).await;
 
-    // * twice its grace on the platform's clock, its body held: no connection drawn, none dropped
-    rest(Duration::from_millis(100)).await;
+    // * well past its grace on the platform's clock, its body held: no connection drawn, none dropped
+    rest(Duration::from_secs(2)).await;
     assert!(fixture.memory.clients().is_empty(), "no call yet");
     socket.write_all(b"}").await.expect("the rest of its body");
 
@@ -8160,6 +8181,210 @@ async fn paces_every_response_body_and_reports_its_send_bound() {
     }
 }
 
+// the reason a response over HTTP/2 was reset for, its bytes read and their window never given back
+async fn reason_of(response: h2::client::ResponseFuture) -> Option<h2::Reason> {
+    let mut body = match response.await {
+        Ok(response) => response.into_body(),
+        Err(error) => return error.reason(),
+    };
+
+    while let Some(data) = body.data().await {
+        if let Err(error) = data {
+            return error.reason();
+        }
+    }
+
+    None
+}
+
+// a `POST` of `json` to the procedure `path` over `session`, an event stream asked of `watch`
+async fn http2_json(
+    session: &h2::client::SendRequest<Bytes>,
+    (path, json): (&str, String),
+) -> h2::client::ResponseFuture {
+    let mut ready = patience(PATIENCE, session.clone().ready())
+        .await
+        .expect("ready in time")
+        .expect("a session");
+    let mut request = http::Request::builder()
+        .method("POST")
+        .uri(format!("https://{HOST}/api/Transcoding/{path}"))
+        .header("content-type", "application/json");
+
+    if path == "watch" {
+        request = request.header("accept", "text/event-stream");
+    }
+
+    let (response, mut sending) = ready
+        .send_request(request.body(()).expect("a request"), false)
+        .expect("sent");
+
+    sending
+        .send_data(Bytes::from(json), true)
+        .expect("its body sent");
+
+    response
+}
+
+// spec 15.12; transcoding 10.2
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resets_over_http_2_the_stream_of_an_answer_and_of_an_event_its_reader_leaves_unread_past_its_deadline_internal_error()
+ {
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.tls = Some(bead::testing::tls::server_config().expect("the server's config"));
+            options.minimum_send_bytes_per_second = Some(1_000_000);
+            options.send_grace_period = Some(Duration::from_millis(200));
+        },
+        true,
+    ))
+    .await;
+    let reported = reported_by(&fixture);
+    // ! a window of 1: at 0, hyper holds the piece it was given and hears no body fail, a row of
+    // docs/support.md
+    let session = http2_session_of(fixture.port, (1, 65_535)).await;
+
+    for path in ["echo", "watch"] {
+        let response = http2_json(&session, (path, "{}".to_owned())).await;
+
+        assert_eq!(
+            patience(PATIENCE, reason_of(response))
+                .await
+                .expect("reset in time"),
+            Some(h2::Reason::INTERNAL_ERROR),
+            "{path}"
+        );
+    }
+
+    until(|| locked(&reported).len() == 2).await;
+    assert_eq!(
+        *locked(&reported),
+        ["the response is dropped: minimumSendBytesPerSecond 1000000 after sendGracePeriod 200ms";
+            2]
+    );
+    fixture.dispose().await.expect("disposed");
+}
+
+// spec 15.12; transcoding 10.2; RFC 9113 §6.9.1
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resets_over_http_2_the_response_left_unread_past_its_deadline_and_keeps_one_that_waits_behind_it_for_their_session_s_window()
+ {
+    // a slice of the document takes 2.2 s at the rate, and the echo of 20,000 characters 0.7 s
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.tls = Some(bead::testing::tls::server_config().expect("the server's config"));
+            options.document = Some(Bytes::from(vec![b' '; 1_048_576]));
+            options.minimum_send_bytes_per_second = Some(30_000);
+            options.send_grace_period = Some(Duration::from_millis(200));
+        },
+        true,
+    ))
+    .await;
+    let reported = reported_by(&fixture);
+    // ! its streams' windows are wide, so what holds a response is its session's, 65,535 octets
+    let session = http2_session_of(fixture.port, (8_388_608, 65_535)).await;
+    let mut ready = patience(PATIENCE, session.clone().ready())
+        .await
+        .expect("ready in time")
+        .expect("a session");
+    let (first, _) = ready
+        .send_request(
+            http::Request::builder()
+                .uri(format!("https://{HOST}/openapi.json"))
+                .body(())
+                .expect("a request"),
+            true,
+        )
+        .expect("sent");
+
+    // the first fills the session's window before the second is asked
+    rest(Duration::from_millis(300)).await;
+
+    let json = format!(r#"{{"aString":"{}"}}"#, letters('a', 20_000));
+    let second = http2_json(&session, ("echo", json)).await;
+    // its client lets the first go at its reset, which gives the session's window back
+    let (reason, echoed) = tokio::join!(
+        patience(Duration::from_secs(8), reason_of(first)),
+        patience(Duration::from_secs(12), async {
+            let response = second.await.expect("a response, its stream not reset");
+            let mut body = response.into_body();
+            let mut length = 0_usize;
+
+            while let Some(data) = body.data().await {
+                length = length.saturating_add(data.expect("its stream not reset").len());
+            }
+
+            length
+        })
+    );
+
+    assert_eq!(
+        reason.expect("reset in time"),
+        Some(h2::Reason::INTERNAL_ERROR),
+        "the first"
+    );
+    assert!(
+        echoed.expect("read in time") > 20_000,
+        "the second read whole"
+    );
+    assert_eq!(
+        *locked(&reported),
+        ["the response is dropped: minimumSendBytesPerSecond 30000 after sendGracePeriod 200ms"]
+    );
+    fixture.dispose().await.expect("disposed");
+}
+
+// spec 15.12; transcoding 10.2
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn keeps_a_client_that_reads_all_along_through_a_small_response_then_a_large_one_on_one_socket()
+ {
+    let document = Bytes::from(vec![b' '; 16_777_216]);
+    let length = document.len();
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.document = Some(document);
+            options.minimum_send_bytes_per_second = Some(5_000);
+            options.send_grace_period = Some(Duration::from_secs(1));
+        },
+        true,
+    ))
+    .await;
+    let reported = reported_by(&fixture);
+
+    // the small one has 1 s, and a slice of the document 13 s. The client reads 300,000 bytes a
+    // second for 5 s, then freely: the grace, a second of check, one of a platform's heartbeat and
+    // the 2 s of 15.12
+    let relay = SlowRelay::to(fixture.port, 300_000).await.expect("a relay");
+    let exchange = opened(
+        relay.port(),
+        format!("POST /api/Transcoding/echo HTTP/1.1\r\nhost: {HOST}\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{{}}").as_bytes(),
+    )
+    .await;
+    let small = exchange.response(PATIENCE).await.expect("the small one");
+
+    assert_eq!(small.head.status, 200, "the small one");
+    exchange.pass();
+    exchange
+        .write(format!("GET /openapi.json HTTP/1.1\r\nhost: {HOST}\r\n\r\n").as_bytes())
+        .await
+        .expect("the document asked");
+
+    let (large, ()) = tokio::join!(exchange.response(Duration::from_secs(40)), async {
+        rest(Duration::from_secs(5)).await;
+        relay.free();
+    });
+
+    assert_eq!(
+        large.map(|response| response.body.len()),
+        Ok(length),
+        "the document whole"
+    );
+    assert_eq!(*locked(&reported), Vec::<String>::new());
+
+    drop(exchange);
+    fixture.dispose().await.expect("disposed");
+}
+
 // transcoding 10.2
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bounds_an_accepted_slice_until_its_pending_bytes_are_flushed() {
@@ -8186,7 +8411,7 @@ async fn bounds_an_accepted_slice_until_its_pending_bytes_are_flushed() {
 
     // * its first slice taken, the next one handed and never taken: past its deadline, cut
     assert!(
-        matches!(&first, Framed::Slice(slice) if slice.len() == 65_536),
+        matches!(&first, Framed::Slice(slice) if slice.len() == 65_521),
         "{first:?}"
     );
     until(|| !locked(&reported).is_empty()).await;
@@ -8220,7 +8445,7 @@ async fn stops_a_document_silently_when_its_client_goes_during_a_write() {
     let first = frame_of(&mut body).await;
 
     assert!(
-        matches!(&first, Framed::Slice(slice) if slice.len() == 65_536),
+        matches!(&first, Framed::Slice(slice) if slice.len() == 65_521),
         "{first:?}"
     );
     drop(body);
@@ -8266,7 +8491,7 @@ async fn writes_whole_answers_and_documents_in_slices_of_at_most_64_kib() {
         }
 
         assert_eq!(written, bytes, "{kind}");
-        assert_eq!(sizes, [65_536, 65_536, 65_536, 7], "{kind}");
+        assert_eq!(sizes, [65_521, 65_521, 65_521, 52], "{kind}");
         assert_eq!(*locked(&reported), Vec::<String>::new(), "{kind}");
 
         fixture.dispose().await.expect("disposed");
@@ -8480,4 +8705,238 @@ async fn ends_an_http_2_session_at_its_own_listener_that_reads_no_request_s_head
     assert_idle_end(settled.await.expect("watched"), "no head");
 
     fixture.dispose().await.expect("disposed");
+}
+
+// ── Its stop ──────────────────────────────────────────────────────────────────
+
+// three exchanges under way at a gateway, each on a socket of its own: a call that waits, a stream
+// with one event sent, and a request whose body has one byte to come, its 100 read
+struct UnderWay {
+    call: tokio::net::TcpStream,
+    stream: tokio::net::TcpStream,
+    late: tokio::net::TcpStream,
+}
+
+async fn under_way_on((fixture, port): (&TranscodingFixture, u16)) -> UnderWay {
+    use tokio::io::AsyncWriteExt as _;
+
+    let asked = |path: &str, (field, body): (&str, &str)| {
+        format!(
+            "POST /api/Transcoding/{path} HTTP/1.1\r\nhost: {HOST}:{port}\r\n{JSON}\r\ncontent-length: 2\r\n{field}\r\n{body}"
+        )
+        .into_bytes()
+    };
+    let call = sent(port, &asked("hang", ("", "{}"))).await;
+    let mut stream = sent(
+        port,
+        &asked("watch", ("accept: text/event-stream\r\n", "{}")),
+    )
+    .await;
+    let mut late = sent(port, &asked("echo", ("expect: 100-continue\r\n", ""))).await;
+
+    read_until(&mut stream, "event: result\nid: 1\n").await;
+    read_until(&mut late, "HTTP/1.1 100 Continue\r\n\r\n").await;
+    late.write_all(b"{").await.expect("its first byte written");
+    until(|| fixture.counts.hanging.load(Ordering::SeqCst) == 1).await;
+
+    UnderWay { call, stream, late }
+}
+
+// what `socket` still brings, to its close or its reset
+async fn read_to_cut(socket: &mut tokio::net::TcpStream) -> String {
+    use tokio::io::AsyncReadExt as _;
+
+    let mut buffer = vec![0_u8; 4_096];
+    let mut read = Vec::new();
+
+    patience(PATIENCE, async {
+        while let Ok(count) = socket.read(&mut buffer).await
+            && count > 0
+        {
+            read.extend_from_slice(&buffer[..count]);
+        }
+    })
+    .await
+    .expect("its connection closed in time");
+
+    String::from_utf8_lossy(&read).into_owned()
+}
+
+// each exchange of `under_way_on` ended unanswered, its connection closed: no last chunk of the
+// stream's, and no event of a failure
+async fn assert_cut(mut under_way: UnderWay) {
+    assert_eq!(read_to_cut(&mut under_way.call).await, "", "the call");
+    assert_eq!(read_to_cut(&mut under_way.late).await, "", "the late body");
+
+    let stream = read_to_cut(&mut under_way.stream).await;
+
+    assert!(
+        !stream.contains("event: failure") && !stream.ends_with("0\r\n\r\n"),
+        "the stream: {stream}"
+    );
+}
+
+async fn ended((gateway, is_disposing): (&bead::HttpGateway, bool)) {
+    let ending = if is_disposing {
+        gateway.dispose()
+    } else {
+        gateway.stop()
+    };
+
+    patience(PATIENCE, ending)
+        .await
+        .expect("ended in time")
+        .expect("ended");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ends_at_its_stop_each_exchange_its_application_routes_to_it_its_listener_never_started() {
+    use tokio::io::AsyncWriteExt as _;
+
+    for is_disposing in [false, true] {
+        let fixture = started_with((|_: &mut HttpGatewayOptions| {}, false)).await;
+        // one connection a call
+        let drawn = drawn_by(&fixture);
+        let port = mounted_on(fixture.gateway.clone(), false).await;
+        let mut under_way = under_way_on((&fixture, port)).await;
+
+        ended((&fixture.gateway, is_disposing)).await;
+        rest(Duration::from_millis(900)).await;
+        // * its connection was cut: a write it refuses says so too
+        under_way.late.write_all(b"}").await.ok();
+        assert_cut(under_way).await;
+        until(|| fixture.counts.cancelled.load(Ordering::SeqCst) == 1).await;
+        // * past every platform's one-second check: a call of the late body would be made by now
+        rest(Duration::from_millis(2_500)).await;
+        assert_eq!(drawn.count.load(Ordering::SeqCst), 2, "{is_disposing}");
+
+        // its application's listener goes on, and what it routes to the gateway is answered
+        let after = posted(
+            port,
+            &Post {
+                path: "/api/Transcoding/echo",
+                fields: &[],
+                body: "{}",
+            },
+        )
+        .await;
+
+        assert_eq!((after.head.status, text_of(&after)), (200, "{}".to_owned()));
+        fixture.dispose().await.expect("disposed");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resets_over_http_2_at_its_stop_the_stream_of_each_exchange_its_application_routes_to_it_internal_error()
+ {
+    let fixture = started_with((|_: &mut HttpGatewayOptions| {}, false)).await;
+    let port = mounted_on(fixture.gateway.clone(), true).await;
+    let session = plain_http2_session(port).await;
+    let mut asked = Vec::new();
+
+    for (path, accept) in [("hang", "application/json"), ("watch", "text/event-stream")] {
+        let request = http::Request::builder()
+            .method("POST")
+            .uri(format!("http://{HOST}:{port}/api/Transcoding/{path}"))
+            .header("content-type", "application/json")
+            .header("accept", accept)
+            .body(())
+            .expect("a request");
+        let mut ready = session.clone().ready().await.expect("its session");
+        let (response, mut sending) = ready.send_request(request, false).expect("sent");
+
+        sending
+            .send_data(Bytes::from_static(b"{}"), true)
+            .expect("its body sent");
+        asked.push(response);
+    }
+
+    let stream = asked.pop().expect("the stream");
+    let call = asked.pop().expect("the call");
+    let mut events = patience(PATIENCE, stream)
+        .await
+        .expect("its head in time")
+        .expect("its head")
+        .into_body();
+    let first = patience(PATIENCE, events.data())
+        .await
+        .expect("its first event in time")
+        .expect("its first event")
+        .expect("read");
+
+    assert!(first.starts_with(b"event: result\nid: 1\n"));
+    until(|| fixture.counts.hanging.load(Ordering::SeqCst) == 1).await;
+    ended((&fixture.gateway, false)).await;
+
+    // * each read fails: `NO_ERROR` would end it as a whole answer does
+    assert_eq!(
+        cut_of(&mut events).await,
+        Some(h2::Reason::INTERNAL_ERROR),
+        "the stream"
+    );
+
+    let reason = match patience(PATIENCE, call).await.expect("ended in time") {
+        Ok(response) => cut_of(&mut response.into_body()).await,
+        Err(error) => error.reason(),
+    };
+
+    assert_eq!(reason, Some(h2::Reason::INTERNAL_ERROR), "the call");
+    fixture.dispose().await.expect("disposed");
+}
+
+// what a body's read fails by; none where it ends whole
+async fn cut_of(received: &mut h2::RecvStream) -> Option<h2::Reason> {
+    patience(PATIENCE, async {
+        while let Some(data) = received.data().await {
+            if let Err(error) = data {
+                return error.reason();
+            }
+        }
+
+        None
+    })
+    .await
+    .expect("ended in time")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ends_at_its_stop_each_exchange_under_way_on_its_own_listener_and_half_a_head_an_answer_already_whole_still_read_whole()
+ {
+    for is_disposing in [false, true] {
+        let document = letters('a', 200);
+        let given = Bytes::from(document.clone());
+        let fixture = started_with((
+            |options: &mut HttpGatewayOptions| {
+                options.document = Some(given);
+            },
+            true,
+        ))
+        .await;
+        let port = fixture.port;
+        let under_way = under_way_on((&fixture, port)).await;
+        let mut half = sent(port, b"POST /api/Transcoding/echo HTTP/1.1\r\nhost: 127").await;
+        let mut whole = sent(
+            port,
+            format!("GET /openapi.json HTTP/1.1\r\nhost: {HOST}:{port}\r\n\r\n").as_bytes(),
+        )
+        .await;
+
+        // its answer waits in its client's socket, unread
+        patience(PATIENCE, whole.readable())
+            .await
+            .expect("answered in time")
+            .expect("its socket");
+        // * within `PATIENCE`, 5 s
+        ended((&fixture.gateway, is_disposing)).await;
+        assert_cut(under_way).await;
+        assert_eq!(read_to_cut(&mut half).await, "", "half a head");
+        rest(Duration::from_millis(200)).await;
+
+        let read = read_to_cut(&mut whole).await;
+        let (head, body) = read.split_once("\r\n\r\n").expect("its head");
+
+        assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+        assert_eq!(body, document, "{is_disposing}");
+        fixture.dispose().await.expect("disposed");
+    }
 }

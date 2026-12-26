@@ -12,23 +12,25 @@ use super::{
     ServiceProcedure, ServiceServer, ServiceServerOptions, failures_of, request_of,
 };
 use crate::client::ClientOptions;
-use crate::constants::ProtocolCode;
 use crate::debug::DebugDirection;
-use crate::errors::CallError;
-use crate::failure::Failure;
-use crate::managers::service::{
+use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions};
+use crate::envelope::constants::ProtocolCode;
+use crate::envelope::payloads::JsonCodec;
+use crate::failures::errors::CallError;
+use crate::failures::failure::Failure;
+use crate::failures::violations::{Judged, Violation};
+use crate::router::types::RouterError;
+use crate::service::manager::{
     DebugEvent, RequestDependencies, RequestOptions, RequestResolverDependencies, Response,
     TracedError, ValidateOptions,
 };
-use crate::metrics::{MetricsRegistry, MetricsRegistryOptions};
-use crate::payloads::JsonCodec;
-use crate::router::types::RouterError;
 use crate::testing::pair::{Pair, PairOptions, echo};
-use crate::violations::{Judged, Violation};
 
 mod client;
 mod descriptors;
 mod failures;
+mod lets_go;
+mod room;
 mod server;
 
 // what a manager's debug listener heard: why, when a step went wrong, and the step
@@ -128,7 +130,7 @@ async fn counts_a_call_its_rules_refuse_before_it_goes_as_payload_invalid_starte
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<JsonCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
 
@@ -247,7 +249,7 @@ async fn sends_an_unlisted_code_as_written_and_reports_it() {
                     |code| Failure::application(code, "not listed"),
                 );
 
-                response.failure(&unlisted)
+                response.fail(&unlisted)
             }),
         )
         .expect("echo registered");

@@ -10,16 +10,16 @@ use super::server::{
     subscribing_of,
 };
 use super::{answered, locked, options_of, token};
-use crate::constants::CredentialScheme;
 use crate::debug::{
     DebugDirection, DebugFilterSource, GivenFilter, filter_debug, filter_envelope_debug,
 };
+use crate::envelope::constants::CredentialScheme;
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Credential, Envelope, EnvelopeHeader, RequestHeader, ResultHeader};
-use crate::errors::CallError;
-use crate::managers::service::{NotifyOptions, RequestResolverDependencies, Response};
-use crate::payloads::TextCodec;
+use crate::failures::errors::CallError;
 use crate::router::server::RouterServerOptions;
 use crate::router::types::ConnectionHandle;
+use crate::service::manager::{NotifyOptions, RequestResolverDependencies, Response};
 use crate::testing::pair::echo;
 use crate::{NotificationResolverDependencies, RouterRequest};
 
@@ -36,7 +36,7 @@ async fn a_debug_listener_that_throws_on_an_envelope_is_reported_with_its_connec
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
     let told = Arc::new(Mutex::new(Vec::new()));
@@ -158,7 +158,7 @@ async fn dispose_lets_go_of_the_transport_rejects_what_waits_forgets_every_conne
     let notifier = served.news();
     let late_subscription = Arc::new(Mutex::new(Vec::new()));
     let hearing = Arc::clone(&late_subscription);
-    let other = crate::identity::Procedure {
+    let other = crate::service::identity::Procedure {
         procedure_id: 7,
         procedure_name: "other".to_owned(),
         ..news()
@@ -217,7 +217,7 @@ async fn dispose_lets_go_of_the_transport_rejects_what_waits_forgets_every_conne
     served.settle().await;
     assert_eq!(served.sent_since(), ["first request 2 "]);
     assert_eq!(served.transport.listener_count(), 1);
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
     assert!(matches!(
         answered(waiting).await,
         Err(CallError::Disconnected(_))
@@ -268,7 +268,7 @@ async fn server_trace() {
         )
         .expect("echo resolved")
         .on(Arc::new(|_, response: Response<TextCodec>| {
-            response.result("ok".to_owned())
+            response.answer("ok".to_owned())
         }))
         .expect("echo registered");
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -328,7 +328,7 @@ async fn server_trace() {
     );
     assert!(!format!("{seen:?}").contains(&token().to_string()));
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]

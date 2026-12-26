@@ -113,7 +113,7 @@ const BROKER = {
   strangers: ['stranger'],
 };
 
-describe('the native broker’s drawn ports', () => {
+describe("the native broker's drawn ports", () => {
   for (const [index, kind] of ['MQTT', 'WebSocket'].entries()) {
     test(`a ${kind} port taken between its probe and bind gets fresh listeners`, async (context) => {
       const fixture = nativeFixture(context);
@@ -205,7 +205,7 @@ describe('the broker the cases play against', () => {
     }, /brokers\.mqtt/);
   });
 
-  test('authenticates the cases’ users, the interop’s and its own check’s, each once', () => {
+  test("authenticates the cases' users, the interop's and its own check's, each once", () => {
     const users = usersOf({ ...BROKER, users: ['peer', 'ts-server'] });
 
     assert.deepEqual(users, [
@@ -258,7 +258,7 @@ describe('the broker the cases play against', () => {
     );
   });
 
-  test('the dynamic security file grants spec 15.31’s access control: every user a participant’s, each case user every name, each interop server its names by both forms, each stranger every name’s write and no read, and the four default accesses written out', () => {
+  test("the dynamic security file grants spec 15.31's access control: every user a participant's, each case user every name, each interop server its names by both forms, each stranger every name's write and no read, and the four default accesses written out", () => {
     const file = JSON.parse(dynamicSecurityOf(BROKER, '$7$101$hash'));
     const rolesOf = (user) => {
       return file.clients
@@ -368,7 +368,7 @@ describe('MQTT 5, by hand', () => {
     assert.deepEqual([...DISCONNECT], [0xe0, 0x00]);
   });
 
-  test('a SUBSCRIBE of one filter is MQTT 5’s, and packets are framed by their Remaining Length, a CONNACK and two SUBACKs read from one buffer', () => {
+  test("a SUBSCRIBE of one filter is MQTT 5's, and packets are framed by their Remaining Length, a CONNACK and two SUBACKs read from one buffer", () => {
     assert.deepEqual(
       [...subscribePacket({ packetId: 2, filter: 'a/b' })],
       [0x82, 9, 0, 2, 0, 0, 3, 0x61, 0x2f, 0x62, 0x01]
@@ -441,7 +441,7 @@ describe('MQTT 5, by hand', () => {
     );
   });
 
-  test('reads a CONNACK’s Reason Code once it is whole, and no CONNACK as none', () => {
+  test("reads a CONNACK's Reason Code once it is whole, and no CONNACK as none", () => {
     assert.equal(connackReasonOf(Buffer.from([0x20])), undefined);
     assert.equal(connackReasonOf(Buffer.from([0x20, 3, 0, 0])), undefined);
     assert.equal(connackReasonOf(Buffer.from([0x20, 3, 0, 0, 0])), 0);

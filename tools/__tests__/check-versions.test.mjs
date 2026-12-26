@@ -179,7 +179,6 @@ const repository = (template) => {
     const merged = backMerge === 'tag' ? `v${version}` : branch;
     git('merge', '-q', '--no-ff', '-m', `Merge ${merged} into develop`, merged);
   };
-  // a document's tag, at a commit
   const tagAt = (name, commit) => {
     git('tag', '-a', name, '-m', name, commit);
   };
@@ -234,7 +233,6 @@ const unstated = once(() => {
   return root;
 });
 
-// a release branch from develop, its tree as given
 const releasing = (template, { branch = 'release/0.2.0', ...options } = {}) => {
   const fixture = repository(template);
   fixture.git('checkout', '-q', '-b', branch, 'develop');
@@ -302,6 +300,7 @@ describe('versions, texts and modes', () => {
       'spec/generators/make_vectors.py': [],
       'spec/check.py': [],
       'spec/requirements.txt': [],
+      'spec/README.md': [],
       'README.md': [],
     };
     for (const [path, documents] of Object.entries(cases)) {
@@ -380,7 +379,7 @@ describe('every ref: each version agrees with itself, and a released section sta
     assert.deepEqual(problems(), []);
   });
 
-  test('holds the Rust workspace’s version and its lock’s members to the product’s', () => {
+  test("holds the Rust workspace's version and its lock's members to the product's", () => {
     const { write, problems } = repository(released());
     const manifest = (version) => {
       return `[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n\n[workspace.package]\nversion = "${version}"\nedition = "2024"\n`;
@@ -399,7 +398,7 @@ describe('every ref: each version agrees with itself, and a released section sta
     );
   });
 
-  test('holds an example’s Rust toolchain to the channel the Rust side pins', () => {
+  test("holds an example's Rust toolchain to the channel the Rust side pins", () => {
     const { write, problems } = repository(released());
     const toolchain = (channel) => {
       return `[toolchain]
@@ -417,7 +416,7 @@ components = ["clippy", "rustfmt"]
     ]);
   });
 
-  test('holds beadc’s, the page’s and each example’s Node floor to the TypeScript side’s', () => {
+  test("holds beadc's, the page's and each example's Node floor to the TypeScript side's", () => {
     const { write, problems } = repository(released());
     const example = 'examples/hello/typescript/package.json';
     const floors = (node) => {

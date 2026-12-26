@@ -4,7 +4,7 @@ import { PREVIEW_CHARACTERS, previewOf, previewTreeOf } from '../preview';
 // definition
 
 test.describe('previewOf', () => {
-  test('reads a text as itself, and the rest in JSON’s form where it has one', () => {
+  test("reads a text as itself, and the rest in JSON's form where it has one", () => {
     expect(previewOf('hello\n"you"')).toBe('hello\n"you"');
     expect(previewOf('')).toBe('""');
     expect(previewOf(undefined)).toBeUndefined();

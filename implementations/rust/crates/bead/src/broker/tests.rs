@@ -13,16 +13,16 @@ use bytes::Bytes;
 use super::adapter::{
     BrokerAdapter, BrokerCapabilities, BrokerError, BrokerListener, BrokerMessage,
 };
-use super::client::{
-    BrokerTransportClient, BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
-};
 use super::memory::{
     MemoryBroker, MemoryBrokerAdapter, MemoryBrokerAdapterOptions, MemoryBrokerOptions,
 };
 use super::parcel::{Parcel, ParcelRead, read_parcel};
 use super::participant::{BrokerParticipant, BrokerParticipantOptions};
-use super::server::{BrokerTransportServer, BrokerTransportServerOptions};
-use crate::errors::{ProgrammerError, TransportError};
+use super::transport_client::{
+    BrokerTransportClient, BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
+};
+use super::transport_server::{BrokerTransportServer, BrokerTransportServerOptions};
+use crate::failures::errors::{ProgrammerError, TransportError};
 use crate::router::types::{ConnectionHandle, RouterError, TransportMessage};
 use crate::testing::Instant;
 use crate::transport::{
@@ -31,14 +31,14 @@ use crate::transport::{
 };
 
 mod adapter;
-mod client;
 mod heartbeat;
 mod memory;
 mod message;
 mod parcel;
 mod participant;
 mod sequence;
-mod server;
+mod transport_client;
+mod transport_server;
 
 /// How long a test waits, on the real clock, for what it awaits.
 pub(super) const PATIENCE: Duration = Duration::from_secs(10);
@@ -91,14 +91,12 @@ pub(super) fn broker() -> MemoryBroker {
     MemoryBroker::new(&MemoryBrokerOptions::default()).expect("a broker")
 }
 
-/// An adapter of `broker` of `id`.
 pub(super) fn adapter_of(broker: &MemoryBroker, id: &str) -> MemoryBrokerAdapter {
     broker
         .adapter(&MemoryBrokerAdapterOptions::new(id))
         .expect("an adapter")
 }
 
-/// A participant over `adapter`, as `options` says.
 pub(super) fn participant_of(
     adapter: &MemoryBrokerAdapter,
     options: &BrokerParticipantOptions,
@@ -124,7 +122,6 @@ pub(super) struct Heard {
 }
 
 impl Heard {
-    /// The parcels heard, in order.
     pub(super) fn parcels(&self) -> Vec<Parcel> {
         locked(&self.messages)
             .iter()
@@ -1134,7 +1131,6 @@ impl BrokerPair {
         client
     }
 
-    /// Stops what it built.
     pub(super) async fn stop(&self) {
         self.server.stop().await.expect("stopped");
         self.client_participant.stop().await;

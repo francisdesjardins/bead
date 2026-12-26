@@ -11,19 +11,19 @@ use bytes::Bytes;
 
 use super::locked;
 use super::server::{Served, first, header_of};
-use crate::clock::SharedClock;
-use crate::constants::{EnvelopeKind, FailureScope, ProtocolCode};
+use crate::credentials::admissions::BeforeRequest;
 use crate::debug::DebugDirection;
+use crate::envelope::constants::{EnvelopeKind, FailureScope, ProtocolCode};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{CancelHeader, Envelope, FailureHeader, FailureRecord, ResultHeader};
-use crate::failure::Failure;
-use crate::identity::Procedure;
-use crate::managers::service::{RequestResolverDependencies, Response};
-use crate::payloads::TextCodec;
-use crate::router::admissions::BeforeRequest;
+use crate::failures::failure::Failure;
 use crate::router::relay::{Destination, DestinationOptions, RelayOptions};
 use crate::router::server::RouterServerOptions;
 use crate::router::types::{RouterLimitsOptions, SignalReason};
+use crate::runtime::clock::SharedClock;
 use crate::server::ServerOptions;
+use crate::service::identity::Procedure;
+use crate::service::manager::{RequestResolverDependencies, Response};
 use crate::testing::SteppingClock;
 use crate::testing::pair::{Pair, PairOptions, echo};
 
@@ -125,7 +125,7 @@ impl Relayed {
                     request.header,
                     Bytes::copy_from_slice(request.payload.as_bytes()),
                 ));
-                response.result(request.payload.to_uppercase())
+                response.answer(request.payload.to_uppercase())
             }))
             .expect("echo registered");
         services
@@ -135,7 +135,7 @@ impl Relayed {
             )
             .expect("failing resolved")
             .on(Arc::new(|_, response: Response<TextCodec>| {
-                response.failure(&Failure::application(
+                response.fail(&Failure::application(
                     21.try_into().expect("a nonzero code"),
                     "nothing to echo",
                 ))
@@ -203,9 +203,19 @@ impl Relayed {
     }
 
     async fn dispose(&self) {
-        self.served.router.dispose().await;
-        self.device.client.router().dispose().await;
-        self.device.server.router().dispose().await;
+        self.served.router.dispose().await.expect("disposed");
+        self.device
+            .client
+            .router()
+            .dispose()
+            .await
+            .expect("disposed");
+        self.device
+            .server
+            .router()
+            .dispose()
+            .await
+            .expect("disposed");
     }
 }
 
@@ -366,7 +376,7 @@ async fn cancels_leg_b_when_leg_a_cancels_its_call_when_its_connection_goes_and_
             0 => relayed.deliver(&cancel(1)),
             1 => relayed.served.transport.close_connection(&first()),
             _ => {
-                relayed.served.router.dispose().await;
+                relayed.served.router.dispose().await.expect("disposed");
             }
         }
         relayed.served.settle().await;

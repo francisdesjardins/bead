@@ -2027,7 +2027,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     /// <summary>Hears its link's loss behind a ping over an MQTT WebSocket, a write its broker does not read under way.</summary>
-    [Fact(Skip = "open: A ping its broker sends while an MQTT 5 WebSocket frame is being written (docs/support.md, Differences): ClientWebSocket answers it inside its read, which waits for that frame")]
+    [Fact(Skip = "open: ClientWebSocket answers its broker's ping inside its read, which waits for the frame being written")]
     public async Task Hears_its_link_s_loss_behind_a_ping_over_an_MQTT_WebSocket_a_write_its_broker_does_not_read_under_way()
     {
         static MqttBrokerAdapterOptions Unread(MqttBrokerAdapterOptions options)
@@ -2283,7 +2283,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     /// <summary>Ends its writing over MQTT over TLS with its close_notify at its stop.</summary>
-    [Fact(Skip = "open: An MQTT 5 link's end of writing over `mqtts` (docs/support.md, Differences): MQTTnet disposes the SslStream it wraps the link's stream in, and never shuts it down")]
+    [Fact(Skip = "open: MQTTnet disposes the SslStream it wraps the link's stream in, and never shuts it down")]
     public async Task Ends_its_writing_over_MQTT_over_TLS_with_its_close_notify_at_its_stop()
     {
         await using var script = MqttScript.Start(Certificate.Value);
@@ -3331,6 +3331,34 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         Assert.Equal("the link of ada was lost: a write of its failed", Assert.IsType<IOException>(await FailureOf(() =>
         {
             return publishing;
+        })).Message);
+        Assert.Equal([new BrokerDown()], own.Downs);
+        Assert.False(own.Adapter.IsLinked);
+    }
+
+    /// <summary>Loses its MQTT link where a write is cancelled that its caller did not cancel, as a socket ended under it does.</summary>
+    [Fact]
+    public async Task Loses_its_MQTT_link_where_a_write_is_cancelled_that_its_caller_did_not_cancel()
+    {
+        HeldConnectedClient? held = null;
+        await using var own = await LinkedTo((options) =>
+        {
+            return options with
+            {
+                ConnectTimeout = TimeSpan.FromMilliseconds(500),
+                ClientOf = (client) =>
+                {
+                    return held = new HeldConnectedClient(client);
+                },
+            };
+        });
+
+        Assert.NotNull(held);
+        held.SendFailure = new OperationCanceledException();
+
+        Assert.Equal("the link of ada was lost: a write of its failed", Assert.IsType<IOException>(await FailureOf(() =>
+        {
+            return own.Adapter.Publish(PublicationOf((0, 16)));
         })).Message);
         Assert.Equal([new BrokerDown()], own.Downs);
         Assert.False(own.Adapter.IsLinked);
@@ -4956,7 +4984,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
     }
 
-    [Fact(Skip = "open: An MQTT 5 request's Packet Identifier, 65,535 requests later (docs/support.md, Differences): MQTTnet 5.2 chooses each identifier itself, and gives one again while a request that took it awaits its answer")]
+    [Fact(Skip = "open: MQTTnet 5.2 chooses each identifier itself, and gives one again while a request that took it awaits its answer")]
     public async Task Keeps_the_Packet_Identifier_of_a_request_its_broker_has_not_answered_out_of_every_later_request_on_its_link_and_fails_a_request_that_finds_none_free_spec_15_27()
     {
         // * a SUBSCRIBE and its UNSUBSCRIBE never answered, then 65,535 QoS 1 PUBLISHes, each
@@ -5916,7 +5944,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         var (messages, downs) = HeardOf(adapter);
         var link = await LinkUp((adapter, _script));
 
-        // * a PUBACK of 0x95, as Mosquitto 2.1.2 sends it past its message_size_limit: refused,
+        // * a PUBACK of 0x95, as Mosquitto 2.1.4 sends it past its message_size_limit: refused,
         // naming it, then the next publication taken
         var refused = adapter.Publish(new BrokerPublication { Topic = Name, Payload = (byte[])[1] });
         var publish = await link.Next<MqttPublishPacket>();
@@ -7889,7 +7917,6 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
     }
 
-    // the parcel a PUBLISH carries
     private static BrokerParcel ParcelOf(MqttPublishPacket publish)
     {
         return BrokerParcels.Read(publish.Payload.ToArray()).Parcel!;

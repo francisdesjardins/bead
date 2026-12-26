@@ -7,17 +7,17 @@ use std::time::SystemTime;
 use super::super::locked;
 use super::super::server::{Served, first};
 use super::{Relayed, RelayedOptions, admitting, procedure, request};
-use crate::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
-use crate::constants::ProtocolCode;
 use crate::envelope::Envelope;
-use crate::errors::ProgrammerError;
-use crate::errors::TransportError;
+use crate::envelope::constants::ProtocolCode;
+use crate::failures::errors::ProgrammerError;
+use crate::failures::errors::TransportError;
 use crate::memory::MemoryTransportClient;
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::relay::DestinationOptions;
 use crate::router::server::RouterServerOptions;
 use crate::router::types::BoxFuture;
 use crate::router::types::{RouterError, SignalReason, TransportMessage};
+use crate::runtime::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
 use crate::testing::{Activity, SteppingClock};
 use crate::transport::TransportClientDisconnectOptions;
 use crate::transport::{ClientListener, ReadyState, RouterClientTransport, Sent};
@@ -113,8 +113,14 @@ impl Timed {
         })
         .await;
         // Only the recording router listens to leg B's client transport.
-        device.device.client.router().dispose().await;
-        device.served.router.dispose().await;
+        device
+            .device
+            .client
+            .router()
+            .dispose()
+            .await
+            .expect("disposed");
+        device.served.router.dispose().await.expect("disposed");
         let clock = Arc::new(RecordingClock {
             step: Arc::clone(&device.device.clock),
             armed: Mutex::default(),
@@ -165,8 +171,8 @@ impl Timed {
     }
 
     async fn dispose(&self) {
-        self.served.router.dispose().await;
-        self.client.dispose().await;
+        self.served.router.dispose().await.expect("disposed");
+        self.client.dispose().await.expect("disposed");
         self.device.dispose().await;
     }
 }

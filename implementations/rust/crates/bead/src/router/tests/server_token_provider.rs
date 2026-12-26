@@ -8,14 +8,14 @@ use bytes::Bytes;
 use super::server::{Served, first, request_of, second};
 use super::{answered, locked, options_of, result_of, token};
 use crate::RouterRequest;
-use crate::constants::{ProtocolCode, RouterSide};
+use crate::envelope::constants::{ProtocolCode, RouterSide};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Credential, Envelope, RequestHeader, ResultHeader};
-use crate::errors::CallError;
-use crate::failure::FailureOrigin;
-use crate::managers::service::{RequestResolverDependencies, Response};
-use crate::payloads::TextCodec;
+use crate::failures::errors::CallError;
+use crate::failures::failure::FailureOrigin;
 use crate::router::server::RouterServerOptions;
 use crate::router::types::{RequestCredential, RouterError};
+use crate::service::manager::{RequestResolverDependencies, Response};
 use crate::testing::core_port::error_of;
 use crate::testing::pair::echo;
 
@@ -28,7 +28,7 @@ fn resolve(served: &Served) {
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(format!("{}!", request.payload))
+            response.answer(format!("{}!", request.payload))
         }))
         .expect("echo registered");
 }

@@ -6,9 +6,9 @@ use super::router_core_sending_edges::{pattern, payload, pieces, sent};
 use super::router_core_sessions::{handler, request};
 use super::router_core_transfer_edges::limits;
 use crate::ResolverError;
-use crate::constants::RouterSide;
+use crate::envelope::constants::RouterSide;
 use crate::envelope::{CancelHeader, Envelope};
-use crate::errors::CallError;
+use crate::failures::errors::CallError;
 use crate::router::core as router_core;
 use crate::router::types::{BoxFuture, RouterAnswer, RouterError};
 use crate::testing::core_port::Peer;
@@ -46,8 +46,11 @@ async fn failed_resolver_transfer() {
         });
         peer.owner
             .run(move |state| {
-                router_core::register_resolver(&state.core.resolvers, (&echo(), handler, None))
-                    .expect("the resolver registered");
+                router_core::register_resolver(
+                    &state.core.resolvers,
+                    (&echo(), handler, (None, &state.core.disposal)),
+                )
+                .expect("the resolver registered");
             })
             .await
             .expect("the port ready");

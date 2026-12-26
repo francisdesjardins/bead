@@ -30,7 +30,7 @@ const filesOf = (folder: string): string[] => {
     .toSorted();
 };
 
-test('compiles a project from a copy in the run’s work area, the project untouched', () => {
+test("compiles a project from a copy in the run's work area, the project untouched", () => {
   const root = test.info().outputPath('proto');
 
   cpSync(FIXTURES, root, { recursive: true });
@@ -69,7 +69,7 @@ test('compiles a root that holds a link whose target is gone', () => {
   expect(compile([root])).toEqual(compile([FIXTURES]));
 });
 
-test('buf’s refusal names the project’s file, never the copy’s', () => {
+test("buf's refusal names the project's file, never the copy's", () => {
   const root = test.info().outputPath('proto');
 
   mkdirSync(join(root, 'broken', 'v1'), { recursive: true });

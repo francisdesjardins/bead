@@ -95,7 +95,6 @@ export const drawGlyph = (): Uint8Array<ArrayBuffer> => {
 
     for (let x = 0; x < GLYPH_SIDE; x += 1) {
       const column = Math.floor(x / CELL);
-      // the right half mirrors the left
       const drawn = cells[row * half + (column < half ? column : CELLS - 1 - column)];
       const within = drawn !== undefined && isInside(x % CELL, y % CELL);
       // lit from above, and grained, so it reads as a thing and never as flat fields

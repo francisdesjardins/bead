@@ -5,13 +5,14 @@
 // blueprint to spec/check.py, which holds its form (decision 0022), what beadc generates to beadc;
 // each implementation, the builder and each half of an example hold their own files in their gate.
 // The CHANGELOG is held up to its first released section: a released one stays as its tag shipped
-// it.
+// it. Every file git lists writes its apostrophe `'`.
 //
 //   node tools/check-format.mjs            every root file this check holds
 //   node tools/check-format.mjs --staged   the staged ones alone, as the pre-commit hook asks
 //
-// Exit 1 on a file off its format, or when the formatter is not installed (`yarn install` in
-// implementations/typescript); with --staged, a clone without it commits, CI holding the check.
+// Exit 1 on a file off its format or with a curly apostrophe, or when the formatter is not installed
+// (`yarn install` in implementations/typescript); with --staged, a clone without it commits, CI
+// holding the check.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -23,13 +24,16 @@ const ROOT = [
   'CLAUDE.md',
   'beadc.yaml',
   'implementations/dotnet/README.md',
+  'implementations/dotnet/tools/Hello.External/beadc.yaml',
   'implementations/rust/README.md',
+  'implementations/rust/tools/hello-external/beadc.yaml',
+  'implementations/rust/tools/hello-external/buf.yaml',
   'examples/hello/README.md',
   'examples/hello/beadc.yaml',
   'examples/hello/buf.yaml',
-  'examples/hello/pairs.mjs',
   '.claude/workflows',
   'docs',
+  'spec/README.md',
   'spec/spec.md',
   'spec/debugging.md',
   'spec/transcoding.md',
@@ -94,6 +98,18 @@ const unreleasedOf = (text) => {
 };
 
 const onlyStaged = process.argv.includes('--staged');
+// each file that holds a curly apostrophe, in the index for a commit and in the tree otherwise, as the
+// formatter reads it; git grep exits 1 when there is none
+const curly = spawnSync('git', ['grep', onlyStaged ? '--cached' : '--untracked', '-lI', '\u2019'], {
+  encoding: 'utf8',
+});
+
+if (curly.status !== 1) {
+  console.error('format: a curly apostrophe, where the repository writes the straight one:');
+  console.error(curly.stdout === '' ? curly.stderr : curly.stdout);
+  process.exit(1);
+}
+
 const held = onlyStaged ? staged() : [...ROOT, CHANGELOG];
 const paths = held.filter((path) => {
   return path !== CHANGELOG;

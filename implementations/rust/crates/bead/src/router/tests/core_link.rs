@@ -10,13 +10,11 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use super::{answered, locked, options_of};
-use crate::clock::SharedClock;
-use crate::constants::{FailureScope, ProcedureKind, ProtocolCode, RouterSide};
 use crate::debug::DebugDirection;
 use crate::envelope::EnvelopeHeader;
-use crate::errors::{CallError, ResolverError};
-use crate::failure::{Failure, FailureOrigin};
-use crate::identity::Procedure;
+use crate::envelope::constants::{FailureScope, ProcedureKind, ProtocolCode, RouterSide};
+use crate::failures::errors::{CallError, ResolverError};
+use crate::failures::failure::{Failure, FailureOrigin};
 use crate::memory::{
     MemoryTransportClient, MemoryTransportClientConnectOptions, MemoryTransportClientOptions,
     MemoryTransportServer, MemoryTransportServerOptions,
@@ -25,6 +23,8 @@ use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::core::{Handler, RequestResolverProps, reject_pending};
 use crate::router::server::{Call, RouterServer, RouterServerOptions};
 use crate::router::types::{RouterAnswer, RouterRequest, RouterResult};
+use crate::runtime::clock::SharedClock;
+use crate::service::identity::Procedure;
 use crate::testing::{SteppingClock, instants};
 use crate::transport::ServerTransport;
 
@@ -176,8 +176,8 @@ impl Link {
     }
 
     async fn dispose(&self) {
-        self.client.dispose().await;
-        self.server.dispose().await;
+        self.client.dispose().await.expect("disposed");
+        self.server.dispose().await.expect("disposed");
         self.memory.stop().await.expect("stopped");
         self.clock.settle().await;
     }
@@ -324,7 +324,7 @@ async fn rejects_what_waits_on_a_connection_that_closed() {
 async fn rejects_what_waits_once_disposed_and_sends_nothing_more() {
     let link = Link::new(None).await;
     let slow = link.call("slow");
-    link.client.dispose().await;
+    link.client.dispose().await.expect("disposed");
     assert!(matches!(
         answered(slow).await,
         Err(CallError::Disconnected(_))

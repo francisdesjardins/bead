@@ -48,6 +48,7 @@ import {
   INIT_NAME,
   isInside,
   parseConfig,
+  type Output,
 } from '../config.ts';
 import { checkContract } from '../config-files.ts';
 import { hasError, InputError } from '../diagnostics.ts';
@@ -60,6 +61,7 @@ import {
   type IWiredTransport,
   type TransportKind,
 } from '../model/selection.ts';
+import { bindsMessages, serviceModelOf } from '../model/service.ts';
 import { BEADC_FILES, HTTP_FOLDER, VALIDATE_FILE } from '../roots.ts';
 import { pascalOfSnake } from '../targets/names.ts';
 import { WRAPPERS, wrapperText } from '../wrappers.ts';
@@ -202,11 +204,11 @@ const KEYS: Readonly<Record<TransportKind, string>> = Object.freeze({
   amqp: 'amqp',
 });
 
-// * each language's generated code under its service's folder: `gen/`, or Rust's module of its
-// crate's `src/`, `generated`, since edition 2024 reserves `gen` (RFC 3513)
+// * each language's generated code under its service's folder, one name in the three: Rust's is a
+// module of its crate, and edition 2024 reserves `gen` (RFC 3513)
 const OUT: Readonly<Record<Language, string>> = Object.freeze({
-  [Language.TYPESCRIPT]: 'gen',
-  [Language.CSHARP]: 'gen',
+  [Language.TYPESCRIPT]: 'generated',
+  [Language.CSHARP]: 'generated',
   [Language.RUST]: 'src/generated',
 });
 
@@ -440,6 +442,22 @@ const shownOf = (folder: string, path: string): string => {
   return relative(folder, path).split(nodePath.sep).join('/');
 };
 
+// the output that holds the wiring; ! refused where several do, before anything is written: init
+// would add its choices to the first and leave the others as they are
+const wiredOf = (config: IConfig): Output | undefined => {
+  const wired = (config.outputs ?? []).filter((each) => {
+    return each.wiring === true;
+  });
+
+  if (wired.length > 1) {
+    throw new InputError(
+      "this folder holds several wirings: init adds to a service's folder that holds one"
+    );
+  }
+
+  return wired[0];
+};
+
 // the differences between the choices given and those `config` holds, each said as init says it;
 // whether the given are more than the held besides
 const differencesOf = (
@@ -454,9 +472,7 @@ const differencesOf = (
     contrary.push(`init.name is ${held.name}; ${name} differs`);
   }
 
-  const output = config.outputs?.find((each) => {
-    return each.wiring === true;
-  });
+  const output = wiredOf(config);
 
   if (output === undefined) {
     // * a contract's folder: a service is added to it, its contract the folder's own
@@ -665,16 +681,7 @@ const plannedOf = (details: {
   const { cut } = details;
 
   return cut.blueprint.services.map((service) => {
-    const served = cut.served?.get(service.serviceName);
-    const called = cut.called?.get(service.serviceName);
-    const of = (names: ReadonlySet<string> | undefined): IProcedureEntry[] => {
-      return service.procedures.filter((procedure) => {
-        return names?.has(procedure.procedureName) === true;
-      });
-    };
-    const resolved = of(served).filter((procedure) => {
-      return procedure.procedureKind !== 'command';
-    });
+    const { server, client } = serviceModelOf(service, cut);
     const packageName = details.packageOf(service.proto?.file);
 
     return {
@@ -685,22 +692,14 @@ const plannedOf = (details: {
           : service.proto.file.replace(/\.proto$/u, '_bead.ts'),
       namespace: details.namespaceOf(service.proto?.file),
       module: packageName === '' ? [] : packageName.split('.'),
-      resolved,
-      hooks: [
-        ...new Set(
-          of(served).flatMap((procedure) => {
-            return typeof procedure.admission === 'object' ? [procedure.admission.hook] : [];
-          })
-        ),
-      ].sort(),
-      serving: served !== undefined && served.size > 0,
-      calls: of(called).filter((procedure) => {
-        return procedure.procedureKind !== 'command';
+      resolved: server?.answered ?? [],
+      hooks: (server?.hooks ?? []).map((hook) => {
+        return hook.name;
       }),
-      commands: of(called).filter((procedure) => {
-        return procedure.procedureKind === 'command';
-      }),
-      calling: called !== undefined && called.size > 0,
+      serving: server !== undefined,
+      calls: client?.answered ?? [],
+      commands: client?.commands ?? [],
+      calling: client !== undefined,
     };
   });
 };
@@ -781,9 +780,7 @@ export const initProject = async (
 
   // * a service's folder that takes one more choice: what it held, and the choices merged, whose
   // files alone it writes
-  const heldOutput = held?.outputs?.find((output) => {
-    return output.wiring === true;
-  });
+  const heldOutput = held === undefined ? undefined : wiredOf(held);
   const before =
     heldOutput === undefined
       ? undefined
@@ -880,11 +877,13 @@ export const initProject = async (
     });
   }
 
+  // * where a project already written has its generated code, which a later init leaves there
+  const out = heldOutput === undefined ? OUT[language] : shownOf(folder, heldOutput.out);
   // the output a service's choices write
   const outputOf = (chosen: IChoices): IOutputRecord => {
     return {
       language,
-      out: OUT[language],
+      out,
       ...(chosen.server === undefined ? {} : { server: transportsOf(chosen.server) }),
       ...(chosen.client === undefined ? {} : { client: transportsOf(chosen.client) }),
       procedures: chosen.procedures,
@@ -968,9 +967,7 @@ export const initProject = async (
         return [file.name, file] as const;
       })
     );
-    const firstOutput = config.outputs?.find((each) => {
-      return each.wiring === true;
-    });
+    const firstOutput = wiredOf(config);
 
     if (firstOutput === undefined) {
       throw new Error('a service init plans one output');
@@ -983,7 +980,7 @@ export const initProject = async (
         name,
         version,
         layout: merged.layout,
-        out: OUT[language],
+        out,
         services: plannedOf({
           cut: cutOf(blueprint, sides),
           namespaceOf: (file) => {
@@ -999,13 +996,7 @@ export const initProject = async (
         ...(chosen.client === undefined ? {} : { client: chosen.client }),
         gateway: chosen.gateway && chosen.server !== undefined,
         own,
-        proto: blueprint.services.some((service) => {
-          return service.procedures.some((procedure) => {
-            return [procedure.request, procedure.result, procedure.notification].some((binding) => {
-              return binding?.encoding === 'proto';
-            });
-          });
-        }),
+        proto: blueprint.services.some(bindsMessages),
         csharpTypeOf: (fullName) => {
           return csharpTypes.get(fullName) ?? fullName;
         },
@@ -1113,12 +1104,12 @@ export const initProject = async (
       ...new Set([...(gitLines.get('.gitignore') ?? []), ...SERVICE_IGNORED[language]]),
     ]);
 
-    if (language === 'rust') {
-      gitLines.set('.gitattributes', [
+    gitLines.set('.gitattributes', [
+      ...new Set([
         ...(gitLines.get('.gitattributes') ?? []),
-        'src/generated/** text eol=lf linguist-generated=true',
-      ]);
-    }
+        `${out}/** text eol=lf linguist-generated=true`,
+      ]),
+    ]);
 
     if (brokerKindsOf(project).length > 0) {
       gitLines.set('.gitattributes', [

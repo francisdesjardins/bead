@@ -24,6 +24,7 @@ import {
   canonicalOf,
   compareNumbers,
   judgedMessagesOf,
+  NUMBER_TYPE_MEMBERS,
   textOf as scalarOf,
 } from '../model/rules.ts';
 
@@ -55,25 +56,10 @@ const FLAGS = new Set(['defined_only', 'unique', 'finite']);
 const MINIMA = new Set(['min_len', 'min_bytes', 'min_items', 'min_pairs']);
 const MAXIMA = new Set(['max_len', 'max_bytes', 'max_items', 'max_pairs']);
 
-// the members holding the rules of an item, a key or a value
 const NESTED = new Set(['items', 'keys', 'values']);
 
 // a type member whose values are numbers, by the scalar each judges
-const NUMBER_TYPES = new Set([
-  'float',
-  'double',
-  'int32',
-  'int64',
-  'uint32',
-  'uint64',
-  'sint32',
-  'sint64',
-  'fixed32',
-  'fixed64',
-  'sfixed32',
-  'sfixed64',
-  'enum',
-]);
+const NUMBER_TYPES = new Set([...NUMBER_TYPE_MEMBERS, 'enum']);
 
 const TYPE_MEMBERS = new Set([...NUMBER_TYPES, 'bool', 'string', 'bytes', 'repeated', 'map']);
 
@@ -265,7 +251,7 @@ const tightenedOf = (
   return found;
 };
 
-// the message a field holds, by its full name, where its type names one
+// the full name of the message a field holds, where its type names one
 const heldOf = (entry: IFieldRulesEntry): string | undefined => {
   return 'message' in entry.type ? entry.type.message : undefined;
 };

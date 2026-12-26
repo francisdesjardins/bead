@@ -22,9 +22,9 @@ import type {
   IBinding,
   IDeprecation,
   IProcedureEntry,
-  IServiceEntry,
 } from '../../model/blueprint.ts';
-import { INDENT, statementOf } from '../lines.ts';
+import { deprecationOf, type IServiceModel, isMessage } from '../../model/service.ts';
+import { INDENT, joined, statementOf } from '../lines.ts';
 import { deprecationTextOf } from '../target.ts';
 import { identifierOf, snakeIdentifierOf, toSnakeCase } from './names.ts';
 
@@ -36,10 +36,6 @@ export interface IRustTemplateOptions {
   readonly messageOf: (fullName: string) => string;
   /** The rules of each message a request's rules reach, by its full name: their function's name. */
   readonly validators: ReadonlyMap<string, string>;
-  /** The procedures its server holds, by their names; none, no server. */
-  readonly served: ReadonlySet<string> | undefined;
-  /** The procedures its client holds, by their names; none, no client. */
-  readonly called: ReadonlySet<string> | undefined;
 }
 
 /** What a binding's codec is, as the service's file and the route table write it. */
@@ -69,6 +65,35 @@ const NATIVE = Object.freeze({
 export const ERROR = '::bead::ProgrammerError';
 
 const ERROR_LINK = `[\`ProgrammerError\`](${ERROR})`;
+
+// what a server side sends with no helper
+const NOTIFY_DOC = "Notifies each procedure's subscribers.";
+
+// the helpers that name the connections a notification or a command goes to, in their order: what
+// each takes, its argument's name, and the recipients it makes of it
+const HELPERS = Object.freeze([
+  {
+    name: 'to',
+    takes: 'connection_handle: &::bead::ConnectionHandle',
+    argument: 'connection_handle',
+    recipients: '::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))',
+    doc: 'Its commands and its notifications to the one connection a handle names.',
+  },
+  {
+    name: 'to_each',
+    takes: 'connection_handles: Handles',
+    argument: 'connection_handles',
+    recipients: '::bead::Recipients::to_each(connection_handles)',
+    doc: 'Its notifications to each connection of a list of handles, once each.',
+  },
+  {
+    name: 'to_others',
+    takes: 'connection_handle: &::bead::ConnectionHandle',
+    argument: 'connection_handle',
+    recipients: '::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))',
+    doc: 'Its notifications to every connection but the one a handle names.',
+  },
+] as const);
 
 // ! the characters rustc refuses in a comment or a literal: a lone CR, which ends no line of Rust's,
 // and the bidirectional controls of CVE-2021-42574 (`text_direction_codepoint_in_comment` and
@@ -209,7 +234,7 @@ export const errorsOf = (cause: string): string => {
 /** What a binding's codec is, each message by the path `messageOf` gives it. */
 export const codecTypesOf = (messageOf: (fullName: string) => string): IRustCodecTypes => {
   const codecTypeOf = (binding: IBinding): string => {
-    return binding.encoding === 'proto' && binding.message !== undefined
+    return isMessage(binding)
       ? `::bead_protobuf::ProtoCodec<${messageOf(binding.message)}>`
       : NATIVE[binding.encoding as keyof typeof NATIVE];
   };
@@ -217,7 +242,7 @@ export const codecTypesOf = (messageOf: (fullName: string) => string): IRustCode
   return {
     codecTypeOf,
     codecValueOf: (binding) => {
-      return binding.encoding === 'proto' && binding.message !== undefined
+      return isMessage(binding)
         ? messageOf(binding.message)
         : `<${codecTypeOf(binding)} as ::bead::PayloadCodec>::Value`;
     },
@@ -267,59 +292,22 @@ const recordValueOf = (
 // definition
 
 /**
- * Prints `service` as lines of Rust, in its package's module: its server and the records it holds
- * over the procedures `options.served` names, its client and its own over those `options.called`
- * names, each side left out where it names none (decision 0048).
+ * Prints `model`'s service as lines of Rust, in its package's module: its server and its records
+ * over the procedures its server holds, its client and its own over those its client holds, each
+ * side left out where it holds none (decision 0048).
  */
-export const printService = (service: IServiceEntry, options: IRustTemplateOptions): string[] => {
+export const printService = (model: IServiceModel, options: IRustTemplateOptions): string[] => {
+  const { service, server: servedSide, client: calledSide } = model;
   const name = service.serviceName;
   const shown = `\`${service.proto?.fullName ?? name}\``;
   const procedures = `${name}Procedures`;
   const failures = `${name}Failures`;
-  const pickOf = (
-    names: ReadonlySet<string> | undefined
-  ): readonly IProcedureEntry[] | undefined => {
-    if (names === undefined || names.size === 0) {
-      return undefined;
-    }
-
-    return service.procedures.filter((procedure) => {
-      return names.has(procedure.procedureName);
-    });
-  };
-  const servedPick = pickOf(options.served);
-  const calledPick = pickOf(options.called);
-  const served = servedPick ?? [];
-  const called = calledPick ?? [];
-  const answered = called.filter((procedure) => {
-    return procedure.procedureKind !== 'command';
-  });
-  const commands = served.filter((procedure) => {
-    return procedure.procedureKind === 'command';
-  });
-  const answering = served.filter((procedure) => {
-    return procedure.procedureKind !== 'command';
-  });
-  const notifying = served.filter((procedure) => {
-    return procedure.procedureKind === 'notifies';
-  });
-  const notified = called.filter((procedure) => {
-    return procedure.procedureKind === 'notifies';
-  });
-  const answeredCommands = called.filter((procedure) => {
-    return procedure.procedureKind === 'command';
-  });
-  const hooks = [
-    ...new Set(
-      served.flatMap((procedure) => {
-        return typeof procedure.admission === 'object' ? [procedure.admission.hook] : [];
-      })
-    ),
-  ].sort();
-  // a procedure's own deprecation, or its service's, which a blueprint written by hand may give alone
-  const deprecationOf = (procedure: IProcedureEntry): IDeprecation | undefined => {
-    return procedure.deprecation ?? service.deprecation;
-  };
+  const hooks = servedSide?.hooks ?? [];
+  const hookNames = hooks
+    .map((hook) => {
+      return hook.name;
+    })
+    .join(', ');
   // * every type the file declares for a deprecated service is marked
   const serviceMark = deprecatedOf(service.deprecation, '');
   const fieldOf = (procedure: IProcedureEntry): string => {
@@ -327,7 +315,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
   };
   const { codecTypeOf, codecValueOf } = codecTypesOf(options.messageOf);
   const codecOf = (binding: IBinding): string => {
-    return binding.encoding === 'proto' && binding.message !== undefined
+    return isMessage(binding)
       ? '::bead_protobuf::ProtoCodec::new()?'
       : NATIVE[binding.encoding as keyof typeof NATIVE];
   };
@@ -379,7 +367,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
               },
               INDENT
             ),
-            ...deprecatedOf(deprecationOf(procedure), INDENT),
+            ...deprecatedOf(deprecationOf(service, procedure), INDENT),
           ],
           declaration: `pub ${fieldOf(procedure)}: ${descriptorTypeOf(procedure)},`,
         };
@@ -571,7 +559,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
           return {
             doc: [
               ...details.fieldDoc(procedure),
-              ...deprecatedOf(deprecationOf(procedure), INDENT),
+              ...deprecatedOf(deprecationOf(service, procedure), INDENT),
             ],
             declaration: `pub ${fieldOf(procedure)}: ${details.type(procedure)},`,
           };
@@ -579,10 +567,12 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
       ),
     ];
   };
-  const requesterDocOf = (procedure: IProcedureEntry): string[] => {
+  const callDocOf = (procedure: IProcedureEntry): string[] => {
+    const kind = procedure.procedureKind === 'command' ? 'command' : 'requester of';
+
     return docOf(
       {
-        summary: `The requester of \`${procedure.procedureName}\`.`,
+        summary: `The ${kind} \`${procedure.procedureName}\`.`,
         description: procedure.description,
       },
       INDENT
@@ -596,7 +586,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
     return [
       '',
       ...docOf({ summary: details.summary, sections: [errorsOf(details.cause)] }, INDENT),
-      ...deprecatedOf(deprecationOf(procedure), INDENT),
+      ...deprecatedOf(deprecationOf(service, procedure), INDENT),
       `${INDENT}pub fn on_${toSnakeCase(procedure.procedureName)}<F, Fut>(&self, resolver: F) -> Result<(), ${ERROR}>`,
       `${INDENT}where`,
       `${INDENT}${INDENT}F: Fn(`,
@@ -614,6 +604,32 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
       `${INDENT}${INDENT})`,
       `${INDENT}}`,
     ];
+  };
+
+  // the registration of every resolver of a record over `held`, each through the layer
+  const setOf = (held: readonly IProcedureEntry[], record: string): string[] => {
+    return held.length === 0
+      ? []
+      : [
+          '',
+          ...docOf(
+            {
+              summary: 'Registers every resolver of a set, each as its own registration would.',
+              sections: [errorsOf('for a resolver registered already, or one refused')],
+            },
+            INDENT
+          ),
+          `${INDENT}pub fn on(&self, resolvers: ${name}${record}) -> Result<(), ${ERROR}> {`,
+          ...held.map((procedure) => {
+            const field = fieldOf(procedure);
+            const through = procedure.procedureKind === 'notifies' ? 'on_notifying' : 'on';
+
+            return `${INDENT}${INDENT}self.service.${through}(&self.procedures.${field}, resolvers.${field})?;`;
+          }),
+          '',
+          `${INDENT}${INDENT}Ok(())`,
+          `${INDENT}}`,
+        ];
   };
 
   // * a record of resolvers over `held`, a field a procedure, every one required: the struct literal
@@ -647,7 +663,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
                 },
                 INDENT
               ),
-              ...deprecatedOf(deprecationOf(procedure), INDENT),
+              ...deprecatedOf(deprecationOf(service, procedure), INDENT),
             ],
             declaration: `pub ${fieldOf(procedure)}: ::bead::ResolverCallback<${pairOf(procedure)}>,`,
           };
@@ -662,7 +678,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
     ];
   };
 
-  if (servedPick !== undefined) {
+  if (servedSide !== undefined) {
     // * the server's records: its hooks, its options, its commands and its notifiers
     lines.push(
       '',
@@ -684,10 +700,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
           name: `${name}Admissions`,
         },
         hooks.map((hook) => {
-          const admitted = served
-            .filter((procedure) => {
-              return typeof procedure.admission === 'object' && procedure.admission.hook === hook;
-            })
+          const admitted = hook.admitted
             .map((procedure) => {
               return `\`${procedure.procedureName}\``;
             })
@@ -695,10 +708,10 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
 
           return {
             doc: docOf(
-              { summary: `The hook \`${hook}\`, which admits a call to ${admitted}.` },
+              { summary: `The hook \`${hook.name}\`, which admits a call to ${admitted}.` },
               INDENT
             ),
-            declaration: `pub ${snakeIdentifierOf(hook)}: ::bead::AdmissionHook,`,
+            declaration: `pub ${snakeIdentifierOf(hook.name)}: ::bead::AdmissionHook,`,
           };
         })
       )
@@ -771,9 +784,9 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
           ]),
       ...handlesOf({
         name: `${name}Commands`,
-        summary: `The requester of each command of ${shown}, its server's, by its name.`,
-        held: commands,
-        fieldDoc: requesterDocOf,
+        summary: `The commands of ${shown} to one connection, each by its name.`,
+        held: servedSide.commands,
+        fieldDoc: callDocOf,
         type: (procedure) => {
           return `::bead::Command<${pairOf(procedure)}>`;
         },
@@ -781,7 +794,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
       ...handlesOf({
         name: `${name}Notifiers`,
         summary: `What notifies the subscribers of each procedure of ${shown} that notifies.`,
-        held: notifying,
+        held: servedSide.notifying,
         fieldDoc: (procedure) => {
           return docOf(
             { summary: `Notifies the subscribers of \`${procedure.procedureName}\`.` },
@@ -795,12 +808,12 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
       ...resolversOf({
         name: `${name}Resolvers`,
         summary: `Each procedure's resolver the server side of ${shown} answers, by its name: every one is required.`,
-        held: answering,
+        held: servedSide.answered,
       })
     );
   }
 
-  if (calledPick !== undefined) {
+  if (calledSide !== undefined) {
     // * the client's records: its windows, its options, its requesters and its notifications
     lines.push(
       '',
@@ -819,7 +832,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
           derives: '#[non_exhaustive]',
           name: `${name}Windows`,
         },
-        notified.map((procedure) => {
+        calledSide.notifying.map((procedure) => {
           return {
             doc: [
               ...docOf(
@@ -828,7 +841,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
                 },
                 INDENT
               ),
-              ...deprecatedOf(deprecationOf(procedure), INDENT),
+              ...deprecatedOf(deprecationOf(service, procedure), INDENT),
             ],
             declaration: `pub ${fieldOf(procedure)}: Option<u64>,`,
           };
@@ -883,8 +896,8 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
       ...handlesOf({
         name: `${name}Requesters`,
         summary: `The requester of each procedure of ${shown} its server answers, its client's, by its name.`,
-        held: answered,
-        fieldDoc: requesterDocOf,
+        held: calledSide.answered,
+        fieldDoc: callDocOf,
         type: (procedure) => {
           return `::bead::Request<${pairOf(procedure)}>`;
         },
@@ -892,7 +905,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
       ...handlesOf({
         name: `${name}Notifications`,
         summary: `The notification of each procedure of ${shown} that notifies.`,
-        held: notified,
+        held: calledSide.notifying,
         fieldDoc: (procedure) => {
           return docOf({ summary: `The notification of \`${procedure.procedureName}\`.` }, INDENT);
         },
@@ -903,7 +916,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
       ...resolversOf({
         name: `${name}CommandResolvers`,
         summary: `Each command's resolver a client side of ${shown} answers, by its name: every one is required.`,
-        held: answeredCommands,
+        held: calledSide.commands,
       })
     );
   }
@@ -923,10 +936,119 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
     ];
   };
 
-  if (servedPick !== undefined) {
-    // * the server: the layer's members, its records built as it is
+  if (servedSide !== undefined) {
+    // * what the server sends: a requester a command, and the notifiers of every subscriber, each
+    // helper giving the records made over the connections it names
+    const outbound = `${name}Outbound`;
+    // ! `ask_` keeps a command named `notify` clear of the notifiers' field
+    const askOf = (procedure: IProcedureEntry): string => {
+      return `ask_${toSnakeCase(procedure.procedureName)}`;
+    };
+    // a helper's function, `body` its one expression: the outbound's, and the server's over it
+    const helperOf = (helper: (typeof HELPERS)[number], body: readonly string[]): string[] => {
+      const head = `${INDENT}pub fn ${helper.name}`;
+      const given =
+        helper.name === 'to'
+          ? `::bead::ServiceConnection<${name}Commands, ${name}Notifiers>`
+          : `::bead::ServiceConnections<${name}Notifiers>`;
+
+      return [
+        '',
+        ...docOf({ summary: helper.doc }, INDENT),
+        `${INDENT}#[must_use]`,
+        ...(helper.name === 'to_each'
+          ? [
+              `${head}<'handle, Handles>(&self, ${helper.takes}) -> ${given}`,
+              `${INDENT}where`,
+              `${INDENT}${INDENT}Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,`,
+              `${INDENT}{`,
+            ]
+          : [`${head}(&self, ${helper.takes}) -> ${given} {`]),
+        ...body,
+        `${INDENT}}`,
+      ];
+    };
+    const at = `${INDENT}${INDENT}`;
+
+    lines.push(
+      '',
+      ...docOf(
+        {
+          summary: `What the server side of ${shown} sends: to every subscriber, or to the connections a helper names.`,
+        },
+        ''
+      ),
+      ...serviceMark,
+      '#[derive(Debug, Clone)]',
+      '#[non_exhaustive]',
+      `pub struct ${outbound} {`,
+      ...servedSide.commands.map((procedure) => {
+        return `${INDENT}${askOf(procedure)}: ::bead::CommandRequester<${pairOf(procedure)}>,`;
+      }),
+      `${INDENT}notify: ${name}Notifiers,`,
+      '}',
+      '',
+      `impl ${outbound} {`,
+      `${INDENT}/// ${NOTIFY_DOC}`,
+      `${INDENT}#[must_use]`,
+      `${INDENT}pub const fn notify(&self) -> &${name}Notifiers {`,
+      `${at}&self.notify`,
+      `${INDENT}}`,
+      ...HELPERS.flatMap((helper) => {
+        const notifiers = `self.notifiers_to(&${helper.recipients})`;
+
+        return helperOf(
+          helper,
+          helper.name === 'to'
+            ? [
+                `${at}::bead::ServiceConnection::new(`,
+                ...joined(`${at}${INDENT}`, {
+                  lines: recordValueOf(`${name}Commands`, {
+                    fields: servedSide.commands.map((procedure) => {
+                      return [
+                        fieldOf(procedure),
+                        `self.${askOf(procedure)}.to(${helper.argument})`,
+                      ] as const;
+                    }),
+                    indent: `${at}${INDENT}`,
+                  }),
+                  tail: ',',
+                }),
+                `${at}${INDENT}${notifiers},`,
+                `${at})`,
+              ]
+            : [`${at}::bead::ServiceConnections::new(${notifiers})`]
+        );
+      }),
+      '',
+      // a service that notifies nothing has an empty record, whoever it is for
+      ...(servedSide.notifying.length === 0
+        ? [
+            `${INDENT}fn notifiers_to(&self, _recipients: &::bead::Recipients) -> ${name}Notifiers {`,
+            `${at}self.notify.clone()`,
+          ]
+        : [
+            `${INDENT}fn notifiers_to(&self, recipients: &::bead::Recipients) -> ${name}Notifiers {`,
+            ...joined(at, {
+              lines: recordValueOf(`${name}Notifiers`, {
+                fields: servedSide.notifying.map((procedure) => {
+                  return [
+                    fieldOf(procedure),
+                    `self.notify.${fieldOf(procedure)}.addressed(recipients)`,
+                  ] as const;
+                }),
+                indent: at,
+              }),
+              tail: '',
+            }),
+          ]),
+      `${INDENT}}`,
+      '}'
+    );
+
+    // * the server: the layer's members, what it sends built as it is
     const server = `${name}Server`;
-    const built = builtOverOf(served);
+    const built = builtOverOf(servedSide.held);
 
     lines.push(
       '',
@@ -941,8 +1063,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
       `pub struct ${server} {`,
       `${INDENT}procedures: &'static ${procedures},`,
       `${INDENT}service: ::bead::ServiceServer,`,
-      `${INDENT}command: ${name}Commands,`,
-      `${INDENT}notify: ${name}Notifiers,`,
+      `${INDENT}outbound: ${outbound},`,
       '}',
       '',
       `impl ${server} {`,
@@ -951,7 +1072,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
           summary:
             hooks.length === 0
               ? `The server side of ${shown}, given its options, whose procedures name no hook.`
-              : `The server side of ${shown}, given its options, its hooks among them, required since a procedure names one: ${hooks.join(', ')}.`,
+              : `The server side of ${shown}, given its options, its hooks among them, required since a procedure names one: ${hookNames}.`,
           sections: [
             errorsOf('where the runtime refuses the service, or the service layer its options'),
           ],
@@ -967,7 +1088,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
         : [
             `${INDENT}${INDENT}layer.admissions = Some(::std::collections::BTreeMap::from([`,
             ...hooks.map((hook) => {
-              return `${INDENT}${INDENT}${INDENT}(${literalOf(hook)}, options.admissions.${snakeIdentifierOf(hook)}.clone()),`;
+              return `${INDENT}${INDENT}${INDENT}(${literalOf(hook.name)}, options.admissions.${snakeIdentifierOf(hook.name)}.clone()),`;
             }),
             `${INDENT}${INDENT}]));`,
           ]),
@@ -978,51 +1099,56 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
         value: [...built.slice(0, -1), `${String(built.at(-1))}, &layer)?`],
         indent: `${INDENT}${INDENT}`,
       }),
-      ...statementOf('let command = ', {
-        value: recordValueOf(`${name}Commands`, {
-          fields: commands.map((procedure) => {
-            return [
-              fieldOf(procedure),
-              `service.command_of(&procedures.${fieldOf(procedure)})?`,
-            ] as const;
-          }),
-          indent: `${INDENT}${INDENT}`,
+      ...statementOf('let outbound = ', {
+        value: recordValueOf(outbound, {
+          fields: [
+            ...servedSide.commands.map((procedure) => {
+              return [
+                askOf(procedure),
+                `service.command_of(&procedures.${fieldOf(procedure)})?`,
+              ] as const;
+            }),
+            [
+              'notify',
+              recordValueOf(`${name}Notifiers`, {
+                fields: servedSide.notifying.map((procedure) => {
+                  return [
+                    fieldOf(procedure),
+                    `service.notifier_of(&procedures.${fieldOf(procedure)})?`,
+                  ] as const;
+                }),
+                indent: `${at}${INDENT}`,
+              }).join('\n'),
+            ],
+          ],
+          indent: at,
         }),
-        indent: `${INDENT}${INDENT}`,
-      }),
-      ...statementOf('let notify = ', {
-        value: recordValueOf(`${name}Notifiers`, {
-          fields: notifying.map((procedure) => {
-            return [
-              fieldOf(procedure),
-              `service.notifier_of(&procedures.${fieldOf(procedure)})?`,
-            ] as const;
-          }),
-          indent: `${INDENT}${INDENT}`,
-        }),
-        indent: `${INDENT}${INDENT}`,
+        indent: at,
       }),
       '',
       `${INDENT}${INDENT}Ok(Self {`,
       `${INDENT}${INDENT}${INDENT}procedures,`,
       `${INDENT}${INDENT}${INDENT}service,`,
-      `${INDENT}${INDENT}${INDENT}command,`,
-      `${INDENT}${INDENT}${INDENT}notify,`,
+      `${INDENT}${INDENT}${INDENT}outbound,`,
       `${INDENT}${INDENT}})`,
       `${INDENT}}`,
       '',
-      `${INDENT}/// The requester of each command, made as the service is offered.`,
+      `${INDENT}/// What it sends: to every subscriber, or to the connections a helper names.`,
       `${INDENT}#[must_use]`,
-      `${INDENT}pub const fn command(&self) -> &${name}Commands {`,
-      `${INDENT}${INDENT}&self.command`,
+      `${INDENT}pub fn outbound(&self) -> ${outbound} {`,
+      `${INDENT}${INDENT}self.outbound.clone()`,
       `${INDENT}}`,
       '',
-      `${INDENT}/// Notifies each procedure's subscribers.`,
+      `${INDENT}/// ${NOTIFY_DOC}`,
       `${INDENT}#[must_use]`,
       `${INDENT}pub const fn notify(&self) -> &${name}Notifiers {`,
-      `${INDENT}${INDENT}&self.notify`,
+      `${INDENT}${INDENT}self.outbound.notify()`,
       `${INDENT}}`,
-      ...answering.flatMap((procedure) => {
+      ...HELPERS.flatMap((helper) => {
+        return helperOf(helper, [`${at}self.outbound.${helper.name}(${helper.argument})`]);
+      }),
+      ...setOf(servedSide.answered, 'Resolvers'),
+      ...servedSide.answered.flatMap((procedure) => {
         return registrationOf(procedure, {
           summary:
             procedure.procedureKind === 'notifies'
@@ -1053,10 +1179,10 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
     );
   }
 
-  if (calledPick !== undefined) {
+  if (calledSide !== undefined) {
     // * the client: a requester of each procedure its server answers, by its name
     const client = `${name}Client`;
-    const built = builtOverOf(called);
+    const built = builtOverOf(calledSide.held);
 
     lines.push(
       '',
@@ -1091,13 +1217,13 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
       `${INDENT}${INDENT}let procedures = ${procedures}::get()?;`,
       `${INDENT}${INDENT}let mut layer = ::bead::ServiceClientOptions::default();`,
       '',
-      ...(notified.length === 0
+      ...(calledSide.notifying.length === 0
         ? []
         : [
             `${INDENT}${INDENT}let windows = options.windows.clone().unwrap_or_default();`,
             `${INDENT}${INDENT}let mut given = ::std::collections::BTreeMap::new();`,
             '',
-            ...notified.flatMap((procedure) => {
+            ...calledSide.notifying.flatMap((procedure) => {
               return [
                 `${INDENT}${INDENT}if let Some(window) = windows.${fieldOf(procedure)} {`,
                 `${INDENT}${INDENT}${INDENT}given.insert(${literalOf(procedure.procedureName)}.to_owned(), window);`,
@@ -1116,7 +1242,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
       }),
       ...statementOf('let request = ', {
         value: recordValueOf(`${name}Requesters`, {
-          fields: answered.map((procedure) => {
+          fields: calledSide.answered.map((procedure) => {
             const descriptor =
               procedure.procedureKind === 'notifies'
                 ? `procedures.${fieldOf(procedure)}.descriptor()`
@@ -1130,7 +1256,7 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
       }),
       ...statementOf('let notifications = ', {
         value: recordValueOf(`${name}Notifications`, {
-          fields: notified.map((procedure) => {
+          fields: calledSide.notifying.map((procedure) => {
             return [
               fieldOf(procedure),
               `service.notification_of(&procedures.${fieldOf(procedure)})?`,
@@ -1160,7 +1286,8 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
       `${INDENT}pub const fn notifications(&self) -> &${name}Notifications {`,
       `${INDENT}${INDENT}&self.notifications`,
       `${INDENT}}`,
-      ...answeredCommands.flatMap((procedure) => {
+      ...setOf(calledSide.commands, 'CommandResolvers'),
+      ...calledSide.commands.flatMap((procedure) => {
         return registrationOf(procedure, {
           summary: `Registers the resolver of the command \`${procedure.procedureName}\`, which it answers.`,
           through: 'on',

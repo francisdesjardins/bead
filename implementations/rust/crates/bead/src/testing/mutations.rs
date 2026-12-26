@@ -2,7 +2,7 @@
 //!
 //! One generator, the same on every side (decision 0006), so a seed draws the same inputs from the
 //! same seeds wherever it runs. The TypeScript side's twin is
-//! `src/router/shared/__tests__/mutations.ts`, the C# side's `tests/Shared/Mutations.cs`.
+//! `src/envelope/__tests__/mutations.ts`, the C# side's `tests/Shared/Mutations.cs`.
 //!
 //! The seeds are ordered by their SHA-1, which no walk of a JSON object can change; each twin
 //! asserts their count, the SHA-256 of their hexadecimal a line each, and the SHA-256 of the first

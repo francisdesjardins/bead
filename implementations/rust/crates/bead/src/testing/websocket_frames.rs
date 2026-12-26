@@ -13,7 +13,7 @@ use tungstenite::error::{CapacityError, Error, ProtocolError};
 use tungstenite::protocol::frame::FrameSocket;
 use tungstenite::protocol::{Message, Role, WebSocket, WebSocketConfig};
 
-use crate::websocket::meter::{FrameMeter, FrameMeterOptions, Handed, MeterVerdict};
+use crate::websocket::frame_meter::{FrameMeter, FrameMeterOptions, Handed, MeterVerdict};
 
 /// The largest message both readers read.
 pub const MAXIMUM_MESSAGE_BYTES: u64 = 1 << 20;

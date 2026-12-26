@@ -8,10 +8,11 @@ use bead::internal::connect_target::connect_target_of;
 use bead::internal::url_host::tls_server_name_of;
 use bead::internal::url_path::{pathname_of, pathname_refusal_of};
 use bead::internal::{
-    LARGEST_PACKET_SIZE, LARGEST_REMAINING_LENGTH, MAXIMUM_DETAIL_BYTES, MqttPacket, MqttPublish,
-    MqttPublishShapeOptions, MqttReading, ReadEnvelopeOptions, ReadHeader, header_bytes_of,
-    largest_payload, publish_bytes, read_envelope, read_failure, read_header, read_packet,
-    read_prefix, verify_jwt, write_envelope, write_header, write_publish,
+    JwtAgainst, JwtSessionIdentifier, JwtVerdict, LARGEST_PACKET_SIZE, LARGEST_REMAINING_LENGTH,
+    MAXIMUM_DETAIL_BYTES, MqttPacket, MqttPublish, MqttPublishShapeOptions, MqttReading,
+    ReadEnvelopeOptions, ReadHeader, header_bytes_of, largest_payload, publish_bytes,
+    read_envelope, read_failure, read_header, read_packet, read_prefix, verify_jwt, write_envelope,
+    write_header, write_publish,
 };
 use bead::json::JsonRefusal;
 use bead::testing::instants;
@@ -22,10 +23,7 @@ use bead::testing::vectors::{
     FailureRefusalVector, FailureVector, HeaderVector, PathnameRefusalVector, PathnameVector,
     PrefixVector, ReadVector, RefusalVector,
 };
-use bead::{
-    Failure, FailureOrigin, FailureScope, JwtAgainst, JwtAlgorithm, JwtKey, JwtSessionIdentifier,
-    JwtVerdict, RouterSide, json,
-};
+use bead::{Failure, FailureOrigin, FailureScope, JwtAlgorithm, JwtKey, RouterSide, json};
 use std::sync::Arc;
 
 use bead::internal::Envelope;
@@ -802,7 +800,7 @@ async fn refused_credential(vector: &CredentialRefusalVector) -> Result<(), Fail
             RequestResolverDependencies::new(JsonCodec, JsonCodec),
         )?
         .on(Arc::new(|request, response: bead::Response<JsonCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))?;
 
     let (first, second): (ConnectionHandle, ConnectionHandle) =

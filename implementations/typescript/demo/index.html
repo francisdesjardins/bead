@@ -16,7 +16,7 @@
     <script src="skin/theme.js"></script>
     <link rel="stylesheet" href="skin/tokens.system.css" />
     <link rel="stylesheet" href="skin/tokens.skin.base.css" />
-    <link rel="stylesheet" href="skin/tokens.system.overrides.css" />
+    <link rel="stylesheet" href="skin/tokens.overrides.css" />
     <link rel="stylesheet" href="skin/tokens.skin.css" />
     <link rel="stylesheet" href="skin/chrome.css" />
     <style>
@@ -1922,7 +1922,7 @@
       </span>
     </header>
 
-    <div class="strip" role="region" aria-label="The demo’s connection">
+    <div class="strip" role="region" aria-label="The demo's connection">
       <div class="strip-row">
         <button
           type="button"
@@ -2423,25 +2423,25 @@ What it answers shows once the sign-up is sent.</pre>
                   aria-controls="sides-panel"
                   data-role="resolvers"
                 >
-                  Its resolvers
+                  Its resolver
                 </button>
                 <button
-                  id="sides-serving"
+                  id="sides-calls"
                   type="button"
                   role="tab"
                   aria-controls="sides-panel"
-                  data-role="serving"
+                  data-role="calls"
                 >
-                  Its server
+                  Its calls
                 </button>
                 <button
-                  id="sides-calling"
+                  id="sides-main"
                   type="button"
                   role="tab"
                   aria-controls="sides-panel"
-                  data-role="calling"
+                  data-role="main"
                 >
-                  Its client
+                  Its main
                 </button>
               </div>
               <div
@@ -2638,8 +2638,12 @@ What it answers shows once the sign-up is sent.</pre>
             <ol id="envelopes-log"></ol>
           </div>
           <p class="wire-note">
-            Newest first: → goes out, ← comes in. The console and the DevTools extension follow
-            every call too: see <a href="#code" data-go-deeper>Code › Go deeper</a>.
+            Newest first: → goes out, ← comes in. The console and the
+            <a
+              href="https://chromewebstore.google.com/detail/bead-devtools/pdlhlgpjgmcckfahnhmankffnpjkgplc"
+              >DevTools extension</a
+            >
+            follow every call too: see <a href="#code" data-go-deeper>Code › Go deeper</a>.
           </p>
         </div>
       </aside>

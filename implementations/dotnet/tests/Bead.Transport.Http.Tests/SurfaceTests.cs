@@ -40,14 +40,6 @@ public sealed class SurfaceTests
     // every function of a type, whatever its access
     private const BindingFlags Everything = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
 
-    // ! the functions past the parameter rule, each with its reason: the list may only shrink, a
-    // function leaving it as it meets the rule
-    private static readonly Dictionary<string, string> PastTheParameterRule = new()
-    {
-        ["Bead.Transcoding.HttpVariable..ctor(FieldPath, Start, End)"] =
-            "one concept with the TypeScript side's IVariable, on two rows of its own: its family, the transcoding entry's templates, variables, segments and readings, moves once, its name, members and construction together (0047)",
-    };
-
     // ! the tuples of three elements or more the functions of each assembly take, its internal and
     // private ones among them, by its name, an assembly not named taking none: each pin may only
     // fall, lowered with the count, so a site leaves it by a record of the call and none joins it
@@ -77,7 +69,6 @@ public sealed class SurfaceTests
 
     // helpers
 
-    // every public type, of every assembly
     private static IEnumerable<Type> PublicTypes()
     {
         return Assemblies.SelectMany((assembly) =>
@@ -92,7 +83,6 @@ public sealed class SurfaceTests
         return type.Name.Split('`')[0].EndsWith("Options", StringComparison.Ordinal);
     }
 
-    // every public options record
     private static IEnumerable<Type> OptionsRecords()
     {
         return PublicTypes().Where(IsOptions);
@@ -500,27 +490,10 @@ public sealed class SurfaceTests
     public void Takes_two_parameters_at_most_then_one_options_record_last()
     {
         var functions = PublicTypes().SelectMany(FunctionsOf).ToList();
-        var judged = functions.Select(ParametersJudged).OfType<string>().ToList();
-        var off = judged.Where((verdict) =>
-        {
-            return !PastTheParameterRule.Keys.Any((listed) =>
-            {
-                return verdict.StartsWith($"{listed}:", StringComparison.Ordinal);
-            });
-        });
-
-        // * a function listed that meets the rule leaves the list
-        var met = PastTheParameterRule.Keys.Where((listed) =>
-        {
-            return !judged.Any((verdict) =>
-            {
-                return verdict.StartsWith($"{listed}:", StringComparison.Ordinal);
-            });
-        });
+        var off = functions.Select(ParametersJudged).OfType<string>();
 
         Assert.NotEmpty(functions);
         Assert.Empty(off);
-        Assert.Empty(met);
     }
 
     [Fact]

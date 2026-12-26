@@ -11,7 +11,7 @@ public interface IServerTransport : IRouterServerTransport
     /// <summary>
     /// The type every handle it draws begins with, one of <see cref="TransportTypes"/> (spec 15.1),
     /// which tells its connections from another type's; none for one whose handles are of several
-    /// types, a <see cref="JoinedServerTransport"/>'s, which no join takes.
+    /// types, a <see cref="JoinedTransportServer"/>'s, which no join takes.
     /// </summary>
     string? Type { get; }
 
@@ -50,7 +50,7 @@ public interface IServerTransport : IRouterServerTransport
     /// <summary>
     /// What went wrong on a connection, with its handle, as spec 9.0 reports an error: what a
     /// listener of its events threw, the transport going on as if it returned (spec 15.1), or what
-    /// broke a connection's socket; with the empty handle for a throw of a <see cref="Refusal"/>
+    /// broke a connection's socket; with no handle for a throw of a <see cref="Refusal"/>
     /// listener, which names no connection. The routers forward none of it to their own error, so
     /// an application hears it here, whichever transport it built. A transport that reports nothing
     /// never raises it, as this default.
@@ -59,7 +59,7 @@ public interface IServerTransport : IRouterServerTransport
         "Naming",
         "CA1716:Identifiers should not match keywords",
         Justification = "each transport's event is Error, as every router's and the TypeScript side's error: one word, one meaning (0003)")]
-    event Action<Exception, string>? Error
+    event Action<Exception, string?>? Error
     {
         add
         {
@@ -79,7 +79,13 @@ public interface IServerTransport : IRouterServerTransport
         return CloseConnection(connectionHandle);
     }
 
-    /// <summary>Closes every connection, and stops listening: the TypeScript side's <c>stop</c>.</summary>
+    /// <summary>
+    /// Closes every connection, and stops listening: the TypeScript side's <c>stop</c>. A server calls
+    /// it as it is disposed on a transport that is no <see cref="IAsyncDisposable"/>. One that is has
+    /// its dispose called and not this, so its dispose stops it first. A transport that awaits its
+    /// server's dispose from its own waits on itself: give that server a transport object with no
+    /// dispose.
+    /// </summary>
     Task Shutdown();
 
     /// <summary>
@@ -191,6 +197,9 @@ public sealed class Server<TData> : IBeadServer<TData>
     private readonly TimeSpan _connectionInactivityTimeout;
     private readonly TimeProvider _clock;
 
+    // its clock, what a timer throws as it is let go of told on its router's Error
+    private readonly TimeProvider _timing;
+
     // the connections the transport holds: only these keep a session; this server hears of each
     // before its router does, and forgets it first
     private readonly HashSet<string> _connections = [];
@@ -203,6 +212,9 @@ public sealed class Server<TData> : IBeadServer<TData>
 
     // the listens each connection holds: a second comes before the first it replaces ends
     private readonly Dictionary<string, int> _listens = [];
+
+    // what its dispose gives, kept for a later one; set, it marks the server disposed
+    private Task? _disposed;
 
     /// <summary>
     /// A server over <paramref name="transport"/>, its layers built in order, all on its transport's
@@ -221,12 +233,18 @@ public sealed class Server<TData> : IBeadServer<TData>
             options?.ConnectionInactivityTimeout ?? Timeout.InfiniteTimeSpan);
 
         _clock = Clocks.Of((options?.Clock, transport.Clock), ("a server", "its transport"));
+        _timing = new GuardedClock(_clock, (reason) =>
+        {
+            ReportListener(reason, null);
+        });
 
         var sessions = options?.Sessions ?? new SessionManagerOptions();
 
         Sessions = new SessionManager<TData>(sessions with
         {
             Clock = Clocks.Of((sessions.Clock, _clock), ("a server's session manager", "its server")),
+
+            Report = ReportListener,
         });
         RequireSession = new BeforeRequest(
             (request) =>
@@ -279,6 +297,10 @@ public sealed class Server<TData> : IBeadServer<TData>
                     ResolverScheduler = options?.ResolverScheduler,
                     Scheduler = options?.Scheduler,
                     SessionTokenOf = Sessions.SessionTokenOf,
+                    ConnectionSessionOf = (connectionHandle) =>
+                    {
+                        return Sessions.Get(connectionHandle) is { } session ? new CallSession { Data = session.Data } : null;
+                    },
                     SessionOf = (request, _) =>
                     {
                         // in the turn it came: its token read at once with its data, so a session
@@ -409,19 +431,101 @@ public sealed class Server<TData> : IBeadServer<TData>
     /// </summary>
     public BeforeRequest ShareLegBSession { get; }
 
-    /// <summary>Follows its transport no more, disposes its router and its sessions, then stops its transport.</summary>
-    public async ValueTask DisposeAsync()
+    /// <summary>
+    /// Disposes its router, follows its transport no more and disposes its sessions, then disposes its
+    /// transport, or stops it where it has no dispose. A step that fails keeps no other from its end,
+    /// and the first failure is what it gives. Where its router was disposed before it, that is what
+    /// the router's dispose threw. A later dispose settles with the first and gives its outcome. A
+    /// transport that waits for it while a listener is taken off waits on itself.
+    /// </summary>
+    public ValueTask DisposeAsync()
     {
-        Transport.Connection -= OnConnection;
-        Transport.Message -= OnMessage;
-        Transport.Listen -= OnListen;
-        Transport.Close -= OnClose;
+        // ! ahead of the gate, by every dispose: a call made once any of them returned fails unsent
+        Router.MarkDisposed();
+
+        var disposing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        lock (_gate)
+        {
+            if (_disposed is { } shared)
+            {
+                return new ValueTask(shared);
+            }
+
+            _disposed = disposing.Task;
+        }
+
+        _ = Disposing(disposing);
+
+        return new ValueTask(disposing.Task);
+    }
+
+    // its dispose's body, run once, outside its gate, since no later dispose runs a step again. Its
+    // router first, put on its transport last: a close told meanwhile still ends its session here. The
+    // router's teardown, posted to its scheduler, has run before the transport is disposed: what it
+    // forgot keeps no timer past it
+    private async Task Disposing(TaskCompletionSource disposed)
+    {
+        Exception? failure = null;
+
+        try
+        {
+            await Steps.AwaitEach([DisposeRouter, Unfollow, UnfollowSessions, ForgetAll, DisposeSessions, WhenRouterDisposed, DisposeTransport]);
+        }
+        catch (Exception reason)
+        {
+            failure = reason;
+        }
+
+        // ! read last, the router's first dispose over: one made by another threw to its own caller
+        failure = Router.DisposeFailure ?? failure;
+
+        if (failure is null)
+        {
+            disposed.SetResult();
+        }
+        else
+        {
+            disposed.SetException(failure);
+        }
+    }
+
+    private Task Unfollow()
+    {
+        Steps.RunEach(
+            () =>
+            {
+                Transport.Connection -= OnConnection;
+            },
+            () =>
+            {
+                Transport.Message -= OnMessage;
+            },
+            () =>
+            {
+                Transport.Listen -= OnListen;
+            },
+            () =>
+            {
+                Transport.Close -= OnClose;
+            });
+
+        return Task.CompletedTask;
+    }
+
+    private Task UnfollowSessions()
+    {
         Sessions.Created -= OnSessionCreated;
         Sessions.Updated -= OnSessionStored;
         Sessions.Deleted -= OnSessionDeleted;
         Sessions.ConnectionInactivityTimeoutReached -= OnConnectionInactive;
         Sessions.SessionInactivityTimeoutReached -= OnSessionInactive;
 
+        return Task.CompletedTask;
+    }
+
+    private Task ForgetAll()
+    {
         lock (_gate)
         {
             foreach (var timer in _idle.Values)
@@ -435,20 +539,39 @@ public sealed class Server<TData> : IBeadServer<TData>
             _closing.Clear();
         }
 
-        // the reverse of the order they were built in; the router's teardown, posted to its
-        // scheduler, has run before the transport stops: what it forgot keeps no timer past it. The
-        // transport stops whatever that teardown does
+        return Task.CompletedTask;
+    }
+
+    private Task DisposeRouter()
+    {
         Router.Dispose();
+
+        return Task.CompletedTask;
+    }
+
+    private Task DisposeSessions()
+    {
         Sessions.Dispose();
 
-        try
-        {
-            await Router.WhenDisposed;
-        }
-        finally
-        {
-            await Transport.Shutdown();
-        }
+        return Task.CompletedTask;
+    }
+
+    private Task WhenRouterDisposed()
+    {
+        return Router.WhenDisposed;
+    }
+
+    // a transport's dispose stops it first, so it is asked that alone
+    private Task DisposeTransport()
+    {
+        return Transport is IAsyncDisposable disposable ? disposable.DisposeAsync().AsTask() : Transport.Shutdown();
+    }
+
+    // what a listener of the sessions' events threw. ! The router is built after the sessions, so it
+    // is read here, as a listener throws, never as they are built
+    private void ReportListener(Exception reason, string? connectionHandle)
+    {
+        Router.Report(reason, connectionHandle);
     }
 
     private void StopWaiting(string connectionHandle)
@@ -518,18 +641,64 @@ public sealed class Server<TData> : IBeadServer<TData>
     {
         lock (_gate)
         {
-            _idle.GetValueOrDefault(connectionHandle)?.Dispose();
-            _idle[connectionHandle] = _connectionInactivityTimeout == Timeout.InfiniteTimeSpan || _listens.ContainsKey(connectionHandle)
-                ? null
-                : _clock.CreateTimer(
-                    (_) =>
-                    {
-                        Close(connectionHandle);
-                    },
-                    null,
-                    _connectionInactivityTimeout,
-                    Timeout.InfiniteTimeSpan);
+            if (_disposed is not null)
+            {
+                return;
+            }
+
+            var replaced = _idle.GetValueOrDefault(connectionHandle);
+            ITimer? armed = null;
+
+            // armed before the one it replaces stops: a refusal leaves that one to bound the silence
+            try
+            {
+                armed = _connectionInactivityTimeout == Timeout.InfiniteTimeSpan || _listens.ContainsKey(connectionHandle)
+                    ? null
+                    : _timing.CreateTimer(
+                        (_) =>
+                        {
+                            // ! its clock may not have let go of one replaced, forgotten or left by the
+                            // dispose: it closes nothing
+                            lock (_gate)
+                            {
+                                if (armed is null || !ReferenceEquals(_idle.GetValueOrDefault(connectionHandle), armed))
+                                {
+                                    return;
+                                }
+                            }
+
+                            Close(connectionHandle);
+                        },
+                        null,
+                        _connectionInactivityTimeout,
+                        Timeout.InfiniteTimeSpan);
+            }
+            catch (Exception reason)
+            {
+                Router.Report(reason, connectionHandle);
+
+                if (replaced is null)
+                {
+                    CloseLater(connectionHandle);
+                }
+
+                return;
+            }
+
+            replaced?.Dispose();
+            _idle[connectionHandle] = armed;
         }
+    }
+
+    // ! closed in a turn of the router's, behind the report and behind the event that met the
+    // refusal: a transport may tell its close within the call that asks for it, and the router would
+    // keep a connection that is gone. Safe under the gate, since it posts alone
+    private void CloseLater(string connectionHandle)
+    {
+        Router.Post(() =>
+        {
+            Close(connectionHandle);
+        });
     }
 
     // a session's connection timer, stopped while a listen is held; its session timer runs on
@@ -543,7 +712,16 @@ public sealed class Server<TData> : IBeadServer<TData>
     {
         if (Sessions.Get(connectionHandle) is { } session)
         {
-            Sessions.ResetConnectionInactivityTimeout(session, session.ConnectionInactivityTimeout ?? Timeout.InfiniteTimeSpan);
+            // the listen stopped its timer: refused another, nothing bounds its silence
+            try
+            {
+                Sessions.ResetConnectionInactivityTimeout(session, session.ConnectionInactivityTimeout ?? Timeout.InfiniteTimeSpan);
+            }
+            catch (Exception reason)
+            {
+                Router.Report(reason, connectionHandle);
+                CloseLater(connectionHandle);
+            }
 
             return;
         }
@@ -555,6 +733,11 @@ public sealed class Server<TData> : IBeadServer<TData>
     {
         lock (_gate)
         {
+            if (_disposed is not null)
+            {
+                return;
+            }
+
             _connections.Add(connectionHandle);
         }
 
@@ -566,10 +749,27 @@ public sealed class Server<TData> : IBeadServer<TData>
     {
         lock (_gate)
         {
+            if (_disposed is not null)
+            {
+                return;
+            }
+
             _connections.Add(connectionHandle);
         }
 
-        if (!Sessions.Touch(connectionHandle))
+        var isTouched = true;
+
+        // a refusal leaves the session's timers as they were, to bound it: the connection stays
+        try
+        {
+            isTouched = Sessions.Touch(connectionHandle);
+        }
+        catch (Exception reason)
+        {
+            Router.Report(reason, connectionHandle);
+        }
+
+        if (!isTouched)
         {
             Wait(connectionHandle);
 

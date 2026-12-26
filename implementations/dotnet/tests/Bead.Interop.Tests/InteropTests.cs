@@ -31,10 +31,11 @@ namespace Bead.Interop.Tests;
 /// (<c>node tools/amqp-broker.mjs run -- dotnet test</c>), or fail where <c>BEAD_AMQP_REQUIRED=1</c>.
 /// Against the Rust server too, over WebSocket and over HTTP, the cases of the trait
 /// <c>server=Rust</c>, where <c>BEAD_INTEROP_RUST_SERVER</c> names its built binary; skipped,
-/// saying so, where it names none. Over MQTT 5 as well, where both it and <c>BEAD_MQTT_URL</c> are
-/// given: the Rust server's participant <c>rs-server</c>, linked with the run's password, serves
-/// <c>interop-rs</c>, which <c>cs-client</c> calls, and <c>interop-both</c> in the group; those cases
-/// carry <c>transport=MQTT</c> too, and are skipped, saying so, where either is missing.
+/// saying so, where it names none, or failed where the interop is required. Over MQTT 5 as well,
+/// where both it and <c>BEAD_MQTT_URL</c> are given: the Rust server's participant <c>rs-server</c>,
+/// linked with the run's password, serves <c>interop-rs</c>, which <c>cs-client</c> calls, and
+/// <c>interop-both</c> in the group; those cases carry <c>transport=MQTT</c> too, and are skipped,
+/// saying so, where either is missing.
 /// </summary>
 public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTests.MqttSide mqtt, InteropTests.AmqpSide amqp, InteropTests.RustServer rust) : IClassFixture<InteropTests.MqttSide>, IClassFixture<InteropTests.AmqpSide>
 {
@@ -120,12 +121,15 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         }
     }
 
-    /// <summary>Whether the interop runs against the Rust server: <c>BEAD_INTEROP_RUST_SERVER</c> names one.</summary>
+    /// <summary>
+    /// Whether the interop runs against the Rust server: <c>BEAD_INTEROP_RUST_SERVER</c> names one,
+    /// or the interop is required, and then a run given none fails.
+    /// </summary>
     public static bool IsRustInterop
     {
         get
         {
-            return RustServer.Path is not null;
+            return RustServer.Path is not null || IsRequired;
         }
     }
 
@@ -167,7 +171,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
 
     // a requester no generated client holds: a procedure or a service its server lacks, or a payload
     // that is not JSON, through the service manager's own accessor
-    private static Func<JsonElement, BoundCall<JsonElement>> RequesterOf(Connected client, (Procedure Procedure, IRequestSerializerClient<JsonElement, JsonElement>? Serializer) asked)
+    private static Request<JsonElement, JsonElement> RequesterOf(Connected client, (Procedure Procedure, IRequestSerializerClient<JsonElement, JsonElement>? Serializer) asked)
     {
         return client.Services.GetRequest(
             asked.Procedure,
@@ -181,7 +185,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
 
         for (var tries = 0; tries < 40 && counted != count; tries += 1)
         {
-            counted = (await client.Interop.Cancellations(JsonOf("null"))().WaitAsync(Patience, Cancelled)).GetInt32();
+            counted = (await client.Interop.Cancellations(JsonOf("null")).WaitAsync(Patience, Cancelled)).GetInt32();
 
             if (counted != count)
             {
@@ -286,8 +290,8 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
     {
         await using var client = await ConnectedOver(transport);
 
-        Assert.Equal("{\"a\":[1,\"two\",null]}", (await client.Interop.Echo(JsonOf("{\"a\":[1,\"two\",null]}"))().WaitAsync(Patience, Cancelled)).GetRawText());
-        Assert.Equal(new string('x', 1_000), (await client.Interop.Bytes(JsonOf("{\"length\":1000}"))().WaitAsync(Patience, Cancelled)).GetString());
+        Assert.Equal("{\"a\":[1,\"two\",null]}", (await client.Interop.Echo(JsonOf("{\"a\":[1,\"two\",null]}")).WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal(new string('x', 1_000), (await client.Interop.Bytes(JsonOf("{\"length\":1000}")).WaitAsync(Patience, Cancelled)).GetString());
     }
 
     // the two codecs read each other's bytes: each side writes its members sorted, in UTF-8
@@ -304,7 +308,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         await using var client = await ConnectedOver(transport);
 
         var value = JsonOf("{\"z\":\"Jos\u00E9 \U0001F600\",\"a\":[1e21,0.000001]}");
-        var echoed = await client.Interop.Echo(value)().WaitAsync(Patience, Cancelled);
+        var echoed = await client.Interop.Echo(value).WaitAsync(Patience, Cancelled);
 
         Assert.True(JsonElement.DeepEquals(value, echoed), echoed.GetRawText());
     }
@@ -321,8 +325,8 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         await using var client = await ConnectedOver(transport);
 
         var text = new string('x', 3 * 1_048_576);
-        var echoed = await client.Interop.Echo(JsonOf($"\"{text}\""))().WaitAsync(Patience, Cancelled);
-        var sent = await client.Interop.Bytes(JsonOf("{\"length\":3145728}"))().WaitAsync(Patience, Cancelled);
+        var echoed = await client.Interop.Echo(JsonOf($"\"{text}\"")).WaitAsync(Patience, Cancelled);
+        var sent = await client.Interop.Bytes(JsonOf("{\"length\":3145728}")).WaitAsync(Patience, Cancelled);
 
         // compared, not diffed: three mebibytes would bury a failure
         Assert.True(echoed.GetString() == text);
@@ -343,7 +347,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
 
         var failure = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return client.Interop.Fail(JsonOf("null"))().WaitAsync(Patience, Cancelled);
+            return client.Interop.Fail(JsonOf("null")).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal(7, failure.Code);
@@ -365,11 +369,11 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
     {
         await using var client = await ConnectedOver(transport);
 
-        async Task<FailureException> FailureOf(BoundCall<JsonElement> requester)
+        async Task<FailureException> FailureOf(Task<JsonElement> call)
         {
             return await Assert.ThrowsAsync<FailureException>(() =>
             {
-                return requester().WaitAsync(Patience, Cancelled);
+                return call.WaitAsync(Patience, Cancelled);
             });
         }
 
@@ -401,7 +405,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
 
         var failure = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return client.Interop.Checked(JsonOf("{\"names\":[\"ab\",\"\",\"abcd\"]}"))().WaitAsync(Patience, Cancelled);
+            return client.Interop.Checked(JsonOf("{\"names\":[\"ab\",\"\",\"abcd\"]}")).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal((ushort)ProtocolCode.PayloadInvalid, failure.Code);
@@ -427,7 +431,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
     {
         await using var client = await ConnectedOver(transport);
 
-        Assert.Equal(2, (await client.Interop.Checked(JsonOf("{\"names\":[\"a\",\"bc\"]}"))().WaitAsync(Patience, Cancelled)).GetInt32());
+        Assert.Equal(2, (await client.Interop.Checked(JsonOf("{\"names\":[\"a\",\"bc\"]}")).WaitAsync(Patience, Cancelled)).GetInt32());
     }
 
     [Theory(Skip = Reason, SkipUnless = nameof(IsInterop))]
@@ -442,11 +446,11 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
     {
         await using var client = await ConnectedOver(transport);
         using var source = new CancellationTokenSource();
-        var slow = client.Interop.Slow(JsonOf("{\"milliseconds\":3600000}"))(new RequestOptions { CancellationToken = source.Token });
+        var slow = client.Interop.Slow(JsonOf("{\"milliseconds\":3600000}"), new RequestOptions { CancellationToken = source.Token });
 
         // a call after it answered: the server has it, where its cancel must find it — by the
         // socket's order, or by the handler's
-        await client.Interop.Echo(JsonOf("null"))().WaitAsync(Patience, Cancelled);
+        await client.Interop.Echo(JsonOf("null")).WaitAsync(Patience, Cancelled);
         await source.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
         {
@@ -469,7 +473,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
 
         await Assert.ThrowsAsync<TimeoutException>(() =>
         {
-            return client.Interop.Slow(JsonOf("{\"milliseconds\":3600000}"))(new RequestOptions { Timeout = TimeSpan.FromMilliseconds(200) })
+            return client.Interop.Slow(JsonOf("{\"milliseconds\":3600000}"), new RequestOptions { Timeout = TimeSpan.FromMilliseconds(200) })
                 .WaitAsync(Patience, Cancelled);
         });
         Assert.Equal(1, await CancellationsReaching(client, 1));
@@ -489,7 +493,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
 
         InteropHandlers.OfferClient(client.Interop);
 
-        Assert.Equal("\"noon\"", (await client.Interop.Ask(JsonOf("null"))().WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("\"noon\"", (await client.Interop.Ask(JsonOf("null")).WaitAsync(Patience, Cancelled)).GetRawText());
     }
 
     [Theory(Skip = Reason, SkipUnless = nameof(IsInterop))]
@@ -514,10 +518,10 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
             }
 
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
-        await client.Interop.Tick(JsonOf("{\"value\":1}"))().WaitAsync(Patience, Cancelled);
-        await client.Interop.Tick(JsonOf("{\"value\":2}"))().WaitAsync(Patience, Cancelled);
+        await client.Interop.Tick(JsonOf("{\"value\":1}")).WaitAsync(Patience, Cancelled);
+        await client.Interop.Tick(JsonOf("{\"value\":2}")).WaitAsync(Patience, Cancelled);
         await Heard(heard, [1, 2]);
     }
 
@@ -546,10 +550,10 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
 
                 return heard.Count == 1 ? holding.Task : Task.CompletedTask;
             }
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
-        await client.Interop.Tick(JsonOf("{\"value\":1}"))().WaitAsync(Patience, Cancelled);
-        await client.Interop.Tick(JsonOf("{\"value\":2}"))().WaitAsync(Patience, Cancelled);
+        await client.Interop.Tick(JsonOf("{\"value\":1}")).WaitAsync(Patience, Cancelled);
+        await client.Interop.Tick(JsonOf("{\"value\":2}")).WaitAsync(Patience, Cancelled);
         await Heard(heard, [1]);
         await Task.Delay(100, Cancelled);
         Assert.Equal([1], Snapshot(heard));
@@ -571,14 +575,14 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
 
         var refused = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return client.Interop.Whoami(JsonOf("null"))().WaitAsync(Patience, Cancelled);
+            return client.Interop.Whoami(JsonOf("null")).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal((ushort)ProtocolCode.SessionRequired, refused.Code);
-        Assert.Equal("\"ada\"", (await client.Interop.Login(JsonOf("{\"name\":\"ada\"}"))().WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("\"ada\"", (await client.Interop.Login(JsonOf("{\"name\":\"ada\"}")).WaitAsync(Patience, Cancelled)).GetRawText());
         Assert.Matches("^[A-Za-z0-9_-]{22}$", client.Router.SessionToken.ToString());
-        Assert.Equal("\"ada\"", (await client.Interop.Whoami(JsonOf("null"))().WaitAsync(Patience, Cancelled)).GetRawText());
-        Assert.Equal("null", (await client.Interop.Logout(JsonOf("null"))().WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("\"ada\"", (await client.Interop.Whoami(JsonOf("null")).WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("null", (await client.Interop.Logout(JsonOf("null")).WaitAsync(Patience, Cancelled)).GetRawText());
         Assert.Null(client.Router.SessionToken);
     }
 
@@ -596,23 +600,23 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
 
         var presenting = new RequestOptions { Credential = Credential.Opaque() };
 
-        async Task<string> Answered((Func<JsonElement, BoundCall<JsonElement>> Requester, string Payload) call)
+        async Task<string> Answered((Request<JsonElement, JsonElement> Requester, string Payload) call)
         {
-            return (await call.Requester(JsonOf(call.Payload))(presenting).WaitAsync(Patience, Cancelled)).GetRawText();
+            return (await call.Requester(JsonOf(call.Payload), presenting).WaitAsync(Patience, Cancelled)).GetRawText();
         }
 
-        async Task<FailureException> Refused(Func<JsonElement, BoundCall<JsonElement>> requester)
+        async Task<FailureException> Refused(Request<JsonElement, JsonElement> requester)
         {
             return await Assert.ThrowsAsync<FailureException>(() =>
             {
-                return requester(JsonOf("null"))(presenting).WaitAsync(Patience, Cancelled);
+                return requester(JsonOf("null"), presenting).WaitAsync(Patience, Cancelled);
             });
         }
 
         var before = await Refused(client.Interop.Login);
 
         Assert.Equal(((ushort)ProtocolCode.SessionRequired, FailureOrigin.Local), (before.Code, before.Origin));
-        Assert.Equal("\"ada\"", (await client.Interop.Login(JsonOf("{\"name\":\"ada\"}"))().WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("\"ada\"", (await client.Interop.Login(JsonOf("{\"name\":\"ada\"}")).WaitAsync(Patience, Cancelled)).GetRawText());
         Assert.Equal("\"ada\"", await Answered((client.Interop.Whoami, "null")));
         Assert.Equal("\"bob\"", await Answered((client.Interop.Login, "{\"name\":\"bob\"}")));
         Assert.Equal("\"bob\"", await Answered((client.Interop.Whoami, "null")));
@@ -635,11 +639,11 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
     {
         await using var client = await ConnectedOver(transport);
 
-        async Task<ushort> CodeOf(BoundCall<JsonElement> requester)
+        async Task<ushort> CodeOf(Task<JsonElement> call)
         {
             return (await Assert.ThrowsAsync<FailureException>(() =>
             {
-                return requester().WaitAsync(Patience, Cancelled);
+                return call.WaitAsync(Patience, Cancelled);
             })).Code;
         }
 
@@ -650,11 +654,11 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
 
         Assert.Equal((ushort)ProtocolCode.SessionRequired, await CodeOf(client.Interop.Whoami(JsonOf("null"))));
         Assert.Equal((ushort)ProtocolCode.ProcedureFailed, await CodeOf(client.Interop.Register(JsonOf("{\"destination\":41,\"timeout\":0}"))));
-        Assert.Equal("41", (await client.Interop.Register(JsonOf("{\"destination\":41,\"timeout\":1.5}"))().WaitAsync(Patience, Cancelled)).GetRawText());
-        Assert.Equal("true", (await client.Interop.Unregister(JsonOf("null"))().WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("41", (await client.Interop.Register(JsonOf("{\"destination\":41,\"timeout\":1.5}")).WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("true", (await client.Interop.Unregister(JsonOf("null")).WaitAsync(Patience, Cancelled)).GetRawText());
 
         // a session timeout given ends its session once past, rounded; silence counts it alone
-        Assert.Equal("\"ada\"", (await client.Interop.Login(JsonOf("{\"connectionTimeout\":2147483647,\"name\":\"ada\",\"sessionTimeout\":99.6}"))().WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("\"ada\"", (await client.Interop.Login(JsonOf("{\"connectionTimeout\":2147483647,\"name\":\"ada\",\"sessionTimeout\":99.6}")).WaitAsync(Patience, Cancelled)).GetRawText());
         // ! the other side's timer may not have fired on a loaded runner, and an ask that finds the
         // session still there counts afresh: ask again after each silence, until one ends it
         var code = (ushort)0;
@@ -665,7 +669,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
 
             try
             {
-                await client.Interop.Whoami(JsonOf("null"))().WaitAsync(Patience, Cancelled);
+                await client.Interop.Whoami(JsonOf("null")).WaitAsync(Patience, Cancelled);
             }
             catch (FailureException failure)
             {
@@ -688,16 +692,16 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
     {
         await using var client = await ConnectedOver(transport);
 
-        async Task<string> Answered(BoundCall<JsonElement> requester)
+        async Task<string> Answered(Task<JsonElement> call)
         {
-            return (await requester().WaitAsync(Patience, Cancelled)).GetRawText();
+            return (await call.WaitAsync(Patience, Cancelled)).GetRawText();
         }
 
-        async Task<ushort> CodeOf(BoundCall<JsonElement> requester)
+        async Task<ushort> CodeOf(Task<JsonElement> call)
         {
             return (await Assert.ThrowsAsync<FailureException>(() =>
             {
-                return requester().WaitAsync(Patience, Cancelled);
+                return call.WaitAsync(Patience, Cancelled);
             })).Code;
         }
 
@@ -769,12 +773,12 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         client.Router.Credential = Credential.Jwt($"{signingInput}.{System.Buffers.Text.Base64Url.EncodeToString(signature)}");
 
         // a login opens the connection's session, whatever the call presents
-        Assert.Equal("\"ada\"", (await client.Interop.Login(JsonOf("{\"name\":\"ada\"}"))().WaitAsync(Patience, Cancelled)).GetRawText());
-        Assert.Equal("\"grace\"", (await client.Interop.Whoami(JsonOf("null"))().WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("\"ada\"", (await client.Interop.Login(JsonOf("{\"name\":\"ada\"}")).WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("\"grace\"", (await client.Interop.Whoami(JsonOf("null")).WaitAsync(Patience, Cancelled)).GetRawText());
 
         var refused = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return client.Interop.Logout(JsonOf("null"))().WaitAsync(Patience, Cancelled);
+            return client.Interop.Logout(JsonOf("null")).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal(((ushort)ProtocolCode.AccessDenied, FailureOrigin.Peer), (refused.Code, refused.Origin));
@@ -782,7 +786,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         Assert.NotNull(client.Router.Credential);
 
         // the connection's session stays, a call presenting none running in it
-        Assert.Equal("\"ada\"", (await client.Interop.Whoami(JsonOf("null"))(new RequestOptions { Credential = Credential.None }).WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("\"ada\"", (await client.Interop.Whoami(JsonOf("null"), new RequestOptions { Credential = Credential.None }).WaitAsync(Patience, Cancelled)).GetRawText());
     }
 
     [Theory(Skip = Reason, SkipUnless = nameof(IsInterop))]
@@ -801,7 +805,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
             await using var bare = await ConnectedOver(transport);
             var none = await Assert.ThrowsAsync<FailureException>(() =>
             {
-                return bare.Interop.Whoami(JsonOf("null"))(new RequestOptions { Credential = Credential.Elsewhere("Interop sub=ada") }).WaitAsync(Patience, Cancelled);
+                return bare.Interop.Whoami(JsonOf("null"), new RequestOptions { Credential = Credential.Elsewhere("Interop sub=ada") }).WaitAsync(Patience, Cancelled);
             });
 
             Assert.Equal(((ushort)ProtocolCode.DestinationUnreachable, FailureOrigin.Local), (none.Code, none.Origin));
@@ -810,9 +814,9 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         // * the one place one side's client writes the field and the other side's server reads it
         await using var client = await ConnectedOver(transport, "Interop sub=ada");
 
-        var whoami = client.Interop.Whoami(JsonOf("null"));
+        var whoami = client.Interop.Whoami;
 
-        Assert.Equal("\"ada\"", (await whoami(new RequestOptions { Credential = Credential.Elsewhere("Interop sub=ada") }).WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("\"ada\"", (await whoami(JsonOf("null"), new RequestOptions { Credential = Credential.Elsewhere("Interop sub=ada") }).WaitAsync(Patience, Cancelled)).GetRawText());
 
         // over a broker, as over HTTP, each request carries its own (spec 15.22)
         if (transport is not (WebSocket or RustWebSocket))
@@ -823,7 +827,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         // over a WebSocket, those bytes alone: another credential fails before it goes
         var refused = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return whoami(new RequestOptions { Credential = Credential.Elsewhere("Interop sub=bob") }).WaitAsync(Patience, Cancelled);
+            return whoami(JsonOf("null"), new RequestOptions { Credential = Credential.Elsewhere("Interop sub=bob") }).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal(((ushort)ProtocolCode.DestinationUnreachable, FailureOrigin.Local), (refused.Code, refused.Origin));
@@ -848,7 +852,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
             var payload = $"{{\"index\":{index}}}";
 
             await each.Transport.Connect(new BrokerTransportClientConnectOptions { Server = "interop-both", CancellationToken = Cancelled });
-            Assert.Equal(payload, (await new InteropClient(each).Echo(JsonOf(payload))().WaitAsync(Patience, Cancelled)).GetRawText());
+            Assert.Equal(payload, (await new InteropClient(each).Echo(JsonOf(payload)).WaitAsync(Patience, Cancelled)).GetRawText());
         }
 
         // ! the count proves one group of a member of each side: two would hand each OPEN to both
@@ -868,8 +872,8 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
 
         try
         {
-            Assert.Equal("{\"copied\":true}", (await client.Interop.Echo(JsonOf("{\"copied\":true}"))().WaitAsync(Patience, Cancelled)).GetRawText());
-            Assert.Equal(new string('x', 10), (await client.Interop.Bytes(JsonOf("{\"length\":10}"))().WaitAsync(Patience, Cancelled)).GetString());
+            Assert.Equal("{\"copied\":true}", (await client.Interop.Echo(JsonOf("{\"copied\":true}")).WaitAsync(Patience, Cancelled)).GetRawText());
+            Assert.Equal(new string('x', 10), (await client.Interop.Bytes(JsonOf("{\"length\":10}")).WaitAsync(Patience, Cancelled)).GetString());
         }
         finally
         {
@@ -886,7 +890,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         var text = new string('y', 100_000);
 
         // compared, not diffed: a hundred thousand characters would bury a failure
-        Assert.True((await client.Interop.Echo(JsonOf($"\"{text}\""))().WaitAsync(Patience, Cancelled)).GetString() == text);
+        Assert.True((await client.Interop.Echo(JsonOf($"\"{text}\"")).WaitAsync(Patience, Cancelled)).GetString() == text);
     }
 
     [Theory]
@@ -905,7 +909,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
             closes.Enqueue(isClean);
         };
         await client.Transport.Connect(new BrokerTransportClientConnectOptions { Server = name, CancellationToken = Cancelled });
-        Assert.Equal("\"before\"", (await new InteropClient(client).Echo(JsonOf("\"before\""))().WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("\"before\"", (await new InteropClient(client).Echo(JsonOf("\"before\"")).WaitAsync(Patience, Cancelled)).GetRawText());
         link.Relay.Cut();
         await Until(() =>
         {
@@ -941,7 +945,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         await using var next = new Client<BrokerTransportClient>(link.Participant.Client());
 
         await next.Transport.Connect(new BrokerTransportClientConnectOptions { Server = name, CancellationToken = Cancelled });
-        Assert.Equal("\"after\"", (await new InteropClient(next).Echo(JsonOf("\"after\""))().WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("\"after\"", (await new InteropClient(next).Echo(JsonOf("\"after\"")).WaitAsync(Patience, Cancelled)).GetRawText());
     }
 
     // the C# client's link over a broker, MQTT 5's or AMQP 1.0's, whichever server it calls
@@ -1515,6 +1519,9 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         /// <summary>Why its cases are skipped where no Rust server is named.</summary>
         public const string Reason = "no Rust server: BEAD_INTEROP_RUST_SERVER names no bead-interop-server built";
 
+        /// <summary>Why its cases fail where the interop is required and no Rust server is named.</summary>
+        public const string Unnamed = "BEAD_INTEROP_REQUIRED=1 asks for the interop, and " + Reason;
+
         private readonly SemaphoreSlim _starting = new(1, 1);
         private Process? _process;
         private (int Port, int HttpPort) _ports;
@@ -1539,7 +1546,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
             {
                 if (_process is null)
                 {
-                    var process = Process.Start(new ProcessStartInfo(Path ?? throw new InvalidOperationException(Reason))
+                    var process = Process.Start(new ProcessStartInfo(Path ?? throw new InvalidOperationException(Unnamed))
                     {
                         RedirectStandardInput = true,
                         RedirectStandardOutput = true,

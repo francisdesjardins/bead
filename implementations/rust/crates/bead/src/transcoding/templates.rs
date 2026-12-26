@@ -4,7 +4,7 @@
 
 use core::cmp::Ordering;
 
-use crate::errors::ProgrammerError;
+use crate::failures::errors::ProgrammerError;
 
 #[cfg(test)]
 mod tests;
@@ -95,7 +95,6 @@ fn literal_length(rest: &[u8]) -> usize {
         .count()
 }
 
-// the length of an identifier at the start of `rest`
 fn identifier_length(rest: &[u8]) -> usize {
     match rest.first() {
         Some(first) if first.is_ascii_alphabetic() || *first == b'_' => rest
@@ -371,7 +370,6 @@ pub fn raw_path_of(path: &str) -> Option<RawPath> {
     Some(RawPath { segments, verb })
 }
 
-// whether a template's last segment is `**`
 fn is_open(template: &Template) -> bool {
     template.segments.last() == Some(&Segment::Stars)
 }

@@ -4,9 +4,9 @@ import {
   FailureError,
   FailureScope,
   ProtocolCode,
-} from '../../src/router/client/router-client';
-import { EnvelopeKind } from '../../src/router/shared/constants';
-import type { IDebugEvent } from '../../src/router/shared/types';
+} from '../../src/router/router-client';
+import { EnvelopeKind } from '../../src/envelope/constants';
+import type { IDebugEvent } from '../../src/router/types';
 import { logOf } from '../model/log';
 import { callRecordOf, envelopeRecordOf, plainHeaderOf, participantRecordOf } from '../records';
 
@@ -37,7 +37,7 @@ const EVENT: IDebugEvent = Object.freeze({
 // definition
 
 test.describe('callRecordOf', () => {
-  test('makes a call’s step plain: its call, its options, its credential by its scheme alone, its payloads previewed as text and as a tree, no signal', () => {
+  test("makes a call's step plain: its call, its options, its credential by its scheme alone, its payloads previewed as text and as a tree, no signal", () => {
     const record = callRecordOf(4, [null, EVENT]);
 
     expect(record).toEqual({
@@ -149,7 +149,7 @@ test.describe('callRecordOf, a failure whole', () => {
 });
 
 test.describe('envelopeRecordOf', () => {
-  test('makes an envelope plain: its header’s fields, its credential by its scheme', () => {
+  test("makes an envelope plain: its header's fields, its credential by its scheme", () => {
     expect(
       envelopeRecordOf(
         { at: 5, source: 2 },
@@ -183,7 +183,7 @@ test.describe('envelopeRecordOf', () => {
 });
 
 test.describe('plainHeaderOf', () => {
-  test('keeps a credential’s scheme and nothing of its bytes, a bigint as its digits, and leaves out what is neither', () => {
+  test("keeps a credential's scheme and nothing of its bytes, a bigint as its digits, and leaves out what is neither", () => {
     expect(
       plainHeaderOf({
         callId: 1,
@@ -196,7 +196,7 @@ test.describe('plainHeaderOf', () => {
   });
 });
 
-test('maps the participant’s fields through an allowlist and exports no acceptor’s half or credential', () => {
+test("maps the participant's fields through an allowlist and exports no acceptor's half or credential", () => {
   const event = {
     event: 'parcel' as const,
     direction: 'rx' as const,

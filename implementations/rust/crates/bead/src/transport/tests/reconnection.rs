@@ -6,12 +6,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio_util::sync::CancellationToken;
 
-use crate::clock::SharedClock;
-use crate::errors::{ConnectError, ProgrammerError, TransportError};
+use crate::failures::errors::{ConnectError, ProgrammerError, TransportError};
+use crate::router::types::BoxFuture;
+use crate::runtime::clock::SharedClock;
 use crate::testing::SteppingClock;
 use crate::transport::{
-    RECONNECTION_CANCELLED, TransportClientReconnectDelay, TransportClientReconnectOptions,
-    attempting,
+    RECONNECTION_CANCELLED, ReconnectionCourse, TransportClientReconnectDelay,
+    TransportClientReconnectOptions, attempting, reconnecting,
 };
 
 /// An attempt that fails `failures` times with a connect's failure, then opens: each one's signal
@@ -232,7 +233,7 @@ async fn ends_at_once_on_a_misuse_an_attempt_meets_a_functions_answer_out_of_bou
             &shared,
             &TransportClientReconnectOptions {
                 delay: Some(TransportClientReconnectDelay::Resolver(Arc::new(|_, _| {
-                    crate::duration::NEVER
+                    crate::runtime::duration::NEVER
                 }))),
                 maximum_attempts: Some(u32::MAX),
                 ..TransportClientReconnectOptions::default()
@@ -266,4 +267,78 @@ async fn ends_at_once_on_a_misuse_an_attempt_meets_a_functions_answer_out_of_bou
         matches!(&broken, TransportError::Refused(error) if error.message() == "its tap broke")
     );
     assert_eq!(clock.dues(), []);
+}
+
+// what a reconnection of `attempts` attempts comes to, its first `failures` failed and its last
+// cancelling its signal where `cancels`, beside what it told of its client in order
+async fn reconnected(
+    (failures, attempts): (usize, u32),
+    cancels: bool,
+) -> (Result<(), TransportError>, Vec<&'static str>) {
+    let clock: SharedClock = SteppingClock::new(crate::testing::instants::new_year());
+    let signal = CancellationToken::new();
+    let told = Mutex::new(Vec::new());
+    let tell = |what| {
+        told.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(what);
+    };
+    let failing = Failing::of(failures);
+    let mut attempt = failing.attempt();
+    let settled = reconnecting(
+        (
+            &clock,
+            &TransportClientReconnectOptions {
+                delay: Some(TransportClientReconnectDelay::Fixed(Duration::ZERO)),
+                maximum_attempts: Some(attempts),
+                signal: Some(signal.clone()),
+                ..TransportClientReconnectOptions::default()
+            },
+        ),
+        ReconnectionCourse {
+            closed: || tell("closed"),
+            closing: |given: &CancellationToken| {
+                assert_eq!(given, &signal, "the signal of its attempts");
+                tell("closing");
+
+                let ended: BoxFuture<()> = Box::pin(core::future::ready(()));
+
+                Ok(ended)
+            },
+            attempt: |joined| {
+                if cancels {
+                    signal.cancel();
+                }
+
+                attempt(joined)
+            },
+        },
+    )
+    .await;
+
+    (
+        settled,
+        told.into_inner().unwrap_or_else(PoisonError::into_inner),
+    )
+}
+
+#[tokio::test]
+async fn closes_its_client_state_where_its_attempts_failed_and_what_the_last_one_opened_where_its_signal_ended_it()
+ {
+    let (opened, told) = reconnected((0, 1), false).await;
+
+    opened.expect("opened");
+    assert_eq!(told, Vec::<&str>::new(), "its connection kept");
+
+    let (failed, told) = reconnected((1, 1), false).await;
+
+    failed.expect_err("its one attempt failed");
+    assert_eq!(told, ["closed"], "closed before it settled");
+
+    let (cancelled, told) = reconnected((0, 1), true).await;
+
+    assert!(
+        matches!(&cancelled, Err(TransportError::Cancelled { message, .. }) if message == RECONNECTION_CANCELLED)
+    );
+    assert_eq!(told, ["closing"], "what its attempt opened, alone");
 }

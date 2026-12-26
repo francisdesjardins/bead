@@ -104,9 +104,9 @@ const overOf = (
   });
 };
 
-/** The light theme's grounds, from the skin's root: the page's and its bar's. */
+/** The light theme's grounds, from the overrides' root: the page's and its bar's. */
 const lightGroundsOf = (): Record<string, string> => {
-  const sheet = readFileSync(new URL('../tokens.skin.css', import.meta.url), 'utf8');
+  const sheet = readFileSync(new URL('../tokens.overrides.css', import.meta.url), 'utf8');
   const root = sheet.slice(sheet.indexOf(':root {'), sheet.indexOf('}', sheet.indexOf(':root {')));
   return Object.fromEntries(
     ['--app-bg', '--app-paper'].map((token) => {
@@ -144,7 +144,7 @@ const BAR_STROKE_PX = 1.2;
 // definition
 
 test.describe('the mascot', () => {
-  test('draws six faces on one skeleton, each part of each as long as the listening face’s', () => {
+  test("draws six faces on one skeleton, each part of each as long as the listening face's", () => {
     expect(FACE_NAMES).toEqual([
       'listening',
       'focused',
@@ -285,7 +285,7 @@ test.describe('the mascot', () => {
     }
   });
 
-  test('keeps the monocle’s ring apart from its eye’s, a gap open in the bar’s 36 px', () => {
+  test("keeps the monocle's ring apart from its eye's, a gap open in the bar's 36 px", () => {
     const [cx = 0, cy = 0] = FACES.focused.eR;
 
     expect([MONOCLE.x, MONOCLE.y]).toEqual([cx, cy]);
@@ -298,7 +298,7 @@ test.describe('the mascot', () => {
     expect((MONOCLE.r - widest) * BAR_PX - BAR_STROKE_PX).toBeGreaterThanOrEqual(1);
   });
 
-  test('paints the corona and the flare at 3:1 or more on the light theme’s page and bar', () => {
+  test("paints the corona and the flare at 3:1 or more on the light theme's page and bar", () => {
     const grounds = lightGroundsOf();
 
     for (const [token, hex] of Object.entries(grounds)) {
@@ -322,7 +322,7 @@ test.describe('the mascot', () => {
     }
   });
 
-  test('centres the corona’s box on the disc, every ray and the halo inside it', () => {
+  test("centres the corona's box on the disc, every ray and the halo inside it", () => {
     const { box, centre, halo, rays, rayWidth } = CORONA;
 
     expect(box.x + box.width / 2).toBeCloseTo(centre.x, 9);

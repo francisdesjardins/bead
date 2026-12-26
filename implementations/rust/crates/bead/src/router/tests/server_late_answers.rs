@@ -8,11 +8,11 @@ use tokio_util::sync::CancellationToken;
 use super::server::{Served, first, header_of, news, request_of, second};
 use super::token;
 use crate::NotificationResolverDependencies;
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Credential, Envelope, RequestHeader};
-use crate::errors::ResolverError;
-use crate::managers::service::{RequestResolverDependencies, Response};
-use crate::payloads::TextCodec;
+use crate::failures::errors::ResolverError;
 use crate::router::server::RouterServerOptions;
+use crate::service::manager::{RequestResolverDependencies, Response};
 use crate::testing::pair::echo;
 use crate::testing::scripted::Sending;
 
@@ -36,7 +36,7 @@ async fn late_connection_answer(open_first: bool) {
                 if request.payload == "late" {
                     waiting.cancelled().await;
                 }
-                response.result(format!("{}!", request.payload)).await
+                response.answer(format!("{}!", request.payload)).await
             })
         }))
         .expect("echo registered");
@@ -108,13 +108,13 @@ async fn what_an_answer_subscribed_goes_with_it_when_it_is_a_failure_or_does_not
                 }
                 if request.payload == "refuse" {
                     response
-                        .failure(&crate::failure::Failure::application(
+                        .fail(&crate::failures::failure::Failure::application(
                             NonZeroU16::new(1).expect("one"),
                             "",
                         ))
                         .await
                 } else {
-                    response.result("ok".to_owned()).await
+                    response.answer("ok".to_owned()).await
                 }
             })
         }))

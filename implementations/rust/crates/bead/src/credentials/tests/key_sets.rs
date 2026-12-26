@@ -10,15 +10,15 @@ use sha2::Sha256;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-use crate::clock::SharedClock;
-use crate::constants::CredentialScheme;
+use crate::credentials::jwt_verifier::{JwtAlgorithm, JwtKey};
 use crate::credentials::{
     CredentialRequest, CredentialResolver, Credentials, JwtKeySet, JwtSetKey, KeySetAnswer,
 };
 use crate::envelope::Credential;
-use crate::jwt_verifier::{JwtAlgorithm, JwtKey};
+use crate::envelope::constants::CredentialScheme;
 use crate::router::core::{Resolved, Unresolved};
 use crate::router::types::{CallSession, SessionIdentifier};
+use crate::runtime::clock::SharedClock;
 use crate::testing::{SteppingClock, instants, patience};
 
 const ISSUER: &str = "https://issuer.example";
@@ -43,19 +43,19 @@ fn token(claims: &Value, (byte, kid): (u8, Option<&str>)) -> Bytes {
     }
     let input = format!(
         "{}.{}",
-        crate::base64url::encode(header.to_string().as_bytes()),
-        crate::base64url::encode(claims.to_string().as_bytes())
+        crate::runtime::base64url::encode(header.to_string().as_bytes()),
+        crate::runtime::base64url::encode(claims.to_string().as_bytes())
     );
     let mut mac = Hmac::<Sha256>::new_from_slice(&[byte; 32]).expect("a secret");
     mac.update(input.as_bytes());
     Bytes::from(format!(
         "{input}.{}",
-        crate::base64url::encode(&mac.finalize().into_bytes())
+        crate::runtime::base64url::encode(&mac.finalize().into_bytes())
     ))
 }
 
 fn key((byte, kid): (u8, Option<&str>)) -> JwtSetKey {
-    let mut jwk = json!({"kty": "oct", "k": crate::base64url::encode(&[byte; 32])});
+    let mut jwk = json!({"kty": "oct", "k": crate::runtime::base64url::encode(&[byte; 32])});
     if let Some(kid) = kid {
         jwk["kid"] = json!(kid);
     }
@@ -98,7 +98,7 @@ fn resolver(credentials: &Credentials, clock: &Arc<SteppingClock>) -> Credential
         credentials,
         (
             shared,
-            crate::platform::runtime_of(None, "a credential test").expect("a runtime"),
+            crate::runtime::platform::runtime_of(None, "a credential test").expect("a runtime"),
         ),
     )
     .expect("credentials that hold")
@@ -154,9 +154,10 @@ impl Fixture {
         ));
         let (answer, outcome) = oneshot::channel();
         let shared: SharedClock = Arc::<SteppingClock>::clone(&self.clock);
-        crate::owner::spawn_counted(
+        crate::runtime::owner::spawn_counted(
             (
-                &crate::platform::runtime_of(None, "a credential test").expect("a runtime"),
+                &crate::runtime::platform::runtime_of(None, "a credential test")
+                    .expect("a runtime"),
                 &shared,
             ),
             async move {

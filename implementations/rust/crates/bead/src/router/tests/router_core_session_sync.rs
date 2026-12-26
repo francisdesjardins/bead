@@ -6,7 +6,7 @@ use bytes::Bytes;
 
 use super::router_core_sessions::{handler, receive, request, session};
 use super::{Handed, locked, token};
-use crate::constants::{ProtocolCode, RouterSide};
+use crate::envelope::constants::{ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope, RequestHeader};
 use crate::router::core::{self as router_core, Resolution, Resolved};
 use crate::router::types::RouterLimitsOptions;
@@ -77,8 +77,11 @@ async fn immediate_credentials() {
                     };
                     Resolution::Now(Ok(result))
                 }));
-                router_core::register_resolver(&state.core.resolvers, (&echo(), handling, None))
-                    .expect("echo registered");
+                router_core::register_resolver(
+                    &state.core.resolvers,
+                    (&echo(), handling, (None, &state.core.disposal)),
+                )
+                .expect("echo registered");
                 receive(state, (request(1, None), "a", None));
                 receive(
                     state,

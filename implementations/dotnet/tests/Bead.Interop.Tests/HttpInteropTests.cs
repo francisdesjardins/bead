@@ -50,7 +50,7 @@ public sealed class HttpInteropTests(InteropTests.TypeScriptServer server, Inter
     private static Process StartedAtPathname(string side)
     {
         var start = side == Rust
-            ? new ProcessStartInfo(InteropTests.RustServer.Path ?? throw new InvalidOperationException(InteropTests.RustServer.Reason))
+            ? new ProcessStartInfo(InteropTests.RustServer.Path ?? throw new InvalidOperationException(InteropTests.RustServer.Unnamed))
             : new ProcessStartInfo("node", "interop/serve.ts") { WorkingDirectory = InteropTests.TypeScriptServer.TypeScript() };
 
         start.RedirectStandardInput = true;
@@ -187,7 +187,7 @@ public sealed class HttpInteropTests(InteropTests.TypeScriptServer server, Inter
             await client.Connect(new HttpTransportClientConnectOptions { Host = "127.0.0.1", Port = httpPort, Pathname = ConnectedPathname, CancellationToken = Cancelled });
 
             using var value = JsonDocument.Parse($$"""{"at":"{{ConnectedPathname}}"}""");
-            var echoed = await new InteropClient(client).Echo(value.RootElement)().WaitAsync(Patience, Cancelled);
+            var echoed = await new InteropClient(client).Echo(value.RootElement).WaitAsync(Patience, Cancelled);
 
             Assert.Equal(ConnectedPathname, echoed.GetProperty("at").GetString());
         }

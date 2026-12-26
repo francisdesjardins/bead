@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -6,7 +7,7 @@ using Google.Protobuf.Reflection;
 namespace Bead.Transcoding;
 
 /// <summary>Where a call's failure arose, which its status is keyed by (transcoding 7.5).</summary>
-public enum FailureArising
+internal enum FailureArising
 {
     /// <summary>Its server answered it, of the request.</summary>
     Server,
@@ -22,7 +23,7 @@ public enum FailureArising
 }
 
 /// <summary>What a failure of the gateway's own is (transcoding 7.6's last rows).</summary>
-public enum OwnFailure
+internal enum OwnFailure
 {
     /// <summary>Its call's timeout passed, 504.</summary>
     Timeout,
@@ -41,7 +42,7 @@ public enum OwnFailure
 }
 
 /// <summary>Where a failure is answered from, and what a gateway is given to answer it.</summary>
-public sealed record ProblemContext
+internal sealed record ProblemContext
 {
     /// <summary>Where it arose.</summary>
     public required FailureArising Arose { get; init; }
@@ -72,7 +73,7 @@ public sealed record ProblemContext
 }
 
 /// <summary>A problem, as a gateway answers a failure: its status, the fields beside it, and its body.</summary>
-public sealed record HttpProblem
+internal sealed record HttpProblem
 {
     /// <summary>Its status.</summary>
     public required int Status { get; init; }
@@ -90,7 +91,7 @@ public sealed record HttpProblem
 /// sequence of bytes on every side; a <c>PAYLOAD_INVALID</c>'s violations as its <c>errors</c>,
 /// each placed by a pointer into the body or a parameter (7.4).
 /// </summary>
-public static partial class HttpProblems
+internal static partial class HttpProblems
 {
     /// <summary>A protocol code's problem type is this, then its name (transcoding 7.3).</summary>
     public const string Tag = "tag:francisdesjardins.ca,2026:bead/";
@@ -493,7 +494,7 @@ public static partial class HttpProblems
                     return tokens;
                 }
 
-                tokens.Add(subscript.StartsWith('"') ? JsonSerializer.Deserialize<string>(subscript)! : subscript);
+                tokens.Add(subscript.StartsWith('"') ? JsonSerializer.Deserialize<string>(subscript) ?? throw new UnreachableException() : subscript);
             }
 
             current = field.IsMessage() ? (field.IsMap ? field.MessageType.FindFieldByNumber(2) is { } value && value.IsMessage() ? value.MessageType : null : field.MessageType) : null;

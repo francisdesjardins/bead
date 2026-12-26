@@ -74,7 +74,7 @@ service InteropService {
     };
   }
 
-  // Notifies what tick notifies, to its call's session's subscription.
+  // Notifies what tick notifies.
   rpc Ticks(bead.Json) returns (bead.Json) {
     option (bead.procedure) = {
       id: 10
@@ -83,7 +83,7 @@ service InteropService {
     };
   }
 
-  // Notifies a value to the subscription to ticks.
+  // Notifies a value to its call's session's subscription to ticks, or to those of a role.
   rpc Tick(bead.Json) returns (bead.Json) {
     option (bead.procedure) = {id: 11};
   }

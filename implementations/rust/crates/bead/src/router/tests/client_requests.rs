@@ -9,20 +9,20 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 
 use super::{Scripted, TIMEOUT, answered, locked, request_header_of, request_of, result_of, token};
-use crate::constants::{EnvelopeKind, FailureScope, ProtocolCode, RouterSide};
+use crate::envelope::constants::{EnvelopeKind, FailureScope, ProtocolCode, RouterSide};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{
     ChunkHeader, Credential, Envelope, FailureHeader, FailureRecord, ResultHeader,
 };
-use crate::errors::CallError;
-use crate::failure::{FailureOrigin, ProcedureAddress};
-use crate::managers::service::{
-    RequestDependencies, RequestOptions, ServiceManager, ServiceManagerOptions, ServiceRouter,
-};
-use crate::payloads::TextCodec;
+use crate::failures::errors::CallError;
+use crate::failures::failure::{FailureOrigin, ProcedureAddress};
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::core::Side;
 use crate::router::server::Call;
 use crate::router::types::{LIMIT_DEFAULTS, RouterActivity, RouterError, RouterLimitsOptions};
+use crate::service::manager::{
+    RequestDependencies, RequestOptions, ServiceManager, ServiceManagerOptions, ServiceRouter,
+};
 use crate::testing::pair::echo;
 use crate::testing::scripted::Sending;
 use crate::transport::RouterClientTransport;
@@ -414,7 +414,7 @@ async fn request_destinations() {
             },
         ]
     );
-    scripted.router.dispose().await;
+    scripted.router.dispose().await.expect("disposed");
     for call in calls {
         assert!(matches!(
             answered(call).await,

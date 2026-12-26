@@ -338,7 +338,8 @@ export const cSharpNamesOf = (lines) => {
     const isStatic =
       owned.length > 0 &&
       owned.every(({ line }) => {
-        return /^(?:static|const) /.test(line);
+        // ! a class whose own members give one of it has instances, however few members they hold
+        return /^(?:static|const) /.test(line) && !line.endsWith(` -> ${type}!`);
       });
     const isTable =
       isStatic &&
@@ -893,7 +894,6 @@ export const rowsOf = (text) => {
   };
 };
 
-// the sides a row names
 const sidesOf = (row) => {
   return SIDES.filter((side) => {
     return row.cells[side].length > 0;
@@ -938,7 +938,6 @@ const unkinded = (row) => {
   return `its kinds do not render each other (${Object.values(kindsOf(row)).join(', ')}): no row of the kind table admits them`;
 };
 
-// the problems of one row's class
 const classProblemsOf = (row) => {
   const sides = sidesOf(row);
   const written = row.class;

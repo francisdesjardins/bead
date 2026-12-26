@@ -4,13 +4,17 @@
 //! of the required members sets: an associated function of its own `impl`, `new` (C-CTOR), that
 //! takes those fields, by their names, and nothing else, and gives `Self`, as C-BUILDER's
 //! `Command::new(program)` takes its program. Such a struct has no `Default`; one with none
-//! required derives it.
+//! required derives it. One a call takes, and any other that has a setter, has a setter beside each
+//! of its optional fields, of its name, that takes the options and the field's value without its
+//! `Option`, and gives the options back.
 
 use std::collections::BTreeMap;
 
+use proc_macro2::Ident;
+use syn::visit::Visit;
 use syn::{
-    Attribute, Fields, FnArg, ImplItem, Item, ItemStruct, Pat, PathArguments, ReturnType, Type,
-    Visibility,
+    Attribute, Fields, FnArg, ImplItem, Item, ItemStruct, Pat, PathArguments, ReceiverKind,
+    ReturnType, Signature, Type, Visibility,
 };
 
 use crate::Finding;
@@ -24,6 +28,19 @@ const DEFAULT_WITH_REQUIRED: &str =
     "an options struct with a required member has no `Default`: its constructor builds it";
 const NO_DEFAULT: &str = "an options struct with no required member derives `Default`";
 const NOT_NEW: &str = "an options struct's constructor of its required members is `new` (C-CTOR)";
+const NO_SETTER: &str = "an options struct a call takes has a setter beside each optional field";
+const NO_FIELD: &str = "an options struct's setter has the name of one of its optional fields";
+const NOT_ITS_VALUE: &str =
+    "an options struct's setter takes its field's value, without its `Option`, and nothing else";
+
+// ! the options struct each call takes, by its name: one renamed or added is renamed or added here,
+// or none of its setters is asked for
+const TAKEN_BY_A_CALL: [&str; 4] = [
+    "CommandOptions",
+    "NotifyOptions",
+    "RegistrationOptions",
+    "RequestOptions",
+];
 
 // what the attributes of an item derive, by each trait's last name
 fn derived_of(attributes: &[Attribute]) -> Vec<String> {
@@ -56,7 +73,6 @@ fn is_non_exhaustive(attributes: &[Attribute]) -> bool {
         .any(|attribute| attribute.path().is_ident("non_exhaustive"))
 }
 
-// whether `written` is an `Option<…>`
 fn is_option(written: &Type) -> bool {
     let Type::Path(path) = written else {
         return false;
@@ -86,6 +102,54 @@ struct Constructor {
     parameters: Vec<String>,
 }
 
+// a method that takes the options and gives them back: its word, its line, and the names its other
+// parameters' types are written with
+struct Setter {
+    word: String,
+    line: usize,
+    taken: Vec<String>,
+}
+
+// the names a type is written with, in their order
+#[derive(Default)]
+struct Names(Vec<String>);
+
+impl Visit<'_> for Names {
+    fn visit_ident(&mut self, name: &Ident) {
+        self.0.push(name.to_string());
+    }
+}
+
+fn names_of(written: &Type) -> Vec<String> {
+    let mut names = Names::default();
+
+    names.visit_type(written);
+    names.0
+}
+
+fn setter_of(signature: &Signature) -> Option<Setter> {
+    let mut inputs = signature.inputs.iter();
+
+    let Some(FnArg::Receiver(receiver)) = inputs.next() else {
+        return None;
+    };
+
+    if !matches!(receiver.kind, ReceiverKind::Value) {
+        return None;
+    }
+
+    Some(Setter {
+        word: signature.ident.to_string(),
+        line: signature.ident.span().start().line,
+        taken: inputs
+            .flat_map(|input| match input {
+                FnArg::Typed(typed) => names_of(&typed.ty),
+                FnArg::Receiver(_) => Vec::new(),
+            })
+            .collect(),
+    })
+}
+
 // what one file's `impl`s say of each type, by its name
 #[derive(Default)]
 struct Implemented {
@@ -93,6 +157,7 @@ struct Implemented {
     traits: Vec<String>,
     // each associated function that gives `Self`: its word, its line, and its parameters' names
     constructors: Vec<Constructor>,
+    setters: Vec<Setter>,
 }
 
 fn implemented_of(items: &[Item], found: &mut BTreeMap<String, Implemented>) {
@@ -137,6 +202,10 @@ fn implemented_of(items: &[Item], found: &mut BTreeMap<String, Implemented>) {
                             FnArg::Receiver(_) => None,
                         })
                         .collect();
+
+                    if gives_self && let Some(setter) = setter_of(signature) {
+                        entry.setters.push(setter);
+                    }
 
                     if gives_self && let Some(parameters) = parameters {
                         entry.constructors.push(Constructor {
@@ -218,8 +287,58 @@ fn line_of(declared: &ItemStruct) -> usize {
         )
 }
 
+// a setter beside each optional field, of a struct a call takes or of one that has a setter
+fn judge_setters(declared: &ItemStruct, implemented: Option<&Implemented>) -> Vec<Finding> {
+    let setters = implemented.map_or(&[][..], |implemented| implemented.setters.as_slice());
+
+    if setters.is_empty() && !TAKEN_BY_A_CALL.iter().any(|name| declared.ident == name) {
+        return Vec::new();
+    }
+
+    let optional = || declared.fields.iter().filter(|field| is_option(&field.ty));
+    let nameless = setters
+        .iter()
+        .filter(|setter| {
+            !optional().any(|field| {
+                field
+                    .ident
+                    .as_ref()
+                    .is_some_and(|name| *name == setter.word)
+            })
+        })
+        .map(|setter| Finding {
+            line: setter.line,
+            reason: NO_FIELD,
+        });
+
+    optional()
+        .filter_map(|field| {
+            let ident = field.ident.as_ref()?;
+            let Some(setter) = setters.iter().find(|setter| *ident == setter.word) else {
+                return Some(Finding {
+                    line: ident.span().start().line,
+                    reason: NO_SETTER,
+                });
+            };
+            let names = names_of(&field.ty);
+            // what follows the `Option` itself, whatever path names it
+            let value = names
+                .iter()
+                .position(|name| name == "Option")
+                .and_then(|at| names.get(at.saturating_add(1)..))
+                .unwrap_or_default();
+
+            (setter.taken != value).then_some(Finding {
+                line: setter.line,
+                reason: NOT_ITS_VALUE,
+            })
+        })
+        .chain(nameless)
+        .collect()
+}
+
 fn judge(declared: &ItemStruct, implemented: Option<&Implemented>) -> Vec<Finding> {
-    let mut findings = Vec::new();
+    let mut findings = judge_setters(declared, implemented);
     let line = line_of(declared);
     let derived = derived_of(&declared.attrs);
     let implements = |name: &str| {

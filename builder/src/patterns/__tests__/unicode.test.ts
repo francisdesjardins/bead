@@ -63,7 +63,7 @@ test('leaves out the names RE2 refuses', () => {
   }
 });
 
-test('writes simple case folding’s orbits, its statuses C and S alone', () => {
+test("writes simple case folding's orbits, its statuses C and S alone", () => {
   const orbits = CASE_ORBITS.split(',');
 
   // K, k and the Kelvin sign; S, s and the long s; the three sigmas

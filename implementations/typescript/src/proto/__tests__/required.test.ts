@@ -18,7 +18,7 @@ import {
   FileDescriptorProtoSchema,
 } from '@bufbuild/protobuf/wkt';
 import { expect, test } from '@playwright/test';
-import { ProbeSchema } from '../../router/shared/__tests__/codecs_pb';
+import { ProbeSchema } from '../../envelope/__tests__/codecs_pb';
 import { RequiringSchema } from '../../transcoding/__tests__/generated/transcoding_pb';
 import { type RequiredPath, unsetNameOf, unsetPathOf } from '../required';
 
@@ -113,7 +113,7 @@ const pathOf = <Desc extends DescMessage>(schema: Desc, init: MessageInitShape<D
 // definition
 
 test.describe('the walk of a required field unset', () => {
-  test('takes a message’s own fields by number before what it holds, and what it holds depth first, by field number', () => {
+  test("takes a message's own fields by number before what it holds, and what it holds depth first, by field number", () => {
     expect(pathOf(RequiringSchema, { needs: {} })).toEqual(['needs', 'name']);
     expect(pathOf(RequiringSchema, { needs: { child: { name: 'b' }, name: 'a' } })).toEqual([
       'needs',
@@ -133,7 +133,7 @@ test.describe('the walk of a required field unset', () => {
     expect(pathOf(RequiringSchema, { needs: { count: 0, name: '' } })).toBeUndefined();
   });
 
-  test('takes a map’s values by key in 18.5’s order, whatever order the map holds them in', () => {
+  test("takes a map's values by key in 18.5's order, whatever order the map holds them in", () => {
     expect(pathOf(RequiringSchema, { byKey: { b: { name: 'x' }, a: { name: 'y' } } })).toEqual([
       'by_key',
       'a',

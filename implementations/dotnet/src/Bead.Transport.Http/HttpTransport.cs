@@ -39,6 +39,9 @@ public static class HttpTransport
     /// <summary>The path the transport answers on, by default.</summary>
     public const string Pathname = "/bead";
 
+    // what a send refuses a text or bytes too short for an envelope by, either side's
+    internal const string EnvelopeRefused = "an HTTP exchange carries one envelope, as bytes";
+
     // what the transport reads of an envelope, and nothing else, in the prefix every layout from
     // 0xA1 to 0xAF keeps: the layout in its first byte, the kind in its second, the call id in its
     // fifth to eighth

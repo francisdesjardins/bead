@@ -2,7 +2,8 @@
 form of a value (17.7), and the writer of a detail's lines under its bound, which make_validations.py
 and make_conversations.py share, so that a verdict's detail and a conversation's are written alike.
 make_codecs.py writes its values in the same canonical form, and make_transcoding.py its numbers.
-make_vectors.py writes a failure's detail escaped as 7.7 writes it into its error's message."""
+make_vectors.py writes a failure's detail escaped as 7.7 writes it into its error's message, and
+make_validations.py the line 7.8 writes of the violations a detail gives."""
 import json
 from decimal import Decimal
 
@@ -170,7 +171,6 @@ def detail_of(result, maximum):
     left = min(result['more'] + len(result['violations']) - count, LARGEST_COUNT)
     closing = canonical({'stopped': True} if result['stopped'] else {'more': left})
 
-    # the lines, each with the line feed after it, then the closing line
     if sum(utf8(line) + 1 for line in lines) + utf8(closing) > maximum:
         return ''
 
@@ -198,3 +198,36 @@ def escaped(text):
     return ''.join(SHORT.get(character) or (f'\\u{ord(character):04x}' if escaped_as_u(ord(character)) else character)
                    for character in text)
 
+
+def violation_line(violation):
+    """A violation as 7.8 writes it: its field, its words, then its rule in parentheses, each escaped."""
+    path = [escaped(violation['fieldPath'])] if 'fieldPath' in violation else []
+    field = [' of '.join(['key', *path])] if violation.get('forKey') else path
+    said = ': '.join([*field, *([escaped(violation['message'])] if 'message' in violation else [])])
+    rule = f"({escaped(violation['ruleId'])})" if violation['ruleId'] else ''
+
+    return ' '.join(part for part in (said, rule) if part) or '()'
+
+
+def is_listed(detail, read):
+    """Whether 7.7 has a detail written as 7.8's line, given what a reader reads of it: it gives a violation or a
+    closing line, and no text after that one but a single line feed."""
+    if 'more' in read or 'stopped' in read:
+        return detail.removesuffix('\n').count('\n') == len(read['violations'])
+
+    return bool(read['violations'])
+
+
+def shown(detail, read):
+    """What an error's message writes of a PAYLOAD_INVALID's detail (7.7), given what a reader reads of it:
+    7.8's line, or the detail escaped."""
+    more, stopped = read.get('more'), read.get('stopped', False)
+
+    if not is_listed(detail, read):
+        return escaped(detail)
+
+    if read['violations']:
+        ending = ', then stopped' if stopped else ', the count not given' if more is None else f', and {more} more' if more else ''
+        return '; '.join(map(violation_line, read['violations'])) + ending
+
+    return 'no violation written' + (', stopped at the first' if stopped else f', {more} left out' if more else '')

@@ -14,25 +14,24 @@ import { type DescMessage, fromBinary, type Message } from '@bufbuild/protobuf';
 import { reflect, type ReflectMessage } from '@bufbuild/protobuf/reflect';
 import { expect, test } from '@playwright/test';
 import { protoCodecOf } from '../../proto/codec';
-import { fromHexadecimal } from '../../router/shared/__tests__/vectors';
-import { createTestClock } from '../../transport/shared/__tests__/fixtures';
+import { fromHexadecimal } from '../../envelope/__tests__/vectors';
+import { createTestClock } from '../../transport/__tests__/fixtures';
 import { createEventStream, EVENT_STREAM_MEDIA_TYPE, HEARTBEAT } from '../events';
+import { type Arose, type OwnFailure, problemOfFailure, problemOfOwn } from '../problems';
 import {
-  type Arose,
-  createHTTPBinding,
-  createJsonForm,
-  type Encoding,
   isTie,
-  JsonFormError,
-  type OwnFailure,
   parseTemplate,
-  problemOfFailure,
-  problemOfOwn,
   rawPathOf,
-  type RequestPlace,
   routeIndexOf,
   templateOf,
   variablesOf,
+} from '../templates';
+import {
+  createHTTPBinding,
+  createJsonForm,
+  type Encoding,
+  JsonFormError,
+  type RequestPlace,
 } from '../transcoding';
 import { HTTP_ROUTES, OPENAPI_DOCUMENT } from './generated/bead_http';
 import { EdgesSchema, EverythingSchema, RequiringSchema } from './generated/transcoding_pb';
@@ -628,7 +627,7 @@ test('reads consecutive responses from their own bytes', async () => {
 });
 
 test.describe('plays transcoding.json', () => {
-  test('its version is the companion’s', () => {
+  test("its version is the companion's", () => {
     expect(FILE.transcodingVersion).toBe(COMPANION_VERSION);
   });
 

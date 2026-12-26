@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { EnvelopeKind } from '../../../src/router/shared/constants';
+import { EnvelopeKind } from '../../../src/envelope/constants';
 import type { IEnvelopeRecord } from '../../messages';
 import type { ICall } from '../../model/calls';
 import type { callRowsOf } from '../calls';
@@ -182,7 +182,7 @@ test('merges the ticks that fall in one percent of the track', async ({ page }) 
   expect(places.rings).toEqual([50, 51, 52, 53, 54, 55, 56, 57, 58, 59]);
 });
 
-test('stops an ended subscription’s line on a cap at its end, and leaves an open one’s without', async ({
+test("stops an ended subscription's line on a cap at its end, and leaves an open one's without", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 800, height: 400 });

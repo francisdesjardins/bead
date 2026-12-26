@@ -169,22 +169,29 @@ credential, 15.1's "no event … carries that credential" reaches it: **the Type
 event shows the upgrade headers aside**, a frozen copy of its method, target and remote address and
 port, as the HTTP server shows a connect; the C# event carries the handle alone.
 
-**A client writes the credential its connect is given, a string or a provider**: `credential` and
-`credentialProvider` on the TypeScript side, `Credential` and `CredentialProvider` on the C# side,
-`credential` and `credential_provider` on the Rust side, two members of one name on every side, not
-a TypeScript union a C# record cannot mirror ([0004](0004-one-behaviour-in-every-language.md)); both
-given are refused as the connect is asked. The provider is called at each attempt, the first
-connect's and every reconnection's, before its upgrade goes, with the attempt's signal or token; a
-provider that throws fails that attempt, its throw the cause, counted as a refused connect; a value
-that is no field value fails it as a string would, never tried again. Written through `ws`'s
-`headers` and `SetRequestHeader`. **A credential is refused before it goes**, `ProgrammerError` and
-`ArgumentException`, the state untouched: one that is no field value — anything but visible ASCII,
-spaces and tabs, or a space or a tab first or last
-([RFC 9110 §5.5](https://www.rfc-editor.org/rfc/rfc9110#section-5.5)), which every HTTP client
-refuses too (spec 15.5), so both ends compare one form; one over a URL in the clear off the loopback
-(spec 13.4), its upgrade being where it would cross; and, on the TypeScript side, one given to a
-client whose `WebSocket` constructor has not `ws`'s shape, its prototype without `ping`, `terminate`
-and `on` as functions, judged of the constructor before the socket is built and before a provider is
+**A client writes the credential its connect is given, a string or a provider**: one option,
+`credential`, `Credential`, of the type `CredentialSource` on every side
+([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md), On
+the public API made simpler). It is made as `TransportClientReconnectDelay` is: a union on the
+TypeScript side, a sealed record with a constructor for each arm on the C# side
+([0007](0007-csharp-interfaces-blocks-two-parameters-no-warning.md)), an enum on the Rust side, its
+arms `Value` and `Provider`. Two options that exclude each other would need a refusal as the connect
+runs, and a union in TypeScript alone would leave the two other sides the pair. On the C# side a
+string converts by itself and a function goes by `new(…)`, since C# gives a lambda no conversion of
+a type's own. The type carries a `[TypeConverter]` that takes a string, because the configuration
+binder calls no conversion operator. On the Rust side, `From` takes a string, a `CredentialProvider`
+or a closure. Printed, a source says which arm it holds and never its credential. The provider is
+called at each attempt, the first connect's and every reconnection's, before its upgrade goes, with
+the attempt's signal or token; a provider that throws fails that attempt, its throw the cause,
+counted as a refused connect; a value that is no field value fails it as a string would, never tried
+again. Written through `ws`'s `headers` and `SetRequestHeader`. **A credential is refused before it
+goes**, `ProgrammerError` and `ArgumentException`, the state untouched: one that is no field value —
+anything but visible ASCII, spaces and tabs, or a space or a tab first or last ([RFC 9110
+§5.5](https://www.rfc-editor.org/rfc/rfc9110#section-5.5)), which every HTTP client refuses too
+(spec 15.5), so both ends compare one form; one over a URL in the clear off the loopback (spec
+13.4), its upgrade being where it would cross; and, on the TypeScript side, one given to a client
+whose `WebSocket` constructor has not `ws`'s shape, its prototype without `ping`, `terminate` and
+`on` as functions, judged of the constructor before the socket is built and before a provider is
 called — a page's `WebSocket`, a wrapper or a subclass of it, and Node's global among them — its
 message naming `ws` and the envelope's `JWT`.
 
@@ -297,32 +304,31 @@ upgrade without one or with an empty one; none from an upgrade that carries an `
 takes; two `Authorization` fields refused 400 before the origin; an end the wall clock reached as
 the verifier settles, the connection staying. Twins by the same sentence
 ([0004](0004-one-behaviour-in-every-language.md)) hold what no runner plays, a client's above all:
-each WebSocket server's `hands every envelope of a connection its upgrade’s Authorization, as it
+each WebSocket server's `hands every envelope of a connection its upgrade's Authorization, as it
 came and trimmed, and carries none toward its client` and `carries no credential from an upgrade
 that carries an Origin, its own or one it takes, whatever its Authorization`; each WebSocket
 client's `writes the credential it is given on its upgrade, and carries those bytes alone`, `calls
-its credential provider at each attempt, a reconnection’s included, and carries the bytes it
+its credential provider at each attempt, a reconnection's included, and carries the bytes it
 handed`, `refuses a credential that is no field value, a space or a tab first or last among them, or
-over a URL in the clear off the loopback, before its upgrade goes`, `refuses a credential and a
-credential provider given together` and `fails its connect on a redirect answered to its upgrade,
-naming its status`, and the TypeScript one's `refuses a credential over a WebSocket constructor
-without ws’s shape, a page’s and Node’s global among them`, a platform row of `docs/support.md`;
+over a URL in the clear off the loopback, before its upgrade goes` and `fails its
+connect on a redirect answered to its upgrade, naming its status`, and the TypeScript one's `refuses a credential over a WebSocket constructor
+without ws's shape, a page's and Node's global among them`, a platform row of `docs/support.md`;
 each HTTP client's `refuses a credential with a space or a tab first or last before its send goes`,
 `fails its connect on a redirect, 301, 302, 303, 307 or 308, naming its status, its target hearing
 nothing`, `counts a send answered with a redirect, 301, 302, 303, 307 or 308, lost, its target
 hearing nothing`, `listens again after a listen answered with a redirect, its target hearing
-nothing` and `leaves a redirect’s bead-refusal unread: a send so answered is lost, and a listen
+nothing` and `leaves a redirect's bead-refusal unread: a send so answered is lost, and a listen
 listened again`, each over real sockets, a target that records every request beside the origin that
 answers the redirect; the TypeScript and C# ones' `catches a redirect followed all the same: its
 connect fails, and a send or a listen loses its connection`, hyper following none, a platform row of
 `docs/support.md`; the C# one's
 `Refuses_a_given_handler_that_would_follow_a_redirect_AllowAutoRedirect_named_before_any_exchange`
-and the browser project's `names no status of a redirect answered to a page of its server’s own
+and the browser project's `names no status of a redirect answered to a page of its server's own
 origin`, each a platform row of `docs/support.md`; each router client's `fails an
 ELSEWHERE over a transport that carries none before it goes, …`, or over a WebSocket whose upgrade
 carried other bytes; and each relay's `answers an ELSEWHERE DESTINATION_UNREACHABLE over a leg B
-whose upgrade carried the relay’s own credential`. The interop pair, `an ELSEWHERE goes in each
-POST’s Authorization over HTTP and in its upgrade’s over a WebSocket: whoami answers the sub it
+whose upgrade carried the relay's own credential`. The interop pair, `an ELSEWHERE goes in each
+POST's Authorization over HTTP and in its upgrade's over a WebSocket: whoami answers the sub it
 names`, is the one test in which one side's client writes the field and the other side's server
 reads it.
 

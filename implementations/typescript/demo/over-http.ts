@@ -10,12 +10,12 @@
 // dependencies
 
 import { create, type MessageInitShape } from '@bufbuild/protobuf';
-import { FailureScope } from '../src/router/shared/constants';
-import type { FailureError } from '../src/router/shared/errors';
+import { FailureScope } from '../src/envelope/constants';
+import type { FailureError } from '../src/failures/errors';
 import { problemOfFailure } from '../src/transcoding/problems';
 import { createJsonForm } from '../src/transcoding/json-form';
-import { OPENAPI_DOCUMENT } from './gen/typescript/bead_http';
-import { SignUpRequestSchema, SignUpResponseSchema } from './gen/typescript/demo/v1/sign_up_pb';
+import { OPENAPI_DOCUMENT } from './generated/bead_http';
+import { SignUpRequestSchema, SignUpResponseSchema } from './generated/demo/v1/sign_up_pb';
 
 // constants
 

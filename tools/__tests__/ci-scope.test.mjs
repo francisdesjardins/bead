@@ -9,6 +9,7 @@ import {
   areasOf,
   closureOf,
   dotnetProjectsOf,
+  ENVIRONMENTS,
   GENERATORS,
   linesOf,
   LOCAL,
@@ -125,6 +126,21 @@ describe('ci.yml', () => {
     }
   });
 
+  test('each area whose job asks for the interop asks for it on the local list, and the Rust suite runs without it', () => {
+    const asking = AREAS.filter((area) => {
+      return /^ {6}BEAD_INTEROP_REQUIRED: 1$/m.test(CI.get(area).body);
+    });
+    assert.ok(asking.includes('interop-rust'));
+    assert.deepEqual(
+      Object.keys(ENVIRONMENTS).filter((area) => {
+        return ENVIRONMENTS[area].BEAD_INTEROP_REQUIRED === '1';
+      }),
+      asking
+    );
+    assert.ok(Object.hasOwn(ENVIRONMENTS.rust, 'BEAD_INTEROP_REQUIRED'));
+    assert.equal(ENVIRONMENTS.rust.BEAD_INTEROP_REQUIRED, undefined);
+  });
+
   test('CI ok needs every job and runs always', () => {
     const ok = CI.get('ci-ok');
     assert.deepEqual(ok.needs.sort(), [...AREAS, ...Object.keys(PARTS), 'scope'].sort());
@@ -174,6 +190,45 @@ describe('running the local commands', () => {
       { command: "tool --pattern '*.txt'", cwd: resolve(ROOT, 'builder') },
       { command: 'node tools/check-links.mjs', cwd: ROOT },
     ]);
+  });
+
+  test("gives each area's commands its own environment over the caller's, a variable set or unset, and says so under its heading", () => {
+    const steps = [
+      { area: 'dotnet', env: { BEAD_ASKED: '1' } },
+      { area: 'rust', env: { BEAD_ASKED: undefined } },
+      { area: 'site' },
+    ].map((each) => {
+      return { ...each, folder: '.', command: "node -p '`asked ${process.env.BEAD_ASKED}`'" };
+    });
+    const lines = [];
+    const heard = [];
+    process.env.BEAD_ASKED = 'by the caller';
+    try {
+      runSteps(steps, {
+        log: (line) => {
+          lines.push(line);
+        },
+        spawn: (shell, args, options) => {
+          heard.push(execFileSync(shell, args, { env: options.env, encoding: 'utf8' }).trim());
+          return { status: 0 };
+        },
+      });
+    } finally {
+      delete process.env.BEAD_ASKED;
+    }
+    assert.deepEqual(heard, ['asked 1', 'asked undefined', 'asked by the caller']);
+    assert.deepEqual(
+      lines.filter((line) => {
+        return line.startsWith('#');
+      }),
+      [
+        '# dotnet',
+        '# BEAD_ASKED=1 in the environment of its commands',
+        '# rust',
+        '# BEAD_ASKED unset in the environment of its commands',
+        '# site',
+      ]
+    );
   });
 
   test('stops at the first failed command, names it and returns its exit code', () => {
@@ -318,7 +373,8 @@ const CASES = [
   ['.github/workflows/drift.yml', ['commits']],
   ['.github/workflows/packages.yml', ['commits']],
   ['tools/pack-typescript.mjs', ['commits', 'typescript']],
-  ['README.md', ['commits', 'spec']],
+  ['README.md', ['commits']],
+  ['spec/README.md', ['commits', 'spec']],
   ['tools/twins.tsv', ['commits']],
   ['tools/wire-names.tsv', ['commits', 'typescript', 'dotnet', 'rust']],
   ['tools/check-versions.mjs', ['commits', 'spec']],
@@ -331,6 +387,7 @@ const CASES = [
   ['tools/check-transcoding.mjs', ['commits', 'builder']],
   ['tools/cargo-lock-align.mjs', ['commits', 'rust']],
   ['tools/check-examples.mjs', ['commits', 'examples']],
+  ['tools/hello-external.mjs', ['commits', 'examples']],
   ['tools/__tests__/check-init.test.mjs', ['commits', 'init']],
   ['tools/init-rows.json', ['commits', 'init']],
   ['tools/protobuf-conformance/runner.json', ['commits', 'spec', 'protobuf-conformance']],
@@ -419,10 +476,16 @@ const CASES = [
   ['builder/Dockerfile', ['builder']],
   ['beadc.yaml', ['commits', 'builder']],
   ['examples/hello/rust/src/main.rs', ['examples', 'builder', 'rust']],
-  ['examples/hello/pairs.mjs', ['examples', 'builder']],
-  ['implementations/typescript/README.md', ['commits', 'typescript']],
+  ['examples/hello/beadc.yaml', ['examples', 'builder']],
+  ['tools/hello-pairs.mjs', ['commits', 'examples']],
+  ['tools/hello-transcript.txt', ['commits', 'examples']],
+  ['implementations/typescript/README.md', ['commits', 'typescript', 'examples']],
   [
     'implementations/typescript/demo/proto/demo/v1/sign_up.proto',
+    ['typescript', 'mqtt', 'builder'],
+  ],
+  [
+    'implementations/typescript/demo/generated/demo/v1/sign_up_bead.ts',
     ['typescript', 'mqtt', 'builder'],
   ],
   ['implementations/typescript/skin/mascot.js', ['typescript', 'mqtt']],
@@ -434,6 +497,7 @@ const CASES = [
     'implementations/typescript/tools/protovalidate-differential/testee.ts',
     ['typescript', 'protovalidate-differential'],
   ],
+  ['implementations/typescript/tools/hello-external/buf.gen.yaml', ['typescript', 'examples']],
   ['implementations/typescript/tsconfig.json', ['typescript']],
   ['implementations/typescript/.oxfmtrc.json', ['commits', 'typescript', 'examples']],
   [
@@ -457,6 +521,7 @@ const CASES = [
     'implementations/dotnet/tools/Bead.ProtovalidateDifferential/Program.cs',
     ['protovalidate-differential'],
   ],
+  ['implementations/dotnet/tools/Hello.External/packages.lock.json', ['examples']],
   ['implementations/dotnet/tools/Bead.Benchmarks/Program.cs', ['dotnet']],
   [
     'implementations/dotnet/tests/Shared/Vectors.cs',
@@ -476,7 +541,7 @@ const CASES = [
   ],
   ['implementations/dotnet/tests/Bead.Core.Tests/EnvelopeTests.cs', ['spec', 'dotnet']],
   [
-    'implementations/dotnet/src/Bead.Core/Envelope.cs',
+    'implementations/dotnet/src/Bead.Core/Envelope/Envelope.cs',
     [
       'spec',
       'dotnet',
@@ -495,6 +560,7 @@ const CASES = [
     'implementations/rust/tools/protovalidate-differential/src/main.rs',
     ['rust', 'protovalidate-differential'],
   ],
+  ['implementations/rust/tools/hello-external/build.rs', ['rust', 'examples']],
   ['implementations/rust/crates/bead-house/src/lib.rs', ['rust']],
   [
     'implementations/rust/crates/bead/src/envelope.rs',
@@ -572,6 +638,8 @@ describe('the rules', () => {
       areasOf([
         'CHANGELOG.md',
         'CLAUDE.md',
+        'README.md',
+        'docs/building.md',
         'docs/decisions/README.md',
         'docs/guides/getting-started.md',
         'docs/maintaining.md',
@@ -586,10 +654,11 @@ describe('the rules', () => {
 
   test('the documents another job reads run that job too', () => {
     assert.deepEqual(areasOf(['docs/support.md']), ['spec', 'commits']);
-    assert.deepEqual(areasOf(['README.md']), ['spec', 'commits']);
+    assert.deepEqual(areasOf(['spec/README.md']), ['spec', 'commits']);
     assert.deepEqual(areasOf(['implementations/typescript/README.md']), [
       'playwright',
       'typescript',
+      'examples',
       'commits',
     ]);
   });
@@ -996,27 +1065,24 @@ describe('the local commands', () => {
   });
 
   for (const [side, command] of [
-    ['typescript', 'yarn build && yarn build:external'],
-    ['dotnet', 'dotnet build && dotnet build -p:HelloMessages=external'],
-    [
-      'rust',
-      'cargo clippy --all-targets --locked && cargo clippy --all-targets --features external --locked',
-    ],
-    ['rust', 'cargo build --locked && cargo build --features external --locked'],
+    ['typescript', 'yarn build'],
+    ['dotnet', 'dotnet build'],
+    ['rust', 'cargo clippy --all-targets --locked'],
+    ['rust', 'cargo build --locked'],
   ]) {
-    test(`hello's ${command} precedes the pairs that run both message modes`, () => {
+    test(`hello's ${command} precedes the pairs that play both message modes`, () => {
       const ciCommand = command.replaceAll('yarn ', '$YARN ');
       const body = CI.get('examples').body;
-      const built = body.indexOf(ciCommand);
+      const built = body.indexOf(`run: ${ciCommand}\n`);
       assert.ok(built >= 0);
-      assert.ok(body.indexOf('node examples/hello/pairs.mjs') > built);
+      assert.ok(body.indexOf('run: node tools/hello-external.mjs pairs\n') > built);
       for (const platform of ['linux', 'darwin', 'win32']) {
         const steps = stepsOf(['examples'], [], { platform });
         const at = steps.findIndex((each) => {
           return each.folder === `examples/hello/${side}` && each.command === command;
         });
         assert.ok(at > 0);
-        assert.equal(steps.at(-1).command, 'node examples/hello/pairs.mjs');
+        assert.equal(steps.at(-1).command, 'node tools/hello-external.mjs pairs');
         assert.equal(steps[at].skip, undefined);
         assert.ok(
           stepsOf(['examples'], [], { platform, gates: true }).some((each) => {
@@ -1026,6 +1092,38 @@ describe('the local commands', () => {
       }
     });
   }
+
+  test("the external halves build after hello's own and before the pairs, under --gates too", () => {
+    const body = CI.get('examples').body;
+    const installed = body.lastIndexOf('run: $YARN install --immutable\n');
+    const built = body.indexOf('run: node tools/hello-external.mjs build\n');
+    assert.ok(installed > body.indexOf('run: cargo build --locked\n'));
+    assert.ok(built > installed);
+    assert.ok(body.indexOf('run: node tools/hello-external.mjs pairs\n') > built);
+    for (const platform of ['linux', 'darwin', 'win32']) {
+      for (const gates of [false, true]) {
+        const steps = stepsOf(['examples'], [], { platform, gates });
+        const at = steps.findIndex((each) => {
+          return each.command === 'node tools/hello-external.mjs build';
+        });
+        const own = steps.findLastIndex((each) => {
+          return each.folder.startsWith('examples/hello');
+        });
+        assert.ok(own >= 0);
+        assert.ok(at > own);
+        assert.equal(steps[at].folder, '.');
+        assert.equal(steps[at].skip, undefined);
+        assert.equal(steps[at - 1].folder, 'implementations/typescript');
+        assert.equal(steps[at - 1].command, 'yarn install --immutable');
+        assert.deepEqual(
+          steps.slice(at + 1).map((each) => {
+            return each.command;
+          }),
+          gates ? [] : ['node tools/hello-external.mjs pairs']
+        );
+      }
+    }
+  });
 
   for (const [area, folder, project] of [
     ['protobuf-conformance', 'Bead.ProtobufConformance', 'protobuf-conformance'],
@@ -1227,7 +1325,10 @@ describe('the local commands', () => {
       ['Bead.Core.Tests']
     );
     assert.equal(dotnetProjectsOf(['implementations/dotnet/tests/Shared/Vectors.cs']), undefined);
-    assert.equal(dotnetProjectsOf(['implementations/dotnet/src/Bead.Core/Envelope.cs']), undefined);
+    assert.equal(
+      dotnetProjectsOf(['implementations/dotnet/src/Bead.Core/Envelope/Envelope.cs']),
+      undefined
+    );
     assert.equal(dotnetProjectsOf(['implementations/typescript/src/router/router.ts']), undefined);
     const paths = ['implementations/dotnet/tests/Bead.Core.Tests/A.cs'];
     const commands = stepsOf(['dotnet'], paths).map((each) => {
@@ -1237,6 +1338,15 @@ describe('the local commands', () => {
     assert.ok(
       !commands.some((each) => {
         return each.includes('Bead.slnx');
+      })
+    );
+    const interop = ['implementations/dotnet/tests/Bead.Interop.Tests/A.cs'];
+    assert.ok(
+      stepsOf(['dotnet'], interop).some((each) => {
+        return (
+          each.command ===
+          'dotnet test --project tests/Bead.Interop.Tests --filter-not-trait "server=Rust"'
+        );
       })
     );
   });

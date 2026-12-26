@@ -8,18 +8,18 @@ use bytes::Bytes;
 use serde_json::{Map, Value, json};
 
 use super::{Credentials, JWT_LIMIT_BYTES, JwtSetKey, assert_limits_hold_jwt};
-use crate::call_session::Presented;
-use crate::clock::SharedClock;
+use crate::credentials::call_session::Presented;
+use crate::credentials::jwt_verifier::{JwtAlgorithm, JwtKey};
+use crate::credentials::session_manager::Session;
+use crate::credentials::session_token::SessionToken;
 use crate::envelope::{Credential, RequestHeader};
-use crate::jwt_verifier::{JwtAlgorithm, JwtKey};
-use crate::managers::service::RequestOptions;
-use crate::managers::sessions::Session;
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::core::{AdmissionRequest, Carried};
 use crate::router::types::{
     ConnectionHandle, LIMIT_DEFAULTS, RequestCredential, RouterLimitsOptions, TransportMessage,
 };
-use crate::session_token::SessionToken;
+use crate::runtime::clock::SharedClock;
+use crate::service::manager::RequestOptions;
 use crate::testing::SteppingClock;
 use crate::testing::scripted::ScriptedClient;
 use crate::transport::RouterClientTransport;
@@ -47,7 +47,7 @@ async fn a_redacted_credential_has_no_token_to_resolve() {
     let request = super::CredentialRequest {
         audiences: None,
         credential: Credential::Redacted {
-            scheme: crate::constants::CredentialScheme::OPAQUE,
+            scheme: crate::envelope::constants::CredentialScheme::OPAQUE,
         },
         transport_credential: None,
     };
@@ -308,11 +308,11 @@ const SET_ISSUER: &str = "https://set.example";
 const AUDIENCE: &str = "https://bead.example";
 const SET_KEY_BYTES: [u8; 32] = [9; 32];
 
-// a resolver of `credentials` on a stepping clock
 fn resolver_of(credentials: &Credentials) -> (Arc<SteppingClock>, super::CredentialResolver) {
     let clock = SteppingClock::new(crate::testing::instants::new_year());
     let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
-    let runtime = crate::platform::runtime_of(None, "a test's resolver").expect("a runtime");
+    let runtime =
+        crate::runtime::platform::runtime_of(None, "a test's resolver").expect("a runtime");
     let resolver =
         super::CredentialResolver::new(credentials, (shared, runtime)).expect("a resolver");
 
@@ -385,7 +385,7 @@ async fn fails_a_verifier_that_throws_at_once_as_one_that_rejects() {
 fn set_token() -> Bytes {
     use hmac::{Hmac, KeyInit, Mac};
 
-    let part_of = |value: &Value| crate::base64url::encode(value.to_string().as_bytes());
+    let part_of = |value: &Value| crate::runtime::base64url::encode(value.to_string().as_bytes());
     let now = crate::testing::instants::new_year()
         .duration_since(UNIX_EPOCH)
         .expect("after the epoch")
@@ -404,7 +404,7 @@ fn set_token() -> Bytes {
 
     mac.update(signed.as_bytes());
 
-    let signature = crate::base64url::encode(&mac.finalize().into_bytes());
+    let signature = crate::runtime::base64url::encode(&mac.finalize().into_bytes());
 
     Bytes::from(format!("{signed}.{signature}"))
 }
@@ -416,7 +416,7 @@ fn set_key() -> JwtSetKey {
     jwk.insert("kid".to_owned(), Value::from("set-1"));
     jwk.insert(
         "k".to_owned(),
-        Value::from(crate::base64url::encode(&SET_KEY_BYTES)),
+        Value::from(crate::runtime::base64url::encode(&SET_KEY_BYTES)),
     );
 
     JwtSetKey {

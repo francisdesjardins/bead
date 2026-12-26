@@ -16,8 +16,8 @@ use std::time::SystemTime;
 use tokio::task::JoinHandle;
 use tokio::time::{Sleep, Timeout};
 
-use crate::clock::SystemClock;
-use crate::errors::ProgrammerError;
+use crate::failures::errors::ProgrammerError;
+use crate::runtime::clock::SystemClock;
 
 /// Spawns `future` on the current runtime, as `tokio::spawn` does.
 pub fn spawn<F>(future: F) -> JoinHandle<F::Output>

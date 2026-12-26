@@ -4,14 +4,14 @@ use bytes::Bytes;
 
 use super::router_core_requester::{limits, pattern, quiet};
 use super::token;
-use crate::call_session::presented_credential_of;
-use crate::constants::{ProtocolCode, RouterSide};
+use crate::credentials::call_session::presented_credential_of;
+use crate::credentials::session_token::SessionToken;
+use crate::envelope::constants::{ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope};
-use crate::errors::CallError;
-use crate::failure::{Failure, FailureOrigin};
+use crate::failures::errors::CallError;
+use crate::failures::failure::{Failure, FailureOrigin};
 use crate::router::core as router_core;
 use crate::router::types::{RequestCredential, RouterLimitsOptions, RouterResult};
-use crate::session_token::SessionToken;
 use crate::testing::core_port::{Completion, Peer, completed, request_of};
 
 fn failure_of(outcome: Result<RouterResult, CallError>) -> Failure {

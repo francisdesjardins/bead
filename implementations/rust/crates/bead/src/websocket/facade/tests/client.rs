@@ -15,22 +15,22 @@ use tungstenite::protocol::frame::CloseFrame;
 use tungstenite::protocol::frame::coding::CloseCode;
 
 use super::*;
-use crate::clock::SharedClock;
-use crate::constants::{FailureScope, ProcedureKind, RouterSide};
+use crate::credentials::session_token::SessionToken;
 use crate::debug::{DebugDirection, TracedEnvelope};
+use crate::envelope::constants::{FailureScope, ProcedureKind, RouterSide};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{
     CancelHeader, Credential, Envelope, FailureHeader, FailureRecord, NotificationHeader,
     ReadEnvelopeOptions, RequestHeader, ResultHeader, read_envelope, write_envelope,
 };
-use crate::errors::{ResolverError, TransportError};
-use crate::failure::{FailureOrigin, ProcedureAddress};
-use crate::managers::service::{
+use crate::failures::errors::{ResolverError, TransportError};
+use crate::failures::failure::{FailureOrigin, ProcedureAddress};
+use crate::router::types::{RouterError, RouterLimitsOptions, TransportMessage};
+use crate::runtime::clock::SharedClock;
+use crate::service::manager::{
     NotificationDependencies, RegistrationOptions, RequestDependencies, RequestOptions,
     RequestResolverDependencies,
 };
-use crate::payloads::TextCodec;
-use crate::router::types::{RouterError, RouterLimitsOptions, TransportMessage};
-use crate::session_token::SessionToken;
 use crate::testing::SteppingClock;
 use crate::testing::closed_port::closed_port;
 use crate::transport::{
@@ -38,7 +38,7 @@ use crate::transport::{
     TransportClientDisconnectOptions, TransportClientReconnectDelay,
     TransportClientReconnectOptions,
 };
-use crate::websocket::client::WebSocketTransportClientOptions;
+use crate::websocket::transport_client::WebSocketTransportClientOptions;
 
 fn asked() -> RequestDependencies<TextCodec, TextCodec> {
     RequestDependencies::new(TextCodec, TextCodec)
@@ -180,7 +180,10 @@ async fn assert_takes(bytes: usize, options: &WebSocketClientOptions) {
     client.transport().listen(Arc::new(Taking(taking)));
     connect(&client, port).await;
 
-    let mut raw = accepting.await.expect("accepted");
+    let mut raw = patience(PATIENCE, accepting)
+        .await
+        .expect("accepted in time")
+        .expect("accepted");
 
     raw.socket
         .send(Message::Binary(Bytes::from(vec![0_u8; bytes])))
@@ -242,7 +245,6 @@ async fn builds_its_router_with_the_limits_given() {
 
 #[tokio::test]
 async fn takes_a_message_of_an_envelope_at_most_more_when_the_transport_says_so_and_never_less() {
-    // envelopes of 256 bytes
     let small = RouterLimitsOptions {
         chunk_bytes: Some(128),
         maximum_envelope_bytes: Some(256),
@@ -425,7 +427,7 @@ async fn answers_the_server_s_commands_on_even_call_ids_with_the_resolver_regist
         .get_command_resolver(&ping(), text())
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(request.payload.to_uppercase())
+            response.answer(request.payload.to_uppercase())
         }))
         .expect("registered");
     raw.send(&Envelope::Request {
@@ -556,7 +558,7 @@ async fn served() -> Served {
         .get_request_resolver(&echo(), text())
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("registered");
     server
@@ -860,8 +862,7 @@ async fn connects_disconnects_and_reconnects_through_its_transport_with_the_opti
     served.server.dispose().await.expect("stopped");
 }
 
-// the Rust side's own: dropping its future cancels nothing, and holds nothing once the
-// reconnection settled
+// the Rust side's own: dropping its future cancels nothing
 #[tokio::test]
 async fn a_reconnection_whose_future_is_dropped_leaves_no_task_behind_once_it_settled() {
     let served = served().await;
@@ -1132,7 +1133,7 @@ async fn each_client_is_an_iclient() {
 
 #[tokio::test]
 async fn calls_the_server_and_reads_its_failures_as_the_peer_s() {
-    use crate::payloads::JsonCodec;
+    use crate::envelope::payloads::JsonCodec;
 
     let server = server_with(&ServerOptions::default());
     let failing = procedure(8, ("fail", Some(ProcedureKind::Request)));
@@ -1144,7 +1145,7 @@ async fn calls_the_server_and_reads_its_failures_as_the_peer_s() {
         )
         .unwrap()
         .on(Arc::new(|request, response| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .unwrap();
     server
@@ -1156,7 +1157,7 @@ async fn calls_the_server_and_reads_its_failures_as_the_peer_s() {
         .unwrap()
         .on(Arc::new(|request, response| {
             assert_eq!(request.payload, serde_json::Value::Null);
-            response.failure(&crate::Failure::application(
+            response.fail(&crate::Failure::application(
                 core::num::NonZeroU16::new(7).unwrap(),
                 "this procedure fails, on purpose",
             ))
@@ -1212,8 +1213,8 @@ async fn calls_the_server_and_reads_its_failures_as_the_peer_s() {
 
 #[tokio::test]
 async fn answers_the_server_s_command_over_the_socket() {
-    use crate::managers::service::CommandOptions;
-    use crate::payloads::JsonCodec;
+    use crate::envelope::payloads::JsonCodec;
+    use crate::service::manager::CommandOptions;
 
     let server = server_with(&ServerOptions::default());
     let asking = procedure(9, ("ask", Some(ProcedureKind::Request)));
@@ -1233,17 +1234,16 @@ async fn answers_the_server_s_command_over_the_socket() {
             let command = command.clone();
             Box::pin(async move {
                 assert_eq!(request.payload, serde_json::Value::Null);
-                let mut options = CommandOptions::new(Arc::clone(&request.connection_handle));
-                options.timeout = Some(Duration::from_secs(10));
                 let answer = command
+                    .to(&request.connection_handle)
                     .call(
                         serde_json::json!("What time is it where you are?"),
-                        &options,
+                        &CommandOptions::default().timeout(Duration::from_secs(10)),
                     )
                     .map_err(ResolverError::other)?
                     .await
                     .map_err(ResolverError::other)?;
-                response.result(answer).await
+                response.answer(answer).await
             })
         }))
         .unwrap();
@@ -1261,7 +1261,7 @@ async fn answers_the_server_s_command_over_the_socket() {
                 request.payload,
                 serde_json::json!("What time is it where you are?")
             );
-            response.result(serde_json::json!("noon"))
+            response.answer(serde_json::json!("noon"))
         }))
         .unwrap();
     connect(&client, port).await;

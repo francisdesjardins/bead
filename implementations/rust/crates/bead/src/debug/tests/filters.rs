@@ -1,13 +1,13 @@
 //! The grammar's selectors and the last valid filter kept for calls and envelopes.
 
 use core::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use crate::constants::EnvelopeKind;
 use crate::debug::{
     CallAsked, DebugDirection, DebugFilter, DebugFilterSource, DebugType, EnvelopeAsked,
     FilterKeeper, GivenFilter, TracedEnvelope, filter_envelope_debug, parse_debug_filter,
 };
+use crate::envelope::constants::EnvelopeKind;
 use crate::envelope::{CancelHeader, EnvelopeHeader, FailureHeader, RequestHeader, ResultHeader};
 
 fn spec(value: &str) -> DebugFilterSource {
@@ -59,8 +59,8 @@ fn events() -> [CallAsked<'static>; 5] {
 
 #[test]
 fn passes_the_error_and_the_event_on_as_they_came() {
-    let failure: crate::managers::service::TracedError = Arc::new(std::io::Error::other("failed"));
-    let event = Arc::new(crate::managers::service::DebugEvent {
+    let failure: crate::service::manager::TracedError = Arc::new(std::io::Error::other("failed"));
+    let event = Arc::new(crate::service::manager::DebugEvent {
         call_id: Some(3),
         connection_handle: None,
         direction: DebugDirection::Tx,
@@ -94,7 +94,7 @@ fn passes_the_error_and_the_event_on_as_they_came() {
     listener(Some(&failure), &event);
     listener(
         Some(&failure),
-        &crate::managers::service::DebugEvent {
+        &crate::service::manager::DebugEvent {
             procedure_name: "another".to_owned(),
             ..(*event).clone()
         },
@@ -342,6 +342,37 @@ fn asks_a_function_at_each_event_and_keeps_the_last_filter_that_held_when_one_do
             DebugDirection::Tx
         ]
     );
+}
+
+#[test]
+fn asks_a_function_again_for_an_event_it_causes_as_it_is_asked() {
+    const EVENT: CallAsked<'static> = CallAsked {
+        direction: DebugDirection::Rx,
+        call_type: DebugType::Request,
+        procedure_name: "echo",
+    };
+    let asked = Arc::new(AtomicUsize::new(0));
+    let within: Arc<OnceLock<FilterKeeper>> = Arc::new(OnceLock::new());
+    let (asking, causing) = (Arc::clone(&asked), Arc::clone(&within));
+    let keeper = FilterKeeper::new(DebugFilterSource::Function(Arc::new(move || {
+        if asking.fetch_add(1, Ordering::SeqCst) == 1 {
+            assert!(
+                causing
+                    .get()
+                    .is_some_and(|keeper| keeper.keeps_call(&EVENT)),
+                "the event it causes passes"
+            );
+        }
+        Ok(Some(GivenFilter::Spec("d(rx)".to_owned())))
+    })))
+    .expect("a first filter");
+
+    assert!(within.set(keeper).is_ok(), "one keeper");
+    assert!(
+        within.get().is_some_and(|keeper| keeper.keeps_call(&EVENT)),
+        "the event that asked passes"
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 3);
 }
 
 #[test]

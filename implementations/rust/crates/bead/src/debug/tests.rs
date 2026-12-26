@@ -14,17 +14,17 @@ use super::{
     parse_debug_filter,
 };
 use crate::NotificationResolverDependencies;
-use crate::clock::{Clock, Schedule};
-use crate::constants::{ProcedureKind, SERVER_CONNECTION_HANDLE};
-use crate::errors::{CallError, ResolverError};
-use crate::identity::Procedure;
-use crate::managers::service::{
+use crate::envelope::constants::{ProcedureKind, SERVER_CONNECTION_HANDLE};
+use crate::envelope::payloads::{CodecRefusal, JsonCodec, PayloadCodec};
+use crate::failures::errors::{CallError, ResolverError};
+use crate::router::types::RequestCredential;
+use crate::runtime::clock::{Clock, Schedule};
+use crate::service::identity::Procedure;
+use crate::service::manager::{
     CommandOptions, DebugEvent, NotificationDependencies, NotifyOptions, RegistrationOptions,
     RequestDependencies, RequestOptions, RequestResolverDependencies, Response, ServiceManager,
     Traced, TracedError,
 };
-use crate::payloads::{CodecRefusal, JsonCodec, PayloadCodec};
-use crate::router::types::RequestCredential;
 use crate::testing::pair::{Pair, PairOptions, echo};
 use crate::testing::service_port::FakeRouter;
 
@@ -97,7 +97,7 @@ fn serve_echo(pair: &Pair, delay: Option<Duration>) {
                     wait.await.ok();
                 }
 
-                response.result(request.payload).await
+                response.answer(request.payload).await
             })
         }))
         .expect("echo registered");
@@ -125,7 +125,7 @@ async fn raises_deprecated_before_the_call_s_tx_step() {
         });
     }));
     let procedure = Procedure {
-        deprecation: Some(crate::identity::Deprecation {
+        deprecation: Some(crate::service::identity::Deprecation {
             message: Some("use echo2".to_owned()),
         }),
         ..echo()
@@ -141,7 +141,7 @@ async fn raises_deprecated_before_the_call_s_tx_step() {
     assert_eq!(*locked(&heard), ["deprecated", "tx", "rx"]);
 }
 
-fn asking(manager: &ServiceManager) -> crate::managers::service::Request<JsonCodec, JsonCodec> {
+fn asking(manager: &ServiceManager) -> crate::service::manager::Request<JsonCodec, JsonCodec> {
     manager
         .get_request(&echo(), RequestDependencies::new(JsonCodec, JsonCodec))
         .expect("echo asked")
@@ -169,7 +169,7 @@ async fn manager_debug_listeners() {
 async fn reads_no_clock_for_a_call_once_its_last_debug_listener_went() {
     async fn readings_of(
         pair: &Pair,
-        ask: &crate::managers::service::Request<JsonCodec, JsonCodec>,
+        ask: &crate::service::manager::Request<JsonCodec, JsonCodec>,
     ) -> (usize, usize) {
         let (walls, monotonics) = pair.clock.readings();
         let call = ask
@@ -315,7 +315,7 @@ async fn tells_a_call_made_and_its_answer_with_the_call_id_its_router_drew_and_t
         )
         .expect("a command resolved")
         .on(Arc::new(|request, response: Response<JsonCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("a command registered");
 
@@ -332,10 +332,8 @@ async fn tells_a_call_made_and_its_answer_with_the_call_id_its_router_drew_and_t
         .get_command(&either, RequestDependencies::new(JsonCodec, JsonCodec))
         .expect("a command");
     let commanding = command
-        .call(
-            json!({ "text": "b" }),
-            &CommandOptions::new(Arc::clone(&pair.connection_handle)),
-        )
+        .to(&pair.connection_handle)
+        .call(json!({ "text": "b" }), &CommandOptions::default())
         .expect("a command made");
 
     pair.settle().await;
@@ -401,7 +399,7 @@ async fn tells_a_call_its_router_refuses_before_drawing_an_id_with_none_its_tx_s
     pair.settle().await;
 
     assert!(
-        matches!(&refused, Err(CallError::Failure(failure)) if failure.is_protocol_code(&[crate::constants::ProtocolCode::SESSION_REQUIRED])),
+        matches!(&refused, Err(CallError::Failure(failure)) if failure.is_protocol_code(&[crate::envelope::constants::ProtocolCode::SESSION_REQUIRED])),
         "refused SESSION_REQUIRED: {refused:?}"
     );
 
@@ -518,7 +516,7 @@ async fn tells_a_duration_in_whole_milliseconds_its_fraction_dropped() {
                     released.await.ok();
                 }
 
-                response.result(request.payload).await
+                response.answer(request.payload).await
             })
         }))
         .expect("echo registered");
@@ -574,7 +572,7 @@ async fn tells_a_duration_from_readings_0_3_ms_and_2_3_ms_as_2_ms_the_difference
                     released.await.ok();
                 }
 
-                response.result(request.payload).await
+                response.answer(request.payload).await
             })
         }))
         .expect("echo registered");
@@ -658,7 +656,7 @@ async fn a_notification_starts_as_it_is_heard_or_sent_and_a_failed_notify_tells_
         )
         .expect("ticks resolved")
         .on(Arc::new(|_request, response: Response<JsonCodec>| {
-            response.result(Value::Null)
+            response.answer(Value::Null)
         }))
         .expect("ticks registered");
     let failing = notifying
@@ -675,7 +673,7 @@ async fn a_notification_starts_as_it_is_heard_or_sent_and_a_failed_notify_tells_
         )
         .expect("late resolved")
         .on(Arc::new(|_request, response: Response<JsonCodec>| {
-            response.result(Value::Null)
+            response.answer(Value::Null)
         }))
         .expect("late registered");
     let notification = hearing
@@ -753,7 +751,7 @@ async fn a_notification_starts_as_it_is_heard_or_sent_and_a_failed_notify_tells_
 #[tokio::test]
 async fn reads_no_clock_for_a_call_made_a_request_answered_a_notification_sent_and_one_heard_while_nobody_listens_and_three_for_a_call_with_a_listener()
  {
-    use crate::managers::service::tests::trace_clocks::{ReadClock, clocked};
+    use crate::service::manager::tests::trace_clocks::{ReadClock, clocked};
 
     async fn readings_of(
         (pair, hearing, notifying): (&Pair, &ReadClock, &ReadClock),
@@ -800,7 +798,7 @@ async fn reads_no_clock_for_a_call_made_a_request_answered_a_notification_sent_a
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<JsonCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
     let notifier = notifying
@@ -813,7 +811,7 @@ async fn reads_no_clock_for_a_call_made_a_request_answered_a_notification_sent_a
         )
         .expect("ticks resolved")
         .on(Arc::new(|_request, response: Response<JsonCodec>| {
-            response.result(Value::Null)
+            response.answer(Value::Null)
         }))
         .expect("ticks registered");
     let notification = hearing
@@ -1050,7 +1048,7 @@ async fn tells_a_notification_sent_or_heard_with_no_call_id() {
         )
         .expect("ticks resolved")
         .on(Arc::new(|_request, response: Response<JsonCodec>| {
-            response.result(Value::Null)
+            response.answer(Value::Null)
         }))
         .expect("ticks registered");
     let notification = pair
@@ -1158,7 +1156,7 @@ async fn tells_a_callback_that_fails_before_it_answers_as_an_answer_that_did_not
         .on(Arc::new(|request, response: Response<JsonCodec>| {
             Box::pin(async move {
                 if request.payload == json!("after") {
-                    response.result(Value::Null).await?;
+                    response.answer(Value::Null).await?;
                 }
 
                 Err(ResolverError::other("this callback fails"))

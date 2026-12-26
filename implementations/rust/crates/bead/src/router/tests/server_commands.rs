@@ -9,16 +9,16 @@ use bytes::Bytes;
 use super::server::{Served, first, news, second};
 use super::{answered, failure_of, locked, options_of, result_of};
 use crate::RouterRequest;
-use crate::constants::{EnvelopeKind, ProcedureKind, ProtocolCode, RouterSide};
 use crate::debug::{DebugDirection, DebugType};
+use crate::envelope::constants::{EnvelopeKind, ProcedureKind, ProtocolCode, RouterSide};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Envelope, RequestHeader, ResultHeader};
-use crate::errors::CallError;
-use crate::failure::FailureOrigin;
-use crate::identity::Procedure;
-use crate::managers::service::{CommandOptions, NotificationDependencies, RequestDependencies};
-use crate::payloads::TextCodec;
+use crate::failures::errors::CallError;
+use crate::failures::failure::FailureOrigin;
 use crate::router::server::{Call, RouterServerOptions};
 use crate::router::types::{ConnectionHandle, TransportMessage};
+use crate::service::identity::Procedure;
+use crate::service::manager::{CommandOptions, NotificationDependencies, RequestDependencies};
 use crate::testing::pair::echo;
 
 fn command() -> Procedure {
@@ -70,12 +70,10 @@ async fn tells_a_command_made_with_the_call_id_its_router_drew_on_its_connection
         .get_command(&command(), RequestDependencies::new(TextCodec, TextCodec))
         .expect("the command declared");
     let running = command
+        .to(&second())
         .call(
             "run".to_owned(),
-            &CommandOptions {
-                timeout: Some(Duration::from_secs(1)),
-                ..CommandOptions::new(second())
-            },
+            &CommandOptions::default().timeout(Duration::from_secs(1)),
         )
         .expect("the command made");
     served.settle().await;

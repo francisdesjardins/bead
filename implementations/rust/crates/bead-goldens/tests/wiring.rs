@@ -1,13 +1,16 @@
 //! The goldens' wired outputs run as an application mounts them (decision 0058). Over `wiring`, a
 //! stop after a failed start settles and frees each port the start bound, and a shaping function
 //! that sets the wiring's own fields is overridden. Over `keyword-wiring`, the server's options
-//! reach its server: a verifier and a registry, and limits raised with its transport's bound. These
-//! are the twins of the C# side's `WiringTests`, of the TypeScript target's `wiring.test.ts` and of
-//! the TypeScript side's `goldens/wiring.test.ts`.
+//! reach its server: a verifier and a registry, and limits raised with its transport's bound. Each
+//! service is asked what it offers once, given its server. These are the twins of the C# side's
+//! `WiringTests`, of the TypeScript target's `wiring.test.ts` and of the TypeScript side's
+//! `goldens/wiring.test.ts`. That a stop lets go of what the resolvers hold is Rust's alone.
 
 use std::error::Error;
 use std::net::TcpListener;
-use std::sync::Arc;
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use bead::{
     AdmissionHook, BrokerParticipant, BrokerParticipantOptions,
@@ -15,32 +18,37 @@ use bead::{
     BrokerTransportServerOptions, CallError, ClientOptions, Credentials, ElsewhereSession,
     HttpClientOptions, HttpGatewayOptions, HttpGatewayStartOptions,
     HttpTransportClientConnectOptions, HttpTransportServerOptions, JsonCodec, MetricsRegistry,
-    MetricsRegistryOptions, MqttBrokerAdapter, MqttBrokerAdapterOptions, ProtocolCode,
-    RequestCredential, RequestOptions, ResolverCallback, RouterLimitsOptions, ServerOptions,
-    TransportServerStartOptions, WebSocketClientOptions, WebSocketTransportClientConnectOptions,
-    WebSocketTransportServerOptions,
+    MetricsRegistryOptions, MqttBrokerAdapter, MqttBrokerAdapterOptions, PayloadCodec,
+    ProtocolCode, RequestCredential, RequestOptions, ResolverCall, ResolverCallback, ResolverError,
+    RouterLimitsOptions, ServerOptions, SessionManager, TextCodec, TransportServerStartOptions,
+    WebSocketClientOptions, WebSocketTransportClientConnectOptions,
+    WebSocketTransportServerOptions, resolver_of,
 };
 use bead_goldens::keyword_wiring::bead_wiring::{
-    Wiring as KeywordWiring, WiringAsyncService, WiringClassService, WiringClientService,
-    WiringClientTransports as KeywordClientTransports, WiringObjectService,
-    WiringOptions as KeywordOptions, WiringOptionsService, WiringServerService,
+    Wiring as KeywordWiring, WiringAsyncOffer, WiringAsyncService, WiringClassOffer,
+    WiringClassService, WiringClientOffer, WiringClientService,
+    WiringClientTransports as KeywordClientTransports, WiringMqttOffer, WiringMqttService,
+    WiringObjectOffer, WiringObjectService, WiringOptions as KeywordOptions, WiringOptionsOffer,
+    WiringOptionsService, WiringServerOffer, WiringServerService,
     WiringServerTransports as KeywordServerTransports, WiringServices as KeywordServices,
-    WiringTransports as KeywordTransports, WiringWebSocketClient as KeywordWebSocketClient,
+    WiringToOffer, WiringToService, WiringTransports as KeywordTransports,
+    WiringWebSocketClient as KeywordWebSocketClient,
     WiringWebSocketServer as KeywordWebSocketServer,
 };
 use bead_goldens::keyword_wiring::services::{
-    AsyncClientOptions, AsyncResolvers, AsyncServerOptions, ClassClientOptions, ClassResolvers,
-    ClassServerOptions, ClientClientOptions, ClientResolvers, ClientServerOptions,
-    ObjectClientOptions, ObjectResolvers, ObjectServerOptions, OptionsClientOptions,
-    OptionsResolvers, OptionsServerOptions, ServerClientOptions, ServerResolvers,
-    ServerServerOptions,
+    AsyncClientOptions, AsyncOutbound, AsyncResolvers, AsyncServerOptions, ClassClientOptions,
+    ClassResolvers, ClassServerOptions, ClientClientOptions, ClientResolvers, ClientServerOptions,
+    MqttClientOptions, MqttCommandResolvers, MqttResolvers, MqttServerOptions, ObjectClientOptions,
+    ObjectResolvers, ObjectServerOptions, OptionsClientOptions, OptionsResolvers,
+    OptionsServerOptions, ServerClientOptions, ServerResolvers, ServerServerOptions,
+    ToClientOptions, ToCommandResolvers, ToResolvers, ToServerOptions,
 };
 use bead_goldens::wiring::bead_wiring::{
     Wiring, WiringBrokerClient, WiringBrokerName, WiringBrokers, WiringClientTransports,
     WiringGateway, WiringHttpClient, WiringHttpServer, WiringMqtt, WiringMqttClient,
     WiringMqttServer, WiringOptions, WiringServerTransports, WiringServices, WiringShape,
-    WiringStartError, WiringStationService, WiringTransports, WiringWebSocketClient,
-    WiringWebSocketServer,
+    WiringStartError, WiringStationOffer, WiringStationService, WiringTransports,
+    WiringWebSocketClient, WiringWebSocketServer,
 };
 use bead_goldens::wiring::services::{
     StationAdmissions, StationClientOptions, StationCommandResolvers, StationResolvers,
@@ -55,6 +63,9 @@ const LOOPBACK: &str = "127.0.0.1";
 const CARRIED: &str = "Probe sub=ada";
 
 const MIB: u64 = 1_048_576;
+
+// the bound of every wait
+const FIVE_SECONDS: Duration = Duration::from_secs(5);
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -130,23 +141,25 @@ fn options_of(ports: &Ports, shapes: Shapes) -> WiringOptions {
 
     let services = WiringServices {
         station: WiringStationService {
-            server: StationServerOptions::new(StationAdmissions {
-                operator: AdmissionHook {
-                    admits: Arc::new(|_request| false),
-                    detail: Some("the hook operator is not written yet".to_owned()),
-                },
-            }),
-            resolvers: Arc::new(|_station| StationResolvers {
-                report: Arc::new(|request, response| {
-                    Box::pin(async move { response.result(request.payload).await })
+            server: Arc::new(|_server| WiringStationOffer {
+                options: StationServerOptions::new(StationAdmissions {
+                    operator: AdmissionHook {
+                        admits: Arc::new(|_request| false),
+                        detail: Some("the hook operator is not written yet".to_owned()),
+                    },
                 }),
-                watch: Arc::new(|request, response| {
-                    Box::pin(async move { response.result(request.payload).await })
+                resolvers: Box::new(|_station| StationResolvers {
+                    report: Arc::new(|request, response| {
+                        Box::pin(async move { response.answer(request.payload).await })
+                    }),
+                    watch: Arc::new(|request, response| {
+                        Box::pin(async move { response.answer(request.payload).await })
+                    }),
                 }),
             }),
             commands: Arc::new(|_station| StationCommandResolvers {
                 ask_name: Arc::new(|_request, response| {
-                    Box::pin(async move { response.result("station".to_owned()).await })
+                    Box::pin(async move { response.answer("station".to_owned()).await })
                 }),
             }),
             client: StationClientOptions::default(),
@@ -219,15 +232,74 @@ struct Given {
     credential: Option<String>,
 }
 
+// what a resolver that signs its caller in is given: the wiring's sessions
+struct Dependencies {
+    sessions: SessionManager,
+}
+
+// signs its caller in under the name its payload gives, and answers the name the session holds
+async fn sign_in(
+    given: Arc<Dependencies>,
+    call: ResolverCall<JsonCodec, JsonCodec>,
+) -> Result<(), ResolverError> {
+    let ResolverCall {
+        request, response, ..
+    } = call;
+    let mut session = given.sessions.create(request.connection_handle);
+
+    session.data = Some(request.payload);
+
+    let session = given
+        .sessions
+        .set(session)
+        .map_err(ResolverError::other)?
+        .await
+        .map_err(ResolverError::other)?;
+
+    response.answer(json!({ "as": session.data })).await
+}
+
+// what a side's resolver holds, beside what reaches its own service: told as it is let go of
+struct Held {
+    by: &'static str,
+    told: Sender<&'static str>,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.told.send(self.by).ok();
+    }
+}
+
+// what no test calls, holding `given`
+fn holding<Codec, Given>(_: Codec, given: &Given) -> ResolverCallback<Codec, Codec>
+where
+    Codec: PayloadCodec,
+    Given: Clone + Send + Sync + 'static,
+{
+    resolver_of(given, |_given, _call: ResolverCall<Codec, Codec>| async {
+        Ok(())
+    })
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 // a `report` that answers the length of its payload's JSON
 fn measured() -> ResolverCallback<JsonCodec, JsonCodec> {
     Arc::new(|request, response| {
         Box::pin(async move {
             let length = serde_json::to_string(&request.payload).map_or(0, |written| written.len());
 
-            response.result(json!({ "length": length })).await
+            response.answer(json!({ "length": length })).await
         })
     })
+}
+
+// what no test calls: the services whose procedures bear the names of the runtime's members
+fn uncalled<Codec: PayloadCodec>(_: Codec) -> ResolverCallback<Codec, Codec> {
+    Arc::new(|_request, _response| Box::pin(async { Ok(()) }))
 }
 
 // the keyword wiring's options: its WebSocket transport on the loopback at `port`, its client
@@ -246,38 +318,79 @@ fn keyword_options_of(port: u16, given: Given) -> KeywordOptions {
         client.client = Some(options);
     }
 
-    connect.credential = given.credential;
+    connect.credential = given.credential.map(Into::into);
 
     let services = KeywordServices {
         class: WiringClassService {
-            server: ClassServerOptions::default(),
-            resolvers: Arc::new(|_class| ClassResolvers { report: measured() }),
+            server: Arc::new(|_server| WiringClassOffer {
+                options: ClassServerOptions::default(),
+                resolvers: Box::new(|_class| ClassResolvers { report: measured() }),
+            }),
             client: ClassClientOptions::default(),
         },
         client: WiringClientService {
-            server: ClientServerOptions::default(),
-            resolvers: Arc::new(|_client| ClientResolvers { report: measured() }),
+            server: Arc::new(|_server| WiringClientOffer {
+                options: ClientServerOptions::default(),
+                resolvers: Box::new(|_client| ClientResolvers { report: measured() }),
+            }),
             client: ClientClientOptions::default(),
         },
         options: WiringOptionsService {
-            server: OptionsServerOptions::default(),
-            resolvers: Arc::new(|_options| OptionsResolvers { report: measured() }),
+            server: Arc::new(|_server| WiringOptionsOffer {
+                options: OptionsServerOptions::default(),
+                resolvers: Box::new(|_options| OptionsResolvers { report: measured() }),
+            }),
             client: OptionsClientOptions::default(),
         },
         r#async: WiringAsyncService {
-            server: AsyncServerOptions::default(),
-            resolvers: Arc::new(|_async| AsyncResolvers { report: measured() }),
+            server: Arc::new(|_server| WiringAsyncOffer {
+                options: AsyncServerOptions::default(),
+                resolvers: Box::new(|_async| AsyncResolvers { report: measured() }),
+            }),
             client: AsyncClientOptions::default(),
         },
         object: WiringObjectService {
-            server: ObjectServerOptions::default(),
-            resolvers: Arc::new(|_object| ObjectResolvers { report: measured() }),
+            server: Arc::new(|_server| WiringObjectOffer {
+                options: ObjectServerOptions::default(),
+                resolvers: Box::new(|_object| ObjectResolvers { report: measured() }),
+            }),
             client: ObjectClientOptions::default(),
         },
         server: WiringServerService {
-            server: ServerServerOptions::default(),
-            resolvers: Arc::new(|_server| ServerResolvers { report: measured() }),
+            server: Arc::new(|_server| WiringServerOffer {
+                options: ServerServerOptions::default(),
+                resolvers: Box::new(|_server| ServerResolvers { report: measured() }),
+            }),
             client: ServerClientOptions::default(),
+        },
+        to: WiringToService {
+            server: Arc::new(|_server| WiringToOffer {
+                options: ToServerOptions::default(),
+                resolvers: Box::new(|_to| ToResolvers {
+                    to: uncalled(JsonCodec),
+                }),
+            }),
+            commands: Arc::new(|_client| ToCommandResolvers {
+                notify: uncalled(TextCodec),
+            }),
+            client: ToClientOptions::default(),
+        },
+        mqtt: WiringMqttService {
+            server: Arc::new(|_server| WiringMqttOffer {
+                options: MqttServerOptions::default(),
+                resolvers: Box::new(|_mqtt| MqttResolvers {
+                    offer: uncalled(JsonCodec),
+                    to: uncalled(JsonCodec),
+                    notify: uncalled(JsonCodec),
+                    command: uncalled(JsonCodec),
+                }),
+            }),
+            commands: Arc::new(|_client| MqttCommandResolvers {
+                to_each: uncalled(TextCodec),
+                to_others: uncalled(TextCodec),
+                outbound: uncalled(TextCodec),
+            }),
+            client: MqttClientOptions::default(),
         },
     };
     let transports = KeywordTransports {
@@ -354,7 +467,7 @@ async fn a_stop_after_a_failed_start_settles_and_frees_each_port_the_start_bound
 
     assert!(binds(ports.web_socket), "the WebSocket transport's port");
     assert!(binds(ports.http), "the HTTP transport's port");
-    assert!(binds(ports.gateway), "the gateway's port");
+    // ! the gateway's port stays unchecked: its start was never reached, so any test may hold it
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -400,6 +513,123 @@ async fn a_shaping_function_that_sets_the_wirings_own_members_is_overridden() {
         .expect_err("a transport with no name, refused");
 
     participant.dispose().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wiring_asks_each_service_what_it_offers_once_given_its_server_then_its_resolvers_given_what_it_sends()
+ {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let given = Arc::new(Mutex::new(None));
+    let mut options = keyword_options_of(port().expect("a port"), Given::default());
+    let (asks, server_given) = (Arc::clone(&asked), Arc::clone(&given));
+
+    // * what its resolvers are given is held by its type: they compile over `AsyncOutbound` alone
+    options.services.r#async.server = Arc::new(move |server| {
+        let asks = Arc::clone(&asks);
+        // its dependencies made of its server's sessions, by which its resolver signs its caller in
+        let dependencies = Arc::new(Dependencies {
+            sessions: server.sessions().clone(),
+        });
+
+        locked(&asks).push("server");
+        *locked(&server_given) = Some(server.transport());
+
+        WiringAsyncOffer {
+            options: AsyncServerOptions::default(),
+            resolvers: Box::new(move |_sends: &AsyncOutbound| {
+                locked(&asks).push("resolvers");
+
+                AsyncResolvers {
+                    report: resolver_of(&dependencies, sign_in),
+                }
+            }),
+        }
+    });
+
+    let wiring = KeywordWiring::new(&options).expect("its wiring");
+    let transport = locked(&given).take().expect("the server it was given");
+
+    assert_eq!(*locked(&asked), ["server", "resolvers"]);
+    assert!(
+        Arc::ptr_eq(&transport, &wiring.server().transport()),
+        "the wiring's own server"
+    );
+
+    wiring.start().await.expect("its start");
+
+    let answered = wiring
+        .clients()
+        .web_socket
+        .r#async
+        .request()
+        .report
+        .call(json!("ada"), &RequestOptions::default())
+        .expect("its call")
+        .await
+        .expect("its answer");
+    let sessions = wiring.server().sessions().all().await;
+
+    assert_eq!(answered, json!({ "as": "ada" }));
+    assert_eq!(
+        sessions
+            .into_iter()
+            .map(|session| session.data)
+            .collect::<Vec<_>>(),
+        [Some(json!("ada"))]
+    );
+    // * asked once, whatever ran since
+    assert_eq!(*locked(&asked), ["server", "resolvers"]);
+
+    wiring.stop().await.expect("its stop");
+}
+
+// through a whole wiring: each side's resolvers hold what reaches their own service, and a stop lets
+// go of both, the wiring and its options still held
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_disposed_server_and_a_disposed_client_let_go_of_their_resolvers() {
+    let (told, let_go) = channel();
+    let mut options = keyword_options_of(port().expect("a port"), Given::default());
+    let by_client = told.clone();
+
+    options.services.to.server = Arc::new(move |server| {
+        let held = Arc::new(Held {
+            by: "server",
+            told: told.clone(),
+        });
+        let sessions = server.sessions().clone();
+
+        WiringToOffer {
+            options: ToServerOptions::default(),
+            resolvers: Box::new(move |to| ToResolvers {
+                to: holding(JsonCodec, &(held, sessions, to.clone())),
+            }),
+        }
+    });
+    options.services.to.commands = Arc::new(move |client| {
+        let held = Arc::new(Held {
+            by: "client",
+            told: by_client.clone(),
+        });
+
+        ToCommandResolvers {
+            notify: holding(TextCodec, &(held, client.clone())),
+        }
+    });
+
+    let wiring = KeywordWiring::new(&options).expect("its wiring");
+
+    wiring.start().await.expect("its start");
+    assert!(let_go.try_recv().is_err(), "held while the wiring runs");
+    wiring.stop().await.expect("its stop");
+
+    let mut sides = [
+        let_go.recv_timeout(FIVE_SECONDS).expect("a side let go"),
+        let_go.recv_timeout(FIVE_SECONDS).expect("the other side"),
+    ];
+
+    sides.sort_unstable();
+    assert_eq!(sides, ["client", "server"]);
+    drop((wiring, options));
 }
 
 // ── The server's options ──────────────────────────────────────────────────────

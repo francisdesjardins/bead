@@ -1,4 +1,4 @@
-# alone: typescript 270, csharp 49, rust 75
+# alone: typescript 191, csharp 32, rust 64
 # concept	typescript	csharp	rust	class
 ACCEPT_TIMEOUT	ACCEPT_TIMEOUT [constant]	-	ACCEPT_TIMEOUT [constant]	same
 AccessRefusal	IAccessRefusal [record]	AccessRefusal [record]	AccessRefusal [record]	same
@@ -11,11 +11,10 @@ AdmissionRule	AdmissionRule [choice]	AdmissionRule [record]	AdmissionRule [choic
 AmqpBrokerAdapter	IAmqpBrokerAdapter [record], createAmqpBrokerAdapter [function]	AmqpBrokerAdapter [record]	-	same
 AmqpBrokerAdapterOptions	IAmqpBrokerAdapterOptions [record]	AmqpBrokerAdapterOptions [record]	-	same
 ApplicationFailure	IApplicationFailure [record]	IApplicationFailure [record]	-	same
+BeadServer	-	IBeadServer [record], IBeadServer<> [record]	-	own: the interface each C# server implements, over WebSocket, over HTTP and over any transport, which a service is offered on, and that interface with its sessions, as the TypeScript side's servers are each an IServer (0018)
 BeforeRequest	IBeforeRequest [record]	BeforeRequest [record]	BeforeRequest [record]	same
 BindingOptions	IBindingOptions [record]	BindingOptions [record]	BindingOptions [record]	same
 BODY_GRACE_PERIOD	BODY_GRACE_PERIOD [constant]	-	BODY_GRACE_PERIOD [constant]	same
-BoundCall	IBoundCall [function type]	BoundCall [function type]	-	same
-BoundCommand	IBoundCommand [function type]	BoundCommand [function type]	-	same
 BoxFuture	-	-	BoxFuture [record]	own: the runtime seam, a future boxed (0044)
 BrokerAdapter	IBrokerAdapter [record]	IBrokerAdapter [record]	BrokerAdapter [record]	same
 BrokerCapabilities	IBrokerCapabilities [record]	BrokerCapabilities [choice]	BrokerCapabilities [choice]	rendered: flags (0007, 0044)
@@ -49,7 +48,6 @@ ClientActivityListener	-	-	ClientActivityListener [function type]	own: a listene
 ClientContract	-	IClient [record]	-	own: the interface each C# client implements, over WebSocket, over HTTP and over any transport, which a service client takes, as the TypeScript side's clients are each an IClient (0007)
 ClientEnvelopeListener	-	-	ClientEnvelopeListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ClientErrorListener	-	-	ClientErrorListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
-ClientLayers	IClientLayers [record]	-	-	differs: A facade's layers built by the application
 ClientListener	-	-	ClientListener [record]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ClientOptions	IClientOptions [record]	ClientOptions [record]	ClientOptions [record]	same
 ClientTransportLike	IClientTransportLike [record]	IClientTransport [record]	ClientTransport [record]	rendered: like (0007)
@@ -58,9 +56,10 @@ CLOSE_TIMEOUT	CLOSE_TIMEOUT [constant]	-	CLOSE_TIMEOUT [constant]	same
 CLOSING_BYTES	-	Violations.ClosingBytes [constant]	CLOSING_BYTES [constant]	rendered: constant (0007)
 CodecRefusal	-	-	CodecRefusal [record]	own: a Result's error, where the other sides throw (0044)
 codePointLength	codePointLength [function]	Validators.CodePointLength [function]	code_point_length [function]	rendered: of (0007, 0044)
-Command	ICommand [record]	-	Command [record]	same
+Command	ICommand [function type]	Command [function type]	Command [record]	rendered: callable (0044)
 commandOf	commandOf [function]	-	command_of [function]	same
 CommandOptions	ICommandOptions [record]	CommandOptions [record]	CommandOptions [record]	same
+CommandRequester	ICommandRequester [record]	CommandRequester [record]	CommandRequester [record]	same
 CONNECT_TIMEOUT	CONNECT_TIMEOUT [constant]	-	CONNECT_TIMEOUT [constant]	same
 CONNECTION_INACTIVITY_TIMEOUT	CONNECTION_INACTIVITY_TIMEOUT [constant]	-	CONNECTION_INACTIVITY_TIMEOUT [constant]	same
 ConnectError	ConnectError [record]	ConnectException [record]	ConnectError [record]	rendered: error (0007, 0044)
@@ -68,9 +67,10 @@ ConnectionHandle	ConnectionHandle [scalar]	-	ConnectionHandle [scalar]	same
 ConnectionTarget	IConnectionTarget [record]	ConnectionTarget [record]	-	same
 Credential	Credential [choice]	Credential [record]	Credential [choice]	same
 Credentials	ICredentials [record]	Credentials [record]	Credentials [record]	same
-CredentialProvider	-	-	CredentialProvider [function type]	own: the function's type a WebSocket client's connect and a broker adapter's password take, which the other sides write in place, TypeScript's ({ signal }) => string | Promise<string> and C#'s Func<CancellationToken, ValueTask<string>> (0044, 0050)
+CredentialProvider	-	-	CredentialProvider [function type]	own: the function's type a `CredentialSource` and a broker adapter's password take, which the other sides write in place, TypeScript's ({ signal }) => string | Promise<string> and C#'s Func<CancellationToken, ValueTask<string>> (0044, 0050)
 CredentialProviderError	-	-	CredentialProviderError [record]	own: a Result's error, where the other sides throw (0044)
 CredentialScheme	CredentialScheme [choice]	CredentialScheme [choice]	CredentialScheme [choice]	same
+CredentialSource	CredentialSource [choice]	CredentialSource [record]	CredentialSource [choice]	same
 CreditHeader	ICreditHeader [record]	CreditHeader [record]	CreditHeader [record]	same
 DebugDirection	DebugDirection [choice]	DebugDirection [choice]	DebugDirection [choice]	same
 DebugEvent	IDebugEvent [record]	DebugEvent [record]	DebugEvent [record]	same
@@ -78,6 +78,7 @@ DebugFilter	IDebugFilter [record]	DebugFilter [record]	DebugFilter [record]	same
 DebugFilterSource	DebugFilterSource [choice]	-	DebugFilterSource [choice]	same
 DebugListener	-	-	DebugListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 DebugType	DebugType [choice]	DebugType [choice]	DebugType [choice]	same
+definersOf	definersOf [function]	-	-	own: infers a resolver's types from its procedure, where the C# and Rust sides state them in its signature (0018)
 DeprecatedListener	-	-	DeprecatedListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 DescriptorInit	IDescriptorInit [record]	-	DescriptorInit [record]	same
 Destination	IDestination [record]	Destination [record]	Destination [record]	same
@@ -93,6 +94,7 @@ EnvelopeHeader	EnvelopeHeader [choice]	IEnvelopeHeader [record]	EnvelopeHeader [
 EnvelopeKind	EnvelopeKind [choice]	EnvelopeKind [choice]	EnvelopeKind [choice]	same
 EnvelopeLayout	-	EnvelopeLayout [choice]	EnvelopeLayout [choice]	same
 EnvelopeListener	-	-	EnvelopeListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
+errorLineOf	errorLineOf [function]	ErrorLine.Of [function]	error_line_of [function]	rendered: of (0007, 0044)
 ErrorListener	-	-	ErrorListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 escapedOf	escapedOf [function]	Escaped.Of [function]	escaped_of [function]	rendered: of (0007, 0044)
 Failure	IFailure [record]	Failure [record]	Failure [record]	same
@@ -110,11 +112,8 @@ GATEWAY_WINDOW	-	-	GATEWAY_WINDOW [constant]	own: a gateway's stream window, 16,
 GatewayErrorListener	-	-	GatewayErrorListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 Gauges	IGauges [record]	Gauges [record]	Gauges [record]	same
 GENERATED_CODE_SUPPORTS_VERSION_5	GENERATED_CODE_SUPPORTS_VERSION_5 [constant]	GeneratedCode.SupportsVersion5 [constant]	GENERATED_CODE_SUPPORTS_VERSION_5 [constant]	rendered: constant (0007)
-GENERATED_CODE_SUPPORTS_VERSION_6	GENERATED_CODE_SUPPORTS_VERSION_6 [constant]	GeneratedCode.SupportsVersion6 [constant]	-	rendered: constant (0007)
-GENERATED_CODE_SUPPORTS_VERSION_7	GENERATED_CODE_SUPPORTS_VERSION_7 [constant]	GeneratedCode.SupportsVersion7 [constant]	GENERATED_CODE_SUPPORTS_VERSION_7 [constant]	rendered: constant (0007)
 GENERATED_CODE_SUPPORTS_VERSION_8	GENERATED_CODE_SUPPORTS_VERSION_8 [constant]	GeneratedCode.SupportsVersion8 [constant]	GENERATED_CODE_SUPPORTS_VERSION_8 [constant]	rendered: constant (0007)
-GENERATED_CODE_SUPPORTS_VERSION_9	GENERATED_CODE_SUPPORTS_VERSION_9 [constant]	GeneratedCode.SupportsVersion9 [constant]	GENERATED_CODE_SUPPORTS_VERSION_9 [constant]	rendered: constant (0007)
-GENERATED_CODE_SUPPORTS_VERSION_10	GENERATED_CODE_SUPPORTS_VERSION_10 [constant]	GeneratedCode.SupportsVersion10 [constant]	GENERATED_CODE_SUPPORTS_VERSION_10 [constant]	rendered: constant (0007)
+GENERATED_CODE_SUPPORTS_VERSION_11	GENERATED_CODE_SUPPORTS_VERSION_11 [constant]	GeneratedCode.SupportsVersion11 [constant]	GENERATED_CODE_SUPPORTS_VERSION_11 [constant]	rendered: constant (0007)
 HEAD_DELAY_MILLISECONDS	HEAD_DELAY_MILLISECONDS [constant]	-	-	own: the delay of a request's head, a constant of spec 15.7 its tests import as they import BURIAL_MILLISECONDS, which the other sides keep private and write as the spec states it (0020)
 HEADERS_TIMEOUT	HEADERS_TIMEOUT [constant]	-	HEADERS_TIMEOUT [constant]	same
 Health	IHealth [record]	Health [record]	Health [record]	same
@@ -135,6 +134,7 @@ HTTPGatewayOptions	IHTTPGatewayOptions [record]	HttpGatewayOptions [record]	Http
 HTTPGatewayStartOptions	IHTTPGatewayStartOptions [record]	HttpGatewayStartOptions [record]	HttpGatewayStartOptions [record]	same
 HttpPayload	HttpPayload [choice]	HttpPayload [record]	HttpPayload [choice]	same
 HTTPPolicy	IHTTPPolicy [record]	HttpPolicy [record]	HttpPolicy [record]	same
+httpPolicyOf	httpPolicyOf [function]	-	-	own: makes a policy of its options, by a function of its module, where the other sides give the type a static method, `HttpPolicy.Of` and `HttpPolicy::of` (0047)
 HTTPPolicyOptions	IHTTPPolicyOptions [record]	HttpPolicyOptions [record]	HttpPolicyOptions [record]	same
 HttpRefusals	-	-	HttpRefusals [record]	own: the type of the Rust side's constant of refusals, where the other sides hold a frozen object and a static class of constants (0044)
 HttpRouteTemplate	IHttpRouteTemplate [record]	HttpRouteTemplate [record]	HttpRouteTemplate [record]	same
@@ -149,9 +149,8 @@ IdentityRefusal	-	-	IdentityRefusal [choice]	own: a Result's error, where the ot
 INTAKE_DEFAULTS	INTAKE_DEFAULTS [constant]	-	INTAKE_DEFAULTS [constant]	same
 IntakeLimits	IIntakeLimits [record]	IntakeLimits [record]	IntakeLimits [record]	same
 IntakeLimitsOptions	IntakeLimitsOptions [record]	-	IntakeLimitsOptions [record]	same
-isFieldValue	isFieldValue [function]	-	is_field_value [function]	same
 isUnique	isUnique [function]	Validators.IsUnique [function]	is_unique [function]	rendered: of (0007, 0044)
-JoinedServerTransport	-	JoinedServerTransport [record]	JoinedServerTransport [record]	same
+JoinedTransportServer	IJoinedTransportServer [record]	JoinedTransportServer [record]	JoinedTransportServer [record]	same
 JsonForm	IJsonForm [record], createJsonForm [function]	JsonForm [record]	JsonForm [record]	same
 JsonFormError	JsonFormError [record]	JsonFormException [record]	JsonFormError [record]	rendered: error (0007, 0044)
 JsonToken	IJsonToken [record]	JsonToken [record]	-	same
@@ -159,7 +158,6 @@ Judged	IJudged [record]	Judged [record]	Judged [record]	same
 JwtAlgorithm	JwtAlgorithm [choice]	JwtAlgorithm [choice]	JwtAlgorithm [choice]	same
 JwtKey	IJwtKey [record]	JwtKey [record]	JwtKey [record]	same
 JwtKeySet	IJwtKeySet [record]	JwtKeySet [record]	JwtKeySet [record]	same
-JwtRefusal	-	-	JwtRefusal [choice]	own: a Result's error, where the other sides throw (0044)
 JwtSetKey	IJwtSetKey [record]	JwtSetKey [record]	JwtSetKey [record]	same
 KEEP_ALIVE	KEEP_ALIVE [constant]	-	KEEP_ALIVE [constant]	same
 LayerGauges	ILayerGauges [record]	LayerGauges [record]	LayerGauges [record]	same
@@ -213,7 +211,6 @@ NotificationSerializerServer	INotificationSerializerServer [record]	INotificatio
 Notifier	INotifier [function type]	Notifier [function type]	Notifier [record]	rendered: callable (0044)
 NotifyOptions	INotifyOptions [record]	NotifyOptions [record]	NotifyOptions [record]	same
 NotifyRequest	INotifyRequest [record]	NotifyRequest [record]	NotifyRequest [record]	same
-OwnFailure	OwnFailure [choice]	OwnFailure [choice]	OwnFailure [choice]	same
 PACING_DEFAULTS	PACING_DEFAULTS [constant]	-	PACING_DEFAULTS [constant]	same
 PacingLimits	IPacingLimits [record]	PacingLimits [record]	PacingLimits [record]	same
 PacingLimitsOptions	PacingLimitsOptions [record]	-	PacingLimitsOptions [record]	same
@@ -234,14 +231,14 @@ RawSocketLike	IRawSocketLike [record]	-	-	own: the raw socket `ws` shows under a
 ReadViolations	IReadViolations [record]	ReadViolations [record]	ReadViolations [record]	same
 ReadyState	ReadyState [choice]	ReadyState [choice]	ReadyState [choice]	same
 ReadyStateError	ReadyStateError [record]	ReadyStateException [record]	ReadyStateError [record]	rendered: error (0007, 0044)
+Recipients	Recipients [choice]	Recipients [record]	Recipients [choice]	same
 RECONNECT_DEFAULTS	RECONNECT_DEFAULTS [constant]	-	RECONNECT_DEFAULTS [constant]	same
 ReconnectError	ReconnectError [record]	ReconnectException [record]	ReconnectError [record]	rendered: error (0007, 0044)
 RefusalListener	-	-	RefusalListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
-Registrar	IRegistrar [function type]	Registrar [function type]	-	same
 RegistrationOptions	IRegistrationOptions [record]	RegistrationOptions [record]	RegistrationOptions [record]	same
 RelayOptions	IRelayOptions [record]	RelayOptions [record]	RelayOptions [record]	same
 RelayTarget	RelayTarget [choice]	-	RelayTarget [choice]	same
-Request	IRequest [record]	-	Request [record]	same
+Request	IRequest [function type]	Request [function type]	Request [record]	rendered: callable (0044)
 REQUEST_DEFAULTS	REQUEST_DEFAULTS [constant]	-	REQUEST_DEFAULTS [constant]	same
 RequestCredential	RequestCredential [choice]	-	RequestCredential [choice]	same
 RequestDefaults	RequestDefaults [record]	RequestDefaults [record]	RequestDefaults [record]	same
@@ -260,7 +257,9 @@ RequestSerializerServer	IRequestSerializerServer [record]	IRequestSerializerServ
 requireCredential	requireCredential [function]	-	require_credential [function]	same
 requireSession	requireSession [function]	-	require_session [function]	same
 ResolvedRequestOptions	IResolvedRequestOptions [record]	ResolvedRequestOptions [record]	ResolvedRequestOptions [record]	same
+ResolverCall	-	-	ResolverCall [record]	own: a call a resolver written as a function answers, its request and its response, two parameters on the other sides (0018)
 ResolverError	-	-	ResolverError [choice]	own: a Result's error, where the other sides throw (0044)
+resolver_of	-	-	resolver_of [function]	own: makes a resolver's callback of an async function and what it is given, where the other sides' function gives the resolver itself (0018)
 Response	IResponse [record]	IResponse [record]	Response [record]	same
 ResultHeader	IResultHeader [record]	ResultHeader [record]	ResultHeader [record]	same
 ROOT	ROOT [constant]	-	ROOT [constant]	same
@@ -286,18 +285,23 @@ SEND_GRACE_PERIOD	SEND_GRACE_PERIOD [constant]	-	SEND_GRACE_PERIOD [constant]	sa
 Server	IServer [record], createServer [function]	Server [record]	Server [record]	same
 SERVER_CONNECTION_HANDLE	SERVER_CONNECTION_HANDLE [constant]	RouterClient.ServerConnectionHandle [constant]	SERVER_CONNECTION_HANDLE [constant]	rendered: constant (0007)
 ServerGauges	ServerGauges [record]	ServerGauges [record]	ServerGauges [record]	same
-ServerLayers	IServerLayers [record]	-	-	differs: A facade's layers built by the application
+ServerLayers	IServerLayers [record]	-	-	differs: The sessions' defaults through the wiring's server options
 ServerListener	-	-	ServerListener [record]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ServerOptions	IServerOptions [record]	ServerOptions [record]	ServerOptions [record]	same
-ServerSentEvent	IServerSentEvent [record]	ServerSentEvent [record]	ServerSentEvent [record]	same
 ServerTransportLike	IServerTransportLike [record]	IServerTransport [record]	ServerTransport [record]	rendered: like (0007)
 ServiceClient	IServiceClient [record], createServiceClient [function]	ServiceClient [record]	ServiceClient [record]	same
 ServiceClientOptions	IServiceClientOptions [record]	ServiceClientOptions [record]	ServiceClientOptions [record]	same
 ServiceCommandResolvers	ServiceCommandResolvers [record]	-	-	own: a client's record of its commands' resolvers, each the callback its `on` takes, where the other sides generate each service's record over the callback types they hold (0018)
+ServiceCommands	ServiceCommands [record]	-	-	own: a service's commands by name, read from its descriptors, where the other sides generate each service's record (0018)
+ServiceConnection	IServiceConnection [record]	ServiceConnection [record]	ServiceConnection [record]	same
+ServiceConnections	IServiceConnections [record]	ServiceConnections [record]	ServiceConnections [record]	same
+ServiceDefiners	ServiceDefiners [record]	-	-	own: what `definersOf` gives, a definer a procedure (0018)
 ServiceManager	IServiceManager [record], createServiceManager [function]	ServiceManager [record]	ServiceManager [record]	same
 ServiceManagerClient	IServiceManagerClient [record]	IServiceManagerClient [record]	ServiceManagerClient [record]	same
 ServiceManagerOptions	IServiceManagerOptions [record]	ServiceManagerOptions [record]	ServiceManagerOptions [record]	same
 ServiceManagerServer	IServiceManagerServer [record]	IServiceManagerServer [record]	ServiceManagerServer [record]	same
+ServiceNotifiers	ServiceNotifiers [record]	-	-	own: a service's notifiers by name, read from its descriptors, where the other sides generate each service's record (0018)
+ServiceOutbound	IServiceOutbound [record]	-	-	own: what a service sends, read from its descriptors, where the other sides generate each service's type (0018)
 ServiceProcedure	-	IServiceProcedure [record]	ServiceProcedure [record]	same
 ServiceResolverCallback	ServiceResolverCallback [function type]	ServiceResolverCallback [function type]	-	same
 ServiceResponse	IServiceResponse [record]	IServiceResponse [record]	-	same
@@ -367,20 +371,12 @@ Announcement	Announcement [choice]	-	-	alone
 AnsweredName	AnsweredName [record]	-	-	alone
 Answerer	-	-	Answerer [record]	alone
 AnswerTarget	-	AnswerTarget [record]	-	alone
-Arose	Arose [choice]	-	-	alone
 BEAD_BATCH_MEDIA_TYPE	BEAD_BATCH_MEDIA_TYPE [constant]	-	-	alone
 BEAD_MEDIA_TYPE	BEAD_MEDIA_TYPE [constant]	-	-	alone
-BeadServer	-	IBeadServer [record]	-	alone
 BODY_BYTES_BUDGET	BODY_BYTES_BUDGET [constant]	-	BODY_BYTES_BUDGET [constant]	same
 BROKER_DELIVERIES	BROKER_DELIVERIES [constant]	-	-	alone
 BROKER_PUBLISHED	BROKER_PUBLISHED [constant]	-	-	alone
-BrokerAnswers	IBrokerAnswers [record]	-	-	alone
-BrokerConnection	IBrokerConnection [record]	-	-	alone
-BrokerConnectionOwner	IBrokerConnectionOwner [record]	-	-	alone
-BrokerParticipantPort	IBrokerParticipantPort [record]	-	-	alone
-BrokerPeer	IBrokerPeer [record]	-	-	alone
 BrokerRefusal.NoSubscriber	-	BrokerRefusal.NoSubscriber [constant]	-	alone
-BrokerServing	IBrokerServing [record]	-	-	alone
 BrokerTopic	BrokerTopic [record]	-	-	alone
 BURIAL_MILLISECONDS	BURIAL_MILLISECONDS [constant]	-	-	alone
 bytesContain	bytesContain [function]	-	bytes_contain [function]	same
@@ -388,9 +384,6 @@ bytesEndWith	bytesEndWith [function]	-	bytes_end_with [function]	same
 bytesEqual	bytesEqual [function]	-	bytes_equal [function]	same
 bytesStartWith	bytesStartWith [function]	-	bytes_start_with [function]	same
 Call	-	-	Call [record]	alone
-CallAsked	-	-	CallAsked [record]	alone
-CallEnding	-	-	CallEnding [choice]	alone
-CallFailure	ICallFailure [record]	-	-	alone
 CallId	CallId [scalar]	-	-	alone
 CapacityError	-	-	CapacityError [record]	alone
 checkProtoRecords	checkProtoRecords [function]	ProtoRecords.Check [function]	check_proto_records [function]	rendered: verb (0007, 0044)
@@ -411,10 +404,6 @@ CONNECTION_TOKEN_HEADER	CONNECTION_TOKEN_HEADER [constant]	-	-	alone
 CONNECTION_UNKNOWN	CONNECTION_UNKNOWN [constant]	-	-	alone
 ConnectParameters	ConnectParameters [record]	-	-	alone
 CREATED_EVENT	CREATED_EVENT [constant]	-	-	alone
-createNotificationManager	createNotificationManager [function]	-	-	alone
-createTimers	createTimers [function]	-	-	alone
-createTransportClient	createTransportClient [function]	-	-	alone
-createTransportServer	createTransportServer [function]	-	-	alone
 createWorkerClient	createWorkerClient [function]	-	-	alone
 createWorkerServer	createWorkerServer [function]	-	-	alone
 createWorkerTransportClient	createWorkerTransportClient [function]	-	-	alone
@@ -438,7 +427,6 @@ DevtoolsListeners	IDevtoolsListeners [record]	-	-	alone
 DevtoolsSource	IDevtoolsSource [record]	-	-	alone
 DISCONNECT_DEFAULTS	DISCONNECT_DEFAULTS [constant]	-	-	alone
 DISCONNECT_TIMEOUT	DISCONNECT_TIMEOUT [constant]	-	-	alone
-dispose	dispose [constant]	-	-	alone
 Disposed	-	-	Disposed [record]	alone
 DOCUMENT_PATH	DOCUMENT_PATH [constant]	-	DOCUMENT_PATH [constant]	same
 DrawingRequest	IDrawingRequest [record]	-	-	alone
@@ -452,11 +440,9 @@ ENCODING	-	-	ENCODING [constant]	alone
 entriesByKey	entriesByKey [function]	-	entries_by_key [function]	same
 ENVELOPE_KINDS	ENVELOPE_KINDS [constant]	-	-	alone
 ENVELOPE_PREFIX	ENVELOPE_PREFIX [constant]	-	-	alone
-EnvelopeAsked	-	-	EnvelopeAsked [record]	alone
 ERROR_EVENT	ERROR_EVENT [constant]	-	-	alone
 EventIteratorOptions	IEventIteratorOptions [record]	-	-	alone
 EXCHANGE_TIMEOUT	EXCHANGE_TIMEOUT [constant]	-	EXCHANGE_TIMEOUT [constant]	same
-FailureArising	-	FailureArising [choice]	-	alone
 FailureException.Raised	-	FailureException.Raised [record]	-	alone
 FailureExceptionOptions	-	FailureExceptionOptions [record]	-	alone
 FailureNameOf	FailureNameOf [choice]	-	-	alone
@@ -465,61 +451,34 @@ FetchInit	IFetchInit [record]	-	-	alone
 FetchLike	FetchLike [function type]	-	-	alone
 FetchResponseLike	IFetchResponseLike [record]	-	-	alone
 FilterGiven	-	-	FilterGiven [record]	alone
-FilterKeeper	-	-	FilterKeeper [record]	alone
 GatewayAuthorization	-	GatewayAuthorization [choice]	GatewayAuthorization [choice]	same
-generateHandle	generateHandle [function]	-	-	alone
 GenericError	GenericError [record]	-	-	alone
-getReadyState	getReadyState [function]	-	-	alone
 GivenFilter	-	-	GivenFilter [choice]	alone
 GivenOf	GivenOf [record]	-	-	alone
 HandedCredential	HandedCredential [choice]	-	-	alone
 HandedRequestHeader	IHandedRequestHeader [record]	-	-	alone
 HookName	HookName [record]	-	-	alone
 HOST_REFUSAL	HOST_REFUSAL [constant]	-	-	alone
-HTTP_POLICY_MEMBERS	HTTP_POLICY_MEMBERS [constant]	-	-	alone
 HTTPClientConnection	IHTTPClientConnection [record]	-	-	alone
 HttpEncoding	-	HttpEncoding [choice]	-	alone
-HttpEvents	-	HttpEvents [record]	-	alone
 HttpGatewayEndpoints.MapBeadGateway	-	HttpGatewayEndpoints.MapBeadGateway [function]	-	alone
 HTTPGatewayEventMap	HTTPGatewayEventMap [record]	-	-	alone
 HttpMethod	HttpMethod [choice]	-	HttpMethod [choice]	same
-HttpPath	-	HttpPath [record]	-	alone
-httpPolicyOf	httpPolicyOf [function]	-	-	alone
 HTTPPolicyOption	IHTTPPolicyOption [record]	-	-	alone
-HttpProblem	-	HttpProblem [record]	-	alone
-HttpProblems.MediaType	-	HttpProblems.MediaType [constant]	-	alone
-HttpProblems.Of	-	HttpProblems.Of [function]	-	alone
-HttpProblems.Own	-	HttpProblems.Own [function]	-	alone
-HttpProblems.PhraseOf	-	HttpProblems.PhraseOf [function]	-	alone
-HttpProblems.Refusal	-	HttpProblems.Refusal [function]	-	alone
-HttpProblems.StatusOf	-	HttpProblems.StatusOf [function]	-	alone
-HttpProblems.Tag	-	HttpProblems.Tag [constant]	-	alone
 HTTPRequester	IHTTPRequester [function type], httpRequesterOf [function]	-	HttpRequester [record]	rendered: callable (0044)
 HTTPRequestLike	IHTTPRequestLike [record]	-	-	alone
 HTTPRequestListener	HTTPRequestListener [function type]	-	-	alone
 HTTPResponseLike	IHTTPResponseLike [record]	-	-	alone
 HttpRoute	-	HttpRoute [record]	HttpRoute [record]	same
 HttpRouteInit	IHttpRouteInit [record]	-	HttpRouteInit [record]	same
-HttpSegment	-	HttpSegment [record]	-	alone
-HttpSegmentKind	-	HttpSegmentKind [choice]	-	alone
 HTTPServerLike	IHTTPServerLike [record]	-	-	alone
 HTTPSubscriber	IHTTPSubscriber [function type], httpSubscriberOf [function]	-	HttpSubscriber [record]	rendered: callable (0044)
 HttpSubscription	-	-	HttpSubscription [record]	own: a stream's events as its subscriber reads them, where the other sides give an async iterable (0044)
-HttpTemplate	-	HttpTemplate [record]	-	alone
 HttpTransport	-	HttpTransport [constant]	-	alone
-HttpVariable	-	HttpVariable [record]	-	alone
 IDLE_TIMEOUT	IDLE_TIMEOUT [constant]	-	-	alone
 INACTIVITY_TIMEOUT	INACTIVITY_TIMEOUT [constant]	-	INACTIVITY_TIMEOUT [constant]	same
 IncomingMessageLike	IIncomingMessageLike [record]	-	-	alone
-isReadyStateClosed	isReadyStateClosed [function]	-	-	alone
-isReadyStateClosing	isReadyStateClosing [function]	-	-	alone
-isReadyStateConnecting	isReadyStateConnecting [function]	-	-	alone
-isReadyStateOpen	isReadyStateOpen [function]	-	-	alone
-isReadyStateReconnecting	isReadyStateReconnecting [function]	-	-	alone
-isReadyStateUninitialized	isReadyStateUninitialized [function]	-	-	alone
-isTie	isTie [function]	-	-	alone
 JoinableTransportServer	IJoinableTransportServer [record]	-	-	alone
-JoinedTransportServer	IJoinedTransportServer [record]	-	-	alone
 joinTransports	joinTransports [function]	-	-	alone
 json::DEPTH	-	-	json::DEPTH [constant]	alone
 json::from_value	-	-	json::from_value [function]	alone
@@ -539,9 +498,6 @@ JsonValue	JsonValue [choice]	-	-	alone
 judgeRules	judgeRules [function]	-	judge_rules [function]	same
 JudgingOptions	IJudgingOptions [record]	-	-	alone
 Jwk	Jwk [record]	-	-	alone
-JwtAgainst	-	-	JwtAgainst [record]	alone
-JwtSessionIdentifier	-	-	JwtSessionIdentifier [choice]	alone
-JwtVerdict	-	-	JwtVerdict [choice]	alone
 KeySetAnswer	-	-	KeySetAnswer [record]	alone
 KeySetAsk	-	-	KeySetAsk [function type]	alone
 LAST_ACTIVITY_CHANGED_EVENT	LAST_ACTIVITY_CHANGED_EVENT [constant]	-	-	alone
@@ -550,11 +506,8 @@ ListedFailureError	IListedFailureError [record]	-	-	alone
 LISTEN_EVENT	LISTEN_EVENT [constant]	-	-	alone
 LISTEN_HEADER	LISTEN_HEADER [constant]	-	-	alone
 ListenerId	-	-	ListenerId [record]	alone
-listenOn	listenOn [function]	-	-	alone
 LOCALHOST	LOCALHOST [constant]	-	-	alone
-LOCALHOST_DRAWS	LOCALHOST_DRAWS [constant]	-	-	alone
 matchesPattern	matchesPattern [function]	Pattern.Matches [function]	matches_pattern [function]	rendered: verb (0007, 0044)
-matchesTemplate	matchesTemplate [function]	-	-	alone
 MAXIMUM_BODY_BYTES	MAXIMUM_BODY_BYTES [constant]	-	MAXIMUM_BODY_BYTES [constant]	same
 MAXIMUM_DEPTH	MAXIMUM_DEPTH [constant]	-	-	alone
 MAXIMUM_EXCHANGES	MAXIMUM_EXCHANGES [constant]	-	MAXIMUM_EXCHANGES [constant]	same
@@ -576,22 +529,13 @@ MessageFormError	-	-	MessageFormError [choice]	own: a Result's error, where the 
 MessageRules	MessageRules [function type]	-	MessageRules [function type]	same
 NoFailure	-	NoFailure [record]	-	alone
 NotificationCallback	-	-	NotificationCallback [function type]	alone
-NotificationCandidates	NotificationCandidates [record]	-	-	alone
-NotificationManager	INotificationManager [record]	-	-	alone
-NotificationManagerOptions	INotificationManagerOptions [record]	-	-	alone
 NotificationResolverOf	-	-	NotificationResolverOf [record]	alone
-Notifications	Notifications [record]	-	-	alone
-NotificationSeries	-	-	NotificationSeries [record]	alone
-NotifyFilter	-	-	NotifyFilter [function type]	alone
 notifying_of	-	-	notifying_of [function]	alone
 NotifyingDescriptor	-	-	NotifyingDescriptor [record]	alone
 NotifyingName	NotifyingName [record]	-	-	alone
 opened_of	-	-	opened_of [function]	alone
 ORIGIN_REFUSAL	ORIGIN_REFUSAL [constant]	-	-	alone
-Pacing	IPacing [record]	-	-	alone
 PARCEL_VERDICTS	PARCEL_VERDICTS [constant]	-	-	alone
-parseTemplate	parseTemplate [function]	-	-	alone
-PARTICIPANT_PORT	PARTICIPANT_PORT [constant]	-	-	alone
 PATHNAME	PATHNAME [constant]	-	PATHNAME [constant]	same
 PAYLOAD_CODECS	PAYLOAD_CODECS [constant]	-	-	alone
 payloadCodecOf	payloadCodecOf [function]	PayloadCodecs.Of [function]	-	rendered: of (0007, 0044)
@@ -599,15 +543,6 @@ PayloadCodecs.Json	-	PayloadCodecs.Json [constant]	-	alone
 PayloadCodecs.Raw	-	PayloadCodecs.Raw [constant]	-	alone
 PayloadCodecs.Text	-	PayloadCodecs.Text [constant]	-	alone
 PLATFORM_CLOCK	PLATFORM_CLOCK [constant]	-	-	alone
-portOf	portOf [function]	-	-	alone
-Problem	IProblem [record]	-	-	alone
-PROBLEM_MEDIA_TYPE	PROBLEM_MEDIA_TYPE [constant]	-	-	alone
-ProblemContext	-	ProblemContext [record]	-	alone
-problemOfFailure	problemOfFailure [function]	-	-	alone
-problemOfOwn	problemOfOwn [function]	-	-	alone
-problemOfRefusal	problemOfRefusal [function]	-	-	alone
-ProblemOptions	IProblemOptions [record]	-	-	alone
-ProblemRoute	IProblemRoute [record]	-	-	alone
 ProcedureBindings<,,>	-	ProcedureBindings<,,> [record]	-	alone
 ProcedureBindings<,>	-	ProcedureBindings<,> [record]	-	alone
 ProcedureDeprecation	-	ProcedureDeprecation [record]	-	alone
@@ -618,9 +553,6 @@ PROTOCOL_TYPES	PROTOCOL_TYPES [constant]	-	-	alone
 ProtocolFailure	IProtocolFailure [record]	-	-	alone
 ProtoSchema	-	-	ProtoSchema [record]	alone
 RawCodec	-	-	RawCodec [record]	alone
-RawPath	IRawPath [record]	-	-	alone
-rawPathOf	rawPathOf [function]	-	-	alone
-READY_STATE_NAMES	READY_STATE_NAMES [constant]	-	-	alone
 ReceivedFailure	IReceivedFailure [record]	-	-	alone
 RedactedHeader	RedactedHeader [record]	-	-	alone
 Refusal	-	-	Refusal [choice]	alone
@@ -635,13 +567,9 @@ RequestProcedure<,,,,>	-	RequestProcedure<,,,,> [record]	-	alone
 RequestProcedure<,,,>	-	RequestProcedure<,,,> [record]	-	alone
 RequestValidator	-	RequestValidator [function type]	-	alone
 ResolverCallback	-	-	ResolverCallback [function type]	alone
-resolveRequestOptions	resolveRequestOptions [function]	-	-	alone
 ResolverFailure	ResolverFailure [choice]	-	-	alone
 ResolverOf	-	-	ResolverOf [record]	alone
-ResolverSeries	-	-	ResolverSeries [record]	alone
 RETRY_DELAYS	RETRY_DELAYS [constant]	-	-	alone
-retryAfterOf	retryAfterOf [function]	-	-	alone
-routeIndexOf	routeIndexOf [function]	-	-	alone
 routeOf	routeOf [function]	-	route_of [function]	same
 ROUTER_CLIENT_EVENTS	ROUTER_CLIENT_EVENTS [choice]	-	-	alone
 ROUTER_SERVER_EVENTS	ROUTER_SERVER_EVENTS [choice]	-	-	alone
@@ -650,12 +578,10 @@ RouterClientConnectionHandle	RouterClientConnectionHandle [scalar]	-	-	alone
 RouterClientEventMap	RouterClientEventMap [record]	-	-	alone
 RouterDebugInfo	IRouterDebugInfo [record]	-	-	alone
 RouterFailures	IRouterFailures [record]	-	-	alone
-RouterMetrics	-	-	RouterMetrics [record]	alone
 RouterServerActivity	RouterServerActivity [record]	-	-	alone
 RouterServerDebugInfo	IRouterServerDebugInfo [record]	-	-	alone
 RouterServerEventMap	RouterServerEventMap [record]	-	-	alone
 RouterTarget	-	IRouterTarget [record]	-	alone
-Segment	Segment [choice]	-	-	alone
 Sent	-	-	Sent [choice]	alone
 SEQUENCE_HEADER	SEQUENCE_HEADER [constant]	-	-	alone
 SERVER_FAILURES	SERVER_FAILURES [constant]	-	-	alone
@@ -684,28 +610,14 @@ SessionEvent	-	-	SessionEvent [choice]	alone
 SessionManagerEventMap	SessionManagerEventMap [record]	-	-	alone
 SessionManagerOnInactivityTimeoutCallback	SessionManagerOnInactivityTimeoutCallback [record]	-	-	alone
 SessionManagerOnSessionCallback	SessionManagerOnSessionCallback [record]	-	-	alone
-SessionManagerTimers	ISessionManagerTimers [record]	-	-	alone
 SessionOf	SessionOf [function type]	-	SessionOf [function type]	same
-SessionTimeoutIds	ISessionTimeoutIds [record]	-	-	alone
 SessionTokenProvider	-	-	SessionTokenProvider [function type]	alone
-setReadyStateClosed	setReadyStateClosed [function]	-	-	alone
-setReadyStateClosing	setReadyStateClosing [function]	-	-	alone
-setReadyStateConnecting	setReadyStateConnecting [function]	-	-	alone
-setReadyStateOpen	setReadyStateOpen [function]	-	-	alone
-setReadyStateReconnecting	setReadyStateReconnecting [function]	-	-	alone
-setReadyStateUninitialized	setReadyStateUninitialized [function]	-	-	alone
 Settle	-	-	Settle [function type]	alone
 Settled	-	-	Settled [record]	alone
 Signal	-	-	Signal [record]	alone
 SignalReason	-	-	SignalReason [choice]	alone
 START_DEFAULTS	START_DEFAULTS [constant]	-	-	alone
-STATUS_PHRASES	STATUS_PHRASES [constant]	-	-	alone
 SubscriberFilter	-	-	SubscriberFilter [function type]	alone
-SubscribingCall	ISubscribingCall [record]	-	-	alone
-Subscription	ISubscription [record]	-	-	alone
-Template	ITemplate [record]	-	-	alone
-templateOf	templateOf [function]	-	-	alone
-TemplateReading	TemplateReading [choice]	-	-	alone
 TextCodec	-	-	TextCodec [record]	alone
 TIMEOUT	TIMEOUT [constant]	-	-	alone
 TimeoutId	TimeoutId [choice]	-	-	alone
@@ -721,34 +633,22 @@ TRANSPORT_WORKER	TRANSPORT_WORKER [constant]	-	-	alone
 TransportClient	ITransportClient [record]	-	-	alone
 TransportClientAddressOptions	ITransportClientAddressOptions [record]	-	-	alone
 TransportClientConnectOptions	ITransportClientConnectOptions [record]	-	-	alone
-TransportClientDefineOptions	ITransportClientDefineOptions [record]	-	-	alone
 TransportClientEventMap	TransportClientEventMap [record]	-	-	alone
-TransportClientImplementation	ITransportClientImplementation [record]	-	-	alone
-TransportClientInternal	ITransportClientInternal [record]	-	-	alone
 TransportClientOnCloseCallback	TransportClientOnCloseCallback [record]	-	-	alone
 TransportClientOnErrorCallback	TransportClientOnErrorCallback [record]	-	-	alone
 TransportClientOnMessageCallback	TransportClientOnMessageCallback [record]	-	-	alone
 TransportClientOptions	ITransportClientOptions [record]	-	-	alone
 TransportClientReconnectTapCallback	TransportClientReconnectTapCallback [function type]	-	-	alone
-TransportClientToldEvent	TransportClientToldEvent [choice]	-	-	alone
 TRANSPORTS	TRANSPORTS [choice]	-	-	alone
 TransportServer	ITransportServer [record]	-	-	alone
-TransportServerBound	ITransportServerBound [record]	-	-	alone
-TransportServerClientAware	ITransportServerClientAware [record]	-	-	alone
 TransportServerConnectionHandle	TransportServerConnectionHandle [choice]	-	-	alone
-TransportServerConnections	TransportServerConnections [record]	-	-	alone
-TransportServerDefineOptions	ITransportServerDefineOptions [record]	-	-	alone
 TransportServerEventMap	TransportServerEventMap [record]	-	-	alone
-TransportServerHandleInfo	ITransportServerHandleInfo [record]	-	-	alone
-TransportServerImplementation	ITransportServerImplementation [record]	-	-	alone
 TransportServerOnCloseCallback	TransportServerOnCloseCallback [record]	-	-	alone
 TransportServerOnConnectionCallback	TransportServerOnConnectionCallback [record]	-	-	alone
 TransportServerOnErrorCallback	TransportServerOnErrorCallback [record]	-	-	alone
 TransportServerOnMessageCallback	TransportServerOnMessageCallback [record]	-	-	alone
 TransportServerOnRefusalCallback	TransportServerOnRefusalCallback [record]	-	-	alone
 TransportServerOptions	ITransportServerOptions [record]	-	-	alone
-TransportServerResolvedStartOptions	TransportServerResolvedStartOptions [record]	-	-	alone
-TransportServerToldEvent	TransportServerToldEvent [record]	-	-	alone
 TransportTypes	-	TransportTypes [constant]	-	alone
 Unsubscribe	-	-	Unsubscribe [function type]	alone
 UPDATED_EVENT	UPDATED_EVENT [constant]	-	-	alone
@@ -760,9 +660,6 @@ validatorOf	validatorOf [function]	Validators.Of [function]	validator_of [functi
 Validators.BoundsOf	-	Validators.BoundsOf [function]	-	alone
 Validators.ByKey	-	Validators.ByKey [function]	-	alone
 ValueOf	ValueOf [record]	-	-	alone
-Variable	IVariable [record]	-	-	alone
-variablesOf	variablesOf [function]	-	-	alone
-VariablesReading	VariablesReading [choice]	-	-	alone
 ViolationHolder	-	-	ViolationHolder [record]	alone
 Violations.KeySubscriptOf	-	Violations.KeySubscriptOf [function]	-	alone
 Violations.LineBytesOf	-	Violations.LineBytesOf [function]	-	alone

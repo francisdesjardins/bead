@@ -10,15 +10,15 @@ use tokio_util::sync::CancellationToken;
 use super::server::{Served, first, news, second};
 use super::{cancel_of, locked};
 use crate::NotificationResolverDependencies;
-use crate::constants::{ProtocolCode, RouterSide};
 use crate::debug::DebugDirection;
+use crate::envelope::constants::{ProtocolCode, RouterSide};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{CreditHeader, Envelope, RequestHeader};
-use crate::errors::{CallError, ResolverError};
-use crate::failure::{Failure, FailureOrigin};
-use crate::managers::notification::{NotificationKey, PacingLimitsOptions};
-use crate::managers::service::{Notifier, NotifyOptions, RequestResolverDependencies, Response};
-use crate::payloads::TextCodec;
+use crate::failures::errors::{CallError, ResolverError};
+use crate::failures::failure::{Failure, FailureOrigin};
+use crate::notifications::{NotificationKey, PacingLimitsOptions};
 use crate::router::server::RouterServerOptions;
+use crate::service::manager::{Notifier, NotifyOptions, RequestResolverDependencies, Response};
 use crate::testing::scripted::Sending;
 
 struct Paced {
@@ -62,13 +62,13 @@ impl Paced {
                     }
                     if request.payload == "fail" {
                         response
-                            .failure(&Failure::application(
+                            .fail(&Failure::application(
                                 NonZeroU16::new(1).expect("a code"),
                                 "",
                             ))
                             .await
                     } else {
-                        response.result("ok".to_owned()).await
+                        response.answer("ok".to_owned()).await
                     }
                 })
             }))
@@ -220,7 +220,7 @@ async fn tells_in_its_gauges_what_its_fullest_queue_holds_at_the_bounds_its_opti
         )
         .expect("news defined")
         .on(Arc::new(|_, response: Response<TextCodec>| {
-            response.result("ok".to_owned())
+            response.answer("ok".to_owned())
         }))
         .expect("news registered");
     served.transport.deliver(&request((3, true, "")), &first());
@@ -548,7 +548,7 @@ async fn tells_once_with_the_failure_its_router_answered_in_its_place_an_answer_
                     // * sent as it is made: the future dropped waits on nothing it sends
                     drop(notifier.notify(word.to_owned(), &NotifyOptions::default()));
                 }
-                response.result("ok".to_owned()).await
+                response.answer("ok".to_owned()).await
             })
         }))
         .expect("a callback");

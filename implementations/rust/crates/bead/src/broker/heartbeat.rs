@@ -6,10 +6,11 @@
 
 use core::fmt;
 use core::time::Duration;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
-use crate::clock::{Schedule, SharedClock, Timer};
-use crate::duration::{LONGEST_TIMER, NEVER};
+use crate::runtime::clock::{Schedule, SharedClock, Timer};
+use crate::runtime::duration::{LONGEST_TIMER, NEVER};
+use crate::runtime::lock::locked;
 
 /// What a heartbeat does of a silent connection: ping it, and drop it once it answered nothing.
 pub(crate) type Hook = Arc<dyn Fn() + Send + Sync>;
@@ -49,10 +50,6 @@ impl fmt::Debug for Heartbeat {
             .field("heartbeat", &self.inner.heartbeat)
             .finish_non_exhaustive()
     }
-}
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Heartbeat {
@@ -112,7 +109,7 @@ impl Heartbeat {
 // its timer, armed for `due`, a millisecond at least
 fn arm(
     (inner, due): (&Arc<Inner>, Duration),
-) -> Result<Arc<dyn Timer>, crate::errors::ProgrammerError> {
+) -> Result<Arc<dyn Timer>, crate::failures::errors::ProgrammerError> {
     let beating: Weak<Inner> = Arc::downgrade(inner);
 
     inner.clock.arm(

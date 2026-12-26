@@ -83,14 +83,14 @@ describe('problemsOf', () => {
 });
 
 describe('sourcesOf', () => {
-  test('reads each side’s sources and leaves its tests, the DevTools extension and the demo', () => {
+  test("reads each side's sources and leaves its tests, the DevTools extension and the demo", () => {
     assert.deepEqual(
       sourcesOf([
         TS,
         CS,
         RS,
-        'implementations/typescript/src/transport/shared/__tests__/errors.test.ts',
-        'implementations/dotnet/tests/Bead.Core.Tests/FailureExceptionTests.cs',
+        'implementations/typescript/src/transport/__tests__/errors.test.ts',
+        'implementations/dotnet/tests/Bead.Core.Tests/Failures/FailureExceptionTests.cs',
         'implementations/rust/crates/bead/src/broker/tests.rs',
         'implementations/rust/crates/bead/src/broker/tests/memory.rs',
         'implementations/typescript/devtools/src/panel.ts',

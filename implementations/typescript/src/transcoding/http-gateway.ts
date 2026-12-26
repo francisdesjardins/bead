@@ -7,29 +7,25 @@
 // dependencies
 
 import { createHash } from 'node:crypto';
+import { createServer as createNodeServer } from 'node:http';
 import { type DescMessage, type Message, toBinary } from '@bufbuild/protobuf';
-import { createClient } from '../client/client';
-import { DisconnectError, FailureError } from '../router/client/router-client';
-import { credentialBytesAt, MAXIMUM_HEADER_BYTES } from '../router/shared/header';
-import {
-  CredentialScheme,
-  EnvelopeKind,
-  FailureScope,
-  ProtocolCode,
-} from '../router/shared/constants';
-import { assertLimitsHoldJwt } from '../router/shared/credentials';
-import { limitsOf } from '../router/shared/router-limits';
+import { createClient } from '../client';
+import { DisconnectError, FailureError } from '../router/router-client';
+import { credentialBytesAt, MAXIMUM_HEADER_BYTES } from '../envelope/header';
+import { CredentialScheme, EnvelopeKind, FailureScope, ProtocolCode } from '../envelope/constants';
+import { assertLimitsHoldJwt } from '../credentials/credentials';
+import { limitsOf } from '../router/limits';
 import type {
   INotificationLike,
   IReceivedFailure,
   RequestCredential,
   RouterLimitsOptions,
-} from '../router/shared/types';
-import { PAYLOAD_CODECS } from '../router/shared/payloads';
-import { createMemoryTransportClient } from '../transport/client/memory-transport-client';
-import { assertHeld, type IClock, PLATFORM_CLOCK, type TimeoutId } from '../transport/shared/clock';
-import { REFUSAL_HEADER } from '../transport/shared/constants';
-import { createEmitter, tellError } from '../transport/shared/emitter';
+} from '../router/types';
+import { PAYLOAD_CODECS } from '../envelope/payloads';
+import { createMemoryTransportClient } from '../memory/memory-transport-client';
+import { assertHeld, type IClock, PLATFORM_CLOCK, type TimeoutId } from '../runtime/clock';
+import { REFUSAL_HEADER } from '../transport/constants';
+import { createEmitter, tellError } from '../runtime/emitter';
 import {
   byteCountOf,
   CancelError,
@@ -37,11 +33,15 @@ import {
   ProgrammerError,
   TimeoutError,
   toError,
-} from '../transport/shared/errors';
-import { HEARTBEAT } from '../transport/shared/heartbeat';
-import { noop } from '../transport/shared/noop';
-import type { EmitterListener, IMemoryTransportServerLike } from '../transport/shared/types';
-import { writtenOf } from '../transport/shared/written-of';
+} from '../transport/errors';
+import { HEARTBEAT } from '../transport/heartbeat';
+import { createReadyStateMethods } from '../transport/lifecycle';
+import type {
+  EmitterListener,
+  IMemoryTransportServerLike,
+  IReadyStateMethods,
+} from '../transport/types';
+import { writtenOf } from '../runtime/written-of';
 import {
   assertHosts,
   assertListeningAddress,
@@ -55,18 +55,19 @@ import {
   isVisibleTarget,
   ownAuthorityOf,
   requestTargetOf,
-} from '../transport/server/hosts-and-origins';
+} from '../screening/hosts-and-origins';
 import {
   httpPolicyOf,
   type IHTTPPolicy,
   type IHTTPPolicyOption,
   type IHTTPPolicyOptions,
   withPolicy,
-} from '../transport/server/http-policy';
+} from '../screening/http-policy';
 import {
   authorityNamedBy,
   closingOf,
   continueBody,
+  cut,
   headerOf,
   type IExchangeIn,
   inTurn,
@@ -84,7 +85,7 @@ import {
   refuseMalformed,
   RESPONSE_HEADERS,
   routeExpectations,
-} from '../transport/server/http-server-fields';
+} from '../http/server-fields';
 import {
   answerBeforeClose,
   boundHandshakeOf,
@@ -97,21 +98,21 @@ import {
   MINIMUM_SEND_BYTES_PER_SECOND,
   resetOn,
   SEND_GRACE_PERIOD,
-} from '../transport/server/server-bounds';
-import {
-  type ITransportServerBound,
-  listenOn,
-  LOCALHOST,
-} from '../transport/server/transport-server';
-import { clientAddressOf, trustedProxiesOf } from '../transport/server/trusted-proxies';
+  sendQueueOf,
+  streamOver,
+} from '../transport/server-bounds';
+import { createTransportServerLife } from '../transport/server-life';
+import { type ITransportServerBound, listenOn } from '../net/listening';
+import { LOCALHOST } from '../transport/transport-server';
+import { clientAddressOf, trustedProxiesOf } from '../screening/trusted-proxies';
 import type {
   HTTPRequestListener,
   IHTTPRequestLike,
   IHTTPResponseLike,
   IHTTPServerLike,
   ITransportServerAddress,
-} from '../transport/server/types';
-import { MAXIMUM_UNSENT_BYTES } from '../transport/server/websocket-transport-server';
+} from '../transport/server-types';
+import { MAXIMUM_UNSENT_BYTES } from '../websocket/websocket-transport-server';
 import { createHTTPBinding } from './binding';
 import { createEventStream, EVENT_STREAM_MEDIA_TYPE, type IEventStream } from './events';
 import { createJsonForm, JsonFormError, responseFieldOf } from './json-form';
@@ -157,23 +158,24 @@ export interface IHTTPGatewayOptions extends IHTTPPolicyOptions, IHTTPPolicyOpti
   /** The clock it runs on, and its exchanges' clients; the platform's by default. */
   readonly clock?: IClock | undefined;
   /**
-   * Builds its own listener, `node:http`'s `createServer` or `node:http2`'s, for `start`; none, and
-   * it answers as a handler alone, `listener`, which an application mounts on a server of its own.
-   * Mounted on a server nothing routes, it leaves `Expect` to that server: Node's server sends 100
-   * before the gateway judges the request to a value its token test takes, and answers 417 itself to
-   * any other, a value that holds no member among them; a server that listens to `checkContinue`
-   * writes its own 100. Mounted on a server the transport's `createServer` builds, it judges
-   * `Expect` as on its own. The gateway sets its `headersTimeout` and its
-   * `keepAliveTimeout` to its own `headersTimeout`, its `requestTimeout` to 0 and its
+   * Builds its own listener, for `start`: `node:http`'s `createServer` by default, `node:https`'s
+   * or `node:http2`'s. Given or not, `listener` answers as a handler an application mounts on a
+   * server of its own. Mounted on a server nothing routes, it leaves `Expect` to that server:
+   * Node's server sends 100 before the gateway judges the request to a value its token test takes,
+   * and answers 417 itself to any other, a value that holds no member among them; a server that
+   * listens to `checkContinue` writes its own 100. Mounted on a server the transport's
+   * `createServer` builds, it judges `Expect` as on its own. The gateway sets its `headersTimeout`
+   * and its `keepAliveTimeout` to its own `headersTimeout`, its `requestTimeout` to 0 and its
    * `connectionsCheckingInterval` to a second, where the server has them, and times each HTTP/2
    * session and each TLS handshake to its `headersTimeout` itself. A server that listens to
-   * `checkContinue` or `checkExpectation` itself answers `Expect` itself, the gateway leaving it each
-   * event; otherwise the gateway takes both, and hands each request to `listener` once. A request
-   * listener hands on the response it is given, the same object: the 100 owed is kept against it.
-   * A request the listener keeps for a route of the application's own is handed on with its
-   * `Expect` as it came. A `100-continue` alone gets its 100 as the route first reads the body, once,
-   * whether the read or the route's own `response.writeContinue()` writes it. A route that set its
-   * head before that read has its head sent then, and no 100; none comes once its answer ended.
+   * `checkContinue` or `checkExpectation` itself answers `Expect` itself, the gateway leaving it
+   * each event; otherwise the gateway takes both, and hands each request to `listener` once. A
+   * request listener hands on the response it is given, the same object: the 100 owed is kept
+   * against it. A request the listener keeps for a route of the application's own is handed on with
+   * its `Expect` as it came. A `100-continue` alone gets its 100 as the route first reads the body,
+   * once, whether the read or the route's own `response.writeContinue()` writes it. A route that
+   * set its head before that read has its head sent then, and no 100; none comes once its answer
+   * ended.
    */
   readonly createServer?:
     | ((listener: HTTPRequestListener, options: { address: string }) => IHTTPServerLike)
@@ -229,11 +231,16 @@ export type HTTPGatewayEventMap = {
   error: [error: Error];
 };
 
-/** A gateway: its handler, its own listener's start and stop, and what it reports. */
+/**
+ * A gateway: its handler, its own listener's start and stop, and what it reports. Its dispose is its
+ * stop, then final: a start after it is refused, and a later dispose settles with the first. What its
+ * application's own server routes to it once that settled is answered.
+ */
 export interface IHTTPGateway extends AsyncDisposable {
   /**
    * Answers an exchange whose path one of its routes or its document matches, and gives `true`;
-   * gives `false` for any other, written nothing, for the server it is mounted on to answer.
+   * gives `false` for any other, written nothing, for the server it is mounted on to answer. Its own
+   * listener, which `start` opens, answers every path, 404 where none matches.
    */
   readonly listener: (request: IHTTPRequestLike, response: IHTTPResponseLike) => boolean;
 
@@ -250,12 +257,16 @@ export interface IHTTPGateway extends AsyncDisposable {
   /**
    * Listens on its own listener, built by `createServer`, once until it stops, and gives where: its
    * address, `localhost` where both loopbacks took it, and its port. Refused once disposed, then
-   * for its address, then while it listens or binds.
+   * for its address, then while it listens or binds. A stop or a dispose that comes as it binds ends
+   * it: it fails once that settled, `the gateway stopped as it started`.
    */
   start: (options?: IHTTPGatewayStartOptions) => Promise<ITransportServerAddress>;
   /**
-   * Closes its listener, and ends every exchange under way, each connection closed; a start that
-   * binds gives its address first, and nothing listens once it settles.
+   * Closes its listener, and ends every exchange under way, those its application routes to it among
+   * them: each call cancelled, its connection closed, or its stream reset over HTTP/2. A start that
+   * binds ends too, and nothing listens once this settles. Its own listener takes nothing from this
+   * call on. What its application's own server routes to it once this settled is answered, since
+   * that listener is the application's to close.
    */
   stop: () => Promise<void>;
 }
@@ -547,15 +558,13 @@ const decodedOf = <T>(read: () => T): T => {
  * const memory = createMemoryTransportServer();
  * const server = createServer({ transport: joinTransports([memory, webSocket]) });
  * const gateway = createHTTPGateway({
- *   createServer: createNodeServer,
  *   document: OPENAPI_DOCUMENT,
  *   routes: HTTP_ROUTES,
  *   transport: memory,
  * });
  *
- * void memory.start().then(() => {
- *   return gateway.start({ port: 8080 });
- * });
+ * await memory.start();
+ * await gateway.start({ port: 8080 });
  */
 export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
   // * its limits first, as a router judges them, and under `bearer-jwt` the floor of the JWT it
@@ -573,7 +582,6 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     bodyGracePeriod: givenBodyGracePeriod = BODY_GRACE_PERIOD,
     challenge,
     clock = PLATFORM_CLOCK,
-    createServer,
     document,
     headersTimeout: givenHeadersTimeout = HEADERS_TIMEOUT,
     heartbeat: givenHeartbeat = HEARTBEAT,
@@ -596,6 +604,8 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     unnamedProxies,
     window = WINDOW,
   } = options;
+  const createServer: NonNullable<IHTTPGatewayOptions['createServer']> =
+    options.createServer ?? createNodeServer;
 
   // a caller without types may give anything
   const scheme: unknown = authorization;
@@ -789,7 +799,8 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     }
     dropped.add(response);
     report(reason);
-    response.destroy();
+    cut(response);
+    streamOver(response);
   };
   const writerOf = (response: IResponseLike): ((bytes: Uint8Array) => Promise<boolean>) => {
     const known = writers.get(response);
@@ -808,6 +819,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     const sendPace = createSendPace(
       {
         clock: platform,
+        queue: sendQueueOf(response),
         unsent,
         late: () => {
           dropWriter(
@@ -866,7 +878,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
               // its client went: nothing to report, and the response is let go
               if (error !== undefined && error !== null) {
                 gone = true;
-                response.destroy();
+                cut(response);
               }
               drain();
             }) !== false;
@@ -957,7 +969,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
       };
       void whole().catch((error: unknown) => {
         report(error);
-        response.destroy();
+        cut(response);
       });
     }
   };
@@ -1040,10 +1052,6 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
 
       const paceBody = (): void => {
         clock.clearTimeout(slow);
-
-        if (minimumBodyBytesPerSecond === 0) {
-          return;
-        }
 
         const due =
           headAt +
@@ -1512,11 +1520,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
       }
     };
 
-    live.add(close);
-    response.on('close', () => {
-      live.delete(close);
-      close();
-    });
+    response.on('close', close);
 
     try {
       await client.connect({
@@ -1859,7 +1863,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
       // its host failed the 500 as it failed the rest
     }
 
-    exchange.response.destroy();
+    cut(exchange.response);
   };
 
   // judges an exchange the gateway takes, in its socket's turn, then serves it
@@ -1884,6 +1888,16 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
       response,
     };
     writerOf(response);
+
+    // * under way from here, before its body is read, until its response closed
+    const end = (): void => {
+      cut(response);
+    };
+
+    live.add(end);
+    response.on('close', () => {
+      live.delete(end);
+    });
 
     // 1: what HTTP refuses of its own, unmarked: a field or a target past visible ASCII, a # in its
     // target, a Transfer-Encoding 15.12 refuses, which Node hands on over HTTP/1.0 or under
@@ -2019,7 +2033,10 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
 
   // * a throw of its host's within its own turn, a refusal's writeHead, say, ends its exchange and
   // never reaches Node's `request` emit
-  const listener = (request: IHTTPRequestLike, response: IHTTPResponseLike): boolean => {
+  const handle = (
+    { request, response }: { request: IHTTPRequestLike; response: IHTTPResponseLike },
+    { isMounted }: { isMounted: boolean }
+  ): boolean => {
     const unforeseen = (error: unknown): void => {
       answerUnforeseen(
         { address: 'local', isBodyRead: false, port: undefined, request, response },
@@ -2036,7 +2053,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
         : routesOf(path);
 
       // a handler mounted on another server leaves it every path it serves none of, at once
-      if (createServer === undefined && !isDocument && matching.length === 0) {
+      if (isMounted && !isDocument && matching.length === 0) {
         return false;
       }
 
@@ -2103,14 +2120,43 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
   // ── Its own listener ───────────────────────────────────────────────────────
 
   const listening = new Set<IHTTPServerLike>();
-  // whether a start holds its listeners, until a stop lets them go
-  let isListening = false;
-  // the start that binds, which a stop waits for; and whether a dispose ended the gateway for good
-  let starting: Promise<unknown> | undefined;
-  let isDisposed = false;
+  const ownState: IReadyStateMethods = createReadyStateMethods(() => {
+    return ownState;
+  });
+  const life = createTransportServerLife(ownState, {
+    name: 'the gateway',
+    secondStart: 'a gateway listens once',
+  });
+
+  const endLive = (): void => {
+    for (const end of live) {
+      end();
+    }
+  };
+
+  // its stop's body, once a start it met ended
+  const stopping = async (): Promise<void> => {
+    // * what its listener took before the stop began
+    endLive();
+
+    await Promise.all(
+      [...listening].map((instance) => {
+        listening.delete(instance);
+
+        return new Promise<void>((resolve) => {
+          instance.close(() => {
+            resolve();
+          });
+          instance.closeAllConnections?.();
+        });
+      })
+    );
+  };
 
   return {
-    listener,
+    listener: (request, response) => {
+      return handle({ request, response }, { isMounted: true });
+    },
 
     off: (event, handler) => {
       emitter.off(event, handler);
@@ -2121,30 +2167,25 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     },
 
     start: async ({ address = LOCALHOST, port = 0 } = {}) => {
-      // * judged in this order: its disposal, its address, then whether it listens
-      if (isDisposed) {
+      // * judged in this order: its disposal, its address, then whether it listens, by its life
+      if (life.isDisposed()) {
         throw new ProgrammerError('the gateway is disposed');
       }
 
-      if (createServer === undefined) {
-        throw new ProgrammerError(
-          'a gateway built with no createServer listens on none of its own'
-        );
-      }
-
       assertListeningAddress(address);
-
-      if (isListening) {
-        throw new ProgrammerError('a gateway listens once');
-      }
-
-      isListening = true;
 
       // one listener on each address it binds: on localhost, one on each loopback
       const bind = (host: string, given: number): Promise<ITransportServerBound> => {
         const instance = createServer(
           (request, response) => {
-            listener(request, response);
+            // * from its stop's call it takes nothing, on a connection open before it either
+            if (ownState.isClosing() || ownState.isClosed()) {
+              cut(response);
+
+              return;
+            }
+
+            handle({ request, response }, { isMounted: false });
           },
           { address: host }
         );
@@ -2156,15 +2197,16 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
         const release = (): void => {
           listening.delete(instance);
           instance.close();
+          instance.closeAllConnections?.();
         };
 
         // its head, a kept-alive socket, an HTTP/2 session and a TLS handshake each within
         // `headersTimeout` (spec 15.12)
         boundHeadOf(instance, headersTimeout);
-        boundHandshakeOf(instance, { headersTimeout, platform });
+        const socketOf = boundHandshakeOf(instance, { headersTimeout, platform });
         answerBeforeClose(instance);
         instance.on('session', (session) => {
-          boundSessionOf(session, { headersTimeout, platform });
+          boundSessionOf(session, { headersTimeout, platform, socketOf });
         });
         listening.add(instance);
 
@@ -2187,55 +2229,21 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
         });
       };
 
-      const binding = listenOn(bind, { address, findOpenPort: false, port });
-
-      starting = binding;
-
-      try {
-        return await binding;
-      } catch (reason) {
-        // * a listen that failed listens on none, and may be tried again
-        isListening = false;
-
-        throw reason;
-      } finally {
-        if (starting === binding) {
-          starting = undefined;
-        }
-      }
+      return life.start((signal) => {
+        return listenOn(bind, { address, findOpenPort: false, port, signal });
+      });
     },
 
-    stop: async () => {
-      // ! a start that binds gives its address first, whatever its outcome: what it bound is let go
-      // here, and nothing listens once the stop settles
-      if (starting !== undefined) {
-        await starting.then(noop, noop);
-      }
+    stop: () => {
+      endLive();
 
-      isListening = false;
-
-      for (const end of live) {
-        end();
-      }
-
-      await Promise.all(
-        [...listening].map((instance) => {
-          listening.delete(instance);
-
-          return new Promise<void>((resolve) => {
-            instance.close(() => {
-              resolve();
-            });
-            instance.closeAllConnections?.();
-          });
-        })
-      );
+      return life.stop(stopping);
     },
 
     [Symbol.asyncDispose]() {
-      isDisposed = true;
+      endLive();
 
-      return this.stop();
+      return life.dispose(stopping);
     },
   };
 };

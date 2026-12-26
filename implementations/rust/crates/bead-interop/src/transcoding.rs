@@ -483,10 +483,10 @@ impl Offering<'_> {
         let service = self.service;
 
         self.on(&procedures.echo, |request, response| async move {
-            response.result(request.payload).await
+            response.answer(request.payload).await
         })?;
         self.on(&procedures.echo_edges, |request, response| async move {
-            response.result(request.payload).await
+            response.answer(request.payload).await
         })?;
         self.on(&procedures.get_book, |request, response| async move {
             let book = Book {
@@ -496,7 +496,7 @@ impl Offering<'_> {
                 ..Book::default()
             };
 
-            response.result(book).await
+            response.answer(book).await
         })?;
         self.on(&procedures.list_books, |request, response| async move {
             let parent = request.payload.parent;
@@ -510,17 +510,17 @@ impl Offering<'_> {
                 .collect();
 
             response
-                .result(ListBooksResponse {
+                .answer(ListBooksResponse {
                     books,
                     ..ListBooksResponse::default()
                 })
                 .await
         })?;
         self.on(&procedures.update_book, |request, response| async move {
-            response.result(request.payload).await
+            response.answer(request.payload).await
         })?;
         self.on(&procedures.archive_book, |_request, response| async move {
-            response.result(Empty::default()).await
+            response.answer(Empty::default()).await
         })?;
         self.on(
             &procedures.list_operations,
@@ -531,7 +531,7 @@ impl Offering<'_> {
                 };
 
                 response
-                    .result(ListOperationsResponse {
+                    .answer(ListOperationsResponse {
                         operations: vec![operation],
                         ..ListOperationsResponse::default()
                     })
@@ -545,10 +545,10 @@ impl Offering<'_> {
                 ..Operation::default()
             };
 
-            response.result(operation).await
+            response.answer(operation).await
         })?;
         self.on(&procedures.judge, |_request, response| async move {
-            response.result(Empty::default()).await
+            response.answer(Empty::default()).await
         })?;
         {
             let server = kept.server.clone();
@@ -562,30 +562,25 @@ impl Offering<'_> {
 
                 async move {
                     let handle = Arc::clone(&request.connection_handle);
+                    let ticks = ticks.to(&handle);
                     let from = request.payload.from;
                     let before = sent.notifications(&handle);
 
                     response
-                        .result(TicksResponse {
+                        .answer(TicksResponse {
                             ticks: from,
                             ..TicksResponse::default()
                         })
                         .await?;
 
                     for remaining in (0..from).rev() {
-                        let mut options = NotifyOptions::default();
-                        let on = Arc::clone(&handle);
-
-                        options.filter = Some(Arc::new(move |subscriber: &bead::Subscriber| {
-                            subscriber.connection_handle == on
-                        }));
                         ticks
                             .notify(
                                 Tick {
                                     remaining,
                                     ..Tick::default()
                                 },
-                                &options,
+                                &NotifyOptions::default(),
                             )
                             .await;
                     }
@@ -607,20 +602,20 @@ impl Offering<'_> {
             })?;
         }
         self.on_notifying(&procedures.watch, |_request, response| async move {
-            response.result(Empty::default()).await
+            response.answer(Empty::default()).await
         })?;
         self.on(&procedures.raw, |request, response| async move {
-            response.result(request.payload).await
+            response.answer(request.payload).await
         })?;
         self.on(&procedures.text, |request, response| async move {
-            response.result(request.payload).await
+            response.answer(request.payload).await
         })?;
         self.on(&procedures.json, |request, response| async move {
-            response.result(request.payload).await
+            response.answer(request.payload).await
         })?;
         self.on(&procedures.fail, |request, response| async move {
             response
-                .failure(&TranscodingFailures::REFUSED.of(&request.payload.detail))
+                .fail(&TranscodingFailures::REFUSED.of(&request.payload.detail))
                 .await
         })?;
         self.on(&procedures.who_am_i, |request, response| async move {
@@ -634,7 +629,7 @@ impl Offering<'_> {
             };
 
             response
-                .result(WhoAmIResponse {
+                .answer(WhoAmIResponse {
                     session,
                     ..WhoAmIResponse::default()
                 })
@@ -649,8 +644,8 @@ impl Offering<'_> {
                 let command = command.clone();
 
                 async move {
-                    let options = CommandOptions::new(Arc::clone(&request.connection_handle));
-                    let outcome = match command.call(Empty::default(), &options) {
+                    let command = command.to(&request.connection_handle);
+                    let outcome = match command.call(Empty::default(), &CommandOptions::default()) {
                         Ok(call) => call.await.map(drop),
                         Err(error) => Err(CallError::Refused(error)),
                     };
@@ -665,7 +660,7 @@ impl Offering<'_> {
                     };
 
                     response
-                        .result(AskResponse {
+                        .answer(AskResponse {
                             code,
                             ..AskResponse::default()
                         })
@@ -709,7 +704,7 @@ impl Offering<'_> {
                         i32::try_from(counts.cancelled.load(Ordering::SeqCst)).unwrap_or(i32::MAX);
 
                     response
-                        .result(CancelsResponse {
+                        .answer(CancelsResponse {
                             count,
                             ..CancelsResponse::default()
                         })
@@ -736,17 +731,17 @@ impl Offering<'_> {
                         DynamicMessage::new(Arc::clone(schema.pool()), schema.message())
                     };
 
-                    response.result(needs).await
+                    response.answer(needs).await
                 }
             })?;
         }
         self.on(&procedures.get_needs, |request, response| async move {
-            response.result(request.payload).await
+            response.answer(request.payload).await
         })?;
         self.on(&procedures.update_needs, |request, response| async move {
             let needs: Needs = request.payload.needs.into_option().unwrap_or_default();
 
-            response.result(needs).await
+            response.answer(needs).await
         })?;
 
         Ok(())

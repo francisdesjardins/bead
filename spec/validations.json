@@ -5,11 +5,11 @@
     "verdicts are payloads judged: message, the message of spec/validations.proto the payload is read as, its full name; payload, its bytes in hexadecimal, or runs, bytes repeated times each, end to end, for a payload too long to write out. Each side reads it through its stock library and judges it through the validator beadc generates for that message, as a server judges a request (18.2).",
     "maximumBytes, where given, is the bound the validator is given, the detail's it would write (18.6); where none is, it is given 2147483647. failFast, where true, has it stop at its first violation (18.5).",
     "violations are what it gives, in their order (18.5): each with its fieldPath (18.4), its ruleId, its bounds as protobuf's JSON mapping writes them, its message, and forKey where true (18.3); more, where given, the violations it judged past its bound and holds no more of, 0 where none is given; stopped, where true, that it stopped at its first. A harness checks all three, member for member.",
-    "details are what a detail's writer writes and its reader reads (18.6, 18.7). An entry of write is what a validator gave, its violations, more and stopped, 0 and false where none is given, and the bound it is written under, maximumBytes: detail is the text the writer writes. An entry of read is a detail, the text a reader got: read is what it reads of it, its violations, each with the words it takes where it went without them, more where a closing line counts, stopped where one says so; neither where it has no closing line.",
+    "details are what a detail's writer writes and its reader reads (18.6, 18.7). An entry of write is what a validator gave, its violations, more and stopped, 0 and false where none is given, and the bound it is written under, maximumBytes: detail is the text the writer writes. An entry of read is a detail, the text a reader got: read is what it reads of it, its violations, each with the words it takes where it went without them, more where a closing line counts, stopped where one says so; neither where it has no closing line; and line is what the message of a failure of that detail writes of it, after its code's name (7.7, 7.8).",
     "Each verdict is judged by the generator, which reads the value it wrote the payload from by validate.proto v1.2.2's rules in 18.5's order, its patterns by RE2 itself, its classes of Unicode 17.0.0 by the files spec/generators/ucd.json pins; protovalidate-es judges every verdict alike but for its order, its paths' rendering and its classes' Unicode version.",
     "clauses are the units of spec.md an entry checks: a clause, 18.2; an item of its numbered list, 18.8.3; a row of its table, 18.3.1."
   ],
-  "specVersion": "0.22.0",
+  "specVersion": "0.23.0",
   "verdicts": [
     {
       "name": "an int32 at its lte is taken",
@@ -5261,7 +5261,8 @@
     {
       "name": "a detail of the form gives its violations and its count",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.8"
       ],
       "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n{\"bounds\":{\"min_len\":\"1\"},\"fieldPath\":\"names[0]\",\"message\":\"must be at least 1 characters\",\"ruleId\":\"string.min_len\"}\n{\"more\":3}",
       "read": {
@@ -5284,12 +5285,14 @@
           }
         ],
         "more": 3
-      }
+      },
+      "line": "from: must be less than or equal to 10 (int32.lte); names[0]: must be at least 1 characters (string.min_len), and 3 more"
     },
     {
       "name": "a closing line of stopped says its side stopped",
       "clauses": [
         "18.7",
+        "7.8",
         "18.5"
       ],
       "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n{\"stopped\":true}",
@@ -5305,23 +5308,247 @@
           }
         ],
         "stopped": true
-      }
+      },
+      "line": "from: must be less than or equal to 10 (int32.lte), then stopped"
     },
     {
       "name": "a closing line alone gives no violation and its count",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.8"
       ],
       "detail": "{\"more\":4}",
       "read": {
         "violations": [],
         "more": 4
-      }
+      },
+      "line": "no violation written, 4 left out"
+    },
+    {
+      "name": "a closing line of stopped alone gives no violation",
+      "clauses": [
+        "18.7",
+        "7.8",
+        "18.5"
+      ],
+      "detail": "{\"stopped\":true}",
+      "read": {
+        "violations": [],
+        "stopped": true
+      },
+      "line": "no violation written, stopped at the first"
+    },
+    {
+      "name": "a line feed after a closing line changes nothing",
+      "clauses": [
+        "18.7",
+        "7.8"
+      ],
+      "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n{\"more\":3}\n",
+      "read": {
+        "violations": [
+          {
+            "bounds": {
+              "lte": 10
+            },
+            "fieldPath": "from",
+            "message": "must be less than or equal to 10",
+            "ruleId": "int32.lte"
+          }
+        ],
+        "more": 3
+      },
+      "line": "from: must be less than or equal to 10 (int32.lte), and 3 more"
+    },
+    {
+      "name": "a carriage return before the line feed that ends a closing line changes nothing",
+      "clauses": [
+        "18.7",
+        "7.8"
+      ],
+      "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n{\"more\":3}\r\n",
+      "read": {
+        "violations": [
+          {
+            "bounds": {
+              "lte": 10
+            },
+            "fieldPath": "from",
+            "message": "must be less than or equal to 10",
+            "ruleId": "int32.lte"
+          }
+        ],
+        "more": 3
+      },
+      "line": "from: must be less than or equal to 10 (int32.lte), and 3 more"
+    },
+    {
+      "name": "a space on each side of a closing line changes nothing",
+      "clauses": [
+        "18.7",
+        "7.8"
+      ],
+      "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n {\"more\":3} \n",
+      "read": {
+        "violations": [
+          {
+            "bounds": {
+              "lte": 10
+            },
+            "fieldPath": "from",
+            "message": "must be less than or equal to 10",
+            "ruleId": "int32.lte"
+          }
+        ],
+        "more": 3
+      },
+      "line": "from: must be less than or equal to 10 (int32.lte), and 3 more"
+    },
+    {
+      "name": "two line feeds after a closing line leave its count, and the detail is written whole",
+      "clauses": [
+        "18.7",
+        "7.7"
+      ],
+      "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n{\"more\":3}\n\n",
+      "read": {
+        "violations": [
+          {
+            "bounds": {
+              "lte": 10
+            },
+            "fieldPath": "from",
+            "message": "must be less than or equal to 10",
+            "ruleId": "int32.lte"
+          }
+        ],
+        "more": 3
+      },
+      "line": "{\\\"bounds\\\":{\\\"lte\\\":10},\\\"fieldPath\\\":\\\"from\\\",\\\"message\\\":\\\"must be less than or equal to 10\\\",\\\"ruleId\\\":\\\"int32.lte\\\"}\\n{\\\"more\\\":3}\\n\\n"
+    },
+    {
+      "name": "a second closing line leaves the first one's count, and the detail is written whole",
+      "clauses": [
+        "18.7",
+        "7.7"
+      ],
+      "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n{\"more\":3}\n{\"more\":0}",
+      "read": {
+        "violations": [
+          {
+            "bounds": {
+              "lte": 10
+            },
+            "fieldPath": "from",
+            "message": "must be less than or equal to 10",
+            "ruleId": "int32.lte"
+          }
+        ],
+        "more": 3
+      },
+      "line": "{\\\"bounds\\\":{\\\"lte\\\":10},\\\"fieldPath\\\":\\\"from\\\",\\\"message\\\":\\\"must be less than or equal to 10\\\",\\\"ruleId\\\":\\\"int32.lte\\\"}\\n{\\\"more\\\":3}\\n{\\\"more\\\":0}"
+    },
+    {
+      "name": "a line after a closing line leaves its count, and the detail is written whole",
+      "clauses": [
+        "18.7",
+        "7.7"
+      ],
+      "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n{\"more\":3}\nthe order 4711 is refused",
+      "read": {
+        "violations": [
+          {
+            "bounds": {
+              "lte": 10
+            },
+            "fieldPath": "from",
+            "message": "must be less than or equal to 10",
+            "ruleId": "int32.lte"
+          }
+        ],
+        "more": 3
+      },
+      "line": "{\\\"bounds\\\":{\\\"lte\\\":10},\\\"fieldPath\\\":\\\"from\\\",\\\"message\\\":\\\"must be less than or equal to 10\\\",\\\"ruleId\\\":\\\"int32.lte\\\"}\\n{\\\"more\\\":3}\\nthe order 4711 is refused"
+    },
+    {
+      "name": "a line after a closing line alone leaves its count, and the detail is written whole",
+      "clauses": [
+        "18.7",
+        "7.7"
+      ],
+      "detail": "{\"more\":4}\nthe order 4711 is refused",
+      "read": {
+        "violations": [],
+        "more": 4
+      },
+      "line": "{\\\"more\\\":4}\\nthe order 4711 is refused"
+    },
+    {
+      "name": "a violation's field, words and rule are each escaped once in its line",
+      "clauses": [
+        "18.7",
+        "7.8"
+      ],
+      "detail": "{\"fieldPath\":\"a[\\\"\\u001b\\\"]\",\"message\":\"one\\ntwo \u202e\\\"three\\\"\",\"ruleId\":\"own\\\\rule\"}\n{\"more\":0}",
+      "read": {
+        "violations": [
+          {
+            "fieldPath": "a[\"\u001b\"]",
+            "message": "one\ntwo \u202e\"three\"",
+            "ruleId": "own\\rule"
+          }
+        ],
+        "more": 0
+      },
+      "line": "a[\\\"\\u001b\\\"]: one\\ntwo \\u202e\\\"three\\\" (own\\\\rule)"
+    },
+    {
+      "name": "a violation of a map's key opens its line with key of its field",
+      "clauses": [
+        "18.7",
+        "7.8"
+      ],
+      "detail": "{\"bounds\":{\"min_len\":\"2\"},\"fieldPath\":\"labels[\\\"a\\\"]\",\"forKey\":true,\"message\":\"must be at least 2 characters\",\"ruleId\":\"string.min_len\"}\n{\"more\":0}",
+      "read": {
+        "violations": [
+          {
+            "bounds": {
+              "min_len": "2"
+            },
+            "fieldPath": "labels[\"a\"]",
+            "forKey": true,
+            "message": "must be at least 2 characters",
+            "ruleId": "string.min_len"
+          }
+        ],
+        "more": 0
+      },
+      "line": "key of labels[\\\"a\\\"]: must be at least 2 characters (string.min_len)"
+    },
+    {
+      "name": "a violation of a key with no field opens its line with key",
+      "clauses": [
+        "18.7",
+        "7.8"
+      ],
+      "detail": "{\"forKey\":true,\"message\":\"must be even\",\"ruleId\":\"own\"}\n{\"more\":0}",
+      "read": {
+        "violations": [
+          {
+            "forKey": true,
+            "message": "must be even",
+            "ruleId": "own"
+          }
+        ],
+        "more": 0
+      },
+      "line": "key: must be even (own)"
     },
     {
       "name": "a detail cut inside its second line gives the first violation, and no count",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.8"
       ],
       "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n{\"bounds\":{\"min_len",
       "read": {
@@ -5335,12 +5562,14 @@
             "ruleId": "int32.lte"
           }
         ]
-      }
+      },
+      "line": "from: must be less than or equal to 10 (int32.lte), the count not given"
     },
     {
       "name": "a detail cut after a whole line gives it, and no count",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.8"
       ],
       "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}",
       "read": {
@@ -5354,12 +5583,14 @@
             "ruleId": "int32.lte"
           }
         ]
-      }
+      },
+      "line": "from: must be less than or equal to 10 (int32.lte), the count not given"
     },
     {
       "name": "a line without its message takes the words its rule and bounds give",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"ruleId\":\"int32.lte\"}\n{\"bounds\":{\"pattern\":\"^(?:code-000|code-001|code-002|code-003|code-004|code-005|code-006|code-007|code-008|code-009|code-010|code-011|code-012|code-013|code-014|code-015|code-016|code-017|code-018|code-019|code-020|code-021|code-022|code-023|code-024|code-025|code-026|code-027|code-028|code-029|code-030|code-031|code-032|code-033|code-034|code-035|code-036|code-037|code-038|code-039|code-040|code-041|code-042|code-043|code-044|code-045|code-046|code-047|code-048|code-049|code-050|code-051|code-052|code-053|code-054|code-055|code-056|code-057|code-058|code-059)$\"},\"fieldPath\":\"code\",\"ruleId\":\"string.pattern\"}\n{\"bounds\":{\"min_len\":\"1\"},\"fieldPath\":\"names[1]\",\"ruleId\":\"string.min_len\"}\n{\"fieldPath\":\"distinct\",\"ruleId\":\"repeated.unique\"}\n{\"bounds\":{\"gt\":0.10000000149011612},\"fieldPath\":\"above_tenth\",\"ruleId\":\"float.gt\"}\n{\"bounds\":{\"const\":\"AP8=\"},\"fieldPath\":\"exactly\",\"ruleId\":\"bytes.const\"}\n{\"more\":0}",
@@ -5412,12 +5643,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "from: must be less than or equal to 10 (int32.lte); code: does not match regex pattern `^(?:code-000|code-001|code-002|code-003|code-004|code-005|code-006|code-007|code-008|code-009|code-010|code-011|code-012|code-013|code-014|code-015|code-016|code-017|code-018|code-019|code-020|code-021|code-022|code-023|code-024|code-025|code-026|code-027|code-028|code-029|code-030|code-031|code-032|code-033|code-034|code-035|code-036|code-037|code-038|code-039|code-040|code-041|code-042|code-043|code-044|code-045|code-046|code-047|code-048|code-049|code-050|code-051|code-052|code-053|code-054|code-055|code-056|code-057|code-058|code-059)$` (string.pattern); names[1]: must be at least 1 characters (string.min_len); distinct: repeated value must contain unique items (repeated.unique); above_tenth: must be greater than 0.10000000149011612 (float.gt); exactly: must be 00ff (bytes.const)"
     },
     {
       "name": "a line without its bounds keeps no words where its rule needs them, nor required and message.oneof",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.8"
       ],
       "detail": "{\"fieldPath\":\"from\",\"ruleId\":\"int32.lte\"}\n{\"fieldPath\":\"needed\",\"ruleId\":\"required\"}\n{\"bounds\":{\"fields\":[\"x\",\"y\"]},\"ruleId\":\"message.oneof\"}\n{\"more\":0}",
       "read": {
@@ -5441,42 +5674,50 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "from (int32.lte); needed (required); (message.oneof)"
     },
     {
       "name": "an empty detail gives none, and no count",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.7"
       ],
       "detail": "",
       "read": {
         "violations": []
-      }
+      },
+      "line": ""
     },
     {
       "name": "a detail of another text gives none",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.7"
       ],
       "detail": "the request is invalid",
       "read": {
         "violations": []
-      }
+      },
+      "line": "the request is invalid"
     },
     {
       "name": "a first line that is JSON but no violation gives none",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.7"
       ],
       "detail": "{\"error\":\"invalid\"}\n{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n{\"more\":0}",
       "read": {
         "violations": []
-      }
+      },
+      "line": "{\\\"error\\\":\\\"invalid\\\"}\\n{\\\"bounds\\\":{\\\"lte\\\":10},\\\"fieldPath\\\":\\\"from\\\",\\\"message\\\":\\\"must be less than or equal to 10\\\",\\\"ruleId\\\":\\\"int32.lte\\\"}\\n{\\\"more\\\":0}"
     },
     {
       "name": "a line that is no violation ends the violations, and what follows is unread",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.8"
       ],
       "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n{\"ruleId\":7}\n{\"bounds\":{\"min_len\":\"1\"},\"fieldPath\":\"names[0]\",\"message\":\"must be at least 1 characters\",\"ruleId\":\"string.min_len\"}\n{\"more\":0}",
       "read": {
@@ -5490,12 +5731,14 @@
             "ruleId": "int32.lte"
           }
         ]
-      }
+      },
+      "line": "from: must be less than or equal to 10 (int32.lte), the count not given"
     },
     {
       "name": "a line JSON reads in another layout is read as its value",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.8"
       ],
       "detail": "{ \"ruleId\" : \"int32.lte\", \"message\" : \"must be less than or equal to 10\", \"fieldPath\" : \"from\", \"bounds\" : { \"lte\" : 10 } }\n{ \"more\" : 0 }",
       "read": {
@@ -5510,22 +5753,26 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "from: must be less than or equal to 10 (int32.lte)"
     },
     {
       "name": "a line that names a member twice is no violation",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.7"
       ],
       "detail": "{\"fieldPath\":\"from\",\"ruleId\":\"int32.lte\",\"ruleId\":\"int32.gt\"}\n{\"more\":0}",
       "read": {
         "violations": []
-      }
+      },
+      "line": "{\\\"fieldPath\\\":\\\"from\\\",\\\"ruleId\\\":\\\"int32.lte\\\",\\\"ruleId\\\":\\\"int32.gt\\\"}\\n{\\\"more\\\":0}"
     },
     {
       "name": "a closing line whose count is below 0 counts nothing",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.8"
       ],
       "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n{\"more\":-1}",
       "read": {
@@ -5539,7 +5786,8 @@
             "ruleId": "int32.lte"
           }
         ]
-      }
+      },
+      "line": "from: must be less than or equal to 10 (int32.lte), the count not given"
     },
     {
       "name": "a writer writes no member empty, a ruleId of \"\" an id",
@@ -5588,7 +5836,8 @@
     {
       "name": "a member empty is absent, and its line kept",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.8"
       ],
       "detail": "{\"bounds\":{},\"fieldPath\":\"\",\"forKey\":false,\"message\":\"\",\"ruleId\":\"required\"}\n{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"\",\"ruleId\":\"int32.lte\"}\n{\"message\":\"must be even\",\"ruleId\":\"\"}\n{\"ruleId\":\"\"}\n{\"more\":0}",
       "read": {
@@ -5613,12 +5862,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "(required); from: must be less than or equal to 10 (int32.lte); must be even; ()"
     },
     {
       "name": "a closing count of 2^53 - 1 is read",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.8"
       ],
       "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n{\"more\":9007199254740991}",
       "read": {
@@ -5633,12 +5884,14 @@
           }
         ],
         "more": 9007199254740991
-      }
+      },
+      "line": "from: must be less than or equal to 10 (int32.lte), and 9007199254740991 more"
     },
     {
       "name": "a closing count past 2^53 - 1 counts nothing",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.8"
       ],
       "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n{\"more\":9007199254740993}",
       "read": {
@@ -5652,12 +5905,14 @@
             "ruleId": "int32.lte"
           }
         ]
-      }
+      },
+      "line": "from: must be less than or equal to 10 (int32.lte), the count not given"
     },
     {
       "name": "a closing count that is no integer counts nothing",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.8"
       ],
       "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n{\"more\":1.5}",
       "read": {
@@ -5671,12 +5926,14 @@
             "ruleId": "int32.lte"
           }
         ]
-      }
+      },
+      "line": "from: must be less than or equal to 10 (int32.lte), the count not given"
     },
     {
       "name": "a closing count is the value its number reads as, 1e2 a hundred",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.8"
       ],
       "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n{\"more\":1e2}",
       "read": {
@@ -5691,12 +5948,14 @@
           }
         ],
         "more": 100
-      }
+      },
+      "line": "from: must be less than or equal to 10 (int32.lte), and 100 more"
     },
     {
       "name": "a closing count of -0 counts 0",
       "clauses": [
-        "18.7"
+        "18.7",
+        "7.8"
       ],
       "detail": "{\"bounds\":{\"lte\":10},\"fieldPath\":\"from\",\"message\":\"must be less than or equal to 10\",\"ruleId\":\"int32.lte\"}\n{\"more\":-0}",
       "read": {
@@ -5711,12 +5970,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "from: must be less than or equal to 10 (int32.lte)"
     },
     {
       "name": "float's rules without their words take those of their templates",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":1.5},\"fieldPath\":\"value\",\"ruleId\":\"float.const\"}\n{\"bounds\":{\"lt\":2.5},\"fieldPath\":\"value\",\"ruleId\":\"float.lt\"}\n{\"bounds\":{\"lte\":2.5},\"fieldPath\":\"value\",\"ruleId\":\"float.lte\"}\n{\"bounds\":{\"gt\":0.10000000149011612},\"fieldPath\":\"value\",\"ruleId\":\"float.gt\"}\n{\"bounds\":{\"gte\":0.10000000149011612},\"fieldPath\":\"value\",\"ruleId\":\"float.gte\"}\n{\"bounds\":{\"gt\":0.10000000149011612,\"lt\":2.5},\"fieldPath\":\"value\",\"ruleId\":\"float.gt_lt\"}\n{\"bounds\":{\"gt\":0.10000000149011612,\"lte\":2.5},\"fieldPath\":\"value\",\"ruleId\":\"float.gt_lte\"}\n{\"bounds\":{\"gte\":0.10000000149011612,\"lt\":2.5},\"fieldPath\":\"value\",\"ruleId\":\"float.gte_lt\"}\n{\"bounds\":{\"gte\":0.10000000149011612,\"lte\":2.5},\"fieldPath\":\"value\",\"ruleId\":\"float.gte_lte\"}\n{\"bounds\":{\"gt\":2.5,\"lt\":0.10000000149011612},\"fieldPath\":\"value\",\"ruleId\":\"float.gt_lt_exclusive\"}\n{\"bounds\":{\"gt\":2.5,\"lte\":0.10000000149011612},\"fieldPath\":\"value\",\"ruleId\":\"float.gt_lte_exclusive\"}\n{\"bounds\":{\"gte\":2.5,\"lt\":0.10000000149011612},\"fieldPath\":\"value\",\"ruleId\":\"float.gte_lt_exclusive\"}\n{\"bounds\":{\"gte\":2.5,\"lte\":0.10000000149011612},\"fieldPath\":\"value\",\"ruleId\":\"float.gte_lte_exclusive\"}\n{\"bounds\":{\"in\":[0.10000000149011612,1.5]},\"fieldPath\":\"value\",\"ruleId\":\"float.in\"}\n{\"bounds\":{\"not_in\":[2.5]},\"fieldPath\":\"value\",\"ruleId\":\"float.not_in\"}\n{\"fieldPath\":\"value\",\"ruleId\":\"float.finite\"}\n{\"more\":0}",
@@ -5862,12 +6123,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must equal 1.5 (float.const); value: must be less than 2.5 (float.lt); value: must be less than or equal to 2.5 (float.lte); value: must be greater than 0.10000000149011612 (float.gt); value: must be greater than or equal to 0.10000000149011612 (float.gte); value: must be greater than 0.10000000149011612 and less than 2.5 (float.gt_lt); value: must be greater than 0.10000000149011612 and less than or equal to 2.5 (float.gt_lte); value: must be greater than or equal to 0.10000000149011612 and less than 2.5 (float.gte_lt); value: must be greater than or equal to 0.10000000149011612 and less than or equal to 2.5 (float.gte_lte); value: must be greater than 2.5 or less than 0.10000000149011612 (float.gt_lt_exclusive); value: must be greater than 2.5 or less than or equal to 0.10000000149011612 (float.gt_lte_exclusive); value: must be greater than or equal to 2.5 or less than 0.10000000149011612 (float.gte_lt_exclusive); value: must be greater than or equal to 2.5 or less than or equal to 0.10000000149011612 (float.gte_lte_exclusive); value: must be in list [0.10000000149011612, 1.5] (float.in); value: must not be in list [2.5] (float.not_in); value: must be finite (float.finite)"
     },
     {
       "name": "double's rules without their words take those of their templates",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":1.5},\"fieldPath\":\"value\",\"ruleId\":\"double.const\"}\n{\"bounds\":{\"lt\":2.5},\"fieldPath\":\"value\",\"ruleId\":\"double.lt\"}\n{\"bounds\":{\"lte\":2.5},\"fieldPath\":\"value\",\"ruleId\":\"double.lte\"}\n{\"bounds\":{\"gt\":0.1},\"fieldPath\":\"value\",\"ruleId\":\"double.gt\"}\n{\"bounds\":{\"gte\":0.1},\"fieldPath\":\"value\",\"ruleId\":\"double.gte\"}\n{\"bounds\":{\"gt\":0.1,\"lt\":2.5},\"fieldPath\":\"value\",\"ruleId\":\"double.gt_lt\"}\n{\"bounds\":{\"gt\":0.1,\"lte\":2.5},\"fieldPath\":\"value\",\"ruleId\":\"double.gt_lte\"}\n{\"bounds\":{\"gte\":0.1,\"lt\":2.5},\"fieldPath\":\"value\",\"ruleId\":\"double.gte_lt\"}\n{\"bounds\":{\"gte\":0.1,\"lte\":2.5},\"fieldPath\":\"value\",\"ruleId\":\"double.gte_lte\"}\n{\"bounds\":{\"gt\":2.5,\"lt\":0.1},\"fieldPath\":\"value\",\"ruleId\":\"double.gt_lt_exclusive\"}\n{\"bounds\":{\"gt\":2.5,\"lte\":0.1},\"fieldPath\":\"value\",\"ruleId\":\"double.gt_lte_exclusive\"}\n{\"bounds\":{\"gte\":2.5,\"lt\":0.1},\"fieldPath\":\"value\",\"ruleId\":\"double.gte_lt_exclusive\"}\n{\"bounds\":{\"gte\":2.5,\"lte\":0.1},\"fieldPath\":\"value\",\"ruleId\":\"double.gte_lte_exclusive\"}\n{\"bounds\":{\"in\":[0.1,1.5]},\"fieldPath\":\"value\",\"ruleId\":\"double.in\"}\n{\"bounds\":{\"not_in\":[2.5]},\"fieldPath\":\"value\",\"ruleId\":\"double.not_in\"}\n{\"fieldPath\":\"value\",\"ruleId\":\"double.finite\"}\n{\"more\":0}",
@@ -6013,12 +6276,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must equal 1.5 (double.const); value: must be less than 2.5 (double.lt); value: must be less than or equal to 2.5 (double.lte); value: must be greater than 0.1 (double.gt); value: must be greater than or equal to 0.1 (double.gte); value: must be greater than 0.1 and less than 2.5 (double.gt_lt); value: must be greater than 0.1 and less than or equal to 2.5 (double.gt_lte); value: must be greater than or equal to 0.1 and less than 2.5 (double.gte_lt); value: must be greater than or equal to 0.1 and less than or equal to 2.5 (double.gte_lte); value: must be greater than 2.5 or less than 0.1 (double.gt_lt_exclusive); value: must be greater than 2.5 or less than or equal to 0.1 (double.gt_lte_exclusive); value: must be greater than or equal to 2.5 or less than 0.1 (double.gte_lt_exclusive); value: must be greater than or equal to 2.5 or less than or equal to 0.1 (double.gte_lte_exclusive); value: must be in list [0.1, 1.5] (double.in); value: must not be in list [2.5] (double.not_in); value: must be finite (double.finite)"
     },
     {
       "name": "int32's rules without their words take those of their templates",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":5},\"fieldPath\":\"value\",\"ruleId\":\"int32.const\"}\n{\"bounds\":{\"lt\":10},\"fieldPath\":\"value\",\"ruleId\":\"int32.lt\"}\n{\"bounds\":{\"lte\":10},\"fieldPath\":\"value\",\"ruleId\":\"int32.lte\"}\n{\"bounds\":{\"gt\":1},\"fieldPath\":\"value\",\"ruleId\":\"int32.gt\"}\n{\"bounds\":{\"gte\":1},\"fieldPath\":\"value\",\"ruleId\":\"int32.gte\"}\n{\"bounds\":{\"gt\":1,\"lt\":10},\"fieldPath\":\"value\",\"ruleId\":\"int32.gt_lt\"}\n{\"bounds\":{\"gt\":1,\"lte\":10},\"fieldPath\":\"value\",\"ruleId\":\"int32.gt_lte\"}\n{\"bounds\":{\"gte\":1,\"lt\":10},\"fieldPath\":\"value\",\"ruleId\":\"int32.gte_lt\"}\n{\"bounds\":{\"gte\":1,\"lte\":10},\"fieldPath\":\"value\",\"ruleId\":\"int32.gte_lte\"}\n{\"bounds\":{\"gt\":10,\"lt\":1},\"fieldPath\":\"value\",\"ruleId\":\"int32.gt_lt_exclusive\"}\n{\"bounds\":{\"gt\":10,\"lte\":1},\"fieldPath\":\"value\",\"ruleId\":\"int32.gt_lte_exclusive\"}\n{\"bounds\":{\"gte\":10,\"lt\":1},\"fieldPath\":\"value\",\"ruleId\":\"int32.gte_lt_exclusive\"}\n{\"bounds\":{\"gte\":10,\"lte\":1},\"fieldPath\":\"value\",\"ruleId\":\"int32.gte_lte_exclusive\"}\n{\"bounds\":{\"in\":[1,5]},\"fieldPath\":\"value\",\"ruleId\":\"int32.in\"}\n{\"bounds\":{\"not_in\":[10]},\"fieldPath\":\"value\",\"ruleId\":\"int32.not_in\"}\n{\"more\":0}",
@@ -6159,12 +6424,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must equal 5 (int32.const); value: must be less than 10 (int32.lt); value: must be less than or equal to 10 (int32.lte); value: must be greater than 1 (int32.gt); value: must be greater than or equal to 1 (int32.gte); value: must be greater than 1 and less than 10 (int32.gt_lt); value: must be greater than 1 and less than or equal to 10 (int32.gt_lte); value: must be greater than or equal to 1 and less than 10 (int32.gte_lt); value: must be greater than or equal to 1 and less than or equal to 10 (int32.gte_lte); value: must be greater than 10 or less than 1 (int32.gt_lt_exclusive); value: must be greater than 10 or less than or equal to 1 (int32.gt_lte_exclusive); value: must be greater than or equal to 10 or less than 1 (int32.gte_lt_exclusive); value: must be greater than or equal to 10 or less than or equal to 1 (int32.gte_lte_exclusive); value: must be in list [1, 5] (int32.in); value: must not be in list [10] (int32.not_in)"
     },
     {
       "name": "int64's rules without their words take those of their templates",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":\"5\"},\"fieldPath\":\"value\",\"ruleId\":\"int64.const\"}\n{\"bounds\":{\"lt\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"int64.lt\"}\n{\"bounds\":{\"lte\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"int64.lte\"}\n{\"bounds\":{\"gt\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"int64.gt\"}\n{\"bounds\":{\"gte\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"int64.gte\"}\n{\"bounds\":{\"gt\":\"1\",\"lt\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"int64.gt_lt\"}\n{\"bounds\":{\"gt\":\"1\",\"lte\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"int64.gt_lte\"}\n{\"bounds\":{\"gte\":\"1\",\"lt\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"int64.gte_lt\"}\n{\"bounds\":{\"gte\":\"1\",\"lte\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"int64.gte_lte\"}\n{\"bounds\":{\"gt\":\"10\",\"lt\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"int64.gt_lt_exclusive\"}\n{\"bounds\":{\"gt\":\"10\",\"lte\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"int64.gt_lte_exclusive\"}\n{\"bounds\":{\"gte\":\"10\",\"lt\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"int64.gte_lt_exclusive\"}\n{\"bounds\":{\"gte\":\"10\",\"lte\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"int64.gte_lte_exclusive\"}\n{\"bounds\":{\"in\":[\"1\",\"5\"]},\"fieldPath\":\"value\",\"ruleId\":\"int64.in\"}\n{\"bounds\":{\"not_in\":[\"10\"]},\"fieldPath\":\"value\",\"ruleId\":\"int64.not_in\"}\n{\"more\":0}",
@@ -6305,12 +6572,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must equal 5 (int64.const); value: must be less than 10 (int64.lt); value: must be less than or equal to 10 (int64.lte); value: must be greater than 1 (int64.gt); value: must be greater than or equal to 1 (int64.gte); value: must be greater than 1 and less than 10 (int64.gt_lt); value: must be greater than 1 and less than or equal to 10 (int64.gt_lte); value: must be greater than or equal to 1 and less than 10 (int64.gte_lt); value: must be greater than or equal to 1 and less than or equal to 10 (int64.gte_lte); value: must be greater than 10 or less than 1 (int64.gt_lt_exclusive); value: must be greater than 10 or less than or equal to 1 (int64.gt_lte_exclusive); value: must be greater than or equal to 10 or less than 1 (int64.gte_lt_exclusive); value: must be greater than or equal to 10 or less than or equal to 1 (int64.gte_lte_exclusive); value: must be in list [1, 5] (int64.in); value: must not be in list [10] (int64.not_in)"
     },
     {
       "name": "uint32's rules without their words take those of their templates",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":5},\"fieldPath\":\"value\",\"ruleId\":\"uint32.const\"}\n{\"bounds\":{\"lt\":10},\"fieldPath\":\"value\",\"ruleId\":\"uint32.lt\"}\n{\"bounds\":{\"lte\":10},\"fieldPath\":\"value\",\"ruleId\":\"uint32.lte\"}\n{\"bounds\":{\"gt\":1},\"fieldPath\":\"value\",\"ruleId\":\"uint32.gt\"}\n{\"bounds\":{\"gte\":1},\"fieldPath\":\"value\",\"ruleId\":\"uint32.gte\"}\n{\"bounds\":{\"gt\":1,\"lt\":10},\"fieldPath\":\"value\",\"ruleId\":\"uint32.gt_lt\"}\n{\"bounds\":{\"gt\":1,\"lte\":10},\"fieldPath\":\"value\",\"ruleId\":\"uint32.gt_lte\"}\n{\"bounds\":{\"gte\":1,\"lt\":10},\"fieldPath\":\"value\",\"ruleId\":\"uint32.gte_lt\"}\n{\"bounds\":{\"gte\":1,\"lte\":10},\"fieldPath\":\"value\",\"ruleId\":\"uint32.gte_lte\"}\n{\"bounds\":{\"gt\":10,\"lt\":1},\"fieldPath\":\"value\",\"ruleId\":\"uint32.gt_lt_exclusive\"}\n{\"bounds\":{\"gt\":10,\"lte\":1},\"fieldPath\":\"value\",\"ruleId\":\"uint32.gt_lte_exclusive\"}\n{\"bounds\":{\"gte\":10,\"lt\":1},\"fieldPath\":\"value\",\"ruleId\":\"uint32.gte_lt_exclusive\"}\n{\"bounds\":{\"gte\":10,\"lte\":1},\"fieldPath\":\"value\",\"ruleId\":\"uint32.gte_lte_exclusive\"}\n{\"bounds\":{\"in\":[1,5]},\"fieldPath\":\"value\",\"ruleId\":\"uint32.in\"}\n{\"bounds\":{\"not_in\":[10]},\"fieldPath\":\"value\",\"ruleId\":\"uint32.not_in\"}\n{\"more\":0}",
@@ -6451,12 +6720,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must equal 5 (uint32.const); value: must be less than 10 (uint32.lt); value: must be less than or equal to 10 (uint32.lte); value: must be greater than 1 (uint32.gt); value: must be greater than or equal to 1 (uint32.gte); value: must be greater than 1 and less than 10 (uint32.gt_lt); value: must be greater than 1 and less than or equal to 10 (uint32.gt_lte); value: must be greater than or equal to 1 and less than 10 (uint32.gte_lt); value: must be greater than or equal to 1 and less than or equal to 10 (uint32.gte_lte); value: must be greater than 10 or less than 1 (uint32.gt_lt_exclusive); value: must be greater than 10 or less than or equal to 1 (uint32.gt_lte_exclusive); value: must be greater than or equal to 10 or less than 1 (uint32.gte_lt_exclusive); value: must be greater than or equal to 10 or less than or equal to 1 (uint32.gte_lte_exclusive); value: must be in list [1, 5] (uint32.in); value: must not be in list [10] (uint32.not_in)"
     },
     {
       "name": "uint64's rules without their words take those of their templates",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":\"5\"},\"fieldPath\":\"value\",\"ruleId\":\"uint64.const\"}\n{\"bounds\":{\"lt\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"uint64.lt\"}\n{\"bounds\":{\"lte\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"uint64.lte\"}\n{\"bounds\":{\"gt\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"uint64.gt\"}\n{\"bounds\":{\"gte\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"uint64.gte\"}\n{\"bounds\":{\"gt\":\"1\",\"lt\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"uint64.gt_lt\"}\n{\"bounds\":{\"gt\":\"1\",\"lte\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"uint64.gt_lte\"}\n{\"bounds\":{\"gte\":\"1\",\"lt\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"uint64.gte_lt\"}\n{\"bounds\":{\"gte\":\"1\",\"lte\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"uint64.gte_lte\"}\n{\"bounds\":{\"gt\":\"10\",\"lt\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"uint64.gt_lt_exclusive\"}\n{\"bounds\":{\"gt\":\"10\",\"lte\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"uint64.gt_lte_exclusive\"}\n{\"bounds\":{\"gte\":\"10\",\"lt\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"uint64.gte_lt_exclusive\"}\n{\"bounds\":{\"gte\":\"10\",\"lte\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"uint64.gte_lte_exclusive\"}\n{\"bounds\":{\"in\":[\"1\",\"5\"]},\"fieldPath\":\"value\",\"ruleId\":\"uint64.in\"}\n{\"bounds\":{\"not_in\":[\"10\"]},\"fieldPath\":\"value\",\"ruleId\":\"uint64.not_in\"}\n{\"more\":0}",
@@ -6597,12 +6868,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must equal 5 (uint64.const); value: must be less than 10 (uint64.lt); value: must be less than or equal to 10 (uint64.lte); value: must be greater than 1 (uint64.gt); value: must be greater than or equal to 1 (uint64.gte); value: must be greater than 1 and less than 10 (uint64.gt_lt); value: must be greater than 1 and less than or equal to 10 (uint64.gt_lte); value: must be greater than or equal to 1 and less than 10 (uint64.gte_lt); value: must be greater than or equal to 1 and less than or equal to 10 (uint64.gte_lte); value: must be greater than 10 or less than 1 (uint64.gt_lt_exclusive); value: must be greater than 10 or less than or equal to 1 (uint64.gt_lte_exclusive); value: must be greater than or equal to 10 or less than 1 (uint64.gte_lt_exclusive); value: must be greater than or equal to 10 or less than or equal to 1 (uint64.gte_lte_exclusive); value: must be in list [1, 5] (uint64.in); value: must not be in list [10] (uint64.not_in)"
     },
     {
       "name": "sint32's rules without their words take those of their templates",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":5},\"fieldPath\":\"value\",\"ruleId\":\"sint32.const\"}\n{\"bounds\":{\"lt\":10},\"fieldPath\":\"value\",\"ruleId\":\"sint32.lt\"}\n{\"bounds\":{\"lte\":10},\"fieldPath\":\"value\",\"ruleId\":\"sint32.lte\"}\n{\"bounds\":{\"gt\":1},\"fieldPath\":\"value\",\"ruleId\":\"sint32.gt\"}\n{\"bounds\":{\"gte\":1},\"fieldPath\":\"value\",\"ruleId\":\"sint32.gte\"}\n{\"bounds\":{\"gt\":1,\"lt\":10},\"fieldPath\":\"value\",\"ruleId\":\"sint32.gt_lt\"}\n{\"bounds\":{\"gt\":1,\"lte\":10},\"fieldPath\":\"value\",\"ruleId\":\"sint32.gt_lte\"}\n{\"bounds\":{\"gte\":1,\"lt\":10},\"fieldPath\":\"value\",\"ruleId\":\"sint32.gte_lt\"}\n{\"bounds\":{\"gte\":1,\"lte\":10},\"fieldPath\":\"value\",\"ruleId\":\"sint32.gte_lte\"}\n{\"bounds\":{\"gt\":10,\"lt\":1},\"fieldPath\":\"value\",\"ruleId\":\"sint32.gt_lt_exclusive\"}\n{\"bounds\":{\"gt\":10,\"lte\":1},\"fieldPath\":\"value\",\"ruleId\":\"sint32.gt_lte_exclusive\"}\n{\"bounds\":{\"gte\":10,\"lt\":1},\"fieldPath\":\"value\",\"ruleId\":\"sint32.gte_lt_exclusive\"}\n{\"bounds\":{\"gte\":10,\"lte\":1},\"fieldPath\":\"value\",\"ruleId\":\"sint32.gte_lte_exclusive\"}\n{\"bounds\":{\"in\":[1,5]},\"fieldPath\":\"value\",\"ruleId\":\"sint32.in\"}\n{\"bounds\":{\"not_in\":[10]},\"fieldPath\":\"value\",\"ruleId\":\"sint32.not_in\"}\n{\"more\":0}",
@@ -6743,12 +7016,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must equal 5 (sint32.const); value: must be less than 10 (sint32.lt); value: must be less than or equal to 10 (sint32.lte); value: must be greater than 1 (sint32.gt); value: must be greater than or equal to 1 (sint32.gte); value: must be greater than 1 and less than 10 (sint32.gt_lt); value: must be greater than 1 and less than or equal to 10 (sint32.gt_lte); value: must be greater than or equal to 1 and less than 10 (sint32.gte_lt); value: must be greater than or equal to 1 and less than or equal to 10 (sint32.gte_lte); value: must be greater than 10 or less than 1 (sint32.gt_lt_exclusive); value: must be greater than 10 or less than or equal to 1 (sint32.gt_lte_exclusive); value: must be greater than or equal to 10 or less than 1 (sint32.gte_lt_exclusive); value: must be greater than or equal to 10 or less than or equal to 1 (sint32.gte_lte_exclusive); value: must be in list [1, 5] (sint32.in); value: must not be in list [10] (sint32.not_in)"
     },
     {
       "name": "sint64's rules without their words take those of their templates",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":\"5\"},\"fieldPath\":\"value\",\"ruleId\":\"sint64.const\"}\n{\"bounds\":{\"lt\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"sint64.lt\"}\n{\"bounds\":{\"lte\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"sint64.lte\"}\n{\"bounds\":{\"gt\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"sint64.gt\"}\n{\"bounds\":{\"gte\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"sint64.gte\"}\n{\"bounds\":{\"gt\":\"1\",\"lt\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"sint64.gt_lt\"}\n{\"bounds\":{\"gt\":\"1\",\"lte\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"sint64.gt_lte\"}\n{\"bounds\":{\"gte\":\"1\",\"lt\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"sint64.gte_lt\"}\n{\"bounds\":{\"gte\":\"1\",\"lte\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"sint64.gte_lte\"}\n{\"bounds\":{\"gt\":\"10\",\"lt\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"sint64.gt_lt_exclusive\"}\n{\"bounds\":{\"gt\":\"10\",\"lte\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"sint64.gt_lte_exclusive\"}\n{\"bounds\":{\"gte\":\"10\",\"lt\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"sint64.gte_lt_exclusive\"}\n{\"bounds\":{\"gte\":\"10\",\"lte\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"sint64.gte_lte_exclusive\"}\n{\"bounds\":{\"in\":[\"1\",\"5\"]},\"fieldPath\":\"value\",\"ruleId\":\"sint64.in\"}\n{\"bounds\":{\"not_in\":[\"10\"]},\"fieldPath\":\"value\",\"ruleId\":\"sint64.not_in\"}\n{\"more\":0}",
@@ -6889,12 +7164,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must equal 5 (sint64.const); value: must be less than 10 (sint64.lt); value: must be less than or equal to 10 (sint64.lte); value: must be greater than 1 (sint64.gt); value: must be greater than or equal to 1 (sint64.gte); value: must be greater than 1 and less than 10 (sint64.gt_lt); value: must be greater than 1 and less than or equal to 10 (sint64.gt_lte); value: must be greater than or equal to 1 and less than 10 (sint64.gte_lt); value: must be greater than or equal to 1 and less than or equal to 10 (sint64.gte_lte); value: must be greater than 10 or less than 1 (sint64.gt_lt_exclusive); value: must be greater than 10 or less than or equal to 1 (sint64.gt_lte_exclusive); value: must be greater than or equal to 10 or less than 1 (sint64.gte_lt_exclusive); value: must be greater than or equal to 10 or less than or equal to 1 (sint64.gte_lte_exclusive); value: must be in list [1, 5] (sint64.in); value: must not be in list [10] (sint64.not_in)"
     },
     {
       "name": "fixed32's rules without their words take those of their templates",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":5},\"fieldPath\":\"value\",\"ruleId\":\"fixed32.const\"}\n{\"bounds\":{\"lt\":10},\"fieldPath\":\"value\",\"ruleId\":\"fixed32.lt\"}\n{\"bounds\":{\"lte\":10},\"fieldPath\":\"value\",\"ruleId\":\"fixed32.lte\"}\n{\"bounds\":{\"gt\":1},\"fieldPath\":\"value\",\"ruleId\":\"fixed32.gt\"}\n{\"bounds\":{\"gte\":1},\"fieldPath\":\"value\",\"ruleId\":\"fixed32.gte\"}\n{\"bounds\":{\"gt\":1,\"lt\":10},\"fieldPath\":\"value\",\"ruleId\":\"fixed32.gt_lt\"}\n{\"bounds\":{\"gt\":1,\"lte\":10},\"fieldPath\":\"value\",\"ruleId\":\"fixed32.gt_lte\"}\n{\"bounds\":{\"gte\":1,\"lt\":10},\"fieldPath\":\"value\",\"ruleId\":\"fixed32.gte_lt\"}\n{\"bounds\":{\"gte\":1,\"lte\":10},\"fieldPath\":\"value\",\"ruleId\":\"fixed32.gte_lte\"}\n{\"bounds\":{\"gt\":10,\"lt\":1},\"fieldPath\":\"value\",\"ruleId\":\"fixed32.gt_lt_exclusive\"}\n{\"bounds\":{\"gt\":10,\"lte\":1},\"fieldPath\":\"value\",\"ruleId\":\"fixed32.gt_lte_exclusive\"}\n{\"bounds\":{\"gte\":10,\"lt\":1},\"fieldPath\":\"value\",\"ruleId\":\"fixed32.gte_lt_exclusive\"}\n{\"bounds\":{\"gte\":10,\"lte\":1},\"fieldPath\":\"value\",\"ruleId\":\"fixed32.gte_lte_exclusive\"}\n{\"bounds\":{\"in\":[1,5]},\"fieldPath\":\"value\",\"ruleId\":\"fixed32.in\"}\n{\"bounds\":{\"not_in\":[10]},\"fieldPath\":\"value\",\"ruleId\":\"fixed32.not_in\"}\n{\"more\":0}",
@@ -7035,12 +7312,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must equal 5 (fixed32.const); value: must be less than 10 (fixed32.lt); value: must be less than or equal to 10 (fixed32.lte); value: must be greater than 1 (fixed32.gt); value: must be greater than or equal to 1 (fixed32.gte); value: must be greater than 1 and less than 10 (fixed32.gt_lt); value: must be greater than 1 and less than or equal to 10 (fixed32.gt_lte); value: must be greater than or equal to 1 and less than 10 (fixed32.gte_lt); value: must be greater than or equal to 1 and less than or equal to 10 (fixed32.gte_lte); value: must be greater than 10 or less than 1 (fixed32.gt_lt_exclusive); value: must be greater than 10 or less than or equal to 1 (fixed32.gt_lte_exclusive); value: must be greater than or equal to 10 or less than 1 (fixed32.gte_lt_exclusive); value: must be greater than or equal to 10 or less than or equal to 1 (fixed32.gte_lte_exclusive); value: must be in list [1, 5] (fixed32.in); value: must not be in list [10] (fixed32.not_in)"
     },
     {
       "name": "fixed64's rules without their words take those of their templates",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":\"5\"},\"fieldPath\":\"value\",\"ruleId\":\"fixed64.const\"}\n{\"bounds\":{\"lt\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"fixed64.lt\"}\n{\"bounds\":{\"lte\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"fixed64.lte\"}\n{\"bounds\":{\"gt\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"fixed64.gt\"}\n{\"bounds\":{\"gte\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"fixed64.gte\"}\n{\"bounds\":{\"gt\":\"1\",\"lt\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"fixed64.gt_lt\"}\n{\"bounds\":{\"gt\":\"1\",\"lte\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"fixed64.gt_lte\"}\n{\"bounds\":{\"gte\":\"1\",\"lt\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"fixed64.gte_lt\"}\n{\"bounds\":{\"gte\":\"1\",\"lte\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"fixed64.gte_lte\"}\n{\"bounds\":{\"gt\":\"10\",\"lt\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"fixed64.gt_lt_exclusive\"}\n{\"bounds\":{\"gt\":\"10\",\"lte\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"fixed64.gt_lte_exclusive\"}\n{\"bounds\":{\"gte\":\"10\",\"lt\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"fixed64.gte_lt_exclusive\"}\n{\"bounds\":{\"gte\":\"10\",\"lte\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"fixed64.gte_lte_exclusive\"}\n{\"bounds\":{\"in\":[\"1\",\"5\"]},\"fieldPath\":\"value\",\"ruleId\":\"fixed64.in\"}\n{\"bounds\":{\"not_in\":[\"10\"]},\"fieldPath\":\"value\",\"ruleId\":\"fixed64.not_in\"}\n{\"more\":0}",
@@ -7181,12 +7460,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must equal 5 (fixed64.const); value: must be less than 10 (fixed64.lt); value: must be less than or equal to 10 (fixed64.lte); value: must be greater than 1 (fixed64.gt); value: must be greater than or equal to 1 (fixed64.gte); value: must be greater than 1 and less than 10 (fixed64.gt_lt); value: must be greater than 1 and less than or equal to 10 (fixed64.gt_lte); value: must be greater than or equal to 1 and less than 10 (fixed64.gte_lt); value: must be greater than or equal to 1 and less than or equal to 10 (fixed64.gte_lte); value: must be greater than 10 or less than 1 (fixed64.gt_lt_exclusive); value: must be greater than 10 or less than or equal to 1 (fixed64.gt_lte_exclusive); value: must be greater than or equal to 10 or less than 1 (fixed64.gte_lt_exclusive); value: must be greater than or equal to 10 or less than or equal to 1 (fixed64.gte_lte_exclusive); value: must be in list [1, 5] (fixed64.in); value: must not be in list [10] (fixed64.not_in)"
     },
     {
       "name": "sfixed32's rules without their words take those of their templates",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":5},\"fieldPath\":\"value\",\"ruleId\":\"sfixed32.const\"}\n{\"bounds\":{\"lt\":10},\"fieldPath\":\"value\",\"ruleId\":\"sfixed32.lt\"}\n{\"bounds\":{\"lte\":10},\"fieldPath\":\"value\",\"ruleId\":\"sfixed32.lte\"}\n{\"bounds\":{\"gt\":1},\"fieldPath\":\"value\",\"ruleId\":\"sfixed32.gt\"}\n{\"bounds\":{\"gte\":1},\"fieldPath\":\"value\",\"ruleId\":\"sfixed32.gte\"}\n{\"bounds\":{\"gt\":1,\"lt\":10},\"fieldPath\":\"value\",\"ruleId\":\"sfixed32.gt_lt\"}\n{\"bounds\":{\"gt\":1,\"lte\":10},\"fieldPath\":\"value\",\"ruleId\":\"sfixed32.gt_lte\"}\n{\"bounds\":{\"gte\":1,\"lt\":10},\"fieldPath\":\"value\",\"ruleId\":\"sfixed32.gte_lt\"}\n{\"bounds\":{\"gte\":1,\"lte\":10},\"fieldPath\":\"value\",\"ruleId\":\"sfixed32.gte_lte\"}\n{\"bounds\":{\"gt\":10,\"lt\":1},\"fieldPath\":\"value\",\"ruleId\":\"sfixed32.gt_lt_exclusive\"}\n{\"bounds\":{\"gt\":10,\"lte\":1},\"fieldPath\":\"value\",\"ruleId\":\"sfixed32.gt_lte_exclusive\"}\n{\"bounds\":{\"gte\":10,\"lt\":1},\"fieldPath\":\"value\",\"ruleId\":\"sfixed32.gte_lt_exclusive\"}\n{\"bounds\":{\"gte\":10,\"lte\":1},\"fieldPath\":\"value\",\"ruleId\":\"sfixed32.gte_lte_exclusive\"}\n{\"bounds\":{\"in\":[1,5]},\"fieldPath\":\"value\",\"ruleId\":\"sfixed32.in\"}\n{\"bounds\":{\"not_in\":[10]},\"fieldPath\":\"value\",\"ruleId\":\"sfixed32.not_in\"}\n{\"more\":0}",
@@ -7327,12 +7608,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must equal 5 (sfixed32.const); value: must be less than 10 (sfixed32.lt); value: must be less than or equal to 10 (sfixed32.lte); value: must be greater than 1 (sfixed32.gt); value: must be greater than or equal to 1 (sfixed32.gte); value: must be greater than 1 and less than 10 (sfixed32.gt_lt); value: must be greater than 1 and less than or equal to 10 (sfixed32.gt_lte); value: must be greater than or equal to 1 and less than 10 (sfixed32.gte_lt); value: must be greater than or equal to 1 and less than or equal to 10 (sfixed32.gte_lte); value: must be greater than 10 or less than 1 (sfixed32.gt_lt_exclusive); value: must be greater than 10 or less than or equal to 1 (sfixed32.gt_lte_exclusive); value: must be greater than or equal to 10 or less than 1 (sfixed32.gte_lt_exclusive); value: must be greater than or equal to 10 or less than or equal to 1 (sfixed32.gte_lte_exclusive); value: must be in list [1, 5] (sfixed32.in); value: must not be in list [10] (sfixed32.not_in)"
     },
     {
       "name": "sfixed64's rules without their words take those of their templates",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":\"5\"},\"fieldPath\":\"value\",\"ruleId\":\"sfixed64.const\"}\n{\"bounds\":{\"lt\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"sfixed64.lt\"}\n{\"bounds\":{\"lte\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"sfixed64.lte\"}\n{\"bounds\":{\"gt\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"sfixed64.gt\"}\n{\"bounds\":{\"gte\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"sfixed64.gte\"}\n{\"bounds\":{\"gt\":\"1\",\"lt\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"sfixed64.gt_lt\"}\n{\"bounds\":{\"gt\":\"1\",\"lte\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"sfixed64.gt_lte\"}\n{\"bounds\":{\"gte\":\"1\",\"lt\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"sfixed64.gte_lt\"}\n{\"bounds\":{\"gte\":\"1\",\"lte\":\"10\"},\"fieldPath\":\"value\",\"ruleId\":\"sfixed64.gte_lte\"}\n{\"bounds\":{\"gt\":\"10\",\"lt\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"sfixed64.gt_lt_exclusive\"}\n{\"bounds\":{\"gt\":\"10\",\"lte\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"sfixed64.gt_lte_exclusive\"}\n{\"bounds\":{\"gte\":\"10\",\"lt\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"sfixed64.gte_lt_exclusive\"}\n{\"bounds\":{\"gte\":\"10\",\"lte\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"sfixed64.gte_lte_exclusive\"}\n{\"bounds\":{\"in\":[\"1\",\"5\"]},\"fieldPath\":\"value\",\"ruleId\":\"sfixed64.in\"}\n{\"bounds\":{\"not_in\":[\"10\"]},\"fieldPath\":\"value\",\"ruleId\":\"sfixed64.not_in\"}\n{\"more\":0}",
@@ -7473,12 +7756,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must equal 5 (sfixed64.const); value: must be less than 10 (sfixed64.lt); value: must be less than or equal to 10 (sfixed64.lte); value: must be greater than 1 (sfixed64.gt); value: must be greater than or equal to 1 (sfixed64.gte); value: must be greater than 1 and less than 10 (sfixed64.gt_lt); value: must be greater than 1 and less than or equal to 10 (sfixed64.gt_lte); value: must be greater than or equal to 1 and less than 10 (sfixed64.gte_lt); value: must be greater than or equal to 1 and less than or equal to 10 (sfixed64.gte_lte); value: must be greater than 10 or less than 1 (sfixed64.gt_lt_exclusive); value: must be greater than 10 or less than or equal to 1 (sfixed64.gt_lte_exclusive); value: must be greater than or equal to 10 or less than 1 (sfixed64.gte_lt_exclusive); value: must be greater than or equal to 10 or less than or equal to 1 (sfixed64.gte_lte_exclusive); value: must be in list [1, 5] (sfixed64.in); value: must not be in list [10] (sfixed64.not_in)"
     },
     {
       "name": "a bool's rule without its words takes those of its template",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":true},\"fieldPath\":\"value\",\"ruleId\":\"bool.const\"}\n{\"more\":0}",
@@ -7494,12 +7779,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must equal true (bool.const)"
     },
     {
       "name": "a string's rules without their words take those of their templates",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":\"abc\"},\"fieldPath\":\"value\",\"ruleId\":\"string.const\"}\n{\"bounds\":{\"len\":\"3\"},\"fieldPath\":\"value\",\"ruleId\":\"string.len\"}\n{\"bounds\":{\"min_len\":\"3\"},\"fieldPath\":\"value\",\"ruleId\":\"string.min_len\"}\n{\"bounds\":{\"max_len\":\"3\"},\"fieldPath\":\"value\",\"ruleId\":\"string.max_len\"}\n{\"bounds\":{\"len_bytes\":\"3\"},\"fieldPath\":\"value\",\"ruleId\":\"string.len_bytes\"}\n{\"bounds\":{\"min_bytes\":\"3\"},\"fieldPath\":\"value\",\"ruleId\":\"string.min_bytes\"}\n{\"bounds\":{\"max_bytes\":\"3\"},\"fieldPath\":\"value\",\"ruleId\":\"string.max_bytes\"}\n{\"bounds\":{\"pattern\":\"^[a-z]+$\"},\"fieldPath\":\"value\",\"ruleId\":\"string.pattern\"}\n{\"bounds\":{\"prefix\":\"ab\"},\"fieldPath\":\"value\",\"ruleId\":\"string.prefix\"}\n{\"bounds\":{\"suffix\":\"yz\"},\"fieldPath\":\"value\",\"ruleId\":\"string.suffix\"}\n{\"bounds\":{\"contains\":\"mid\"},\"fieldPath\":\"value\",\"ruleId\":\"string.contains\"}\n{\"bounds\":{\"not_contains\":\"bad\"},\"fieldPath\":\"value\",\"ruleId\":\"string.not_contains\"}\n{\"bounds\":{\"in\":[\"a\",\"b\"]},\"fieldPath\":\"value\",\"ruleId\":\"string.in\"}\n{\"bounds\":{\"not_in\":[\"c\"]},\"fieldPath\":\"value\",\"ruleId\":\"string.not_in\"}\n{\"more\":0}",
@@ -7624,12 +7911,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must equal `abc` (string.const); value: must be 3 characters (string.len); value: must be at least 3 characters (string.min_len); value: must be at most 3 characters (string.max_len); value: must be 3 bytes (string.len_bytes); value: must be at least 3 bytes (string.min_bytes); value: must be at most 3 bytes (string.max_bytes); value: does not match regex pattern `^[a-z]+$` (string.pattern); value: does not have prefix `ab` (string.prefix); value: does not have suffix `yz` (string.suffix); value: does not contain substring `mid` (string.contains); value: contains substring `bad` (string.not_contains); value: must be in list [a, b] (string.in); value: must not be in list [c] (string.not_in)"
     },
     {
       "name": "bytes' rules without their words take those of their templates",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":\"AP8=\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.const\"}\n{\"bounds\":{\"len\":\"2\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.len\"}\n{\"bounds\":{\"min_len\":\"2\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.min_len\"}\n{\"bounds\":{\"max_len\":\"2\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.max_len\"}\n{\"bounds\":{\"prefix\":\"iVBORw==\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.prefix\"}\n{\"bounds\":{\"suffix\":\"rkJggg==\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.suffix\"}\n{\"bounds\":{\"contains\":\"AQID\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.contains\"}\n{\"more\":0}",
@@ -7693,12 +7982,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must be 00ff (bytes.const); value: must be 2 bytes (bytes.len); value: must be at least 2 bytes (bytes.min_len); value: must be at most 2 bytes (bytes.max_len); value: does not have prefix 89504e47 (bytes.prefix); value: does not have suffix ae426082 (bytes.suffix); value: does not contain 010203 (bytes.contains)"
     },
     {
       "name": "an enum's rules without their words take those of their templates",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":1},\"fieldPath\":\"value\",\"ruleId\":\"enum.const\"}\n{\"fieldPath\":\"value\",\"ruleId\":\"enum.defined_only\"}\n{\"bounds\":{\"in\":[1,2]},\"fieldPath\":\"value\",\"ruleId\":\"enum.in\"}\n{\"bounds\":{\"not_in\":[3]},\"fieldPath\":\"value\",\"ruleId\":\"enum.not_in\"}\n{\"more\":0}",
@@ -7740,12 +8031,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must equal 1 (enum.const); value: value must be one of the defined enum values (enum.defined_only); value: must be in list [1, 2] (enum.in); value: must not be in list [3] (enum.not_in)"
     },
     {
       "name": "a repeated field's and a map's rules without their words take those of their templates",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"min_items\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"repeated.min_items\"}\n{\"bounds\":{\"max_items\":\"4\"},\"fieldPath\":\"value\",\"ruleId\":\"repeated.max_items\"}\n{\"fieldPath\":\"value\",\"ruleId\":\"repeated.unique\"}\n{\"bounds\":{\"min_pairs\":\"1\"},\"fieldPath\":\"value\",\"ruleId\":\"map.min_pairs\"}\n{\"bounds\":{\"max_pairs\":\"4\"},\"fieldPath\":\"value\",\"ruleId\":\"map.max_pairs\"}\n{\"more\":0}",
@@ -7790,12 +8083,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must contain at least 1 item(s) (repeated.min_items); value: must contain no more than 4 item(s) (repeated.max_items); value: repeated value must contain unique items (repeated.unique); value: map must be at least 1 entries (map.min_pairs); value: map must be at most 4 entries (map.max_pairs)"
     },
     {
       "name": "a rule beadc does not compile, or validate.proto does not define, takes no words, and its line is kept",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"pattern\":\"^a$\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.pattern\"}\n{\"bounds\":{\"in\":[\"AQI=\"]},\"fieldPath\":\"value\",\"ruleId\":\"bytes.in\"}\n{\"bounds\":{\"not_in\":[\"AQI=\"]},\"fieldPath\":\"value\",\"ruleId\":\"bytes.not_in\"}\n{\"bounds\":{\"in\":[true]},\"fieldPath\":\"value\",\"ruleId\":\"bool.in\"}\n{\"bounds\":{\"lt\":1},\"fieldPath\":\"value\",\"ruleId\":\"enum.lt\"}\n{\"bounds\":{\"gt\":1,\"lt\":3},\"fieldPath\":\"value\",\"ruleId\":\"enum.gt_lt\"}\n{\"bounds\":{\"finite\":true},\"fieldPath\":\"value\",\"ruleId\":\"int32.finite\"}\n{\"bounds\":{\"gt\":2,\"lt\":1},\"fieldPath\":\"value\",\"ruleId\":\"int32.lt_gt\"}\n{\"bounds\":{\"const\":1},\"fieldPath\":\"value\",\"ruleId\":\"repeated.const\"}\n{\"bounds\":{\"email\":true},\"fieldPath\":\"value\",\"ruleId\":\"string.email\"}\n{\"bounds\":{\"items\":{\"string\":{\"min_len\":\"1\"}}},\"fieldPath\":\"value\",\"ruleId\":\"repeated.items\"}\n{\"bounds\":{\"keys\":{\"string\":{\"min_len\":\"1\"}}},\"fieldPath\":\"value\",\"ruleId\":\"map.keys\"}\n{\"bounds\":{\"gt\":\"1s\"},\"fieldPath\":\"value\",\"ruleId\":\"duration.gt\"}\n{\"bounds\":{\"max\":3},\"fieldPath\":\"value\",\"ruleId\":\"name.short\"}\n{\"bounds\":{\"lte\":1},\"fieldPath\":\"value\",\"ruleId\":\"\"}\n{\"more\":0}",
@@ -7924,12 +8219,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value (bytes.pattern); value (bytes.in); value (bytes.not_in); value (bool.in); value (enum.lt); value (enum.gt_lt); value (int32.finite); value (int32.lt_gt); value (repeated.const); value (string.email); value (repeated.items); value (map.keys); value (duration.gt); value (name.short); value"
     },
     {
       "name": "a member of another shape than its template takes gives no words, and its line is kept",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"fieldPath\":\"value\",\"ruleId\":\"int32.lte\"}\n{\"bounds\":{\"gte\":0},\"fieldPath\":\"value\",\"ruleId\":\"int32.gte_lte\"}\n{\"bounds\":{\"lte\":[1]},\"fieldPath\":\"value\",\"ruleId\":\"int32.lte\"}\n{\"bounds\":{\"in\":1},\"fieldPath\":\"value\",\"ruleId\":\"int32.in\"}\n{\"bounds\":{\"in\":[[1]]},\"fieldPath\":\"value\",\"ruleId\":\"int32.in\"}\n{\"bounds\":{\"in\":[1,[2]]},\"fieldPath\":\"value\",\"ruleId\":\"enum.in\"}\n{\"bounds\":{\"not_in\":[null]},\"fieldPath\":\"value\",\"ruleId\":\"string.not_in\"}\n{\"bounds\":{\"in\":[{\"a\":1}]},\"fieldPath\":\"value\",\"ruleId\":\"string.in\"}\n{\"bounds\":{\"lte\":null},\"fieldPath\":\"value\",\"ruleId\":\"uint64.lte\"}\n{\"bounds\":{\"const\":{\"value\":1}},\"fieldPath\":\"value\",\"ruleId\":\"string.const\"}\n{\"bounds\":{\"prefix\":[\"a\"]},\"fieldPath\":\"value\",\"ruleId\":\"string.prefix\"}\n{\"bounds\":{\"min_items\":[\"1\"]},\"fieldPath\":\"value\",\"ruleId\":\"repeated.min_items\"}\n{\"more\":0}",
@@ -8041,12 +8338,14 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value (int32.lte); value (int32.gte_lte); value (int32.lte); value (int32.in); value (int32.in); value (enum.in); value (string.not_in); value (string.in); value (uint64.lte); value (string.const); value (string.prefix); value (repeated.min_items)"
     },
     {
       "name": "bytes take words in base64 as RFC 4648 §4 writes it alone",
       "clauses": [
         "18.7",
+        "7.8",
         "18.8.6"
       ],
       "detail": "{\"bounds\":{\"const\":\"AP8=\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.const\"}\n{\"bounds\":{\"prefix\":\"AQID\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.prefix\"}\n{\"bounds\":{\"suffix\":\"AQ==\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.suffix\"}\n{\"bounds\":{\"contains\":\"\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.contains\"}\n{\"bounds\":{\"const\":\"AR==\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.const\"}\n{\"bounds\":{\"const\":\"AP8\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.const\"}\n{\"bounds\":{\"const\":\"-_8=\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.const\"}\n{\"bounds\":{\"const\":\"AP 8=\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.const\"}\n{\"bounds\":{\"const\":\"AP8=\\n\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.const\"}\n{\"bounds\":{\"const\":\"A===\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.const\"}\n{\"bounds\":{\"const\":\"AP8=AP8=\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.const\"}\n{\"bounds\":{\"const\":\"!!!!\"},\"fieldPath\":\"value\",\"ruleId\":\"bytes.const\"}\n{\"bounds\":{\"const\":7},\"fieldPath\":\"value\",\"ruleId\":\"bytes.const\"}\n{\"more\":0}",
@@ -8150,7 +8449,8 @@
           }
         ],
         "more": 0
-      }
+      },
+      "line": "value: must be 00ff (bytes.const); value: does not have prefix 010203 (bytes.prefix); value: does not have suffix 01 (bytes.suffix); value: does not contain  (bytes.contains); value: must be 01 (bytes.const); value (bytes.const); value (bytes.const); value (bytes.const); value (bytes.const); value (bytes.const); value (bytes.const); value (bytes.const); value (bytes.const)"
     }
   ]
 }

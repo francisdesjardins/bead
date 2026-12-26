@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { build } from 'esbuild';
 import { WebSocketServer } from 'ws';
-import { createWebSocketServer } from '../../src/server/websocket-server';
+import { createWebSocketServer } from '../../src/websocket/websocket-server';
 import type { IWebSocketReport, IWebSocketTarget } from '../websocket-page';
 import { createNamedFront, PAGE_SERVER_NAMES } from './named-front';
 

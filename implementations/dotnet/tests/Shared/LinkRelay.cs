@@ -81,9 +81,9 @@ internal sealed class LinkRelay : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _closing.CancelAsync();
-        _listener.Stop();
-        Cut();
 
+        // ! its accept loop first: a listener stopped between two accepts fails the next with a
+        // NullReferenceException
         if (_accepting is not null)
         {
             try
@@ -92,9 +92,12 @@ internal sealed class LinkRelay : IAsyncDisposable
             }
             catch (Exception reason) when (reason is OperationCanceledException or SocketException or ObjectDisposedException)
             {
-                // its listener stopped
+                // asked to stop
             }
         }
+
+        _listener.Stop();
+        Cut();
 
         _closing.Dispose();
     }

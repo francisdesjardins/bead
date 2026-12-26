@@ -2,8 +2,9 @@
 
 // What the TypeScript target prints for one service, through protoplugin's symbols (decision 0022):
 // its descriptors, its catalogue, its resolvers' and its options' types, a server class where only
-// resolvers are written, and a client class holding a requester of each procedure by its name; the
-// file's contract with the runtime follows its services. Each class and its types are printed over
+// resolvers are written, a client class holding a requester of each procedure by its name, and a
+// definer a procedure, which types the resolver it is given; the file's contract with the runtime
+// follows its services. Each class and its types are printed over
 // the procedures its side holds, an unexported frozen pick of the descriptors where it holds less
 // than the service, and a side that holds none is not printed (decision 0048). A `proto` codec has
 // the runtime check a payload's records by its message's descriptor before protobuf-es reads it
@@ -26,6 +27,8 @@ import type {
   IProcedureEntry,
   IServiceEntry,
 } from '../../model/blueprint.ts';
+import { deprecationOf, type IServiceModel, isMessage } from '../../model/service.ts';
+import { lowerFirst } from '../names.ts';
 import { deprecationTextOf } from '../target.ts';
 
 // types
@@ -42,12 +45,6 @@ export interface ITemplateOptions {
   readonly validators: ReadonlyMap<string, string>;
 }
 
-/** What a service's printing gave its file, which the file's contract with the runtime follows. */
-export interface IPrinted {
-  /** Whether it printed `<Name>CommandResolvers`, which names the runtime's contract 9. */
-  readonly commandResolvers: boolean;
-}
-
 // constants
 
 // the layer's codec of each encoding that is no message's
@@ -55,10 +52,15 @@ const PAYLOAD_CODEC = Object.freeze({ raw: 'raw', text: 'text', json: 'json' } a
 
 // the server's members, each the layer's, in their order
 const SERVER_MEMBERS: readonly (readonly [string, string])[] = [
-  ['command', 'The requester of each command, made as the service is offered.'],
   ['notify', "Notifies each procedure's subscribers."],
+  ['to', 'Its commands and its notifications to the one connection a handle names.'],
+  ['toEach', 'Its notifications to each connection of a list of handles, once each.'],
+  ['toOthers', 'Its notifications to every connection but the one a handle names.'],
   ['offer', 'Offers every resolver, now and later, on one Bead server, once.'],
-  ['on', "Registers a procedure's resolver by its name, before or after the offer."],
+  [
+    'on',
+    "Registers one resolver by its procedure's name, or a service's whole set, before or after the offer.",
+  ],
   ['proceduresWithoutResolver', 'The procedures a client calls that no resolver answers yet.'],
 ];
 
@@ -127,22 +129,74 @@ const procedureOf = (procedure: IProcedureEntry, service: IServiceEntry): string
   return `{ ${members.join(', ')} }`;
 };
 
+// the definers of a service's procedures, over the constants its classes are made over. A side whose
+// pick holds nothing the other's lacks adds none; where both do, a procedure both hold takes the
+// server's definer, whose outbound is what its server class sends
+const printDefiners = (
+  f: GeneratedFile,
+  details: {
+    readonly model: IServiceModel;
+    readonly served: string;
+    readonly called: string;
+    readonly fromRuntime: (symbol: string, typeOnly?: boolean) => Printable;
+    readonly doc: string;
+  }
+): void => {
+  const { model, served, called, fromRuntime, doc } = details;
+  const { service, server, client } = model;
+  const own = client === undefined ? '' : `, ${service.serviceName}Client`;
+  const typeOf = (constant: string): Printable => {
+    return [fromRuntime('ServiceDefiners', true), `<typeof ${constant}, Dependencies${own}>`];
+  };
+  const definers: Printable = [fromRuntime('definersOf'), `<Dependencies${own}>()`];
+  const held = new Set(server?.held);
+  const alone = (client?.held ?? []).some((procedure) => {
+    return !held.has(procedure);
+  });
+
+  if (server === undefined && client === undefined) {
+    return;
+  }
+
+  f.print();
+  f.print(f.jsDoc(doc));
+  f.print(
+    f.export('const', `${lowerFirst(service.serviceName)}Definers`),
+    ' = <Dependencies extends object = object>(): ',
+    ...(server === undefined
+      ? [typeOf(called)]
+      : alone
+        ? [typeOf(served), ' & Omit<', typeOf(called), `, keyof typeof ${served}>`]
+        : [typeOf(served)]),
+    ' => {'
+  );
+
+  if (server !== undefined && alone) {
+    f.print('  const typed = ', definers, ';');
+    f.print();
+    f.print(`  return Object.freeze({ ...typed(${called}), ...typed(${served}) });`);
+  } else {
+    f.print('  return ', definers, `(${server === undefined ? called : served});`);
+  }
+
+  f.print('};');
+};
+
 // definition
 
 /**
- * Prints `service`'s file into `f`: its server class and its types over the procedures `served`
- * names, its client class and its types over those `called` names, each side left out where it
- * names none (decision 0048).
+ * Prints `model`'s service into `f`: its server class and its types over the procedures its server
+ * holds, its client class and its types over those its client holds, each side left out where it
+ * holds none (decision 0048), then its definers over both.
  */
 export const printService = (
   f: GeneratedFile,
   details: ITemplateOptions & {
-    readonly service: IServiceEntry;
-    readonly served: ReadonlySet<string> | undefined;
-    readonly called: ReadonlySet<string> | undefined;
+    readonly model: IServiceModel;
   }
-): IPrinted => {
-  const { service, runtime, protoRuntime, messageOf, validators } = details;
+): void => {
+  const { model, runtime, protoRuntime, messageOf, validators } = details;
+  const { service, server: servedSide, client: calledSide } = model;
   const name = service.serviceName;
   const shown = service.proto?.fullName ?? name;
   const procedures = `${name}Procedures`;
@@ -151,47 +205,23 @@ export const printService = (
       return [failure.failureName, failure.code];
     })
   );
-  // * each side's pick: none where it is not written; the constant itself where it holds it whole,
-  // an unexported frozen pick of it otherwise
-  const pickOf = (
-    names: ReadonlySet<string> | undefined,
-    pick: string
-  ): { readonly held: readonly IProcedureEntry[]; readonly of: string } | undefined => {
-    if (names === undefined || names.size === 0) {
-      return undefined;
-    }
-
-    const held = service.procedures.filter((procedure) => {
-      return names.has(procedure.procedureName);
-    });
-
-    return { held, of: held.length === service.procedures.length ? procedures : pick };
+  // * the constant each side's class is made over: the service's own where it holds it whole, an
+  // unexported frozen pick of it otherwise
+  const served = servedSide?.whole === false ? `${name}Served` : procedures;
+  const called = calledSide?.whole === false ? `${name}Called` : procedures;
+  const answered = calledSide?.answered ?? [];
+  const answering = calledSide !== undefined && calledSide.commands.length > 0;
+  const hooks = servedSide?.hooks ?? [];
+  const hookNames = hooks
+    .map((hook) => {
+      return hook.name;
+    })
+    .join(', ');
+  const isMarked = (procedure: IProcedureEntry): boolean => {
+    return deprecationOf(service, procedure) !== undefined;
   };
-  const servedPick = pickOf(details.served, `${name}Served`);
-  const calledPick = pickOf(details.called, `${name}Called`);
-  const answered = (calledPick?.held ?? []).filter((procedure) => {
-    return procedure.procedureKind !== 'command';
-  });
-  const answering = (calledPick?.held ?? []).some((procedure) => {
-    return procedure.procedureKind === 'command';
-  });
-  const hooks = [
-    ...new Set(
-      (servedPick?.held ?? []).flatMap((procedure) => {
-        return typeof procedure.admission === 'object' ? [procedure.admission.hook] : [];
-      })
-    ),
-  ].sort();
-  // a procedure's own deprecation, or its service's, which a blueprint written by hand may give alone
-  const deprecationOf = (procedure: IProcedureEntry): IDeprecation | undefined => {
-    return procedure.deprecation ?? service.deprecation;
-  };
-  const deprecatedAnswered = (servedPick?.held ?? []).filter((procedure) => {
-    return procedure.procedureKind !== 'command' && deprecationOf(procedure) !== undefined;
-  });
-  const deprecatedCommands = (calledPick?.held ?? []).filter((procedure) => {
-    return procedure.procedureKind === 'command' && deprecationOf(procedure) !== undefined;
-  });
+  const deprecatedAnswered = (servedSide?.answered ?? []).filter(isMarked);
+  const deprecatedCommands = (calledSide?.commands ?? []).filter(isMarked);
   const deprecatedFailures = service.failures.filter((failure) => {
     return failure.deprecation !== undefined;
   });
@@ -202,7 +232,7 @@ export const printService = (
     return f.import(symbol, runtime, typeOnly);
   };
   const codecOf = (binding: IBinding): Printable => {
-    if (binding.encoding !== 'proto' || binding.message === undefined) {
+    if (!isMessage(binding)) {
       return [
         fromRuntime('PAYLOAD_CODECS'),
         `.${PAYLOAD_CODEC[binding.encoding as keyof typeof PAYLOAD_CODEC]}`,
@@ -215,9 +245,7 @@ export const printService = (
     // reads, the bound, and a required field unset refused both ways (decisions 0028 and 0042)
     return [f.import('protoCodecOf', protoRuntime), '(', schema, ')'];
   };
-  const served = servedPick?.of ?? procedures;
-  const called = calledPick?.of ?? procedures;
-  const server = [fromRuntime('IServiceServer', true), `<typeof ${served}, Data>`];
+  const server = [fromRuntime('IServiceServer', true), `<typeof ${served}>`];
   const client = [fromRuntime('IServiceClient', true), `<typeof ${called}>`];
   // the catalogue's type: the runtime's, behind an overload of `of` and of `is` a deprecated failure
   const failuresTypeOf = (): Printable => {
@@ -276,7 +304,7 @@ export const printService = (
 
     f.print(
       f.jsDoc(
-        `${procedure.description === undefined ? '' : `${procedure.description} `}${admitsOf(procedure.admission)}${deprecatedOf(deprecationOf(procedure))}`,
+        `${procedure.description === undefined ? '' : `${procedure.description} `}${admitsOf(procedure.admission)}${deprecatedOf(deprecationOf(service, procedure))}`,
         '  '
       )
     );
@@ -321,16 +349,16 @@ export const printService = (
 
   // * a side's pick of the constant, where it holds less than the whole, which its class and its
   // types are made over: a procedure it does not hold is no name of theirs
-  for (const [pick, doc] of [
-    [servedPick, 'the procedures its server class holds'],
-    [calledPick, 'the procedures its client class holds'],
+  for (const [side, pick, doc] of [
+    [servedSide, served, 'the procedures its server class holds'],
+    [calledSide, called, 'the procedures its client class holds'],
   ] as const) {
-    if (pick !== undefined && pick.of !== procedures) {
+    if (side?.whole === false) {
       f.print();
       f.print(`// ${doc}, of ${procedures}`);
       f.print(
-        `const ${pick.of} = Object.freeze({ `,
-        pick.held
+        `const ${pick} = Object.freeze({ `,
+        side.held
           .map((procedure) => {
             return `${procedure.procedureName}: ${procedures}.${procedure.procedureName}`;
           })
@@ -360,7 +388,7 @@ export const printService = (
     ' });'
   );
 
-  if (servedPick !== undefined) {
+  if (servedSide !== undefined) {
     f.print();
     f.print(
       f.jsDoc(
@@ -397,7 +425,7 @@ export const printService = (
     );
   }
 
-  if (calledPick !== undefined) {
+  if (calledSide !== undefined) {
     f.print();
     f.print(
       f.jsDoc(
@@ -435,7 +463,21 @@ export const printService = (
     }
   }
 
-  if (servedPick !== undefined) {
+  if (servedSide !== undefined) {
+    // * what its server class sends, which a resolver takes apart: the class has the same members
+    f.print();
+    f.print(
+      f.jsDoc(
+        `What the server side of \`${shown}\` sends: to every subscriber, or to the connections a helper names.${serviceDeprecated}`
+      )
+    );
+    f.print(
+      f.export('type', `${name}Outbound`),
+      ' = ',
+      fromRuntime('IServiceOutbound', true),
+      `<typeof ${served}>;`
+    );
+
     // * the server: the layer's members, taken in the constructor, its options one parameter
     f.print();
     f.print(
@@ -443,7 +485,7 @@ export const printService = (
         `The server side of \`${shown}\`, offered on one Bead server: only its resolvers are written.${serviceDeprecated}`
       )
     );
-    f.print(f.export('class', `${name}Server`), '<Data = unknown> {');
+    f.print(f.export('class', `${name}Server`), ' {');
 
     for (const [member, doc] of SERVER_MEMBERS) {
       f.print(f.jsDoc(doc, '  '));
@@ -458,7 +500,7 @@ export const printService = (
 
           f.print(
             f.jsDoc(
-              `Registers the resolver of ${procedure.procedureName}.${deprecatedOf(deprecationOf(procedure))}`,
+              `Registers the resolver of ${procedure.procedureName}.${deprecatedOf(deprecationOf(service, procedure))}`,
               '    '
             )
           );
@@ -480,7 +522,7 @@ export const printService = (
     if (hooks.length > 0) {
       f.print(
         f.jsDoc(
-          `Its options, its hooks among them, required since a procedure names one: ${hooks.join(', ')}.`,
+          `Its options, its hooks among them, required since a procedure names one: ${hookNames}.`,
           '  '
         )
       );
@@ -493,7 +535,7 @@ export const printService = (
     f.print(
       '    const service = ',
       fromRuntime('createServiceServer'),
-      `<typeof ${served}, Data>(${served}, options);`
+      `<typeof ${served}>(${served}, options);`
     );
     f.print();
 
@@ -505,7 +547,7 @@ export const printService = (
     f.print('}');
   }
 
-  if (calledPick !== undefined) {
+  if (calledSide !== undefined) {
     // * the client: a requester of each procedure its server answers, by its name
     f.print();
     f.print(
@@ -518,7 +560,7 @@ export const printService = (
     for (const procedure of answered) {
       f.print(
         f.jsDoc(
-          `${procedure.description ?? `The requester of \`${procedure.procedureName}\`.`}${deprecatedOf(deprecationOf(procedure))}`,
+          `${procedure.description ?? `The requester of \`${procedure.procedureName}\`.`}${deprecatedOf(deprecationOf(service, procedure))}`,
           '  '
         )
       );
@@ -547,7 +589,7 @@ export const printService = (
 
         f.print(
           f.jsDoc(
-            `Registers the resolver of ${procedure.procedureName}.${deprecatedOf(deprecationOf(procedure))}`,
+            `Registers the resolver of ${procedure.procedureName}.${deprecatedOf(deprecationOf(service, procedure))}`,
             '    '
           )
         );
@@ -555,10 +597,8 @@ export const printService = (
         // the layer's `on`, which the runtime names under no export of its own
         f.print(
           `    <Name extends ${named}>(name: Name, callback: `,
-          fromRuntime('ServiceResolverCallback', true),
-          `<(typeof ${called})[Name], Parameters<Parameters<`,
-          client,
-          `['on']>[1]>[0]['connectionHandle']>): void;`
+          fromRuntime('ServiceCommandResolvers', true),
+          `<typeof ${called}>[Name]): void;`
         );
       }
 
@@ -596,5 +636,11 @@ export const printService = (
     f.print('}');
   }
 
-  return { commandResolvers: answering };
+  printDefiners(f, {
+    model,
+    served,
+    called,
+    fromRuntime,
+    doc: `A definer per procedure of \`${shown}\`, each giving back the resolver it is given, typed: by the application's dependencies, then what the service sends, or its client for a command.${serviceDeprecated}`,
+  });
 };

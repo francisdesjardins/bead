@@ -1,0 +1,11 @@
+countDown before sayHello: server protocol failure 33 ACCESS_DENIED: say hello first
+sayHello Bead: Hello, Bead!
+sayHello, nameless: Hello, Ada!
+countDown from 11: server protocol failure 52 PAYLOAD_INVALID: from: must be less than or equal to 10 (int32.lte)
+countDown from 3: 3 2 1 0
+sayHello, nameless again: NAMELESS, nobody to greet
+POST /api/Hello/sayHello {"name":"Ada"}: 200 application/json, {"greeting":"Hello, Ada!"}
+POST /api/Hello/sayHello {}: 500 application/problem+json, {"code":64,"scope":"protocol","status":500,"title":"PROCEDURE_FAILED","type":"tag:francisdesjardins.ca,2026:bead/PROCEDURE_FAILED"}
+POST /api/Hello/countDown {"from":11}: 403 application/problem+json, {"code":33,"detail":"say hello first","scope":"protocol","status":403,"title":"ACCESS_DENIED","type":"tag:francisdesjardins.ca,2026:bead/ACCESS_DENIED"}
+POST /api/Hello/countDown {"from":3}: 403 application/problem+json, {"code":33,"detail":"say hello first","scope":"protocol","status":403,"title":"ACCESS_DENIED","type":"tag:francisdesjardins.ca,2026:bead/ACCESS_DENIED"}
+GET /openapi.json: 200 application/json, gen/openapi.json, beadc's, byte for byte

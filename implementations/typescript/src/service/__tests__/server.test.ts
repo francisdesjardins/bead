@@ -1,0 +1,1495 @@
+import { UninterpretedOption_NamePartSchema } from '@bufbuild/protobuf/wkt';
+import { expect, test } from '@playwright/test';
+import { protoCodecOf } from '../../proto/codec';
+import {
+  CLIENT_FAILURES,
+  CredentialScheme,
+  EnvelopeKind,
+  FailureScope,
+  LIMIT_DEFAULTS,
+  ProtocolCode,
+} from '../../envelope/constants';
+import { bytesOf, readEnvelope, writeEnvelope } from '../../envelope/envelope';
+import { DisconnectError, FailureError } from '../../failures/errors';
+import { type IPayloadCodec, PAYLOAD_CODECS } from '../../envelope/payloads';
+import type { IProcedure, IRequestResolver } from '../../router/types';
+import { violationsOf } from '../../failures/violations';
+import { createServer } from '../../server';
+import type { IServer } from '../../server-types';
+import { createMemoryTransportClient } from '../../memory/memory-transport-client';
+import { createMemoryTransportServer } from '../../memory/memory-transport-server';
+import type {
+  IJoinedTransportServer,
+  TransportServerConnectionHandle,
+} from '../../transport/server-types';
+import { ProgrammerError } from '../../transport/errors';
+import { noop } from '../../runtime/noop';
+import { commandOf, type IAdmissionHook, requestOf, type ServiceProcedures } from '../descriptors';
+import { createServiceClient } from '../client';
+import {
+  createServiceServer,
+  type IServiceOutbound,
+  type IServiceServer,
+  type ServiceResolvers,
+} from '../server';
+import {
+  at,
+  CONNECTION,
+  connectWorker,
+  deprecationsIn,
+  GreeterFailures,
+  GreeterProcedures,
+  NOBODY,
+  NOT_EMPTY,
+  NOT_EMPTY_DETAIL,
+  notEmpty,
+  openRoom,
+  roomOf,
+  SHARED_ADDRESSES,
+} from './fixtures';
+
+// helpers
+
+const loud = {
+  admits: () => {
+    return true;
+  },
+};
+
+/**
+ * A procedure of service 8 whose request and result are a proto2 `NamePart`, which requires both
+ * its fields, each side's codec `proto` or `raw` as given: a peer that reads its payload as `raw`
+ * sends what a Bead writer of the message never writes.
+ */
+const namePartOf = ({ request, result }: { request: 'proto' | 'raw'; result: 'proto' | 'raw' }) => {
+  const codecOf = (encoding: 'proto' | 'raw') => {
+    return encoding === 'proto'
+      ? (protoCodecOf(UninterpretedOption_NamePartSchema) as IPayloadCodec<unknown>)
+      : (PAYLOAD_CODECS.raw as IPayloadCodec<unknown>);
+  };
+
+  return Object.freeze({
+    part: requestOf({
+      admission: 'none',
+      failures: {},
+      procedure: { procedureId: 1, procedureName: 'part', serviceId: 8, serviceRevision: 1 },
+      request: codecOf(request),
+      result: codecOf(result),
+    }),
+  });
+};
+
+// a NamePart that leaves is_extension unset, `name_part` "a" alone
+const PARTIAL = Uint8Array.of(0x0a, 0x01, 0x61);
+
+// what the refusal's cause says of the field it leaves unset, its reason 17.2's words
+const UNSET =
+  'a proto message leaves google.protobuf.UninterpretedOption.NamePart.is_extension unset';
+
+/** The greeter's server side, its hook admitting every call unless one is given. */
+const greeterOf = (hook: IAdmissionHook = loud) => {
+  return createServiceServer(GreeterProcedures, {
+    admissions: { loud: hook },
+  });
+};
+
+/** What `call` rejects with: a {@link FailureError}, by its code. */
+const codeOf = async (call: Promise<unknown>): Promise<number | undefined> => {
+  try {
+    await call;
+  } catch (error) {
+    expect(error).toBeInstanceOf(FailureError);
+
+    return (error as FailureError).code;
+  }
+
+  return undefined;
+};
+
+// definition
+
+/** Each resolver of the greeter, as a set. */
+const SET: ServiceResolvers<typeof GreeterProcedures> = {
+  login: (_request, response) => {
+    return response('in');
+  },
+  news: (_request, response) => {
+    return response('news');
+  },
+  sayHello: ({ payload }, response) => {
+    return response(`Hello, ${payload}!`);
+  },
+  shout: (_request, response) => {
+    return response('!');
+  },
+  whoami: (_request, response) => {
+    return response('me');
+  },
+};
+
+const namesWithout = (side: { proceduresWithoutResolver: () => readonly IProcedure[] }) => {
+  return side.proceduresWithoutResolver().map(({ procedureName }) => {
+    return procedureName;
+  });
+};
+
+test.describe('createServiceServer', () => {
+  test('a notifying resolver answers an admission failure with its code and detail', async () => {
+    await using connected = await connectWorker();
+    const greeter = greeterOf();
+    const client = createServiceClient(GreeterProcedures, connected.client);
+
+    greeter.on('news', (_request, response) => {
+      return response(null, {
+        ...connected.server.router.failures.accessDenied,
+        detail: 'news refused',
+      });
+    });
+    greeter.offer(connected.server);
+
+    await expect(client.notifications.news('subscribe', noop)).rejects.toMatchObject({
+      code: ProtocolCode.ACCESS_DENIED,
+      detail: 'news refused',
+    });
+  });
+
+  test.describe('admission', () => {
+    test('admits every call with none', async () => {
+      await using connected = await connectWorker();
+      const greeter = greeterOf();
+      const client = createServiceClient(GreeterProcedures, connected.client);
+
+      greeter.on('sayHello', (request, response) => {
+        return response(`Hello, ${request.payload}!`);
+      });
+      greeter.offer(connected.server);
+
+      await expect(client.request.sayHello('Bead')).resolves.toBe('Hello, Bead!');
+    });
+
+    test('refuses a call in no session SESSION_REQUIRED', async () => {
+      await using connected = await connectWorker();
+      const greeter = greeterOf();
+      const client = createServiceClient(GreeterProcedures, connected.client);
+
+      greeter.on('whoami', (request, response) => {
+        return response(request.payload);
+      });
+      greeter.offer(connected.server);
+
+      expect(await codeOf(client.request.whoami('who'))).toBe(ProtocolCode.SESSION_REQUIRED);
+    });
+
+    test("refuses with a hook's detail ACCESS_DENIED, in a session or in none", async () => {
+      await using connected = await connectWorker();
+      const greeter = greeterOf({
+        admits: () => {
+          return false;
+        },
+        detail: 'too quiet',
+      });
+      const client = createServiceClient(GreeterProcedures, connected.client);
+      const refusals: unknown[] = [];
+
+      greeter.on('login', (request, response) => {
+        const { sessions } = connected.server;
+
+        sessions.set(sessions.create(request.connectionHandle));
+
+        return response('in');
+      });
+      greeter.on('shout', (request, response) => {
+        return response(request.payload.toUpperCase());
+      });
+      greeter.offer(connected.server);
+
+      for (const _session of ['none', 'in one']) {
+        try {
+          await client.request.shout('hi');
+        } catch (error) {
+          const { code, detail } = error as FailureError;
+
+          refusals.push([code, detail]);
+        }
+
+        await client.request.login('ada');
+      }
+
+      expect(refusals).toEqual([
+        [ProtocolCode.ACCESS_DENIED, 'too quiet'],
+        [ProtocolCode.ACCESS_DENIED, 'too quiet'],
+      ]);
+    });
+
+    test('answers PROCEDURE_FAILED to a hook that throws, and reports it', async () => {
+      await using connected = await connectWorker();
+      const thrown = new Error('the hook broke');
+      const greeter = greeterOf({
+        admits: () => {
+          throw thrown;
+        },
+      });
+      const client = createServiceClient(GreeterProcedures, connected.client);
+      const reported: unknown[] = [];
+
+      connected.server.router.on('error', (error, connectionHandle) => {
+        reported.push([error, connectionHandle]);
+      });
+      greeter.on('shout', (request, response) => {
+        return response(request.payload);
+      });
+      greeter.offer(connected.server);
+
+      expect(await codeOf(client.request.shout('hi'))).toBe(ProtocolCode.PROCEDURE_FAILED);
+      expect(reported).toEqual([[thrown, CONNECTION]]);
+    });
+
+    test('refuses a hook the options lack, one no procedure names, and one that is no hook', () => {
+      expect(() => {
+        return createServiceServer(GreeterProcedures, { admissions: { loud: undefined as never } });
+      }).toThrow(ProgrammerError);
+      expect(() => {
+        return createServiceServer(GreeterProcedures, {
+          admissions: { loud: { admits: undefined as never } },
+        });
+      }).toThrow(ProgrammerError);
+      expect(() => {
+        return createServiceServer(GreeterProcedures, { admissions: {} as never });
+      }).toThrow(ProgrammerError);
+      expect(() => {
+        return createServiceServer(GreeterProcedures, {
+          admissions: { loud, quiet: loud } as never,
+        });
+      }).toThrow(ProgrammerError);
+      // each hook given is checked in turn, as the C# side checks it
+      expect(() => {
+        return createServiceServer(GreeterProcedures, {
+          admissions: { loud: null, quiet: loud } as never,
+        });
+      }).toThrow(/^the hook loud admits by a function/u);
+    });
+
+    // decision 0047: the hooks are required exactly when a procedure names one, which the types hold
+    test('refuses options without admissions where a procedure names a hook', () => {
+      const refusal = new ProgrammerError(
+        'shout is admitted by the hook loud, which the options do not give'
+      );
+
+      expect(() => {
+        // @ts-expect-error: a procedure names a hook, so the options and their admissions are required
+        return createServiceServer(GreeterProcedures);
+      }).toThrow(refusal);
+      expect(() => {
+        // @ts-expect-error: a procedure names a hook, so the admissions are required
+        return createServiceServer(GreeterProcedures, {});
+      }).toThrow(refusal);
+      expect(() => {
+        // @ts-expect-error: a procedure names a hook, so the admissions are required
+        return createServiceServer(GreeterProcedures, { failFast: true });
+      }).toThrow(refusal);
+    });
+  });
+
+  test('answers a failure its procedure lists', async () => {
+    await using connected = await connectWorker();
+    const greeter = greeterOf();
+    const client = createServiceClient(GreeterProcedures, connected.client);
+
+    greeter.on('sayHello', (request, response) => {
+      return request.payload === ''
+        ? response(null, GreeterFailures.of('NOBODY_TO_GREET', 'a name is needed'))
+        : response(`Hello, ${request.payload}!`);
+    });
+    greeter.offer(connected.server);
+
+    const failure = await client.request.sayHello('').catch((error: unknown) => {
+      return error;
+    });
+
+    expect(GreeterFailures.is(failure, 'NOBODY_TO_GREET')).toBe(true);
+    expect(failure).toMatchObject({ code: 1, detail: 'a name is needed' });
+  });
+
+  test('sends an unlisted code as written, and reports it', async () => {
+    await using connected = await connectWorker();
+    const greeter = greeterOf();
+    const client = createServiceClient(GreeterProcedures, connected.client);
+    const reported: unknown[] = [];
+
+    connected.server.router.on('error', (error, connectionHandle) => {
+      reported.push([error, connectionHandle]);
+    });
+    greeter.on('sayHello', (_request, response) => {
+      // ! a cast alone reaches a failure its procedure does not list
+      return response(null, GreeterFailures.of('TOO_LOUD') as never);
+    });
+    greeter.offer(connected.server);
+
+    const failure = await client.request.sayHello('Bead').catch((error: unknown) => {
+      return error;
+    });
+
+    expect(GreeterFailures.is(failure, 'TOO_LOUD')).toBe(true);
+    expect(reported).toEqual([[expect.any(ProgrammerError), CONNECTION]]);
+    expect((reported[0] as [Error])[0].message).toContain('sayHello answers failure 2');
+  });
+
+  test('registers before and after offer', async () => {
+    await using connected = await connectWorker();
+    const greeter = greeterOf();
+    const client = createServiceClient(GreeterProcedures, connected.client);
+
+    greeter.on('sayHello', (request, response) => {
+      return response(`Hello, ${request.payload}!`);
+    });
+    greeter.offer(connected.server);
+    greeter.on('login', (_request, response) => {
+      return response('in');
+    });
+
+    await expect(client.request.sayHello('Bead')).resolves.toBe('Hello, Bead!');
+    await expect(client.request.login('ada')).resolves.toBe('in');
+  });
+
+  test('refuses on twice, offered or not', async () => {
+    await using connected = await connectWorker();
+    const greeter = greeterOf();
+    const answer = (_request: unknown, response: (result: string) => Promise<void>) => {
+      return response('x');
+    };
+
+    greeter.on('sayHello', answer);
+    expect(() => {
+      greeter.on('sayHello', answer);
+    }).toThrow(ProgrammerError);
+
+    greeter.offer(connected.server);
+    greeter.on('login', answer);
+    expect(() => {
+      greeter.on('login', answer);
+    }).toThrow(ProgrammerError);
+    // * a command, or a name the service lacks, is no procedure this side answers, past the types
+    expect(() => {
+      greeter.on('clock' as never, answer);
+    }).toThrow(ProgrammerError);
+    expect(() => {
+      greeter.on('farewell' as never, answer);
+    }).toThrow(ProgrammerError);
+  });
+
+  test('registers every resolver of a set, before its offer and after it', async () => {
+    await using connected = await connectWorker();
+    const client = createServiceClient(GreeterProcedures, connected.client);
+    const { news, sayHello, shout, whoami } = SET;
+    const greeter = greeterOf();
+    const later = greeterOf();
+
+    greeter.on({ ...SET, sayHello });
+    greeter.offer(connected.server);
+
+    await expect(client.request.sayHello('Bead')).resolves.toBe('Hello, Bead!');
+    await expect(client.request.login('ada')).resolves.toBe('in');
+    expect(greeter.proceduresWithoutResolver()).toEqual([]);
+
+    await using other = await connectWorker();
+
+    later.offer(other.server);
+    later.on(SET);
+    await expect(
+      createServiceClient(GreeterProcedures, other.client).request.sayHello('Bead')
+    ).resolves.toBe('Hello, Bead!');
+
+    const typed = (): void => {
+      // @ts-expect-error a set gives every procedure its resolver
+      greeter.on({ news, sayHello, shout, whoami });
+      // @ts-expect-error a set names no command
+      greeter.on({ ...SET, clock: sayHello });
+      // @ts-expect-error a name goes with its resolver
+      greeter.on('sayHello');
+    };
+
+    expect(typed).toBeInstanceOf(Function);
+  });
+
+  test("refuses a set that holds a procedure registered already, those before it in the contract's order kept", () => {
+    const greeter = greeterOf();
+
+    greeter.on('sayHello', SET.sayHello);
+    expect(() => {
+      // * written in the reverse of the contract's order, which the walk does not follow
+      greeter.on(Object.fromEntries(Object.entries(SET).toReversed()) as typeof SET);
+    }).toThrow(new ProgrammerError('sayHello is already a registered resolver'));
+    expect(namesWithout(greeter)).toEqual(['shout', 'whoami']);
+  });
+
+  test("registers a class's resolvers, each called on its instance", async () => {
+    await using connected = await connectWorker();
+    const greeter = greeterOf();
+
+    class Greeter implements ServiceResolvers<typeof GreeterProcedures> {
+      public readonly login = SET.login;
+      public readonly news = SET.news;
+      public readonly shout = SET.shout;
+      public readonly whoami = SET.whoami;
+      private readonly greeting = 'Good day';
+
+      public async sayHello(
+        { payload }: Parameters<(typeof SET)['sayHello']>[0],
+        response: Parameters<(typeof SET)['sayHello']>[1]
+      ): Promise<void> {
+        await response(`${this.greeting}, ${payload}!`);
+      }
+    }
+
+    greeter.on(new Greeter());
+    greeter.offer(connected.server);
+    await expect(
+      createServiceClient(GreeterProcedures, connected.client).request.sayHello('Bead')
+    ).resolves.toBe('Good day, Bead!');
+    expect(greeter.proceduresWithoutResolver()).toEqual([]);
+  });
+
+  test('leaves a procedure a set gives no resolver to proceduresWithoutResolver', () => {
+    const greeter = greeterOf();
+    const { login: _left, ...others } = SET;
+
+    greeter.on({ ...others, sayHello: undefined } as never);
+    expect(namesWithout(greeter)).toEqual(['login', 'sayHello']);
+
+    // * a name every object inherits is no resolver, given by neither a literal nor an instance
+    const inherited = { ...GreeterProcedures.login.procedure, procedureName: 'toString' };
+
+    for (const set of [{}, Object.create({}) as object]) {
+      const named = createServiceServer({
+        toString: { ...GreeterProcedures.login, procedure: inherited },
+      });
+
+      named.on(set as never);
+      expect(namesWithout(named)).toEqual(['toString']);
+    }
+  });
+
+  test('refuses a set that names a procedure the service does not answer, before any is registered', () => {
+    const greeter = greeterOf();
+
+    expect(() => {
+      greeter.on({ ...SET, farewell: SET.login } as never);
+    }).toThrow(new ProgrammerError("farewell is no procedure this service's server answers"));
+    expect(namesWithout(greeter)).toEqual(['login', 'news', 'sayHello', 'shout', 'whoami']);
+  });
+
+  test("refuses a resolver that is no function by its procedure's name, before any is registered", () => {
+    const greeter = greeterOf();
+
+    for (const given of [null, 42]) {
+      expect(() => {
+        greeter.on({ ...SET, whoami: given } as never);
+      }).toThrow(new ProgrammerError("whoami's resolver is no function"));
+      expect(() => {
+        greeter.on('whoami', given as never);
+      }).toThrow(new ProgrammerError("whoami's resolver is no function"));
+      expect(() => {
+        greeter.on(given as never);
+      }).toThrow(new ProgrammerError("a service's resolvers are given by an object"));
+    }
+
+    expect(namesWithout(greeter)).toEqual(['login', 'news', 'sayHello', 'shout', 'whoami']);
+  });
+
+  test('takes a set in code generic over a service, and stays a server of any service', () => {
+    const registered = <S extends ServiceProcedures>(
+      side: IServiceServer<S>,
+      set: ServiceResolvers<S>
+    ): IServiceServer<ServiceProcedures> => {
+      side.on(set);
+
+      return side;
+    };
+
+    expect(registered(greeterOf(), SET).proceduresWithoutResolver()).toEqual([]);
+  });
+
+  test('refuses a second offer', async () => {
+    await using connected = await connectWorker();
+    const greeter = greeterOf();
+
+    greeter.offer(connected.server);
+
+    expect(() => {
+      greeter.offer(connected.server);
+    }).toThrow(ProgrammerError);
+  });
+
+  test("makes each command's requester once, as it is offered, and refuses one called before", async () => {
+    await using connected = await connectWorker();
+    const greeter = greeterOf();
+    const client = createServiceClient(GreeterProcedures, connected.client);
+    const declared: string[] = [];
+    const { router } = connected.server;
+    const declareRequester = router.declareRequester;
+
+    router.declareRequester = (procedure: IProcedure) => {
+      declared.push(procedure.procedureName);
+
+      return declareRequester(procedure);
+    };
+    client.on('clock', (request, response) => {
+      return response(`noon, ${request.payload}`);
+    });
+
+    expect(() => {
+      return greeter.to(CONNECTION).command.clock('now');
+    }).toThrow(ProgrammerError);
+    expect(declared).toEqual([]);
+
+    greeter.offer(connected.server);
+
+    for (const asked of ['now', 'again']) {
+      await expect(greeter.to(CONNECTION).command.clock(asked, { timeout: 1_000 })).resolves.toBe(
+        `noon, ${asked}`
+      );
+    }
+
+    expect(declared.toSorted()).toEqual(['clock', 'guarded']);
+  });
+
+  test('notifies nothing before it is offered, and resolves', async () => {
+    await using connected = await connectWorker();
+    const greeter = greeterOf();
+    const client = createServiceClient(GreeterProcedures, connected.client);
+    const heard: string[] = [];
+
+    await expect(greeter.notify.news('before')).resolves.toBeUndefined();
+
+    greeter.on('news', (_request, response) => {
+      response.registerNotification();
+
+      return response('subscribed');
+    });
+    greeter.offer(connected.server);
+
+    await using _registration = await client.notifications.news('subscribe', (notification) => {
+      heard.push(notification);
+    });
+
+    await greeter.notify.news('after');
+    await expect
+      .poll(() => {
+        return heard;
+      })
+      .toEqual(['after']);
+  });
+
+  test('gives one notifier for each procedure that notifies, and refuses a procedure its service lacks', () => {
+    const greeter = greeterOf();
+    const notify: Readonly<Record<string, unknown>> = greeter.notify;
+
+    // * one for news, the one procedure that notifies, given before the offer and frozen
+    expect([Object.keys(notify), Object.isFrozen(notify), typeof greeter.notify.news]).toEqual([
+      ['news'],
+      true,
+      'function',
+    ]);
+
+    for (const name of ['sayHello', 'clock', 'missing']) {
+      expect(Object.hasOwn(notify, name), name).toBe(false);
+    }
+
+    expect(() => {
+      Object.assign(notify, { missing: noop });
+    }).toThrow(TypeError);
+
+    // @ts-expect-error a procedure that does not notify has no notifier
+    const _sayHelloNotifier: unknown = greeter.notify.sayHello;
+  });
+
+  test('lists the procedures without a resolver, which the router answers PROCEDURE_UNKNOWN', async () => {
+    await using connected = await connectWorker();
+    const greeter = greeterOf();
+    const client = createServiceClient(GreeterProcedures, connected.client);
+
+    greeter.on('sayHello', (_request, response) => {
+      return response('hi');
+    });
+    greeter.offer(connected.server);
+
+    expect(
+      greeter.proceduresWithoutResolver().map(({ procedureName }) => {
+        return procedureName;
+      })
+    ).toEqual(['login', 'news', 'shout', 'whoami']);
+    expect(await codeOf(client.request.login('ada'))).toBe(ProtocolCode.PROCEDURE_UNKNOWN);
+  });
+
+  test('declares each resolver and requester once to a registry', async () => {
+    await using connected = await connectWorker();
+    const greeter = greeterOf();
+    const { router } = connected.server;
+    const declared: string[] = [];
+    const declareRequester = router.declareRequester;
+    const registerResolver = router.registerResolver;
+
+    router.declareRequester = (procedure: IProcedure) => {
+      declared.push(`requester ${procedure.procedureName}`);
+
+      return declareRequester(procedure);
+    };
+    router.registerResolver = (resolver: IRequestResolver) => {
+      declared.push(`resolver ${resolver.procedureName}`);
+      registerResolver(resolver);
+    };
+    greeter.on('sayHello', (_request, response) => {
+      return response('hi');
+    });
+    greeter.on('news', (_request, response) => {
+      return response('subscribed');
+    });
+    greeter.offer(connected.server);
+    greeter.on('login', (_request, response) => {
+      return response('in');
+    });
+
+    await greeter
+      .to(CONNECTION)
+      .command.clock('now', { timeout: 50 })
+      .catch(() => {
+        return undefined;
+      });
+
+    expect(declared.toSorted()).toEqual([
+      'requester clock',
+      'requester guarded',
+      'resolver login',
+      'resolver news',
+      'resolver sayHello',
+    ]);
+  });
+
+  test('answers PAYLOAD_INVALID with its violations to a request its rules refuse, before its resolver', async () => {
+    await using connected = await connectWorker();
+    const reported: unknown[] = [];
+    const seen: unknown[] = [];
+    const procedures = Object.freeze({
+      echo: requestOf({
+        admission: 'none',
+        failures: {},
+        procedure: { procedureId: 1, procedureName: 'echo', serviceId: 8, serviceRevision: 1 },
+        request: PAYLOAD_CODECS.text,
+        result: PAYLOAD_CODECS.text,
+        validate: notEmpty,
+      }),
+    });
+    const echo = createServiceServer(procedures);
+    const client = createServiceClient(procedures, connected.client);
+
+    connected.server.router.on('error', (error) => {
+      reported.push(error);
+    });
+    echo.on('echo', (request, response) => {
+      seen.push(request.payload);
+
+      return response(request.payload);
+    });
+    echo.offer(connected.server);
+
+    await expect(client.request.echo('hi')).resolves.toBe('hi');
+
+    const refused = await client.request.echo('').catch((error: unknown) => {
+      return error as FailureError;
+    });
+
+    expect(refused).toBeInstanceOf(FailureError);
+    expect(refused).toMatchObject({
+      code: ProtocolCode.PAYLOAD_INVALID,
+      detail: NOT_EMPTY_DETAIL,
+      origin: 'peer',
+      scope: FailureScope.PROTOCOL,
+    });
+    expect(violationsOf(refused as FailureError)).toEqual({ more: 0, violations: [NOT_EMPTY] });
+    // * the protocol's answer, never its resolver's: nothing ran, nothing to report
+    expect(seen).toEqual(['hi']);
+    expect(reported).toEqual([]);
+  });
+
+  test('answers PROCEDURE_FAILED to a validate that throws, and reports it', async () => {
+    await using connected = await connectWorker();
+    const reported: unknown[] = [];
+    const seen: unknown[] = [];
+    const procedures = Object.freeze({
+      echo: requestOf({
+        admission: 'none',
+        failures: {},
+        procedure: { procedureId: 1, procedureName: 'echo', serviceId: 8, serviceRevision: 1 },
+        request: PAYLOAD_CODECS.text,
+        result: PAYLOAD_CODECS.text,
+        validate: (request: unknown) => {
+          if (request === '') {
+            throw new RangeError('a rule that fails to judge');
+          }
+
+          return notEmpty(request);
+        },
+      }),
+    });
+    const echo = createServiceServer(procedures);
+    const client = createServiceClient(procedures, connected.client);
+
+    connected.server.router.on('error', (error) => {
+      reported.push(error);
+    });
+    echo.on('echo', (request, response) => {
+      seen.push(request.payload);
+
+      return response(request.payload);
+    });
+    echo.offer(connected.server);
+
+    await expect(client.request.echo('hi')).resolves.toBe('hi');
+    expect(await codeOf(client.request.echo(''))).toBe(ProtocolCode.PROCEDURE_FAILED);
+    expect(seen).toEqual(['hi']);
+    expect(reported).toEqual([expect.any(RangeError)]);
+  });
+
+  test('validates a command before it goes, when its options say so', async () => {
+    await using connected = await connectWorker();
+    const procedures = Object.freeze({
+      shout: commandOf({
+        admission: 'none',
+        failures: {},
+        procedure: { procedureId: 3, procedureName: 'shout', serviceId: 8, serviceRevision: 1 },
+        request: PAYLOAD_CODECS.text,
+        result: PAYLOAD_CODECS.text,
+        validate: notEmpty,
+      }),
+    });
+    const validating = createServiceServer(procedures, { validates: true });
+    const heard: unknown[] = [];
+    const client = createServiceClient(procedures, connected.client);
+    const failureOf = (call: Promise<unknown>): Promise<FailureError> => {
+      return call.then(
+        () => {
+          throw new Error('the command was taken');
+        },
+        (error: unknown) => {
+          return error as FailureError;
+        }
+      );
+    };
+
+    client.on('shout', (request, response) => {
+      heard.push(request.payload);
+
+      return response(request.payload.toUpperCase());
+    });
+    validating.offer(connected.server);
+
+    const refused = await failureOf(
+      validating.to(CONNECTION).command.shout('', { timeout: 1_000 })
+    );
+
+    expect(refused).toBeInstanceOf(FailureError);
+    // * refused on this side, before it went: its client heard nothing
+    expect(refused).toMatchObject({
+      code: ProtocolCode.PAYLOAD_INVALID,
+      detail: NOT_EMPTY_DETAIL,
+      origin: 'local',
+      side: 'server',
+    });
+    expect(heard).toEqual([]);
+    await expect(validating.to(CONNECTION).command.shout('hi', { timeout: 1_000 })).resolves.toBe(
+      'HI'
+    );
+    expect(heard).toEqual(['hi']);
+  });
+
+  // spec 18.2
+  test('fails a command whose rule throws as it judges, with that throw, before anything goes', async () => {
+    await using connected = await connectWorker();
+    const broken = new Error('this rule fails to judge, on purpose');
+    const procedures = Object.freeze({
+      shout: commandOf({
+        admission: 'none',
+        failures: {},
+        procedure: { procedureId: 3, procedureName: 'shout', serviceId: 8, serviceRevision: 1 },
+        request: PAYLOAD_CODECS.text,
+        result: PAYLOAD_CODECS.text,
+        validate: () => {
+          throw broken;
+        },
+      }),
+    });
+    const validating = createServiceServer(procedures, { validates: true });
+    const client = createServiceClient(procedures, connected.client);
+    const heard: unknown[] = [];
+    const serverReports: unknown[] = [];
+    const clientReports: unknown[] = [];
+
+    connected.server.router.on('error', (error) => {
+      serverReports.push(error);
+    });
+    connected.client.router.on('error', (error) => {
+      clientReports.push(error);
+    });
+    client.on('shout', (request, response) => {
+      heard.push(request.payload);
+
+      return response(request.payload);
+    });
+    validating.offer(connected.server);
+
+    await expect(validating.to(CONNECTION).command.shout('hi', { timeout: 1_000 })).rejects.toBe(
+      broken
+    );
+    expect(heard).toEqual([]);
+    expect(serverReports).toEqual([]);
+    expect(clientReports).toEqual([]);
+  });
+
+  // spec 18.2
+  test('fails a command whose rule panics as it judges, with that panic, before anything goes', async () => {
+    await using connected = await connectWorker();
+    const broken = new Error('this rule fails to judge, on purpose first');
+    const procedures = Object.freeze({
+      shout: commandOf({
+        admission: 'none',
+        failures: {},
+        procedure: { procedureId: 3, procedureName: 'shout', serviceId: 8, serviceRevision: 1 },
+        request: PAYLOAD_CODECS.text,
+        result: PAYLOAD_CODECS.text,
+        validate: (request: unknown, options) => {
+          if (request === '') {
+            throw broken;
+          }
+
+          return notEmpty(request, options);
+        },
+      }),
+    });
+    const validating = createServiceServer(procedures, { validates: true });
+    const heard: unknown[] = [];
+    const client = createServiceClient(procedures, connected.client);
+
+    client.on('shout', (request, response) => {
+      heard.push(request.payload);
+
+      return response(request.payload.toUpperCase());
+    });
+    validating.offer(connected.server);
+
+    // * the rule's own throw, passed on as it is: no Bead failure, and its client heard nothing
+    await expect(validating.to(CONNECTION).command.shout('', { timeout: 1_000 })).rejects.toBe(
+      broken
+    );
+    expect(heard).toEqual([]);
+    await expect(validating.to(CONNECTION).command.shout('hi', { timeout: 1_000 })).resolves.toBe(
+      'HI'
+    );
+    expect(heard).toEqual(['hi']);
+  });
+
+  // spec 17.2.5, 17.9.7
+  test('answers PAYLOAD_UNDECODABLE to a request that leaves a required field unset, before its resolver', async () => {
+    await using connected = await connectWorker();
+    const server = createServiceServer(namePartOf({ request: 'proto', result: 'raw' }));
+    const client = createServiceClient(
+      namePartOf({ request: 'raw', result: 'raw' }),
+      connected.client
+    );
+    const reported: unknown[] = [];
+    const seen: unknown[] = [];
+
+    connected.server.router.on('error', (error) => {
+      reported.push(error);
+    });
+    server.on('part', (request, response) => {
+      seen.push(request.payload);
+
+      return response(new Uint8Array());
+    });
+    server.offer(connected.server);
+
+    const refused = await client.request.part(PARTIAL).catch((error: unknown) => {
+      return error as FailureError;
+    });
+
+    expect(refused).toBeInstanceOf(FailureError);
+    expect(refused).toMatchObject({
+      code: ProtocolCode.PAYLOAD_UNDECODABLE,
+      origin: 'peer',
+      scope: FailureScope.PROTOCOL,
+    });
+    // * the protocol's answer, never its resolver's: nothing ran, nothing to report
+    expect(seen).toEqual([]);
+    expect(reported).toEqual([]);
+  });
+
+  test('answers PROCEDURE_FAILED to a result that leaves a required field unset, and reports it', async () => {
+    await using connected = await connectWorker();
+    const server = createServiceServer(namePartOf({ request: 'raw', result: 'proto' }));
+    const client = createServiceClient(
+      namePartOf({ request: 'raw', result: 'raw' }),
+      connected.client
+    );
+    const reported: unknown[] = [];
+
+    connected.server.router.on('error', (error) => {
+      reported.push(error);
+    });
+    server.on('part', (_request, response) => {
+      return response({ namePart: 'a' });
+    });
+    server.offer(connected.server);
+
+    expect(await codeOf(client.request.part(new Uint8Array()))).toBe(ProtocolCode.PROCEDURE_FAILED);
+    expect(
+      reported.map((error) => {
+        return [(error as Error).message, ((error as Error).cause as Error).message];
+      })
+    ).toEqual([['a required field unset', UNSET]]);
+    expect(reported[0]).toBeInstanceOf(TypeError);
+  });
+
+  test('refuses two procedures at one address, under two names or one, before its hooks', () => {
+    for (const { procedures, refusal } of SHARED_ADDRESSES) {
+      expect(() => {
+        return createServiceServer(procedures);
+      }).toThrow(new ProgrammerError(refusal));
+      // * a hook no procedure names, which a service of distinct addresses is refused for
+      expect(() => {
+        return createServiceServer(procedures, { admissions: { loud } as never });
+      }).toThrow(new ProgrammerError(refusal));
+    }
+  });
+
+  test('serves and calls each of two procedures of one name, at its own address', async () => {
+    await using connected = await connectWorker();
+    const procedures = {
+      ask: at(9, 1).request('ask'),
+      askToo: at(9, 2).request('ask'),
+      news: at(9, 3).notifying('news'),
+      newsToo: at(9, 4).notifying('news'),
+      tick: at(9, 5).command('tick'),
+      tickToo: at(9, 6).command('tick'),
+    };
+    const service = createServiceServer(procedures);
+    const client = createServiceClient(procedures, connected.client);
+    const heard: string[] = [];
+
+    service.on('ask', (_request, response) => {
+      return response('ask');
+    });
+
+    // * the resolver of one is no resolver of the other of its name
+    expect(
+      service.proceduresWithoutResolver().map(({ procedureId, serviceId }) => {
+        return `${String(serviceId)}/${String(procedureId)}`;
+      })
+    ).toEqual(['9/2', '9/3', '9/4']);
+
+    service.on('askToo', (_request, response) => {
+      return response('askToo');
+    });
+
+    for (const name of ['news', 'newsToo'] as const) {
+      service.on(name, (_request, response) => {
+        response.registerNotification();
+
+        return response(name);
+      });
+    }
+
+    for (const name of ['tick', 'tickToo'] as const) {
+      client.on(name, (_request, response) => {
+        return response(name);
+      });
+    }
+
+    service.offer(connected.server);
+
+    for (const name of ['ask', 'askToo'] as const) {
+      await expect(client.request[name]('')).resolves.toBe(name);
+    }
+
+    for (const name of ['tick', 'tickToo'] as const) {
+      await expect(service.to(CONNECTION).command[name]('', { timeout: 1_000 })).resolves.toBe(
+        name
+      );
+    }
+
+    for (const name of ['news', 'newsToo'] as const) {
+      await using _registration = await client.notifications[name]('', (notification) => {
+        heard.push(`${name}: ${notification}`);
+      });
+
+      await service.notify[name](name);
+      await expect
+        .poll(() => {
+          return heard.at(-1);
+        })
+        .toBe(`${name}: ${name}`);
+    }
+
+    expect(heard).toHaveLength(2);
+  });
+
+  test('serves a request and a command at one address through two service servers and two client sides', async () => {
+    await using connected = await connectWorker();
+    const asked = { ping: at(9, 1).request('ping') };
+    const commanded = { ping: at(9, 1).command('ping') };
+    const answering = createServiceServer(asked);
+    const commanding = createServiceServer(commanded);
+    const requesting = createServiceClient(asked, connected.client);
+    const obeying = createServiceClient(commanded, connected.client);
+
+    answering.on('ping', (_request, response) => {
+      return response('the server');
+    });
+    obeying.on('ping', (_request, response) => {
+      return response('the client');
+    });
+    answering.offer(connected.server);
+    commanding.offer(connected.server);
+
+    await expect(requesting.request.ping('')).resolves.toBe('the server');
+    await expect(commanding.to(CONNECTION).command.ping('', { timeout: 1_000 })).resolves.toBe(
+      'the client'
+    );
+  });
+
+  test('offers a service on a server of any session type', async () => {
+    const transport = createMemoryTransportServer();
+    await using server = createServer<typeof transport, { id: number }>({ transport });
+    await using connected = await connectWorker();
+
+    // a server of string sessions, and one of records, taken by one parameter with no type argument
+    for (const offered of [connected.server, server]) {
+      const greeter = greeterOf();
+
+      greeter.on('sayHello', (request, response) => {
+        return response(`Hello, ${request.payload}!`);
+      });
+      greeter.offer(offered);
+      expect(() => {
+        greeter.offer(offered);
+      }).toThrow(ProgrammerError);
+    }
+
+    const client = createServiceClient(GreeterProcedures, connected.client);
+
+    await expect(client.request.sayHello('Bead')).resolves.toBe('Hello, Bead!');
+
+    // over transports joined too; never run
+    const offerJoined = (joined: IServer<IJoinedTransportServer, string>) => {
+      greeterOf().offer(joined);
+      // @ts-expect-error a service is offered on a server, never on its transport
+      greeterOf().offer(transport);
+    };
+
+    expect(offerJoined).toBeInstanceOf(Function);
+  });
+
+  test('refuses a command called before its service is offered, at the call', async () => {
+    await using connected = await connectWorker();
+    const greeter = greeterOf();
+    const client = createServiceClient(GreeterProcedures, connected.client);
+
+    client.on('clock', (_request, response) => {
+      return response('noon');
+    });
+
+    // * thrown at the call, never by its promise
+    const { command } = greeter.to(CONNECTION);
+
+    expect(() => {
+      return command.clock('now');
+    }).toThrow(
+      new ProgrammerError('clock is a command made as its service is offered, not before')
+    );
+
+    greeter.offer(connected.server);
+
+    // what `to` gave before the offer works after it
+    await expect(command.clock('now')).resolves.toBe('noon');
+  });
+
+  test('sends one connection a command and a notification by to', async () => {
+    await using opened = await openRoom();
+    const { bob, reached, room } = opened;
+    const { command, notify } = room.to(bob);
+
+    await expect(command.askName('who?', { timeout: 1_000 })).resolves.toBe('bob');
+    expect(
+      await reached(() => {
+        return notify.join('hi');
+      })
+    ).toEqual(['bob']);
+  });
+
+  test('notifies by to every session the connection holds, and no other connection', async () => {
+    const procedures = roomOf();
+    const { procedureId, serviceId } = procedures.join.procedure;
+    const transport = createMemoryTransportServer();
+    await using server = createServer(
+      { transport },
+      {
+        credentials: {
+          verify: (carried) => {
+            return Promise.resolve({ data: carried, id: carried });
+          },
+        },
+      }
+    );
+    const room = createServiceServer(procedures);
+    const handles: TransportServerConnectionHandle[] = [];
+    // each as its peer, its call and what it said
+    const heard: string[] = [];
+    const answered: number[] = [];
+
+    room.on('join', ({ connectionHandle }, response) => {
+      handles.push(connectionHandle);
+
+      return response('joined');
+    });
+    room.offer(server);
+    await transport.start();
+
+    // two peers, each subscribed in its connection's session and in ada's, whom it presents: a Bead
+    // client subscribes in its connection's alone
+    const peers = [0, 1].map((peer) => {
+      const client = createMemoryTransportClient();
+
+      client.on('message', ({ data }) => {
+        const envelope = readEnvelope(bytesOf(data), {
+          ...LIMIT_DEFAULTS,
+          failures: CLIENT_FAILURES,
+        });
+
+        if (envelope?.kind === EnvelopeKind.NOTIFICATION) {
+          heard.push(
+            `${String(peer)} ${String(envelope.header.callId)} ${new TextDecoder().decode(envelope.payload)}`
+          );
+        } else if (envelope?.kind === EnvelopeKind.RESULT) {
+          answered.push(envelope.header.callId);
+        }
+      });
+
+      return client;
+    });
+
+    for (const client of peers) {
+      await client.connect({ server: transport });
+
+      for (const [callId, credential] of [
+        [1, undefined],
+        [3, 'ada'],
+      ] as const) {
+        await client.send({
+          ...(credential === undefined ? {} : { credential }),
+          data: writeEnvelope({
+            header: {
+              callId,
+              credential:
+                credential === undefined ? undefined : { scheme: CredentialScheme.ELSEWHERE },
+              kind: EnvelopeKind.REQUEST,
+              opensSubscription: true,
+              procedureId,
+              serviceId,
+            },
+            kind: EnvelopeKind.REQUEST,
+            payload: new Uint8Array(0),
+          }),
+        });
+      }
+    }
+
+    await expect
+      .poll(() => {
+        return answered.length;
+      })
+      .toBe(4);
+
+    await room.to(handles[0]!).notify.join('one');
+    await room.notify.join('last');
+    await expect
+      .poll(() => {
+        return heard.length;
+      })
+      .toBe(6);
+
+    expect(heard.toSorted()).toEqual([
+      '0 1 last',
+      '0 1 one',
+      '0 3 last',
+      '0 3 one',
+      '1 1 last',
+      '1 3 last',
+    ]);
+
+    for (const client of peers) {
+      await client.disconnect();
+    }
+  });
+
+  test('notifies each connection of a list once, one given twice among them, and nobody for an empty list', async () => {
+    await using opened = await openRoom();
+    const { ada, eve, reached, room } = opened;
+
+    expect(
+      await reached(() => {
+        return room.toEach([eve, ada, eve]).notify.join('hi');
+      })
+    ).toEqual(['ada', 'eve']);
+    // * whatever iterates
+    expect(
+      await reached(() => {
+        return room.toEach(new Set([ada])).notify.join('hi');
+      })
+    ).toEqual(['ada']);
+    expect(
+      await reached(() => {
+        return room.toEach([]).notify.join('hi');
+      })
+    ).toEqual([]);
+  });
+
+  test('reads a list of connections as it is given, never as it grows after', async () => {
+    await using opened = await openRoom();
+    const { ada, bob, reached, room } = opened;
+    const joined = [ada];
+    const { notify } = room.toEach(joined);
+
+    joined.push(bob);
+
+    expect(
+      await reached(() => {
+        return notify.join('hi');
+      })
+    ).toEqual(['ada']);
+  });
+
+  test('notifies every connection but the one toOthers names', async () => {
+    await using opened = await openRoom();
+    const { bob, reached, room } = opened;
+
+    expect(
+      await reached(() => {
+        return room.toOthers(bob).notify.join('hi');
+      })
+    ).toEqual(['ada', 'eve']);
+  });
+
+  test('passes over a handle no connection has, and fails a command to it', async () => {
+    await using opened = await openRoom();
+    const { ada, reached, room } = opened;
+
+    expect(
+      await reached(() => {
+        return room.to(NOBODY).notify.join('hi');
+      })
+    ).toEqual([]);
+    expect(
+      await reached(() => {
+        return room.toEach([NOBODY, ada]).notify.join('hi');
+      })
+    ).toEqual(['ada']);
+    expect(
+      await reached(() => {
+        return room.toOthers(NOBODY).notify.join('hi');
+      })
+    ).toEqual(['ada', 'bob', 'eve']);
+
+    const failed = room.to(NOBODY).command.askName('who?');
+
+    await expect(failed).rejects.toBeInstanceOf(DisconnectError);
+    await expect(failed).rejects.toThrow('is not an open connection');
+  });
+
+  test('keeps by the filter among the connections each helper names', async () => {
+    await using opened = await openRoom();
+    const { ada, bob, reached, room } = opened;
+    const options = {
+      filter: ({ connectionHandle }: { connectionHandle: TransportServerConnectionHandle }) => {
+        return connectionHandle !== ada;
+      },
+    };
+
+    expect(
+      await reached(() => {
+        return room.notify.join('hi', options);
+      })
+    ).toEqual(['bob', 'eve']);
+    expect(
+      await reached(() => {
+        return room.to(ada).notify.join('hi', options);
+      })
+    ).toEqual([]);
+    expect(
+      await reached(() => {
+        return room.toEach([ada, bob]).notify.join('hi', options);
+      })
+    ).toEqual(['bob']);
+    expect(
+      await reached(() => {
+        return room.toOthers(bob).notify.join('hi', options);
+      })
+    ).toEqual(['eve']);
+  });
+
+  test('encodes a notification once for the connections of a list', async () => {
+    await using opened = await openRoom();
+    const { ada, bob, encoded, eve, reached, room } = opened;
+
+    expect(
+      await reached(() => {
+        return room.toEach([ada, bob, eve]).notify.join('hi');
+      })
+    ).toEqual(['ada', 'bob', 'eve']);
+    expect(encoded).toEqual(['hi', 'last']);
+  });
+
+  test('reaches nobody through what to gave once its connection closed, and fails its command', async () => {
+    await using opened = await openRoom();
+    const { bob, leave, reached, room } = opened;
+    const { command, notify } = room.to(bob);
+
+    await leave('bob');
+
+    expect(
+      await reached(() => {
+        return notify.join('hi');
+      })
+    ).toEqual([]);
+
+    const failed = command.askName('who?');
+
+    await expect(failed).rejects.toBeInstanceOf(DisconnectError);
+    await expect(failed).rejects.toThrow('is not an open connection');
+  });
+
+  test("refuses a handle that is no string, given to to, to toOthers or in toEach's list", () => {
+    const room = createServiceServer(roomOf());
+    const missing = undefined as never;
+
+    // * refused as the helper is called, its service offered or not
+    expect(() => {
+      return room.to(missing);
+    }).toThrow(new ProgrammerError("to takes a connection's handle, a string, not undefined"));
+    expect(() => {
+      return room.toOthers(missing);
+    }).toThrow(
+      new ProgrammerError("toOthers takes a connection's handle, a string, not undefined")
+    );
+    expect(() => {
+      return room.toEach([NOBODY, missing]);
+    }).toThrow(new ProgrammerError("toEach takes a connection's handle, a string, not undefined"));
+
+    // what the types refuse of it; never run
+    const refused = (byName: ReadonlyMap<string, TransportServerConnectionHandle>) => {
+      const handle = byName.get('ada');
+
+      return [
+        // @ts-expect-error a handle that may be missing
+        room.to(handle),
+        // @ts-expect-error the same, left out
+        room.toOthers(handle),
+        // @ts-expect-error the same, in a list
+        room.toEach([handle]),
+      ];
+    };
+
+    expect(refused).toBeInstanceOf(Function);
+  });
+
+  test("refuses a string and what does not iterate for toEach's list", () => {
+    const room = createServiceServer(roomOf());
+
+    // * a string iterates, and would name a connection a character
+    for (const [given, written] of [
+      [NOBODY, `"${NOBODY}"`],
+      [undefined, 'undefined'],
+      [null, 'null'],
+      [7, '7'],
+      [{ handle: NOBODY }, 'an object'],
+    ] as const) {
+      expect(() => {
+        return room.toEach(given as never);
+      }, written).toThrow(
+        new ProgrammerError(`toEach takes a list of connections' handles, not ${written}`)
+      );
+    }
+
+    // what the types refuse of a helper and of what it gives; never run
+    const refused = (): unknown[] => {
+      return [
+        // @ts-expect-error one handle is no list of them
+        room.toEach(NOBODY),
+        // @ts-expect-error a command waits for one connection's answer
+        room.toEach([NOBODY]).command,
+        // @ts-expect-error a command goes through `to`
+        room.command,
+        // @ts-expect-error the one left out is `toOthers`'s to name
+        room.notify.join('hi', { exclude: NOBODY }),
+      ];
+    };
+
+    expect(refused).toBeInstanceOf(Function);
+  });
+
+  test('fakes what a service sends by plain functions', async () => {
+    type RoomOutbound = IServiceOutbound<ReturnType<typeof roomOf>>;
+
+    // what a resolver would do with what it is given
+    const greet = async ({ notify, to, toEach, toOthers }: RoomOutbound): Promise<string> => {
+      const name = await to(NOBODY).command.askName('who?');
+
+      await notify.join(`${name} is here`);
+      await toEach([NOBODY]).notify.join('welcome');
+      await toOthers(NOBODY).notify.join('say hello');
+
+      return name;
+    };
+    const sent: string[] = [];
+    const notifyOf = (whom: string): RoomOutbound['notify'] => {
+      return {
+        join: (said) => {
+          sent.push(`${whom}: ${said}`);
+
+          return Promise.resolve();
+        },
+      };
+    };
+    const fake: RoomOutbound = {
+      notify: notifyOf('all'),
+      to: (connectionHandle) => {
+        return {
+          command: {
+            askName: () => {
+              return Promise.resolve('Ada');
+            },
+          },
+          notify: notifyOf(connectionHandle),
+        };
+      },
+      toEach: (connectionHandles) => {
+        return { notify: notifyOf([...connectionHandles].join(' ')) };
+      },
+      toOthers: (connectionHandle) => {
+        return { notify: notifyOf(`not ${connectionHandle}`) };
+      },
+    };
+
+    await expect(greet(fake)).resolves.toBe('Ada');
+    expect(sent).toEqual(['all: Ada is here', `${NOBODY}: welcome`, `not ${NOBODY}: say hello`]);
+    // * a service's server goes where the fake goes, by its shape; this one is not offered
+    await expect(greet(createServiceServer(roomOf()))).rejects.toThrow(ProgrammerError);
+  });
+
+  test("a mapped member keeps its descriptor's @deprecated", async () => {
+    // * each command's requester, notifier, resolver and definer of a deprecated descriptor is flagged at each use, and none of another
+    expect(await deprecationsIn('deprecated-server-uses.ts')).toEqual({
+      directives: 9,
+      files: 1,
+      reports: [],
+    });
+  });
+});
