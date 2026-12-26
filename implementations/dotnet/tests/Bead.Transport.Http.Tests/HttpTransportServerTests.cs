@@ -3223,6 +3223,59 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Equal([(false, _connections.First())], _closes);
     }
 
+    // spec 15.12; RFC 9113 §6.9.1, §9.1
+    [Fact]
+    public async Task Ends_an_HTTP_2_session_whose_client_never_gives_its_window_back_within_2_seconds_of_headers_timeout_past_its_last_answer_s_drop_an_answer_it_read_whole_told_as_sent()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, HeadersTimeout = TimeSpan.FromSeconds(2), MinimumSendBytesPerSecond = 1_000_000_000, SendGracePeriod = TimeSpan.FromMilliseconds(200) });
+
+        using var http = SecureClient();
+
+        // ! a session's window is 65,535 octets, which the second answer fills and its client never
+        // gives back
+        await using var tls = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+
+        var streams = new List<int>();
+        var sends = new List<Task>();
+
+        foreach (var extra in new[] { 1_000, 100_000 })
+        {
+            using var drew = await Fetch(http, Over(PostOf(SecureUrl, (null, null)), HttpVersion.Version20));
+
+            await Until(() =>
+            {
+                return _connections.Count == streams.Count + 1;
+            });
+            streams.Add(await tls.Post([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, HeaderOf(drew, HttpTransport.ConnectionTokenHeader)!)], EnvelopeOf(EnvelopeKind.Request, 1)));
+            await Until(() =>
+            {
+                return _messages.Count == streams.Count;
+            });
+            sends.Add(_server.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Result, (1, extra)), false), _connections.Last()));
+        }
+
+        static bool IsOver(TlsStream stream)
+        {
+            return stream.IsWhole || stream.Reset is not null;
+        }
+
+        await sends[0].WaitAsync(Patience, Cancelled);
+        Assert.Equal(new TlsStream(streams[0], 1_008, true, null), await tls.Taken(IsOver, Patience));
+        Assert.Equal(new TlsStream(streams[1], 64_527, false, 0x2), await tls.Taken(IsOver, Patience));
+
+        var elapsed = Stopwatch.StartNew();
+
+        await Assert.ThrowsAnyAsync<IOException>(() =>
+        {
+            return sends[1].WaitAsync(Patience, Cancelled);
+        });
+
+        // read to its GOAWAY: headers timeout, the 2 s of 15.12 and those of its close
+        await tls.EndOf(TimeSpan.FromSeconds(10));
+        Assert.InRange(elapsed.Elapsed, TimeSpan.FromMilliseconds(1_900), TimeSpan.FromSeconds(7));
+        Assert.Equal([(false, _connections.Last())], _closes);
+    }
+
     // spec 15.7, 15.12; RFC 9113 §9.1
     [Fact]
     public async Task Ends_an_HTTP_2_session_whose_socket_takes_nothing_more_within_2_seconds_of_headers_timeout_past_its_last_answer_s_drop_each_send_failed_at_its_deadline()
@@ -3273,35 +3326,52 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
 
         var elapsed = Stopwatch.StartNew();
         var handles = _connections.ToArray();
+        var drops = new ConcurrentQueue<(string Handle, TimeSpan At, long Sockets)>();
         var sends = new List<Task>();
+
+        _server.Close += (_, handle) =>
+        {
+            drops.Enqueue((handle, elapsed.Elapsed, Interlocked.Read(ref sockets)));
+        };
 
         foreach (var extra in new[] { 67_108_864, 16_777_216 })
         {
             sends.Add(_server.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Result, (1, extra)), false), handles[sends.Count]));
         }
 
-        for (var index = 0; index < sends.Count; index++)
+        // each fails with its session open, long before its end
+        foreach (var send in sends)
         {
             await Assert.ThrowsAnyAsync<IOException>(() =>
             {
-                return sends[index].WaitAsync(Patience, Cancelled);
+                return send.WaitAsync(Patience, Cancelled);
             });
-
-            // its deadline, a second of check and the 2 s of 15.12 past the one ahead of it
-            Assert.InRange(elapsed.Elapsed, TimeSpan.Zero, TimeSpan.FromMilliseconds(3_200));
-            elapsed.Restart();
-
-            // its connection alone, its session kept
-            await Until(() =>
-            {
-                return _closes.Count > index;
-            });
-            Assert.Equal(handles[..(index + 1)].Select((handle) =>
-            {
-                return (false, handle);
-            }), _closes);
             Assert.Equal(1, Interlocked.Read(ref sockets));
         }
+
+        await Until(() =>
+        {
+            return drops.Count == 2;
+        });
+
+        // ! read as the server tells them, which a loaded machine does not move, and in either order:
+        // the thread pool runs the two exchanges, so either may reach the session first
+        var told = drops.ToArray();
+
+        Assert.Equal(handles.Order(), told.Select((drop) =>
+        {
+            return drop.Handle;
+        }).Order());
+
+        // each its connection alone, its session kept; the first past the grace, a second of check and
+        // the 2 s of 15.12 at most, the second as long past the first, and never with it
+        Assert.All(told, (drop) =>
+        {
+            Assert.Equal(1, drop.Sockets);
+        });
+        Assert.InRange(told[0].At, TimeSpan.Zero, TimeSpan.FromMilliseconds(3_200));
+        Assert.InRange(told[1].At - told[0].At, TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(3_200));
+        elapsed.Restart();
 
         await Until(() =>
         {

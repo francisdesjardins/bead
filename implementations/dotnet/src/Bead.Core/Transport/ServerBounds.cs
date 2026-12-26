@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace Bead;
 
@@ -143,30 +144,21 @@ internal sealed record SendPaceOptions
 /// </summary>
 internal sealed class SendQueue
 {
-    // what a connection's items keep its queue under
-    private static readonly object Key = new();
+    // ! by the connection itself, never in its items: Kestrel makes those at their first read, without
+    // a lock, so two streams that ask at once may each be given items of their own
+    private static readonly ConditionalWeakTable<object, SendQueue> Queues = [];
 
     private readonly Lock _gate = new();
     private readonly SortedSet<long> _waiting = [];
     private long _last;
 
-    /// <summary>The queue of the connection whose items these are, made by the first who asks.</summary>
-    public static SendQueue Of(IDictionary<object, object?> items)
+    /// <summary>The queue of a connection, one for as long as it lives, made by the first who asks.</summary>
+    public static SendQueue Of(object connection)
     {
-        // ! a connection's items hold no lock of their own, and its streams ask at once
-        lock (items)
+        return Queues.GetValue(connection, (_) =>
         {
-            if (items.TryGetValue(Key, out var kept) && kept is SendQueue known)
-            {
-                return known;
-            }
-
-            var made = new SendQueue();
-
-            items[Key] = made;
-
-            return made;
-        }
+            return new SendQueue();
+        });
     }
 
     /// <summary>An answer handed to the socket: its place, behind each that waits still.</summary>
@@ -218,6 +210,8 @@ internal sealed class SendPace
     private long? _place;
     private bool _isBehind;
     private ITimer? _timer;
+    // the drop it began, settled once its late hook returned
+    private TaskCompletionSource? _dropping;
 
     /// <summary>A pace that hears <c>Late</c> once what <c>Unsent</c> says waits is past its deadline.</summary>
     public SendPace((Action Late, Func<long> Unsent) hooks, SendPaceOptions options)
@@ -280,6 +274,20 @@ internal sealed class SendPace
         }
     }
 
+    /// <summary>
+    /// Stops it, and settles once the drop it began, if any, is done: what that drop touches, a request
+    /// say, lives until then.
+    /// </summary>
+    public Task End()
+    {
+        Stop();
+
+        lock (_gate)
+        {
+            return _dropping?.Task ?? Task.CompletedTask;
+        }
+    }
+
     // whether another of its queue waits before it, under its lock
     private bool IsBehind()
     {
@@ -302,7 +310,7 @@ internal sealed class SendPace
             return;
         }
 
-        bool isLate;
+        TaskCompletionSource? dropping = null;
 
         lock (_gate)
         {
@@ -317,13 +325,28 @@ internal sealed class SendPace
 
             _judged = now;
             _isBehind = IsBehind();
-            isLate = _deadline is { } deadline && now > deadline;
+
+            if (_deadline is { } deadline && now > deadline)
+            {
+                // ! its deadline goes under this lock: a timer's ticks overlap where one is held up, and
+                // the next would begin a second drop
+                _deadline = null;
+                _dropping = dropping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
         }
 
-        if (isLate)
+        if (dropping is not null)
         {
             Stop();
-            _hooks.Late();
+
+            try
+            {
+                _hooks.Late();
+            }
+            finally
+            {
+                dropping.SetResult();
+            }
         }
     }
 }

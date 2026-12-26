@@ -1802,14 +1802,17 @@ public sealed class HttpGateway : IAsyncDisposable
         finally
         {
             Interlocked.Exchange(ref unsent, 0);
-            pace.Stop();
+
+            // ! a drop its timer began reads the request, which Kestrel disposes of as the exchange
+            // returns: a timer that throws there ends the process
+            await pace.End();
         }
     }
 
     // the answers its connection carries: over HTTP/1.1 Kestrel serves one at a time
     private static SendQueue? QueueOf(HttpContext context)
     {
-        return context.Features.Get<IConnectionItemsFeature>() is { } connection ? SendQueue.Of(connection.Items) : null;
+        return context.Features.Get<IConnectionItemsFeature>() is { } connection ? SendQueue.Of(connection) : null;
     }
 
     // what every response a gateway writes carries but its document's (6.2)
