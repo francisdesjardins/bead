@@ -63,6 +63,9 @@ A few things to know:
   `BEAD_A11Y_REQUIRED=1` and `BEAD_PYTHON_REQUIRED=1` make them fail instead, as CI does.
 - `node tools/caches.mjs --min 500M` lists the large ignored folders of the clone and its worktrees, when
   the disk fills up. It deletes nothing.
+- `node tools/probe-tree.mjs <folder>` makes a clone to probe a change in, outside the repository. Run
+  again, it puts the files back as the repository has them and keeps the builds. `--remove` deletes it,
+  and leaves the `node_modules` it links to in place.
 
 ### Before a push
 

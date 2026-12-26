@@ -231,6 +231,7 @@ export const RULES = Object.freeze([
         'git-floor',
         'check-unchanged',
         'caches',
+        'probe-tree',
         'bench-compare',
         'bench-release',
         'fuzz',
