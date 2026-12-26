@@ -2256,6 +2256,82 @@ test.describe('createHTTPTransportServer, over TLS', () => {
     expect(closes).toEqual([[false, handles[0]]]);
   });
 
+  // spec 15.12; RFC 9113 §6.9.1, §9.1
+  test("ends an HTTP/2 session whose client never gives its window back within 2 seconds of headers timeout past its last answer's drop, an answer it read whole told as sent", async () => {
+    await using started = await startSecure({
+      headersTimeout: 2_000,
+      minimumSendBytesPerSecond: 1_000_000_000,
+      sendGracePeriod: 200,
+    });
+    const { port, server, session } = started;
+    // ! a session's window is 65,535 octets, which the second answer fills and its client never
+    // gives back
+    await using raw = await rawSessionOverHTTP2(port);
+    const handles: TransportServerConnectionHandle[] = [];
+
+    for (const stream of [1, 3]) {
+      const token = await drawnOverHTTP2(session);
+      const heard = new Promise((resolve) => {
+        server.once('message', resolve);
+      });
+
+      handles.push(handleOfLast(server));
+      raw.request(stream, {
+        body: envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 }),
+        fields: [
+          ['content-type', BEAD_MEDIA_TYPE],
+          [CONNECTION_TOKEN_HEADER, token],
+        ],
+        path: '/bead',
+      });
+      await heard;
+    }
+
+    session.destroy();
+    await expect
+      .poll(() => {
+        return server.gauges().counts['http2Sessions'];
+      })
+      .toBe(1);
+
+    const sends = [1_000, 100_000].map((extra, index) => {
+      return server
+        .send(
+          { data: envelopeOf(ENVELOPE_KINDS.RESULT, { callId: 1, extra }) },
+          handles[index] as TransportServerConnectionHandle
+        )
+        .then(
+          () => {
+            return 'settled';
+          },
+          (reason: unknown) => {
+            return (reason as Error).message;
+          }
+        );
+    });
+
+    // the first told as sent once it was written, its session open
+    expect([await sends[0], server.gauges().counts['http2Sessions']]).toEqual(['settled', 1]);
+    expect(await sends[1]).toBe('the exchange closed before its answer went out');
+
+    const dropped = performance.now();
+
+    await expect
+      .poll(
+        () => {
+          return server.gauges().counts['http2Sessions'];
+        },
+        { timeout: 10_000 }
+      )
+      .toBe(0);
+
+    const took = performance.now() - dropped;
+
+    // headers timeout, the 2 s of 15.12 and those of its close
+    expect([took > 1_900, took < 7_000]).toEqual([true, true]);
+    expect(bodyOctetsOf(raw.frames, 1)).toBe(1_008);
+  });
+
   // spec 15.7, 15.12; RFC 9113 §9.1
   test("ends an HTTP/2 session whose socket takes nothing more within 2 seconds of headers timeout past its last answer's drop, each send failed at its deadline", async () => {
     test.skip(process.platform === 'win32', 'Windows takes the one write of any answer whole');

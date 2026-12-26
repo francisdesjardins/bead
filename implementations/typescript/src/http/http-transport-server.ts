@@ -64,6 +64,7 @@ import {
   MINIMUM_SEND_BYTES_PER_SECOND,
   resetOn,
   SEND_GRACE_PERIOD,
+  onWritten,
   sendQueueOf,
   streamOver,
 } from '../transport/server-bounds';
@@ -1432,12 +1433,7 @@ export const createHTTPTransportServer = (
           const { response } = exchange;
 
           return createPromise((resolve, reject) => {
-            // ! over HTTP/2 a stream's reset ends its response by `finish` too, what it held unwritten
-            response.on('finish', () => {
-              if (response.writableFinished) {
-                resolve();
-              }
-            });
+            onWritten(response, resolve);
             response.on('close', () => {
               if (!response.writableFinished) {
                 reject(new GenericError('the exchange closed before its answer went out'));

@@ -410,6 +410,17 @@ test.describe('boundSessionOf', () => {
 
     expect([session.closes, delaysOn(platform)]).toEqual([0, [1_000]]);
 
+    // one whose answer was written whole is over, and its close, later, runs nothing again
+    const written = new EventEmitter();
+
+    session.emit('stream', written);
+    await platform.tickAsync(5_000);
+    written.emit('finish');
+    await platform.tickAsync(999);
+    written.emit('close');
+
+    expect([session.closes, delaysOn(platform)]).toEqual([0, [1_000]]);
+
     await platform.tickAsync(1);
 
     expect([session.closes, session.destroys]).toEqual([1, 0]);

@@ -5109,6 +5109,26 @@ test("resets over HTTP/2 the response left unread past its deadline, and keeps o
   ]);
 });
 
+// spec 15.12; transcoding 10.2; RFC 9113 §6.9.1, §9.1
+test('ends an HTTP/2 session at its own listener whose client never gives its window back within 2 seconds of headers timeout past a response it read whole', async () => {
+  // ! the response fills its session's window, 65,535 octets, which its client never gives back
+  await using fixture = await startSecureTranscoding({
+    document: ' '.repeat(65_535),
+    headersTimeout: 2_000,
+  });
+  await using raw = await rawSessionOverHTTP2(fixture.port);
+
+  raw.request(1, { method: 'GET', path: '/openapi.json' });
+  await raw.until((frames) => {
+    return bodyOctetsOf(frames, 1) === 65_535;
+  }, 5_000);
+  await raw.until((frames) => {
+    return frames.some(({ type }) => {
+      return type === 'GOAWAY';
+    });
+  }, 7_000);
+});
+
 // spec 15.12; transcoding 10.2; RFC 9113 §9.1
 test("ends an HTTP/2 session at its own listener whose socket takes nothing more within 2 seconds of headers timeout past its last response's drop, each reported at its deadline", async () => {
   test.skip(process.platform === 'win32', 'Windows takes the one write of any response whole');
