@@ -1751,6 +1751,131 @@ public sealed partial class RouterServerTests
     }
 
 
+    // spec 13.13.5
+    [Theory]
+    [InlineData("sid")]
+    [InlineData("sub")]
+    [InlineData("issuer")]
+    public async Task Ends_with_a_connection_s_session_what_was_subscribed_before_it_authenticated_paced_or_in_flight(string by)
+    {
+        var exp = _time.GetUtcNow().ToUnixTimeSeconds() + 600;
+        Start(new RouterServerOptions
+        {
+            Credentials = new Credentials
+            {
+                Audiences = [Audience],
+                VerifyAccessToken = (_, _) =>
+                {
+                    return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
+                    {
+                        aud = Audience,
+                        exp,
+                        iss = Issuer,
+                        sid = "one",
+                        sub = "ada",
+                    }));
+                },
+            },
+        });
+        var resolver = NotifierOf(async (request, response) =>
+        {
+            await response.RegisterNotification();
+            if (request.Payload == "hold")
+            {
+                await _released.Task;
+            }
+
+            await response.Answer("ok");
+        });
+        _transport.Open(First);
+        _transport.Open(Second);
+        Deliver(First, PacedOf(1));
+        Deliver(Second, SubscribingOf(3, "hold"));
+        Deliver(Second, SubscribingOf(5));
+        await Settle();
+        Assert.Equal(["first result 1 ok", "second result 5 ok"], SentSince());
+        foreach (var word in new[] { "a", "b", "c" })
+        {
+            await resolver.Notify(word, new NotifyOptions
+            {
+                Filter = (subscriber) =>
+                {
+                    return subscriber.ConnectionHandle == First;
+                },
+            });
+        }
+        Assert.Equal(["first notification 1 a"], SentSince());
+        await HasPending(0);
+
+        Deliver(First, AuthenticationOf(7, "ada"));
+        Deliver(Second, AuthenticationOf(7, "ada"));
+        await Settle();
+        Assert.Equal(2, _transport.Sent.Count);
+        Assert.All(_transport.Sent, (entry) =>
+        {
+            Assert.IsType<ResultHeader>(entry.Envelope.Header);
+            Assert.Equal(7u, entry.Envelope.Header.CallId);
+        });
+        SentSince();
+        await HasPending(2);
+
+        await resolver.Notify("during", new NotifyOptions
+        {
+            Filter = (subscriber) =>
+            {
+                return subscriber.ConnectionHandle == Second && Authenticated(subscriber.Session);
+            },
+        });
+        Assert.Equal(["second notification 3 during"], SentSince());
+        Deliver(Second, CancelOf(3));
+        _released.SetResult();
+        await Settle();
+        await resolver.Notify("after", new NotifyOptions
+        {
+            Filter = (subscriber) =>
+            {
+                return Authenticated(subscriber.Session);
+            },
+        });
+        Assert.Equal(["second notification 5 after"], SentSince());
+        Deliver(First, PacedCreditOf(1, 4));
+        await Settle();
+        Assert.Equal(["first notification 1 b", "first notification 1 c", "first notification 1 after"], SentSince());
+        await AdvanceBy(4_000);
+        Assert.Empty(SentSince());
+
+        if (by == "issuer")
+        {
+            await Router.EndSessionsOf(Issuer);
+        }
+        else
+        {
+            await Router.EndSession(by == "sid"
+                ? new SessionIdentifier { Issuer = Issuer, Sid = "one" }
+                : new SessionIdentifier { Issuer = Issuer, Sub = "ada" });
+        }
+        await Settle();
+        Assert.Equal(["first failure 1 SessionRequired", "second failure 5 SessionRequired"], SentSince().Order(StringComparer.Ordinal));
+        await resolver.Notify("past end");
+        await AdvanceBy(4_000);
+        Assert.Empty(SentSince());
+
+        async Task HasPending(int authentications)
+        {
+            var counts = (await Router.Gauges()).Counts;
+            Assert.Equal(authentications, counts["authenticatedSessions"]);
+            Assert.Equal(2, counts["queuedNotifications"]);
+            Assert.Equal(1, counts["subscriptionsInFlight"]);
+            Assert.Equal(1, counts["subscriptionsWaiting"]);
+        }
+
+        static bool Authenticated(CallSession? session)
+        {
+            return session?.Data is JsonElement data && data.GetProperty("sub").GetString() == "ada";
+        }
+    }
+
+
     [Fact]
     public async Task Answers_an_admission_s_SESSION_REQUIRED_to_a_call_that_presented_a_credential_ACCESS_DENIED_and_to_one_that_presented_none_SESSION_REQUIRED()
     {

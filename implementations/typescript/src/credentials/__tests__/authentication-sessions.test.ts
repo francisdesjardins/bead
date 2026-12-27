@@ -590,6 +590,17 @@ test('holds a call until its connection authenticated, within its own timeout an
   }, clock);
   await using client = pair.client;
   await using _server = pair.server;
+  let expired = false;
+  let sent = 0;
+  client.router.on('debug', ({ direction, header }) => {
+    if (
+      direction === 'tx' &&
+      header.kind === EnvelopeKind.REQUEST &&
+      header.serviceId === WHOAMI.serviceId
+    ) {
+      sent += 1;
+    }
+  });
   const signal = new AbortController();
   const waiting = pair.ask();
   const timingOut = client.router.request(new Uint8Array(), {
@@ -600,11 +611,16 @@ test('holds a call until its connection authenticated, within its own timeout an
     options: { signal: signal.signal, timeout: 5_000 },
     procedure: WHOAMI,
   });
-  const timeout = expect(timingOut).rejects.toThrow(/200 milliseconds/u);
+  const timeout = expect(timingOut)
+    .rejects.toThrow(/200 milliseconds/u)
+    .then(() => {
+      expired = true;
+    });
   const cancellation = expect(cancelled).rejects.toThrow();
 
   await asked.promise;
   await clock.tickAsync(199);
+  expect(expired).toBe(false);
   signal.abort();
   await cancellation;
   await clock.tickAsync(1);
@@ -614,6 +630,7 @@ test('holds a call until its connection authenticated, within its own timeout an
   expect(await waiting).toBe('ada');
   expect(asks).toBe(1);
   await clock.tickAsync(14_000);
+  expect(sent).toBe(1);
 });
 
 test('subscribes with none in writing while its function fails, and refuses any other credential on a registration (spec 13.14.1)', async () => {
@@ -1396,12 +1413,27 @@ test('leaves its connection anonymous when its function gives none, and asks aga
 
 test("lets its connection go as lost for another's token, and for a function that gives none any more (spec 13.14.8)", async () => {
   for (const replacement of ['grace', undefined]) {
+    const clock = createTestClock();
     let token: string | undefined = 'ada';
     const pair = await fed(() => {
       return token;
-    });
+    }, clock);
     await using client = pair.client;
     await using server = pair.server;
+    const closed: boolean[] = [];
+    let sent = 0;
+    client.transport.on('close', (wasClean) => {
+      closed.push(wasClean);
+    });
+    client.router.on('debug', ({ direction, header }) => {
+      if (
+        direction === 'tx' &&
+        header.kind === EnvelopeKind.REQUEST &&
+        header.serviceId === WHOAMI.serviceId
+      ) {
+        sent += 1;
+      }
+    });
 
     expect(await pair.ask()).toBe('ada');
     token = replacement;
@@ -1410,9 +1442,13 @@ test("lets its connection go as lost for another's token, and for a function tha
     await pair.ask();
     await expect
       .poll(() => {
-        return client.transport.isOpen();
+        return closed;
       })
-      .toBe(false);
+      .toEqual([false]);
+    await clock.tickAsync(4_000);
+    expect(closed).toEqual([false]);
+    expect(sent).toBe(2);
+    expect(client.transport.isOpen()).toBe(false);
     await client.reconnect();
     expect(await pair.ask()).toBe(replacement ?? 'nobody');
   }

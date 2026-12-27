@@ -6548,7 +6548,7 @@ test.describe('createRouterServer, its gauges', () => {
 test.describe('createRouterServer, its paced subscriptions', () => {
   /** A server whose `news` resolver answers at once, but for `hold`, which it holds until released. */
   const createPaced = (routerOptions?: Parameters<typeof createRouterServer>[1]) => {
-    const scripted = createScriptedTransport();
+    const scripted = createScriptedTransport({ clock: routerOptions?.clock });
     const router = createRouterServer(scripted.transport, routerOptions);
     const services = createServiceManager(router);
     const errors = recordErrors(router);
@@ -6724,6 +6724,135 @@ test.describe('createRouterServer, its paced subscriptions', () => {
 
     expect(sentSince()).toEqual([[second, EnvelopeKind.NOTIFICATION, 5, 'e']]);
     expect(errors).toEqual([]);
+  });
+
+  test("ends with a connection's session what was subscribed before it authenticated, paced or in flight (spec 13.13.5)", async () => {
+    for (const by of ['sid', 'sub', 'issuer'] as const) {
+      const clock = createTestClock(NOW);
+      const paced = createPaced({
+        clock,
+        credentials: {
+          audiences: [AUDIENCE],
+          verifyAccessToken: () => {
+            return Promise.resolve({
+              aud: AUDIENCE,
+              exp: NOW / 1_000 + 600,
+              iss: ISSUER,
+              sid: 'one',
+              sub: 'ada',
+            });
+          },
+        },
+      });
+      const { deliver, release, resolver, router, sent, sentSince } = paced;
+      using _router = router;
+      deliver(first, pacedOf(1));
+      deliver(second, subscribingOf(3, { payload: text.encode('hold') }));
+      deliver(second, subscribingOf(5));
+      await expect
+        .poll(() => {
+          return answersOf(sent);
+        })
+        .toEqual([
+          [first, 'result', 1, 'ok'],
+          [second, 'result', 5, 'ok'],
+        ]);
+      sentSince();
+
+      for (const word of ['a', 'b', 'c']) {
+        await resolver.notify(word, {
+          filter: ({ connectionHandle }) => {
+            return connectionHandle === first;
+          },
+        });
+      }
+      expect(sentSince()).toEqual([[first, EnvelopeKind.NOTIFICATION, 1, 'a']]);
+      expect(router.gauges().counts).toMatchObject({
+        queuedNotifications: 2,
+        subscriptionsInFlight: 1,
+        subscriptionsWaiting: 1,
+      });
+
+      const authenticate = { ...echo, procedureId: 1, procedureName: 'authenticate', serviceId: 0 };
+      for (const connection of [first, second]) {
+        deliver(
+          connection,
+          requestOf(7, { payload: authenticationOf('ada'), procedure: authenticate })
+        );
+      }
+      await expect
+        .poll(() => {
+          return answersOf(sent).map((answer) => {
+            return answer.slice(0, 3);
+          });
+        })
+        .toEqual([
+          [first, 'result', 7],
+          [second, 'result', 7],
+        ]);
+      sentSince();
+      expect(router.gauges().counts).toMatchObject({
+        authenticatedSessions: 2,
+        queuedNotifications: 2,
+        subscriptionsInFlight: 1,
+        subscriptionsWaiting: 1,
+      });
+
+      await resolver.notify('during', {
+        filter: ({ connectionHandle, session }) => {
+          return (
+            connectionHandle === second &&
+            (session?.data as { sub?: string } | undefined)?.sub === 'ada'
+          );
+        },
+      });
+      expect(sentSince()).toEqual([[second, EnvelopeKind.NOTIFICATION, 3, 'during']]);
+      deliver(second, cancelOf(3));
+      release();
+      await expect
+        .poll(() => {
+          return router.gauges().counts['subscriptionsWaiting'];
+        })
+        .toBe(0);
+      await resolver.notify('after', {
+        filter: ({ session }) => {
+          return (session?.data as { sub?: string } | undefined)?.sub === 'ada';
+        },
+      });
+      expect(sentSince()).toEqual([[second, EnvelopeKind.NOTIFICATION, 5, 'after']]);
+      deliver(first, pacedCreditOf(1, 4));
+      await expect
+        .poll(() => {
+          return answersOf(sent);
+        })
+        .toEqual([
+          [first, EnvelopeKind.NOTIFICATION, 1, 'b'],
+          [first, EnvelopeKind.NOTIFICATION, 1, 'c'],
+          [first, EnvelopeKind.NOTIFICATION, 1, 'after'],
+        ]);
+      sentSince();
+      await clock.tickAsync(4_000);
+      expect(sentSince()).toEqual([]);
+
+      if (by === 'issuer') {
+        await router.endSessionsOf(ISSUER);
+      } else {
+        await router.endSession(
+          by === 'sid' ? { issuer: ISSUER, sid: 'one' } : { issuer: ISSUER, sub: 'ada' }
+        );
+      }
+      const ended = sentSince();
+      expect(ended).toHaveLength(2);
+      expect(ended).toEqual(
+        expect.arrayContaining([
+          [first, 'failure', 1, ProtocolCode.SESSION_REQUIRED],
+          [second, 'failure', 5, ProtocolCode.SESSION_REQUIRED],
+        ])
+      );
+      await resolver.notify('past end');
+      await clock.tickAsync(4_000);
+      expect(sentSince()).toEqual([]);
+    }
   });
 
   test('answers with the failure a call in flight whose queue goes past its bounds, and hands its place over', async () => {

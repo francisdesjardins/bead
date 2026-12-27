@@ -547,6 +547,14 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
             },
         });
         await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = _transport });
+        var sent = 0;
+        client.Router.Debug += (direction, envelope) =>
+        {
+            if (direction == DebugDirection.Tx && envelope.Header is RequestHeader { ServiceId: 1 })
+            {
+                Interlocked.Increment(ref sent);
+            }
+        };
         var waiting = Ask(client);
         using var signal = new CancellationTokenSource();
         var timingOut = client.Router.Request(ReadOnlyMemory<byte>.Empty, new RouterRequest(WhoAmI, new ResolvedRequestOptions { Timeout = TimeSpan.FromMilliseconds(200) }));
@@ -574,6 +582,8 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         Assert.Equal("ada", await waiting);
         Assert.Equal(1, asks);
         clock.Advance(TimeSpan.FromSeconds(14));
+        await _server.Gauges();
+        Assert.Equal(1, Volatile.Read(ref sent));
     }
 
     // spec 13.14.1
@@ -1395,13 +1405,27 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
     [InlineData(null)]
     public async Task Lets_its_connection_go_as_lost_for_anothers_token_and_for_a_function_that_gives_none_any_more(string? replacement)
     {
+        var clock = new FakeTimeProvider();
         string? given = "ada";
         await using var client = await Connected((_) =>
         {
             return given;
-        });
-        var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        client.Transport.Close += (clean, _) => { closed.TrySetResult(clean); };
+        }, clock);
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closes = new ConcurrentQueue<bool>();
+        var sent = 0;
+        client.Transport.Close += (clean, _) =>
+        {
+            closes.Enqueue(clean);
+            closed.TrySetResult();
+        };
+        client.Router.Debug += (direction, envelope) =>
+        {
+            if (direction == DebugDirection.Tx && envelope.Header is RequestHeader { ServiceId: 1 })
+            {
+                Interlocked.Increment(ref sent);
+            }
+        };
 
         Assert.Equal("ada", await Ask(client));
         given = replacement;
@@ -1416,7 +1440,11 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
             // the next call can lose the connection instead of receiving the authentication failure
         }
 
-        Assert.False(await closed.Task.WaitAsync(Patience, Cancelled));
+        await closed.Task.WaitAsync(Patience, Cancelled);
+        clock.Advance(TimeSpan.FromSeconds(4));
+        await _server.Gauges();
+        Assert.Equal([false], closes.ToArray());
+        Assert.Equal(2, Volatile.Read(ref sent));
         await client.Transport.Reconnect();
         Assert.Equal(replacement ?? "nobody", await Ask(client));
     }
