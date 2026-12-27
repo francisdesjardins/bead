@@ -1891,7 +1891,7 @@ test.describe('the panel', () => {
       expositions: [{ source: 1, text: expositionOf(2) }],
       type: 'expositions',
     });
-    await expect(page.locator('#metrics details.raw pre')).toContainText('"p0",type="request"} 2');
+    await expect(page.locator('#metrics details.raw pre')).toContainText('"1/p0"} 2');
     expect(await placeOf()).toEqual({ isOpen: true, top: 200 });
 
     await page.locator('#metrics details.raw summary').click();
@@ -1899,7 +1899,7 @@ test.describe('the panel', () => {
       expositions: [{ source: 1, text: expositionOf(3) }],
       type: 'expositions',
     });
-    await expect(page.locator('#metrics details.raw pre')).toContainText('"p0",type="request"} 3');
+    await expect(page.locator('#metrics details.raw pre')).toContainText('"1/p0"} 3');
     expect((await placeOf()).isOpen).toBe(false);
   });
 
