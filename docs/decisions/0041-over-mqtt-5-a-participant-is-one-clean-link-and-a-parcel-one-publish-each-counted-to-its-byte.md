@@ -5,9 +5,10 @@
   [`spec/spec.md`](../../spec/spec.md), section 15's `### MQTT 5`, 15.25 to 15.31, and what it asks
   of the core in 15.18, 15.19, 15.21, 15.22 and 15.24; the cases of
   [`spec/transports.json`](../../spec/transports.json) over `mqtt`, the broker cases 37 to 44, and
-  its `brokers.mqtt`; the groups `mqttPublishBounds`, `mqttAcknowledgementCodes` and `mqttConnect`
-  of [`spec/vectors.json`](../../spec/vectors.json); the places `mqttBrokerAdapter.keepAlive` and
-  `mqttBrokerAdapter.connectTimeout` of [`spec/durations.json`](../../spec/durations.json);
+  its `brokers.mqtt`; the groups `mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttFirstBytes`
+  and `mqttConnect` of [`spec/vectors.json`](../../spec/vectors.json); the places
+  `mqttBrokerAdapter.keepAlive` and `mqttBrokerAdapter.connectTimeout` of
+  [`spec/durations.json`](../../spec/durations.json);
   [`tools/mqtt-broker.mjs`](../../tools/mqtt-broker.mjs), the broker every run plays against; the
   adapters over MQTT.js and MQTTnet, the Rust side's own client
   ([0050](0050-the-rust-sides-broker-bindings-are-features-of-its-core-and-mqtt-5-a-client-of-its-own-over-its-sockets.md)),
@@ -204,7 +205,7 @@ of a PUBCOMP failed and nothing the link reads tells its end within one `connect
 adapter ends the link itself, unless its stop is under way, whose own bounds end it. What it reads
 after its DISCONNECT is written ends nothing, on every side: the TypeScript adapter's guard drops it
 ahead of MQTT.js, which would destroy its stream on a Topic Alias, a PUBREL, a second CONNACK or an
-AUTH. Brokers other than Mosquitto are to be tried.
+AUTH.
 
 **A participant's stop lets each name it serves go first** (spec 15.18, 15.21, 15.24, 15.27): in its
 turn it hands its adapter one UNSUBSCRIBE of each name its link holds or asked, each kept wanted for
@@ -459,8 +460,10 @@ stop that settled is what the broker its link reached acknowledged, never what e
 **Ahead**: an Authentication Method, MQTT 5's enhanced authentication (§4.12), and EMQX played
 beside Mosquitto; Mosquitto under TLS played, a client certificate among it, where the matrix holds
 its row of MQTT 5 over TLS "not tested", since the fixture's Mosquitto listens in clear on the
-loopback; an OPEN sent again where its broker lost it; and `beadc init`'s servers serving each name
-in a group.
+loopback; the DISCONNECT of 0x95, 0x81 or 0x82 on a packet past a participant's own Maximum Packet
+Size, one its client cannot read, or one before its CONNACK, a row of the matrix's "Leveled down";
+an OPEN sent again where its broker lost it; and `beadc init`'s servers serving each name in a
+group.
 
 **Its gates**: the cases over `mqtt` and the broker cases 37 to 44 of `spec/transports.json`, a
 participant's stop among them, its inbox and its name finding no subscriber once it settled;

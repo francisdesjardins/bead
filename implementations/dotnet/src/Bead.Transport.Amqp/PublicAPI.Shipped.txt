@@ -3,7 +3,6 @@ Bead.Transport.Amqp.AmqpBrokerAdapter
 Bead.Transport.Amqp.AmqpBrokerAdapter.AmqpBrokerAdapter(Bead.Transport.Amqp.AmqpBrokerAdapterOptions! options) -> void
 Bead.Transport.Amqp.AmqpBrokerAdapter.Capabilities.get -> Bead.BrokerCapabilities
 Bead.Transport.Amqp.AmqpBrokerAdapter.Delivery.get -> Bead.BrokerDelivery
-Bead.Transport.Amqp.AmqpBrokerAdapter.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Bead.Transport.Amqp.AmqpBrokerAdapter.Down -> System.Action<Bead.BrokerDown!>?
 Bead.Transport.Amqp.AmqpBrokerAdapter.Id.get -> string!
 Bead.Transport.Amqp.AmqpBrokerAdapter.IsLinked.get -> bool

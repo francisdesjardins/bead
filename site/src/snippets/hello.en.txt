@@ -27,6 +27,7 @@ const hello = new HelloServer({
 });
 
 hello.on('sayHello', sayHello(dependencies, hello));
+hello.on('countDown', countDown(dependencies, hello)); // its resolver, in its own file
 hello.offer(server);
 
 // the client: answers the server's command, calls, and follows a subscription at its own pace

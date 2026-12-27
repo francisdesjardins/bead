@@ -38,10 +38,9 @@ a heartbeat of 2 s:
   passes its bound (`frame/mod.rs:189-191`): 50 heads alone held +802 MiB. It judges a
   continuation's head alone, so a continuation that takes its message past `maximumMessageBytes`
   draws no 1009, and 20 fragmented messages of 16 MiB held +965 MiB.
-- **.NET 10's `ManagedWebSocket`** reads the C# side's frames, and the side judges a message only
-  once its bytes pass its bound, never at a head, copying each read into the message under way: the
-  same 20 messages held about 1 GiB. Its keep-alive counts a read only once `min(16 KiB, the rest of the
-  frame)` came (`ManagedWebSocket.cs:931-940`).
+- **.NET 10's `ManagedWebSocket`** reads the C# side's frames. With no meter below it, the C# side
+  judges a message once its bytes pass its bound, and copies each read into the message under way: the
+  same 20 messages held about 1 GiB.
 - **A writer that doubles keeps its largest message**: a message sent fast, then nothing, left the
   Rust side holding its size and the C# side up to twice it.
 
@@ -102,9 +101,9 @@ fixed amount for each item beyond its bytes.
   what they parse, which costs memory, and §7.1.7 forbids it after a failure.
 - **`bodyBytesBudget` for a WebSocket's messages**: 0003 gives each transport its own words, and a
   WebSocket has messages, not bodies.
-- **A C# receive buffer sized to `minimumBodyBytesPerSecond` × `heartbeat`**: the rate is
-  cumulative, so a frame whose bytes come fast and then one a heartbeat keeps it, and .NET drops it
-  whatever its buffer.
+- **A C# receive buffer sized to `minimumBodyBytesPerSecond` × `heartbeat`**: the C# side's
+  heartbeat counts each read below .NET's reader (`ReadGate.cs`), so the buffer's size changes
+  nothing for it.
 - **A wait asked of a client on 1013**, as a `Retry-After`: neither the registry nor RFC 6455 gives
   1013 more than its name.
 - **Writers that grow by less than doubling**: the C# side's could; tungstenite's `Vec` is out of

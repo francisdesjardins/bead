@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-27
+
 ### Added
 
 - A first guide, `docs/guides/first-service.md`: what `beadc init` writes for a TypeScript server and
@@ -18,6 +20,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The spec moves to 0.24.0 (`spec-v0.24.0`), the debugging companion, `spec/debugging.md`, to 0.15.0
+  (`debugging-v0.15.0`), and the transcoding companion, `spec/transcoding.md`, to 0.13.0
+  (`transcoding-v0.13.0`).
 - **Breaking:** on the Rust side, `Client<T>` names its transport. `Client` alone holds any
   transport, by `client.into()`. `ClientTransport` gains `ConnectOptions` and `connect`, so a
   transport's `connect` needs the trait in scope. `Client::transport()` gives `&T`.
@@ -26,7 +31,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** a TypeScript `IClient` that names no transport no longer connects. It took any
   options.
 - **Breaking:** a wiring's broker client has no `transport` of its own: it is `client.transport`.
-- **Breaking:** the contract of the generated code is 12. Generate again with this beadc.
+- **Breaking:** the contract of the generated code is 12. Generate again with this beadc. The Rust
+  runtime no longer holds `GENERATED_CODE_SUPPORTS_VERSION_11`, so Rust code an earlier beadc wrote
+  fails its build on that name.
 - **Breaking:** on the C# side, `MqttBrokerAdapter` and `AmqpBrokerAdapter` are no longer
   `IAsyncDisposable`, as on the other sides. Dispose of the participant. Stop an adapter you start
   yourself.
@@ -61,6 +68,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Over MQTT 5, every side drops a message of QoS 2, completes its exchange and keeps its link. The
   TypeScript and C# sides handed it on, and the Rust side lost its link and linked again without end.
 - Over MQTT 5, a start that fails on a CONNACK of Session Present 1 sends a DISCONNECT of 0x82.
+- The documents are brought to 0.21.0: the records and their index state what 0.21.0 carries as what
+  holds, the contract of the generated code among it, and the index keeps ahead what this release leaves.
+- The guides use 0.21.0's image, tarball and packages. The getting-started project checks its types
+  without `skipLibCheck`, and its page takes Node's types beside the browser's. The recipes' C# and Rust
+  tests connect by the client.
 
 ### Fixed
 
@@ -5244,7 +5256,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.20.0...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.21.0...develop
+[0.21.0]: https://github.com/francisdesjardins/bead/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/francisdesjardins/bead/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/francisdesjardins/bead/compare/v0.18.3...v0.19.0
 [0.18.3]: https://github.com/francisdesjardins/bead/compare/v0.18.2...v0.18.3
