@@ -306,6 +306,8 @@
     "tools/wire-literal.cases.ts",
     // the surface's cases, refused on purpose: `tools/check-surface.mjs --cases` reads them apart
     "tools/surface.cases.ts",
+    // the listeners' cases, refused on purpose: `tools/check-listeners.mjs --cases` reads them apart
+    "tools/listeners.cases.ts",
     // protobuf's conformance testee, read with the code generated into it at run time alone:
     // `tools/protobuf-conformance.mjs` type-checks it then
     "tools/protobuf-conformance/**",

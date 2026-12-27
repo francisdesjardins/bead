@@ -38,8 +38,8 @@ export interface IEmitter<E extends EmitterEventMap<E>> {
   ): boolean;
   /** How many registrations `event` has: a `once` counts until it fires. */
   listenerCount(event: keyof E): number;
-  off<K extends keyof E>(event: K, listener: EmitterListener<E[K]>): void;
-  on<K extends keyof E>(event: K, listener: EmitterListener<E[K]>): void;
+  off<K extends keyof E>(this: void, event: K, listener: EmitterListener<E[K]>): void;
+  on<K extends keyof E>(this: void, event: K, listener: EmitterListener<E[K]>): void;
   once<K extends keyof E>(event: K, listener: EmitterListener<E[K]>): void;
   removeAllListeners(event?: keyof E): void;
 }
