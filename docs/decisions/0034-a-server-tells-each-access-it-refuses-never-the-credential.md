@@ -44,6 +44,8 @@ refused token's `iss` and `sub`: they are the requester's text, and personal dat
 
 ## Decision
 
+An authentication's credential refusal gives `verifier`, `audience`, `end`, `identifier` or `session`. It names no credential scheme. The address and port are those the transport handed over as the request arrived.
+
 **A server's router tells each access it refuses**, `accessRefused` on the TypeScript side
 (`RouterServerEventMap`), `AccessRefused` on the C# side (`RouterServer`), `on_access_refused` on
 the Rust side (`RouterServer`), its record `IAccessRefusal`, `AccessRefusal` on the C# and Rust

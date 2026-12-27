@@ -110,7 +110,7 @@
     {
       "procedureName": "endSessionsOf",
       "request": "an issuer, an object of this member alone, a string: {\"issuer\":i}",
-      "answers": "null, once it ended every credential's session of that issuer on every connection that keeps one — each JWT's whose identifier's issuer is i, octet for octet, whatever its sid or sub — each subscription they bounded failing SESSION_REQUIRED, detail \"its credential's session ended\", and nothing else (section 13.10): an issuer no session kept names ends nothing, an ELSEWHERE's session names no issuer, and a credential that still holds opens its session anew. A request that names no issuer ends nothing and fails it, which its server answers with PROCEDURE_FAILED and reports"
+      "answers": "null, once it ended every credential's session of that issuer on every connection that keeps one — each whose identifier's issuer is i, octet for octet, whatever its sid or sub — each subscription they bounded failing SESSION_REQUIRED, detail \"its credential's session ended\", and nothing else (section 13.10): an issuer no session kept names ends nothing, an ELSEWHERE verifier's id names no issuer, and a credential that still holds opens its session anew. A request that names no issuer ends nothing and fails it, which its server answers with PROCEDURE_FAILED and reports"
     },
     {
       "procedureName": "checked",
@@ -212,6 +212,22 @@
         "end         = %x31-39 *15DIGIT  ; milliseconds since the epoch, at most 9007199254740991, 2⁵³ − 1 (spec 1.2)"
       ],
       "settles": "a value of holding with a credential's session: its id sub, its data the JSON object {\"sub\":sub}, given as each side gives a JWT's claims set (spec 13.8), and its end when the value gives one, none otherwise; a value of failing by rejecting, its error \"this verifier fails, on purpose\", which its server answers with PROCEDURE_FAILED and reports; either once after milliseconds passed, on a timer armed on the clock its server is given (decision 0011), whatever its signal, so that its settling may come once its call ended, which its server drops in silence (spec 10.2); without after, at once; any other value, an after or an end past its bound among them, with none: the credential does not hold, which its server refuses with SESSION_REQUIRED, detail \"the credential does not hold\", as it does a session whose end its wall clock has reached as the verifier settles (spec 13.11)"
+    },
+    "accessToken": {
+      "issuer": "https://access.interop.bead.example",
+      "reads": "the token of a Bearer credential, whether its connection authenticated with it (spec 13.13) or a request presented it ELSEWHERE (spec 13.11)",
+      "grammar": [
+        "token   = holding / failing",
+        "holding = sub [ %s\".after-\" after ] [ %s\".exp-\" exp ] [ %s\".aud-\" aud ] [ %s\".sid-\" sid ] [ %s\".role-\" role ]",
+        "failing = %s\"FAIL\" [ %s\".after-\" after ]",
+        "sub     = 1*32%x61-7A  ; a to z",
+        "after   = %x31-39 *9DIGIT  ; milliseconds, at most 2147483647, 2³¹ − 1 (spec 1.4)",
+        "exp     = %x31-39 *9DIGIT  ; seconds since the epoch, as RFC 7519 writes an exp",
+        "aud     = 1*32%x61-7A  ; a to z",
+        "sid     = 1*32%x61-7A  ; a to z",
+        "role    = 1*32%x61-7A  ; a to z"
+      ],
+      "settles": "a holding token with its claims: iss the issuer above, sub sub, exp the seconds it gives or, given none, 3,600 past the wall clock's whole second as it settles, aud and sid where it gives them, and roles, an array of its role, where it gives one; a failing one by rejecting, its error \"this verifier fails, on purpose\"; either once after milliseconds passed on the clock its server is given, whatever its signal; without after, at once; any other token with none: it does not hold"
     }
   },
   "verifiers": {

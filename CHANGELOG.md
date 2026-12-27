@@ -9,6 +9,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A client authenticates its connection with an access token from an OAuth 2.0 or OpenID Connect
+  issuer over any Bead transport. The client supplies `accessToken`, and the server supplies
+  `verifyAccessToken` and the audiences it accepts. Calls run in the connection's session until it
+  ends. A relay authenticates its own leg. A call through it still presents its destination's
+  credential (spec 13.13, 13.14).
+- A notification registration can explicitly present `NONE` so it can go while an authentication
+  waits (spec 13.14).
+- The metrics count authentications as `0/authenticate`. The server's gauges count the sessions they
+  opened as `authenticatedSessions`.
 - A first guide, `docs/guides/first-service.md`: what `beadc init` writes for a TypeScript server and
   client, run as it is, then a call of the reader's own. The READMEs and the page link it first, then the
   getting-started guide.
@@ -17,6 +26,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   supplies the type of its own connect options.
 
 ### Changed
+
+- **Breaking** A session identifier uses issuer and `sub`, issuer and `sid`, or `id`. Ending by
+  issuer and `sub` ends every session of that person. Ending by issuer and `sid` ends the one it
+  identifies. The verifier decides which tokens can open another session (spec 13.10).
+- **Breaking** `credentials.audiences` takes the list of audiences a side accepts. A token naming one
+  of them is taken.
+- **Breaking** A resolver that gives `SESSION_REQUIRED` to a call that presented a credential has
+  its failure rewritten as `ACCESS_DENIED`, like an admission's refusal.
+- **Breaking** Service 0 defines `authenticate`. A side that takes access tokens answers another
+  procedure of that service with `PROCEDURE_UNKNOWN`.
+- **Breaking** Deleting a session on the Rust side gives a `Result`. A connection that authenticated
+  refuses an application session deletion.
 
 - **Breaking:** the metrics take OpenTelemetry's names for RPC. The durations are
   `rpc_client_call_duration_seconds` and `rpc_server_call_duration_seconds`, labelled

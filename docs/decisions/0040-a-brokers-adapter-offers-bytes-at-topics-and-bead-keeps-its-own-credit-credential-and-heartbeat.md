@@ -65,6 +65,8 @@ The options weighed:
 
 ## Decision
 
+`authenticate` belongs to Bead's router on a broker transport as on any other ([0064](0064-a-client-authenticates-its-connection-by-the-protocols-own-procedure.md)). Every DATA carrying its payload is given the lifetime of a credential.
+
 **An adapter brings one broker's client and offers bytes at topics** (spec 15.24), the same members
 on every side, name for name, each in its language's case: its handles' type, `BROKER` in memory;
 the id its broker authenticates its link by; to start a link that keeps no broker session, with its
