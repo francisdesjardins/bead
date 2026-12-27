@@ -180,6 +180,68 @@ const holdSmallOverMqtt = async (
 };
 
 /**
+ * Links `target.id` to its broker over its WebSocket, settles nothing it hands on, waits until its
+ * browser says its broker's close came, then publishes at most once in each of 20 turns until its
+ * link is down: how many messages it handed on, how many publications it asked while its WebSocket
+ * was closing, and how many of those it is told failed and taken.
+ */
+const closeOverMqtt = async (
+  target: Omit<IMqttPageTarget, 'server'>
+): Promise<{ asked: number; failed: number; heard: number; taken: number }> => {
+  const { WebSocket: original } = globalThis;
+  const sockets: WebSocket[] = [];
+
+  globalThis.WebSocket = class extends original {
+    constructor(url: string | URL, protocols?: string | string[]) {
+      super(url, protocols);
+      sockets.push(this);
+    }
+  };
+
+  const adapter = createMqttBrokerAdapter({ delivery: BROKER_DELIVERIES.AT_MOST_ONCE, ...target });
+  const downs: unknown[] = [];
+  const told: boolean[] = [];
+  let heard = 0;
+  let asked = 0;
+
+  adapter.on('message', () => {
+    heard += 1;
+  });
+  adapter.on('down', (down) => {
+    downs.push(down);
+  });
+
+  try {
+    await adapter.start();
+
+    while (downs.length === 0) {
+      if (sockets[0]?.readyState === original.CLOSING && asked < 20) {
+        asked += 1;
+        adapter.publish({ payload: Uint8Array.of(asked), topic: ['bead', 'i', 'bob'] }).then(
+          () => {
+            told.push(true);
+          },
+          () => {
+            told.push(false);
+          }
+        );
+      }
+
+      await new Promise((resolve) => {
+        setTimeout(resolve, 1);
+      });
+    }
+
+    const taken = told.filter(Boolean).length;
+
+    return { asked, failed: told.length - taken, heard, taken };
+  } finally {
+    globalThis.WebSocket = original;
+    await adapter.stop();
+  }
+};
+
+/**
  * Links `target.id` to its broker over its WebSocket, publishes at most once 256 times 64 KiB, all
  * in one turn, and stops, each timer of the page a second at least, as a browser holds those of a
  * hidden page: how many were taken, and how long its stop took.
@@ -330,6 +392,7 @@ const refuseTcp = (): string[] => {
 Object.assign(globalThis, {
   burstOverMqtt,
   callOverMqtt,
+  closeOverMqtt,
   endOverMqtt,
   holdOverMqtt,
   holdSmallOverMqtt,

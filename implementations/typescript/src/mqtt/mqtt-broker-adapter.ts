@@ -279,7 +279,11 @@ interface IIncarnation {
 /** The part of Node's `ws` and a page's `WebSocket` an MQTT link closes by. */
 interface IClosingSocket {
   readonly readyState: number;
-  addEventListener(type: 'close', listener: () => void, options: { once: boolean }): void;
+  addEventListener(
+    type: 'close',
+    listener: (event: object) => void,
+    options: { once: boolean }
+  ): void;
   close(code?: number, reason?: string | Uint8Array): void;
   /** Node's `ws` alone: its upgrade's answer, by the socket its link runs on. */
   on?(
@@ -295,7 +299,7 @@ interface IClosingSocket {
   on?(type: 'ping', listener: (data: Uint8Array) => void): void;
   /** Node's `ws` alone: its reads stopped, which its stream does on each message it refuses. */
   pause?: (() => void) | undefined;
-  /** Node's `ws` alone: a message sent, and what is told once it is written. */
+  /** A message sent, and, by Node's `ws` alone, what is told once it is written. */
   send?(data: unknown, written: unknown): void;
   /** Node's `ws` alone: its reads taken up again. */
   resume?: (() => void) | undefined;
@@ -312,6 +316,8 @@ interface IEndingSocket extends IClosingPongSocket {
 interface IClosingHold {
   /** Ends its connection at once, without a reset: `ws`'s own in Node, its stream's in a page. */
   readonly end: () => void;
+  /** Whether a page's WebSocket was given a message once it was closing, which its browser drops. */
+  readonly isShut: boolean;
 }
 
 // constants
@@ -468,7 +474,8 @@ const mqttWebSocketOptions = (
  * once `isStopping` holds or where no code is given, and an echo of its broker's code and reason
  * otherwise (§5.5.1); in Node, `terminate()` while it is open sends a close of 1000 and lets `ws`
  * run the handshake, and does nothing while it closes. Its first close calls `closing` with its
- * cause and arms {@link MQTT_CLOSE_TIMEOUT} on `platform`, past which its connection ends.
+ * cause and arms {@link MQTT_CLOSE_TIMEOUT} on `platform`, past which its connection ends. In a page,
+ * `closed` alone hears its connection end, and ends its stream in place of MQTT.js.
  */
 // ! rests on how `ws` 8.23.1 calls them: `close()` for a close of no body and `close(code, reason)`
 // for another, its broker's (websocket.js receiverOnConclude), `close(code)` for its own failure
@@ -476,11 +483,13 @@ const mqttWebSocketOptions = (
 const holdClose = (
   socket: IClosingSocket,
   {
+    closed,
     closing,
     destroy,
     isStopping,
     platform,
   }: {
+    closed: (cause: string) => void;
     closing: (cause: string) => void;
     destroy: () => void;
     isStopping: () => boolean;
@@ -493,6 +502,8 @@ const holdClose = (
   const end = terminate ?? destroy;
   let timer: TimeoutId | undefined;
   let isClosing = false;
+  let isShut = false;
+  const send = socket.send?.bind(socket);
 
   const first = (cause: string): void => {
     if (isClosing) {
@@ -506,8 +517,15 @@ const holdClose = (
 
   socket.addEventListener(
     'close',
-    () => {
+    (event) => {
       platform.clearTimeout(timer);
+
+      // ! before MQTT.js's own listener, which would destroy its stream and drop what it read; a bump
+      // of MQTT.js re-reads connect/ws.js, its onClose
+      if (terminate === undefined) {
+        (event as Event).stopImmediatePropagation();
+        closed('its broker closed its WebSocket');
+      }
     },
     { once: true }
   );
@@ -544,9 +562,14 @@ const holdClose = (
     });
   });
 
-  if (terminate !== undefined) {
-    const send = socket.send?.bind(socket);
-
+  if (terminate === undefined) {
+    // ! a browser drops in silence what its WebSocket is given once its broker's close came, and tells
+    // that close only as its connection ends (WHATWG WebSockets, `send()`)
+    socket.send = (data, written): void => {
+      isShut ||= socket.readyState !== WEBSOCKET_OPEN;
+      send?.(data, written);
+    };
+  } else {
     // ! `ws` fails a write once its close went, which would destroy its stream, and drop what it read:
     // never told written instead, its link's end failing what waits on it
     socket.send = (data, written): void => {
@@ -569,7 +592,12 @@ const holdClose = (
     };
   }
 
-  return { end };
+  return {
+    end,
+    get isShut() {
+      return isShut;
+    },
+  };
 };
 
 // the part of `node:net` and `node:tls` a link on the loopback connects by
@@ -1306,12 +1334,17 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
   // ! MQTT.js holds what it writes to its next tick: the PUBACK of a message settled as it was handed
   // on goes before its connection's end, which would drop it. Nothing of a stop's goes so
   const releaseWrites = ({ client, isStopping }: IIncarnation): void => {
-    while (!isStopping && client.stream.writableCorked > 0) {
+    // ! nor over a WebSocket in Node, which writes a chunk a frame: its end would follow the first
+    if (isStopping || typeof client.stream._writev !== 'function') {
+      return;
+    }
+
+    while (client.stream.writableCorked > 0) {
       client.stream.uncork();
     }
   };
 
-  // * its end by what it read, a WebSocket's close among it, once each packet that came before is
+  // * its end by what it read, its connection's end or its close among it, once each packet before is
   // handled, each message held let go: MQTT.js handles them a tick or a pause of its pipe later,
   // whatever its broker reads
   const endAfterRead = (incarnation: IIncarnation, end: () => void): void => {
@@ -1463,6 +1496,16 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       });
 
       const hold = holdClose(socket, {
+        closed: (cause) => {
+          const { incarnation } = hooked;
+
+          if (incarnation !== undefined) {
+            endAfterRead(incarnation, () => {
+              closing(incarnation, cause);
+              incarnation.client.stream.destroy();
+            });
+          }
+        },
         closing: (cause) => {
           const { incarnation } = hooked;
 
@@ -1949,7 +1992,10 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           if (held.isRetired) {
             cutShort(held);
           } else if (held.isLinked || held.ending !== undefined) {
-            retire(held, new GenericError(`the link of ${id} went down`));
+            endAfterRead(held, () => {
+              retire(held, new GenericError(`the link of ${id} went down`));
+              cutShort(held);
+            });
           }
         });
         const failWith = (error: Error): void => {
@@ -2171,7 +2217,9 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
             });
             // ! MQTT.js calls back once its stream takes the packet, written or not
             incarnation.writes?.onceWritten(() => {
-              resolve(BROKER_PUBLISHED.TAKEN);
+              if (incarnation.hold?.isShut !== true) {
+                resolve(BROKER_PUBLISHED.TAKEN);
+              }
             });
           },
           signal,

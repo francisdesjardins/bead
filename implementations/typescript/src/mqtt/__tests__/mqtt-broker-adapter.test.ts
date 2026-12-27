@@ -3265,6 +3265,23 @@ test.describe('createMqttBrokerAdapter', () => {
     await adapter.stop();
   });
 
+  test("hands on each message its broker's end of the connection comes behind with no DISCONNECT, none of them settled (spec 15.26)", async () => {
+    const adapter = adapterOf(script);
+    const { downs, messages } = heardOf(adapter);
+    const link = await linkUp({ adapter, script });
+
+    link.write(Uint8Array.from([...inboxBytes(1), ...inboxBytes(2), ...inboxBytes(3)]));
+    link.end();
+    expect(await isTold(downs)).toBe(true);
+    expect(downs).toEqual([{ isTakenOver: false }]);
+    expect(
+      messages.map(({ payload }) => {
+        return payload[1];
+      })
+    ).toEqual([1, 2, 3]);
+    await adapter.stop();
+  });
+
   test("hands on each message its broker's DISCONNECT comes behind, none of them settled (spec 15.26)", async () => {
     const adapter = adapterOf(script);
     const { downs, messages } = heardOf(adapter);
@@ -8323,6 +8340,34 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
   });
 
   // [MQTT-6.0.0-1] closes the link on a text message: MQTT.js reads its bytes, a row of docs/support.md
+  test('begins no PUBACK its link ends behind over a WebSocket in Node, which writes a packet in several frames (spec 15.26)', async () => {
+    await using broker = await wsBrokerOf();
+
+    // * two messages, each settled as it is handed on, then what ends its link: its broker's
+    // DISCONNECT, and a packet its client does not read
+    for (const last of [TAKEN_OVER_BYTES, [0x00, 0x00]]) {
+      const adapter = createMqttBrokerAdapter({ id: ID, password: PASSWORD, url: broker.url });
+      const { downs, messages } = heardOf(adapter, { isSettling: true });
+
+      await adapter.start();
+
+      const socket = [...broker.broker.clients].at(-1)!;
+      const received: Buffer[] = [];
+
+      socket.on('message', (data: Buffer) => {
+        received.push(data);
+      });
+
+      const closed = once(socket, 'close');
+
+      socket.send(Uint8Array.from([...inboxBytes(1), ...inboxBytes(2), ...last]));
+      await closed;
+      expect(await isTold(downs)).toBe(true);
+      expect([messages.length, received]).toEqual([2, []]);
+      await adapter.stop();
+    }
+  });
+
   test('loses an MQTT WebSocket link on text that is not UTF-8', async () => {
     await using broker = await wsBrokerOf();
     const adapter = createMqttBrokerAdapter({ id: ID, password: PASSWORD, url: broker.url });

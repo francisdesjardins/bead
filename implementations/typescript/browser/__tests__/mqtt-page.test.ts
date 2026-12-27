@@ -12,6 +12,7 @@
 // dependencies
 
 import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -322,6 +323,83 @@ test.describe('a page over MQTT 5, its own', () => {
       }
 
       broker.close();
+      served.close();
+    }
+  });
+
+  // spec 15.26, 15.28
+  test("hands on in a page each message its broker's close comes behind, none of them settled, and takes no publication at most once asked behind that close", async ({
+    page,
+  }) => {
+    const served = await servePage();
+    const read: number[] = [];
+    // * a broker by hand: its messages and its close at once, its end of the connection only later, as
+    // over a network
+    const broker = createServer().on('upgrade', ({ headers }, connection) => {
+      const key = String(headers['sec-websocket-key']);
+      const accept = createHash('sha1')
+        .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+        .digest('base64');
+      const messages = [1, 2, 3].flatMap((messageId) => {
+        const topic = Buffer.from('bead/i/ada');
+
+        return [0x82, 0x12, 0x32, 0x10, 0x00, 0x0a, ...topic, 0x00, messageId, 0x00, 0x07];
+      });
+
+      connection.write(
+        [
+          'HTTP/1.1 101 Switching Protocols',
+          'upgrade: websocket',
+          'connection: upgrade',
+          'sec-websocket-protocol: mqtt',
+          `sec-websocket-accept: ${accept}\r\n\r\n`,
+        ].join('\r\n')
+      );
+      connection.once('data', () => {
+        connection.on('data', (bytes: Buffer) => {
+          read.push(...bytes);
+        });
+        connection.write(
+          Uint8Array.from([0x82, 5, 0x20, 0x03, 0, 0, 0, ...messages, 0x88, 0x02, 0x03, 0xe8])
+        );
+        setTimeout(() => {
+          connection.end();
+        }, 500);
+      });
+    });
+
+    broker.listen(0, HOST);
+    await once(broker, 'listening');
+
+    try {
+      await loaded(page, served.port);
+
+      const report = await page.evaluate(
+        (given) => {
+          const { closeOverMqtt } = globalThis as unknown as {
+            closeOverMqtt: (
+              on: typeof given
+            ) => Promise<{ asked: number; failed: number; heard: number; taken: number }>;
+          };
+
+          return closeOverMqtt(given);
+        },
+        {
+          id: 'page',
+          password: 'secret',
+          url: `ws://${HOST}:${String((broker.address() as AddressInfo).port)}/mqtt`,
+        }
+      );
+
+      expect(report.asked).toBeGreaterThan(0);
+      expect
+        .soft(report)
+        .toEqual({ asked: report.asked, failed: report.asked, heard: 3, taken: 0 });
+      // * its close alone, masked: no data frame behind its broker's
+      expect([read[0], read.length]).toEqual([0x88, 8]);
+    } finally {
+      broker.close();
+      broker.closeAllConnections();
       served.close();
     }
   });
