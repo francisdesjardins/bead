@@ -31,7 +31,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** a TypeScript `IClient` that names no transport no longer connects. It took any
   options.
 - **Breaking:** a wiring's broker client has no `transport` of its own: it is `client.transport`.
-- **Breaking:** the contract of the generated code is 12. Generate again with this beadc.
+- **Breaking:** the contract of the generated code is 12. Generate again with this beadc. The Rust
+  runtime no longer holds `GENERATED_CODE_SUPPORTS_VERSION_11`, so Rust code an earlier beadc wrote
+  fails its build on that name.
 - **Breaking:** on the C# side, `MqttBrokerAdapter` and `AmqpBrokerAdapter` are no longer
   `IAsyncDisposable`, as on the other sides. Dispose of the participant. Stop an adapter you start
   yourself.
@@ -66,6 +68,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Over MQTT 5, every side drops a message of QoS 2, completes its exchange and keeps its link. The
   TypeScript and C# sides handed it on, and the Rust side lost its link and linked again without end.
 - Over MQTT 5, a start that fails on a CONNACK of Session Present 1 sends a DISCONNECT of 0x82.
+- The documents are brought to 0.21.0: the records and their index state what 0.21.0 carries as what
+  holds, the contract of the generated code among it, and the index keeps ahead what this release leaves.
 
 ### Fixed
 
