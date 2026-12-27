@@ -30,7 +30,8 @@ internal sealed record MqttPacketGuardOptions
 
     /// <summary>
     /// Told once, with what its broker sent: a packet of a first byte its client does not read, a
-    /// CONNACK whose reserved flags are set, or a WebSocket message of text; none judges none.
+    /// CONNACK whose reserved flags are set, a PUBREL of a Packet Identifier of 0, or a WebSocket
+    /// message of text; none judges none.
     /// </summary>
     public Action<string>? Refused { get; init; }
 
@@ -247,7 +248,7 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
         return packet switch
         {
             MqttDisconnectPacket => Disconnect(packet, cancellationToken),
-            MqttPubCompPacket => Complete(packet, cancellationToken),
+            MqttPubCompPacket answer => Complete(answer, cancellationToken),
             _ => inner.SendPacketAsync(packet, cancellationToken),
         };
     }
@@ -262,9 +263,19 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
     // ([MQTT-3.14.4-1], spec 15.26). What goes is told done as it is asked: MQTTnet would await it and
     // read nothing meanwhile, its broker's DISCONNECT among it, for as long as that broker leaves the
     // PUBCOMP unread. A write that fails is told its link, since MQTTnet no longer hears of it
-    private Task Complete(MqttPacket packet, CancellationToken cancellationToken)
+    private Task Complete(MqttPubCompPacket packet, CancellationToken cancellationToken)
     {
         Task completing;
+
+        // ! MQTTnet refuses a PUBREL of a Packet Identifier of 0 only as it writes this answer, which
+        // it is told done and which may wait behind a write its broker leaves unread: judged here, as
+        // it is read (MQTT 5.0 §2.2.1, spec 15.29)
+        if (packet.PacketIdentifier == 0)
+        {
+            guarded.Refused?.Invoke("a malformed packet: a Packet Identifier of 0");
+
+            return Task.CompletedTask;
+        }
 
         lock (_gate)
         {

@@ -3653,6 +3653,65 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         Assert.False(own.Adapter.IsLinked);
     }
 
+    /// <summary>Loses its MQTT link, or ends its stop, on a PUBREL of a Packet Identifier of 0, which no PUBCOMP answers.</summary>
+    [Fact]
+    public async Task Loses_its_MQTT_link_or_ends_its_stop_on_a_PUBREL_of_a_Packet_Identifier_of_0_no_DISCONNECT_spec_15_29()
+    {
+        // * its link up; its stop waiting for a message to be settled; a write its broker leaves unread;
+        // and a stop's DISCONNECT asked behind that write
+        foreach (var when in new[] { "up", "settling", "unread", "asked" })
+        {
+            await using var own = await LinkedTo((options) =>
+            {
+                return options with { Delivery = when is "unread" or "asked" ? BrokerDelivery.AtMostOnce : options.Delivery };
+            });
+            var stopping = Task.CompletedTask;
+            Task unwritten = Task.CompletedTask;
+            var isStopping = when is "settling" or "asked";
+
+            if (when == "settling")
+            {
+                await own.Link.Send(PublishOf((string.Join('/', Inbox), [7], 9)));
+                await Until(() => { return !own.Messages.IsEmpty; });
+            }
+            else if (when is "unread" or "asked")
+            {
+                own.Link.Pause();
+                (_, unwritten) = await StalledOf(own.Adapter);
+            }
+
+            if (isStopping)
+            {
+                stopping = own.Adapter.Stop();
+                await StillPending(stopping);
+            }
+
+            var handedOn = own.Messages.Count;
+
+            // * a PUBLISH to its inbox behind it in one write, never handed on
+            await own.Link.Write([0x62, 0x02, 0x00, 0x00, .. EncodedOf(PublishOf((string.Join('/', Inbox), [7], 10)))]);
+            await stopping.WaitAsync(AtOnce, Cancelled);
+            await Until(() => { return isStopping || !own.Downs.IsEmpty; }, AtOnce);
+            Assert.False(own.Adapter.IsLinked);
+            own.Link.Resume();
+            await own.Link.Closed.WaitAsync(Patience, Cancelled);
+            Assert.True(await own.Link.IsClosedWithin(AtOnce));
+
+            if (when == "unread")
+            {
+                Assert.Equal("the link of ada went down: its broker sent a malformed packet: a Packet Identifier of 0", Assert.IsType<IOException>(await FailureOf(() => { return unwritten; })).Message);
+            }
+
+            await Task.WhenAny(unwritten).WaitAsync(Patience, Cancelled);
+            Assert.Equal(isStopping ? [] : [new BrokerDown()], own.Downs);
+            Assert.Equal(handedOn, own.Messages.Count);
+            Assert.All(own.Link.Packets, (packet) =>
+            {
+                Assert.True(packet is MqttConnectPacket or MqttPublishPacket, $"{packet}");
+            });
+        }
+    }
+
     /// <summary>Loses its MQTT link where a write is cancelled that its caller did not cancel, as a socket ended under it does.</summary>
     [Fact]
     public async Task Loses_its_MQTT_link_where_a_write_is_cancelled_that_its_caller_did_not_cancel()

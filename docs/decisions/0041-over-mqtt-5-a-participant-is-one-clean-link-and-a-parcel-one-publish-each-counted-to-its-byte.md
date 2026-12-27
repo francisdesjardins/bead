@@ -190,17 +190,17 @@ its broker's bytes are unread as it closes, or come after it. Past a stop's boun
 transport, or at such an end, a broker that still writes can then lose what it has not read: on
 Windows all of it, on Linux its last part, a stop's DISCONNECT among it, its will then published. A
 broker that reads as it goes loses nothing of a stop. Ending the writing first does not prevent that
-loss. Over TCP too, no packet begins once the link is lost: one written behind a PUBLISH that loss
-cut short would be read as the rest of its payload. The TypeScript adapter destroys its stream
-there, and the Rust writer drops what it holds. MQTTnet holds a PUBCOMP, a PINGREQ or a stop's
-DISCONNECT past that loss, so the C# adapter seals the link's stream before it cuts that PUBLISH. On
-C#, a publication its link's loss cuts short fails with that loss, once the down is told. MQTTnet
-ends its client only as a read fails, so where the write of a publication or of a PUBCOMP failed and
-nothing the link reads tells its end within one `connectTimeout`, the adapter ends the link itself,
-unless its stop is under way, whose own bounds end it. What it reads after its DISCONNECT is written
-ends nothing, on every side: the TypeScript adapter's guard drops it ahead of MQTT.js, which would
-destroy its stream on a Topic Alias, a PUBREL, a second CONNACK or an AUTH. Brokers other than
-Mosquitto are to be tried.
+loss. Over TCP too, in clear or under TLS, no packet begins once the link is lost: one written
+behind a PUBLISH that loss cut short would be read as the rest of its payload. The TypeScript
+adapter destroys its stream there, and the Rust writer drops what it holds. MQTTnet holds a PUBCOMP,
+a PINGREQ or a stop's DISCONNECT past that loss, so the C# adapter seals the link's stream before it
+cuts that PUBLISH. On C#, a publication its link's loss cuts short fails with that loss, once the
+down is told. MQTTnet ends its client only as a read fails, so where the write of a publication or
+of a PUBCOMP failed and nothing the link reads tells its end within one `connectTimeout`, the
+adapter ends the link itself, unless its stop is under way, whose own bounds end it. What it reads
+after its DISCONNECT is written ends nothing, on every side: the TypeScript adapter's guard drops it
+ahead of MQTT.js, which would destroy its stream on a Topic Alias, a PUBREL, a second CONNACK or an
+AUTH. Brokers other than Mosquitto are to be tried.
 
 **A participant's stop lets each name it serves go first** (spec 15.18, 15.21, 15.24, 15.27): in its
 turn it hands its adapter one UNSUBSCRIBE of each name its link holds or asked, each kept wanted for
@@ -266,25 +266,25 @@ stop's DISCONNECT is asked is answered ([MQTT-3.14.4-1]): MQTT.js and MQTTnet an
 themselves, so the TypeScript adapter withholds it in MQTT.js's `handleMessage`, by a store that
 keeps nothing of a dropped message, and the C# one drops that PUBCOMP before it reaches its channel.
 MQTTnet reads nothing while it awaits a PUBCOMP's write, so the C# adapter tells it each one done as
-it is asked: a broker that has stopped reading is still heard, its DISCONNECT among the rest. A packet past its own bound, or one
-its client cannot read, closes its
-network connection with no DISCONNECT, on every side, in every phase until its adapter's stop has
-written its own: its start failed before its CONNACK, its link lost once established, that stop
-ended where it stopped. Read once that DISCONNECT is written, the packet is dropped and ends
-nothing. A packet its
-client cannot read is also, on every side, a PUBACK, a SUBACK or an UNSUBACK of a Reason Code under
-0x80 its packet's table does not name, or a SUBACK or an UNSUBACK whose count of codes is not one,
-awaited or not, a packet whose first byte is not one of the seventeen the group `mqttFirstBytes` has a
-client read, an AUTH among them, and a CONNACK whose reserved flags are not 0. The TypeScript
-adapter's guard judges them on MQTT.js's stream ahead of its parser, the C# adapter in its guard on
-MQTTnet's channel and at its packet inspector, before MQTTnet decodes, and the Rust side in its
-reader, the count of codes in its adapter. What each side's client refuses in a packet's body parts
-them in rows of Differences. **Its broker's DISCONNECT ends its link as it is read whole**, by its
-Reason Code alone, whether or not that broker closes behind it (MQTT 5.0 §3.14.4), and a message its
-application has not settled holds none of that back: MQTT.js reads nothing behind such a message, so
-the TypeScript adapter lets each it holds go, unacknowledged, and every message and PUBACK read
-before that DISCONNECT is handled. A text WebSocket message ends it too
-([MQTT-6.0.0-1]), closed with 1000, a row of "Leveled down".
+it is asked: a broker that has stopped reading is still heard, its DISCONNECT among the rest.
+MQTTnet refuses a PUBREL of a Packet Identifier of 0 only as it writes that PUBCOMP, so the C#
+adapter judges it as it is read (MQTT 5.0 §2.2.1). A packet past its own bound, or one its client
+cannot read, closes its network connection with no DISCONNECT, on every side, in every phase until
+its adapter's stop has written its own: its start failed before its CONNACK, its link lost once
+established, that stop ended where it stopped. Read once that DISCONNECT is written, the packet is
+dropped and ends nothing. A packet its client cannot read is also, on every side, a PUBACK, a SUBACK
+or an UNSUBACK of a Reason Code under 0x80 its packet's table does not name, or a SUBACK or an
+UNSUBACK whose count of codes is not one, awaited or not, a packet whose first byte is not one of
+the seventeen the group `mqttFirstBytes` has a client read, an AUTH among them, and a CONNACK whose
+reserved flags are not 0. The TypeScript adapter's guard judges them on MQTT.js's stream ahead of
+its parser, the C# adapter in its guard on MQTTnet's channel and at its packet inspector, before
+MQTTnet decodes, and the Rust side in its reader, the count of codes in its adapter. What each
+side's client refuses in a packet's body parts them in rows of Differences. **Its broker's
+DISCONNECT ends its link as it is read whole**, by its Reason Code alone, whether or not that broker
+closes behind it (MQTT 5.0 §3.14.4), and a message its application has not settled holds none of
+that back: MQTT.js reads nothing behind such a message, so the TypeScript adapter lets each it holds
+go, unacknowledged, and every message and PUBACK read before that DISCONNECT is handled. A text
+WebSocket message ends it too ([MQTT-6.0.0-1]), closed with 1000, a row of "Leveled down".
 
 **Every bound is counted to the byte by one formula** (spec 15.30): `S = 1 + v(R) + R`,
 `R = 2 + T + Q + v(P) + P + N`, a Message Expiry Interval's five bytes counted whatever the
@@ -1209,6 +1209,23 @@ Judged: the third round's revised design and rationale; its C# form's `MqttPacke
 (`ReceivingAdapter`, its PUBCOMPs and the DISCONNECT behind them), over `mqtt`, `mqtts`, `ws` and
 `wss`, on Windows and Linux; MQTTnet 5.2.0 and MQTT.js 5.18.1; Mosquitto 2.1.2; the TypeScript and
 Rust sides against the same scripted brokers. The dissent was `claude-opus-5-6` at xhigh effort.
+
+### On what an MQTT 5 link refuses, the fifth round
+
+The dissent attacked the C# seal, under TLS too, its place as the link ends, and what follows a
+PUBCOMP that fails. The seal held in every run. Its three objections are accepted, none of them
+grave.
+
+| Objection                                                                                                            | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| On C#, a PUBREL of a Packet Identifier of 0 no longer ends the link: it stays up, answers nothing and tells nothing. | **Accepted**, revises round 4, whose `Completed` left every failure but a write's to the end of the link. Verified on Windows and Linux: still linked 6 to 9 s later, where 0.20.0 loses that link, and a stop under way ends 2 s later. MQTTnet reads that packet and refuses its Packet Identifier only as it writes the PUBCOMP, which it is told done. The dissent's remedy, a catch where that write fails, still leaves the link up where the PUBCOMP waits behind a write the broker leaves unread, and drops it unheard once the stop asked its DISCONNECT. The adapter now judges the Packet Identifier as MQTTnet asks the PUBCOMP, before any write: its link lost or its stop ended, no DISCONNECT, and no message behind it handed on. The test is `Loses_its_MQTT_link_or_ends_its_stop_on_a_PUBREL_of_a_Packet_Identifier_of_0_no_DISCONNECT_spec_15_29`. |
+| The joined message is said to come over TCP in clear alone.                                                          | **Accepted.** Verified with the seal taken out and the client let go of late. On Windows, under TLS 1.2 and TLS 1.3, the broker decrypted the PUBCOMP, and a stop's DISCONNECT behind it, as the end of the cut PUBLISH in 24 runs of 24. On Linux the cut falls inside a TLS record: one or two records came behind it in 24 runs of 24, and the broker decrypted none. With the seal, nothing came behind the cut on either system. The CHANGELOG no longer limits it to TCP.                                                                                                                                                                                                                                                                                                                                                                                          |
+| What the C# adapter pays to follow each PUBCOMP was not measured.                                                    | **Accepted**, with other figures for the time. Verified with 200,000 PUBCOMPs the broker leaves unread: 194 to 198 MB held against 146 to 149 MB without it, and a stop bounded at 2 s ends in 2.7 to 3.2 s against 2.5 to 2.8 s. With 65,535, the most Packet Identifiers a broker can have open, it is 63 MB against 47 MB and at most 0.2 s more. All of it comes back once the link ended. No code changes.                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+
+Judged: the fourth round's C# form, its `MqttDialing.cs` (`LinkStream.Seal`), its
+`MqttPacketGuard.cs` (`Completing`) and its `MqttBrokerAdapter.cs` (`End`, `Completed`,
+`Unwritten`), with its two tests, over `mqtt` and `mqtts`, on Windows and Linux, against scripted
+brokers; MQTTnet 5.2.0. The dissent was `claude-opus-5-6` at xhigh effort.
 
 ### On an MQTT 5 stop's DISCONNECT after a packet its client cannot read
 
