@@ -643,7 +643,7 @@ public sealed class MemoryBrokerAdapter : IBrokerAdapter
             _broker.Route((will, false));
         }
 
-        Down?.Invoke(down);
+        ListenerGuard.Dropping.Tell(Down, down);
     }
 
     /// <summary>The subscription it holds to <paramref name="topic"/>'s key, or none.</summary>

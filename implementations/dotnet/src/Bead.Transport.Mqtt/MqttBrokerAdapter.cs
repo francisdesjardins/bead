@@ -720,14 +720,19 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     {
         lock (_gate)
         {
+            if (sent is MqttPublishPacket or MqttSubscribePacket)
+            {
+                link.Requests++;
+            }
+
             if (sent is MqttPublishPacket { QualityOfServiceLevel: MqttQualityOfServiceLevel.AtMostOnce })
             {
                 // * never answered: its refusal may come at any time after it
-                link.IsRefusalDoubtful = true;
+                link.FirstUnanswerable = Math.Min(link.FirstUnanswerable, link.Requests);
             }
             else if (sent is MqttPublishPacket publish)
             {
-                link.Publishing.Add(publish.PacketIdentifier);
+                link.Publishing[publish.PacketIdentifier] = link.Requests;
             }
 
             if (sent is not MqttSubscribePacket packet)
@@ -739,6 +744,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
             {
                 if (packet.TopicFilters.Any((filter) => { return filter.Topic == held.Filter; }))
                 {
+                    held.Place = link.Requests;
                     link.Unanswered[packet.PacketIdentifier] = (key, held);
                 }
             }
@@ -787,14 +793,18 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
     // * a DISCONNECT of 0x87, a request not authorized: its broker's answer to each SUBSCRIBE it
     // leaves without a SUBACK, unless another request may be what it refuses (MQTT 5.0 §3.14.2.1, spec
-    // 15.27). It names none: of several, any may be the one
+    // 15.27), a publication sent before the first of them say: its broker answers a SUBSCRIBE before it
+    // ends the link for what is behind it. It names none: of several, any may be the one
     private void RefusedByEnd(Link link, Exception ending)
     {
         List<Held> unanswered;
 
         lock (_gate)
         {
-            unanswered = link.IsStopping || link.IsRefusalDoubtful || link.IsRefusalTold || link.Publishing.Count > 0 ? [] : [.. link.Unanswered.Values.Select((asked) => { return asked.Held; })];
+            var first = link.Unanswered.Values.Select((asked) => { return asked.Held.Place; }).DefaultIfEmpty(long.MaxValue).Min();
+            var isDoubtful = link.IsRefusalTold || link.FirstUnanswerable < first || link.Publishing.Values.Any((place) => { return place < first; });
+
+            unanswered = link.IsStopping || isDoubtful ? [] : [.. link.Unanswered.Values.Select((asked) => { return asked.Held; })];
         }
 
         foreach (var held in unanswered)
@@ -1038,6 +1048,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     public async Task Stop()
     {
         Link? link;
+        Link? lost;
         Task? asked;
         var life = CancellationToken.None;
         var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1046,6 +1057,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         lock (_gate)
         {
             link = _link is { IsEnded: false } up ? up : null;
+            lost = link is null ? _link : null;
             asked = link?.Stopping;
 
             if (link is not null && asked is null)
@@ -1063,6 +1075,13 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
         if (link is null)
         {
+            // ! a link lost whose down is still being told: its participant, started again behind this
+            // stop, would take that down for its next link's
+            if (lost is not null)
+            {
+                await Quietly(lost.Told.Task.WaitAsync(_options.ConnectTimeout, _platform));
+            }
+
             return;
         }
 
@@ -2141,12 +2160,11 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         {
             if (wasUp && down is not null && !link.IsStopping)
             {
-                Down?.Invoke(down);
+                ListenerGuard.Dropping.Tell(Down, down);
             }
         }
         finally
         {
-            // ! whatever a listener of its own throws, which its caller meets
             link.Told.TrySetResult();
 
             foreach (var waiting in behind)
@@ -2206,6 +2224,9 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
         // what its caller awaits, failed by its broker's refusal as that is read
         public TaskCompletionSource Answer { get; } = answer;
+
+        // its SUBSCRIBE's place among its link's requests, once sent
+        public long Place { get; set; }
     }
 
     // one incarnation: its client, what ends with it, its quota and bounds, and the filters it
@@ -2239,15 +2260,18 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
         public Dictionary<string, Held> Filters { get; } = new(StringComparer.Ordinal);
 
+        // the SUBSCRIBE and PUBLISH packets it sent, whose count places each in their order
+        public long Requests { get; set; }
+
         // each SUBSCRIBE whose SUBACK has not come, by its Packet Identifier
         public Dictionary<ushort, (string Key, Held Held)> Unanswered { get; } = [];
 
-        // each PUBLISH of QoS 1 whose PUBACK has not come, by its Packet Identifier
-        public HashSet<ushort> Publishing { get; } = [];
+        // the place of each PUBLISH of QoS 1 whose PUBACK has not come, by its Packet Identifier
+        public Dictionary<ushort, long> Publishing { get; } = [];
 
-        // ! whether it sent a publication of QoS 0, which nothing answers and its broker may refuse at
-        // any time: a DISCONNECT of 0x87 is then no word on its subscriptions
-        public bool IsRefusalDoubtful { get; set; }
+        // ! the place of its first publication of QoS 0, which nothing answers and its broker may refuse
+        // at any time: a DISCONNECT of 0x87 is then no word on a subscription asked behind it
+        public long FirstUnanswerable { get; set; } = long.MaxValue;
 
         // whether the last acknowledgement read was of 0x87, so that a DISCONNECT of 0x87 behind it says
         // again what that one refused

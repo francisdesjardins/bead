@@ -4085,20 +4085,24 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 reported.Enqueue(reason.Message);
             };
 
-            var starting = server.Start();
+            var linking = participant.Start();
             var first = await script.Link();
 
             await first.Send(ScriptedLink.ConnAck());
             await SubAckOf((first, 1));
-            await first.Next<MqttSubscribePacket>();
+            await linking.WaitAsync(Patience, Cancelled);
 
-            // * an OPEN to a name it may not reach, as its own name awaits its SUBACK
+            // * an OPEN to a name it may not reach, ahead of its own name's SUBSCRIBE
             await using var client = participant.Client();
             var connecting = Record.ExceptionAsync(() =>
             {
                 return client.Connect(new BrokerTransportClientConnectOptions { Server = "forbidden", CancellationToken = Cancelled });
             });
             var identifier = (await first.Next<MqttPublishPacket>()).PacketIdentifier;
+            var starting = server.Start();
+
+            await first.Next<MqttSubscribePacket>();
+
             byte[] acknowledged = isAcknowledged ? [0x40, 3, (byte)(identifier >> 8), (byte)identifier, 0x87] : [];
 
             await first.Write([.. acknowledged, 0xE0, 2, 0x87, 0]);
@@ -4118,6 +4122,132 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             Assert.Equal(["interop"], participant.Names);
             Assert.Empty(reported);
         }
+    }
+
+    /// <summary>Takes a DISCONNECT for the refusal of the name left unanswered, whatever was published behind its SUBSCRIBE.</summary>
+    [Fact]
+    public async Task Refuses_a_name_by_a_DISCONNECT_of_0x87_whatever_its_participant_published_behind_its_SUBSCRIBE_spec_15_21_15_27()
+    {
+        foreach (var delivery in new[] { BrokerDelivery.AtLeastOnce, BrokerDelivery.AtMostOnce })
+        {
+            await using var script = MqttScript.Start();
+            await using var participant = new BrokerParticipant(new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, Delivery = delivery }), new BrokerParticipantOptions
+            {
+                Heartbeat = Timeout.InfiniteTimeSpan,
+                Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.FromMilliseconds(50)) },
+            });
+            var starting = participant.Server(new BrokerTransportServerOptions { Names = ["admin"] }).Start();
+            var first = await script.Link();
+
+            await first.Send(ScriptedLink.ConnAck());
+            await SubAckOf((first, 1));
+            await first.Next<MqttSubscribePacket>();
+
+            await using var client = participant.Client();
+            var connecting = Record.ExceptionAsync(() =>
+            {
+                return client.Connect(new BrokerTransportClientConnectOptions { Server = "elsewhere", CancellationToken = Cancelled });
+            });
+
+            await first.Next<MqttPublishPacket>();
+            await first.Write([0xE0, 2, 0x87, 0]);
+            first.EndWriting();
+
+            var refused = await Record.ExceptionAsync(() =>
+            {
+                return starting.WaitAsync(Patience, Cancelled);
+            });
+
+            Assert.Equal("the broker of ada refused the subscription to bead/s/admin: DISCONNECT 0x87, Not authorized", refused?.Message);
+            Assert.NotNull(await connecting.AsTask().WaitAsync(Patience, Cancelled));
+
+            var second = await script.Link();
+
+            await second.Send(ScriptedLink.ConnAck());
+            await SubAckOf((second, 1));
+            await Until(() =>
+            {
+                return participant.IsLinked;
+            });
+            Assert.Empty(participant.Names);
+        }
+    }
+
+    /// <summary>Links again at a start behind a stop, both asked while its last link's down is told to another listener.</summary>
+    [Fact]
+    public async Task Stays_linked_at_a_start_behind_a_stop_asked_while_its_last_link_s_down_is_being_told_spec_15_24()
+    {
+        var adapter = AdapterOf();
+        var heard = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var told = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var returned = new ManualResetEventSlim();
+
+        // * one of the application's own, heard ahead of its participant's, which takes its time
+        adapter.Down += (_) =>
+        {
+            heard.TrySetResult();
+            returned.Wait(TimeSpan.FromMilliseconds(500));
+        };
+
+        await using var participant = new BrokerParticipant(adapter, new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan });
+
+        // * heard behind its participant's: that down was told to it
+        adapter.Down += (_) =>
+        {
+            told.TrySetResult();
+        };
+
+        var starting = participant.Start();
+        var first = await _script.Link();
+
+        await first.Send(ScriptedLink.ConnAck());
+        await SubAckOf((first, 1));
+        await starting.WaitAsync(Patience, Cancelled);
+        first.Cut();
+        await heard.Task.WaitAsync(Patience, Cancelled);
+        await participant.Stop().WaitAsync(Patience, Cancelled);
+
+        var again = participant.Start();
+        var second = await _script.Link();
+
+        await second.Send(ScriptedLink.ConnAck());
+        await SubAckOf((second, 1));
+        await again.WaitAsync(Patience, Cancelled);
+        returned.Set();
+        await told.Task.WaitAsync(Patience, Cancelled);
+        await Task.Delay(300, Cancelled);
+        Assert.Equal((true, true), (participant.IsLinked, adapter.IsLinked));
+    }
+
+    /// <summary>Tells its down to each listener, so that its participant links again though one ahead of it throws.</summary>
+    [Fact]
+    public async Task Tells_its_down_to_each_of_its_listeners_though_one_throws_its_participant_linked_again_spec_15_24()
+    {
+        var adapter = AdapterOf();
+
+        adapter.Down += (_) =>
+        {
+            throw new InvalidOperationException("a listener that throws");
+        };
+
+        await using var participant = new BrokerParticipant(adapter, new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan });
+        var starting = participant.Start();
+        var first = await _script.Link();
+
+        await first.Send(ScriptedLink.ConnAck());
+        await SubAckOf((first, 1));
+        await starting.WaitAsync(Patience, Cancelled);
+        first.Cut();
+
+        var second = await _script.Link();
+
+        await second.Send(ScriptedLink.ConnAck());
+        await SubAckOf((second, 1));
+        await Until(() =>
+        {
+            return participant.IsLinked;
+        });
+        Assert.Equal((true, true), (participant.IsLinked, adapter.IsLinked));
     }
 
     /// <summary>Takes a DISCONNECT behind answered publications for the refusal of the name left unanswered.</summary>

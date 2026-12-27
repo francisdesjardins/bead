@@ -993,6 +993,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     public async Task Stop()
     {
         Incarnation? link;
+        Incarnation? lost;
         Task? asked;
         var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // ! the link's end, its message alone: what waits on it fails with an IOException that carries it
@@ -1002,6 +1003,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         lock (_gate)
         {
             link = _link is { IsEnded: false } up ? up : null;
+            lost = link is null ? _link : null;
             asked = _link?.Stopping;
 
             if (link is not null && asked is null)
@@ -1039,6 +1041,20 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
         if (link is null)
         {
+            // ! a link lost whose down is still being told: its participant, started again behind this
+            // stop, would take that down for its next link's
+            if (lost is not null)
+            {
+                try
+                {
+                    await lost.Told.Task.WaitAsync(_options.ConnectTimeout, _platform);
+                }
+                catch (TimeoutException)
+                {
+                    // a listener that never returns: its stop settles all the same
+                }
+            }
+
             return;
         }
 
@@ -2277,14 +2293,13 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         {
             if (wasUp && down is not null && !link.IsStopping)
             {
-                Down?.Invoke(down);
+                ListenerGuard.Dropping.Tell(Down, down);
             }
         }
         finally
         {
             link.Told.TrySetResult();
 
-            // ! whatever a listener of its own throws, which its caller meets
             try
             {
                 link.Life.Cancel();

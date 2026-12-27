@@ -3545,6 +3545,69 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         }
     }
 
+    /// <summary>Links again at a start behind a stop, both asked while its last link's down is told to another listener.</summary>
+    [Fact]
+    public async Task Stays_linked_at_a_start_behind_a_stop_asked_while_its_last_link_s_down_is_being_told_spec_15_24()
+    {
+        var adapter = AdapterOf();
+        var heard = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var told = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var returned = new ManualResetEventSlim();
+
+        // * one of the application's own, heard ahead of its participant's, which takes its time
+        adapter.Down += (_) =>
+        {
+            heard.TrySetResult();
+            returned.Wait(TimeSpan.FromMilliseconds(500));
+        };
+
+        await using var participant = new BrokerParticipant(adapter, new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan });
+
+        // * heard behind its participant's: that down was told to it
+        adapter.Down += (_) =>
+        {
+            told.TrySetResult();
+        };
+
+        var starting = participant.Start();
+        var first = await _script.Connection();
+
+        await starting.WaitAsync(Patience, Cancelled);
+        first.Cut();
+        await heard.Task.WaitAsync(Patience, Cancelled);
+        await participant.Stop().WaitAsync(Patience, Cancelled);
+        await participant.Start().WaitAsync(Patience, Cancelled);
+        returned.Set();
+        await told.Task.WaitAsync(Patience, Cancelled);
+        await Task.Delay(300, Cancelled);
+        Assert.Equal((true, true), (participant.IsLinked, adapter.IsLinked));
+    }
+
+    /// <summary>Tells its down to each listener, so that its participant links again though one ahead of it throws.</summary>
+    [Fact]
+    public async Task Tells_its_down_to_each_of_its_listeners_though_one_throws_its_participant_linked_again_spec_15_24()
+    {
+        var adapter = AdapterOf();
+
+        adapter.Down += (_) =>
+        {
+            throw new InvalidOperationException("a listener that throws");
+        };
+
+        await using var participant = new BrokerParticipant(adapter, new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan });
+        var starting = participant.Start();
+        var first = await _script.Connection();
+
+        await starting.WaitAsync(Patience, Cancelled);
+        first.Cut();
+        await _script.Connection();
+        await Until(() =>
+        {
+            return participant.IsLinked;
+        });
+        Assert.Equal((true, true), (participant.IsLinked, adapter.IsLinked));
+    }
+
     /// <summary>Refuses what is asked of a link AMQP.Net Lite knows closed once that link's down is told, never before.</summary>
     [Fact]
     public async Task Refuses_what_is_asked_of_an_AMQP_link_its_library_knows_closed_once_its_down_is_told_spec_15_21_15_24()
