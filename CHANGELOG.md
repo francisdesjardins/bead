@@ -9,6 +9,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- An HTTP answer that waits past its deadline takes with it each other answer its connection still
+  writes (spec 15.7, 15.12): each `send` fails then, and each HTTP/2 stream is reset with
+  `INTERNAL_ERROR`. Each waited for a deadline of its own before, on a connection already closed. An
+  HTTP/2 session of one connection whose client reads nothing more is idle from its first drop, and
+  closes past `headersTimeout` as an idle one does. A session that several connections share, and a
+  gateway's, still lose their answers one after another.
+- On the Rust side, an answer late at an HTTP/2 window of exactly 0, a gateway's among them, no longer
+  closes its session, with every other client on it. Its bytes are let go at its deadline, a gateway's
+  place and Bead connection with them, and its stream is reset once its window opens.
 - On the C# side, `HttpCaller` refuses a null value with an `ArgumentNullException` that names it,
   whatever its payload's encoding. A `json` or a `raw` one threw a `NullReferenceException`.
 - **Breaking:** the TypeScript side's optional peers start at the version its tests run: `ws`
@@ -199,6 +208,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On the Rust side, a gateway's response dropped past `maximumUnsentBytes` at an HTTP/2 window of
+  exactly 0 gives back its place and its Bead connection. A gateway that stops ends the HTTP/2 session or
+  the HTTP/1.1 connection of a response it still writes and its client leaves unread. Each was held until
+  the client went. A response given whole goes on until its client took it, or until its deadline.
+- On the Rust side, a server that stops lets the last answer an HTTP/2 session's socket still holds go
+  whole, at its pace, as it does over HTTP/1.1. The session closed 2 seconds after the stop, and what its
+  socket had not taken by then was lost.
+- On the TypeScript side, an HTTP/2 session in clear, a gateway's among them, whose client reads
+  nothing more ends as one under TLS does. Its socket stayed open until its client went.
 - On the TypeScript side, a client or a server built with its transport, `createWebSocketClient` or
   `createHTTPServer` say, gives its router the `intake` it is given. The option was accepted and had no
   effect.
