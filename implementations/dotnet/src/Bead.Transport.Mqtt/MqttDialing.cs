@@ -482,8 +482,8 @@ internal sealed class WebSocketClosings(TimeSpan closeTimeout) : IDisposable
 /// </summary>
 internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options, WebSocketChannelOptions settings) : IMqttChannel
 {
-    /// <summary>Told, once, a message of text, which ends its reads; none reads it as binary.</summary>
-    public Action<string>? Refused { get; init; }
+    /// <summary>Awaited, once, on a message of text, which ends its reads; none reads it as binary.</summary>
+    public Func<string, Task>? Refused { get; init; }
 
     // the subprotocol of MQTT over a WebSocket ([MQTT-6.0.0-3])
     private const string Subprotocol = "mqtt";
@@ -731,7 +731,7 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
 
             if (received.MessageType == WebSocketMessageType.Text && Refused is { } refused)
             {
-                refused("a text WebSocket message, which MQTT never sends");
+                await refused("a text WebSocket message, which MQTT never sends").ConfigureAwait(false);
 
                 return 0;
             }
