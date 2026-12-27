@@ -848,8 +848,9 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         var request = client.Services.GetRequest(WhoAmI, new RequestDependencies<string, string> { Serializer = Utf8 });
 
         var waiting = request("", null);
-        Assert.Contains("bead_client_call_started_total{rpc_method=\"1/whoami\"} 1", MetricsTests.CountsOf(registry));
         await asked.Task.WaitAsync(Patience, Cancelled);
+        Assert.False(waiting.IsCompleted);
+        Assert.Contains("bead_client_call_started_total{rpc_method=\"1/whoami\"} 1", MetricsTests.CountsOf(registry));
         clock.Advance(TimeSpan.FromMilliseconds(300));
         supplied.SetResult("ada");
         Assert.Equal("ada", await waiting.WaitAsync(Patience, Cancelled));
