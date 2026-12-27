@@ -41,9 +41,6 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     // a CONNECT's Keep Alive, a Two Byte Integer of seconds (MQTT 5.0 §3.1.2.10)
     private static readonly TimeSpan LongestKeepAlive = TimeSpan.FromSeconds(ushort.MaxValue);
 
-    // how often a Server Keep Alive shorter than its own is looked at, as MQTTnet looks at its own
-    private static readonly TimeSpan PingCheck = TimeSpan.FromMilliseconds(250);
-
     // MQTT 5.0 §3.2.2.2, Table 3-1: the name of each CONNACK Reason Code, code for code
     private static readonly FrozenDictionary<int, string> ConnAckNames = new Dictionary<int, string>
     {
@@ -349,6 +346,32 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
                     ReadsEnded(guarded);
                 }
             },
+            CaughtUp = () =>
+            {
+                return guarded is null ? Task.CompletedTask : CaughtUp(guarded);
+            },
+            Published = () =>
+            {
+                if (guarded is not null)
+                {
+                    Interlocked.Increment(ref guarded.Received);
+                }
+            },
+            PacketWritten = () =>
+            {
+                if (guarded is not null)
+                {
+                    Interlocked.Exchange(ref guarded.LastWritten, _platform.GetTimestamp());
+                }
+            },
+            KeepAlive = SecondsOf(_options.KeepAlive),
+            ServerKeepAlive = (seconds) =>
+            {
+                if (guarded is not null)
+                {
+                    guarded.ServerKeepAlive = seconds;
+                }
+            },
             Disconnecting = (token) =>
             {
                 return guarded is null ? Task.CompletedTask : BeforeDisconnect(guarded, token);
@@ -444,6 +467,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
                         return;
                     }
 
+                    KeepAlive(link);
                     returned.TrySetResult();
                 }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 connected = await connecting;
@@ -491,11 +515,6 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
                     link.IsSharedAvailable = connected.SharedSubscriptionAvailable;
                     link.IsUp = true;
                 }
-            }
-
-            if (!isEnded)
-            {
-                KeepServerKeepAlive((link, connected.ServerKeepAlive));
             }
         }
         catch (Exception reason)
@@ -1100,6 +1119,12 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         return delivery == BrokerDelivery.AtLeastOnce ? 1 : 0;
     }
 
+    // a Keep Alive in the whole seconds its CONNECT announces, rounded up, within a Two Byte Integer
+    private static ushort SecondsOf(TimeSpan keepAlive)
+    {
+        return (ushort)Math.Ceiling(keepAlive.TotalSeconds);
+    }
+
     // a life in whole seconds, rounded up, 1 at least, within a Four Byte Integer; none when none
     private static uint? SecondsOf(TimeSpan? life)
     {
@@ -1274,7 +1299,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
             .WithReceiveMaximum(ushort.MaxValue)
             .WithTopicAliasMaximum(0)
             .WithMaximumPacketSize((uint)_options.MaximumPacketSize)
-            .WithKeepAlivePeriod(TimeSpan.FromSeconds(Math.Ceiling(_options.KeepAlive.TotalSeconds)))
+            // * kept by its own timer alone, its CONNECT's set as it goes (ReceivingAdapter)
+            .WithNoKeepAlive()
             .WithRequestResponseInformation(false)
             .WithTimeout(_options.ConnectTimeout);
 
@@ -1403,33 +1429,16 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
             return Task.CompletedTask;
         };
-        link.Client.InspectPacketAsync += (inspected) =>
+        link.Client.InspectPacketAsync += async (inspected) =>
         {
-            if (inspected.Direction == MqttPacketFlowDirection.Outbound)
+            // ! judged whole, before MQTTnet decodes it, once what came before it was handed on: its
+            // end cancels what awaits it before MQTTnet hands that a code, whatever context its caller
+            // resumes on
+            if (inspected.Direction == MqttPacketFlowDirection.Inbound && MqttPackets.UnreadableOf(inspected.Buffer) is { } words)
             {
-                Interlocked.Exchange(ref link.LastSent, _platform.GetTimestamp());
-
-                return Task.CompletedTask;
-            }
-
-            // ! each PUBLISH counted as its receive loop reads it, in its connection's order, before
-            // MQTTnet queues it to hand on. MQTTnet queues each PUBLISH it decodes, whatever its
-            // topic or QoS, none dropped as a duplicate, and dispatches each to the one handler
-            // above while its link is up. It reads one it never dispatches only as its link ends, one
-            // it cannot decode among them, and that end settles what waits on the count
-            if (inspected.Buffer is [var header, ..] && header >> MqttPackets.PacketTypeShift == MqttPackets.Publish)
-            {
-                Interlocked.Increment(ref link.Received);
-            }
-
-            // ! judged whole, before MQTTnet decodes it: its end cancels what awaits it before
-            // MQTTnet hands that a code, whatever context its caller resumes on
-            if (MqttPackets.UnreadableOf(inspected.Buffer) is { } words)
-            {
+                await CaughtUp(link).ConfigureAwait(false);
                 Lost((link, new IOException($"the link of {Id} went down: its broker sent {words}")));
             }
-
-            return Task.CompletedTask;
         };
     }
 
@@ -1444,8 +1453,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
     // its broker's DISCONNECT, or another packet before its CONNACK, on MQTTnet's receive loop, its
     // network connection closed behind it or not (spec 15.26): its start failed, or its link ended,
-    // taken over on 0x8E, once each PUBLISH read before it was handed on
-    private async Task EndedBy(Link link, MqttPacketEnd end)
+    // taken over on 0x8E, its guard having waited for each PUBLISH read before it to be handed on
+    private Task EndedBy(Link link, MqttPacketEnd end)
     {
         var sent = end.Code is { } code ? MqttPackets.DisconnectOf(code) : "its broker sent another packet first";
 
@@ -1453,10 +1462,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
         {
             Lost((link, new IOException($"the link of {Id} ended before its CONNACK: {sent}")));
 
-            return;
+            return Task.CompletedTask;
         }
-
-        await CaughtUp(link).ConfigureAwait(false);
 
         // * once its stop's DISCONNECT is written, its broker's ends nothing: its connection's end does
         if (IsUnwritten(link))
@@ -1465,6 +1472,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
             End((link, down), new IOException(down.IsTakenOver ? $"the link of {Id} was taken over" : $"the link of {Id} was lost: {sent}"));
         }
+
+        return Task.CompletedTask;
     }
 
     // a packet its client cannot read (spec 15.29), on MQTTnet's receive loop, in every phase: its
@@ -1700,11 +1709,16 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     private async Task Acknowledge((Link Link, MqttApplicationMessageReceivedEventArgs Received) acknowledged, CancellationToken life)
     {
         var (link, received) = acknowledged;
+        var isFailed = false;
 
         try
         {
             // ! off its caller's context, which a stop never waits on
             await received.AcknowledgeAsync(life).ConfigureAwait(false);
+        }
+        catch (Exception reason) when (IsFailedWrite(reason))
+        {
+            isFailed = true;
         }
         catch (Exception reason) when (reason is not OutOfMemoryException)
         {
@@ -1723,6 +1737,12 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
         done?.TrySetResult();
         settled?.TrySetResult();
+
+        // * a write of it that fails ends its link, as a PUBCOMP's does
+        if (isFailed)
+        {
+            await Unwritten(link).ConfigureAwait(false);
+        }
     }
 
     // a message taken, to its participant
@@ -1767,84 +1787,101 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
             }));
     }
 
-    // a Server Keep Alive shorter than its own, its Keep Alive in force: a PINGREQ once nothing went
-    // for that long, on the system's clock, as the library's own timer runs ([MQTT-3.2.2-21]), and
-    // its link lost, no DISCONNECT, once that PINGREQ has had no PINGRESP for half of it, but once its
-    // stop asked its DISCONNECT (spec 15.26)
-    // ! MQTTnet works out the Server Keep Alive and pings on its own period all the same
-    // (MqttClient.cs 146-155, 1032): its own Keep Alive under 0 and under a longer one is MQTTnet's
-    // loop, which waits half its period for a PINGRESP; a bump re-reads it, and the twin of a Server
-    // Keep Alive of 0 or longer pins it
-    private void KeepServerKeepAlive((Link Link, ushort Seconds) kept)
+    // its Keep Alive in force, its own or a shorter Server Keep Alive ([MQTT-3.2.2-21]), in the whole
+    // seconds its CONNECT announces: a PINGREQ once no packet was written whole for that long (MQTT 5.0
+    // §3.1.2.10), and its link lost, no DISCONNECT, once that PINGREQ has had no PINGRESP for half of
+    // it, but once its stop asked its DISCONNECT (spec 15.26)
+    private void KeepAlive(Link link)
     {
-        var (link, seconds) = kept;
-        var serverKeepAlive = TimeSpan.FromSeconds(seconds);
-
-        if (seconds == 0 || serverKeepAlive >= TimeSpan.FromSeconds(Math.Ceiling(_options.KeepAlive.TotalSeconds)))
-        {
-            return;
-        }
-
-        var pinger = _platform.CreateTimer(
-            (_) =>
-            {
-                // ! once its stop asked its DISCONNECT, that stop's bounds hold the wait, and no
-                // PINGRESP is owed
-                if (link.IsEnded || link.IsDisconnecting || Interlocked.CompareExchange(ref link.IsPinging, 1, 0) != 0)
-                {
-                    return;
-                }
-
-                if (_platform.GetElapsedTime(Interlocked.Read(ref link.LastSent)) < serverKeepAlive)
-                {
-                    Interlocked.Exchange(ref link.IsPinging, 0);
-
-                    return;
-                }
-
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        using var deadline = new CancellationTokenSource(serverKeepAlive / 2, _platform);
-                        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(link.Life.Token, deadline.Token);
-
-                        try
-                        {
-                            await link.Client.PingAsync(waiting.Token);
-                        }
-                        // ! judged by its tokens, not by what it throws: MQTTnet's wait may end in
-                        // its own time-out as in a cancellation
-                        catch (Exception) when (deadline.IsCancellationRequested && !link.Life.IsCancellationRequested && !link.IsDisconnecting)
-                        {
-                            End((link, new BrokerDown()), new IOException($"the link of {Id} had no PINGRESP within half its Keep Alive"));
-                        }
-                    }
-                    catch (Exception reason) when (reason is not OutOfMemoryException)
-                    {
-                        // its link's end tells what failed
-                    }
-                    finally
-                    {
-                        Interlocked.Exchange(ref link.IsPinging, 0);
-                    }
-                });
-            },
-            null,
-            PingCheck,
-            PingCheck);
+        var own = TimeSpan.FromSeconds(SecondsOf(_options.KeepAlive));
+        var told = TimeSpan.FromSeconds(link.ServerKeepAlive);
+        var keepAlive = told > TimeSpan.Zero && told < own ? told : own;
 
         lock (_gate)
         {
             if (link.IsEnded)
             {
-                pinger.Dispose();
-
                 return;
             }
 
-            link.Pinger = pinger;
+            // ! made under its gate, which its callback takes: it finds itself its link's
+            link.Pinger = _platform.CreateTimer((_) =>
+            {
+                Idle(link, keepAlive);
+            }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         }
+
+        // * from its CONNECT, its last write yet, however long its CONNACK took
+        Idle(link, keepAlive);
+    }
+
+    // a Keep Alive's timer due: a PINGREQ where nothing was written for that long, and the timer again
+    // for what is left of it otherwise
+    private void Idle(Link link, TimeSpan keepAlive)
+    {
+        lock (_gate)
+        {
+            // ! once its stop asked its DISCONNECT, that stop's bounds hold the wait, and no PINGRESP
+            // is owed
+            if (link.IsEnded || link.IsDisconnecting)
+            {
+                return;
+            }
+
+            var left = keepAlive - _platform.GetElapsedTime(Interlocked.Read(ref link.LastWritten));
+
+            if (left > TimeSpan.Zero)
+            {
+                link.Pinger?.Change(TimeSpan.FromMilliseconds(Math.Ceiling(left.TotalMilliseconds)), Timeout.InfiniteTimeSpan);
+
+                return;
+            }
+        }
+
+        _ = Task.Run(() =>
+        {
+            return Ping(link, keepAlive);
+        });
+    }
+
+    // a PINGREQ and its PINGRESP within half its Keep Alive, then its timer again
+    private async Task Ping(Link link, TimeSpan keepAlive)
+    {
+        try
+        {
+            using var deadline = new CancellationTokenSource(keepAlive / 2, _platform);
+
+            try
+            {
+                using var waiting = CancellationTokenSource.CreateLinkedTokenSource(link.Life.Token, deadline.Token);
+
+                await link.Client.PingAsync(waiting.Token);
+            }
+            // ! judged by its tokens, not by what it throws: MQTTnet's wait may end in its own time-out
+            // as in a cancellation
+            catch (Exception) when (deadline.IsCancellationRequested && !link.Life.IsCancellationRequested)
+            {
+                if (!link.IsDisconnecting)
+                {
+                    End((link, new BrokerDown()), new IOException($"the link of {Id} had no PINGRESP within half its Keep Alive"));
+                }
+
+                return;
+            }
+        }
+        catch (Exception reason) when (IsFailedWrite(reason))
+        {
+            await Unwritten(link);
+
+            return;
+        }
+        catch (Exception reason) when (reason is not OutOfMemoryException)
+        {
+            // its link's end tells what failed
+            return;
+        }
+
+        Idle(link, keepAlive);
     }
 
     // a filter its broker holds no more, its link's no more, unless a later SUBSCRIBE of its topic
@@ -2001,10 +2038,11 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     // asked, by topic, each until its broker let it go
     private sealed class Link(IMqttClient client, TimeProvider platform)
     {
-        // what it last sent, on its adapter's platform clock
-        public long LastSent = platform.GetTimestamp();
+        // when the last packet of its was written whole, on its adapter's platform clock
+        public long LastWritten = platform.GetTimestamp();
 
-        public int IsPinging;
+        // its CONNACK's Server Keep Alive, in seconds; 0 where it names none
+        public ushort ServerKeepAlive { get; set; }
 
         // the PUBLISH packets its receive loop read, which MQTTnet dispatches from a queue of its
         // own, and those it dispatched; and what waits for it to dispatch each read before it, by

@@ -31,53 +31,6 @@ namespace Bead.Transport.Mqtt.Tests;
 public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 {
     [Fact]
-    public async Task Keeps_its_MQTT_link_while_publications_at_most_once_keep_its_blocked_send_busy()
-    {
-        var adapter = AdapterOf((options) =>
-        {
-            return options with { Delivery = BrokerDelivery.AtMostOnce, KeepAlive = TimeSpan.FromSeconds(2), ConnectTimeout = TimeSpan.FromSeconds(1) };
-        });
-        await using var adapterEnd = AdapterEnd.Of(adapter);
-        var (_, downs) = HeardOf(adapter);
-        var link = await LinkUp((adapter, _script));
-        var payload = new byte[1_048_576];
-        link.Pause();
-        var pending = Enumerable.Range(0, 64).Select((_) =>
-        {
-            return adapter.Publish(new BrokerPublication { Topic = Inbox, Payload = payload });
-        }).ToList();
-        var failures = pending.Select((publishing) =>
-        {
-            return Record.ExceptionAsync(() => { return publishing; }).AsTask();
-        }).ToList();
-        try
-        {
-            for (var index = 0; index < 16; index += 1)
-            {
-                var publishing = adapter.Publish(new BrokerPublication { Topic = Inbox, Payload = new byte[] { 7 } });
-                pending.Add(publishing);
-                failures.Add(Record.ExceptionAsync(() => { return publishing; }).AsTask());
-                await Task.Delay(150, Cancelled);
-            }
-
-            Assert.Contains(pending, (publishing) => { return !publishing.IsCompleted; });
-            Assert.DoesNotContain(pending, (publishing) => { return publishing.IsFaulted; });
-            Assert.True(adapter.IsLinked);
-            Assert.Empty(downs);
-            Assert.Empty(link.PacketsOf<MqttPingReqPacket>());
-        }
-        finally
-        {
-            // stopped while its peer reads nothing: its drain and its DISCONNECT are each bounded by
-            // its connectTimeout, where a resumed peer would first read the 64 MiB, at 2 MiB a second
-            // on Linux
-            await adapter.Stop().WaitAsync(Patience, Cancelled);
-            link.Resume();
-            await Task.WhenAll(failures).WaitAsync(Patience, Cancelled);
-        }
-    }
-
-    [Fact]
     public async Task Stops_an_MQTT_link_after_its_CONNACK_is_read_while_its_library_still_connects()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -327,6 +280,56 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             Assert.Equal(-1, came.AsSpan().IndexOf((byte[])[0xE0, 0x02, 0x00, 0x00]));
             await stopping.WaitAsync(Patience, Cancelled);
             Assert.Equal(isStopping ? [] : [new BrokerDown()], downs);
+        }
+    }
+
+    [Fact]
+    public async Task Hands_on_every_message_read_whole_before_its_broker_s_close_over_an_MQTT_WebSocket_whether_its_DISCONNECT_a_packet_its_client_cannot_read_or_nothing_comes_ahead_of_that_close_spec_15_26_15_29()
+    {
+        foreach (var end in (byte[][])[[0xE0, 0x01, 0x8B], [0x00, 0x00], []])
+        {
+            foreach (var isJoined in (bool[])[false, true])
+            {
+                using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                var adapter = WebSocketAdapterOf(listener);
+                await using var adapterEnd = AdapterEnd.Of(adapter);
+                var (messages, downs) = HeardOf(adapter);
+
+                adapter.Message += (message) =>
+                {
+                    message.Settle();
+                };
+
+                using var upgraded = await LinkedOf((adapter, listener));
+                var packets = new List<byte[]>();
+
+                foreach (var id in (byte[])[1, 2, 3])
+                {
+                    var payload = new byte[20_000];
+
+                    Array.Fill(payload, id);
+                    packets.Add(EncodedOf(PublishOf((string.Join('/', Inbox), payload, id))));
+                }
+
+                if (end.Length > 0)
+                {
+                    packets.Add(end);
+                }
+
+                // * each packet its own WebSocket message, or all in one, the close right behind
+                var sent = new List<byte>();
+
+                foreach (var packet in isJoined ? [packets.SelectMany((bytes) => { return bytes; }).ToArray()] : packets)
+                {
+                    sent.AddRange(FrameOf(packet));
+                }
+
+                await upgraded.Peer.GetStream().WriteAsync((byte[])[.. sent, .. CloseOf((1000, ""))], Cancelled);
+                await Until(() => { return !downs.IsEmpty; });
+                Assert.Equal([1, 2, 3], messages.Select((message) => { return (int)message.Payload.Span[0]; }));
+                await adapter.Stop();
+            }
         }
     }
 
@@ -1023,11 +1026,17 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             Assert.Empty(messages);
             if (isLost)
             {
-                link.End();
-                await Until(() =>
+                // * a publication given up, which waits for no message to be handed on
+                using var giving = new CancellationTokenSource();
+                var given = adapter.Publish(new BrokerPublication { Topic = Name, Payload = (byte[])[1], CancellationToken = giving.Token });
+
+                await link.Next<MqttPublishPacket>();
+                await giving.CancelAsync();
+                await FailureOf(() =>
                 {
-                    return !downs.IsEmpty;
+                    return given;
                 });
+                Assert.Single(downs);
             }
             else
             {
@@ -2376,6 +2385,25 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         await Stopping([]);
     }
 
+    /// <summary>Loses its link over an MQTT WebSocket within its Keep Alive and a half where its reads wait behind a ping and a frame its broker does not read.</summary>
+    [Fact]
+    public async Task Loses_its_link_over_an_MQTT_WebSocket_within_its_Keep_Alive_and_a_half_where_its_reads_wait_behind_a_ping_and_a_frame_its_broker_does_not_read()
+    {
+        await using var own = await WebSocketLinkOf((options) =>
+        {
+            return options with { Delivery = BrokerDelivery.AtMostOnce, KeepAlive = TimeSpan.FromSeconds(2) };
+        });
+
+        await HeldOf(own);
+
+        // * a ping, then a DISCONNECT its reads never reach: its Keep Alive alone tells its link's loss
+        await own.Stream.WriteAsync(Beat, Cancelled);
+        await Task.Delay(TimeSpan.FromMilliseconds(100), Cancelled);
+        await own.Stream.WriteAsync(FrameOf([0xE0, 0x01, 0x8E]), Cancelled);
+        await Until(() => { return !own.Downs.IsEmpty; }, TimeSpan.FromSeconds(4));
+        Assert.Equal([new BrokerDown()], own.Downs);
+    }
+
     /// <summary>Drops what it reads over an MQTT WebSocket once its DISCONNECT is written, a packet it cannot read among it.</summary>
     [Fact]
     public async Task Drops_what_it_reads_over_an_MQTT_WebSocket_once_its_DISCONNECT_is_written_a_packet_it_cannot_read_among_it()
@@ -2741,6 +2769,65 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             await GivenUp();
             await Reset();
         }
+    }
+
+    /// <summary>Settles each publication at most once left unwritten at its stop by what comes of it, taken as it is written and failed where its link ends first.</summary>
+    [Theory]
+    [InlineData(true, HeldPublications, RawBroker.HeldBytes)]
+    [InlineData(false, HeldPublications, RawBroker.HeldBytes)]
+    // * small ones, many to what its socket takes at once
+    [InlineData(false, 32_768, 1_024)]
+    public async Task Settles_each_publication_at_most_once_left_unwritten_at_its_stop_by_what_comes_of_it_taken_as_it_is_written_and_failed_where_its_link_ends_first_spec_15_24(bool isRead, int count, int size)
+    {
+        await using var own = await LinkedTo((options) =>
+        {
+            return options with { Delivery = BrokerDelivery.AtMostOnce, ConnectTimeout = isRead ? TimeSpan.FromSeconds(30) : TimeSpan.FromMilliseconds(500) };
+        });
+
+        own.Link.Pause();
+
+        var publishing = Enumerable.Range(0, count).Select((index) =>
+        {
+            return own.Adapter.Publish(PublicationOf((index, size)));
+        }).ToArray();
+        var stopping = own.Adapter.Stop();
+        // * the first byte of each one's payload, in their order
+        var indexes = Enumerable.Range(0, count).Select((index) => { return index % 256; });
+
+        await StillPending(stopping);
+
+        // * its broker reads on once its stop is asked, or never does
+        if (isRead)
+        {
+            own.Link.Resume();
+            Assert.All(await Task.WhenAll(publishing).WaitAsync(TimeSpan.FromSeconds(30), Cancelled), (published) => { Assert.Equal(BrokerPublished.Taken, published); });
+            await own.Link.Next<MqttDisconnectPacket>(TimeSpan.FromSeconds(30));
+            Assert.Equal(indexes, IndexesOf(own.Link));
+            own.Link.EndWriting();
+            await stopping.WaitAsync(Patience, Cancelled);
+        }
+        else
+        {
+            await stopping.WaitAsync(Patience, Cancelled);
+
+            var failures = await Task.WhenAll(publishing.Select((one) =>
+            {
+                return Record.ExceptionAsync(() => { return one.WaitAsync(Patience, Cancelled); }).AsTask();
+            }));
+            var taken = failures.TakeWhile((failure) => { return failure is null; }).Count();
+
+            Assert.True(taken < count);
+            Assert.All(failures.Skip(taken), (failure) => { Assert.Equal("the link of ada stopped", Assert.IsType<IOException>(failure).Message); });
+
+            // * none told failed was read whole, but the one its socket was writing
+            own.Link.Resume();
+            await own.Link.Closed.WaitAsync(Patience, Cancelled);
+            Assert.InRange(IndexesOf(own.Link).Count, taken, taken + 1);
+            Assert.Equal(indexes.Take(taken), IndexesOf(own.Link).Take(taken));
+        }
+
+        await Task.Delay(Moment, Cancelled);
+        Assert.Empty(own.Downs);
     }
 
     /// <summary>Ends its connection over MQTT over TCP at its connect timeout where its DISCONNECT is still unwritten, or at once where its link is lost first.</summary>
@@ -3635,9 +3722,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         Assert.False(own.Adapter.IsLinked);
     }
 
-    /// <summary>Loses its MQTT link where a PUBCOMP of its library's fails and nothing it reads tells that end.</summary>
-    [Fact]
-    public async Task Loses_its_MQTT_link_where_a_PUBCOMP_of_its_library_s_fails_and_nothing_it_reads_tells_that_end()
+    /// <summary>Loses its MQTT link where a PUBCOMP of its library's or a PUBACK fails and nothing it reads tells that end.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Loses_its_MQTT_link_where_a_PUBCOMP_of_its_library_s_or_a_PUBACK_fails_and_nothing_it_reads_tells_that_end(bool isCompleting)
     {
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
         var connectTimeout = TimeSpan.FromMilliseconds(500);
@@ -3652,11 +3741,24 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         Assert.NotNull(streams.Connected);
         streams.Connected.Seal();
 
-        await own.Link.Write([0x62, 0x02, 0x00, 0x07]);
+        if (isCompleting)
+        {
+            await own.Link.Write([0x62, 0x02, 0x00, 0x07]);
+        }
+        else
+        {
+            await own.Link.Send(PublishOf((string.Join('/', Inbox), [7], 8)));
+            await Until(() => { return !own.Messages.IsEmpty; });
+            Assert.Single(own.Messages).Settle();
+        }
+
         Assert.Contains(connectTimeout, await clock.UntilArmed(connectTimeout, Patience));
         await clock.Advance(connectTimeout - TimeSpan.FromMilliseconds(1));
+
+        var handed = own.Messages.Count;
+
         await own.Link.Send(PublishOf((string.Join('/', Inbox), [7], 9)));
-        await Until(() => { return !own.Messages.IsEmpty; });
+        await Until(() => { return own.Messages.Count > handed; });
         Assert.Empty(own.Downs);
 
         await clock.Advance(TimeSpan.FromMilliseconds(1));
@@ -3979,7 +4081,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     /// <summary>Loses its link where its broker reads nothing under a steady flow at most once its Keep Alive counted from what was written.</summary>
-    [Fact(Skip = "divergence: a blocked writer gives no Keep Alive loss within five seconds")]
+    [Fact]
     public async Task Loses_its_link_where_its_broker_reads_nothing_under_a_steady_flow_at_most_once_its_Keep_Alive_counted_from_what_was_written()
     {
         var adapter = AdapterOf((options) =>
@@ -4002,7 +4104,6 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             while (downs.IsEmpty && started.Elapsed < Patience)
             {
                 publishing.Add(adapter.Publish(new BrokerPublication { Topic = Inbox, Payload = (byte[])[1] }));
-                // real I/O and MQTTnet's Keep Alive run on the platform's clock
                 await Task.Delay(200, Cancelled);
             }
             Assert.Equal([new BrokerDown()], downs);
@@ -5015,6 +5116,81 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             await starting.WaitAsync(TimeSpan.FromSeconds(10), Cancelled);
             Assert.Equal(["link up", "link down"], told);
             Assert.Empty(reported);
+        }
+    }
+
+    [Fact]
+    public async Task Counts_its_first_Keep_Alive_from_its_CONNECT_however_long_its_CONNACK_takes_spec_15_26()
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var adapter = AdapterOf((options) =>
+        {
+            return options with { KeepAlive = TimeSpan.FromSeconds(2), Platform = clock };
+        });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var starting = adapter.Start();
+        var link = await _script.Link();
+
+        await Task.Delay(TimeSpan.FromMilliseconds(20), Cancelled);
+        await clock.Advance(TimeSpan.FromMilliseconds(1_500));
+        await link.Send(ScriptedLink.ConnAck());
+        await starting.WaitAsync(Patience, Cancelled);
+        await clock.Advance(TimeSpan.FromMilliseconds(499));
+        await Task.Delay(Moment, Cancelled);
+        Assert.Empty(link.PacketsOf<MqttPingReqPacket>());
+        await clock.Advance(TimeSpan.FromMilliseconds(1));
+        await link.Next<MqttPingReqPacket>(Patience);
+    }
+
+    [Fact]
+    public async Task Dates_its_Keep_Alive_from_the_last_packet_it_wrote_whatever_it_reads_and_takes_a_PINGRESP_alone_for_the_answer_to_its_PINGREQ_spec_15_26()
+    {
+        // * its own Keep Alive, then a shorter Server Keep Alive, the same timer
+        foreach (var (keepAlive, told) in new[] { (2, 0), (30, 2) })
+        {
+            var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+            var connAck = ScriptedLink.ConnAck();
+
+            connAck.ServerKeepAlive = (ushort)told;
+
+            await using var own = await LinkedTo((options) =>
+            {
+                return options with { Delivery = BrokerDelivery.AtMostOnce, KeepAlive = TimeSpan.FromSeconds(keepAlive), Platform = clock };
+            }, connAck);
+
+            Assert.Equal(keepAlive, own.Link.Connect.KeepAlivePeriod);
+
+            // * a publication each 1,500 ms, no answer to any: no PINGREQ
+            for (var index = 0; index < 4; index += 1)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(20), Cancelled);
+                await clock.Advance(TimeSpan.FromMilliseconds(1_500));
+                Assert.Equal(BrokerPublished.Taken, await own.Adapter.Publish(PublicationOf((index, 16))));
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(20), Cancelled);
+            await clock.Advance(TimeSpan.FromMilliseconds(1_999));
+            await Task.Delay(Moment, Cancelled);
+            Assert.Empty(own.Link.PacketsOf<MqttPingReqPacket>());
+
+            // * what it reads dates nothing: a message, then a PINGREQ 2,000 ms after its last write
+            await own.Link.Send(PublishOf((string.Join('/', Inbox), [7], 9)));
+            await Until(() => { return !own.Messages.IsEmpty; });
+            await clock.Advance(TimeSpan.FromMilliseconds(1));
+            await own.Link.Next<MqttPingReqPacket>(AtOnce);
+
+            // * a SUBACK is no PINGRESP
+            var subscribing = own.Adapter.Subscribe(Inbox);
+
+            await SubAckOf((own.Link, 1));
+            await subscribing.WaitAsync(Patience, Cancelled);
+            await clock.Advance(TimeSpan.FromMilliseconds(999));
+            await Task.Delay(Moment, Cancelled);
+            Assert.Empty(own.Downs);
+            await clock.Advance(TimeSpan.FromMilliseconds(1));
+            await Until(() => { return !own.Downs.IsEmpty; });
+            Assert.Equal([new BrokerDown()], own.Downs);
+            Assert.Empty(own.Link.PacketsOf<MqttDisconnectPacket>());
         }
     }
 
@@ -6582,67 +6758,119 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         Assert.Equal(["bead/i/ada", "bead/i/ada"], LetGoOf(link));
     }
 
-    // ! the tests of docs/support.md's row "What an MQTT 5 link lost on a packet its client cannot
-    // read hands on of what came before it in one read": each asserts what held 40 runs of 40, a
-    // PUBLISH before an UNSUBACK no request awaits handed on or not by the scheduler
     [Fact]
-    public async Task Hands_on_what_came_before_a_packet_its_client_cannot_read_in_one_read_as_far_as_its_side_does_spec_15_29()
+    public async Task Hands_on_what_came_before_a_packet_its_client_cannot_read_in_one_read_in_its_order_then_loses_its_link_spec_15_29()
     {
-        var adapter = AdapterOf();
-        await using var adapterEnd = AdapterEnd.Of(adapter);
-        var (messages, downs) = HeardOf(adapter);
-        byte[] property = [0x30, 0x0F, 0x00, 0x0A, .. Encoding.UTF8.GetBytes("bead/i/ada"), 0x02, 0x7F, 0x00];
+        // * an UNSUBACK of 0x01 no request awaits, judged at its inspector; a PUBLISH of property
+        // 0x7F, which MQTTnet refuses as it decodes it; a packet of type 0 and one past its Maximum
+        // Packet Size, its guard's; a PUBREL of a Packet Identifier of 0, judged as it is answered;
+        // and its connection's end
+        byte[][] unreadables =
+        [
+            [0xB0, 0x04, 0x77, 0x77, 0x00, 0x01],
+            [0x30, 0x0F, 0x00, 0x0A, .. Encoding.UTF8.GetBytes("bead/i/ada"), 0x02, 0x7F, 0x00],
+            [0x00, 0x00],
+            [0x30, 0x80, 0x80, 0x04],
+            [0x62, 0x02, 0x00, 0x00],
+            [],
+        ];
 
-        // in one write, a PUBACK of 0x00 to its publication and a PUBLISH to its inbox of the payload
-        // given, then what it cannot read: what its publication gave, nothing handed on after its down
-        async Task<BrokerPublished> Before((byte[] Unreadable, byte Payload) read)
+        foreach (var unreadable in unreadables)
         {
-            var link = await LinkUp((adapter, _script));
-            var told = downs.Count;
-            var publishing = adapter.Publish(new BrokerPublication { Topic = Name, Payload = (byte[])[1] });
-            var publish = await link.Next<MqttPublishPacket>();
-            var inbox = EncodedOf(PublishOf(("bead/i/ada", [read.Payload], 9)));
-
-            await link.Write([0x40, 0x03, .. IdentifierOf(publish.PacketIdentifier), 0x00, .. inbox, .. read.Unreadable]);
-            await link.Closed.WaitAsync(Patience, Cancelled);
-            await Until(() =>
+            await using var own = await LinkedTo((options) =>
             {
-                return downs.Count > told;
+                return options with { MaximumPacketSize = 2_048 };
             });
-            var handed = messages.Count;
+            var publishing = own.Adapter.Publish(PublicationOf((0, 16)));
+            var publish = await own.Link.Next<MqttPublishPacket>();
+            byte[] handed = [.. Enumerable.Range(0, 32).Select((index) => { return (byte)index; })];
+            var beside = handed.SelectMany((index) => { return EncodedOf(PublishOf((string.Join('/', Inbox), [index], (ushort)(index + 1)))); });
+            var heard = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            Assert.Equal(told + 1, downs.Count);
-            Assert.False(adapter.IsLinked);
+            own.Adapter.Down += (_) =>
+            {
+                heard.TrySetResult(own.Messages.Count);
+            };
+            // * the first one held a moment by its listener, those behind it still in MQTTnet's queue as
+            // what ends the link is read
+            own.Adapter.Message += (message) =>
+            {
+                if (message.Payload.Span[0] == 0)
+                {
+                    Thread.Sleep(Moment);
+                }
+            };
+            await own.Link.Write([0x40, 0x03, .. IdentifierOf(publish.PacketIdentifier), 0x00, .. beside, .. unreadable]);
 
-            var published = await publishing.WaitAsync(Patience, Cancelled);
+            if (unreadable.Length == 0)
+            {
+                own.Link.EndWriting();
+            }
 
-            // ! nothing of its link handed on once its down was told
-            await Task.Delay(TimeSpan.FromMilliseconds(200), Cancelled);
-            Assert.Equal(handed, messages.Count);
+            // * each handed on once, in its order, before its down
+            Assert.Equal(handed.Length, await heard.Task.WaitAsync(Patience, Cancelled));
+            Assert.Equal(BrokerPublished.Taken, await publishing.WaitAsync(Patience, Cancelled));
+            await Task.Delay(Moment, Cancelled);
+            Assert.Equal(handed, own.Messages.Select((message) => { return message.Payload.Span[0]; }));
+            Assert.Equal([new BrokerDown()], own.Downs);
+            Assert.Empty(own.Link.PacketsOf<MqttDisconnectPacket>());
+        }
+    }
 
-            return published;
+    // docs/support.md, Differences, "The order of an MQTT 5 link's PUBACKs"
+    [Fact]
+    public async Task Acknowledges_each_message_as_it_is_settled_whatever_order_they_came_in()
+    {
+        await using var own = await LinkedTo();
+
+        await own.Link.Write([.. new ushort[] { 9, 10 }.SelectMany((identifier) => { return EncodedOf(PublishOf((string.Join('/', Inbox), [7], identifier))); })]);
+        await Until(() => { return own.Messages.Count == 2; });
+
+        foreach (var (index, identifier) in new[] { (1, 10), (0, 9) })
+        {
+            own.Messages.ElementAt(index).Settle();
+            await Until(() => { return own.Link.PacketsOf<MqttPubAckPacket>().Any((puback) => { return puback.PacketIdentifier == identifier; }); });
         }
 
-        // the messages of the payload given handed on so far
-        int HandedOn(byte payload)
+        Assert.Equal([10, 9], own.Link.PacketsOf<MqttPubAckPacket>().Select((puback) => { return (int)puback.PacketIdentifier; }));
+        await own.Adapter.Stop();
+    }
+
+    [Fact]
+    public async Task Reads_on_behind_an_acknowledgement_its_broker_does_not_read()
+    {
+        await using var own = await LinkedTo((options) =>
         {
-            return messages.Count((message) =>
-            {
-                return message.Payload.Span.SequenceEqual([payload]);
-            });
+            return options with { Delivery = BrokerDelivery.AtMostOnce };
+        });
+
+        own.Link.Pause();
+
+        var (_, unwritten) = await StalledOf(own.Adapter);
+
+        // * a message at least once settled as it comes, one of QoS 2 and its release, then its
+        // broker's DISCONNECT, each its own read
+        own.Adapter.Message += (message) =>
+        {
+            message.Settle();
+        };
+
+        foreach (var bytes in new byte[][]
+        {
+            EncodedOf(PublishOf((string.Join('/', Inbox), [7], 9))),
+            [0x34, 0x0F, 0x00, 0x0A, .. Encoding.UTF8.GetBytes("bead/i/ada"), 0x00, 0x07, 0x00],
+            [0x62, 0x02, 0x00, 0x07],
+            [0xE0, 0x01, 0x8E],
+        })
+        {
+            await own.Link.Write(bytes);
+            await Task.Delay(Moment, Cancelled);
         }
 
-        // * (i) an UNSUBACK of 0x01 no request awaits, judged at its inspector: its publication
-        // taken, its PUBLISH handed on or not by the scheduler
-        Assert.Equal(BrokerPublished.Taken, await Before(([0xB0, 0x04, 0x77, 0x77, 0x00, 0x01], 7)));
-
-        // * (ii) a PUBLISH carrying property 0x7F, which MQTTnet refuses as it decodes it: its
-        // publication taken, its PUBLISH handed on or not by the scheduler, MQTTnet dispatching it
-        // as the decoder's refusal retires the link; once at most, and the one read before
-        Assert.Equal(BrokerPublished.Taken, await Before((property, 8)));
-        Assert.True(HandedOn(7) <= 1);
-        Assert.True(HandedOn(8) <= 1);
-        Assert.Equal(messages.Count, HandedOn(7) + HandedOn(8));
+        await Until(() => { return !own.Downs.IsEmpty; }, AtOnce);
+        Assert.Equal([new BrokerDown { IsTakenOver = true }], own.Downs);
+        Assert.Single(own.Messages);
+        Assert.Contains("was taken over", (await FailureOf(() => { return unwritten; })).Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -14,6 +14,7 @@ import {
   guardPackets,
   type IAcknowledgementRefusal,
   type IGuardedStream,
+  type IPacketGuard,
   type IPacketEnd,
 } from '../packet-guard';
 
@@ -41,6 +42,7 @@ const guardedOf = (
   options?: { isDropping?: (() => boolean) | undefined; isOpened?: boolean | undefined }
 ): IGuardedStream & {
   ended: IPacketEnd[];
+  guard: IPacketGuard;
   pushed: (Uint8Array | null)[];
   refusals: IAcknowledgementRefusal[];
   tripped: string[];
@@ -49,19 +51,14 @@ const guardedOf = (
   const pushed: (Uint8Array | null)[] = [];
   const refusals: IAcknowledgementRefusal[] = [];
   const tripped: string[] = [];
-  const stream = {
-    ended,
-    pushed,
-    refusals,
-    tripped,
-    push: (chunk: Uint8Array | null) => {
+  const stream: IGuardedStream = {
+    push: (chunk) => {
       pushed.push(chunk);
 
       return true;
     },
   };
-
-  guardPackets(stream, {
+  const guard = guardPackets(stream, {
     isDropping: options?.isDropping,
     maximumPacketSize,
     onEnded: (end) => {
@@ -80,7 +77,7 @@ const guardedOf = (
     pushed.length = 0;
   }
 
-  return stream;
+  return Object.assign(stream, { ended, guard, pushed, refusals, tripped });
 };
 
 const isDropping = (): boolean => {
@@ -294,13 +291,13 @@ test.describe('guardPackets', () => {
 
       expect(whole.push(Uint8Array.from([...PINGRESP, ...bytes, ...PINGRESP]))).toBe(true);
       expect(whole.ended).toEqual([{ code, isFirst: false }]);
-      // * a DISCONNECT of 0x00 in its place, which tells that its library handled the PINGRESP
-      expect(joinedOf(whole.pushed)).toEqual([...PINGRESP, 0xe0, 0x00]);
+      expect(joinedOf(whole.pushed)).toEqual([...PINGRESP]);
+      expect(whole.guard.handed).toBe(2);
       expect(whole.push(Uint8Array.from([0x36, 0x00]))).toBe(true);
       expect(whole.tripped).toEqual([]);
-      expect(joinedOf(whole.pushed)).toEqual([...PINGRESP, 0xe0, 0x00]);
+      expect(joinedOf(whole.pushed)).toEqual([...PINGRESP]);
 
-      // a byte a read, nothing of it handed on, and as its stream's first packet, unmarked
+      // a byte a read, nothing of it handed on, and as its stream's first packet
       for (const isOpened of [true, false]) {
         const split = guardedOf(1_100, { isOpened });
 
@@ -310,7 +307,8 @@ test.describe('guardPackets', () => {
         }
 
         expect(split.ended).toEqual([{ code, isFirst: !isOpened }]);
-        expect(joinedOf(split.pushed)).toEqual(isOpened ? [0xe0, 0x00] : []);
+        expect(split.pushed).toEqual([]);
+        expect(split.guard.handed).toBe(isOpened ? 1 : 0);
       }
     }
 
@@ -333,7 +331,7 @@ test.describe('guardPackets', () => {
   });
 
   test('reads a packet at its bound, and the next in the same read, as they came', () => {
-    // 1,100 bytes in all, then a PINGRESP, in one read: the same chunk, the same bytes
+    // 1,100 bytes in all, then a PINGRESP, in one read
     const guarded = guardedOf(1_100);
     const atBound = packetOf(0x30, 1_097);
     const read = new Uint8Array(atBound.length + PINGRESP.length);
@@ -343,8 +341,8 @@ test.describe('guardPackets', () => {
     expect(atBound.length).toBe(1_100);
     guarded.push(read);
     guarded.push(null);
-    expect(guarded.pushed).toEqual([read, null]);
-    expect(guarded.pushed[0]).toBe(read);
+    expect(guarded.pushed).toEqual([atBound, Uint8Array.from(PINGRESP), null]);
+    expect(guarded.guard.handed).toBe(3);
     expect(guarded.tripped).toEqual([]);
 
     // * a Remaining Length still continuing at its fourth byte, malformed: handed on, and nothing
@@ -380,7 +378,7 @@ test.describe('guardPackets', () => {
       const read = Uint8Array.from([...bytes, ...PINGRESP]);
 
       whole.push(read);
-      expect(whole.pushed).toEqual([read]);
+      expect(whole.pushed).toHaveLength(2);
       expect(joinedOf(whole.pushed)).toEqual([...expected, ...PINGRESP]);
       expect(whole.refusals).toEqual([{ code, identifier, type }]);
       expect(whole.tripped).toEqual([]);
@@ -402,7 +400,7 @@ test.describe('guardPackets', () => {
     const read = Uint8Array.of(0x40, 0x03, 0x00, 0x01, 0x87, 0x90, 0x04, 0x00, 0x02, 0x00, 0x01);
 
     named.push(read);
-    expect(named.pushed).toEqual([read]);
+    expect(named.pushed).toHaveLength(2);
     expect(joinedOf(named.pushed)).toEqual([
       0x40, 0x03, 0x00, 0x01, 0x87, 0x90, 0x04, 0x00, 0x02, 0x00, 0x01,
     ]);
