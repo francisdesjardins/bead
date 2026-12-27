@@ -6348,6 +6348,47 @@ test('ends at its stop each exchange under way on its own listener and half a he
   }
 });
 
+// spec 15.7; transcoding 10.2
+test('ends at its stop an HTTP/1.1 connection whose client reads nothing of its answer', async () => {
+  const answered = Promise.withResolvers<void>();
+  await using fixture = await startTranscoding({
+    createServer: (listener) => {
+      return createNodeServer((request, response) => {
+        listener(request, response);
+        answered.resolve();
+      });
+    },
+    // * at its default pace it has hours to be taken
+    document: ' '.repeat(16 * 1_048_576),
+  });
+  const stalled = connect(fixture.port, '127.0.0.1');
+  let isClosed = false;
+
+  // ! paused before it connects: what comes waits in its socket
+  stalled.pause();
+  stalled.on('error', () => {});
+  stalled.on('close', () => {
+    isClosed = true;
+  });
+
+  try {
+    stalled.write(`GET /openapi.json HTTP/1.1\r\nhost: 127.0.0.1:${String(fixture.port)}\r\n\r\n`);
+    await answered.promise;
+    await sleep(300);
+    expect(isClosed, 'its connection kept until the stop').toBe(false);
+    await fixture.gateway.stop();
+    // * reading would free the socket: a write fails once its server let it go. ! An empty line alone,
+    // which its server skips before a request (RFC 9112 §2.2): it closes the socket of any other octet
+    await until(() => {
+      stalled.write('\r\n');
+
+      return isClosed;
+    }, 4_000);
+  } finally {
+    stalled.destroy();
+  }
+});
+
 test('refuses a second start while its first binds, a gateway listens once', async () => {
   const { bound, gateway, memory, servers } = heldGatewayOf();
   const starting = gateway.start({ address: '127.0.0.1' });
