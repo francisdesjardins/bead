@@ -135,12 +135,10 @@ does not name `mqtt`.
 The TypeScript adapter judges the CONNACK as MQTT.js reads it, and hands MQTT.js a failing code for
 one of Maximum QoS 0, so that MQTT.js's own refusal reads nothing more; under one of Session Present
 1 it lets MQTT.js connect, which writes a DISCONNECT only once connected, its guard dropping what
-follows; the
-Rust side's client in the turn that reads it, and the C# adapter as MQTTnet's connect returns, its
-receive loop reading past the CONNACK only once that CONNACK put its link up, its link put up in its
-start's continuation, a down met before it held for it; its stop before MQTTnet says it connected is
-a row of `docs/support.md`'s Differences. The will is the participant's GONE, QoS 1, RETAIN 0,
-Delay 0.
+follows. The Rust side's client judges it in the turn that reads it. The C# adapter judges it as it
+is read, before MQTTnet has it, and its link is up from then. What that link is asked waits for
+MQTTnet's connect to return, its stop's DISCONNECT included, and nothing past the CONNACK is read
+until then. The will is the participant's GONE, QoS 1, RETAIN 0, Delay 0.
 
 **A stop lets go of each subscription, then ends its link with a DISCONNECT of 0x00** (spec 15.21,
 15.24, 15.26): it takes no new publication, and once what it was handed went, each PUBACK come, it
@@ -457,13 +455,31 @@ would need the adapter's drain to take the core's REFUSEs, a change to its stop'
 **An UNSUBACK is one node's word**: a cluster replicates its routes later, so what 15.21 says of a
 stop that settled is what the broker its link reached acknowledged, never what every node routes.
 
+**Five brokers were measured** against what 15.31 asks of a deployment's broker, and
+[`docs/support.md`](../support.md#the-mqtt-5-brokers-measured) gives each one's answers. EMQX meets
+what Mosquitto meets. The other three let one user take another's Client Identifier as they were
+configured. RabbitMQ also ends the link as it refuses a subscription or a publication, and HiveMQ CE
+as it refuses a publication.
+
+**A deployment's broker is set to keep the link it refuses something on** (spec 15.31). MQTT 5.0 has
+a SUBACK and a PUBACK carry a refusal, and lets a broker close the connection as well. Three of the
+five close it by a setting: RabbitMQ unless `mqtt.disconnect_on_unauthorized` is `false`, a key it
+has from 4.1.8 and 4.2.3, and EMQX and NanoMQ where their `deny_action` is `disconnect` and not
+`ignore`. A link so closed takes every connection of its participant with it. A broker left so is
+still served: a start whose name it refuses fails by that word, and a started server's participant
+waits its reconnection's delay, a second at the least, before it links again (spec 15.21). One case
+is not: on a link that had published at QoS 0, or whose publication awaits its PUBACK, a DISCONNECT
+of 0x87 may refuse that publication, so the refused start settles started and the whole participant
+stays down, reporting the refusal at each link, until its application stops that server (spec
+15.27).
+
 **Ahead**: an Authentication Method, MQTT 5's enhanced authentication (§4.12), and EMQX played
-beside Mosquitto; Mosquitto under TLS played, a client certificate among it, where the matrix holds
-its row of MQTT 5 over TLS "not tested", since the fixture's Mosquitto listens in clear on the
-loopback; the DISCONNECT of 0x95, 0x81 or 0x82 on a packet past a participant's own Maximum Packet
-Size, one its client cannot read, or one before its CONNACK, a row of the matrix's "Leveled down";
-an OPEN sent again where its broker lost it; and `beadc init`'s servers serving each name in a
-group.
+beside Mosquitto by a weekly job, never by a push; Mosquitto under TLS played, a client certificate
+among it, where the matrix holds its row of MQTT 5 over TLS "not tested", since the fixture's
+Mosquitto listens in clear on the loopback; the DISCONNECT of 0x95, 0x81 or 0x82 on a packet past a
+participant's own Maximum Packet Size, one its client cannot read, or one before its CONNACK, a row
+of the matrix's "Leveled down"; an OPEN sent again where its broker lost it; and `beadc init`'s
+servers serving each name in a group.
 
 **Its gates**: the cases over `mqtt` and the broker cases 37 to 44 of `spec/transports.json`, a
 participant's stop among them, its inbox and its name finding no subscriber once it settled;

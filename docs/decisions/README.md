@@ -179,9 +179,9 @@ that meets the Tenth Man:
 - what
   [0041](0041-over-mqtt-5-a-participant-is-one-clean-link-and-a-parcel-one-publish-each-counted-to-its-byte.md)
   keeps ahead over MQTT 5: an Authentication Method, MQTT 5's enhanced authentication (§4.12), and
-  EMQX played beside Mosquitto; **Mosquitto under TLS played**, a client certificate among it, where
-  the matrix holds its row of MQTT 5 over TLS "not tested"; an OPEN sent again where its broker lost
-  it; and `beadc init`'s servers serving each name in a group;
+  EMQX played beside Mosquitto by a weekly job, never by a push; **Mosquitto under TLS played**, a
+  client certificate among it, where the matrix holds its row of MQTT 5 over TLS "not tested"; an
+  OPEN sent again where its broker lost it; and `beadc init`'s servers serving each name in a group;
 - what [0033](0033-a-side-bounds-what-a-peer-holds-of-it.md) keeps ahead of the bounds a side
   keeps against a peer that holds it: a bound on the resolvers that outlive a closed connection,
   which neither Go, Kestrel nor a standard bounds, kept by the key 15.12 bounds connections by, an
