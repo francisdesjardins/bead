@@ -3545,6 +3545,62 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         }
     }
 
+    /// <summary>Refuses what is asked of a link AMQP.Net Lite knows closed once that link's down is told, never before.</summary>
+    [Fact]
+    public async Task Refuses_what_is_asked_of_an_AMQP_link_its_library_knows_closed_once_its_down_is_told_spec_15_21_15_24()
+    {
+        // * the time between that library's close and its down told is a turn: asked of from three
+        // threads as each of these links ends
+        for (var trial = 0; trial < 60; trial++)
+        {
+            var adapter = AdapterOf();
+            await using var adapterEnd = AdapterEnd.Of(adapter);
+            var (_, downs) = HeardOf(adapter);
+            var connection = await LinkUp((adapter, _script));
+            using var given = new CancellationTokenSource();
+
+            await given.CancelAsync();
+
+            // whether a subscription was refused with no down told yet
+            bool IsRefusedEarly()
+            {
+                var clock = Stopwatch.StartNew();
+
+                while (clock.Elapsed < Patience)
+                {
+                    var asked = adapter.Subscribe(Name, new BrokerSubscription { CancellationToken = given.Token });
+
+                    if (asked.Exception?.InnerException is InvalidOperationException)
+                    {
+                        return downs.IsEmpty;
+                    }
+                }
+
+                return false;
+            }
+
+            var asking = Enumerable.Range(0, 3).Select((_) =>
+            {
+                return Task.Factory.StartNew(IsRefusedEarly, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            }).ToList();
+
+            await Task.Delay(10, Cancelled);
+
+            if (trial % 2 == 0)
+            {
+                connection.Cut();
+            }
+            else
+            {
+                await connection.Close();
+            }
+
+            var early = await Task.WhenAll(asking);
+
+            Assert.DoesNotContain(true, early);
+        }
+    }
+
     [Fact]
     public async Task Tells_its_link_lost_before_it_fails_a_name_s_subscription_whose_ATTACH_is_pending_its_connection_cut_or_closed_by_its_broker_spec_15_21_15_24_15_33()
     {

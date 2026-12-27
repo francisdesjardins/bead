@@ -1546,6 +1546,7 @@ public sealed class BrokerTransportServerTests
     // first unsubscription is called, and passes every other call on
     private sealed class HoldingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     {
+        // each with its name for state
         public Queue<TaskCompletionSource> Subscribing { get; } = new();
 
         public Queue<TaskCompletionSource> Unsubscribing { get; } = new();
@@ -1634,7 +1635,7 @@ public sealed class BrokerTransportServerTests
         {
             if (topic is [_, "s", _])
             {
-                var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var held = new TaskCompletionSource(topic[2], TaskCreationOptions.RunContinuationsAsynchronously);
 
                 lock (Subscribing)
                 {
@@ -1849,33 +1850,29 @@ public sealed class BrokerTransportServerTests
             // * both asked before any answer
             await Held((holding.Subscribing, 2));
 
-            var awaited = holding.Subscribing.Dequeue();
+            // * no order holds between the names of starts that joined one link (spec 15.21)
+            var held = new[] { holding.Subscribing.Dequeue(), holding.Subscribing.Dequeue() };
+            var awaited = held.Single((one) =>
+            {
+                return one.Task.AsyncState is "orders";
+            });
 
-            holding.Subscribing.Dequeue().SetException(new IOException(Refused));
+            held.Single((one) =>
+            {
+                return one.Task.AsyncState is "admin";
+            }).SetException(new IOException(Refused));
             Assert.Equal(Refused, (await Assert.ThrowsAsync<IOException>(() =>
             {
                 return second.WaitAsync(BrokerPair.Patience, Cancelled);
             })).Message);
 
-            if (isLinkedBefore)
-            {
-                // * the participant's link is up without them: the other starts once its name is granted
-                Assert.False(first.IsCompleted);
-                awaited.SetResult();
-                await first.WaitAsync(BrokerPair.Patience, Cancelled);
-                Assert.Equal(["orders"], participant.Names);
-            }
-            else
-            {
-                // * the two linked their participant by one attempt, which that refusal failed: the
-                // other fails with it, its own name unanswered (docs/support.md, "Differences")
-                Assert.Equal(Refused, (await Assert.ThrowsAsync<IOException>(() =>
-                {
-                    return first.WaitAsync(BrokerPair.Patience, Cancelled);
-                })).Message);
-                Assert.Equal((false, 0), (participant.IsLinked, participant.Names.Count));
-                awaited.SetException(new IOException("its link ended"));
-            }
+            // * the refusal is its own start's alone: the link stays up, and the other server starts
+            // once its name is granted (spec 15.21)
+            Assert.False(first.IsCompleted);
+            awaited.SetResult();
+            await first.WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.True(participant.IsLinked);
+            Assert.Equal(["orders"], participant.Names);
 
             await Disposed((holding, participant));
         }

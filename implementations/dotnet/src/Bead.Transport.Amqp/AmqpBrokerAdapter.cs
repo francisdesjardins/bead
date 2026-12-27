@@ -443,8 +443,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             throw new ArgumentException($"the adapter of {Id} offers no will, so no departure to read: AMQP 1.0 has none", nameof(topic));
         }
 
-        var link = LinkOpen();
         var token = subscription?.CancellationToken ?? CancellationToken.None;
+        var link = await LinkOpen(token);
 
         token.ThrowIfCancellationRequested();
 
@@ -664,7 +664,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
         ArgumentNullException.ThrowIfNull(topic);
 
-        var link = LinkOpen();
+        var link = await LinkOpen(CancellationToken.None);
         var key = AmqpMessages.TopicOf(topic);
 
         if (IsInbox(topic))
@@ -895,7 +895,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             throw new ArgumentException(BrokerParcels.PublicationNotOfTokens);
         }
 
-        var link = LinkOpen();
+        var link = await LinkOpen(publication.CancellationToken);
 
         publication.CancellationToken.ThrowIfCancellationRequested();
 
@@ -1177,7 +1177,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     /// </summary>
     internal async Task SubscribeThrough((IReadOnlyList<string> Topic, string Queue) through)
     {
-        var link = LinkOpen();
+        var link = await LinkOpen(CancellationToken.None);
         var receiving = await Asked((link, CancellationToken.None), Declared((link, through.Topic, through.Queue), CancellationToken.None));
 
         lock (_gate)
@@ -1318,15 +1318,28 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         })];
     }
 
-    // the link, open; refused at once while it is down, so that no library holds what is asked
-    private Incarnation LinkOpen()
+    // the link, open; refused while it is down, so that no library holds what is asked. Its caller's
+    // token ends its wait
+    private async ValueTask<Incarnation> LinkOpen(CancellationToken token)
     {
+        Incarnation? link;
+
         lock (_gate)
         {
-            if (_link is { IsOpen: true, IsEnded: false, IsStopping: false } link && link.Connection is { IsClosed: false })
+            link = _link;
+
+            if (link is { IsOpen: true, IsEnded: false, IsStopping: false } && link.Connection is { IsClosed: false })
             {
                 return link;
             }
+        }
+
+        // ! a link its library knows closed, or whose end is under way, refuses what it is asked once
+        // its down was told, so that its participant judges that refusal on a lost link (spec 15.24)
+        if (link is { IsUp: true, IsStopping: false })
+        {
+            EndIfLost(link);
+            await link.Told.Task.WaitAsync(token);
         }
 
         throw new InvalidOperationException($"the link of {Id} is not up");
@@ -2255,13 +2268,6 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             link.Ended ??= reason;
             wasUp = link.IsUp;
 
-            // ! one its stop still ends is let go of by that stop, so that a stop asked again settles
-            // with it and a start is refused until then
-            if (_link == link && link.Stopping is null)
-            {
-                _link = null;
-            }
-
             Interlocked.Exchange(ref _unsettled, 0);
         }
 
@@ -2276,6 +2282,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         }
         finally
         {
+            link.Told.TrySetResult();
+
             // ! whatever a listener of its own throws, which its caller meets
             try
             {
@@ -2476,6 +2484,9 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         private TaskCompletionSource? _answered;
 
         public CancellationTokenSource Life { get; } = new();
+
+        // its end told, its down first where it was up
+        public TaskCompletionSource Told { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public CancellationToken StartTimeout { get; set; }
 

@@ -78,6 +78,15 @@ internal sealed record MqttPacketGuardOptions
     /// <summary>Told once a DISCONNECT is written; none tells nothing.</summary>
     public Action? Disconnected { get; init; }
 
+    /// <summary>Told its CONNACK as it is read, before MQTTnet has it; none tells nothing.</summary>
+    public Action<MqttConnAckPacket>? Answered { get; init; }
+
+    /// <summary>Told each packet as it goes, its Packet Identifier drawn; none tells nothing.</summary>
+    public Action<MqttPacket>? Sending { get; init; }
+
+    /// <summary>Told each packet as it is read, its CONNACK and a PUBLISH aside, before MQTTnet has it; none tells nothing.</summary>
+    public Action<MqttPacket>? Read { get; init; }
+
     /// <summary>
     /// Given each PUBCOMP's write as it is asked, which its client is told done; none leaves its
     /// failure untold.
@@ -274,16 +283,22 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
         {
             guarded.Published?.Invoke();
         }
-        else if (packet is MqttConnAckPacket opened)
+        else if (packet is MqttConnAckPacket answer)
         {
             _isConnAckRead = true;
-            guarded.ServerKeepAlive?.Invoke(opened.ServerKeepAlive);
+            guarded.ServerKeepAlive?.Invoke(answer.ServerKeepAlive);
 
             // ! MQTTnet starts its own loop on a Server Keep Alive too (MqttClient.cs 146-155)
             if (guarded.KeepAlive is not null)
             {
-                opened.ServerKeepAlive = 0;
+                answer.ServerKeepAlive = 0;
             }
+
+            guarded.Answered?.Invoke(answer);
+        }
+        else
+        {
+            guarded.Read?.Invoke(packet);
         }
 
         return packet;
@@ -302,6 +317,8 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
         {
             connect.KeepAlivePeriod = keepAlive;
         }
+
+        guarded.Sending?.Invoke(packet);
 
         return packet switch
         {
