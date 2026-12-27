@@ -250,6 +250,36 @@ public sealed class ServiceServerTests
     }
 
     [Fact]
+    public async Task A_resolver_its_server_refuses_once_its_service_is_offered_is_not_kept()
+    {
+        await using var link = await ServiceLink.Open();
+        var greeter = GreeterOf();
+
+        greeter.Offer(link.Server);
+        link.Server.Services.GetRequestResolver(
+            GreeterProcedures.Whoami.Procedure,
+            new RequestResolverDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() })((request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+
+        var without = greeter.ProceduresWithoutResolver();
+
+        // its address is another's on that server: refused each time for that, and still without one
+        for (var times = 0; times < 2; times += 1)
+        {
+            Assert.Throws<ArgumentException>(() =>
+            {
+                greeter.On(GreeterProcedures.Whoami, (_, response) =>
+                {
+                    return Answered(response);
+                });
+            });
+            Assert.Equal(without, greeter.ProceduresWithoutResolver());
+        }
+    }
+
+    [Fact]
     public void Refuses_a_hook_the_options_lack_one_no_procedure_names_and_one_that_is_no_hook()
     {
         Assert.Throws<ArgumentException>(() =>

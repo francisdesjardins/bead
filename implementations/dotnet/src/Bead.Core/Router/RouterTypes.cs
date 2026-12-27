@@ -589,6 +589,15 @@ internal interface IRouterCorePort
     }
 
     /// <summary>
+    /// Settles once the events a connection's session has still to tell are few again; none when no
+    /// more than <paramref name="most"/> wait, or for a side that holds no session.
+    /// </summary>
+    Task? EventsToldOf(string connectionHandle, int most)
+    {
+        return null;
+    }
+
+    /// <summary>
     /// Closes a connection its peer had this side refuse past the calls it answers and those its
     /// resolvers outlive, twice <see cref="RouterLimits.MaximumAnsweringCalls"/> requests in a row
     /// (spec 9.2, step 3), in a later turn than the refusal that made the run: a server closes that

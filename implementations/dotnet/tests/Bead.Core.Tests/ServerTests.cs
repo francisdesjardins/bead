@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Bead.Interop;
@@ -2072,7 +2073,9 @@ public sealed class ServerTests : IAsyncLifetime
         // * each asked once: the router's three, then its server's own four
         Assert.Equal("1", isServers ? await Acting.OutcomeOf(server.DisposeAsync().AsTask()) : Acting.ThrownBy(server.Router.Dispose));
         Assert.Equal(isServers ? 7 : 3, transport.Removals.Count);
-        Assert.Equal(7, transport.Listeners);
+
+        // the router's own is its connections' alone: its server hears the rest for it
+        Assert.Equal(5, transport.Listeners);
     }
 
     // * the second removal alone throws: a later dispose that held it past the end of the first would
@@ -2548,8 +2551,12 @@ public sealed class ServerTests : IAsyncLifetime
                 sessions.Set(sessions.Create(Handle) with { SessionInactivityTimeout = timeout });
             }
 
+            sessions.Deleted += (_) =>
+            {
+                heard.Add("deleted");
+            };
             await Advance(timeout);
-            Assert.Equal([Handle], heard);
+            Assert.Equal(isConnection ? [Handle] : [Handle, "deleted"], heard);
             Assert.Equal((thrown, Handle), (Assert.Single(reports).Reason, reports[0].ConnectionHandle));
 
             // the connection's timeout closes it; the session's ends the session alone
@@ -2616,7 +2623,7 @@ public sealed class ServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public void The_listeners_left_hear_a_session_deleted_by_the_listener_before_them_in_this_side_s_order()
+    public void The_listeners_left_hear_the_event_under_way_then_the_end_of_the_session_the_listener_before_them_deleted()
     {
         Start(Timeout.InfiniteTimeSpan);
 
@@ -2640,13 +2647,201 @@ public sealed class ServerTests : IAsyncLifetime
         sessions.Set(sessions.Create(Handle));
 
         Assert.Equal([true], deleted);
-        Assert.Equal(["deleted", "created"], heard);
+        Assert.Equal(["created", "deleted"], heard);
         Assert.False(sessions.Has(Handle));
     }
 
-    // spec 9.0; docs/support.md, the row on a session a listener deletes
+    // spec 9.0 and 13.7
     [Fact]
-    public async Task A_filter_asked_after_one_that_deletes_its_connection_s_session_reads_that_session_or_none_as_this_side_has_it()
+    public void A_session_stored_for_a_connection_gone_is_told_created_then_deleted()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var sessions = Server.Sessions;
+        var heard = new List<string>();
+
+        sessions.Created += (_) =>
+        {
+            heard.Add("created");
+        };
+        sessions.Deleted += (_) =>
+        {
+            heard.Add("deleted");
+        };
+        sessions.Set(sessions.Create(Handle));
+
+        Assert.Equal(["created", "deleted"], heard);
+        Assert.False(sessions.Has(Handle));
+    }
+
+    // spec 9.0
+    [Fact]
+    public void A_session_s_listener_taken_off_before_its_event_is_told_does_not_hear_it()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var sessions = Server.Sessions;
+        var heard = new List<string>();
+
+        void Leaving(Session<string> _)
+        {
+            heard.Add("the listener taken off");
+        }
+
+        sessions.Deleted += Leaving;
+        sessions.Deleted += (_) =>
+        {
+            heard.Add("the listener left");
+        };
+        sessions.Created += (session) =>
+        {
+            sessions.Delete(session.ConnectionHandle);
+            sessions.Deleted -= Leaving;
+        };
+        _transport.Open(Handle);
+        sessions.Set(sessions.Create(Handle));
+
+        // the one left is told after the one taken off would be
+        Assert.Equal(["the listener left"], heard);
+    }
+
+    // spec 9.0; nobody hears the end as it happens: a listener makes it, or the server as it reacts to a timeout
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_session_s_listener_added_before_its_event_is_told_hears_it(bool isTimeout)
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var sessions = Server.Sessions;
+        var timeout = TimeSpan.FromSeconds(1);
+        var heard = new List<string>();
+
+        void Hear(Session<string> session)
+        {
+            sessions.Delete(session.ConnectionHandle);
+            sessions.Deleted += (_) =>
+            {
+                heard.Add("deleted");
+            };
+        }
+
+        if (isTimeout)
+        {
+            sessions.SessionInactivityTimeoutReached += Hear;
+        }
+        else
+        {
+            sessions.Created += Hear;
+        }
+
+        _transport.Open(Handle);
+        sessions.Set(sessions.Create(Handle) with { SessionInactivityTimeout = timeout });
+        await Advance(timeout);
+
+        Assert.Equal(["deleted"], heard);
+    }
+
+    // docs/support.md, the row on an event raised on another connection
+    [Fact]
+    public void An_event_a_session_s_listener_raises_on_another_connection_is_told_in_this_side_s_order()
+    {
+        const string second = "type=WS;ip=127.0.0.1;port=50002;ordinal=2";
+
+        Start(Timeout.InfiniteTimeSpan);
+
+        var sessions = Server.Sessions;
+        var heard = new List<string>();
+
+        _transport.Open(Handle);
+        _transport.Open(second);
+        sessions.Set(sessions.Create(second));
+        sessions.Created += (_) =>
+        {
+            sessions.Delete(second);
+        };
+        sessions.Created += (_) =>
+        {
+            heard.Add("created");
+        };
+        sessions.Deleted += (_) =>
+        {
+            heard.Add("deleted");
+        };
+        sessions.Set(sessions.Create(Handle));
+
+        Assert.Equal(["deleted", "created"], heard);
+    }
+
+    // spec 9.0 and 13.7
+    [Fact]
+    public async Task A_session_s_timeout_is_told_then_the_end_of_the_session_it_ends()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var sessions = Server.Sessions;
+        var timeout = TimeSpan.FromSeconds(1);
+        var heard = new List<string>();
+
+        sessions.SessionInactivityTimeoutReached += (_) =>
+        {
+            heard.Add("timeout");
+        };
+        sessions.Deleted += (_) =>
+        {
+            heard.Add("deleted");
+        };
+        _transport.Open(Handle);
+        sessions.Set(sessions.Create(Handle) with { SessionInactivityTimeout = timeout });
+        await Advance(timeout);
+
+        Assert.Equal(["timeout", "deleted"], heard);
+    }
+
+    // spec 9.0; decision 0045, "Across threads"
+    [Fact]
+    public async Task An_event_raised_on_another_thread_is_told_behind_the_one_its_connection_hears()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var sessions = Server.Sessions;
+        var heard = new ConcurrentQueue<string>();
+        using var isHeard = new ManualResetEventSlim();
+        using var isClosed = new ManualResetEventSlim();
+
+        sessions.Created += (_) =>
+        {
+            isHeard.Set();
+            isClosed.Wait(Patience, Cancelled);
+        };
+        sessions.Created += (_) =>
+        {
+            heard.Enqueue("created");
+        };
+        sessions.Deleted += (_) =>
+        {
+            heard.Enqueue("deleted");
+        };
+        _transport.Open(Handle);
+
+        var stored = Task.Run(() =>
+        {
+            sessions.Set(sessions.Create(Handle));
+        }, Cancelled);
+
+        Assert.True(isHeard.Wait(Patience, Cancelled));
+        _transport.CloseFromPeer(Handle);
+        Assert.False(sessions.Has(Handle));
+        isClosed.Set();
+        await stored.WaitAsync(Patience, Cancelled);
+        await Settle();
+
+        Assert.Equal(["created", "deleted"], heard);
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task A_filter_asked_after_one_that_deletes_its_connection_s_session_reads_the_session_its_notification_found()
     {
         const string second = "type=WS;ip=127.0.0.1;port=50002;ordinal=2";
         var ticks = RequestOf(1, ("ticks", true));
@@ -2682,14 +2877,14 @@ public sealed class ServerTests : IAsyncLifetime
         });
         await Settle();
 
-        Assert.Equal([true, false], read);
-        Assert.Equal([Handle, second], _transport.SentTo.Skip(answered).Order(StringComparer.Ordinal));
-        Assert.Equal(["FAILURE SessionRequired", "NOTIFICATION"], ReadByClient().Skip(answered).Order(StringComparer.Ordinal));
+        Assert.Equal([true, true], read);
+        Assert.Equal([Handle, second, second], _transport.SentTo.Skip(answered));
+        Assert.Equal(["NOTIFICATION", "NOTIFICATION", "FAILURE SessionRequired"], ReadByClient().Skip(answered));
     }
 
     // spec 9.0
     [Fact]
-    public async Task A_call_a_session_listener_makes_as_a_message_comes_and_what_that_message_s_turn_answers_go_in_this_side_s_order()
+    public async Task A_call_a_session_listener_makes_as_a_message_comes_goes_behind_what_that_message_s_turn_answers()
     {
         Start(Timeout.InfiniteTimeSpan);
 
@@ -2707,12 +2902,12 @@ public sealed class ServerTests : IAsyncLifetime
         await Deliver(new Envelope { Header = new RequestHeader { CallId = 1, ServiceId = 99, ProcedureId = 1 }, Payload = Encoding.UTF8.GetBytes("null") });
         await Settle();
 
-        Assert.Equal([ClockRead, "FAILURE ServiceUnknown"], ReadByClient());
+        Assert.Equal(["FAILURE ServiceUnknown", ClockRead], ReadByClient());
     }
 
     // spec 9.0
     [Fact]
-    public async Task The_failures_of_the_subscriptions_of_a_session_its_listener_deletes_as_a_message_comes_and_what_that_message_s_turn_answers_go_in_this_side_s_order()
+    public async Task The_failures_of_the_subscriptions_of_a_session_its_listener_deletes_as_a_message_comes_go_behind_what_that_message_s_turn_answers()
     {
         Start(Timeout.InfiniteTimeSpan);
         _transport.Open(Handle);
@@ -2729,7 +2924,7 @@ public sealed class ServerTests : IAsyncLifetime
         await Deliver(new Envelope { Header = new RequestHeader { CallId = 3, ServiceId = 99, ProcedureId = 1 }, Payload = Encoding.UTF8.GetBytes("null") });
         await Settle();
 
-        Assert.Equal(["RESULT", "FAILURE SessionRequired", "FAILURE ServiceUnknown"], ReadByClient());
+        Assert.Equal(["RESULT", "FAILURE ServiceUnknown", "FAILURE SessionRequired"], ReadByClient());
     }
 
     // spec 9.0
@@ -2768,7 +2963,7 @@ public sealed class ServerTests : IAsyncLifetime
 
     // spec 9.0
     [Fact]
-    public async Task A_call_a_session_listener_makes_as_its_connection_closes_fails_sent_or_unsent_as_this_side_has_it()
+    public async Task A_call_a_session_listener_makes_as_its_connection_closes_fails_unsent()
     {
         Start(Timeout.InfiniteTimeSpan);
 
@@ -2788,9 +2983,683 @@ public sealed class ServerTests : IAsyncLifetime
         };
         _transport.CloseFromPeer(Handle);
 
-        Assert.Equal(["the connection closed before the answer"], await Task.WhenAll(made));
+        Assert.Equal([$"{Handle} is not an open connection"], await Task.WhenAll(made));
+
+        // * past every bound a side gives a send (spec 15.12), and each queue drained behind it
+        await Advance(TimeSpan.FromSeconds(5));
         await Settle();
-        Assert.Equal(["Tx Request"], traced);
+        Assert.Empty(traced);
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task A_call_whose_session_a_listener_deletes_as_its_message_comes_runs_in_the_session_it_came_in()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle) with { Data = "ada" });
+        Server.Sessions.LastActivityChanged += (change) =>
+        {
+            Server.Sessions.Delete(change.Session.ConnectionHandle);
+        };
+
+        await Advance(TimeSpan.FromMilliseconds(1));
+        await Deliver(RequestOf(1, ("whoami", false)));
+        await Settle();
+
+        // the next one, in none, is refused
+        await Deliver(RequestOf(3, ("whoami", false)));
+        await Settle();
+
+        Assert.Equal(["RESULT", "FAILURE SessionRequired"], ReadByClient());
+        Assert.False(Server.Sessions.Has(Handle));
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task A_call_whose_session_the_turn_ahead_of_it_ends_runs_in_the_session_it_came_in()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var ending = new Procedure { ServiceId = 2, ProcedureId = 1, ProcedureName = "ending", ServiceRevision = 1 };
+
+        Server.Services.GetRequestResolver(ending, new RequestResolverDependencies<JsonElement, JsonElement>
+        {
+            BeforeRequest = new BeforeRequest((_) =>
+            {
+                _transport.Deliver(EnvelopeCodec.WriteEnvelope(RequestOf(3, ("whoami", false))));
+
+                return Server.Sessions.Delete(Handle);
+            }),
+            Serializer = new JsonPayloads(),
+        })((request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle) with { Data = "ada" });
+        await Deliver(new Envelope { Header = new RequestHeader { CallId = 1, ServiceId = 2, ProcedureId = 1 }, Payload = Encoding.UTF8.GetBytes("null") });
+        await Settle();
+
+        Assert.Equal(["RESULT", "RESULT"], ReadByClient());
+        Assert.False(Server.Sessions.Has(Handle));
+    }
+
+    // spec 9.0; decision 0045, "Across threads": whether somebody hears its activity or not
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_call_runs_in_the_session_its_message_came_in_though_another_thread_ends_it_before_its_turn(bool isHeard)
+    {
+        Start(Timeout.InfiniteTimeSpan);
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle) with { Data = "ada" });
+
+        if (isHeard)
+        {
+            Server.Sessions.LastActivityChanged += (_) =>
+            {
+            };
+        }
+
+        await Advance(TimeSpan.FromMilliseconds(1));
+
+        using var isDeleted = new ManualResetEventSlim();
+
+        // the message waits for its turn behind this one
+        Server.Router.Post(() =>
+        {
+            isDeleted.Wait(Patience, Cancelled);
+        });
+        _transport.Deliver(EnvelopeCodec.WriteEnvelope(RequestOf(1, ("whoami", false))));
+        Assert.True(Server.Sessions.Delete(Handle));
+        isDeleted.Set();
+        await Settle();
+
+        Assert.Equal(["RESULT"], ReadByClient());
+    }
+
+    // docs/support.md, the row on a session listener that blocks
+    [Fact]
+    public async Task A_message_s_turn_runs_beside_the_listener_of_its_session_s_activity()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+
+        using var isTaken = new ManualResetEventSlim();
+        var isBeside = false;
+
+        Server.Router.Debug += (direction, _) =>
+        {
+            if (direction == DebugDirection.Rx)
+            {
+                isTaken.Set();
+            }
+        };
+        Server.Sessions.LastActivityChanged += (_) =>
+        {
+            isBeside = isTaken.Wait(Patience, Cancelled);
+        };
+        await Advance(TimeSpan.FromMilliseconds(1));
+        await Deliver(RequestOf(1, ("echo", false)));
+
+        Assert.True(isBeside);
+    }
+
+    // spec 9.0: resolvers on a scheduler of their own, as an application has them, which holds nothing
+    [Fact]
+    public async Task A_call_s_resolver_starts_once_the_listeners_of_its_session_s_activity_returned()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        await using var server = new Server<string>(transport, new ServerOptions());
+        var steps = new ConcurrentQueue<string>();
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        server.Router.RegisterResolver(new UnansweringResolver((_) =>
+        {
+            steps.Enqueue("resolver");
+            answered.TrySetResult();
+        }));
+        transport.Open(Handle);
+        server.Sessions.Set(server.Sessions.Create(Handle));
+
+        using var isTaken = new ManualResetEventSlim();
+
+        server.Router.Debug += (_, _) =>
+        {
+            isTaken.Set();
+        };
+        server.Sessions.LastActivityChanged += (_) =>
+        {
+            // its turn taken and over, the turn behind it run too
+            Assert.True(isTaken.Wait(Patience, Cancelled));
+            server.Gauges().Wait(Patience, Cancelled);
+            answered.Task.Wait(TimeSpan.FromMilliseconds(100), Cancelled);
+            steps.Enqueue("listener");
+        };
+        _time.Advance(TimeSpan.FromMilliseconds(1));
+        transport.Deliver(Acting.RequestOf(1), Handle);
+        await answered.Task.WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(["listener", "resolver"], steps);
+    }
+
+    // decision 0013: one connection's listener stalls no other's turn, nor its own when another thread
+    // runs it
+    [Fact]
+    public async Task A_session_listener_another_thread_runs_holds_no_call_of_its_connection()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        using var isHeard = new ManualResetEventSlim();
+        using var isAnswered = new ManualResetEventSlim();
+
+        Server.Sessions.Created += (_) =>
+        {
+            isHeard.Set();
+            isAnswered.Wait(Patience, Cancelled);
+        };
+        Server.Sessions.LastActivityChanged += (_) =>
+        {
+        };
+        _transport.Open(Handle);
+
+        var stored = Task.Run(() =>
+        {
+            Server.Sessions.Set(Server.Sessions.Create(Handle));
+        }, Cancelled);
+
+        Assert.True(isHeard.Wait(Patience, Cancelled));
+        _time.Advance(TimeSpan.FromMilliseconds(1));
+        _transport.Deliver(EnvelopeCodec.WriteEnvelope(RequestOf(1, ("echo", false))));
+        await Settle();
+
+        // * answered while that listener holds
+        Assert.Equal(["RESULT"], ReadByClient());
+        Assert.False(stored.IsCompleted);
+        isAnswered.Set();
+        await stored.WaitAsync(Patience, Cancelled);
+    }
+
+    // decision 0013: a filter's own delete is told in the router's turn, and nothing another thread
+    // raised meanwhile
+    [Fact]
+    public async Task A_session_event_another_thread_raises_is_not_told_in_the_turn_of_a_filter_that_deletes_the_session()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        await Deliver(RequestOf(1, ("ticks", true)));
+        await Settle();
+
+        var ticks = (RequestHeader)RequestOf(1, ("ticks", true)).Header;
+        var turn = 0;
+        var told = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var isStored = new ManualResetEventSlim();
+
+        Server.Sessions.Deleted += (_) =>
+        {
+            Assert.Equal(turn, Environment.CurrentManagedThreadId);
+            Task.Run(() =>
+            {
+                Server.Sessions.Set(Server.Sessions.Create(Handle));
+                isStored.Set();
+            }, Cancelled);
+            Assert.True(isStored.Wait(Patience, Cancelled));
+        };
+        Server.Sessions.Created += (_) =>
+        {
+            told.TrySetResult(Environment.CurrentManagedThreadId);
+        };
+
+        // the turn goes on until `created` is told elsewhere
+        await Server.Router.Notify(Encoding.UTF8.GetBytes("1"), new NotifyRequest
+        {
+            Procedure = new ProcedureAddress(ticks.ServiceId, ticks.ProcedureId),
+            Filter = (_) =>
+            {
+                turn = Environment.CurrentManagedThreadId;
+                Server.Sessions.Delete(Handle);
+
+                return told.Task.Wait(Patience, Cancelled);
+            },
+        }).WaitAsync(Patience, Cancelled);
+
+        Assert.NotEqual(turn, await told.Task.WaitAsync(Patience, Cancelled));
+    }
+
+    // spec 15.12: only a turn releases a count, and it awaits no listener
+    [Fact]
+    public async Task A_session_listener_another_thread_runs_leaves_its_peer_read_and_hears_what_it_missed_as_one_activity()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport, new ServerOptions { Intake = One });
+        var steps = new ConcurrentQueue<string>();
+        var activities = new ConcurrentQueue<TimeSpan>();
+        using var isHeard = new ManualResetEventSlim();
+        using var isFree = new ManualResetEventSlim();
+
+        transport.Pausing = () =>
+        {
+            steps.Enqueue("paused");
+        };
+        transport.Resuming = () =>
+        {
+            steps.Enqueue("resumed");
+        };
+        server.Sessions.Created += (_) =>
+        {
+            isHeard.Set();
+            isFree.Wait(Patience, Cancelled);
+        };
+        server.Sessions.LastActivityChanged += (change) =>
+        {
+            activities.Enqueue(change.NewValue - change.OldValue);
+        };
+        transport.Open(Handle);
+
+        var stored = Task.Run(() =>
+        {
+            server.Sessions.Set(server.Sessions.Create(Handle));
+        }, Cancelled);
+
+        Assert.True(isHeard.Wait(Patience, Cancelled));
+
+        for (var callId = 1u; callId <= 5; callId += 2)
+        {
+            _time.Advance(TimeSpan.FromMilliseconds(1));
+            transport.Deliver(Acting.RequestOf(callId), Handle);
+            await server.Gauges().WaitAsync(Patience, Cancelled);
+        }
+
+        // each let go of by its turn, though its event is not told
+        Assert.Equal(["paused", "resumed", "paused", "resumed", "paused", "resumed"], steps);
+        Assert.Empty(activities);
+
+        isFree.Set();
+        await stored.WaitAsync(Patience, Cancelled);
+        await Settle();
+        Assert.Equal([TimeSpan.FromMilliseconds(3)], activities);
+        await server.DisposeAsync();
+    }
+
+    // decision 0033: what a peer has a side hold is bounded by its calls; spec 15.12: no turn waits
+    [Fact]
+    public async Task The_session_events_that_wait_past_the_calls_a_connection_has_answered_hold_its_next_resolver_and_no_turn()
+    {
+        Start(new ServerOptions { Limits = new RouterLimits { MaximumAnsweringCalls = 2 } });
+
+        var writing = new Writing(Server);
+        var told = new ConcurrentQueue<string?>();
+        var isTold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var isHeard = new ManualResetEventSlim();
+        using var isFree = new ManualResetEventSlim();
+
+        Server.Router.RegisterResolver(writing);
+        Server.Sessions.Created += (_) =>
+        {
+            isHeard.Set();
+            isFree.Wait(Patience, Cancelled);
+        };
+        Server.Sessions.DataChanged += (change) =>
+        {
+            told.Enqueue(change.NewValue);
+
+            if (change.NewValue == "5")
+            {
+                isTold.SetResult();
+            }
+        };
+        _transport.Open(Handle);
+
+        var stored = Task.Run(() =>
+        {
+            Server.Sessions.Set(Server.Sessions.Create(Handle));
+        }, Cancelled);
+
+        Assert.True(isHeard.Wait(Patience, Cancelled));
+
+        // the second leaves three events to tell, one past the bound
+        await Deliver(Writing.RequestOf(1));
+        await Settle();
+        await Deliver(Writing.RequestOf(3));
+        await Settle();
+        await Deliver(Writing.RequestOf(5));
+        await Deliver(Writing.RequestOf(7));
+        await Deliver(new Envelope { Header = new CancelHeader { CallId = 7 } });
+        await Deliver(UnknownRequestOf(9));
+        await Settle();
+
+        // * the turns went on: a cancel taken, a request refused
+        Assert.Equal(["RESULT", "RESULT", "FAILURE ProcedureUnknown"], ReadByClient());
+        Assert.Equal(["1", "3"], writing.Written);
+
+        isFree.Set();
+        await stored.WaitAsync(Patience, Cancelled);
+        await isTold.Task.WaitAsync(Patience, Cancelled);
+        await Settle();
+
+        // and the resolver held ran, the one whose call was cancelled never
+        Assert.Equal(["1", "3", "5"], told);
+        Assert.Equal(["1", "3", "5"], writing.Written);
+        Assert.Equal(["RESULT", "RESULT", "FAILURE ProcedureUnknown", "RESULT"], ReadByClient());
+    }
+
+    // decision 0033, whatever writes the session on a call's behalf ahead of its resolver: a call
+    // cancelled behind it still counts, as one its resolver outlives (spec 9.2, step 3)
+    [Theory]
+    [InlineData("an admission that refuses", 5, "FAILURE AccessDenied")]
+    [InlineData("an admission that admits", 5, "RESULT")]
+    [InlineData("what hears a refusal", 2, "FAILURE CredentialUnsupported")]
+    public async Task The_session_events_that_wait_past_the_calls_a_connection_has_answered_hold_its_next_calls_past_their_admission(string writer, int written, string answer)
+    {
+        Start(new ServerOptions { Limits = new RouterLimits { MaximumAnsweringCalls = 2 } });
+
+        var isRefusalHeard = writer == "what hears a refusal";
+        var writes = 0;
+        using var isHeard = new ManualResetEventSlim();
+        using var isFree = new ManualResetEventSlim();
+
+        void Write()
+        {
+            writes += 1;
+            Server.Sessions.UpdateData(Server.Sessions.Create(Handle) with { Data = writes.ToString(CultureInfo.InvariantCulture) });
+        }
+
+        Envelope Asked(uint callId)
+        {
+            var header = Admitting.HeaderOf(callId);
+
+            return new Envelope
+            {
+                Header = isRefusalHeard ? header with { Credential = Credential.Jwt("a.b.c") } : header,
+                Payload = "1"u8.ToArray(),
+            };
+        }
+
+        Server.Router.RegisterResolver(new Admitting(Server, () =>
+        {
+            if (!isRefusalHeard)
+            {
+                Write();
+            }
+
+            return writer == "an admission that refuses" ? Failure.OfProtocol(ProtocolCode.AccessDenied) : null;
+        }));
+        Server.Router.AccessRefused += (_) =>
+        {
+            if (isRefusalHeard)
+            {
+                Write();
+            }
+        };
+        Server.Sessions.Created += (_) =>
+        {
+            isHeard.Set();
+            isFree.Wait(Patience, Cancelled);
+        };
+        Server.Sessions.DataChanged += (_) => { };
+        _transport.Open(Handle);
+
+        var stored = Task.Run(() =>
+        {
+            Server.Sessions.Set(Server.Sessions.Create(Handle));
+        }, Cancelled);
+
+        Assert.True(isHeard.Wait(Patience, Cancelled));
+
+        // the first two go uncancelled, and each of the five behind them is cancelled at once
+        await Deliver(Asked(1));
+        await Deliver(Asked(3));
+
+        for (var callId = 5U; callId <= 13; callId += 2)
+        {
+            await Deliver(Asked(callId));
+            await Deliver(new Envelope { Header = new CancelHeader { CallId = callId } });
+        }
+
+        await Settle();
+        Assert.Equal(written, writes);
+
+        var refused = ReadByClient();
+
+        Assert.All(refused.Where((answered) => { return answered != answer; }), (answered) =>
+        {
+            Assert.Equal("FAILURE CapacityExceeded", answered);
+        });
+
+        isFree.Set();
+        await stored.WaitAsync(Patience, Cancelled);
+        await Settle();
+
+        // * the calls held give their places back, and the next is answered
+        Assert.Equal(0, (await Server.Router.Gauges()).Counts["outlivingResolvers"]);
+        await Deliver(Asked(15));
+        await Settle();
+        Assert.Equal([answer, answer, answer], ReadByClient().Where((answered) => { return answered == answer; }));
+    }
+
+    // as a cancellation token runs its callback in the context it was registered in
+    [Fact]
+    public async Task A_session_event_that_waits_for_another_thread_s_listener_is_told_in_the_ambient_context_it_was_raised_in()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var sessions = Server.Sessions;
+        var caller = new AsyncLocal<string?>();
+        var told = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var isHeard = new ManualResetEventSlim();
+        using var isFree = new ManualResetEventSlim();
+
+        sessions.Created += (_) =>
+        {
+            isHeard.Set();
+            isFree.Wait(Patience, Cancelled);
+        };
+        sessions.DataChanged += (_) =>
+        {
+            told.SetResult(caller.Value);
+        };
+        _transport.Open(Handle);
+
+        var stored = Task.Run(() =>
+        {
+            caller.Value = "the one that stores";
+            sessions.Set(sessions.Create(Handle));
+        }, Cancelled);
+
+        Assert.True(isHeard.Wait(Patience, Cancelled));
+        await Task.Run(() =>
+        {
+            caller.Value = "the one that writes";
+            sessions.UpdateData(sessions.Create(Handle) with { Data = "1" });
+        }, Cancelled);
+        isFree.Set();
+        await stored.WaitAsync(Patience, Cancelled);
+
+        Assert.Equal("the one that writes", await told.Task.WaitAsync(Patience, Cancelled));
+    }
+
+    // docs/support.md, the row on a session listener that blocks its thread
+    [Fact]
+    public async Task A_session_stored_as_it_is_leaves_the_activity_that_waits_for_another_thread_s_listener_one()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var sessions = Server.Sessions;
+        var activities = new ConcurrentQueue<TimeSpan>();
+        using var isHeard = new ManualResetEventSlim();
+        using var isFree = new ManualResetEventSlim();
+
+        sessions.Created += (_) =>
+        {
+            isHeard.Set();
+            isFree.Wait(Patience, Cancelled);
+        };
+        sessions.LastActivityChanged += (change) =>
+        {
+            activities.Enqueue(change.NewValue - change.OldValue);
+        };
+        _transport.Open(Handle);
+
+        var stored = Task.Run(() =>
+        {
+            sessions.Set(sessions.Create(Handle));
+        }, Cancelled);
+
+        Assert.True(isHeard.Wait(Patience, Cancelled));
+
+        for (var touch = 0; touch < 3; touch += 1)
+        {
+            _time.Advance(TimeSpan.FromMilliseconds(1));
+            Assert.True(sessions.Touch(Handle));
+            sessions.Set(sessions.Get(Handle)!);
+        }
+
+        isFree.Set();
+        await stored.WaitAsync(Patience, Cancelled);
+        await Settle();
+        Assert.Equal([TimeSpan.FromMilliseconds(3)], activities);
+    }
+
+    // docs/support.md, the row on what a C# session operation has done as it returns
+    [Fact]
+    public async Task A_session_event_that_waits_for_another_thread_s_listener_is_told_though_its_server_was_disposed_of_meanwhile()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var sessions = Server.Sessions;
+        var told = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var isHeard = new ManualResetEventSlim();
+        using var isFree = new ManualResetEventSlim();
+
+        sessions.Created += (_) =>
+        {
+            isHeard.Set();
+            isFree.Wait(Patience, Cancelled);
+        };
+        sessions.Deleted += (_) =>
+        {
+            told.SetResult();
+        };
+        _transport.Open(Handle);
+
+        var stored = Task.Run(() =>
+        {
+            sessions.Set(sessions.Create(Handle));
+        }, Cancelled);
+
+        Assert.True(isHeard.Wait(Patience, Cancelled));
+        Assert.True(sessions.Delete(Handle));
+        await DisposeServer();
+        Assert.False(told.Task.IsCompleted);
+
+        isFree.Set();
+        await stored.WaitAsync(Patience, Cancelled);
+        await told.Task.WaitAsync(Patience, Cancelled);
+    }
+
+    // only what another thread has still to tell is told as one, as no other side has two threads
+    [Fact]
+    public async Task Messages_a_session_listener_hands_its_side_are_told_one_activity_each()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+
+        var activities = new List<TimeSpan>();
+
+        Server.Sessions.LastActivityChanged += (change) =>
+        {
+            activities.Add(change.NewValue - change.OldValue);
+
+            for (var callId = 3u; callId <= 7 && activities.Count == 1; callId += 2)
+            {
+                _time.Advance(TimeSpan.FromMilliseconds(1));
+                _transport.Deliver(EnvelopeCodec.WriteEnvelope(RequestOf(callId, ("whoami", false))));
+            }
+        };
+        await Advance(TimeSpan.FromMilliseconds(1));
+        await Deliver(RequestOf(1, ("whoami", false)));
+        await Settle();
+
+        Assert.Equal(Enumerable.Repeat(TimeSpan.FromMilliseconds(1), 4), activities);
+    }
+
+    // docs/support.md, the row on what another thread hands back
+    [Fact]
+    public async Task What_hears_a_call_s_signal_may_call_ahead_of_a_session_listener_that_goes_on()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+        var signal = CancellationToken.None;
+        var calls = new ConcurrentQueue<string>();
+        using var isCalled = new ManualResetEventSlim();
+
+        server.Router.RegisterResolver(new UnansweringResolver((token) =>
+        {
+            signal = token;
+        }));
+        transport.Open(Handle);
+        server.Sessions.Set(server.Sessions.Create(Handle));
+        transport.Deliver(Acting.RequestOf(1), Handle);
+        await Settle();
+        signal.Register(() =>
+        {
+            calls.Enqueue("signal");
+            isCalled.Set();
+        });
+        server.Sessions.LastActivityChanged += (_) =>
+        {
+            isCalled.Wait(Patience, Cancelled);
+            calls.Enqueue("session");
+        };
+        await Advance(TimeSpan.FromMilliseconds(1));
+        transport.Deliver(new TransportMessage(EnvelopeCodec.WriteEnvelope(new Envelope { Header = new CancelHeader { CallId = 1 } }), false), Handle);
+        await Settle();
+
+        Assert.Equal(["signal", "session"], calls);
+        await server.DisposeAsync();
+    }
+
+    // docs/support.md, the row on a session operation another thread's telling overtakes
+    [Fact]
+    public async Task A_call_made_once_a_session_is_stored_goes_ahead_of_its_listener_s_while_another_thread_tells_its_connection()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var (ask, _) = Asking();
+        using var isHeard = new ManualResetEventSlim();
+        using var isFree = new ManualResetEventSlim();
+
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        Server.Sessions.Deleted += (_) =>
+        {
+            isHeard.Set();
+            isFree.Wait(Patience, Cancelled);
+        };
+        Server.Sessions.Created += (_) =>
+        {
+            ask();
+        };
+
+        var deleted = Task.Run(() =>
+        {
+            Server.Sessions.Delete(Handle);
+        }, Cancelled);
+
+        Assert.True(isHeard.Wait(Patience, Cancelled));
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        await Server.Router.DropSubscriptions(Handle, Failure.OfProtocol(ProtocolCode.SessionRequired)).WaitAsync(Patience, Cancelled);
+
+        // it returned, and nobody was told: what this thread does next goes first
+        Assert.Empty(ReadByClient());
+        isFree.Set();
+        await deleted.WaitAsync(Patience, Cancelled);
+        await Settle();
+        Assert.Equal([ClockRead], ReadByClient());
     }
 
     // spec 13.7
@@ -3049,6 +3918,71 @@ public sealed class ServerTests : IAsyncLifetime
         None,
         Thrown,
         Faulted,
+    }
+
+    // a resolver that writes its call id in its connection's session, then answers
+    private sealed class Writing(Server<string> server) : IRequestResolver
+    {
+        public ConcurrentQueue<string> Written { get; } = new();
+
+        public Procedure Procedure { get; } = new Procedure { ServiceId = 91, ProcedureId = 2, ProcedureName = "write", ServiceRevision = 1 };
+
+        public int? MaximumPayloadBytes
+        {
+            get
+            {
+                return null;
+            }
+        }
+
+        public static Envelope RequestOf(uint callId)
+        {
+            return new Envelope { Header = new RequestHeader { CallId = callId, ServiceId = 91, ProcedureId = 2 }, Payload = "1"u8.ToArray() };
+        }
+
+        public Failure? Admit(AdmissionRequest request)
+        {
+            return null;
+        }
+
+        public Task Handle(RequestResolverProps props)
+        {
+            var callId = props.Header.CallId.ToString(CultureInfo.InvariantCulture);
+
+            Written.Enqueue(callId);
+            server.Sessions.UpdateData(server.Sessions.Create(props.ConnectionHandle) with { Data = callId });
+
+            return server.Router.Respond(RouterAnswer.OfPayload(props.Payload), new AnswerTarget(props.ConnectionHandle, props.Header));
+        }
+    }
+
+    // a resolver that answers, admitted as its test says
+    private sealed class Admitting(Server<string> server, Func<Failure?> admission) : IRequestResolver
+    {
+        public Procedure Procedure { get; } = new Procedure { ServiceId = 91, ProcedureId = 3, ProcedureName = "admit", ServiceRevision = 1 };
+
+        public int? MaximumPayloadBytes
+        {
+            get
+            {
+                return null;
+            }
+        }
+
+        public static RequestHeader HeaderOf(uint callId)
+        {
+            return new RequestHeader { CallId = callId, ServiceId = 91, ProcedureId = 3 };
+        }
+
+        public Failure? Admit(AdmissionRequest request)
+        {
+            return admission();
+        }
+
+        public Task Handle(RequestResolverProps props)
+        {
+            return server.Router.Respond(RouterAnswer.OfPayload(props.Payload), new AnswerTarget(props.ConnectionHandle, props.Header));
+        }
     }
 
     // a transport of one connection, which records what it sends, what it is asked to close, and
