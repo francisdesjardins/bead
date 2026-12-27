@@ -344,7 +344,7 @@ public sealed partial class RouterServerTests
         {
             Credentials = new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 KeySet = new JwtKeySet
                 {
                     Issuers = [Issuer],

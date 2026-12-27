@@ -42,14 +42,14 @@ internal sealed partial class RouterCore
         // sends an envelope; `OnHandOff` runs once the transport has it, before it settles
         internal Task Deliver(Envelope envelope, (string ConnectionHandle, Action? OnHandOff) going)
         {
-            return Carrying(envelope, (going.ConnectionHandle, null, going.OnHandOff, null));
+            return Carrying(envelope, (going.ConnectionHandle, (null, false), going.OnHandOff, null));
         }
 
         // sends an envelope with what its transport carries beside it — a request's presenting
-        // ELSEWHERE — and none for any other; `OnHandOff` runs once the transport has it, before it
+        // ELSEWHERE — and none for any other, and whether its payload holds a credential (spec 15.22); `OnHandOff` runs once the transport has it, before it
         // settles. A notification counts into its procedure's series as it is handed off, or as it
         // cannot be (spec/debugging.md 10.1); one its transport refuses after keeps its count
-        internal async Task Carrying(Envelope envelope, (string ConnectionHandle, string? Carried, Action? OnHandOff, NotifyingSeries? Notifying) going)
+        internal async Task Carrying(Envelope envelope, (string ConnectionHandle, (string? Beside, bool IsWithin) Carried, Action? OnHandOff, NotifyingSeries? Notifying) going)
         {
             var (connectionHandle, carried, onHandOff, notifying) = going;
             Task sending;
@@ -83,7 +83,7 @@ internal sealed partial class RouterCore
 
         // hands an envelope to the transport, traced for whoever listens: what the transport settles,
         // and what undoes its announcement should it not go out
-        private (Task Sending, Action Restore) HandOver(Envelope envelope, (string ConnectionHandle, string? Carried) going)
+        private (Task Sending, Action Restore) HandOver(Envelope envelope, (string ConnectionHandle, (string? Beside, bool IsWithin) Carried) going)
         {
             var (connectionHandle, carried) = going;
 
@@ -123,7 +123,7 @@ internal sealed partial class RouterCore
                     _port.Trace(DebugDirection.Tx, new TracedEnvelope(connectionHandle, Redact(announced.Header)));
                 }
 
-                return (_port.Send(new TransportMessage(bytes, false) { Credential = carried }, connectionHandle), restore);
+                return (_port.Send(new TransportMessage(bytes, false) { Credential = carried.Beside, IsCredential = carried.IsWithin }, connectionHandle), restore);
             }
             catch
             {
@@ -150,7 +150,7 @@ internal sealed partial class RouterCore
             var current = _port.SessionTokenOf(connectionHandle);
             var hadPrevious = _announced.TryGetValue(connectionHandle, out var previous);
 
-            if (current == previous)
+            if (current == previous && !envelope.IsAnnouncing)
             {
                 return (envelope, Unchanged);
             }

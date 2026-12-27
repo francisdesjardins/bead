@@ -33,7 +33,7 @@ public sealed partial class RouterServerTests
     // the roles of a token that names one
     private static readonly string[] Admin = ["admin"];
 
-    private static readonly SessionIdentifier Grace = new() { Scheme = CredentialScheme.Jwt, Issuer = Issuer, Sub = "grace" };
+    private static readonly SessionIdentifier Grace = new() { Issuer = Issuer, Sub = "grace" };
 
     // an HS256 key of 32 bytes, and its JWK, which names it by the kid "first"
     private static readonly byte[] Secret = [.. Enumerable.Repeat((byte)1, 32)];
@@ -86,7 +86,7 @@ public sealed partial class RouterServerTests
         {
             Credentials = new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 KeySet = new JwtKeySet
                 {
                     Issuers = [Issuer],
@@ -212,7 +212,7 @@ public sealed partial class RouterServerTests
     private async Task ReachedAtKeep()
     {
         var now = _time.GetUtcNow().ToUnixTimeMilliseconds();
-        var identifier = new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "ada" };
+        var identifier = new SessionIdentifier { Id = "ada" };
 
         Start(new RouterServerOptions
         {
@@ -491,7 +491,7 @@ public sealed partial class RouterServerTests
                 new Subscriber
                 {
                     ConnectionHandle = First,
-                    Session = new CallSession { Data = "ada's", End = end, Identifier = new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "ada" } },
+                    Session = new CallSession { Data = "ada's", End = end, Identifier = new SessionIdentifier { Id = "ada" } },
                 },
             ],
             seen);
@@ -702,7 +702,7 @@ public sealed partial class RouterServerTests
                 new CallSession
                 {
                     End = reading.EndOf(480),
-                    Identifier = new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "ada" },
+                    Identifier = new SessionIdentifier { Id = "ada" },
                 },
             ],
             await reading.SessionsRead(News));
@@ -846,7 +846,7 @@ public sealed partial class RouterServerTests
 
         Start(new RouterServerOptions
         {
-            Credentials = new Credentials { Audience = Audience, Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
+            Credentials = new Credentials { Audiences = [Audience], Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
         });
         _transport.Open(First);
 
@@ -911,7 +911,7 @@ public sealed partial class RouterServerTests
     [Fact]
     public async Task Holds_one_subscription_a_procedure_per_session_of_a_connection_its_connection_s_and_each_credential_s_each_notified_alone_and_ends_a_credential_s_by_its_identifier()
     {
-        var bob = new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "bob" };
+        var bob = new SessionIdentifier { Id = "bob" };
 
         StartVerifying((carried, _) =>
         {
@@ -1122,12 +1122,12 @@ public sealed partial class RouterServerTests
         await Settle();
         SentSince();
 
-        await Router.EndSession(new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "ada" }).WaitAsync(Patience, Cancelled);
+        await Router.EndSession(new SessionIdentifier { Id = "ada" }).WaitAsync(Patience, Cancelled);
         await Settle();
         Assert.Equal(["first failure 1 SessionRequired", "second failure 1 SessionRequired"], SentSince().Order(StringComparer.Ordinal));
 
         // an identifier none keeps ends nothing; what was kept ends no more at its end
-        await Router.EndSession(new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "cyd" }).WaitAsync(Patience, Cancelled);
+        await Router.EndSession(new SessionIdentifier { Id = "cyd" }).WaitAsync(Patience, Cancelled);
         await AdvanceBy(1_000);
         Assert.Equal(["first failure 3 SessionRequired"], SentSince());
         Assert.Empty(Reported());
@@ -1417,7 +1417,7 @@ public sealed partial class RouterServerTests
         var small = RouterLimits.Default with { ChunkBytes = 512, MaximumEnvelopeBytes = 1_024 };
         var keys = new Credentials
         {
-            Audience = "bead-interop",
+            Audiences = ["bead-interop"],
             KeySet = new JwtKeySet
             {
                 Issuers = ["https://keys.example"],
@@ -1497,7 +1497,7 @@ public sealed partial class RouterServerTests
         {
             Credentials = new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }],
                 Verify = (_, _) =>
                 {
@@ -1565,7 +1565,7 @@ public sealed partial class RouterServerTests
         {
             Credentials = new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 Keys = [new JwtKey { Algorithm = JwtAlgorithm.Es256, Issuer = Issuer, Jwk = JsonSerializer.SerializeToElement(new Dictionary<string, string> { ["crv"] = "P-256", ["kty"] = "EC", ["x"] = ones, ["y"] = ones }) }],
             },
         });
@@ -1606,7 +1606,7 @@ public sealed partial class RouterServerTests
 
         Assert.Throws<ArgumentException>(() =>
         {
-            Start(new RouterServerOptions { Credentials = new Credentials { Audience = Audience, KeySet = new JwtKeySet { Issuers = [], Ask = ask } } });
+            Start(new RouterServerOptions { Credentials = new Credentials { Audiences = [Audience], KeySet = new JwtKeySet { Issuers = [], Ask = ask } } });
         });
 
         // an ELSEWHERE's verifier needs none
@@ -1648,7 +1648,7 @@ public sealed partial class RouterServerTests
 
         Start(new RouterServerOptions
         {
-            Credentials = new Credentials { Audience = Audience, Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
+            Credentials = new Credentials { Audiences = [Audience], Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
         });
         _transport.Peer = clientEnd;
         _transport.Open(First);
@@ -1776,7 +1776,7 @@ public sealed partial class RouterServerTests
         {
             Credentials = new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 KeySet = new JwtKeySet
                 {
                     Issuers = [Issuer],
@@ -1851,7 +1851,7 @@ public sealed partial class RouterServerTests
 
         Start(new RouterServerOptions
         {
-            Credentials = new Credentials { Audience = Audience, Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
+            Credentials = new Credentials { Audiences = [Audience], Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
         });
         _transport.Open(First);
 
@@ -1896,7 +1896,7 @@ public sealed partial class RouterServerTests
         {
             Credentials = new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 Keys =
                 [
                     new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk },
@@ -1957,7 +1957,7 @@ public sealed partial class RouterServerTests
     {
         Start(new RouterServerOptions
         {
-            Credentials = new Credentials { Audience = Audience, Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
+            Credentials = new Credentials { Audiences = [Audience], Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
         });
         _transport.Open(First);
         NotifierOf(async (_, response) =>
@@ -2045,7 +2045,7 @@ public sealed partial class RouterServerTests
             {
                 Credentials = new Credentials
                 {
-                    Audience = Audience,
+                    Audiences = [Audience],
                     Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }],
                     KeySet = new JwtKeySet
                     {

@@ -296,6 +296,18 @@ public sealed class SessionManager<TData> : IDisposable
         };
     }
 
+    /// <summary>Whether a connection authenticated by an access token, its server's router says.</summary>
+    internal Func<string, bool>? HasAuthenticated { get; set; }
+
+    // ! a connection that authenticated has its token's session, ended or not, and none beside it
+    private void AssertNotAuthenticated(string connectionHandle)
+    {
+        if (HasAuthenticated?.Invoke(connectionHandle) == true)
+        {
+            throw new InvalidOperationException("the connection authenticated by an access token keeps the session that token gave it: EndSession ends it");
+        }
+    }
+
     /// <summary>Forgets a session and stops its timers; false when there was none.</summary>
     public bool Delete(string connectionHandle)
     {
@@ -306,6 +318,8 @@ public sealed class SessionManager<TData> : IDisposable
         {
             if (StoredOf(connectionHandle) is not { } stored)
             {
+                AssertNotAuthenticated(connectionHandle);
+
                 return false;
             }
 
@@ -447,6 +461,9 @@ public sealed class SessionManager<TData> : IDisposable
             }
 
             var connectionHandle = session.ConnectionHandle;
+
+            AssertNotAuthenticated(connectionHandle);
+
             var stored = StoredOf(connectionHandle);
             var isNew = session.SessionToken is null;
 

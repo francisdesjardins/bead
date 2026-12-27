@@ -1,0 +1,708 @@
+using System.Collections.Concurrent;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Bead.Tests;
+
+/// <summary>
+/// The session a connection authenticated, over the in-memory transport: what its end takes with it,
+/// how long its function is told that a kept token will not do, and what its gauges count (spec 13.6,
+/// 13.13, 13.14).
+/// </summary>
+public sealed class AuthenticationSessionTests : IAsyncLifetime
+{
+    private const string Issuer = "https://issuer.example";
+
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    private static readonly Texts Utf8 = new();
+    private static readonly Procedure WhoAmI = new() { ServiceId = 1, ServiceRevision = 1, ProcedureId = 2, ProcedureName = "whoami" };
+    private static readonly Procedure Feed = new() { ServiceId = 1, ServiceRevision = 1, ProcedureId = 7, ProcedureName = "feed" };
+    private static readonly Procedure Authenticate = new() { ServiceId = 0, ServiceRevision = 1, ProcedureId = 1, ProcedureName = "authenticate", MaximumPayloadBytes = 65_535 };
+
+    private readonly ShiftedClock _clock = new();
+    private readonly MemoryTransportServer _transport;
+    private readonly Server<string> _server;
+    private readonly List<string> _heard = [];
+    private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _subscribing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _slow = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool _waits;
+
+    public AuthenticationSessionTests()
+    {
+        _transport = new MemoryTransportServer(new MemoryTransportServerOptions { Clock = _clock });
+        _server = new Server<string>(_transport, new ServerOptions { Credentials = new Credentials { Audiences = ["api"], VerifyAccessToken = Verified } });
+        _server.Services.GetRequestResolver(WhoAmI, new RequestResolverDependencies<string, string> { Serializer = Utf8 })((request, response) =>
+        {
+            return response.Answer(SubOf(request.Session));
+        });
+        Notified = _server.Services.GetNotificationResolver(Feed, new NotificationResolverDependencies<string, string, string> { Serializer = Utf8 })(async (_, response) =>
+        {
+            if (_waits)
+            {
+                _subscribing.TrySetResult();
+                await _released.Task;
+            }
+
+            await response.Answer("");
+        });
+    }
+
+    private static CancellationToken Cancelled
+    {
+        get
+        {
+            return TestContext.Current.CancellationToken;
+        }
+    }
+
+    private INotificationResolver<string> Notified { get; }
+
+    public async ValueTask InitializeAsync()
+    {
+        await _transport.Start();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _slow.TrySetResult();
+        _released.TrySetResult();
+        await _server.DisposeAsync();
+        await _transport.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ends_behind_its_answer_what_a_call_subscribed_in_a_session_ended_since_another_opened_or_not(bool isOpenedAnew)
+    {
+        var client = await Connected((_) =>
+        {
+            return "ada";
+        });
+
+        Assert.Equal("ada", await Ask(client));
+
+        _waits = true;
+
+        var registering = Register(client);
+
+        await _subscribing.Task.WaitAsync(Patience, Cancelled);
+        await _server.Router.EndSession(new SessionIdentifier { Issuer = Issuer, Sub = "ada" });
+
+        if (isOpenedAnew)
+        {
+            Assert.Equal("32", await Ask(client));
+            Assert.Equal("ada", await Ask(client));
+        }
+
+        _released.SetResult();
+        await registering;
+        await Heard("ended 32");
+
+        Assert.Empty(await Subscribers());
+        Assert.Equal(["ended 32"], Told());
+    }
+
+    // spec 13.14.6
+    [Fact]
+    public async Task Tells_its_function_again_that_a_kept_token_will_not_do_after_an_ask_that_gave_nothing()
+    {
+        var kept = "refused";
+        var isAway = true;
+        var client = await Connected((ask) =>
+        {
+            if (!ask.Refresh)
+            {
+                return kept;
+            }
+
+            if (isAway)
+            {
+                isAway = false;
+
+                throw new IOException("the network blinked");
+            }
+
+            return kept = "ada";
+        });
+
+        Assert.Equal("32", await Ask(client));
+        Assert.Equal("the network blinked", await Ask(client));
+        Assert.Equal("ada", await Ask(client));
+    }
+
+    [Fact]
+    public async Task Counts_the_timer_of_a_credentials_session_alone_as_timed()
+    {
+        foreach (var each in new[] { "ada", "bob", "cid" })
+        {
+            await Ask(await Connected((_) =>
+            {
+                return each;
+            }));
+        }
+
+        var counts = (await _server.Gauges()).Router.Counts;
+
+        Assert.Equal((3, 0, 0), (counts["authenticatedSessions"], counts["credentialSessions"], counts["timedCredentialSessions"]));
+    }
+
+    [Fact]
+    public async Task Ends_what_a_session_past_its_end_held_before_another_opens_its_timer_not_come()
+    {
+        var client = await Connected((_) =>
+        {
+            return "ada";
+        });
+
+        await Register(client);
+        _clock.Shift = TimeSpan.FromSeconds(700);
+
+        Assert.Equal("32", await Ask(client));
+        Assert.Equal("ada", await Ask(client));
+
+        Assert.Empty(await Subscribers());
+        await Heard("ended 32");
+        Assert.Equal(["ended 32"], Told());
+    }
+
+    [Fact]
+    public async Task Opens_no_session_for_an_authentication_overtaken_whose_connections_session_ended_since()
+    {
+        var client = await Connected(null);
+        var slow = Authenticated(client, "slow");
+
+        await _subscribing.Task.WaitAsync(Patience, Cancelled);
+        await Authenticated(client, "ada");
+        await _server.Router.EndSession(new SessionIdentifier { Issuer = Issuer, Sub = "ada" });
+        _slow.SetResult();
+
+        Assert.Equal(0u, await slow);
+        Assert.Equal(0, (await _server.Gauges()).Router.Counts["authenticatedSessions"]);
+
+        await Register(client, new RegistrationOptions { Credential = Credential.None });
+
+        Assert.Equal(["nobody"], await Subscribers());
+    }
+
+    [Fact]
+    public async Task Tells_its_function_again_that_a_kept_token_will_not_do_after_an_ask_that_outlasted_its_time()
+    {
+        var clock = new FakeTimeProvider();
+        var told = new List<bool>();
+        var settle = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // ! it reads no signal, and settles long after its ten seconds
+        var client = new Client<MemoryTransportClient>(new MemoryTransportClient(new MemoryTransportClientOptions { Clock = clock }), new ClientOptions
+        {
+            AccessToken = async (ask) =>
+            {
+                told.Add(ask.Refresh);
+
+                if (told.Count != 2)
+                {
+                    return ask.Refresh ? "ada" : "refused";
+                }
+
+                started.SetResult();
+
+                return await settle.Task;
+            },
+        });
+
+        await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = _transport });
+        Assert.Equal("32", await Ask(client));
+
+        var under = Ask(client);
+
+        await started.Task.WaitAsync(Patience, Cancelled);
+        clock.Advance(TimeSpan.FromSeconds(10));
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+        {
+            return under;
+        });
+        settle.SetResult("refused");
+
+        Assert.Equal("ada", await Ask(client));
+        Assert.Equal([false, true, true], told);
+    }
+
+    [Fact]
+    public async Task Tells_no_ask_so_within_the_minute_for_one_not_told_so_that_throws()
+    {
+        var told = new List<bool>();
+        var client = await Connected((ask) =>
+        {
+            told.Add(ask.Refresh);
+
+            return told.Count == 3 ? throw new IOException("blink") : "refused";
+        });
+
+        for (var n = 0; n < 5; n++)
+        {
+            await Ask(client);
+        }
+
+        Assert.Equal([false, true, false, false, false], told);
+    }
+
+    [Fact]
+    public async Task Tells_no_ask_so_within_the_minute_of_one_its_connection_closed_under()
+    {
+        var second = new List<bool>();
+        var settle = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var other = new Client<MemoryTransportClient>(new MemoryTransportClient(), new ClientOptions
+        {
+            AccessToken = async (ask) =>
+            {
+                second.Add(ask.Refresh);
+
+                if (second.Count != 2)
+                {
+                    return "refused";
+                }
+
+                started.SetResult();
+
+                return await settle.Task;
+            },
+        });
+
+        await other.Transport.Connect(new MemoryTransportClientConnectOptions { Server = _transport });
+        await Ask(other);
+
+        var under = Ask(other);
+
+        await started.Task.WaitAsync(Patience, Cancelled);
+        await other.Transport.Reconnect();
+        await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return under;
+        });
+        settle.SetResult("refused");
+        await Ask(other);
+        await Ask(other);
+
+        Assert.Equal([false, true, false, false], second);
+    }
+
+    private static string SubOf(CallSession? session)
+    {
+        return session?.Data is JsonElement claims ? claims.GetProperty("sub").GetString() ?? "" : "nobody";
+    }
+
+    private async ValueTask<JsonElement?> Verified(string token, CancellationToken cancellationToken)
+    {
+        if (token == "slow")
+        {
+            _subscribing.TrySetResult();
+            await _slow.Task;
+        }
+
+        if (token.StartsWith("fault.", StringComparison.Ordinal))
+        {
+            throw new IOException("the verifier failed");
+        }
+
+        return token.StartsWith("refused", StringComparison.Ordinal)
+            ? null
+            : JsonSerializer.SerializeToElement(new Dictionary<string, object>
+            {
+                ["iss"] = Issuer,
+                ["sub"] = token == "slow" || token.EndsWith(".private", StringComparison.Ordinal) ? "ada" : token,
+                ["exp"] = _clock.GetUtcNow().ToUnixTimeSeconds() + (token switch
+                {
+                    "long" => 3_600,
+                    "short" => 240,
+                    _ => 600,
+                }),
+                ["aud"] = "api",
+            });
+    }
+
+    // whom a notification goes to, by its filter: read in the turn it is told
+    private async Task<List<string>> Subscribers()
+    {
+        var read = new List<string>();
+
+        await Notified.Notify("one", new NotifyOptions
+        {
+            Filter = (subscriber) =>
+            {
+                read.Add(SubOf(subscriber.Session));
+
+                return true;
+            },
+        });
+
+        return read;
+    }
+
+
+    // spec 13.14
+    [Fact]
+    public async Task Carries_its_token_in_no_event_no_trace_and_no_report()
+    {
+        var tokens = new Queue<string>(["refused.private", "fault.private", "accepted.private"]);
+        var observed = new ConcurrentQueue<string>();
+        await using var client = await Connected((_) =>
+        {
+            return tokens.Dequeue();
+        });
+        client.Router.Debug += (_, envelope) => { observed.Enqueue(envelope.ToString()); };
+        client.Router.Error += (error) => { observed.Enqueue(error.ToString()); };
+        _server.Router.Debug += (_, envelope) => { observed.Enqueue(envelope.ToString()); };
+        _server.Router.Error += (error, _) => { observed.Enqueue(error.ToString()); };
+        _server.Router.AccessRefused += (refusal) => { observed.Enqueue(refusal.ToString()); };
+
+        Assert.Equal("32", await Ask(client));
+        Assert.Equal(((int)ProtocolCode.ProcedureFailed).ToString(System.Globalization.CultureInfo.InvariantCulture), await Ask(client));
+        Assert.Equal("ada", await Ask(client));
+
+        Assert.NotEmpty(observed);
+        Assert.All(observed, (entry) =>
+        {
+            Assert.DoesNotContain(".private", entry, StringComparison.Ordinal);
+        });
+    }
+
+    // spec 13.14.1
+    [Fact]
+    public async Task Presents_its_connections_session_for_a_call_that_gives_no_credential_and_what_it_gives_for_any_other()
+    {
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var supplied = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var client = new Client<MemoryTransportClient>(new MemoryTransportClient(), new ClientOptions
+        {
+            AccessToken = (_) =>
+            {
+                asked.TrySetResult();
+
+                return new ValueTask<string?>(supplied.Task);
+            },
+        });
+        await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = _transport });
+        var waiting = Ask(client);
+        await asked.Task.WaitAsync(Patience, Cancelled);
+
+        Assert.Equal("nobody", await Publicly(client));
+        supplied.SetResult("ada");
+        Assert.Equal("ada", await waiting);
+        Assert.Equal("ada", await Publicly(client));
+    }
+
+    // spec 13.14.2
+    [Fact]
+    public async Task Holds_a_call_until_its_connection_authenticated_within_its_own_timeout_and_its_own_signal_then_sends_it_once()
+    {
+        var clock = new FakeTimeProvider();
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var supplied = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asks = 0;
+        await using var client = new Client<MemoryTransportClient>(new MemoryTransportClient(new MemoryTransportClientOptions { Clock = clock }), new ClientOptions
+        {
+            AccessToken = (_) =>
+            {
+                Interlocked.Increment(ref asks);
+                asked.TrySetResult();
+
+                return new ValueTask<string?>(supplied.Task);
+            },
+        });
+        await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = _transport });
+        var waiting = Ask(client);
+        using var signal = new CancellationTokenSource();
+        var timingOut = client.Router.Request(ReadOnlyMemory<byte>.Empty, new RouterRequest(WhoAmI, new ResolvedRequestOptions { Timeout = TimeSpan.FromMilliseconds(200) }));
+        var cancelled = client.Router.Request(ReadOnlyMemory<byte>.Empty, new RouterRequest(WhoAmI, new ResolvedRequestOptions
+        {
+            Timeout = Patience,
+            CancellationToken = signal.Token,
+        }));
+
+        await asked.Task.WaitAsync(Patience, Cancelled);
+        clock.Advance(TimeSpan.FromMilliseconds(199));
+        Assert.False(timingOut.IsCompleted);
+        await signal.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            await cancelled;
+        });
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        await Assert.ThrowsAsync<TimeoutException>(async () =>
+        {
+            await timingOut;
+        });
+        supplied.SetResult("ada");
+
+        Assert.Equal("ada", await waiting);
+        Assert.Equal(1, asks);
+        clock.Advance(TimeSpan.FromSeconds(14));
+    }
+
+    // spec 13.14.3
+    [Fact]
+    public async Task Asks_its_function_at_the_first_call_alone_at_no_connect_no_reconnection_and_on_no_connection_that_is_not_open()
+    {
+        var clock = new FakeTimeProvider();
+        var asks = 0;
+        await using var client = await Connected((_) =>
+        {
+            Interlocked.Increment(ref asks);
+
+            return "ada";
+        }, clock);
+
+        clock.Advance(TimeSpan.FromSeconds(64));
+        await client.Transport.Reconnect();
+        clock.Advance(TimeSpan.FromSeconds(64));
+        Assert.Equal(0, asks);
+        Assert.Equal("ada", await Ask(client));
+        await client.Transport.CloseConnection();
+        await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return Ask(client);
+        });
+        clock.Advance(TimeSpan.FromSeconds(64));
+        Assert.Equal(1, asks);
+    }
+
+    // spec 13.14.4
+    [Fact]
+    public async Task Sends_no_call_again_that_its_server_refused_as_its_session_ended_and_authenticates_before_the_next()
+    {
+        var asks = 0;
+        await using var client = await Connected((_) =>
+        {
+            Interlocked.Increment(ref asks);
+
+            return "ada";
+        });
+
+        Assert.Equal("ada", await Ask(client));
+        _clock.Shift += TimeSpan.FromSeconds(700);
+        Assert.Equal("32", await Ask(client));
+        Assert.Equal(1, asks);
+        Assert.Equal("ada", await Ask(client));
+        Assert.Equal(2, asks);
+    }
+
+    // spec 13.14.5
+    [Theory]
+    [InlineData("long", 3_300_000)]
+    [InlineData("short", 120_000)]
+    public async Task Asks_again_five_minutes_before_the_end_or_halfway_to_it_where_that_is_later(string token, int renew)
+    {
+        var clock = new FakeTimeProvider();
+        _clock.At = clock.GetUtcNow();
+        var renewed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asked = new ConcurrentQueue<bool>();
+        await using var client = await Connected((request) =>
+        {
+            asked.Enqueue(request.Refresh);
+
+            if (request.Refresh)
+            {
+                renewed.TrySetResult();
+            }
+
+            return token;
+        }, clock);
+
+        Assert.Equal(token, await Ask(client));
+        clock.Advance(TimeSpan.FromMilliseconds(renew - 1));
+        Assert.Equal([false], asked.ToArray());
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        await renewed.Task.WaitAsync(Patience, Cancelled);
+        Assert.Equal([false, true], asked.ToArray());
+    }
+
+    // spec 13.14.7
+    [Fact]
+    public async Task Leaves_its_connection_anonymous_when_its_function_gives_none_and_asks_again_on_the_next_connection()
+    {
+        var clock = new FakeTimeProvider();
+        var asks = 0;
+        await using var client = await Connected((_) =>
+        {
+            Interlocked.Increment(ref asks);
+
+            return null;
+        }, clock);
+
+        Assert.Equal("nobody", await Ask(client));
+        clock.Advance(TimeSpan.FromSeconds(64));
+        Assert.Equal("nobody", await Ask(client));
+        Assert.Equal(1, asks);
+        await client.Transport.Reconnect();
+        Assert.Equal("nobody", await Ask(client));
+        Assert.Equal(2, asks);
+    }
+
+    // spec 13.14.8
+    [Theory]
+    [InlineData("grace")]
+    [InlineData(null)]
+    public async Task Lets_its_connection_go_as_lost_for_anothers_token_and_for_a_function_that_gives_none_any_more(string? replacement)
+    {
+        string? given = "ada";
+        await using var client = await Connected((_) =>
+        {
+            return given;
+        });
+        var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.Transport.Close += (clean, _) => { closed.TrySetResult(clean); };
+
+        Assert.Equal("ada", await Ask(client));
+        given = replacement;
+        await _server.Router.EndSession(new SessionIdentifier { Issuer = Issuer, Sub = "ada" });
+        Assert.Equal("32", await Ask(client));
+        try
+        {
+            await Ask(client);
+        }
+        catch (DisconnectException)
+        {
+            // the next call can lose the connection instead of receiving the authentication failure
+        }
+
+        Assert.False(await closed.Task.WaitAsync(Patience, Cancelled));
+        await client.Transport.Reconnect();
+        Assert.Equal(replacement ?? "nobody", await Ask(client));
+    }
+
+    private static async Task<string> Publicly(Client<MemoryTransportClient> client)
+    {
+        var result = await client.Router.Request(ReadOnlyMemory<byte>.Empty, new RouterRequest(WhoAmI, new ResolvedRequestOptions
+        {
+            Credential = Credential.None,
+            Timeout = Patience,
+        }));
+
+        return Utf8.Decode(result.Payload);
+    }
+
+    private async Task<Client<MemoryTransportClient>> Connected(Func<AccessTokenAsk, string?>? given, TimeProvider? clock = null)
+    {
+        var client = new Client<MemoryTransportClient>(new MemoryTransportClient(new MemoryTransportClientOptions { Clock = clock ?? TimeProvider.System }), new ClientOptions
+        {
+            AccessToken = given is null ? null : (ask) =>
+            {
+                return ValueTask.FromResult<string?>(given(ask));
+            },
+        });
+
+        client.Services.Dropped += (_, failure) =>
+        {
+            lock (_heard)
+            {
+                _heard.Add($"ended {failure?.Code}");
+            }
+        };
+        await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = _transport });
+
+        return client;
+    }
+
+    private static async Task<uint> Authenticated(Client<MemoryTransportClient> client, string token)
+    {
+        var answered = await client.Router.Request(
+            Encoding.UTF8.GetBytes($"Bearer {token}"),
+            new RouterRequest(Authenticate, new ResolvedRequestOptions { Credential = Credential.None, Timeout = Patience }));
+
+        return System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(answered.Payload.Span);
+    }
+
+    private static async Task<string> Ask(Client<MemoryTransportClient> client)
+    {
+        try
+        {
+            return await client.Services.GetRequest(WhoAmI, new RequestDependencies<string, string> { Serializer = Utf8 })("", null);
+        }
+        catch (FailureException refused)
+        {
+            return $"{(int)refused.Code}";
+        }
+        catch (IOException away)
+        {
+            return away.Message;
+        }
+    }
+
+    private async Task Register(Client<MemoryTransportClient> client, RegistrationOptions? options = null)
+    {
+        try
+        {
+            await client.Services.GetNotification(Feed, new NotificationDependencies<string, string, string> { Serializer = Utf8 }).Register(
+                "",
+                (value) =>
+                {
+                    lock (_heard)
+                    {
+                        _heard.Add(value);
+                    }
+
+                    return Task.CompletedTask;
+                },
+                options);
+        }
+        catch (DisconnectException)
+        {
+            // dropped as it was answered: its end is told by Dropped
+        }
+    }
+
+    private List<string> Told()
+    {
+        lock (_heard)
+        {
+            return [.. _heard];
+        }
+    }
+
+    private async Task Heard(string what)
+    {
+        for (var waited = 0; !Told().Contains(what) && waited < 200; waited++)
+        {
+            await Task.Delay(5, Cancelled);
+        }
+    }
+
+    private sealed class ShiftedClock : TimeProvider
+    {
+        public TimeSpan Shift { get; set; }
+
+        public DateTimeOffset? At { get; set; }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            return (At ?? System.GetUtcNow()) + Shift;
+        }
+    }
+
+    private sealed class Texts : INotificationSerializerClient<string, string, string>, INotificationSerializerServer<string, string, string>
+    {
+        public string DecodeNotification(ReadOnlyMemory<byte> bytes)
+        {
+            return Encoding.UTF8.GetString(bytes.Span);
+        }
+
+        public ReadOnlyMemory<byte> EncodeNotification(string value)
+        {
+            return Encoding.UTF8.GetBytes(value);
+        }
+
+        public ReadOnlyMemory<byte> Encode(string value)
+        {
+            return Encoding.UTF8.GetBytes(value);
+        }
+
+        public string Decode(ReadOnlyMemory<byte> bytes)
+        {
+            return Encoding.UTF8.GetString(bytes.Span);
+        }
+    }
+}

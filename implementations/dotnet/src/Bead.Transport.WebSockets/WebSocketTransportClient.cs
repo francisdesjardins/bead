@@ -425,6 +425,15 @@ public sealed class WebSocketTransportClient : IClientTransport<WebSocketTranspo
         return CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(held.Credential), Encoding.ASCII.GetBytes(credential));
     }
 
+    /// <summary>Whether its connection is open.</summary>
+    public bool IsOpen
+    {
+        get
+        {
+            return _readyState == ReadyState.Open;
+        }
+    }
+
     /// <summary>
     /// Whether it is secure, judged from the options of its last connect, never from what its host
     /// resolves to (spec 13.4): <c>wss</c>, or a host on the loopback. None before its first connect.

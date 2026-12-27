@@ -7,3 +7,35 @@ Bead.IClientTransport<TConnectOptions>
 Bead.IClientTransport<TConnectOptions>.Connect(TConnectOptions options) -> System.Threading.Tasks.Task!
 const Bead.GeneratedCode.SupportsVersion12 = true -> bool
 static Bead.ClientExtensions.Connect<TConnectOptions>(this Bead.IClient<Bead.IClientTransport<TConnectOptions>!>! client, TConnectOptions options) -> System.Threading.Tasks.Task!
+*REMOVED*Bead.Credentials.Audience.get -> string?
+*REMOVED*Bead.Credentials.Audience.init -> void
+*REMOVED*Bead.SessionIdentifier.Scheme.get -> Bead.CredentialScheme
+*REMOVED*Bead.SessionIdentifier.Scheme.init -> void
+Bead.AccessTokenAsk
+Bead.AccessTokenAsk.<Clone>$() -> Bead.AccessTokenAsk!
+Bead.AccessTokenAsk.AccessTokenAsk() -> void
+Bead.AccessTokenAsk.CancellationToken.get -> System.Threading.CancellationToken
+Bead.AccessTokenAsk.CancellationToken.init -> void
+Bead.AccessTokenAsk.Equals(Bead.AccessTokenAsk? other) -> bool
+Bead.AccessTokenAsk.Refresh.get -> bool
+Bead.AccessTokenAsk.Refresh.init -> void
+Bead.BrokerTransportClient.IsOpen.get -> bool
+Bead.ClientOptions.AccessToken.get -> System.Func<Bead.AccessTokenAsk!, System.Threading.Tasks.ValueTask<string?>>?
+Bead.ClientOptions.AccessToken.init -> void
+Bead.Credentials.Audiences.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Bead.Credentials.Audiences.init -> void
+Bead.Credentials.VerifyAccessToken.get -> System.Func<string!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<System.Text.Json.JsonElement?>>?
+Bead.Credentials.VerifyAccessToken.init -> void
+Bead.IRouterClientTransport.IsOpen.get -> bool
+Bead.MemoryTransportClient.IsOpen.get -> bool
+Bead.RegistrationOptions.Credential.get -> Bead.Credential?
+Bead.RegistrationOptions.Credential.init -> void
+Bead.RouterClientOptions.AccessToken.get -> System.Func<Bead.AccessTokenAsk!, System.Threading.Tasks.ValueTask<string?>>?
+Bead.RouterClientOptions.AccessToken.init -> void
+Bead.TransportMessage.IsCredential.get -> bool
+Bead.TransportMessage.IsCredential.init -> void
+override Bead.AccessTokenAsk.Equals(object? obj) -> bool
+override Bead.AccessTokenAsk.GetHashCode() -> int
+override Bead.AccessTokenAsk.ToString() -> string!
+static Bead.AccessTokenAsk.operator !=(Bead.AccessTokenAsk? left, Bead.AccessTokenAsk? right) -> bool
+static Bead.AccessTokenAsk.operator ==(Bead.AccessTokenAsk? left, Bead.AccessTokenAsk? right) -> bool

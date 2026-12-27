@@ -26,6 +26,46 @@ public sealed class JwtVerifierTests
         Assert.Equal("JwtKey { Issuer = https://issuer.example, Algorithm = Hs256 }", key.ToString());
     }
 
+    [Fact]
+    public void Reads_each_access_token_s_claims_of_spec_vectors_json()
+    {
+        foreach (var name in Vectors.NamesOf("accessTokenClaims"))
+        {
+            var entry = Vectors.Of("accessTokenClaims", name);
+            var claims = entry.GetProperty("claims");
+            var audiences = entry.TryGetProperty("audiences", out var names)
+                ? names.EnumerateArray().Select((audience) =>
+                {
+                    return audience.GetString() ?? "";
+                }).ToArray()
+                : [];
+
+            if (entry.TryGetProperty("fails", out _))
+            {
+                Assert.Throws<InvalidOperationException>(() =>
+                {
+                    Authentication.Read(claims, audiences);
+                });
+            }
+            else if (entry.TryGetProperty("refused", out _))
+            {
+                Assert.Null(Authentication.Read(claims, audiences));
+            }
+            else
+            {
+                var expected = entry.GetProperty("identifier");
+                var identifier = new SessionIdentifier
+                {
+                    Issuer = expected.GetProperty("issuer").GetString(),
+                    Sid = expected.TryGetProperty("sid", out var sid) ? sid.GetString() : null,
+                    Sub = expected.TryGetProperty("sub", out var sub) ? sub.GetString() : null,
+                };
+
+                Assert.Equal((identifier, entry.GetProperty("end").GetInt64()), Authentication.Read(claims, audiences));
+            }
+        }
+    }
+
     // constants
 
     // a vector that holds, whose HS256 key signs the tokens these tests write

@@ -15,6 +15,9 @@ public sealed record ClientOptions
     /// </summary>
     public Credential? Credential { get; init; }
 
+    /// <summary>Gives the access token its connection authenticates with (spec 13.14); none, and it stays anonymous.</summary>
+    public Func<AccessTokenAsk, ValueTask<string?>>? AccessToken { get; init; }
+
     /// <summary>What its router resolves a command presenting a JWT or an ELSEWHERE with, as a server does.</summary>
     public Credentials? Credentials { get; init; }
 

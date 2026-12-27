@@ -44,7 +44,7 @@ public sealed partial class RouterServerTests
             Clock = clock,
             Credentials = new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }],
                 Verify = (carried, _) =>
                 {
@@ -251,7 +251,7 @@ public sealed partial class RouterServerTests
 
         if (isEnded)
         {
-            await Router.EndSession(new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "ada" }).WaitAsync(Patience, Cancelled);
+            await Router.EndSession(new SessionIdentifier { Id = "ada" }).WaitAsync(Patience, Cancelled);
             clock.Refuses = (delay) =>
             {
                 return delay == bounded;

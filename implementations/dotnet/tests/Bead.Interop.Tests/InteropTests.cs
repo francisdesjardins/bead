@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using Bead.Tests;
 using Bead.Transport.Amqp;
@@ -217,32 +218,38 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
 
     // a client of the TypeScript server, or of the Rust one, connected over a transport, a
     // WebSocket's upgrade carrying the credential given
-    private async Task<Connected> ConnectedOver(string transport, string? credential = null)
+    private async Task<Connected> ConnectedOver(string transport, string? credential = null, ClientOptions? options = null)
     {
         if (transport is Mqtt or Amqp or RustMqtt)
         {
             var name = await NameServedOver(transport);
             var link = await LinkedOver(transport);
-            var broker = new Client<BrokerTransportClient>(link.Participant.Client());
+            var broker = new Client<BrokerTransportClient>(link.Participant.Client(), options);
 
             await broker.Connect(new BrokerTransportClientConnectOptions { Server = name, CancellationToken = Cancelled });
 
-            return new Connected(broker, broker.DisposeAsync);
+            return new Connected(broker, broker.DisposeAsync)
+            {
+                Reopen = () => { return broker.Transport.Reconnect(); },
+            };
         }
 
         var (port, httpPort) = transport is RustWebSocket or RustHttp ? await rust.Ports() : await TypeScriptPorts();
 
         if (transport is WebSocket or RustWebSocket)
         {
-            var client = new WebSocketClient();
+            var client = new Client<WebSocketTransportClient>(new WebSocketTransportClient(), options);
 
             await client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = port, Credential = credential, CancellationToken = Cancelled });
 
-            return new Connected(client, client.DisposeAsync);
+            return new Connected(client, client.DisposeAsync)
+            {
+                Reopen = () => { return client.Transport.Reconnect(); },
+            };
         }
 
         var inOrder = new InOrder();
-        var httpClient = new BeadHttpClient(new BeadHttpClientOptions { Transport = new HttpTransportClientOptions { Handler = inOrder } });
+        var httpClient = new Client<HttpTransportClient>(new HttpTransportClient(new HttpTransportClientOptions { Handler = inOrder }), options);
 
         await httpClient.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = httpPort, CancellationToken = Cancelled });
 
@@ -250,7 +257,10 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         {
             await httpClient.DisposeAsync();
             inOrder.Dispose();
-        });
+        })
+        {
+            Reopen = () => { return httpClient.Transport.Reconnect(); },
+        };
     }
 
     // ! the name a server serves alone over a broker, its participant started and ready before a
@@ -569,6 +579,61 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
     [InlineData(Mqtt, Skip = NoBroker, SkipUnless = nameof(IsMqttInterop), Traits = ["transport", "MQTT"])]
     [InlineData(RustMqtt, Skip = NoRustMqtt, SkipUnless = nameof(IsRustMqttInterop), Traits = ["server", "Rust", "transport", "MQTT"])]
     [InlineData(Amqp, Skip = NoAmqpBroker, SkipUnless = nameof(IsAmqpInterop), Traits = ["transport", "AMQP"])]
+    public async Task Authenticates_by_an_access_token_renews_it_before_its_end_with_its_subscription_kept_and_authenticates_again_on_a_reconnection(string transport)
+    {
+        var person = "csharp" + string.Concat(transport.ToLowerInvariant().Where(char.IsAsciiLetterLower));
+        var asked = new System.Collections.Concurrent.ConcurrentQueue<bool>();
+        var heard = new List<int>();
+        var dropped = new TaskCompletionSource<ushort?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var client = await ConnectedOver(transport, options: new ClientOptions
+        {
+            AccessToken = (ask) =>
+            {
+                var ends = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 6;
+                var sid = (char)('a' + (asked.Count % 26));
+
+                asked.Enqueue(ask.Refresh);
+
+                return ValueTask.FromResult<string?>(string.Create(CultureInfo.InvariantCulture, $"{person}.exp-{ends}.sid-{sid}"));
+            },
+        });
+        client.Services.Dropped += (_, failure) => { dropped.TrySetResult(failure?.Code); };
+
+        Assert.Equal(person, (await client.Interop.Whoami(JsonOf("null")).WaitAsync(Patience, Cancelled)).GetString());
+        await using var registration = await client.Interop.Notifications.Ticks.Register(JsonOf("null"), (value) =>
+        {
+            lock (heard)
+            {
+                heard.Add(value.GetInt32());
+            }
+
+            return Task.CompletedTask;
+        }).WaitAsync(Patience, Cancelled);
+        await client.Interop.Tick(JsonOf("{\"value\":1}")).WaitAsync(Patience, Cancelled);
+        await Heard(heard, [1]);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(10_500), Cancelled);
+        Assert.Contains(true, asked);
+        await client.Interop.Tick(JsonOf("{\"value\":2}")).WaitAsync(Patience, Cancelled);
+        await Heard(heard, [1, 2]);
+        await client.Interop.EndSession(JsonSerializer.SerializeToElement(new { issuer = "https://access.interop.bead.example", sub = person }))
+            .WaitAsync(Patience, Cancelled);
+        Assert.Equal((ushort)ProtocolCode.SessionRequired, await dropped.Task.WaitAsync(Patience, Cancelled));
+
+        var asks = asked.Count;
+        await client.Reopen().WaitAsync(Patience, Cancelled);
+        Assert.Equal(person, (await client.Interop.Whoami(JsonOf("null")).WaitAsync(Patience, Cancelled)).GetString());
+        Assert.True(asked.Count > asks);
+    }
+
+    [Theory(Skip = Reason, SkipUnless = nameof(IsInterop))]
+    [InlineData(WebSocket)]
+    [InlineData(Http)]
+    [InlineData(RustWebSocket, Skip = NoRust, SkipUnless = nameof(IsRustInterop), Traits = ["server", "Rust"])]
+    [InlineData(RustHttp, Skip = NoRust, SkipUnless = nameof(IsRustInterop), Traits = ["server", "Rust"])]
+    [InlineData(Mqtt, Skip = NoBroker, SkipUnless = nameof(IsMqttInterop), Traits = ["transport", "MQTT"])]
+    [InlineData(RustMqtt, Skip = NoRustMqtt, SkipUnless = nameof(IsRustMqttInterop), Traits = ["server", "Rust", "transport", "MQTT"])]
+    [InlineData(Amqp, Skip = NoAmqpBroker, SkipUnless = nameof(IsAmqpInterop), Traits = ["transport", "AMQP"])]
     public async Task Learns_a_session_opened_from_its_answer_and_its_end_too(string transport)
     {
         await using var client = await ConnectedOver(transport);
@@ -758,7 +823,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var signingInput = $"{part(new Dictionary<string, string> { ["alg"] = "HS256", ["typ"] = "at+jwt" })}.{part(new Dictionary<string, object>
         {
-            ["aud"] = InteropCredentials.Of(TimeProvider.System).Audience!,
+            ["aud"] = InteropCredentials.Of(TimeProvider.System).Audiences[0],
             ["client_id"] = "bead-interop-client",
             ["exp"] = now + 3_600,
             ["iat"] = now,
@@ -1014,6 +1079,11 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
     private sealed class Connected(IClient client, Func<ValueTask> dispose) : IAsyncDisposable
     {
         private InteropClient? _interop;
+
+        public Func<Task> Reopen { get; init; } = () =>
+        {
+            throw new InvalidOperationException("the test connection cannot reconnect");
+        };
 
         public IServiceManagerClient Services
         {

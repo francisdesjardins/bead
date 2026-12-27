@@ -23,6 +23,12 @@ public readonly record struct TransportMessage(ReadOnlyMemory<byte> Bytes, bool 
     public string? Credential { get; init; }
 
     /// <summary>
+    /// Whether the envelope holds a credential in its payload, as an authentication's request does
+    /// (spec 15.22): given to a send, none on one received.
+    /// </summary>
+    public bool IsCredential { get; init; }
+
+    /// <summary>
     /// The address of what brought it, toward a server (spec 15.1): over HTTP its exchange's, read
     /// as section 15.12 reads it; over a WebSocket its connection's; none where the transport names
     /// none, and toward a client.
@@ -43,7 +49,7 @@ public readonly record struct TransportMessage(ReadOnlyMemory<byte> Bytes, bool 
     {
         // ! a credential's own string reaches no log, no exception's message and no debugger (spec
         // 15.1): whether there is one, alone
-        builder.Append(CultureInfo.CurrentCulture, $"Bytes = {Bytes}, IsText = {IsText}, Address = {Address}, Port = {Port}, MayOvertake = {MayOvertake}, Credential = ");
+        builder.Append(CultureInfo.CurrentCulture, $"Bytes = {Bytes}, IsText = {IsText}, Address = {Address}, Port = {Port}, MayOvertake = {MayOvertake}, IsCredential = {IsCredential}, Credential = ");
         builder.Append(Credential is null ? "none" : "carried");
 
         return true;
@@ -329,6 +335,9 @@ public sealed class RouterServer : IRouterLike, IDisposable
     // its core asks the transport of each request only then (spec 9.11)
     private readonly bool _namesProcedures;
 
+    // the session each connection authenticated (spec 13.13)
+    private readonly Authentications _authentications;
+
     /// <summary>
     /// A server's router over <paramref name="transport"/>, on its transport's clock: one given that
     /// differs is an <see cref="ArgumentException"/>. Its limits are judged next, the JWT floor
@@ -393,6 +402,13 @@ public sealed class RouterServer : IRouterLike, IDisposable
                 Respond = _core.Respond,
             },
             options?.Relay);
+        _authentications = new Authentications(clock);
+
+        if (_resolver.TakesAccessTokens)
+        {
+            _core.RegisterProtocolResolver(new Authenticator(this));
+        }
+
         _notifications.OnRegister = OnSubscribed;
         _notifications.OnRemove = OnUnsubscribed;
         _notifications.SeriesOf = _core.NotifyingSeriesOf;
@@ -726,10 +742,17 @@ public sealed class RouterServer : IRouterLike, IDisposable
             var kept = Bead.Gauges.Of(
                 new Dictionary<string, long>
                 {
-                    ["credentialSessions"] = _kept.Count,
-                    ["timedCredentialSessions"] = _kept.Values.Count((each) =>
+                    ["authenticatedSessions"] = _kept.Keys.Count((place) =>
                     {
-                        return each.Timer is not null;
+                        return place.Identifier is null;
+                    }),
+                    ["credentialSessions"] = _kept.Keys.Count((place) =>
+                    {
+                        return place.Identifier is not null;
+                    }),
+                    ["timedCredentialSessions"] = _kept.Count((each) =>
+                    {
+                        return each.Key.Identifier is not null && each.Value.Timer is not null;
                     }),
                 },
                 _kept.Keys.Select((place) =>
@@ -813,9 +836,17 @@ public sealed class RouterServer : IRouterLike, IDisposable
 
         return _core.Loop.RunBehind(() =>
         {
-            return Task.WhenAll(_kept.Keys.Where((place) =>
+            _authentications.End((held) =>
             {
-                return place.Identifier == identifier;
+                return held.IsNamedBy(identifier);
+            });
+
+            return Task.WhenAll(_kept.Where((entry) =>
+            {
+                return entry.Value.Presented.IsNamedBy(identifier);
+            }).Select((entry) =>
+            {
+                return entry.Key;
             }).ToList().Select(EndKept).ToList());
         });
     }
@@ -837,9 +868,17 @@ public sealed class RouterServer : IRouterLike, IDisposable
 
         return _core.Loop.RunBehind(() =>
         {
-            return Task.WhenAll(_kept.Keys.Where((place) =>
+            _authentications.End((held) =>
             {
-                return place.Identifier is { Scheme: CredentialScheme.Jwt, Issuer: { } named } && string.Equals(named, issuer, StringComparison.Ordinal);
+                return IsOfIssuer(held, issuer);
+            });
+
+            return Task.WhenAll(_kept.Where((entry) =>
+            {
+                return IsOfIssuer(entry.Value.Presented, issuer);
+            }).Select((entry) =>
+            {
+                return entry.Key;
             }).ToList().Select(EndKept).ToList());
         });
     }
@@ -861,6 +900,12 @@ public sealed class RouterServer : IRouterLike, IDisposable
     internal void Post(Action action)
     {
         _core.Post(action);
+    }
+
+    /// <summary>Whether a connection authenticated by an access token, its session holding or ended.</summary>
+    internal bool HasAuthenticated(string connectionHandle)
+    {
+        return _authentications.Has(connectionHandle);
     }
 
     /// <summary>Its dispose's mark, set at once: a call made after it fails unsent.</summary>
@@ -1000,6 +1045,11 @@ public sealed class RouterServer : IRouterLike, IDisposable
             });
     }
 
+    private static bool IsOfIssuer(Presented presented, string issuer)
+    {
+        return presented.Session.Identifier is { Issuer: { } named } && string.Equals(named, issuer, StringComparison.Ordinal);
+    }
+
     // whether an end is later than another, none — a session no timer ends — the latest
     private static bool IsLater(long? end, long? than)
     {
@@ -1011,7 +1061,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
     // ELSEWHEREs, the one taken last
     private static bool IsDataOf(Presented next, Presented held)
     {
-        return next.Session.Identifier is not { Scheme: CredentialScheme.Jwt } || next.OwnEnd == held.OwnEnd
+        return next.Session.Identifier is not { Issuer: not null } || next.OwnEnd == held.OwnEnd
             ? next.Number > held.Number
             : IsLater(next.OwnEnd, held.OwnEnd);
     }
@@ -1022,6 +1072,12 @@ public sealed class RouterServer : IRouterLike, IDisposable
     private void OnSubscribed(SubscribingCall call)
     {
         if (call.Presented is not { } presented || !_connections.Contains(call.ConnectionHandle))
+        {
+            return;
+        }
+
+        // * an authenticated call's is its connection's, whose session its authentication keeps
+        if (presented.IsAuthentication)
         {
             return;
         }
@@ -1045,12 +1101,31 @@ public sealed class RouterServer : IRouterLike, IDisposable
     private void Bring((SubscriptionPlace Place, Kept Kept) held, Presented presented)
     {
         var (place, kept) = held;
+
+        // * an authentication's session is its last one's, end and data (spec 13.13)
+        if (presented.IsAuthentication)
+        {
+            var isSooner = IsLater(kept.End, presented.OwnEnd);
+
+            if (Arm(place, (kept, presented.OwnEnd)))
+            {
+                kept.Presented = presented;
+            }
+            else if (isSooner)
+            {
+                // ! a sooner end is never left to the timer of the later one
+                _ = EndKept(place);
+            }
+
+            return;
+        }
+
         var isTaken = !IsLater(presented.OwnEnd, kept.End) || Arm(place, (kept, presented.OwnEnd));
 
         // ! a JWT's data is that of the token whose end the session keeps (spec 13.10): one whose end
         // it did not take gives it none
         if (IsDataOf(presented, kept.Presented)
-            && (isTaken || presented.Session.Identifier is not { Scheme: CredentialScheme.Jwt }))
+            && (isTaken || presented.Session.Identifier is not { Issuer: not null }))
         {
             kept.Presented = presented;
         }
@@ -1089,38 +1164,45 @@ public sealed class RouterServer : IRouterLike, IDisposable
     // data is read past the end of the credential it came with
     private CallSession? SessionReadOf(uint callId, string connectionHandle)
     {
-        if (_notifications.PresentedOf(callId, connectionHandle) is not { } own)
+        // ! none, and an authenticated call's own, are the connection's: whatever it holds now
+        var own = _notifications.PresentedOf(callId, connectionHandle) is { IsAuthentication: false } given ? given : (Presented?)null;
+
+        if (own is null && !_authentications.Has(connectionHandle))
         {
             return _connectionSessionOf?.Invoke(connectionHandle);
         }
 
-        var identifier = own.Session.Identifier;
-        var kept = _kept.GetValueOrDefault(new SubscriptionPlace { ConnectionHandle = connectionHandle, Identifier = identifier });
-        var read = kept?.Presented ?? own;
+        var kept = _kept.GetValueOrDefault(own?.PlaceOn(connectionHandle) ?? new SubscriptionPlace { ConnectionHandle = connectionHandle });
+
+        if ((kept?.Presented ?? own) is not { } read)
+        {
+            return null;
+        }
+
         var isPast = read.OwnEnd is { } end && end <= _core.Clock.GetUtcNow().ToUnixTimeMilliseconds();
 
         return new CallSession
         {
             Data = isPast ? null : read.Session.Data,
-            End = kept is null ? own.OwnEnd : kept.End,
-            Identifier = identifier,
+            End = kept is null ? read.OwnEnd : kept.End,
+            Identifier = read.Session.Identifier,
         };
     }
 
     // a credential's session that bounds no subscription any more is kept no more, nor timed
     private void OnUnsubscribed(Subscription subscription)
     {
-        if (subscription.Session is not { } identifier)
+        if (!subscription.IsBounded)
         {
             return;
         }
 
-        var place = new SubscriptionPlace { ConnectionHandle = subscription.ConnectionHandle, Identifier = identifier };
+        var place = subscription.Place;
 
         if (!_kept.TryGetValue(place, out var kept)
             || _notifications.Subscriptions(subscription.ConnectionHandle).Any((held) =>
             {
-                return held.Session == identifier;
+                return held.Place == place;
             }))
         {
             return;
@@ -1136,7 +1218,14 @@ public sealed class RouterServer : IRouterLike, IDisposable
     private CallSession Renew(Presented presented, string connectionHandle)
     {
         var session = presented.Session;
-        var place = new SubscriptionPlace { ConnectionHandle = connectionHandle, Identifier = session.Identifier };
+
+        // what an authenticated call runs in is its connection's, which its authentication alone moves
+        if (presented.IsAuthentication)
+        {
+            return session;
+        }
+
+        var place = presented.PlaceOn(connectionHandle);
 
         if (!_kept.TryGetValue(place, out var kept))
         {
@@ -1223,6 +1312,12 @@ public sealed class RouterServer : IRouterLike, IDisposable
         if (_kept.Remove(place, out var kept))
         {
             kept.Stop();
+        }
+
+        // one session, one end: its timer's, reached or refused, is its connection's
+        if (place.Identifier is null)
+        {
+            _authentications.Ended(place.ConnectionHandle);
         }
 
         var failure = Failure.OfProtocol(ProtocolCode.SessionRequired, CredentialSessionEnded);
@@ -1487,6 +1582,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
             _relay.CloseConnection(connectionHandle);
             DropEstablished(connectionHandle);
             _places.Clear(connectionHandle);
+            _authentications.Clear(connectionHandle);
             _notifications.Clean(connectionHandle);
             Forget(connectionHandle);
         });
@@ -1552,7 +1648,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
 
             // a call in flight whose session ended meanwhile keeps it anew as its answer subscribes
             // it, which ends it then should its end be reached
-            if (server._notifications.SubscriptionAt(header.CallId, connectionHandle) is { Session: { } identifier } && identifier == answer.Presented?.Session.Identifier)
+            if (server._notifications.SubscriptionAt(header.CallId, connectionHandle) is { IsBounded: true } subscription && subscription.Place == call.Place)
             {
                 server.OnSubscribed(call);
             }
@@ -1575,7 +1671,9 @@ public sealed class RouterServer : IRouterLike, IDisposable
             {
                 _ = server.EndSubscription(
                     (call, server._core.NotifyingSeriesOf(new ProcedureAddress(header.ServiceId, header.ProcedureId))),
-                    Failure.OfProtocol(ProtocolCode.SessionRequired, ConnectionSessionEnded));
+                    Failure.OfProtocol(
+                        ProtocolCode.SessionRequired,
+                        server._authentications.Has(connectionHandle) ? CredentialSessionEnded : ConnectionSessionEnded));
             }
         }
 
@@ -1634,7 +1732,9 @@ public sealed class RouterServer : IRouterLike, IDisposable
 
         public SessionToken? SessionTokenOf(string connectionHandle)
         {
-            return server._sessionTokenOf?.Invoke(connectionHandle);
+            return server._authentications.Has(connectionHandle)
+                ? server._authentications.TokenOf(connectionHandle)
+                : server._sessionTokenOf?.Invoke(connectionHandle);
         }
 
         public IReadOnlyList<CredentialScheme> CredentialSchemes
@@ -1669,6 +1769,27 @@ public sealed class RouterServer : IRouterLike, IDisposable
                 return server._resolver.ResolutionOf(
                     request.Header.DestinationId is null ? request : request with { Audiences = server._relay.Audiences() },
                     signal);
+            }
+
+            // ! the protocol's own calls run in no session: an authentication opens one
+            if (request.Header.ServiceId == Authentication.ProtocolService)
+            {
+                return ValueTask.FromResult(new CredentialResolution(null, CredentialResolution.SessionReason));
+            }
+
+            // * once its connection authenticated, that session is the connection's, and none once it ended
+            if (server._authentications.Has(request.ConnectionHandle))
+            {
+                var session = server._authentications.PresentedOf(request.ConnectionHandle) is { } held
+                    && CallSession.ConnectionSessionOf(request.Header.Credential, (server._authentications.TokenOf(request.ConnectionHandle), null)) is not null
+                        ? held.Session
+                        : null;
+
+                return ValueTask.FromResult(new CredentialResolution(session, CredentialResolution.SessionReason)
+                {
+                    IsAuthentication = session is not null,
+                    Life = session is null ? null : server._authentications.LifeOf(request.ConnectionHandle),
+                });
             }
 
             return IRouterCorePort.ResolutionOfSession(SessionOf(request, signal));
@@ -1707,6 +1828,118 @@ public sealed class RouterServer : IRouterLike, IDisposable
         public void Trace(DebugDirection direction, TracedEnvelope envelope)
         {
             server._listeners.TellAbout(server.Debug, new() { First = direction, Last = envelope, ConnectionHandle = envelope.ConnectionHandle });
+        }
+    }
+
+    // * an authentication: its payload's token verified, its session its connection's from then on
+    // (spec 13.13)
+    private sealed class Authenticator(RouterServer server) : IRequestResolver
+    {
+        public Procedure Procedure
+        {
+            get
+            {
+                return Authentication.Procedure;
+            }
+        }
+
+        public int? MaximumPayloadBytes
+        {
+            get
+            {
+                return Authentication.Procedure.MaximumPayloadBytes;
+            }
+        }
+
+        public Failure? Admit(AdmissionRequest request)
+        {
+            return null;
+        }
+
+        public async Task Handle(RequestResolverProps props)
+        {
+            var target = new AnswerTarget(props.ConnectionHandle, props.Header);
+
+            if (Authentication.TokenOf(props.Payload.Span) is not { } token)
+            {
+                await server._core.AnswerInPlace(Failure.OfProtocol(ProtocolCode.PayloadUndecodable, "not a bearer token"), target);
+
+                return;
+            }
+
+            // * verified here, off the router's scheduler; taken on it
+            var (session, why) = await server._resolver.ResolveAccessToken(token, props.Signal);
+
+            await server._core.Loop.Run(() =>
+            {
+                return Take((session, why), target);
+            });
+        }
+
+        private Task Take((CallSession? Session, string? Why) resolved, AnswerTarget target)
+        {
+            var (session, why) = resolved;
+            var connectionHandle = target.ConnectionHandle;
+            var authentications = server._authentications;
+
+            if (!server._core.IsAnswering(target))
+            {
+                return Task.CompletedTask;
+            }
+
+            if (session is null)
+            {
+                return server._core.RefuseAccess((Failure.OfProtocol(ProtocolCode.SessionRequired, "the credential does not hold"), why), target);
+            }
+
+            // ! by the turn its request opened, never the one its verifier settled in
+            var presented = new Presented(session, session.End, server._core.NumberOf(target)) { IsAuthentication = true };
+
+            // ! one connection, one person, for as long as it lasts (spec 13.13)
+            if (!authentications.IsOf(connectionHandle, presented))
+            {
+                return server._core.RefuseAccess((Failure.OfProtocol(ProtocolCode.AccessDenied, "the connection is authenticated as another"), "identifier"), target);
+            }
+
+            if (!authentications.Has(connectionHandle) && server._sessionTokenOf?.Invoke(connectionHandle) is not null)
+            {
+                return server._core.RefuseAccess((Failure.OfProtocol(ProtocolCode.AccessDenied, "the connection has a session its application gave it"), "session"), target);
+            }
+
+            var place = presented.PlaceOn(connectionHandle);
+
+            // ! a session past its end, its timer not come yet, ends first with what it holds (spec 13.13)
+            if (server._kept.TryGetValue(place, out var past) && past.End <= server._core.Clock.GetUtcNow().ToUnixTimeMilliseconds())
+            {
+                _ = server.EndKept(place);
+            }
+
+            presented = authentications.Take(connectionHandle, presented);
+
+            // * kept and timed from this turn, whatever its connection subscribed
+            if (server._kept.TryGetValue(place, out var kept))
+            {
+                if (presented.Number == kept.Presented.Number)
+                {
+                    kept.Presented = presented;
+                }
+                else
+                {
+                    server.Bring((place, kept), presented);
+                }
+            }
+            else if (authentications.PresentedOf(connectionHandle) is not null)
+            {
+                kept = new Kept { End = presented.OwnEnd, Presented = presented };
+                server._kept[place] = kept;
+                server.Arm(place, (kept, kept.End));
+            }
+
+            var end = authentications.PresentedOf(connectionHandle)?.OwnEnd ?? 0;
+
+            return server._core.Respond(
+                RouterAnswer.OfPayload(Authentication.TimeLeftBytesOf(end, server._core.Clock.GetUtcNow().ToUnixTimeMilliseconds())),
+                target);
         }
     }
 

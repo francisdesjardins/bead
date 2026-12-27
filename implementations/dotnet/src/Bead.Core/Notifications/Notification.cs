@@ -139,6 +139,11 @@ internal sealed class Notification<TRequest, TResponse, TNotification> : INotifi
 
     public Task<INotificationRegistration> Register(TRequest payload, Func<TNotification, Task> callback, RegistrationOptions? options = null)
     {
+        if (options?.Credential is { Scheme: not CredentialScheme.None })
+        {
+            throw new ArgumentException("a registration gives no credential, or none in writing", nameof(options));
+        }
+
         ArgumentNullException.ThrowIfNull(callback);
 
         // ! its outcome made before it runs, the very task its caller holds: a registration waiting

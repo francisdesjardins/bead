@@ -1154,7 +1154,7 @@ public sealed partial class ServiceManagerTests
         {
             Data = "grace's",
             End = 4_102_444_800_000,
-            Identifier = new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = "https://a.example", Sub = "grace" },
+            Identifier = new SessionIdentifier { Issuer = "https://a.example", Sub = "grace" },
         };
         var heard = new List<Subscriber>();
 

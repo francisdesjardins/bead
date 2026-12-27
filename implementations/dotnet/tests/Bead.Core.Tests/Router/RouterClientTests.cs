@@ -2955,6 +2955,49 @@ public sealed partial class RouterClientTests
 
     // a client's transport a test delivers to and closes, which records what it sends, read as the
     // server reads it, and fails its sends once told to
+    // spec 13.14.9
+    [Fact]
+    public async Task Asks_for_no_token_over_a_transport_that_leaves_the_machine_in_the_clear()
+    {
+        var clock = new FakeTimeProvider();
+        var transport = new ScriptedTransport { IsSecure = false, Clock = clock };
+        var asks = 0;
+        using var client = new RouterClient(transport, new RouterClientOptions
+        {
+            AccessToken = (_) =>
+            {
+                Interlocked.Increment(ref asks);
+
+                return ValueTask.FromResult<string?>("ada");
+            },
+        });
+
+        var refusal = await Assert.ThrowsAsync<FailureException>(async () =>
+        {
+            await client.Request(ReadOnlyMemory<byte>.Empty, new RouterRequest(Service, new ResolvedRequestOptions { Timeout = TimeSpan.FromSeconds(5) }));
+        });
+        Assert.Equal((ushort)ProtocolCode.DestinationUnreachable, refusal.Code);
+        clock.Advance(TimeSpan.FromSeconds(14));
+        Assert.Equal(0, asks);
+        Assert.Empty(transport.Sent);
+    }
+
+    [Fact]
+    public void Refuses_an_access_tokens_function_beside_a_default_credential()
+    {
+        Assert.ThrowsAny<ArgumentException>(() =>
+        {
+            using var client = new RouterClient(new ScriptedTransport(), new RouterClientOptions
+            {
+                AccessToken = (_) =>
+                {
+                    return ValueTask.FromResult<string?>("ada");
+                },
+                Credential = Credential.Jwt("a.b.c"),
+            });
+        });
+    }
+
     private sealed class ScriptedTransport : IRouterClientTransport
     {
         private readonly Lock _gate = new();

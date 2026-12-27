@@ -37,7 +37,7 @@ internal static class LimitCases
     /// <summary>The credentials of a side that takes a JWT: an HS256 key of 32 bytes, and its audience.</summary>
     public static Credentials JwtCredentials { get; } = new()
     {
-        Audience = Audience,
+        Audiences = [Audience],
         Keys =
         [
             new JwtKey
