@@ -1683,6 +1683,52 @@ async fn drops_what_its_verifier_settles_to_once_its_connection_closed() {
     assert_eq!(sent.load(Ordering::Relaxed), before);
 }
 
+// spec 13.14.5
+#[tokio::test]
+async fn asks_again_after_an_ask_that_failed_or_gave_the_token_in_force_and_times_none_past_the_end()
+ {
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let telling = Arc::clone(&told);
+    let checked: Told = Arc::default();
+    let feed = fed_with_options(
+        AccessTokenProvider::new(move |request| {
+            let fails = counted((&telling, request.refresh)) == 2;
+
+            async move {
+                if fails {
+                    return Err("the issuer did not answer".into());
+                }
+
+                Ok("ada.5".to_owned())
+            }
+        }),
+        false,
+        &FeedOptions {
+            checked: Some(Arc::clone(&checked)),
+            ..FeedOptions::default()
+        },
+    )
+    .await;
+
+    assert_eq!(ask(&feed).await, "ada");
+    for (by, expected) in [
+        (2_499, &[false][..]),
+        (1, &[false, true]),
+        (1_249, &[false, true]),
+        (1, &[false, true, true]),
+        (999, &[false, true, true]),
+        (1, &[false, true, true, true]),
+        (74_250, &[false, true, true, true]),
+    ] {
+        feed.pair.clock.advance(Duration::from_millis(by)).await;
+        settled(&feed).await;
+        assert_eq!(*told.lock().unwrap(), expected);
+    }
+
+    assert_eq!(*checked.lock().unwrap(), ["ada.5"]);
+    assert!(feed.pair.transport.is_open());
+}
+
 // spec 13.14.7
 #[tokio::test]
 async fn leaves_its_connection_anonymous_when_its_function_gives_none_and_asks_again_on_the_next_connection()

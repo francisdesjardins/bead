@@ -306,6 +306,12 @@ internal sealed class Authenticating(Func<AccessTokenAsk, ValueTask<string?>> ac
     {
         on.Timer?.Dispose();
         on.Timer = null;
+        var delay = wait > ShortestWait ? wait : ShortestWait;
+
+        if (LeftOf(on) <= delay)
+        {
+            return;
+        }
 
         try
         {
@@ -314,14 +320,14 @@ internal sealed class Authenticating(Func<AccessTokenAsk, ValueTask<string?>> ac
                 {
                     host.Post(() =>
                     {
-                        if (on.Reason is null)
+                        if (on.Reason is null && IsHeld(on))
                         {
                             _ = Start(on, true);
                         }
                     });
                 },
                 null,
-                wait > ShortestWait ? wait : ShortestWait,
+                delay,
                 Timeout.InfiniteTimeSpan);
         }
         catch (Exception reason)
