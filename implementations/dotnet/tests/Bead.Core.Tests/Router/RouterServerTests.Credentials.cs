@@ -1490,6 +1490,267 @@ public sealed partial class RouterServerTests
         }
     }
 
+    // spec 13.13.3
+    [Fact]
+    public async Task Ends_an_authentications_subscriptions_at_a_sooner_end_whose_timer_its_clock_refuses()
+    {
+        var clock = new RefusingSoonerEnd(_time);
+        var exp = clock.GetUtcNow().ToUnixTimeSeconds();
+
+        Start(new RouterServerOptions
+        {
+            Clock = clock,
+            Credentials = new Credentials
+            {
+                Audiences = [Audience],
+                VerifyAccessToken = (token, _) =>
+                {
+                    return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
+                    {
+                        aud = Audience,
+                        exp = exp + (token == "initial" ? 600 : 60),
+                        iss = Issuer,
+                        sub = "ada",
+                    }));
+                },
+            },
+        });
+        var notify = NotifierOf((_, response) =>
+        {
+            return response.Answer("ok");
+        });
+        _transport.Open(First);
+
+        Deliver(First, AuthenticationOf(1, "initial"));
+        await Settle();
+        Assert.IsType<ResultHeader>(Assert.Single(_transport.Sent).Envelope.Header);
+        SentSince();
+        Deliver(First, SubscribingOf(3));
+        await Settle();
+        Assert.Equal(["first result 3 ok"], SentSince());
+
+        Deliver(First, AuthenticationOf(5, "shorter"));
+        await Settle();
+        Assert.Contains("first failure 3 SessionRequired", SentSince());
+        Assert.Equal(0, (await Router.Gauges()).Counts["authenticatedSessions"]);
+
+        await notify.Notify("later");
+        Assert.Empty(SentSince());
+    }
+
+    private sealed class RefusingSoonerEnd(FakeTimeProvider time) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow()
+        {
+            return time.GetUtcNow();
+        }
+
+        public override long GetTimestamp()
+        {
+            return time.GetTimestamp();
+        }
+
+        public override long TimestampFrequency
+        {
+            get
+            {
+                return time.TimestampFrequency;
+            }
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (dueTime == TimeSpan.FromMinutes(1))
+            {
+                throw new InvalidOperationException("the clock refuses the sooner end");
+            }
+
+            return time.CreateTimer(callback, state, dueTime, period);
+        }
+    }
+
+
+    [Fact]
+    public async Task Counts_the_sessions_its_connections_authenticated_apart_from_those_a_call_s_own_credential_opened()
+    {
+        var now = _time.GetUtcNow();
+        Start(new RouterServerOptions
+        {
+            Credentials = new Credentials
+            {
+                Audiences = [Audience],
+                Verify = (carried, _) =>
+                {
+                    return ValueTask.FromResult<ElsewhereSession?>(new ElsewhereSession
+                    {
+                        Data = new { sub = carried },
+                        End = now.ToUnixTimeMilliseconds() + 300_000,
+                        Id = carried,
+                    });
+                },
+                VerifyAccessToken = (token, _) =>
+                {
+                    var claims = new Dictionary<string, object>
+                    {
+                        ["aud"] = Audience,
+                        ["exp"] = now.ToUnixTimeSeconds() + 600,
+                        ["iss"] = Issuer,
+                        ["sub"] = "ada",
+                    };
+                    if (token == "sid")
+                    {
+                        claims.Add("sid", "one");
+                    }
+
+                    return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(claims));
+                },
+            },
+        });
+        var notify = NotifierOf((_, response) =>
+        {
+            return response.Answer("ok");
+        });
+        _transport.Open(First);
+        _transport.Open(Second);
+        Deliver(First, AuthenticationOf(1, "sid"));
+        Deliver(Second, AuthenticationOf(1, "sub"));
+        await Settle();
+        Assert.Equal(2, (await Router.Gauges()).Counts["authenticatedSessions"]);
+        SentSince();
+        Deliver(First, SubscribingOf(3));
+        _transport.Carrying(First, (EnvelopeCodec.WriteEnvelope(Presenting(SubscribingOf(5), Credential.Elsewhere())), "ada"));
+        await Settle();
+        Assert.Equal(["first result 3 ok", "first result 5 ok"], SentSince());
+        var counts = await SessionCounts();
+        Assert.Equal([2, 1, 1], counts);
+
+        await Router.EndSession(new SessionIdentifier { Issuer = Issuer, Sub = "ada" });
+        await Settle();
+        counts = await SessionCounts();
+        Assert.Equal([0, 1, 1], counts);
+        Assert.Equal(["first failure 3 SessionRequired"], SentSince());
+        await notify.Notify("still subscribed");
+        await Settle();
+        Assert.Equal(["first notification 5 still subscribed"], SentSince());
+
+        await Router.EndSession(new SessionIdentifier { Id = "ada" });
+        await Settle();
+        Assert.Equal(["first failure 5 SessionRequired"], SentSince());
+        counts = await SessionCounts();
+        Assert.Equal([0, 0, 0], counts);
+
+        async Task<long[]> SessionCounts()
+        {
+            var gauges = (await Router.Gauges()).Counts;
+
+            return [gauges["authenticatedSessions"], gauges["credentialSessions"], gauges["timedCredentialSessions"]];
+        }
+    }
+
+
+    // spec 13.10
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Keeps_an_application_s_own_session_to_the_later_end_whatever_identifier_it_gives(bool identifiesByIssuer)
+    {
+        var now = _time.GetUtcNow().ToUnixTimeMilliseconds();
+        var identifier = identifiesByIssuer
+            ? new SessionIdentifier { Issuer = Issuer, Sub = "ada" }
+            : new SessionIdentifier { Id = "ada" };
+
+        Start(new RouterServerOptions
+        {
+            SessionOf = (request, _) =>
+            {
+                return ValueTask.FromResult<CallSession?>(new CallSession
+                {
+                    End = now + (request.Header.CallId == 3 ? 10_000 : 5_000),
+                    Identifier = identifier,
+                });
+            },
+        });
+        _transport.Open(First);
+        foreach (var (callId, procedure) in new[] { (1u, News), (3u, Other) })
+        {
+            NotifierOf((_, response) =>
+            {
+                return response.Answer("registered");
+            }, procedure);
+            Deliver(First, SubscribingOf(callId, procedure: procedure));
+            await Settle();
+            Assert.Equal([$"first result {callId} registered"], SentSince());
+        }
+
+        await AdvanceBy(9_999);
+        Assert.Empty(SentSince());
+        await AdvanceBy(1);
+        Assert.Equal(["first failure 1 SessionRequired", "first failure 3 SessionRequired"], SentSince().Order(StringComparer.Ordinal));
+        await AdvanceBy(4_000);
+        Assert.Empty(SentSince());
+    }
+
+
+    // spec 13.11
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Gives_a_Bearer_credential_to_verifyAccessToken_and_any_other_to_verify_and_no_payload_to_verify(bool hasAccessVerifier)
+    {
+        var checkedTokens = new List<string>();
+        var expires = _time.GetUtcNow().ToUnixTimeSeconds() + 600;
+        Start(new RouterServerOptions
+        {
+            Credentials = new Credentials
+            {
+                Audiences = [Audience],
+                Verify = (carried, _) =>
+                {
+                    checkedTokens.Add($"elsewhere {carried}");
+
+                    return ValueTask.FromResult<ElsewhereSession?>(new ElsewhereSession { Id = "ada" });
+                },
+                VerifyAccessToken = hasAccessVerifier
+                    ? (token, _) =>
+                    {
+                        checkedTokens.Add($"access {token}");
+
+                        return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
+                        {
+                            aud = Audience,
+                            exp = expires,
+                            iss = Issuer,
+                            sub = "ada",
+                        }));
+                    }
+                : null,
+            },
+        });
+        EchoOf((request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+        _transport.Open(First);
+
+        foreach (var (callId, carried) in new[] { (1u, "bEaReR here"), (3u, "Interop other") })
+        {
+            var request = Presenting(RequestOf(callId, payload: "body"), Credential.Elsewhere());
+
+            _transport.Carrying(First, (EnvelopeCodec.WriteEnvelope(request), carried));
+            await Settle();
+            Assert.Equal([$"first result {callId} body"], SentSince());
+        }
+        if (!hasAccessVerifier)
+        {
+            Deliver(First, AuthenticationOf(5, "in-body"));
+            await Settle();
+            Assert.Equal(["first failure 5 ServiceUnknown"], SentSince());
+        }
+
+        Assert.Equal([hasAccessVerifier ? "access here" : "elsewhere bEaReR here", "elsewhere Interop other"], checkedTokens);
+    }
+
+
     [Fact]
     public async Task Answers_an_admission_s_SESSION_REQUIRED_to_a_call_that_presented_a_credential_ACCESS_DENIED_and_to_one_that_presented_none_SESSION_REQUIRED()
     {

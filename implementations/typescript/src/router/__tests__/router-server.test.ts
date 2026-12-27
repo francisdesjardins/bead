@@ -3361,6 +3361,251 @@ test.describe('createRouterServer, credentials', () => {
     ]);
   });
 
+  test("ends an authentication's subscriptions at a sooner end whose timer its clock refuses (spec 13.13.3)", async () => {
+    const clock = createTestClock(NOW);
+    const schedule = clock.setTimeout;
+    const sooner = 60_000;
+    clock.setTimeout = (callback, delay) => {
+      if (delay === sooner) {
+        throw new Error('the clock refuses the sooner end');
+      }
+
+      return schedule(callback, delay);
+    };
+    const { deliver, sent, transport } = createScriptedTransport({ clock });
+    const authenticate = { ...echo, procedureId: 1, procedureName: 'authenticate', serviceId: 0 };
+    using router = createRouterServer(transport, {
+      clock,
+      credentials: {
+        audiences: [AUDIENCE],
+        verifyAccessToken: (token) => {
+          return Promise.resolve({
+            aud: AUDIENCE,
+            exp: NOW / 1_000 + (token === 'initial' ? 600 : sooner / 1_000),
+            iss: ISSUER,
+            sub: 'ada',
+          });
+        },
+      },
+    });
+    const newsResolver = createServiceManager(router).getNotificationResolver(news, {
+      serializer: answering,
+    })((_request, response) => {
+      return response('ok');
+    });
+
+    deliver(first, requestOf(1, { payload: authenticationOf('initial'), procedure: authenticate }));
+    await expect
+      .poll(() => {
+        return answersOf(sent).at(-1)?.slice(0, 3);
+      })
+      .toEqual([first, 'result', 1]);
+    deliver(first, subscribingOf(3));
+    await expect
+      .poll(() => {
+        return answersOf(sent).at(-1);
+      })
+      .toEqual([first, 'result', 3, 'ok']);
+
+    deliver(first, requestOf(5, { payload: authenticationOf('shorter'), procedure: authenticate }));
+    await expect
+      .poll(() => {
+        return answersOf(sent).filter((answer) => {
+          return answer[1] === 'failure';
+        });
+      })
+      .toEqual([[first, 'failure', 3, ProtocolCode.SESSION_REQUIRED]]);
+    expect(router.gauges().counts['authenticatedSessions']).toBe(0);
+    const answered = sent.length;
+    await newsResolver.notify('later');
+    expect(sent).toHaveLength(answered);
+  });
+
+  test("counts the sessions its connections authenticated, apart from those a call's own credential opened", async () => {
+    const clock = createTestClock(NOW);
+    const { carry, deliver, sent, transport } = createScriptedTransport({ clock });
+    const authenticate = { ...echo, procedureId: 1, procedureName: 'authenticate', serviceId: 0 };
+    using router = createRouterServer(transport, {
+      clock,
+      credentials: {
+        audiences: [AUDIENCE],
+        verify: (carried) => {
+          return Promise.resolve({ data: { sub: carried }, end: NOW + 300_000, id: carried });
+        },
+        verifyAccessToken: (token) => {
+          return Promise.resolve({
+            aud: AUDIENCE,
+            exp: NOW / 1_000 + 600,
+            iss: ISSUER,
+            ...(token === 'sid' ? { sid: 'one' } : {}),
+            sub: 'ada',
+          });
+        },
+      },
+    });
+    const notification = createServiceManager(router).getNotificationResolver(news, {
+      serializer: answering,
+    })((_request, response) => {
+      return response('ok');
+    });
+    deliver(first, requestOf(1, { payload: authenticationOf('sid'), procedure: authenticate }));
+    deliver(second, requestOf(1, { payload: authenticationOf('sub'), procedure: authenticate }));
+    await expect
+      .poll(() => {
+        return router.gauges().counts['authenticatedSessions'];
+      })
+      .toBe(2);
+    deliver(first, subscribingOf(3));
+    carry(first, { credential: 'ada', envelope: subscribingOf(5, { credential: ELSEWHERE }) });
+    await expect
+      .poll(() => {
+        return answersOf(sent).filter((answer) => {
+          return answer[3] === 'ok';
+        });
+      })
+      .toEqual([
+        [first, 'result', 3, 'ok'],
+        [first, 'result', 5, 'ok'],
+      ]);
+    expect(router.gauges().counts).toMatchObject({
+      authenticatedSessions: 2,
+      credentialSessions: 1,
+      timedCredentialSessions: 1,
+    });
+
+    await router.endSession({ issuer: ISSUER, sub: 'ada' });
+    expect(router.gauges().counts).toMatchObject({
+      authenticatedSessions: 0,
+      credentialSessions: 1,
+      timedCredentialSessions: 1,
+    });
+    expect(answersOf(sent)).toContainEqual([first, 'failure', 3, ProtocolCode.SESSION_REQUIRED]);
+    await notification.notify('still subscribed');
+    expect(answersOf(sent).at(-1)).toEqual([
+      first,
+      EnvelopeKind.NOTIFICATION,
+      5,
+      'still subscribed',
+    ]);
+    await router.endSession({ id: 'ada' });
+    expect(answersOf(sent).at(-1)).toEqual([first, 'failure', 5, ProtocolCode.SESSION_REQUIRED]);
+    expect(router.gauges().counts).toMatchObject({
+      authenticatedSessions: 0,
+      credentialSessions: 0,
+      timedCredentialSessions: 0,
+    });
+  });
+
+  test("keeps an application's own session to the later end, whatever identifier it gives (spec 13.10)", async () => {
+    for (const identifier of [{ id: 'ada' }, { issuer: ISSUER, sub: 'ada' }]) {
+      const clock = createTestClock(NOW);
+      const { deliver, sent, transport } = createScriptedTransport({ clock });
+      using router = createRouterServer(transport, {
+        clock,
+        sessionOf: ({ header }) => {
+          return { data: undefined, end: NOW + (header.callId === 3 ? 10_000 : 5_000), identifier };
+        },
+      });
+      const services = createServiceManager(router);
+      const other = { ...news, procedureId: 7, procedureName: 'other' };
+      for (const [callId, procedure] of [
+        [1, news],
+        [3, other],
+      ] as const) {
+        services.getNotificationResolver(procedure, { serializer: answering })(
+          (_request, response) => {
+            return response('registered');
+          }
+        );
+        deliver(first, subscribingOf(callId, { procedure }));
+        await expect
+          .poll(() => {
+            return answersOf(sent).at(-1);
+          })
+          .toEqual([first, 'result', callId, 'registered']);
+      }
+
+      await clock.tickAsync(9_999);
+      expect(sent).toHaveLength(2);
+      await clock.tickAsync(1);
+      expect(answersOf(sent).slice(2)).toEqual(
+        expect.arrayContaining([
+          [first, 'failure', 1, ProtocolCode.SESSION_REQUIRED],
+          [first, 'failure', 3, ProtocolCode.SESSION_REQUIRED],
+        ])
+      );
+      await clock.tickAsync(4_000);
+      expect(sent).toHaveLength(4);
+    }
+  });
+
+  test('gives a Bearer credential to verifyAccessToken and any other to verify, and no payload to verify (spec 13.11)', async () => {
+    for (const hasAccessVerifier of [true, false]) {
+      const clock = createTestClock(NOW);
+      const { carry, deliver, sent, transport } = createScriptedTransport({ clock });
+      const checked: string[] = [];
+      const authenticate = { ...echo, procedureId: 1, procedureName: 'authenticate', serviceId: 0 };
+      using router = createRouterServer(transport, {
+        clock,
+        credentials: {
+          audiences: [AUDIENCE],
+          verify: (carried) => {
+            checked.push('elsewhere ' + carried);
+
+            return Promise.resolve({ id: 'ada' });
+          },
+          verifyAccessToken: hasAccessVerifier
+            ? (token) => {
+                checked.push('access ' + token);
+
+                return Promise.resolve({
+                  aud: AUDIENCE,
+                  exp: NOW / 1_000 + 600,
+                  iss: ISSUER,
+                  sub: 'ada',
+                });
+              }
+            : undefined,
+        },
+      });
+      createServiceManager(router).getRequestResolver(echo, { serializer: answering })(
+        (request, response) => {
+          return response(request.payload);
+        }
+      );
+
+      for (const [callId, credential] of [
+        [1, 'bEaReR here'],
+        [3, 'Interop other'],
+      ] as const) {
+        carry(first, {
+          credential,
+          envelope: requestOf(callId, { credential: ELSEWHERE, payload: text.encode('body') }),
+        });
+        await expect
+          .poll(() => {
+            return answersOf(sent).at(-1);
+          })
+          .toEqual([first, 'result', callId, 'body']);
+      }
+      if (!hasAccessVerifier) {
+        deliver(
+          first,
+          requestOf(5, { payload: authenticationOf('in-body'), procedure: authenticate })
+        );
+        await expect
+          .poll(() => {
+            return answersOf(sent).at(-1);
+          })
+          .toEqual([first, 'failure', 5, ProtocolCode.SERVICE_UNKNOWN]);
+      }
+      expect(checked).toEqual([
+        hasAccessVerifier ? 'access here' : 'elsewhere bEaReR here',
+        'elsewhere Interop other',
+      ]);
+    }
+  });
+
   test("answers an admission's SESSION_REQUIRED to a call that presented a credential ACCESS_DENIED, and to one that presented none SESSION_REQUIRED", async () => {
     const clock = createTestClock(NOW);
     const { carry, deliver, sent, transport } = createScriptedTransport({ clock });
@@ -5410,6 +5655,37 @@ test.describe('createRouterServer, relaying', () => {
       },
     };
   };
+
+  test("relays a destination's SESSION_REQUIRED unchanged, to a call that presented OPAQUE (spec 9.2)", async () => {
+    using relayed = createRelayed({
+      sessionOf: () => {
+        return { data: 'leg A' };
+      },
+    });
+    const { deliver, deviceRouter, sent } = relayed;
+    const signIn = { ...echo, procedureId: 6, procedureName: 'signIn' };
+    const refusal = { ...SERVER_FAILURES.sessionRequired, detail: 'sign in at the destination' };
+    createServiceManager(deviceRouter).getRequestResolver(signIn, { serializer: answering })(
+      (_request, response) => {
+        return response(null, refusal);
+      }
+    );
+
+    deliver(first, requestOf(1, { credential: OPAQUE, destinationId: 7, procedure: signIn }));
+    await expect
+      .poll(() => {
+        const answer = sent[0]?.envelope;
+
+        return answer?.kind === EnvelopeKind.FAILURE ? answer.failure : undefined;
+      })
+      .toEqual({
+        code: ProtocolCode.SESSION_REQUIRED,
+        detail: refusal.detail,
+        relays: 1,
+        scope: FailureScope.PROTOCOL,
+      });
+    expect(answersOf(sent)).toEqual([[first, 'failure', 1, ProtocolCode.SESSION_REQUIRED]]);
+  });
 
   test("relays a request to the destination it names, admitted once, and brings the answer back under its call id — a failure of the target's one relay more", async () => {
     let admissions = 0;

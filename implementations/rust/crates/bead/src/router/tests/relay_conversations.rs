@@ -223,6 +223,68 @@ impl Relayed {
     }
 }
 
+// spec 9.2
+#[tokio::test]
+async fn relays_a_destinations_session_required_unchanged_to_a_call_that_presented_opaque() {
+    use crate::envelope::{Credential, RequestHeader};
+    use crate::router::types::CallSession;
+
+    let relayed = Relayed::new(&RelayedOptions {
+        relay: admitting(),
+        server: RouterServerOptions {
+            session_of: Some(Arc::new(|_, _| {
+                Ok(Some(CallSession {
+                    data: Some(serde_json::json!("leg A")),
+                    end: None,
+                    identifier: None,
+                }))
+            })),
+            ..RouterServerOptions::default()
+        },
+        ..RelayedOptions::default()
+    })
+    .await;
+    let sign_in = procedure((6, "signIn"));
+    let detail = "sign in at the destination";
+    relayed
+        .device
+        .server
+        .services()
+        .get_request_resolver(
+            &sign_in,
+            RequestResolverDependencies::new(TextCodec, TextCodec),
+        )
+        .unwrap()
+        .on(Arc::new(move |_, response: Response<TextCodec>| {
+            response.fail(
+                &Failure::protocol(
+                    ProtocolCode::SESSION_REQUIRED,
+                    crate::envelope::constants::RouterSide::Server,
+                )
+                .saying(detail),
+            )
+        }))
+        .unwrap();
+    relayed.deliver(&Envelope::Request {
+        header: RequestHeader {
+            credential: Some(Credential::Opaque(super::token())),
+            destination_id: Some(7),
+            ..header_of((1, &sign_in))
+        },
+        payload: Bytes::new(),
+    });
+    relayed.served.settle().await;
+
+    assert_eq!(
+        relayed.served.transport.take(),
+        [(
+            first(),
+            failure((1, ProtocolCode::SESSION_REQUIRED), (detail, 1))
+        )]
+    );
+    relayed.dispose().await;
+}
+
 #[tokio::test]
 async fn a_relay_returns_the_first_refusal_of_a_destinations_ordered_admission_with_its_detail() {
     let relayed = Relayed::new(&RelayedOptions {
