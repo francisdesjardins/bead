@@ -1359,6 +1359,88 @@ async fn links_over_a_secure_websocket_naming_its_broker_without_its_final_dot()
 
 // spec 15.26
 #[tokio::test]
+async fn dates_its_keep_alive_from_the_last_packet_it_wrote_whatever_it_reads_and_takes_a_pingresp_alone_for_the_answer_to_its_pingreq()
+ {
+    let script = script().await;
+    let clock = SteppingClock::new(crate::testing::instants::new_year());
+    let mut options = options_of(&script);
+
+    options.delivery = Some(BrokerDelivery::AtMostOnce);
+    options.keep_alive = Some(Duration::from_secs(2));
+    options.clock = Some(Arc::<SteppingClock>::clone(&clock));
+
+    let adapter = adapter_of(&options);
+    let heard = heard_of(&adapter);
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+    // * a publication each 1,500 ms, no answer to any: no PINGREQ
+    for index in 0..4 {
+        rest(Duration::from_millis(20)).await;
+        clock.advance(Duration::from_millis(1_500)).await;
+        adapter
+            .publish(publication(inbox(), &[index]))
+            .await
+            .unwrap();
+    }
+
+    rest(Duration::from_millis(20)).await;
+    clock.advance(Duration::from_millis(1_999)).await;
+    rest(QUIET).await;
+    assert!(link.of(Kind::Pingreq).is_empty(), "no PINGREQ yet");
+
+    // * what it reads dates nothing: a message, then a PINGREQ 2,000 ms after its last write
+    link.send(inbox_publish(9));
+    until(|| !heard.messages().is_empty()).await;
+    clock.advance(Duration::from_millis(1)).await;
+    link.next(Some(Kind::Pingreq), PATIENCE).await.unwrap();
+
+    // * a SUBACK is no PINGRESP
+    let subscribing = spawn(adapter.subscribe(&inbox(), BrokerSubscription::default()));
+
+    suback_of(&link, 1).await;
+    subscribing.await.unwrap().unwrap();
+    clock.advance(Duration::from_millis(999)).await;
+    rest(QUIET).await;
+    assert!(heard.downs().is_empty(), "kept 999 ms on");
+    clock.advance(Duration::from_millis(1)).await;
+    until(|| !heard.downs().is_empty()).await;
+    assert_eq!(heard.downs(), vec![down(false)], "lost once");
+    assert!(link.closed(PATIENCE).await, "its network connection closed");
+    assert!(!link.kinds().contains(&Kind::Disconnect), "no DISCONNECT");
+}
+
+// spec 15.26
+#[tokio::test]
+async fn counts_its_first_keep_alive_from_its_connect_however_long_its_connack_takes() {
+    let script = script().await;
+    let clock = SteppingClock::new(crate::testing::instants::new_year());
+    let mut options = options_of(&script);
+
+    options.keep_alive = Some(Duration::from_secs(2));
+    options.clock = Some(Arc::<SteppingClock>::clone(&clock));
+
+    let adapter = adapter_of(&options);
+    let starting = adapter.start(BrokerStart {
+        will: None,
+        signal: None,
+    });
+    let link = script.link(PATIENCE).await.unwrap();
+
+    rest(Duration::from_millis(20)).await;
+    clock.advance(Duration::from_millis(1_500)).await;
+    link.send(connack(&Connack::default()));
+    starting.await.unwrap();
+    clock.advance(Duration::from_millis(499)).await;
+    rest(QUIET).await;
+    assert!(link.of(Kind::Pingreq).is_empty(), "no PINGREQ yet");
+    clock.advance(Duration::from_millis(1)).await;
+    link.next(Some(Kind::Pingreq), PATIENCE)
+        .await
+        .expect("its PINGREQ 2,000 ms after its CONNECT");
+}
+
+// spec 15.26
+#[tokio::test]
 async fn keeps_a_server_keep_alive_shorter_than_its_own_a_pingreq_once_nothing_went_for_that_long()
 {
     let script = script().await;
@@ -2793,7 +2875,7 @@ async fn retires_its_link_where_a_publication_at_most_once_is_given_up_before_it
         }
     }
 
-    // * its connection reset, so that what waited, it among it, never goes
+    // * its connection closed, so that what waited, it among it, never goes
     stalled.resume();
     assert!(
         crate::testing::patience(PATIENCE, stalled.peer)
@@ -3958,6 +4040,33 @@ async fn tells_its_link_up_once_its_connack_came_and_bounds_what_it_publishes_by
 
 // ── What it is handed ────────────────────────────────────────────────────────────────────────
 
+// docs/support.md, Differences, "The order of an MQTT 5 link's PUBACKs"
+#[tokio::test]
+async fn acknowledges_each_message_as_it_is_settled_whatever_order_they_came_in() {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let heard = heard_of(&adapter);
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+    link.send([9, 10].map(message_to_its_inbox).concat());
+    until(|| heard.messages().len() == 2).await;
+
+    for (acknowledged, index) in [(1, 1), (2, 0)] {
+        heard.messages()[index].settle();
+        until(|| link.of(Kind::Puback).len() == acknowledged).await;
+    }
+
+    assert_eq!(
+        link.of(Kind::Puback)
+            .iter()
+            .map(Scripted::identifier)
+            .collect::<Vec<_>>(),
+        [10, 9],
+        "as each is settled"
+    );
+    adapter.stop().await;
+}
+
 // spec 15.29
 #[tokio::test]
 async fn hands_each_message_on_before_its_puback_which_goes_once_it_is_settled_and_once() {
@@ -4713,7 +4822,7 @@ async fn ends_its_stop_at_once_no_disconnect_and_no_down_on_a_packet_its_client_
 
 // spec 15.29
 #[tokio::test]
-async fn hands_on_what_came_before_a_packet_its_client_cannot_read_in_one_read_as_far_as_its_side_does()
+async fn hands_on_what_came_before_a_packet_its_client_cannot_read_in_one_read_in_its_order_then_loses_its_link()
  {
     let script = script().await;
     let adapter = adapter_of(&options_of(&script));
@@ -4733,9 +4842,6 @@ async fn hands_on_what_came_before_a_packet_its_client_cannot_read_in_one_read_a
         bytes.extend(unreadable);
         link.send(bytes);
         assert!(link.closed(PATIENCE).await, "its network connection closed");
-        // ! docs/support.md, "What an MQTT 5 link lost on a packet its client cannot read hands on
-        // of what came before it in one read": each packet before it handed on in its order, then
-        // its link lost, 40 runs of 40
         assert_eq!(
             publishing.await.unwrap().unwrap(),
             BrokerPublished::Taken,
@@ -6817,6 +6923,116 @@ async fn ends_its_writing_over_mqtt_over_tls_with_its_close_notify_at_its_stop()
     settled(stopping).await;
 }
 
+// spec 15.24
+#[tokio::test]
+async fn settles_each_publication_at_most_once_left_unwritten_at_its_stop_by_what_comes_of_it_taken_as_it_is_written_and_failed_where_its_link_ends_first()
+ {
+    // * its broker reads on once its stop is asked, or never does; and small ones, many to what its
+    // socket takes at once
+    for (is_read, count, size) in [
+        (true, 64, MEBIBYTE),
+        (false, 64, MEBIBYTE),
+        (false, 32_768, 1_024),
+    ] {
+        let mut link = RawLink::up(false, |options| {
+            AT_MOST_ONCE(options);
+            options.connect_timeout = Some(if is_read {
+                Duration::from_secs(30)
+            } else {
+                Duration::from_millis(500)
+            });
+        })
+        .await;
+        let publishing: Vec<_> = (0..count)
+            .map(|_| {
+                let payload = Bytes::from(vec![7; size]);
+
+                spawn(
+                    link.adapter
+                        .publish(BrokerPublication::new(inbox(), payload)),
+                )
+            })
+            .collect();
+        let stopping = spawn(link.adapter.stop());
+
+        rest(QUIET).await;
+        assert!(!stopping.is_finished(), "its DISCONNECT behind them");
+
+        if is_read {
+            let mut read = link.peer.read_on().await;
+
+            assert_eq!(
+                read.packets.pop(),
+                Some(vec![0xE0, 0]),
+                "its DISCONNECT last"
+            );
+            assert_eq!(read.packets.len(), count, "each written");
+            assert_eq!(taken_of(publishing).await.len(), count, "each taken");
+            link.peer.end().await;
+            settled(stopping).await;
+        } else {
+            settled(stopping).await;
+
+            let mut taken = 0_usize;
+
+            for publishing in publishing {
+                match crate::testing::patience(PATIENCE, publishing)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                {
+                    Ok(_) => taken = taken.saturating_add(1),
+                    Err(error) => assert_eq!(message_of(&error), "the link of ada stopped"),
+                }
+            }
+
+            assert!(taken < count, "the rest failed");
+
+            let read = link.peer.read_on().await;
+
+            // * none told failed was read whole, but the one its socket was writing
+            assert!(
+                (taken..=taken.saturating_add(1)).contains(&read.packets.len()),
+                "{taken} taken, {} read",
+                read.packets.len()
+            );
+            assert!(
+                read.packets
+                    .iter()
+                    .all(|packet| payload_of(packet).len() == size),
+                "no DISCONNECT"
+            );
+            assert_eq!(read.end, ReadEnd::Fin, "its connection's end");
+        }
+
+        link.assert_no_down().await;
+    }
+}
+
+// spec 15.29
+#[tokio::test]
+async fn reads_on_behind_an_acknowledgement_its_broker_does_not_read() {
+    let mut link = RawLink::up(false, AT_MOST_ONCE).await;
+    let (_, unwritten) = link.stall().await;
+
+    // * a message at least once settled as it comes, one of QoS 2 and its release, then its broker's
+    // DISCONNECT, each its own read
+    link.peer.write(&message_to_its_inbox(9)).await;
+    until(|| !link.heard.messages().is_empty()).await;
+    link.heard.messages()[0].settle();
+    link.peer
+        .write(&[&[0x34, 15, 0, 10], b"bead/i/ada".as_slice(), &[0, 7, 0]].concat())
+        .await;
+    rest(QUIET).await;
+    link.peer.write(&[0x62, 2, 0, 7]).await;
+    rest(QUIET).await;
+    link.peer.write(&[0xE0, 1, 0x8E]).await;
+    until(|| !link.heard.downs().is_empty()).await;
+    assert_eq!(link.heard.downs(), vec![down(true)], "taken over");
+    assert_eq!(link.heard.messages().len(), 1, "its message alone");
+    assert!(failure_of(unwritten).await.contains("was taken over"));
+}
+
 // over TCP and under TLS, a publication's write under way, its DISCONNECT asked behind it
 #[tokio::test]
 async fn ends_its_connection_over_mqtt_over_tcp_at_its_connect_timeout_where_its_disconnect_is_still_unwritten_or_at_once_where_its_link_is_lost_first()
@@ -6829,7 +7045,7 @@ async fn ends_its_connection_over_mqtt_over_tcp_at_its_connect_timeout_where_its
         options.connect_timeout = Some(timeout);
     })
     .await;
-    let (_, unwritten) = link.stall().await;
+    let (taken, unwritten) = link.stall().await;
     let stopping = spawn(link.adapter.stop());
 
     until(|| clock.dues().contains(&timeout)).await;
@@ -6840,11 +7056,8 @@ async fn ends_its_connection_over_mqtt_over_tcp_at_its_connect_timeout_where_its
     settled(stopping).await;
     assert_eq!(failure_of(unwritten).await, "the link of ada stopped");
 
-    let read = link.peer.read_on().await;
-
-    // * a row of docs/support.md: its reset also loses what it took and its broker had not read
-    assert_eq!(read.end, ReadEnd::Reset, "reset");
-    assert_mebibytes(&read.packets, &[]);
+    // * closed, never reset: what it took still reaches a broker that reads again
+    assert_taken_read(&mut link.peer, (taken, ReadEnd::Fin)).await;
 
     let mut heard = vec![link.heard];
 
@@ -7461,9 +7674,9 @@ async fn lets_its_connection_go_over_mqtt_over_tcp_where_its_link_ends_behind_a_
     }
 }
 
-// Rust's own limit, docs/support.md, Differences: its owner ends with its last handle
+// spec 15.24: its stop took effect as it was asked, whoever waits for it
 #[tokio::test]
-async fn ends_its_connection_over_mqtt_with_no_disconnect_where_its_stop_is_asked_and_every_handle_on_its_adapter_is_dropped()
+async fn sends_its_disconnect_over_mqtt_where_its_stop_is_asked_and_every_handle_on_its_adapter_is_dropped()
  {
     let RawLink {
         adapter, mut peer, ..
@@ -7472,10 +7685,9 @@ async fn ends_its_connection_over_mqtt_with_no_disconnect_where_its_stop_is_aske
     drop(adapter.stop());
     drop(adapter);
 
-    let read = peer.read_on().await;
-
-    assert!(read.packets.is_empty(), "no DISCONNECT");
-    assert_eq!(read.end, ReadEnd::Fin, "its connection ended");
+    peer.disconnected().await;
+    // * its owner holds its connection until its broker's end, as for a stop awaited
+    peer.end().await;
 }
 
 // ! a process started as a socket is duplicated can inherit the duplicate, which holds the connection
