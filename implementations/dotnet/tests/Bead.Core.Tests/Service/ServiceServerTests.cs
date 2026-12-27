@@ -429,10 +429,13 @@ public sealed class ServiceServerTests
         Assert.Equal("published a", await publish("a").WaitAsync(Patience, Cancelled));
     }
 
-    [Fact]
-    public async Task Runs_the_resolver_of_a_call_whose_admission_disposed_of_its_server()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Runs_the_resolver_of_a_call_whose_admission_disposed_of_its_server_if_dispatch_wins_the_turn(bool startsImmediately)
     {
-        await using var link = await ServiceLink.Open();
+        var scheduler = new AdmissionDispatchScheduler(startsImmediately);
+        await using var link = await ServiceLink.Open(resolverScheduler: scheduler);
         var ran = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var disposed = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
         var service = new ServiceServer<SeveralProcedures>(SeveralProcedures.All, new ServiceServerOptions<SeveralProcedures>
@@ -460,15 +463,54 @@ public sealed class ServiceServerTests
         });
         service.Offer(link.Server);
 
-        // * docs/support.md, Differences: the TypeScript side runs none
         var call = new ServiceClient<SeveralProcedures>(SeveralProcedures.All, link.Client).RequesterOf(SeveralProcedures.Write)("a");
+        var dispatch = await scheduler.Queued.WaitAsync(Patience, Cancelled);
 
-        await ran.Task.WaitAsync(Patience, Cancelled);
         await Assert.ThrowsAsync<DisconnectException>(() =>
         {
             return call.WaitAsync(Patience, Cancelled);
         });
         await (await disposed.Task.WaitAsync(Patience, Cancelled)).WaitAsync(Patience, Cancelled);
+        if (!startsImmediately)
+        {
+            scheduler.Run(dispatch);
+        }
+
+        Assert.Equal(startsImmediately, ran.Task.IsCompletedSuccessfully);
+    }
+
+    private sealed class AdmissionDispatchScheduler(bool startsImmediately) : TaskScheduler
+    {
+        private readonly TaskCompletionSource<Task> _first = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<Task> Queued
+        {
+            get { return _first.Task; }
+        }
+
+        public void Run(Task task)
+        {
+            Assert.True(TryExecuteTask(task));
+        }
+
+        protected override void QueueTask(Task task)
+        {
+            // Hold only the first dispatch so the test can let disposal finish before it starts.
+            if (!_first.TrySetResult(task) || startsImmediately)
+            {
+                Run(task);
+            }
+        }
+
+        protected override bool TryExecuteTaskInline(Task task, bool taskWasPreviouslyQueued)
+        {
+            return false;
+        }
+
+        protected override IEnumerable<Task> GetScheduledTasks()
+        {
+            return [];
+        }
     }
 
     [Fact]
