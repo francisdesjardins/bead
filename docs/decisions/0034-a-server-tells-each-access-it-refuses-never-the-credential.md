@@ -56,6 +56,7 @@ sides, named alike (spec 13.12):
 | `stage`                                     | `credential` (9.2's step 6.1 or 6.2, 14.3's step 1.1 or 1.2) or `admission` (9.2's step 6.3, 14.3's step 1.3)                              |
 | `code`                                      | the failure answered: `CREDENTIAL_UNSUPPORTED`, `SESSION_REQUIRED`, `ACCESS_DENIED`, or another of the admission's block                   |
 | `reason`                                    | at the credential's stage, one word of a closed list; at the admission's, the Bead admission that refused; absent for an application's own |
+| `hook`                                      | where a hook refused, the name its procedure's contract gives it, for one alone as for one of several; none for an admission given by hand |
 | `credentialScheme`                          | the scheme its header named, a number to come among them                                                                                   |
 | `serviceId`, `procedureId`, `destinationId` | what was called, numbers of its header; the destination's for a relayed call                                                               |
 | `connectionHandle`                          | the connection the request came on                                                                                                         |
@@ -67,7 +68,9 @@ the step of 13.8 that refused it — `token`, `crit`, `typ`, `kid`, `alg`, `key`
 `ELSEWHERE`, `nothing-carried`, `verifier`, its verifier having made no session of it, or `end`, its
 end come as it settled; for a scheme the side takes none of, `scheme`. At the admission's stage, the
 admission the spec names that refused, `requireSession`, `requireCredential` or `shareLegBSession`,
-or `no-before-route` for a relay that has none, and none for the application's own. Each
+or `no-before-route` for a relay that has none, and none for the application's own. A hook's
+name goes in `hook`, apart: `reason` is a closed list of Bead's words, and a contract may name a hook
+`requireSession`. Each
 credential's resolution hands its verdict's reason on to the router. `credentialRefusals` gives
 every refusing situation but a `JWT`'s with its reason, shaped as `jwtVerdicts` are: the scheme, the
 situation every side's tests set up, the code and the word.

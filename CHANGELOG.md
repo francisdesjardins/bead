@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A `.proto` can ask several admission rules in written order with `all_of`. The first refusal
+  supplies the code and detail. A blueprint with several rules requires `admission-all-of`, which
+  an earlier beadc refuses as `FEATURE_UNKNOWN`. Its generated service file names contract 13.
+- An access refusal tells the hook name from the contract. beadc checks repeated admission rules
+  with `ADMISSION_UNIQUE` and compares their order with `PROCEDURE_SAME_ADMISSION_ORDER`.
 - A client authenticates its connection with an access token from an OAuth 2.0 or OpenID Connect
   issuer over any Bead transport. The client supplies `accessToken`, and the server supplies
   `verifyAccessToken` and the audiences it accepts. Calls run in the connection's session until it
@@ -27,6 +32,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `beadc check` warns with `ADMISSION_RULE_LEFT_OUT` when an admission adds a rule and leaves one
+  out from the admission it replaces.
+- An OpenAPI operation with a hook lists its 403 response. The credential is required when its
+  admission includes `session`.
 - **Breaking** A session identifier uses issuer and `sub`, issuer and `sid`, or `id`. Ending by
   issuer and `sub` ends every session of that person. Ending by issuer and `sid` ends the one it
   identifies. The verifier decides which tokens can open another session (spec 13.10).
@@ -119,6 +128,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `beadc check` refuses a command whose resolved admission asks a hook (`ADMISSION_HOOK_COMMAND`).
+- Every generated OpenAPI operation lists a 401 response with `WWW-Authenticate` for a credential that does not hold.
 - On the C# and Rust sides, an in-memory connect under way no longer opens once its client's dispose
   was called. Disposing a client with no open or closing connection ends its transport within the
   call.

@@ -262,7 +262,8 @@ credential's session before its time: `server.router.endSession(identifier)` end
 holds opens a new one.
 
 The router tells each call it refuses for its credential or its admission through `accessRefused`, with the
-stage, the code, the reason, the procedure and the client's address, and never the credential. The rules are
+stage, the code, the reason, the name of the hook that refused it, the procedure and the client's address, and
+never the credential. The rules are
 in [the specification, section 13](../../spec/spec.md#13-sessions), and the
 [cookbook](../../docs/guides/cookbook-realtime.md#authenticate-calls-with-a-jwt-and-admission-hooks) follows
 a `JWT` from client to hook.
@@ -319,8 +320,9 @@ export const GreeterProcedures = Object.freeze({
 ```
 
 `requestOf` declares a call the client makes, one it can also subscribe to when it has a `notification`.
-`commandOf` declares a call the server makes to a client. `admission` is `none`, `session`, or the name of a
-hook the server provides. `failures` lists the failures the procedure can answer, taken from the service's
+`commandOf` declares a call the server makes to a client. `admission` is `none`, `session`, the name of a
+hook the server provides, or several of the last two: `{ allOf: ['session', { hook: 'polite' }] }` asks them in
+that order, and the first that refuses answers. `failures` lists the failures the procedure can answer, taken from the service's
 catalogue.
 
 A payload is read and written by a codec: `PAYLOAD_CODECS.raw`, `.text` or `.json`, `protoCodecOf(schema)`

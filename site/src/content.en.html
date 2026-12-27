@@ -899,7 +899,7 @@
     <p>
       Each server also tells each call its router refuses at the credential or at the admission: the
       stage, the code, the reason in a word, the scheme, what was called, the connection, and the
-      address and port of the request. Where a JWT is refused for <code>exp</code> or <code>kid</code>, that reason tells the
+      address and port of the request. A hook that refused is named. Where a JWT is refused for <code>exp</code> or <code>kid</code>, that reason tells the
       operator whether a clock drifted or a key rotated (§13.12). The event never carries the
       credential or its claims: OWASP's ASVS 5.0 has an authentication or authorization failure
       logged without its secrets.
@@ -1485,7 +1485,8 @@
     takes, as a 401 names them in <code>WWW-Authenticate</code>. A credential that does not hold
     receives <code>SESSION_REQUIRED</code> (32), whatever the procedure wants, as an invalid bearer
     token receives a 401. A verifier that fails gives <code>PROCEDURE_FAILED</code>. Last, the
-    admission decides on the call's session, which the resolver then receives.
+    admission decides on the call's session, which the resolver then receives. An admission may hold
+    several rules, asked in the order written: the first that refuses answers.
   </p>
   <p>
     A procedure does not receive its call's bearer credential. The token goes only to the verifier

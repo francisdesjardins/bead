@@ -287,11 +287,12 @@ call it refuses for its credential or its admission:
 ```csharp
 server.Router.AccessRefused += (refusal) =>
 {
-    Console.Error.WriteLine($"access refused {refusal.Stage} {refusal.Code} {refusal.Reason}: {refusal.ServiceId}/{refusal.ProcedureId} from {refusal.Address}:{refusal.Port}");
+    Console.Error.WriteLine($"access refused {refusal.Stage} {refusal.Code} {refusal.Reason ?? refusal.Hook}: {refusal.ServiceId}/{refusal.ProcedureId} from {refusal.Address}:{refusal.Port}");
 };
 ```
 
-Every token a scanner tries is an event, so limit what you write. The rules are in
+`Reason` is one of Bead's words, and `Hook` the name of the admission hook that refused. Every token a scanner
+tries is an event, so limit what you write. The rules are in
 [the specification, section 13](../../spec/spec.md#13-sessions).
 
 ### Bounds and health
