@@ -767,6 +767,7 @@ impl BrokerAdapter for Calling {
             {
                 "credential"
             }
+            Some(parcel) if parcel.kind == super::parcel::kinds::DATA => "data",
             Some(_) | None => "other",
         };
 

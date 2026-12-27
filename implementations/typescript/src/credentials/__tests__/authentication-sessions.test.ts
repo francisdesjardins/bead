@@ -87,6 +87,18 @@ const fed = async (accessToken?: AccessTokenProvider, clock?: IClock) => {
             throw new Error('the verifier failed');
           }
 
+          if (token.startsWith('person-')) {
+            const sub = token.slice('person-'.length);
+
+            return {
+              aud: 'api',
+              exp: wall() / 1000 + 600,
+              iss: ISSUER,
+              sid: 'same-person',
+              ...(sub === 'without-sub' ? {} : { sub }),
+            };
+          }
+
           return token.startsWith('refused')
             ? undefined
             : {
@@ -355,6 +367,61 @@ test.describe('the session a connection authenticated', () => {
     await register({ credential: NONE });
     expect(await notified()).toEqual(['nobody']);
   });
+});
+
+test('keeps the first sub its connection learned, whatever tokens come after (spec 13.13.2)', async () => {
+  const pair = await fed();
+  await using _client = pair.client;
+  await using server = pair.server;
+
+  expect(await pair.authenticate('person-ada')).toBeGreaterThan(0);
+  await expect(pair.register({ credential: NONE })).resolves.toBeDefined();
+  expect(await pair.authenticate('person-without-sub')).toBeGreaterThan(0);
+  await expect(pair.authenticate('person-bob')).rejects.toMatchObject({
+    code: ProtocolCode.ACCESS_DENIED,
+  });
+
+  await server.router.endSession({ issuer: ISSUER, sub: 'ada' });
+  expect(await pair.notified()).toEqual([]);
+  await expect
+    .poll(() => {
+      return pair.heard;
+    })
+    .toEqual(['ended 32']);
+});
+
+test('sets and deletes no session on a connection that authenticated (spec 13.13.5)', async () => {
+  const pair = await fed();
+  await using _client = pair.client;
+  await using server = pair.server;
+  const handle = 'type=MEMORY;ip=local;ordinal=1';
+  const { sessions } = server;
+  const local = sessions.set(sessions.create(handle));
+
+  expect(sessions.getOrElseSet(handle)).toEqual(local);
+  expect(sessions.delete(handle)).toBe(true);
+  expect(await pair.authenticate('ada')).toBeGreaterThan(0);
+
+  const assertRefused = () => {
+    for (const mutate of [
+      () => {
+        return sessions.set(sessions.create(handle));
+      },
+      () => {
+        return sessions.getOrElseSet(handle);
+      },
+      () => {
+        return sessions.delete(handle);
+      },
+    ]) {
+      expect(mutate).toThrow('the connection authenticated by an access token keeps the session');
+    }
+    expect(sessions.get(handle)).toBeUndefined();
+  };
+
+  assertRefused();
+  pair.step(700_000);
+  assertRefused();
 });
 
 test('carries its token in no event, no trace and no report (spec 13.14)', async () => {
