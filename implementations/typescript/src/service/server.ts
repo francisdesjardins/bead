@@ -588,11 +588,12 @@ export const createServiceServer = <const S extends ServiceProcedures>(
         throw new ProgrammerError(`${name} is already a registered resolver`);
       }
 
-      callbacks.set(name, callback);
-
+      // ! registered first: one its server refuses is kept by neither
       if (offered !== undefined) {
         bind(name, callback);
       }
+
+      callbacks.set(name, callback);
     }),
     proceduresWithoutResolver: () => {
       return Object.freeze(

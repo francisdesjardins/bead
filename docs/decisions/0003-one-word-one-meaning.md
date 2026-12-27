@@ -85,7 +85,7 @@ it ended. A server's own router, disposed on the TypeScript and C# sides by a ca
 nothing, throws on the first call alone, as
 [`IDisposable.Dispose`](https://learn.microsoft.com/en-us/dotnet/api/system.idisposable.dispose) and
 TC39's [Explicit Resource Management](https://tc39.es/proposal-explicit-resource-management/) ask. One
-made while the first runs returns, and leaves each removal to the first. A later call tries again to
+made while the first runs returns, and leaves each removal to the first. On the Rust side its dispose gives what its transport panicked with, as the server's does. A later call tries again to
 take off its transport the listeners that stayed, and returns. The dispose of its server disposes of
 that router ahead of all else, and fails with that first throw. A client's router disposed by such a
 call throws on the first call alone too, and its awaited dispose gives the outcome each time.

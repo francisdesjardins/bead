@@ -1159,6 +1159,8 @@ pub(crate) struct Answering {
     pub(crate) run: ResolverRun,
     pub(crate) is_answered: bool,
     pub(crate) is_ended: bool,
+    /// Whether its connection's session ended since its request was taken.
+    pub(crate) is_past_session: bool,
     pub(crate) receiving: Option<RequestReceiving>,
     pub(crate) series: Option<ProcedureSeries>,
     pub(crate) started_at: Duration,
@@ -1365,6 +1367,22 @@ impl AnsweringCalls {
         answering.is_answered = true;
 
         true
+    }
+
+    /// Marks the calls open on `handle` as its session ends, whatever session each runs in: one
+    /// that runs in its connection's was taken while that session held.
+    pub(crate) fn end_session(&mut self, handle: &ConnectionHandle) {
+        if let Some(calls) = self.answering.get_mut(handle) {
+            for answering in calls.values_mut() {
+                answering.is_past_session = true;
+            }
+        }
+    }
+
+    /// Whether the session of its connection ended since the call `opened` names was taken.
+    pub(crate) fn is_past_session(&self, opened: (&CallAddress, u64)) -> bool {
+        self.answering_of(opened)
+            .is_some_and(|answering| answering.is_past_session)
     }
 
     /// Gives a call what it receives of its payload, until the call leaves; a call not open

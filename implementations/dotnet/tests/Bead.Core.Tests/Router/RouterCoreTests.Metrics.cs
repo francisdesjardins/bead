@@ -23,25 +23,26 @@ public sealed partial class RouterCoreTests
     }
 
     // the lines of the client families a series of echo's counted, by their labels' tail and value
-    private static List<string> MadeOf(MetricsRegistry registry, string type = "request")
+    private static List<string> MadeOf(MetricsRegistry registry)
     {
-        var labels = $"{{service=\"1\",procedure=\"echo\",type=\"{type}\"";
+        const string Labels = "rpc_method=\"1/echo\"";
 
         return [.. MetricsTests.CountsOf(registry).Where((line) =>
         {
-            return line.StartsWith("bead_client_", StringComparison.Ordinal) && line.Contains(labels, StringComparison.Ordinal);
+            return (line.StartsWith("bead_client_", StringComparison.Ordinal) || line.StartsWith("rpc_client_", StringComparison.Ordinal)) && line.Contains(Labels, StringComparison.Ordinal);
         }).Select((line) =>
         {
-            return line.Replace(labels, "{", StringComparison.Ordinal).Replace("{,", "{", StringComparison.Ordinal);
+            return line.Replace("rpc_system_name=\"bead\",", "", StringComparison.Ordinal).Replace($"{Labels},", "", StringComparison.Ordinal).Replace(Labels, "", StringComparison.Ordinal);
         })];
     }
 
     // the time a call of the core's own takes, in whole microseconds, as its _sum writes it
-    private static string SumOf(MetricsRegistry registry)
+    private static string SumOf(MetricsRegistry registry, string status)
     {
         return registry.Exposition().Text.Split('\n').Single((line) =>
         {
-            return line.StartsWith("bead_client_call_duration_seconds_sum{service=\"1\"", StringComparison.Ordinal);
+            return line.StartsWith("rpc_client_call_duration_seconds_sum{rpc_system_name=\"bead\",rpc_method=\"1/echo\"", StringComparison.Ordinal)
+                && line.Contains($"rpc_status_code=\"{status}\"", StringComparison.Ordinal);
         });
     }
 
@@ -49,14 +50,14 @@ public sealed partial class RouterCoreTests
     {
         public required int Started { get; init; }
 
-        public required string Seconds { get; init; }
+        public required string SecondsPerCall { get; init; }
 
         public Dictionary<string, int> Endings { get; init; } = [];
     }
 
     private static void AssertAnsweringCounts(MetricsRegistry registry, AnsweringCounts counts)
     {
-        const string Labels = "service=\"1\",procedure=\"echo\",type=\"request\"";
+        const string Labels = "rpc_method=\"1/echo\"";
         var expected = new List<string>();
 
         if (counts.Started > 0)
@@ -64,24 +65,23 @@ public sealed partial class RouterCoreTests
             expected.Add($"bead_server_call_started_total{{{Labels}}} {counts.Started}");
         }
 
-        if (counts.Endings.Count > 0)
-        {
-            expected.Add($"bead_server_call_duration_seconds_count{{{Labels}}} {counts.Endings.Values.Sum()}");
-        }
-
-        if (counts.Seconds != "0")
-        {
-            expected.Add($"bead_server_call_duration_seconds_sum{{{Labels}}} {counts.Seconds}");
-        }
-
         foreach (var (ending, count) in counts.Endings)
         {
-            expected.Add($"bead_server_call_handled_total{{{Labels},outcome=\"{ending}\"}} {count}");
+            var status = ending == "result" ? "OK" : ending;
+            var error = status == "error" ? ",error_type=\"error\"" : "";
+            var labels = $"{Labels}{error},rpc_status_code=\"{status}\"";
+            expected.Add($"bead_server_call_handled_total{{{labels}}} {count}");
+            expected.Add($"rpc_server_call_duration_seconds_count{{rpc_system_name=\"bead\",{labels}}} {count}");
+
+            if (counts.SecondsPerCall != "0")
+            {
+                expected.Add($"rpc_server_call_duration_seconds_sum{{rpc_system_name=\"bead\",{labels}}} {counts.SecondsPerCall}");
+            }
         }
 
         var actual = registry.Exposition().Text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where((line) =>
         {
-            return line.StartsWith("bead_server_call_", StringComparison.Ordinal)
+            return (line.StartsWith("bead_server_call_", StringComparison.Ordinal) || line.StartsWith("rpc_server_call_", StringComparison.Ordinal))
                 && line.Contains(Labels, StringComparison.Ordinal)
                 && !line.Contains("_bucket{", StringComparison.Ordinal)
                 && !line.EndsWith(" 0", StringComparison.Ordinal);
@@ -103,7 +103,7 @@ public sealed partial class RouterCoreTests
         {
             return core.Respond(RouterAnswer.OfPayload(ReadOnlyMemory<byte>.Empty), new AnswerTarget(Handle, RequestOf(1))).WaitAsync(Patience, TestContext.Current.CancellationToken);
         });
-        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 0, Seconds = "0" });
+        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 0, SecondsPerCall = "0" });
         port.Deliver(new Envelope { Header = RequestOf(1) });
         await port.Loop.WhenIdle();
 
@@ -114,7 +114,7 @@ public sealed partial class RouterCoreTests
         {
             return core.Respond(RouterAnswer.OfPayload(ReadOnlyMemory<byte>.Empty), new AnswerTarget(Handle, first with { })).WaitAsync(Patience, TestContext.Current.CancellationToken);
         });
-        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 1, Seconds = "0" });
+        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 1, SecondsPerCall = "0" });
         port.Deliver(new Envelope { Header = new CancelHeader { CallId = 1 } });
         await port.Loop.WhenIdle();
         await core.Respond(RouterAnswer.OfPayload(ReadOnlyMemory<byte>.Empty), new AnswerTarget(Handle, first)).WaitAsync(Patience, TestContext.Current.CancellationToken);
@@ -129,11 +129,11 @@ public sealed partial class RouterCoreTests
         var replacement = resolver.Requests[1].Header;
 
         Assert.Equal(1, core.Gauges().Counts["answeringCalls"]);
-        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 2, Seconds = "0", Endings = new() { ["cancelled"] = 1 } });
+        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 2, SecondsPerCall = "0", Endings = new() { ["cancelled"] = 1 } });
         await core.Respond(RouterAnswer.OfPayload(ReadOnlyMemory<byte>.Empty), new AnswerTarget(Handle, replacement)).WaitAsync(Patience, TestContext.Current.CancellationToken);
         await core.Respond(RouterAnswer.OfPayload(ReadOnlyMemory<byte>.Empty), new AnswerTarget(Handle, replacement)).WaitAsync(Patience, TestContext.Current.CancellationToken);
         Assert.Equal(0, core.Gauges().Counts["answeringCalls"]);
-        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 2, Seconds = "0", Endings = new() { ["cancelled"] = 1, ["result"] = 1 } });
+        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 2, SecondsPerCall = "0", Endings = new() { ["cancelled"] = 1, ["result"] = 1 } });
     }
 
     [Fact]
@@ -152,7 +152,7 @@ public sealed partial class RouterCoreTests
         }
 
         await port.Loop.WhenIdle();
-        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 4, Seconds = "0" });
+        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 4, SecondsPerCall = "0" });
         await port.Clock.Advance(TimeSpan.FromMilliseconds(2));
 
         var result = resolver.Requests.Single((request) => { return request.Header.CallId == 1; });
@@ -160,13 +160,13 @@ public sealed partial class RouterCoreTests
 
         await core.Respond(RouterAnswer.OfPayload(ReadOnlyMemory<byte>.Empty), resultTarget).WaitAsync(Patience, TestContext.Current.CancellationToken);
         await core.Respond(RouterAnswer.OfPayload(ReadOnlyMemory<byte>.Empty), resultTarget).WaitAsync(Patience, TestContext.Current.CancellationToken);
-        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 4, Seconds = "0.002", Endings = new() { ["result"] = 1 } });
+        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 4, SecondsPerCall = "0.002", Endings = new() { ["result"] = 1 } });
         port.Deliver(new Envelope { Header = new CancelHeader { CallId = 3 } });
         await port.Loop.WhenIdle();
-        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 4, Seconds = "0.004", Endings = new() { ["result"] = 1, ["cancelled"] = 1 } });
+        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 4, SecondsPerCall = "0.002", Endings = new() { ["result"] = 1, ["cancelled"] = 1 } });
         core.RejectPending("b closed", "b");
         await port.Loop.WhenIdle();
-        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 4, Seconds = "0.006", Endings = new() { ["result"] = 1, ["cancelled"] = 1, ["closed"] = 1 } });
+        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 4, SecondsPerCall = "0.002", Endings = new() { ["result"] = 1, ["cancelled"] = 1, ["closed"] = 1 } });
 
         var unanswered = resolver.Requests.Single((request) => { return request.Header.CallId == 7; });
         var broken = new IOException("the answer cannot be handed off");
@@ -177,7 +177,7 @@ public sealed partial class RouterCoreTests
             return core.Respond(RouterAnswer.OfPayload(ReadOnlyMemory<byte>.Empty), new AnswerTarget(unanswered.ConnectionHandle, unanswered.Header)).WaitAsync(Patience, TestContext.Current.CancellationToken);
         }));
         Assert.Equal(0, core.Gauges().Counts["answeringCalls"]);
-        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 4, Seconds = "0.008", Endings = new() { ["result"] = 1, ["cancelled"] = 1, ["closed"] = 1, ["error"] = 1 } });
+        AssertAnsweringCounts(registry, new AnsweringCounts { Started = 4, SecondsPerCall = "0.002", Endings = new() { ["result"] = 1, ["cancelled"] = 1, ["closed"] = 1, ["error"] = 1 } });
     }
 
     // definition
@@ -203,10 +203,11 @@ public sealed partial class RouterCoreTests
 
         Assert.Equal(
             [
-                "bead_server_call_duration_seconds_count{service=\"1\",procedure=\"echo\",type=\"request\"} 2",
-                "bead_server_call_handled_total{service=\"1\",procedure=\"echo\",type=\"request\",outcome=\"result\"} 1",
-                "bead_server_call_handled_total{service=\"1\",procedure=\"echo\",type=\"request\",outcome=\"error\"} 1",
-                "bead_server_call_started_total{service=\"1\",procedure=\"echo\",type=\"request\"} 2",
+                "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"OK\"} 1",
+                "bead_server_call_handled_total{rpc_method=\"1/echo\",error_type=\"error\",rpc_status_code=\"error\"} 1",
+                "bead_server_call_started_total{rpc_method=\"1/echo\"} 2",
+                "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\"} 1",
+                "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/echo\",error_type=\"error\",rpc_status_code=\"error\"} 1",
             ],
             MetricsTests.CountsOf(registry).Where((line) =>
             {
@@ -234,9 +235,9 @@ public sealed partial class RouterCoreTests
             await call.WaitAsync(Patience, TestContext.Current.CancellationToken);
         }
 
-        Assert.EndsWith("} 0.030601", SumOf(registry), StringComparison.Ordinal);
+        Assert.EndsWith("} 0.030601", SumOf(registry, "OK"), StringComparison.Ordinal);
         Assert.Contains(
-            "bead_client_call_duration_seconds_bucket{service=\"1\",procedure=\"echo\",type=\"request\",le=\"1e-05\"} 1",
+            "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\",le=\"0.0001\"} 1",
             registry.Exposition().Text.Split('\n'));
     }
 
@@ -277,10 +278,15 @@ public sealed partial class RouterCoreTests
             Assert.Equal(
                 new[]
                 {
-                    "bead_server_call_started_total{service=\"_OTHER\",procedure=\"_OTHER\",type=\"request\"} 2",
-                    $"bead_server_call_handled_total{{service=\"_OTHER\",procedure=\"_OTHER\",type=\"request\",outcome=\"failure\",code=\"ENVELOPE_MALFORMED\"}} {(isThrown ? 1 : 2)}",
-                }.Concat(isThrown ? ["bead_server_call_handled_total{service=\"_OTHER\",procedure=\"_OTHER\",type=\"request\",outcome=\"error\"} 1"] : []).Append(
-                    "bead_server_call_duration_seconds_count{service=\"_OTHER\",procedure=\"_OTHER\",type=\"request\"} 2").Order(StringComparer.Ordinal),
+                    "bead_server_call_started_total{rpc_method=\"_OTHER\"} 2",
+                    $"bead_server_call_handled_total{{rpc_method=\"_OTHER\",rpc_status_code=\"ENVELOPE_MALFORMED\"}} {(isThrown ? 1 : 2)}",
+                    $"rpc_server_call_duration_seconds_count{{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"ENVELOPE_MALFORMED\"}} {(isThrown ? 1 : 2)}",
+                }.Concat(isThrown
+                    ? [
+                        "bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"error\",rpc_status_code=\"error\"} 1",
+                        "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",error_type=\"error\",rpc_status_code=\"error\"} 1",
+                    ]
+                    : []).Order(StringComparer.Ordinal),
                 MetricsTests.CountsOf(registry).Where((line) => { return !line.Contains("_bucket{", StringComparison.Ordinal) && !line.Contains("_sum{", StringComparison.Ordinal); }).Order(StringComparer.Ordinal));
         }
     }
@@ -298,7 +304,7 @@ public sealed partial class RouterCoreTests
         await counted.Loop.WhenIdle();
         await uncounted.Loop.WhenIdle();
 
-        Assert.Equal(["bead_client_call_started_total{service=\"_OTHER\",procedure=\"_OTHER\",type=\"command\"} 1"], MetricsTests.CountsOf(registry));
+        Assert.Equal(["bead_client_call_started_total{rpc_method=\"_OTHER\"} 1"], MetricsTests.CountsOf(registry));
     }
 
     // debugging 3.3, 3.4 and 3.5
@@ -449,7 +455,7 @@ public sealed partial class RouterCoreTests
         public CountedPort((RouterSide Side, MetricsRegistry? Registry) built)
         {
             Side = built.Side;
-            Metrics = built.Registry?.Give(built.Side);
+            Metrics = built.Registry?.Give();
             Clock = new SteppingClock(DateTimeOffset.UnixEpoch) { Settle = Loop.WhenIdle };
         }
 

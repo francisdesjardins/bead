@@ -23,9 +23,9 @@ export const READINGS_KEPT = 60;
 
 // definition
 
-/** What names a procedure's line across readings: its role, its service, its name and its type. */
-export const lineKeyOf = ({ procedure, role, service, type }: IProcedureMetrics): string => {
-  return [role, service, procedure, type].join('/');
+/** What names a procedure's line across readings: its role, its service and its name. */
+export const lineKeyOf = ({ procedure, role, service }: IProcedureMetrics): string => {
+  return [role, service, procedure].join('/');
 };
 
 /** Readings with one more, the oldest let go past {@link READINGS_KEPT}. */

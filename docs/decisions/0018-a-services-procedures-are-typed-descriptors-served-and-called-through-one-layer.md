@@ -320,7 +320,7 @@ other way: _API_ the service, 0003 gaining it as a word Bead owns, and the aggre
 name.
 
 What the server side does: `on` registers a resolver, or a service's whole set (item 14), before or
-after `offer`; `offer` binds every resolver, now and later, to one Bead server, once; `notify`
+after `offer`; one the server refuses after the offer is not kept; `offer` binds every resolver, now and later, to one Bead server, once; `notify`
 notifies each procedure's subscribers; `to`, `toEach` and `toOthers` name the connections it goes to,
 and `to` gives each command as well (item 12); `proceduresWithoutResolver` lists what no `on`
 answered, which the router answers

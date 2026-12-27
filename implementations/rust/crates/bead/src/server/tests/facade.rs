@@ -1813,10 +1813,10 @@ async fn a_server_disposes_of_all_it_holds_though_its_transport_throws_as_it_is_
         settled(waiting).await.expect_err("failed");
         acting.settle().await;
         assert_eq!(acting.heard.words(), [UNCLEARED], "timed {is_timed}");
-        // * tried again as the router's owner ends
+        // * each tried again as the router's owner ends
         assert_eq!(
             acting.transport.inner.listener_count(),
-            usize::from(!is_refusing_once),
+            if is_refusing_once { 0 } else { 2 },
             "refusing once {is_refusing_once}"
         );
     }
@@ -2035,14 +2035,17 @@ async fn a_server_whose_clock_throws_as_a_timer_is_cleared_has_each_call_settle_
     }
 }
 
-// decision 0044; its listener is its server's, which its router's own dispose leaves on
+// decision 0044
 #[tokio::test]
 async fn a_server_whose_own_router_was_disposed_first_gives_what_its_transport_throws_as_it_is_let_go_of()
  {
     let acting = Acting::opened(&ServerOptions::default()).await;
 
     acting.transport.unlistening.panics("its own");
-    assert_eq!(settled(acting.server.router().dispose()).await, Ok(()));
+    assert_eq!(
+        settled(acting.server.router().dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
 
     for _ in 0..2 {
         assert_eq!(
@@ -2050,12 +2053,6 @@ async fn a_server_whose_own_router_was_disposed_first_gives_what_its_transport_t
             Err(ITS_OWN.to_owned())
         );
     }
-
-    // * its router gives it too from then on
-    assert_eq!(
-        settled(acting.server.router().dispose()).await,
-        Err(ITS_OWN.to_owned())
-    );
 
     acting.settle().await;
     assert!(acting.heard.words().is_empty(), "{:?}", acting.heard);
@@ -2074,8 +2071,11 @@ async fn a_dispose_made_while_its_router_s_first_one_runs_gives_what_that_one_th
         panic!("its own")
     });
 
-    // * the server's own router lets go of nothing until its server does: both are made then
-    assert_eq!(settled(acting.server.router().dispose()).await, Ok(()));
+    // * both are made as the router lets go of its transport
+    assert_eq!(
+        settled(acting.server.router().dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
     assert_eq!(
         settled(acting.server.dispose()).await,
         Err(ITS_OWN.to_owned())
@@ -2084,8 +2084,7 @@ async fn a_dispose_made_while_its_router_s_first_one_runs_gives_what_that_one_th
     assert_eq!(settled_within(&whole).await, Err(ITS_OWN.to_owned()));
 }
 
-// decision 0003; its listener is the one its server put on, which a later dispose of the server
-// leaves on
+// decision 0003; its own listener, and not its server's, which stays
 #[tokio::test]
 async fn a_server_s_router_tries_again_on_a_later_dispose_the_listener_its_server_s_dispose_left() {
     let acting = Acting::opened(&ServerOptions::default()).await;
@@ -2100,12 +2099,12 @@ async fn a_server_s_router_tries_again_on_a_later_dispose_the_listener_its_serve
         settled(acting.server.dispose()).await,
         Err(ITS_OWN.to_owned())
     );
-    assert_eq!(acting.transport.inner.listener_count(), 1, "left on");
+    assert_eq!(acting.transport.inner.listener_count(), 2, "left on");
     assert_eq!(
         settled(acting.server.router().dispose()).await,
         Err(ITS_OWN.to_owned())
     );
-    assert_eq!(acting.transport.inner.listener_count(), 0, "taken off");
+    assert_eq!(acting.transport.inner.listener_count(), 1, "taken off");
 
     let asked = Arc::new(AtomicUsize::new(0));
     let asking = Arc::clone(&asked);
@@ -2122,7 +2121,7 @@ async fn a_server_s_router_tries_again_on_a_later_dispose_the_listener_its_serve
 
 // decision 0003
 #[tokio::test]
-async fn a_server_s_router_disposed_ahead_of_its_server_leaves_the_listener_they_share_to_it() {
+async fn a_server_s_router_disposed_ahead_of_its_server_leaves_its_server_s_listener_to_it() {
     let acting = Acting::opened(&ServerOptions::default()).await;
 
     for _ in 0..2 {
@@ -2173,18 +2172,21 @@ async fn a_server_disposed_while_its_router_s_first_dispose_runs_asks_its_transp
     assert_eq!(settled(waiting).await, Err(UNANSWERED.to_owned()));
 }
 
-// decision 0045: what a transport tells waits for a later turn, which finds the server disposed
+// decision 0045
 #[tokio::test]
-async fn a_close_told_as_a_server_s_listener_is_taken_off_ends_no_session_of_it() {
-    for (is_within, told) in [(false, 1), (true, 0)] {
+async fn hears_a_connection_close_as_any_listener_is_taken_off_its_transport_and_tells_its_session_ended()
+ {
+    for which in 1..=2 {
         let acting = Acting::opened(&ServerOptions::default()).await;
-        let ended = Arc::new(AtomicUsize::new(0));
+        let ended = Arc::new(Mutex::new(Vec::new()));
         let ending = Arc::clone(&ended);
+        let taken = Arc::new(AtomicUsize::new(0));
+        let taking = Arc::clone(&taken);
 
         acting.store_a_session().await;
         acting.server.sessions().on(Arc::new(move |event| {
-            if matches!(event, crate::SessionEvent::Deleted(_)) {
-                ending.fetch_add(1, Ordering::SeqCst);
+            if let crate::SessionEvent::Deleted(session) = event {
+                locked(&ending).push(Arc::clone(&session.connection_handle));
             }
         }));
 
@@ -2192,18 +2194,20 @@ async fn a_close_told_as_a_server_s_listener_is_taken_off_ends_no_session_of_it(
             Arc::clone(&acting.transport.inner),
             Arc::clone(&acting.first),
         );
-        let close = move || transport.close_connection(&first);
 
-        if is_within {
-            acting.transport.unlistening.does(close);
-        } else {
-            close();
-            acting.settle().await;
-        }
-
+        acting.transport.unlistening.does(move || {
+            if taking.fetch_add(1, Ordering::SeqCst) + 1 == which {
+                transport.close_connection(&first);
+            }
+        });
         assert_eq!(settled(acting.server.dispose()).await, Ok(()));
         acting.settle().await;
-        assert_eq!(ended.load(Ordering::SeqCst), told, "within {is_within}");
+        assert_eq!(
+            *locked(&ended),
+            [Arc::clone(&acting.first)],
+            "within the removal {which}"
+        );
+        assert_eq!(taken.load(Ordering::SeqCst), 2, "one try each");
     }
 }
 

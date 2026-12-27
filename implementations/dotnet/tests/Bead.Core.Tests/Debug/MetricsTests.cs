@@ -98,8 +98,8 @@ public sealed class MetricsTests
     }
 
     /// <summary>
-    /// What a registry counted, for a twin to read: each line of a count, a <c>_count</c>, or the
-    /// bucket of 0, that is not 0; a bucket of another bound and a <c>_sum</c> left out.
+    /// What a registry counted, for a twin to read: every sample whose value is nonzero, excluding
+    /// buckets. A reading without any <c>_sum</c> line records only durations of zero.
     /// </summary>
     internal static List<string> CountsOf(MetricsRegistry registry)
     {
@@ -107,8 +107,7 @@ public sealed class MetricsTests
         {
             return !line.StartsWith('#')
                 && !line.EndsWith(" 0", StringComparison.Ordinal)
-                && !line.Contains("_sum{", StringComparison.Ordinal)
-                && (!line.Contains("_bucket{", StringComparison.Ordinal) || line.Contains("le=\"0.0\"", StringComparison.Ordinal));
+                && !line.Contains("_bucket{", StringComparison.Ordinal);
         })];
     }
 
@@ -127,9 +126,9 @@ public sealed class MetricsTests
             : null);
 
         // each router given the registry, in order, making its _OTHER series
-        var routers = entry.GetProperty("routers").EnumerateArray().Select((side) =>
+        var routers = entry.GetProperty("routers").EnumerateArray().Select((_) =>
         {
-            return registry.Give(side.GetString() == "client" ? RouterSide.Client : RouterSide.Server);
+            return registry.Give();
         }).ToList();
 
         // what each declaration gave, by its router and its address, as a router holds it

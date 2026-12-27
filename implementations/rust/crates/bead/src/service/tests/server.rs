@@ -865,6 +865,49 @@ async fn lists_the_procedures_without_a_resolver_which_the_router_answers_proced
     );
 }
 
+#[tokio::test]
+async fn a_resolver_its_server_refuses_once_its_service_is_offered_is_not_kept() {
+    let pair = pair().await;
+    let (taking, late) = (Greeter::new(), Greeter::new());
+    let taker = taking.service(loud());
+    let greeter = late.service(loud());
+
+    taker
+        .on(
+            &taking.login,
+            Arc::new(|_, response| response.answer("the first service".to_owned())),
+        )
+        .expect("login registered");
+    taker.offer(&pair.server).expect("offered");
+    greeter.offer(&pair.server).expect("offered");
+
+    let names = || {
+        greeter
+            .procedures_without_resolver()
+            .into_iter()
+            .map(|procedure| procedure.procedure_name)
+            .collect::<Vec<_>>()
+    };
+    let without = names();
+
+    // its address is another's on that server: refused each time for that, and still without one
+    for time in ["first", "second"] {
+        let refused = greeter
+            .on(
+                &late.login,
+                Arc::new(|_, response| response.answer("late".to_owned())),
+            )
+            .expect_err("refused");
+
+        assert!(
+            refused.message().contains("already a registered resolver"),
+            "{time}: {}",
+            refused.message()
+        );
+        assert_eq!(names(), without, "{time}");
+    }
+}
+
 pub(super) const NOT_EMPTY_DETAIL: &str = "{\"bounds\":{\"min_len\":\"1\"},\"message\":\"must be at least 1 characters\",\"ruleId\":\"string.min_len\"}\n{\"more\":0}";
 
 pub(super) fn not_empty() -> Validate<String> {

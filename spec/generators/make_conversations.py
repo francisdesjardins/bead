@@ -403,9 +403,9 @@ def jwt(token):
     return f'00 02 {word(len(data), 2)}  {hexadecimal(data + bytes(-len(data) % 4))}'
 
 
-def subscribing(call_id, block):
+def subscribing(call_id, block, *, hold=None):
     # a request to ticks that opens a subscription, presenting a credential: SUBSCRIPTION and CREDENTIAL
-    return json_request(call_id, 'ticks', 'null', flags=0x18, words=3 + len(block.split()) // 4, tail=block)
+    return json_request(call_id, 'ticks', 'null' if hold is None else '{"hold":%d}' % hold, flags=0x18, words=3 + len(block.split()) // 4, tail=block)
 
 
 def ticked(call_id, value, block):
@@ -578,6 +578,13 @@ def jwt_conversations():
              on(subscribing(7, jwt(HS_GRACE)), 'client'), on(result(7, 'null'), 'client'),
              on(ticked(9, 2, jwt(HS_GRACE)), 'client'), on(notification(7, '2'), 'client'), on(result(9, 'null'), 'client'),
              on(ticked(11, 3, jwt(ES_GRACE)), 'client'), on(notification(3, '3'), 'client'), on(result(11, 'null'), 'client')]),
+        ('a call that subscribes, answered once its credential\'s session ended, opens it anew: the credential still holds',
+         ['13.6', '13.10'], None, [
+             opened('client'), opened('admin'),
+             on(subscribing(1, jwt(HS_GRACE), hold=1), 'client'),
+             on(json_request(1, 'endSession', GRACE), 'admin'), on(result(1, 'null'), 'admin'),
+             on(ticked(3, 1, jwt(HS_GRACE)), 'client'), on(notification(1, '1'), 'client'), on(result(1, 'null'), 'client'), on(result(3, 'null'), 'client'),
+             on(ticked(5, 2, jwt(HS_GRACE)), 'client'), on(notification(1, '2'), 'client'), on(result(5, 'null'), 'client')]),
         # endSessionsOf, on a connection of its own, ends every session of the HS256 issuer on every
         # connection that keeps one, grace's and carol's, and nothing of the ES256 issuer's under the
         # same sub; grace's token still holds, and its tick runs in a session no longer kept
@@ -1098,6 +1105,17 @@ conversations = [
     with_listener('report', ('a call the report listener makes goes behind what the reporting turn answers', ['9.0'], None, [
         json_request(1, 'broken', 'null'), failure(1, PROCEDURE_FAILED, detail=''),
         command(2, 'clock', QUESTION), report('exception'), answer(2, '"noon"')])),
+    # 9.0: a call the server's application makes as a message moves its session's activity goes
+    # behind what that message's turn answers
+    with_listener('activity', ('a call a session\'s listener makes as a message comes goes behind what that message\'s turn answers', ['9.0', '13.7'], None, [
+        login(1, 'ada'), result(1, '"ada"', OPENED),
+        wall(1), json_request(3, 99, '{}'), failure(3, PROCEDURE_UNKNOWN, detail=no_procedure(99)),
+        command(2, 'clock', QUESTION), answer(2, '"noon"')])),
+    # 9.0: and among what that turn defers, ahead of the refusal deferred after it
+    with_listener('activity', ('a call a session\'s listener makes as a message comes goes before the refusal its turn defers', ['9.0', '13.7', '15.1'], None, [
+        login(1, 'ada'), result(1, '"ada"', OPENED),
+        wall(1), elsewhere(3, 'echo', '"x"'), command(2, 'clock', QUESTION),
+        failure(3, SESSION_REQUIRED, detail=NO_CREDENTIAL), answer(2, '"noon"')])),
     ('a payload that is not JSON is answered PAYLOAD_UNDECODABLE', ['9.5'], None, [
         *undecodable(1, 'echo', 'FF')]),
     # 18: checked's rules, which each server gives its descriptor by hand, judged once its payload
@@ -1250,6 +1268,19 @@ conversations = [
         login(1, 'ada'), result(1, '"ada"', OPENED), subscribe(3), result(3, 'null'),
         json_request(5, 'logout', 'null'), failure(3, SESSION_REQUIRED, credential=ENDED, detail=CONNECTION_SESSION_ENDED), result(5, 'null'),
         tick(7, 1), result(7, 'null')]),
+    # the tick releases the subscribing call held, in flight until then: its answer goes, and its end
+    ('a call that subscribes, answered once its connection\'s session ended, is ended right behind its answer', ['13.6'], None, [
+        login(1, 'ada'), result(1, '"ada"', OPENED), subscribe(3, hold=1),
+        json_request(5, 'logout', 'null'), result(5, 'null', ENDED),
+        tick(7, 1), notification(3, '1'), result(3, 'null'), failure(3, SESSION_REQUIRED, detail=CONNECTION_SESSION_ENDED), result(7, 'null'),
+        tick(9, 2), result(9, 'null')]),
+    ('a call that subscribes, answered once its connection\'s session ended, leaves its place to the one the next session\'s call took meanwhile',
+     ['11.3', '13.6'], None, [
+         login(1, 'ada'), result(1, '"ada"', OPENED), subscribe(3, hold=1),
+         json_request(5, 'logout', 'null'), result(5, 'null', ENDED),
+         login(7, 'bob'), result(7, '"bob"', OPENED), subscribe(9), result(9, 'null'),
+         tick(11, 1), notification(3, '1'), result(3, 'null'), failure(3, SESSION_REQUIRED, detail=CONNECTION_SESSION_ENDED), result(11, 'null'),
+         tick(13, 2), notification(9, '2'), result(13, 'null')]),
     # 13.8 and 13.10: a JWT's session, kept while it bounds a subscription, and its end
     *jwt_conversations(),
     # 9.2, step 6: a request's credential resolves to its call's session, which its admission reads
@@ -2083,7 +2114,7 @@ document = {
         'A conversation that opens its connections, open, plays them all at once: every other step names its connection, on, but a step that moves time, which is the server\'s, and each connection has its own expectations; one that opens none plays one connection, opened before its first step. twoWay false beside open declares a connection that carries nothing back, as an HTTP client that does not listen; carries false, one whose transport carries no credential beside an envelope it sends, as a WebSocket\'s toward its client or a listen\'s batch; secure false, one that reaches off the machine in the clear, neither over TLS nor within the machine. By default a connection carries a credential and is secure. procedures beside open declares the procedures that connection\'s transport takes, by service id and procedure id (section 9.11): absent, every one; empty, none. A connection closed and opened again is a new connection under the same name.',
         'Before each send, after close, and at the end, nothing more was sent or reported: what a conversation does not expect, a server does not do.',
         'limits, where given, are the server\'s limits, by the names section 12.2 gives them, in milliseconds for a time; any other is its default. pacing, where given, bounds the queues of its paced subscriptions. relay, where given, sets the options of the server\'s relay: verifies true has it verify what it forwards (decision 0010); beforeRoute names its admission, requireCredential by default, shareLegBSession or requireSession.',
-        'listener, where given, is what the server\'s application does from within a telling: on the first telling of its kind on a connection, and once, it calls command, a command of the interop service\'s, on that connection, with the clock\'s question as its payload, and lets its answer go. telling report is a report it hears with that connection; read, its debug listener hearing an envelope read on it.',
+        'listener, where given, is what the server\'s application does from within a telling: on the first telling of its kind on a connection, and once, it calls command, a command of the interop service\'s, on that connection, with the clock\'s question as its payload, and lets its answer go. telling report is a report it hears with that connection; read, its debug listener hearing an envelope read on it; activity, its sessions telling that a message moved the last activity of that connection\'s session (13.7).',
         'The server is given the interop service\'s credentials: credentials.jwt, its keys, its audience, and its key set with the issuers it answers for, which answers on the server\'s clock as its words say, and with maximumWaitingCalls, the most calls that wait for one issuer\'s deadline at once; and credentials.elsewhere, its verifier, which settles on the server\'s clock as its words say. A server whose limits hold chunkBytes or maximumEnvelopeBytes under 1,024 bytes is given no JWT key and no key set, which section 12.2 forbids beside them, and takes no JWT. A JWT a send presents is written as its characters\' bytes, as any header byte is.',
         'clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.',
     ],

@@ -9,6 +9,42 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** the metrics take OpenTelemetry's names for RPC. The durations are
+  `rpc_client_call_duration_seconds` and `rpc_server_call_duration_seconds`, labelled
+  `rpc_system_name="bead"`, `rpc_method="1/echo"`, `error_type` and `rpc_status_code`, in the
+  buckets the conventions recommend, 100 µs to 60 s. The `bead_*` counters take `rpc_method` for
+  `service` and `procedure`, and `rpc_status_code` for `outcome` and `code`, `OK` for a result;
+  `type` is gone. `bead_subscriptions_dropped_total` is now
+  `bead_client_subscriptions_dropped_total` at the side that hears and
+  `bead_server_subscriptions_dropped_total` at the side that notifies. `error_type` is on every call
+  made that gave no result. On a call answered it is on `PROCEDURE_FAILED` and `error`, and under
+  `rpc_method="_OTHER"` on nine more codes. The histogram of a call that gave no result is written
+  from its first count, so a peer can make the text grow, up to 419 series a procedure answered and
+  661 one made: size a `sample_limit` on those. Serve the text at a path of its own, unless nothing
+  else writes either `rpc_*` family into your exposition. DevTools 0.22 tells a page of an earlier
+  release that it does not read its metrics; DevTools 0.21 shows a page of 0.22 one row with no name
+  and false counts, so update the extension first.
+- **Breaking:** a call that opens a subscription, answered once its connection's session
+  ended, gets its answer and then the failure `SESSION_REQUIRED` that ends the subscription
+  (spec 13.6).
+- **Breaking:** a server tells each connection's session events in order. Each event reaches
+  every listener registered when its telling starts before the next event is told.
+- **Breaking:** a call runs in the session its message came in. `requireSession` admits a call
+  whose session ends before its turn. An admission can read the server's `sessions` to refuse it.
+  A notification's filters read the sessions its turn found.
+- **Breaking:** on the C# side, a call made by a session listener as a message comes goes behind
+  what that message's turn sends. A call made as its connection closes fails unsent. Where
+  another thread tells the events, a signal or failed send can go ahead of that listener, and
+  a call it makes can go behind what the message's turn defers. Activity waiting for that
+  thread is told as one change, and queued events can be told after `DisposeAsync` settles.
+  Past `maximumAnsweringCalls` waiting events, the connection's next calls wait once judged
+  until half of those events are told.
+- A call whose signal ends after its router's dispose fails as disposed. On the TypeScript
+  and C# sides, a call with an ended signal is refused for a programmer's error first.
+  On the Rust side a client's call made after its dispose fails as disposed first.
+- A service keeps a resolver once its server accepts it. A Rust server's router gives a
+  transport panic from its own dispose, and the server tells any session end it hears while
+  taking its listeners off the transport.
 - On the C# and Rust sides, a server's start that links its broker participant asks its names once
   the link is up, as on the TypeScript side. A name its broker refuses fails that start alone. It
   failed every start under way and ended the link. A link lost before its broker answered fails no

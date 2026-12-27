@@ -67,27 +67,29 @@ public sealed class MetricsRegistry
     private const string ServerFamilies = "server families";
 
     // the families, in the order of their names, each with its type and its help (8.1)
-    private const string ClientDuration = "bead_client_call_duration_seconds";
+    private const string ClientDuration = "rpc_client_call_duration_seconds";
     private const string ClientHandled = "bead_client_call_handled_total";
     private const string ClientStarted = "bead_client_call_started_total";
     private const string Heard = "bead_notifications_heard_total";
     private const string Sent = "bead_notifications_sent_total";
-    private const string ServerDuration = "bead_server_call_duration_seconds";
+    private const string ServerDuration = "rpc_server_call_duration_seconds";
     private const string ServerHandled = "bead_server_call_handled_total";
     private const string ServerStarted = "bead_server_call_started_total";
-    private const string Dropped = "bead_subscriptions_dropped_total";
+    private const string ClientDropped = "bead_client_subscriptions_dropped_total";
+    private const string ServerDropped = "bead_server_subscriptions_dropped_total";
 
     private static readonly Dictionary<string, (string Type, string Help)> Families = new(StringComparer.Ordinal)
     {
-        [ClientDuration] = ("histogram", "How long each call this side made took, from its start to its end, in seconds."),
+        [ClientDuration] = ("histogram", "Measures the duration of an outgoing Remote Procedure Call (RPC)."),
         [ClientHandled] = ("counter", "Each call this side made, as it ended, by its outcome."),
         [ClientStarted] = ("counter", "Each call this side made, as its router took it."),
         [Heard] = ("counter", "Each notification heard under a subscription this side holds."),
         [Sent] = ("counter", "Each notification for one subscription, handed to its transport or not."),
-        [ServerDuration] = ("histogram", "How long each call this side answered took, from its arrival to its end, in seconds."),
+        [ServerDuration] = ("histogram", "Measures the duration of an incoming Remote Procedure Call (RPC)."),
         [ServerHandled] = ("counter", "Each call this side answered, as it ended, by its outcome."),
         [ServerStarted] = ("counter", "Each call this side answered, as its request opened it."),
-        [Dropped] = ("counter", "Each subscription ended other than by its client's cancel, at this end."),
+        [ClientDropped] = ("counter", "Each subscription this side opened, ended other than by its own cancel."),
+        [ServerDropped] = ("counter", "Each subscription this side answered, ended other than by its client's cancel."),
     };
 
     // the declarations, and the series they made, kept under one lock: declared from any thread
@@ -104,10 +106,10 @@ public sealed class MetricsRegistry
 
     // the series made: of calls by role, address — none for _OTHER — and type; of notifications by
     // address
-    private readonly Dictionary<(CallRole Role, ProcedureAddress? Address, bool IsCommand), CallSeries> _calls = [];
+    private readonly Dictionary<(CallRole Role, ProcedureAddress? Address), CallSeries> _calls = [];
     private readonly Dictionary<ProcedureAddress, NotifyingSeries> _notifying = [];
     private readonly Dictionary<ProcedureAddress, HearingSeries> _hearing = [];
-    private readonly Dictionary<ProcedureAddress, DroppedSeries> _dropped = [];
+    private readonly Dictionary<(ProcedureAddress Address, bool IsServer), DroppedSeries> _dropped = [];
 
     /// <summary>
     /// A registry, with its options: a ceiling outside 1 to 2,147,483,647 is an
@@ -127,13 +129,6 @@ public sealed class MetricsRegistry
     }
 
     // helpers
-
-    // a call's type, by its role and its router's side (8.2): a client's router makes requests and
-    // answers commands, a server's the reverse
-    private static bool IsCommand(CallRole role, RouterSide side)
-    {
-        return (role == CallRole.Client) != (side == RouterSide.Client);
-    }
 
     // a label's value as 0.0.4 writes it (12.4): a backslash, a quote and a line feed escaped, and a
     // lone surrogate written U+FFFD, as spec 7.4 writes a detail
@@ -202,8 +197,8 @@ public sealed class MetricsRegistry
     private string LabelsOf(ProcedureAddress? address)
     {
         return address is { } held
-            ? string.Create(CultureInfo.InvariantCulture, $"service=\"{held.ServiceId}\",procedure=\"{Escaped(_names[held])}\"")
-            : $"service=\"{Other}\",procedure=\"{Other}\"";
+            ? string.Create(CultureInfo.InvariantCulture, $"rpc_method=\"{held.ServiceId}/{Escaped(_names[held])}\"")
+            : $"rpc_method=\"{Other}\"";
     }
 
     // a declaration of a procedure to some groups of families, or its refusal (7.3): an address held
@@ -253,12 +248,12 @@ public sealed class MetricsRegistry
 
     // a procedure's subscriptions dropped, made at 0 under none and every code, once, whichever end
     // declares it first; under the lock
-    private DroppedSeries DroppedOf(ProcedureAddress address)
+    private DroppedSeries DroppedOf(ProcedureAddress address, bool isServer)
     {
-        if (!_dropped.TryGetValue(address, out var dropped))
+        if (!_dropped.TryGetValue((address, isServer), out var dropped))
         {
-            dropped = new DroppedSeries(LabelsOf(address));
-            _dropped[address] = dropped;
+            dropped = new DroppedSeries(LabelsOf(address), isServer);
+            _dropped[(address, isServer)] = dropped;
         }
 
         return dropped;
@@ -277,10 +272,10 @@ public sealed class MetricsRegistry
     /// </summary>
     public MetricsExposition Exposition()
     {
-        List<((CallRole Role, ProcedureAddress? Address, bool IsCommand) Key, CallSeries Series)> calls;
+        List<((CallRole Role, ProcedureAddress? Address) Key, CallSeries Series)> calls;
         List<(ProcedureAddress Address, NotifyingSeries Series)> notifying;
         List<(ProcedureAddress Address, HearingSeries Series)> hearing;
-        List<(ProcedureAddress Address, DroppedSeries Series)> dropped;
+        List<((ProcedureAddress Address, bool IsServer) Key, DroppedSeries Series)> dropped;
 
         lock (_gate)
         {
@@ -289,7 +284,7 @@ public sealed class MetricsRegistry
                 return (entry.Key, entry.Value);
             }).OrderBy((entry) =>
             {
-                return (OrderOf(entry.Key.Address), entry.Key.IsCommand);
+                return OrderOf(entry.Key.Address);
             })];
             notifying = [.. _notifying.Select((entry) =>
             {
@@ -310,13 +305,45 @@ public sealed class MetricsRegistry
                 return (entry.Key, entry.Value);
             }).OrderBy((entry) =>
             {
-                return OrderOf(entry.Key);
+                return OrderOf(entry.Key.Address);
             })];
         }
 
         var text = new StringBuilder();
 
         // a family's lines, under its HELP and its TYPE, when it holds a series
+        void WriteHead(string family)
+        {
+            var (type, help) = Families[family];
+
+            text.Append("# HELP ").Append(family).Append(' ').Append(HelpOf(help)).Append('\n');
+            text.Append("# TYPE ").Append(family).Append(' ').Append(type).Append('\n');
+        }
+
+        void WriteCalls(string family, List<(CallSeries Series, CallReading Reading)> read)
+        {
+            if (read.Count == 0)
+            {
+                return;
+            }
+
+            WriteHead(family);
+
+            foreach (var (series, reading) in read)
+            {
+                var lines = new CallLines { Family = family, Reading = reading, Series = series };
+
+                if (Families[family].Type == "histogram")
+                {
+                    WriteDurations(text, lines);
+                }
+                else
+                {
+                    WriteHandled(text, lines);
+                }
+            }
+        }
+
         void Write(string family, IReadOnlyList<string> lines)
         {
             if (lines.Count == 0)
@@ -324,10 +351,7 @@ public sealed class MetricsRegistry
                 return;
             }
 
-            var (type, help) = Families[family];
-
-            text.Append("# HELP ").Append(family).Append(' ').Append(HelpOf(help)).Append('\n');
-            text.Append("# TYPE ").Append(family).Append(' ').Append(type).Append('\n');
+            WriteHead(family);
 
             foreach (var line in lines)
             {
@@ -335,143 +359,155 @@ public sealed class MetricsRegistry
             }
         }
 
-        foreach (var role in new[] { CallRole.Client, CallRole.Server })
+        // * each series read once, before the first line, its readings kept to the end
+        List<(CallSeries Series, CallReading Reading)> ReadOf(CallRole role)
         {
-            // * each series read once, before any of its lines is written
-            var ofRole = calls.Where((entry) =>
+            return [.. calls.Where((entry) =>
             {
                 return entry.Key.Role == role;
             }).Select((entry) =>
             {
-                return (entry.Series, Reading: entry.Series.Read());
-            }).ToList();
-            var (duration, handled, started) = role == CallRole.Client
-                ? (ClientDuration, ClientHandled, ClientStarted)
-                : (ServerDuration, ServerHandled, ServerStarted);
-
-            Write(duration, [.. ofRole.SelectMany(DurationLinesOf(duration))]);
-            Write(handled, [.. ofRole.SelectMany(HandledLinesOf(handled))]);
-            Write(started, [.. ofRole.Select((read) =>
-            {
-                return $"{started}{{{read.Series.Labels}}} {CountOf(read.Reading.Started)}";
-            })]);
-
-            if (role == CallRole.Client)
-            {
-                Write(Heard, [.. hearing.Select((entry) =>
-                {
-                    return $"{Heard}{{{entry.Series.Labels}}} {CountOf(entry.Series.Count())}";
-                })]);
-                Write(Sent, [.. notifying.SelectMany((entry) =>
-                {
-                    var (sent, failed) = entry.Series.Counts();
-
-                    return new[]
-                    {
-                        $"{Sent}{{{entry.Series.Labels},outcome=\"sent\"}} {CountOf(sent)}",
-                        $"{Sent}{{{entry.Series.Labels},outcome=\"failed\"}} {CountOf(failed)}",
-                    };
-                })]);
-            }
+                return (entry.Series, entry.Series.Read());
+            })];
         }
 
-        Write(Dropped, [.. dropped.SelectMany((entry) =>
+        void WriteDrops(string family, bool isServer)
         {
-            return entry.Series.Series().Select((series) =>
+            Write(family, [.. dropped.Where((entry) =>
             {
-                return series.Code is { } code
-                    ? $"{Dropped}{{{entry.Series.Labels},code=\"{code}\"}} {CountOf(series.Count)}"
-                    : $"{Dropped}{{{entry.Series.Labels}}} {CountOf(series.Count)}";
-            });
+                return entry.Key.IsServer == isServer;
+            }).SelectMany((entry) =>
+            {
+                return entry.Series.Series().Select((series) =>
+                {
+                    return $"{family}{{{entry.Series.Labels}{series.Labels}}} {CountOf(series.Count)}";
+                });
+            })]);
+        }
+
+        void WriteStarted(string family, List<(CallSeries Series, CallReading Reading)> read)
+        {
+            Write(family, [.. read.Select((entry) =>
+            {
+                return $"{family}{{{entry.Series.Labels}}} {CountOf(entry.Reading.Started)}";
+            })]);
+        }
+
+        var made = ReadOf(CallRole.Client);
+        var answered = ReadOf(CallRole.Server);
+
+        WriteCalls(ClientHandled, made);
+        WriteStarted(ClientStarted, made);
+        WriteDrops(ClientDropped, false);
+        Write(Heard, [.. hearing.Select((entry) =>
+        {
+            return $"{Heard}{{{entry.Series.Labels}}} {CountOf(entry.Series.Count())}";
         })]);
+        Write(Sent, [.. notifying.SelectMany((entry) =>
+        {
+            var (sent, failed) = entry.Series.Counts();
+
+            return new[]
+            {
+                $"{Sent}{{{entry.Series.Labels}}} {CountOf(sent)}",
+                $"{Sent}{{{entry.Series.Labels},error_type=\"error\"}} {CountOf(failed)}",
+            };
+        })]);
+        WriteCalls(ServerHandled, answered);
+        WriteStarted(ServerStarted, answered);
+        WriteDrops(ServerDropped, true);
+        WriteCalls(ClientDuration, made);
+        WriteCalls(ServerDuration, answered);
 
         return new MetricsExposition(MediaType, text.ToString());
     }
 
-    // a histogram's lines of one series, from its reading: its buckets rising, each holding those
-    // under it, then +Inf, its _sum, and its _count, which are the sum of its handled counts (11.2),
-    // never below its buckets' at one reading
-    private static Func<(CallSeries Series, CallReading Reading), IEnumerable<string>> DurationLinesOf(string family)
+    // what a family writes of one series of calls
+    private readonly record struct CallLines
     {
-        return (read) =>
-        {
-            var (series, reading) = read;
-            var lines = new List<string>(MetricsBuckets.Count + 2);
-            var handled = reading.Handled.Sum();
-            var count = 0L;
+        public required string Family { get; init; }
 
-            for (var index = 0; index < MetricsBuckets.Count - 1; index += 1)
+        public required CallReading Reading { get; init; }
+
+        public required CallSeries Series { get; init; }
+    }
+
+    // a histogram's lines of one series, from its reading
+    private static void WriteDurations(StringBuilder text, CallLines lines)
+    {
+        var (family, reading, series) = (lines.Family, lines.Reading, lines.Series);
+
+        for (var column = 0; column < reading.Ends.Length; column += 1)
+        {
+            if (reading.Ends[column] is not { Buckets: { } buckets } end)
             {
-                count += reading.Buckets[index];
-                lines.Add($"{family}_bucket{{{series.Labels},le=\"{MetricsBuckets.Les[index]}\"}} {CountOf(count)}");
+                continue;
             }
 
-            lines.Add($"{family}_bucket{{{series.Labels},le=\"{MetricsBuckets.Les[^1]}\"}} {CountOf(handled)}");
-            lines.Add($"{family}_sum{{{series.Labels}}} {SecondsOf(reading.Sum)}");
-            lines.Add($"{family}_count{{{series.Labels}}} {CountOf(handled)}");
+            var labels = $"rpc_system_name=\"bead\",{series.Labels}{series.Table.Columns[column]}";
+            var count = 0L;
 
-            return lines;
-        };
-    }
-
-    // a series' handled lines, from its reading, by outcome, then by code under failure
-    private static Func<(CallSeries Series, CallReading Reading), IEnumerable<string>> HandledLinesOf(string family)
-    {
-        return (read) =>
-        {
-            var (series, reading) = read;
-
-            return series.Table.Columns.Select((column, index) =>
+            for (var index = 0; index < buckets.Length; index += 1)
             {
-                var code = column.Code is { } named ? $",code=\"{named}\"" : "";
+                count += buckets[index];
+                text.Append(family).Append("_bucket{").Append(labels).Append(",le=\"").Append(MetricsBuckets.Les[index]).Append("\"} ").Append(count).Append('\n');
+            }
 
-                return $"{family}{{{series.Labels},outcome=\"{column.Outcome}\"{code}}} {CountOf(reading.Handled[index])}";
-            });
-        };
+            text.Append(family).Append("_sum{").Append(labels).Append("} ").Append(SecondsOf(end.Sum)).Append('\n');
+            text.Append(family).Append("_count{").Append(labels).Append("} ").Append(end.Count).Append('\n');
+        }
     }
 
-    /// <summary>Its series for a router of <paramref name="side"/>: its <c>_OTHER</c> series made, in its call families.</summary>
-    internal RouterSeries Give(RouterSide side)
+    // a series' handled lines, from its reading
+    private static void WriteHandled(StringBuilder text, CallLines lines)
     {
-        return new RouterSeries((this, side));
+        var (family, reading, series) = (lines.Family, lines.Reading, lines.Series);
+
+        for (var column = 0; column < reading.Ends.Length; column += 1)
+        {
+            text.Append(family).Append('{').Append(series.Labels).Append(series.Table.Columns[column]).Append("} ").Append(reading.Ends[column].Count).Append('\n');
+        }
+    }
+
+    /// <summary>Its series for a router: its <c>_OTHER</c> series made, in its call families.</summary>
+    internal RouterSeries Give()
+    {
+        return new RouterSeries(this);
     }
 
     /// <summary>
-    /// The series of calls of a role and an address — none for <c>_OTHER</c> — under the type a
-    /// router of <paramref name="side"/> gives it, made at 0 the first time.
+    /// The series of calls of a role and an address — none for <c>_OTHER</c> — made at 0 the first time.
     /// </summary>
-    internal CallSeries CallsOf((CallRole Role, ProcedureAddress? Address) call, RouterSide side)
+    internal CallSeries CallsOf((CallRole Role, ProcedureAddress? Address) call)
     {
         lock (_gate)
         {
-            return CallsHeld(call, side);
+            return CallsHeld(call);
         }
     }
 
     // as CallsOf, under the lock
-    private CallSeries CallsHeld((CallRole Role, ProcedureAddress? Address) call, RouterSide side)
+    private CallSeries CallsHeld((CallRole Role, ProcedureAddress? Address) call)
     {
-        var key = (call.Role, call.Address, IsCommand(call.Role, side));
-
-        if (!_calls.TryGetValue(key, out var series))
+        if (!_calls.TryGetValue(call, out var series))
         {
             var table = call.Role == CallRole.Client
                 ? CallTable.Client
                 : call.Address is null ? CallTable.ServerOther : CallTable.ServerProcedure;
 
-            series = new CallSeries(table, $"{LabelsOf(call.Address)},type=\"{(key.Item3 ? "command" : "request")}\"");
-            _calls[key] = series;
+            series = new CallSeries(table, LabelsOf(call.Address));
+            _calls[call] = series;
         }
 
         return series;
     }
 
     /// <summary>
-    /// A resolver registered on a router of <paramref name="side"/>, its procedure declared to the
+    /// A resolver registered, its procedure declared to the
     /// server families, and to the notification families as the side that notifies when it notifies;
     /// an <see cref="ArgumentException"/> for one refused (7.3).
     /// </summary>
-    internal ResolverSeries DeclareResolver((Procedure Procedure, bool Notifies) resolver, RouterSide side)
+    internal ResolverSeries DeclareResolver((Procedure Procedure, bool Notifies) resolver)
     {
         var (procedure, notifies) = resolver;
 
@@ -479,7 +515,7 @@ public sealed class MetricsRegistry
         {
             Declare(procedure, notifies ? [(_server, ServerFamilies), (_notification, NotificationFamilies)] : [(_server, ServerFamilies)]);
 
-            var calls = CallsHeld((CallRole.Server, procedure.Address), side);
+            var calls = CallsHeld((CallRole.Server, procedure.Address));
 
             if (!notifies)
             {
@@ -487,7 +523,7 @@ public sealed class MetricsRegistry
             }
 
             var address = procedure.Address;
-            var dropped = DroppedOf(address);
+            var dropped = DroppedOf(address, true);
 
             if (!_notifying.TryGetValue(address, out var notifying))
             {
@@ -500,16 +536,16 @@ public sealed class MetricsRegistry
     }
 
     /// <summary>
-    /// A requester made on a router of <paramref name="side"/>, its procedure declared to the client
+    /// A requester made, its procedure declared to the client
     /// families; an <see cref="ArgumentException"/> for one refused (7.3).
     /// </summary>
-    internal CallSeries DeclareRequester(Procedure procedure, RouterSide side)
+    internal CallSeries DeclareRequester(Procedure procedure)
     {
         lock (_gate)
         {
             Declare(procedure, [(_client, ClientFamilies)]);
 
-            return CallsHeld((CallRole.Client, procedure.Address), side);
+            return CallsHeld((CallRole.Client, procedure.Address));
         }
     }
 
@@ -524,7 +560,7 @@ public sealed class MetricsRegistry
             Declare(procedure, [(_notification, NotificationFamilies)]);
 
             var address = procedure.Address;
-            var dropped = DroppedOf(address);
+            var dropped = DroppedOf(address, false);
 
             if (!_hearing.TryGetValue(address, out var hearing))
             {

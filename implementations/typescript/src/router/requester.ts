@@ -4,7 +4,13 @@
 
 import { assertHeld, type IClock, type TimeoutId } from '../runtime/clock';
 import { createPromise } from '../runtime/create-promise';
-import { CancelError, ProgrammerError, TimeoutError, toError } from '../transport/errors';
+import {
+  CancelError,
+  ProgrammerError,
+  TimeoutError,
+  toCancelError,
+  toError,
+} from '../transport/errors';
 import type { IGauges } from '../transport/types';
 import { writtenOf } from '../runtime/written-of';
 import { CredentialScheme, EnvelopeKind } from '../envelope/constants';
@@ -689,6 +695,11 @@ export const createRouterRequester = <Handle extends string>(
         // error, thrown before the call starts and not counted (spec 4.4)
         assertHeaderHolds({ credential, destinationId, opensSubscription, paced, procedure });
 
+        // a signal ended already draws nothing: the call never starts, and is not counted
+        if (signal?.aborted === true) {
+          return (rejected(toCancelError(signal)), undefined);
+        }
+
         // * the call starts once nothing makes it a programmer's error and its signal is not
         // aborted, and ends wherever its router settles it, each refusal after in this turn
         if (series !== undefined) {
@@ -810,7 +821,8 @@ export const createRouterRequester = <Handle extends string>(
 
         return undefined;
       },
-      { signal }
+      // ! one ended already is the executor's to read, behind a programmer's error
+      signal?.aborted === true ? {} : { signal }
     )
       .catch((reason: unknown) => {
         // thrown by the executor, which settles it beside its reject

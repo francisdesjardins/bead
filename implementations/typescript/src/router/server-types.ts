@@ -41,6 +41,7 @@ import type {
   SessionIdentifier,
   SessionOf,
   SessionToken,
+  SessionCameIn,
 } from './types';
 import type {
   CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT,
@@ -49,7 +50,10 @@ import type {
   DELETED_EVENT,
   DISPOSE_FAILURE,
   FILTERED_DATA_OF,
+  HAS_SESSION_ENDED,
+  IS_ACTIVITY_HEARD,
   REPORT_TO,
+  SESSION_CAME_IN,
   SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   TELLING,
   UPDATED_EVENT,
@@ -385,21 +389,36 @@ export interface ISessionManager<Data> {
   /** As {@link ISessionManager.updateConnectionInactivityTimeout}, for the session timeout. */
   updateSessionInactivityTimeout(session: ISession<Data>): ISession<Data> | undefined;
   /**
-   * What its server calls as a notification's filter reads a connection's session: a copy of that
-   * session's data, the same one until the session is set or its data updated. A manager without it
-   * is asked `get` each time.
+   * What its server calls as a notification finds a connection's session, for its filters: what
+   * gives a copy of the data the session holds now, the same one until the session is set or its
+   * data updated; `undefined` for no session. A manager without it is asked `get` each time.
    *
    * @internal
    */
-  [FILTERED_DATA_OF]?(connectionHandle: TransportServerConnectionHandle): Data | undefined;
+  [FILTERED_DATA_OF]?(
+    connectionHandle: TransportServerConnectionHandle
+  ): (() => Data | undefined) | undefined;
+  /**
+   * Whether a listener hears its sessions' activity, which its server calls as each message comes:
+   * one does, on a manager without it.
+   *
+   * @internal
+   */
+  [IS_ACTIVITY_HEARD]?(): boolean;
   /**
    * What its server calls as it is built, giving where to report what a listener of its events
-   * throws, with the session's connection; a manager without it reports nowhere.
+   * throws, with the session's connection, and what the server does of an event as it happens,
+   * ahead of every listener. A manager without it reports nowhere, and tells its server as it tells
+   * any listener.
    *
    * @internal
    */
   [REPORT_TO]?(
-    report: (error: Error, connectionHandle?: TransportServerConnectionHandle) => void
+    report: (error: Error, connectionHandle?: TransportServerConnectionHandle) => void,
+    react: (
+      event: SESSION_MANAGER_EVENTS,
+      connectionHandle: TransportServerConnectionHandle
+    ) => void
   ): void;
   /**
    * What `using` calls: stops every timer and forgets every session, without events. A `set` after
@@ -530,7 +549,8 @@ export interface IRouterServer<
   /**
    * Ends each subscription `connectionHandle` holds, established by its answer, with `failure` on
    * its call id — SESSION_REQUIRED when its session ended, say, whose end the first failure
-   * announces — then forgets it. A subscribing call still in flight is left to its own answer.
+   * announces — then forgets it. A subscribing call still in flight is left to its own answer,
+   * behind which its server ends it when its session ended meanwhile (spec 13.6).
    * Resolves once each failure was tried; one that cannot go out is reported to `error`. A handle
    * that is no string is a {@link ProgrammerError}, nothing moved.
    */
@@ -712,14 +732,29 @@ export interface IRouterServerOptions {
   sessionOf?: SessionOf<TransportServerConnectionHandle> | undefined;
   /**
    * What a notification's filter reads of a connection's own session, for a subscription no
-   * credential's session holds: asked as the filter reads it, `undefined` for none. A server gives
-   * its sessions'.
+   * credential's session holds: asked before the first filter runs, what it gives called as a filter
+   * reads it, `undefined` for none. A server gives its sessions'.
    *
    * @internal
    */
   [CONNECTION_SESSION_OF]?:
-    | ((connectionHandle: TransportServerConnectionHandle) => ICallSession | undefined)
+    | ((connectionHandle: TransportServerConnectionHandle) => () => ICallSession | undefined)
     | undefined;
+  /**
+   * The connection's session the message its transport hands on now came in, asked once for each,
+   * ahead of `sessionOf`, which a message that came in none asks. A server gives its sessions'.
+   *
+   * @internal
+   */
+  [SESSION_CAME_IN]?: (() => SessionCameIn | undefined) | undefined;
+  /**
+   * Whether the connection's session a call runs in, as `sessionOf` or `SESSION_CAME_IN` gave it,
+   * ended since: a subscription its answer opens then ends right behind it (spec 13.6). None ends
+   * when not given.
+   *
+   * @internal
+   */
+  [HAS_SESSION_ENDED]?: ((session: ICallSession) => boolean) | undefined;
   /**
    * The session of a connection — a session manager's token, say — which the router announces on
    * the next answer to it whenever it changed, and a command presenting `OPAQUE` presents;

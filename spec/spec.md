@@ -443,6 +443,15 @@ an admission, a notification's filter, a verifier, the session of a call or its 
 it a call id drawn, a request gone or a call's signal aborted. What such a call returns or throws is
 taken as its own section says. A report never changes what its turn answers.
 
+A side tells the events of a connection's session in the order they happen, each to every listener
+before the next: what a listener makes happen to that session is told behind the event under way. An
+event goes to the listeners there are as its telling starts: one taken off since it happened does not
+hear it, and one added since does. What a listener does with the side as a message moves that
+session's activity goes behind what the message's turn sends, and ahead of what it defers; a call it
+makes to a connection that closed fails before it goes. A call runs in the session its message came
+in, whatever ended it since, a listener of that event or the turn of a message ahead of it, and a
+notification's filters read each connection's session as the notification's turn found it.
+
 A side calls each listener of an event it tells its application within a guard: an event of its
 transport, its router, its services, its sessions or its trace. What one throws is reported once,
 with the connection the event names, if any; the listeners after it are called all the same, and the
@@ -457,12 +466,13 @@ event throws is dropped (section 15.1).
 9.1. A call is a request and its answer, under one call id on one connection. Either side opens
 calls: a client its requests, a server its commands to a client. A call its application makes before
 it disposes of the side goes. One made after fails before it goes, and its failure says it was never
-sent. A requester draws its call ids in its own parity (section 3.5), from the first again once past
-the last, and skips those it waits on, those it reserved (section 10) and those it holds otherwise,
-a subscription's. A requester with no call id free in its parity fails its call before it goes, with
-`CAPACITY_EXCEEDED`. So does a requester whose calls waiting on the connection number
-`maximumAnsweringCalls` (section 12.2), drawing no call id, as an HTTP/2 endpoint never passes the
-streams its peer lets it open
+sent. A call cancelled before it goes is not sent; one cancelled once its side is disposed of fails
+as the dispose fails it. A requester draws its call ids in its own parity (section 3.5), from the
+first again once past the last, and skips those it waits on, those it reserved (section 10) and
+those it holds otherwise, a subscription's. A requester with no call id free in its parity fails its
+call before it goes, with `CAPACITY_EXCEEDED`. So does a requester whose calls waiting on the
+connection number `maximumAnsweringCalls` (section 12.2), drawing no call id, as an HTTP/2 endpoint
+never passes the streams its peer lets it open
 ([RFC 9113 §5.1.2](https://www.rfc-editor.org/rfc/rfc9113#section-5.1.2)): a call that waits counts
 from the turn it goes until its answer is wholly received, it is cancelled, or its connection
 closes, a subscription once answered not among them. What this section says of a side receiving a
@@ -1074,8 +1084,10 @@ or the failure of section 13.6, should one go out first — announces the end.
 13.6. A session that ends ends the subscriptions it bounds (section 11.3): a connection's session,
 those of its connection that no credential's session bounds; a credential's session, those its
 calls hold on each connection that keeps it, at its end, or by its identifier or its issuer
-(section 13.10). Each is answered with a failure on its call id, `SESSION_REQUIRED`; a call still
-unanswered is left to its own answer. The connection stays, to open another session.
+(section 13.10). Each is answered with a failure on its call id, `SESSION_REQUIRED`. A call still
+unanswered keeps its own answer. Where that answer subscribes a call that runs in its connection's
+session, ended since, `SESSION_REQUIRED` goes on its call id right behind it. The connection stays,
+to open another session.
 
 13.7. A connection's session has two inactivity timeouts: past its session timeout, the session
 ends, and the connection stays; past its connection timeout, the connection is closed, and takes its

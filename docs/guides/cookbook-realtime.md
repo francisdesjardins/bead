@@ -1221,26 +1221,213 @@ itself: `Microsoft.AspNetCore.Builder`, `.Hosting`, `.Http`, `Microsoft.Extensio
 host binds `http://127.0.0.1:0`, a free port on the loopback drawn at each start, which its first
 line reports; a deployment gives `UseUrls` the fixed address its Prometheus scrapes.
 
-Every series is labelled by `service`, its id in decimal, and `procedure`. A call's series adds
-`type`, `request` or `command`; an ended call's adds `outcome`, and a failure's adds `code`. The
-exposition writes a series for every outcome and code a family counts, at 0 until one comes. The
-families:
+Every sample identifies the procedure by `rpc_method`, such as `1/echo`. A router uses `_OTHER`
+for a procedure it has no declaration for. A call or subscription end has `rpc_status_code`,
+with `OK` for a result. `error_type` identifies an error for the role that counts it.
+The duration histograms add `rpc_system_name="bead"`. Counters and the results' histograms start at 0.
+Each other histogram appears as its first call ends.
 
-| Family                              | Counts                                                       |
-| ----------------------------------- | ------------------------------------------------------------ |
-| `bead_client_call_duration_seconds` | how long each call this side made took (a histogram)         |
-| `bead_client_call_handled_total`    | each call this side made, as it ended                        |
-| `bead_client_call_started_total`    | each call this side made, as its router took it              |
-| `bead_notifications_heard_total`    | each notification heard under a subscription this side holds |
-| `bead_notifications_sent_total`     | each notification for one subscription, `sent` or `failed`   |
-| `bead_server_call_duration_seconds` | how long each call this side answered took (a histogram)     |
-| `bead_server_call_handled_total`    | each call this side answered, as it ended                    |
-| `bead_server_call_started_total`    | each call this side answered, as its request opened it       |
-| `bead_subscriptions_dropped_total`  | each subscription ended other than by its client's cancel    |
+| Family                                    | Counts                                          |
+| ----------------------------------------- | ----------------------------------------------- |
+| `bead_client_call_handled_total`          | Ends of calls made                              |
+| `bead_client_call_started_total`          | Calls made                                      |
+| `bead_client_subscriptions_dropped_total` | Subscriptions dropped at the side that hears    |
+| `bead_notifications_heard_total`          | Notifications heard                             |
+| `bead_notifications_sent_total`           | Notifications sent or failed                    |
+| `bead_server_call_handled_total`          | Ends of calls answered                          |
+| `bead_server_call_started_total`          | Calls answered                                  |
+| `bead_server_subscriptions_dropped_total` | Subscriptions dropped at the side that notifies |
+| `rpc_client_call_duration_seconds`        | Durations of calls made                         |
+| `rpc_server_call_duration_seconds`        | Durations of calls answered                     |
 
-`bead_client_*` counts the calls a side makes, so a server's commands are there; `bead_server_*`
-counts those it answers. What is under way is a series' started count less its handled counts.
-Beside it, `await server.Health()` gives the verdict on the server's gauges, its `Status`
+A server's commands count among calls made. What is under way is the started count less the
+handled counts for the same role and method.
+
+```yaml
+scrape_configs:
+  - job_name: hello
+    static_configs:
+      - targets: ['127.0.0.1:9464']
+
+rule_files:
+  - bead.rules.yml
+```
+
+For an application that has a `/metrics` already, whose other libraries write there, the same job has two targets:
+
+```yaml
+scrape_configs:
+  - job_name: hello
+    static_configs:
+      # Bead's text
+      - targets: ['127.0.0.1:9464']
+        labels: { __metrics_path__: /metrics/bead }
+      # what the application's other libraries write
+      - targets: ['127.0.0.1:9464']
+    relabel_configs:
+      - { source_labels: [__metrics_path__], target_label: metrics_path }
+
+rule_files:
+  - bead.rules.yml
+```
+
+```yaml
+groups:
+  - name: bead
+    rules:
+      # more than 5 % of a procedure's calls failed at the server, for 10 minutes
+      - alert: BeadCallsFailing
+        expr: |
+          sum by (job, rpc_method) (rate(bead_server_call_handled_total{rpc_method!="_OTHER", error_type!=""}[5m]))
+            /
+          sum by (job, rpc_method) (rate(bead_server_call_handled_total{rpc_method!="_OTHER"}[5m]))
+            > 0.05
+        for: 10m
+        annotations:
+          summary: '{{ $labels.rpc_method }} fails {{ $value | humanizePercentage }} of its calls'
+
+      # the same share over an hour: a burst between two scrapes, or a procedure called now and then
+      - alert: BeadCallsFailedInTheHour
+        expr: |
+          sum by (job, rpc_method) (increase(bead_server_call_handled_total{rpc_method!="_OTHER", error_type!=""}[1h]))
+            /
+          sum by (job, rpc_method) (increase(bead_server_call_handled_total{rpc_method!="_OTHER"}[1h]))
+            > 0.05
+        annotations:
+          summary: '{{ $labels.rpc_method }} failed {{ $value | humanizePercentage }} of its calls in the last hour'
+
+      # more than 25 % of a procedure's calls given up by their callers, or refused for want of room
+      - alert: BeadCallsNotServed
+        expr: |
+          sum by (job, rpc_method) (rate(bead_server_call_handled_total{rpc_method!="_OTHER", rpc_status_code=~"cancelled|closed|CAPACITY_EXCEEDED"}[5m]))
+            /
+          sum by (job, rpc_method) (rate(bead_server_call_handled_total{rpc_method!="_OTHER"}[5m]))
+            > 0.25
+        for: 10m
+        annotations:
+          summary: '{{ $labels.rpc_method }} has {{ $value | humanizePercentage }} of its calls given up or refused for want of room'
+
+  # for a relay alone: put its job in place of `relay`. A server that relays nothing counts a call that
+  # names a destination under the same labels
+  - name: bead-relay
+    rules:
+      # more than 5 % of the calls it sent on ended with no answer, or found no room
+      - alert: BeadRelayLosingCalls
+        expr: |
+          sum by (job) (rate(bead_client_call_handled_total{job="relay", rpc_method="_OTHER", rpc_status_code=~"cancelled|closed|error|timeout|CAPACITY_EXCEEDED"}[5m]))
+            /
+          sum by (job) (rate(bead_client_call_handled_total{job="relay", rpc_method="_OTHER"}[5m]))
+            > 0.05
+        for: 10m
+        annotations:
+          summary: '{{ $labels.job }} got no answer or found no room for {{ $value | humanizePercentage }} of the calls it sent on'
+
+      # more than 5 % of the calls it was sent failed at it, behind it, or on the way
+      - alert: BeadRelayCallsFailing
+        expr: |
+          sum by (job) (rate(bead_server_call_handled_total{job="relay", rpc_method="_OTHER", rpc_status_code=~"DESTINATION_LOST|DESTINATION_UNKNOWN|DESTINATION_UNREACHABLE|PROCEDURE_FAILED"}[5m]))
+            /
+          sum by (job) (rate(bead_server_call_handled_total{job="relay", rpc_method="_OTHER"}[5m]))
+            > 0.05
+        for: 10m
+        annotations:
+          summary: '{{ $labels.job }} fails {{ $value | humanizePercentage }} of the calls it is sent to relay, or finds no destination for them'
+```
+
+- Bead's text has a path of its own, `/metrics` here. An application that has a `/metrics` already gives Bead's another
+  path, `/metrics/bead`, and the job a second target for it. Both stay under one `job`, so one query counts Bead's
+  calls beside gRPC's, and the label `metrics_path` tells their two `up` apart. An application that knows nothing else
+  in the process writes `rpc_client_call_duration_seconds` or `rpc_server_call_duration_seconds` can append the text to
+  its own instead. When that turns out false, Prometheus still takes every series, and a strict reader such as
+  `promtool check metrics` refuses the text.
+- The handled counters are written from 0, so they hold a first failure, and a burst between two scrapes. A failure's
+  histogram begins at its first count, and a `rate` over it misses what that scrape already held.
+- `BeadCallsFailing` wants a steady rate. A single burst leaves the five minutes it reads before its ten are over, and
+  a procedure called every ten minutes never fills them. `BeadCallsFailedInTheHour` reads both, once they pass 5 % of
+  the hour's calls, and stays up until they are an hour old: a burst of 500 passes on 150 calls a minute, and on 170 it
+  does not. On a procedure called a few times an hour, one failure raises it.
+- The alerts group by `job` too: `1/echo` is service 1 of one contract, and another application has its own.
+- The first two alert on the server's own errors.
+- No alert sees a call to a procedure or a service the server has no resolver for: it counts `PROCEDURE_UNKNOWN` or
+  `SERVICE_UNKNOWN` under `_OTHER`, which any caller can raise. A client released before its server is one cause. For a
+  resolver forgotten, the application reads `ProceduresWithoutResolver()` as it starts.
+- `BeadCallsNotServed` is for a server that hangs or is full. A caller that times out sends a cancel, and one that hangs
+  up, at the HTTP gateway say, closes its connection, so a slow procedure shows as `cancelled` and `closed`. So do a
+  page that cancels its requests as its user types and one left in the middle of a call: set the share by what a
+  procedure's callers do. On a side open to callers it does not know, a stranger can raise it, since a call past the
+  connection's bound is refused before its credential is read and a cancel needs none.
+- The last two are for a server that relays, whose relayed calls all count under `_OTHER`. Put the relay's job in place of
+  `relay`, and leave the group out where nothing relays: a server that relays nothing answers a call that names a
+  destination `DESTINATION_UNKNOWN`, before it reads any credential, and counts it under the same labels, so one stray
+  call a minute would raise the second alert.
+- `BeadRelayLosingCalls` reads the calls the relay sent on that got no answer, and those that found no room. A
+  connection takes `maximumAnsweringCalls` calls at once, 64 by default, and the relay refuses the others before they
+  go. Where a destination is slower than its load, or hangs under it, those refusals can be nearly all the alert reads.
+  The client a destination is registered through has to be given the registry too. On the default admission a stranger
+  reaches these calls only with a token that names the destination's audience, which the relay forwards unverified.
+- That alert counts the callers that cancel. Its share is low because it is taken over every destination, where a high
+  one would hide one destination in five that hangs. Raise the 5 % where callers cancel, on a page that searches as its
+  user types, say.
+- `BeadRelayCallsFailing` reads the calls the relay was sent: a destination gone, lost during the call or never
+  registered, a result too large for a leg, and a destination's own `PROCEDURE_FAILED`. A stranger can raise it with a
+  made-up token, or hide a fault under calls to no service.
+- Both read the relay as a whole, since no label names a destination: one gone among forty is 2.5 % of the calls and
+  raises neither. The relay's gauges count it. An application writes `gauges.Router.Counts["closedDestinations"]` as it
+  writes its connections, below. That count is of the destinations on the relay's own connections. One registered
+  through a client is never in it.
+- A client's own ratio does not see a result its caller could not decode: the call failed for its caller, and counts
+  `OK`. A client on an old contract is the usual cause, and the trace tells the failure.
+- A `sample_limit`, where one is set, is at least 419 for each procedure answered, 661 for each one made, 28
+  for each one that notifies, 27 for each notification registered, and 1,300. Past it, Prometheus drops the
+  whole scrape. It is the most a side writes, so it warns of nothing below that.
+- `maximumProcedures` bounds the procedures a side declares, and never what its callers do. On a side that takes
+  `JWT` and is open to callers it does not know, one with no valid credential can bring each procedure from 4.5 KB of
+  text to about 19 KB. On Node the time to write it is the event loop's: 50 ms for 1,000 procedures.
+- What is under way:
+  `bead_server_call_started_total - sum without (error_type, rpc_status_code) (bead_server_call_handled_total)`.
+- Where an application merges the two texts itself, it keeps one `# HELP` and one `# TYPE` line for each
+  `rpc_*` family. The two libraries' help can differ.
+
+What a dashboard reads:
+
+| Asked                                                           | From                                                                                                                                                                                                 |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| calls a second, by procedure                                    | `rate(bead_server_call_started_total[5m])`                                                                                                                                                           |
+| failures, and why                                               | `bead_server_call_handled_total` by `rpc_status_code`; `error_type!=""` for the server's own                                                                                                         |
+| durations of the results                                        | `histogram_quantile` over `rpc_server_call_duration_seconds_bucket{rpc_system_name="bead", rpc_status_code="OK"}`; it leaves out every call its caller gave up on, so a slow procedure can look fast |
+| durations, the calls given up on included                       | the same over `rpc_system_name="bead", rpc_status_code=~"OK\|cancelled\|closed"`; it takes in quick cancels too                                                                                      |
+| calls under way                                                 | the difference above                                                                                                                                                                                 |
+| notifications, subscriptions lost                               | `bead_notifications_*_total`, `bead_*_subscriptions_dropped_total`                                                                                                                                   |
+| whether the server is up                                        | Prometheus's own `up`                                                                                                                                                                                |
+| its connections and its sessions, a relay's destinations closed | no family: its gauges, below                                                                                                                                                                         |
+| its open subscriptions                                          | nothing: a client's cancel counts nowhere                                                                                                                                                            |
+
+The two rows of durations select Bead's series by `rpc_system_name`. A library that follows gRPC's page writes the same
+families in 41 other bounds, and a quantile over the sum of the two systems' buckets is neither's: with Bead at 45 ms and
+gRPC at 70 ms, it reads 90.
+
+The connections and the sessions are in `await server.Gauges()`. An application writes them after Bead's text, under
+names of its own, which no family of Bead's can meet later:
+
+```csharp
+application.MapGet("/metrics", async () =>
+{
+    var exposition = metrics.Exposition();
+    var gauges = await server.Gauges();
+
+    // * the application's own names: Bead's families begin with bead_ and rpc_
+    var connections = $"# HELP hello_connections The connections the server holds.\n# TYPE hello_connections gauge\nhello_connections {gauges.Transport.Counts["connections"]}\n";
+    var sessions = $"# HELP hello_sessions The sessions the server holds.\n# TYPE hello_sessions gauge\nhello_sessions {gauges.Sessions.Counts["sessions"]}\n";
+
+    return Results.Text(exposition.Text + connections + sessions, exposition.ContentType);
+});
+```
+
+The snippet was built with warnings as errors on the C# prototype and run: 200, the right content type, and
+`promtool check metrics` exits 0 on the answer. The integration runs it again in the project the guides are written
+from.
+
+`await server.Health()` gives the verdict on the server's gauges, its `Status`
 `HealthStatus.Pass`, `Warn` or `Fail`, and `await server.Gauges()` the gauges themselves, which
 the application serves at a `/health` of its own; the library opens no endpoint for either.
 

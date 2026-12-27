@@ -1,3 +1,4 @@
+import { lineOf } from './core-fixtures';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
@@ -3364,9 +3365,7 @@ test.describe('createRouterClient', () => {
       const watched = await play(true);
 
       expect(watched.heard).toEqual(['tx', 'rx']);
-      expect(watched.counted).toContain(
-        'bead_client_call_started_total{service="2",procedure="echo",type="request"} 1'
-      );
+      expect(watched.counted).toContain('bead_client_call_started_total{rpc_method="2/echo"} 1');
       expect(plain.raw).toHaveLength(1);
       expect(watched.raw).toEqual(plain.raw);
     });
@@ -3692,7 +3691,7 @@ test.describe('createRouterClient', () => {
 
         expect(triggered).toEqual([new Uint8Array([5])]);
         expect(countedOf(metricsRegistry)).toContain(
-          'bead_notifications_heard_total{service="2",procedure="echo"} 1'
+          'bead_notifications_heard_total{rpc_method="2/echo"} 1'
         );
 
         await router.unregisterNotification(accepted);
@@ -3704,13 +3703,7 @@ test.describe('createRouterClient', () => {
       }
     });
 
-    // a line of echo's series among the calls a client makes, requests, by the rest of its name, its
-    // labels and its value
-    const made = (rest: string): string => {
-      const labels = 'service="2",procedure="echo",type="request"';
-
-      return `bead_client_call_${rest.replace('{}', `{${labels}}`).replace('{outcome', `{${labels},outcome`)}`;
-    };
+    const made = lineOf('client', '2/echo');
 
     // debugging 9.3, 9.6.1 and 9.6.2
     test("counts a call refused before it goes, SESSION_REQUIRED or DESTINATION_UNREACHABLE, as started and ended in the turn it started, and a programmer's error or an aborted signal as nothing", async () => {
@@ -3739,10 +3732,17 @@ test.describe('createRouterClient', () => {
       const uncarried = ask({ options: { ...options, credential: ELSEWHERE } });
 
       expect(countedOf(metricsRegistry)).toEqual([
-        made('duration_seconds_count{} 2'),
-        made('handled_total{outcome="failure",code="DESTINATION_UNREACHABLE"} 1'),
-        made('handled_total{outcome="failure",code="SESSION_REQUIRED"} 1'),
+        made(
+          'handled_total{error_type="DESTINATION_UNREACHABLE",rpc_status_code="DESTINATION_UNREACHABLE"} 1'
+        ),
+        made('handled_total{error_type="SESSION_REQUIRED",rpc_status_code="SESSION_REQUIRED"} 1'),
         made('started_total{} 2'),
+        made(
+          'duration_seconds_count{error_type="DESTINATION_UNREACHABLE",rpc_status_code="DESTINATION_UNREACHABLE"} 1'
+        ),
+        made(
+          'duration_seconds_count{error_type="SESSION_REQUIRED",rpc_status_code="SESSION_REQUIRED"} 1'
+        ),
       ]);
 
       // a programmer's error, and a signal aborted already: neither is a call
@@ -3826,10 +3826,11 @@ test.describe('createRouterClient', () => {
         ['DisconnectError', undefined],
       ]);
       expect(countedOf(metricsRegistry)).toEqual([
-        made('duration_seconds_count{} 6'),
-        made('handled_total{outcome="closed"} 4'),
-        made('handled_total{outcome="error"} 2'),
+        made('handled_total{error_type="closed",rpc_status_code="closed"} 4'),
+        made('handled_total{error_type="error",rpc_status_code="error"} 2'),
         made('started_total{} 6'),
+        made('duration_seconds_count{error_type="closed",rpc_status_code="closed"} 4'),
+        made('duration_seconds_count{error_type="error",rpc_status_code="error"} 2'),
       ]);
       // the one refused open alone reached its transport
       expect(sent).toHaveLength(1);
@@ -3859,9 +3860,11 @@ test.describe('createRouterClient', () => {
       });
 
       expect(countedOf(metricsRegistry)).toEqual([
-        made('duration_seconds_count{} 2'),
-        made('handled_total{outcome="failure",code="SESSION_REQUIRED"} 2'),
+        made('handled_total{error_type="SESSION_REQUIRED",rpc_status_code="SESSION_REQUIRED"} 2'),
         made('started_total{} 2'),
+        made(
+          'duration_seconds_count{error_type="SESSION_REQUIRED",rpc_status_code="SESSION_REQUIRED"} 2'
+        ),
       ]);
       expect(scripted.sent).toHaveLength(1);
     });
@@ -3890,10 +3893,11 @@ test.describe('createRouterClient', () => {
         router.request(new Uint8Array(0), { options, procedure: service, series })
       ).rejects.toThrow('this transport refuses');
       expect(countedOf(metricsRegistry)).toEqual([
-        made('duration_seconds_count{} 2'),
-        made('handled_total{outcome="cancelled"} 1'),
-        made('handled_total{outcome="error"} 1'),
+        made('handled_total{error_type="cancelled",rpc_status_code="cancelled"} 1'),
+        made('handled_total{error_type="error",rpc_status_code="error"} 1'),
         made('started_total{} 2'),
+        made('duration_seconds_count{error_type="cancelled",rpc_status_code="cancelled"} 1'),
+        made('duration_seconds_count{error_type="error",rpc_status_code="error"} 1'),
       ]);
     });
 
@@ -3924,12 +3928,151 @@ test.describe('createRouterClient', () => {
           );
         }
 
+        const status = isSignalFirst ? 'cancelled' : 'closed';
+
         expect(countedOf(metricsRegistry)).toEqual([
-          made('duration_seconds_count{} 1'),
-          made(`handled_total{outcome="${isSignalFirst ? 'cancelled' : 'closed'}"} 1`),
+          made(`handled_total{error_type="${status}",rpc_status_code="${status}"} 1`),
           made('started_total{} 1'),
+          made(`duration_seconds_count{error_type="${status}",rpc_status_code="${status}"} 1`),
         ]);
       }
+    });
+
+    // spec 9.1; debugging 9.1 and 9.3: made within a telling, so each step comes before the call's turn
+    test("a call whose signal ends after its router's dispose and before its turn fails as disposed, and one whose signal ended before that dispose as cancelled", async () => {
+      for (const [steps, isDisposed] of [
+        ['dispose abort', true],
+        ['dispose abort dispose', true],
+        ['abort dispose', false],
+        ['abort dispose dispose', false],
+      ] as const) {
+        const metricsRegistry = createMetricsRegistry();
+        const clock = createTestClock();
+        const { emitter, sent, transport } = createScriptedTransport({ clock });
+        const router = createRouterClient(transport, { clock, metricsRegistry });
+        const controller = new AbortController();
+        let waiting: Promise<unknown> | undefined;
+
+        router.on('error', () => {
+          waiting = router.request(new Uint8Array(0), {
+            options: { ...options, signal: controller.signal },
+            procedure: service,
+            series: router.declareRequester(service),
+          });
+          // heard as it ends, behind the turn it waits for
+          waiting.catch(noop);
+
+          for (const step of steps.split(' ')) {
+            if (step === 'abort') {
+              controller.abort();
+            } else {
+              router[Symbol.dispose]();
+            }
+          }
+        });
+        emitter.emit('message', { data: Uint8Array.of(0x0a, 0x02) });
+        await nextTask();
+
+        if (isDisposed) {
+          await expect(waiting, steps).rejects.toThrow(
+            new DisconnectError('the router was disposed before the answer')
+          );
+          expect(countedOf(metricsRegistry), steps).toContain(
+            made('handled_total{error_type="closed",rpc_status_code="closed"} 1')
+          );
+        } else {
+          await expect(waiting, steps).rejects.toBeInstanceOf(CancelError);
+          expect(countedOf(metricsRegistry), steps).toEqual([]);
+        }
+
+        // * past every bound a side gives a send (spec 15.12): one cancelled never goes
+        await clock.tickAsync(5_000);
+        expect(sent, steps).toHaveLength(isDisposed ? 1 : 0);
+      }
+    });
+
+    // spec 9.1; debugging 9.3
+    test("a call whose signal had ended as it was made is refused behind a programmer's error, and counts nothing", async () => {
+      const metricsRegistry = createMetricsRegistry();
+      const clock = createTestClock();
+      const { sent, transport } = createScriptedTransport({ clock });
+      using router = createRouterClient(transport, { clock, metricsRegistry });
+      const series = router.declareRequester(service);
+      const ended = { ...options, signal: AbortSignal.abort() };
+
+      // a credential no header of its request holds, whatever its payload
+      await expect(
+        router.request(new Uint8Array(0), {
+          options: {
+            ...ended,
+            credential: { scheme: CredentialScheme.JWT, token: 'a'.repeat(1_005) },
+          },
+          procedure: service,
+          series,
+        })
+      ).rejects.toBeInstanceOf(ProgrammerError);
+      await expect(
+        router.request(new Uint8Array(0), { options: ended, procedure: service, series })
+      ).rejects.toBeInstanceOf(CancelError);
+      await clock.tickAsync(5_000);
+      expect(sent).toEqual([]);
+      expect(countedOf(metricsRegistry)).toEqual([]);
+    });
+
+    // spec 9.1
+    test('keeps no listener on the signal of a call made within a telling', async () => {
+      const { emitter, transport } = createScriptedTransport();
+      const router = createRouterClient(transport);
+      const controller = new AbortController();
+      const kept: string[] = [];
+      const made: Promise<unknown>[] = [];
+      const { signal } = controller;
+
+      signal.addEventListener = (type: string, listener: EventListener) => {
+        kept.push('added');
+        AbortSignal.prototype.addEventListener.call(signal, type, listener);
+      };
+      signal.removeEventListener = (type: string, listener: EventListener) => {
+        kept.push('removed');
+        AbortSignal.prototype.removeEventListener.call(signal, type, listener);
+      };
+      router.on('error', () => {
+        made.push(
+          router.request(new Uint8Array(0), {
+            options: { ...options, signal: signal },
+            procedure: service,
+          })
+        );
+        router[Symbol.dispose]();
+      });
+      emitter.emit('message', { data: Uint8Array.of(0x0a, 0x02) });
+      await expect(Promise.all(made)).rejects.toBeInstanceOf(DisconnectError);
+      expect(made).toHaveLength(1);
+      expect(
+        kept.filter((what) => {
+          return what === 'added';
+        }).length
+      ).toBe(
+        kept.filter((what) => {
+          return what === 'removed';
+        }).length
+      );
+    });
+
+    // spec 9.1
+    test("a client's call that names a notification its router does not hold fails as disposed once its router was", async () => {
+      const { sent, transport } = createScriptedTransport();
+      const router = createRouterClient(transport);
+      const subscribe = { options, procedure: service, subscribes: notificationOf([]) };
+
+      await expect(router.request(new Uint8Array(0), subscribe)).rejects.toThrow(
+        'is not the notification this router holds'
+      );
+      router[Symbol.dispose]();
+      await expect(router.request(new Uint8Array(0), subscribe)).rejects.toThrow(
+        new DisconnectError('the router was disposed')
+      );
+      expect(sent).toEqual([]);
     });
 
     // debugging 9.1.6, 10.2 and 10.3.3
@@ -3987,12 +4130,14 @@ test.describe('createRouterClient', () => {
       expect(codesOf(errors)).toEqual([ProtocolCode.SUBSCRIPTION_UNKNOWN]);
       expect(
         countedOf(metricsRegistry).filter((line) => {
-          return line.startsWith('bead_notifications') || line.startsWith('bead_subscriptions');
+          return (
+            line.startsWith('bead_notifications') || line.startsWith('bead_client_subscriptions')
+          );
         })
       ).toEqual([
-        'bead_notifications_heard_total{service="2",procedure="echo"} 1',
-        'bead_subscriptions_dropped_total{service="2",procedure="echo"} 1',
-        'bead_subscriptions_dropped_total{service="2",procedure="echo",code="SESSION_REQUIRED"} 1',
+        'bead_client_subscriptions_dropped_total{rpc_method="2/echo",error_type="SESSION_REQUIRED",rpc_status_code="SESSION_REQUIRED"} 1',
+        'bead_client_subscriptions_dropped_total{rpc_method="2/echo",error_type="closed",rpc_status_code="closed"} 1',
+        'bead_notifications_heard_total{rpc_method="2/echo"} 1',
       ]);
     });
 
@@ -4030,14 +4175,14 @@ test.describe('createRouterClient', () => {
       await callOf30(3);
 
       expect(countedOf(metricsRegistry)).toEqual([
-        made('duration_seconds_sum{} 0.0001'),
-        made('duration_seconds_count{} 2'),
-        made('handled_total{outcome="result"} 2'),
+        made('handled_total{rpc_status_code="OK"} 2'),
         made('started_total{} 2'),
+        made('duration_seconds_sum{rpc_status_code="OK"} 0.0001'),
+        made('duration_seconds_count{rpc_status_code="OK"} 2'),
       ]);
-      // the bucket of 0 holds the first, and the bucket of 100 µs, 0.0001, both
+      // Both calls fall in the 100 µs bucket.
       const bucketOf = (le: string, count: number): string => {
-        return `bead_client_call_duration_seconds_bucket{service="2",procedure="echo",type="request",le="${le}"} ${String(count)}`;
+        return made(`duration_seconds_bucket{rpc_status_code="OK",le="${le}"} ${String(count)}`);
       };
 
       expect(
@@ -4045,15 +4190,17 @@ test.describe('createRouterClient', () => {
           .exposition()
           .text.split('\n')
           .filter((line) => {
-            return line.startsWith('bead_client_call_duration_seconds_bucket{service="2"');
+            return line.startsWith(
+              'rpc_client_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="2/echo",'
+            );
           })
           .slice(0, 5)
       ).toEqual([
-        bucketOf('0.0', 1),
-        bucketOf('1e-05', 1),
-        bucketOf('5e-05', 1),
         bucketOf('0.0001', 2),
-        bucketOf('0.0003', 2),
+        bucketOf('0.00025', 2),
+        bucketOf('0.0005', 2),
+        bucketOf('0.001', 2),
+        bucketOf('0.0025', 2),
       ]);
     });
   });

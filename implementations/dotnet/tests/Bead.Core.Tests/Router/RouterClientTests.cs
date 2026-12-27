@@ -3713,4 +3713,128 @@ public sealed partial class RouterClientTests
             return Task.CompletedTask;
         }
     }
+
+    // spec 9.1; debugging 9.1 and 9.3: the scheduler held, so each step comes before the call's turn
+    [Theory]
+    [InlineData("dispose cancel", true)]
+    [InlineData("dispose cancel dispose", true)]
+    [InlineData("cancel dispose", false)]
+    [InlineData("cancel dispose dispose", false)]
+    public async Task A_call_whose_signal_ends_after_its_router_s_dispose_and_before_its_turn_fails_as_disposed_and_one_whose_signal_ended_before_that_dispose_as_cancelled(string steps, bool isDisposed)
+    {
+        var registry = new MetricsRegistry();
+        var clock = new FakeTimeProvider();
+        using var scripted = new ScriptedRouter(new RouterClientOptions { MetricsRegistry = registry, Clock = clock });
+        var (router, transport) = (scripted.Router, scripted.Transport);
+        var series = router.DeclareRequester(Service);
+        var request = RequestOf() with { Series = series };
+        using var ending = new CancellationTokenSource();
+        using var gate = new ManualResetEventSlim();
+
+        router.Core.Loop.Post(() =>
+        {
+            gate.Wait(Patience, Cancelled);
+        });
+
+        var waiting = router.Request(new byte[] { 1 }, request with { Options = request.Options with { CancellationToken = ending.Token } });
+
+        void Take(string step)
+        {
+            if (step == "cancel")
+            {
+                ending.Cancel();
+            }
+            else
+            {
+                router.Dispose();
+            }
+        }
+
+        foreach (var step in steps.Split(' '))
+        {
+            Take(step);
+        }
+
+        gate.Set();
+
+        var ended = await Assert.ThrowsAnyAsync<Exception>(() =>
+        {
+            return waiting.WaitAsync(Patience, Cancelled);
+        });
+
+        // * past every bound a side gives a send (spec 15.12)
+        clock.Advance(TimeSpan.FromSeconds(5));
+        await router.Core.Loop.WhenIdle();
+
+        if (isDisposed)
+        {
+            Assert.Equal("the router was disposed before the answer", Assert.IsType<DisconnectException>(ended).Message);
+            Assert.Contains(CallCountsOf(registry), (line) =>
+            {
+                return line.Contains("rpc_status_code=\"closed\"} 1", StringComparison.Ordinal);
+            });
+
+            return;
+        }
+
+        Assert.IsAssignableFrom<OperationCanceledException>(ended);
+        Assert.Empty(transport.Envelopes);
+        Assert.DoesNotContain(CallCountsOf(registry), (line) =>
+        {
+            return line.Contains("started_total{rpc_method=\"2/echo\"} 1", StringComparison.Ordinal);
+        });
+    }
+
+    // spec 9.1; debugging 9.3
+    [Fact]
+    public async Task A_call_whose_signal_had_ended_as_it_was_made_is_refused_behind_a_programmer_s_error_and_counts_nothing()
+    {
+        var registry = new MetricsRegistry();
+        var clock = new FakeTimeProvider();
+        using var scripted = new ScriptedRouter(new RouterClientOptions { MetricsRegistry = registry, Clock = clock });
+        var (router, transport) = (scripted.Router, scripted.Transport);
+        var series = router.DeclareRequester(Service);
+        var request = RequestOf() with { Series = series };
+        using var ended = new CancellationTokenSource();
+
+        await ended.CancelAsync();
+
+        var options = request.Options with { CancellationToken = ended.Token };
+
+        // a credential no header of its request holds, whatever its payload
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+        {
+            return router.Request(new byte[] { 1 }, request with { Options = options with { Credential = Credential.Jwt(new string('a', 1_005)) } }).WaitAsync(Patience, Cancelled);
+        });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return router.Request(new byte[] { 1 }, request with { Options = options }).WaitAsync(Patience, Cancelled);
+        });
+        clock.Advance(TimeSpan.FromSeconds(5));
+        await router.Core.Loop.WhenIdle();
+        Assert.Empty(transport.Envelopes);
+        Assert.DoesNotContain(CallCountsOf(registry), (line) =>
+        {
+            return line.Contains("started_total{rpc_method=\"2/echo\"} 1", StringComparison.Ordinal);
+        });
+    }
+
+    // spec 9.1
+    [Fact]
+    public async Task A_client_s_call_that_names_a_notification_its_router_does_not_hold_fails_as_disposed_once_its_router_was()
+    {
+        using var scripted = new ScriptedRouter();
+        var unheld = new ScriptedNotification(Service);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return scripted.Router.Request(new byte[] { 1 }, RequestOf(unheld)).WaitAsync(Patience, Cancelled);
+        });
+        await scripted.Router.DisposeAsync();
+
+        Assert.Equal("the router was disposed", (await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return scripted.Router.Request(new byte[] { 1 }, RequestOf(unheld)).WaitAsync(Patience, Cancelled);
+        })).Message);
+    }
 }

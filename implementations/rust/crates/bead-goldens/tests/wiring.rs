@@ -687,9 +687,10 @@ async fn a_wired_server_given_a_verifier_answers_an_elsewhere_call_and_counts_it
 
     assert_eq!(answered, json!({ "length": 8 }));
     assert!(
-        registry.exposition().text.contains(
-            "bead_server_call_started_total{service=\"4\",procedure=\"report\",type=\"request\"} 1"
-        ),
+        registry
+            .exposition()
+            .text
+            .contains("bead_server_call_started_total{rpc_method=\"4/report\"} 1"),
         "{}",
         registry.exposition().text
     );

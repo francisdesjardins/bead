@@ -408,8 +408,16 @@ export const settledOf = (promise: Promise<unknown>) => {
 
 // a line of echo's series in one role's families, by the rest of its name, its labels and its
 // value: among the calls a server makes, commands; among those it answers, requests
-export const lineOf = (family: string, labels: string) => {
+export const lineOf = (role: 'client' | 'server', method: string) => {
   return (rest: string): string => {
-    return `${family}${rest.replace('{}', `{${labels}}`).replace('{outcome', `{${labels},outcome`)}`;
+    const duration = rest.startsWith('duration');
+    const labels = duration
+      ? `rpc_system_name="bead",rpc_method="${method}"`
+      : `rpc_method="${method}"`;
+    const withLabels = rest.replace(/\{([^}]*)\}/u, (_whole: string, suffix: string) => {
+      return suffix === '' ? `{${labels}}` : `{${labels},${suffix}}`;
+    });
+
+    return `${duration ? 'rpc' : 'bead'}_${role}_call_${withLabels}`;
   };
 };

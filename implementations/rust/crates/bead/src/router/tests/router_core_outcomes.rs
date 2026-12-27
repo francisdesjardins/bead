@@ -56,44 +56,38 @@ async fn open(peer: &Peer, (call_id, handle): (u32, &str)) {
     peer.settle().await;
 }
 
-fn assert_endings(registry: &MetricsRegistry, side: RouterSide) {
-    let kind = if side == RouterSide::Server {
-        "command"
-    } else {
-        "request"
-    };
-    let labels = format!("service=\"2\",procedure=\"echo\",type=\"{kind}\"");
-    let line = |suffix: &str| {
-        format!(
-            "bead_client_call_{}",
-            suffix
-                .replace("{}", &format!("{{{labels}}}"))
-                .replace("{outcome", &format!("{{{labels},outcome"))
-        )
-    };
+fn assert_endings(registry: &MetricsRegistry) {
+    let method = "rpc_method=\"2/echo\"";
+    let mut expected = vec![format!("bead_client_call_started_total{{{method}}} 6")];
+    for status in [
+        "OK",
+        "application",
+        "timeout",
+        "cancelled",
+        "closed",
+        "error",
+    ] {
+        let error = if status == "OK" {
+            String::new()
+        } else {
+            format!(",error_type=\"{status}\"")
+        };
+        let labels = format!("{method}{error},rpc_status_code=\"{status}\"");
+        expected.push(format!("bead_client_call_handled_total{{{labels}}} 1"));
+        expected.push(format!(
+            "rpc_client_call_duration_seconds_count{{rpc_system_name=\"bead\",{labels}}} 1"
+        ));
+        if status == "timeout" {
+            expected.push(format!(
+                "rpc_client_call_duration_seconds_sum{{rpc_system_name=\"bead\",{labels}}} 0.01"
+            ));
+        }
+    }
+
     let mut actual = super::metrics::counts_of(registry);
     actual.sort();
-    let mut expected = [
-        "duration_seconds_bucket{le=\"0.0\"} 5",
-        "duration_seconds_count{} 6",
-        "handled_total{outcome=\"result\"} 1",
-        "handled_total{outcome=\"failure\",code=\"application\"} 1",
-        "handled_total{outcome=\"timeout\"} 1",
-        "handled_total{outcome=\"cancelled\"} 1",
-        "handled_total{outcome=\"closed\"} 1",
-        "handled_total{outcome=\"error\"} 1",
-        "started_total{} 6",
-    ]
-    .map(|suffix| line(suffix).replace("{le", &format!("{{{labels},le")));
     expected.sort();
     assert_eq!(actual, expected);
-    assert!(
-        registry
-            .exposition()
-            .text
-            .lines()
-            .any(|sample| sample == line("duration_seconds_sum{} 0.01"))
-    );
 }
 
 // debugging 9.3, 9.6.3, 9.6.4
@@ -102,7 +96,7 @@ async fn counted_endings() {
         let peer = Peer::new(side, &RouterLimitsOptions::default());
         let registry =
             MetricsRegistry::new(&MetricsRegistryOptions::default()).expect("a registry");
-        let metrics = registry.attach(side);
+        let metrics = registry.attach();
         let series = metrics
             .declare_requester(&crate::testing::pair::echo())
             .expect("echo declared");
@@ -178,7 +172,7 @@ async fn counted_endings() {
         assert!(
             matches!(completed(failure).await, Err(CallError::Failure(failure)) if failure.code().get() == 9)
         );
-        assert_endings(&registry, side);
+        assert_endings(&registry);
         quiet(&peer).await;
     }
 }

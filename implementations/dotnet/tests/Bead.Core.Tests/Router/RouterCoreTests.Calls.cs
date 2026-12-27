@@ -864,6 +864,34 @@ public sealed partial class RouterCoreTests
         Assert.Empty(server.Reports);
     }
 
+    // spec 9.5: what its transport throws there would be lost with the task that waited
+    [Fact]
+    public async Task A_call_that_waited_for_its_connection_s_session_events_and_whose_transport_then_throws_is_answered_and_reported()
+    {
+        var told = new TaskCompletionSource();
+        var server = new Peer(RouterSide.Server)
+        {
+            EventsTold = (_) =>
+            {
+                return told.Task;
+            },
+            TwoWayOf = (_) =>
+            {
+                throw new InvalidOperationException("the transport throws");
+            },
+        };
+
+        server.Resolve();
+        await server.Deliver(new Envelope { Header = RequestOf(1) with { OpensSubscription = true } });
+        Assert.Empty(server.Sent);
+
+        told.SetResult();
+        await server.Loop.WhenIdle();
+
+        Assert.Equal((ushort)ProtocolCode.ProcedureFailed, Assert.Single(server.Sent).Failure!.Code);
+        Assert.Single(server.Reports);
+    }
+
     [Fact]
     public async Task Refuses_a_request_that_opens_a_subscription_on_a_connection_that_carries_one_way_once_admitted_and_asks_nothing_of_another()
     {

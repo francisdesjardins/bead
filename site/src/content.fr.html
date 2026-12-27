@@ -708,10 +708,11 @@
   <p>
     Un registre de métriques, <code>createMetricsRegistry()</code>, se donne à un routeur. Le
     routeur compte à ses portes, par service et par procédure : les appels qui commencent et ceux
-    qui finissent, par issue, côté client et côté serveur. Ses durées suivent les conventions RPC
-    d'OpenTelemetry, sous des noms qui commencent par <code>bead_</code>, et vont dans les seaux de
-    l'A66 de gRPC, de 0 à 100 s. Ses comptes des appels qui commencent suivent aussi l'A66, et ceux
-    des appels qui finissent prennent la forme de go-grpc-middleware.
+    qui finissent, par statut, côté client et côté serveur. Ses durées sont les deux métriques RPC
+    d'OpenTelemetry, sous leurs propres noms et attributs, dans les seaux que ses conventions
+    recommandent, de 100 µs à 60 s. Les noms de ses autres comptes commencent par
+    <code>bead_</code>. Les appels qui commencent suivent l'A66 de gRPC et ceux qui finissent
+    prennent la forme de go-grpc-middleware.
     <code>exposition()</code> écrit le registre au format texte de Prometheus. L'application le
     sert à <code>/metrics</code> : Bead n'ouvre aucun port.
   </p>
@@ -719,7 +720,7 @@
   <details class="more" id="debogage-durci">
     <summary>Un extrait d'exposition, et ce que le filtre et les métriques garantissent</summary>
     <p>
-      Neuf appels à <code>echo</code>, dont la réponse vient de 0 µs à 100 s plus 1 µs, tels que
+      Huit appels à <code>echo</code>, dont la réponse vient de 0 µs à 60 s plus 1 µs, tels que
       <code>spec/metrics.json</code> les fixe octet pour octet.
     </p>
     {{exposition}}
@@ -728,10 +729,10 @@
         genre qui n'existe pas est refusé quand son écouteur est construit. Un filtre donné comme
         fonction est interrogé de nouveau à chaque évènement : si ce qu'elle donne ne tient plus, le
         dernier filtre qui tenait reste, et rien ne le signale.</li>
-      <li>Chaque série existe à 0 dès que sa procédure est déclarée, si bien qu'une alerte la lit
-        depuis son début.</li>
-      <li>Aucune étiquette n'est une connexion, une session, un callId ni un justificatif : un pair
-        ne fait pas grossir le registre.</li>
+      <li>Les compteurs et les histogrammes des résultats s'écrivent dès 0. Chaque autre
+        histogramme paraît au premier compte de son issue.</li>
+      <li>Un pair peut faire paraître un histogramme si l'issue de son appel est comptée pour la
+        première fois. Le contrat et le compagnon bornent les valeurs des étiquettes.</li>
       <li>Ce qui est en cours ne se lit jamais sous 0, et un <code>_sum</code> s'écrit
         exactement.</li>
     </ul>

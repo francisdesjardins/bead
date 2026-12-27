@@ -2,6 +2,8 @@
 
 export const CONNECTION_INACTIVITY_TIMEOUT_CHANGED_EVENT = 'connectionInactivityTimeoutChanged';
 export const CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT = 'connectionInactivityTimeoutReached';
+/** The detail of the failure of a subscription its connection's session ends. */
+export const CONNECTION_SESSION_ENDED = "its connection's session ended";
 export const CREATED_EVENT = 'created';
 export const DATA_CHANGED_EVENT = 'dataChanged';
 export const DELETED_EVENT = 'deleted';
@@ -33,6 +35,30 @@ export const REPORT_TO: unique symbol = Symbol('bead.report-to');
  * @internal
  */
 export const FILTERED_DATA_OF: unique symbol = Symbol('bead.filtered-data-of');
+
+/**
+ * The key of the function by which a session manager tells its server whether a listener hears its
+ * sessions' activity. No entry of the package exports it.
+ *
+ * @internal
+ */
+export const IS_ACTIVITY_HEARD: unique symbol = Symbol('bead.is-activity-heard');
+
+/**
+ * The key of the option by which a server gives its router the session the message being taken came
+ * in. No entry of the package exports it.
+ *
+ * @internal
+ */
+export const SESSION_CAME_IN: unique symbol = Symbol('bead.session-came-in');
+
+/**
+ * The key of the option by which a server tells its router whether the connection's session a call
+ * runs in ended. No entry of the package exports it.
+ *
+ * @internal
+ */
+export const HAS_SESSION_ENDED: unique symbol = Symbol('bead.has-session-ended');
 
 /**
  * The key of the option by which a server gives its router the telling they share, so what its

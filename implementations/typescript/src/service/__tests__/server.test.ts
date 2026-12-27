@@ -1435,6 +1435,30 @@ test.describe('createServiceServer', () => {
     expect(refused).toBeInstanceOf(Function);
   });
 
+  test('a resolver its server refuses once its service is offered is not kept', async () => {
+    await using connected = await connectWorker();
+    const taker = greeterOf();
+    const greeter = greeterOf();
+
+    taker.on('login', (_request, response) => {
+      return response('the first service');
+    });
+    taker.offer(connected.server);
+    greeter.offer(connected.server);
+
+    const without = greeter.proceduresWithoutResolver();
+
+    // its address is another's on that server: refused each time for that, and still without one
+    for (const time of ['first', 'second']) {
+      expect(() => {
+        greeter.on('login', (_request, response) => {
+          return response('late');
+        });
+      }, time).toThrow(/already a registered resolver/);
+      expect(greeter.proceduresWithoutResolver(), time).toEqual(without);
+    }
+  });
+
   test('fakes what a service sends by plain functions', async () => {
     type RoomOutbound = IServiceOutbound<ReturnType<typeof roomOf>>;
 

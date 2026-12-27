@@ -184,6 +184,9 @@ name = "caller"
 [[test]]
 name = "allocations"
 
+[[test]]
+name = "registry_allocations"
+
 # seeded mutations of the conformance files' bytes, fed to the envelope readers and the parcel's
 [[test]]
 name = "envelope_fuzz"

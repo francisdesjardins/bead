@@ -33,6 +33,7 @@ import { createProcedureMap } from './procedure-map';
 import { createRouterCore } from './core';
 import { limitsOf } from './limits';
 import { DISPOSED } from './writer';
+import { createCallSignals } from './call-signals';
 import { createTelling, toldOf } from './telling';
 import type {
   CallId,
@@ -242,7 +243,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
   const telling = createTelling();
   const emitter = toldOf(createEmitter<RouterClientEventMap>(), telling);
   // what it counts its calls and notifications through, attached to the registry it was given
-  const metrics = attachedTo(options?.metricsRegistry, 'client');
+  const metrics = attachedTo(options?.metricsRegistry);
   // the notification registered for each procedure, until it is unregistered or dropped
   const notifications = createProcedureMap<INotificationLike>();
   // the series each notification registered counts into, declared as it was registered
@@ -467,6 +468,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
 
   // the handle's mark, set at once by its dispose: a call or an answer made after it fails unsent
   let isDisposeMarked = false;
+  const callSignals = createCallSignals();
   // what its dispose gives, kept for a second
   let disposed: Promise<void> | undefined;
 
@@ -515,7 +517,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
   };
 
   // the server forgets a connection's subscriptions with it: so does the client, and tells each,
-  // counting each answered dropped with no code
+  // counting each answered dropped as closed
   const dropNotifications = (): void => {
     const dropped = [...notifications.values()];
 
@@ -747,6 +749,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
 
     disposed = promise;
     isDisposeMarked = true;
+    callSignals.disposed();
 
     lettingGo.unfollow();
     telling.defer(() => {
@@ -863,8 +866,17 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
         return Promise.reject(new DisconnectError(DISPOSED));
       }
 
-      return telling.later(() => {
+      if (!telling.isTelling()) {
         return request(payload, requested);
+      }
+
+      const signalLeft = callSignals.follow(requested.options.signal);
+
+      return telling.later(() => {
+        return request(payload, {
+          ...requested,
+          options: { ...requested.options, signal: signalLeft() },
+        });
       });
     },
     respond: (response, { header }) => {

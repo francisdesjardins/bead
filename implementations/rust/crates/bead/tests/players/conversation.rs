@@ -20,9 +20,9 @@ use bead::{
     MemoryTransportClientConnectOptions, MemoryTransportClientOptions, MemoryTransportServer,
     MemoryTransportServerOptions, MetricsRegistry, NEVER, PacingLimitsOptions, ProcedureAddress,
     RelayOptions, RouterClientTransport, RouterError, RouterLimitsOptions, RouterSide, Sent,
-    Server, ServerListener, ServerOptions, ServerTransport, SharedClock, TracedEnvelope,
-    TransportClientDisconnectOptions, TransportMessage, require_credential, require_session,
-    share_leg_b_session,
+    Server, ServerListener, ServerOptions, ServerTransport, SessionEvent, SharedClock,
+    TracedEnvelope, TransportClientDisconnectOptions, TransportMessage, require_credential,
+    require_session, share_leg_b_session,
 };
 use bytes::Bytes;
 use serde_json::{Map, Value, json};
@@ -1032,7 +1032,7 @@ fn relay_of(conversation: &Value) -> Result<Option<RelayOptions>, String> {
 }
 
 // what the server's application does from within a telling, the conversation's where it gives it:
-// the telling it acts on, report or read, and the command of the interop service's it calls
+// the telling it acts on, report, read or activity, and the command of the interop service's it calls
 fn listener_of(conversation: &Value) -> Result<Option<(String, String)>, String> {
     let Some(given) = conversation.get("listener").and_then(Value::as_object) else {
         return Ok(None);
@@ -1046,7 +1046,7 @@ fn listener_of(conversation: &Value) -> Result<Option<(String, String)>, String>
         .and_then(Value::as_str)
         .ok_or("a conversation's listener names its command")?;
 
-    if !matches!(telling, "report" | "read") {
+    if !matches!(telling, "report" | "read" | "activity") {
         return Err(format!(
             "a conversation's listener acts on a telling no test reads: {telling}"
         ));
@@ -1088,7 +1088,13 @@ fn listen(
         ));
     };
 
-    if telling == "report" {
+    if telling == "activity" {
+        server.sessions().on(Arc::new(move |event: &SessionEvent| {
+            if let SessionEvent::LastActivityChanged { session, .. } = event {
+                ask(&session.connection_handle);
+            }
+        }));
+    } else if telling == "report" {
         server.router().on_error(Arc::new(
             move |_error: &RouterError, handle: Option<&ConnectionHandle>| {
                 if let Some(handle) = handle {
@@ -1560,13 +1566,17 @@ async fn play_steps(
                     .collect::<Vec<_>>()
             };
 
-            hold(names(&now) == names(&exposed), || {
-                format!(
-                    "{at}: the series, none made or gone: {:?}, not {:?}",
-                    names(&now),
-                    names(&exposed)
-                )
-            })?;
+            let (held, held_now) = (names(&exposed), names(&now));
+
+            hold(
+                held.iter().all(|name| held_now.contains(name))
+                    && held_now.iter().all(|name| {
+                        held.contains(name)
+                            || (name.starts_with("rpc_")
+                                && !name.contains("rpc_status_code=\"OK\""))
+                    }),
+                || format!("{at}: a series gone, or made other than an end's histogram"),
+            )?;
 
             let moved: Vec<Value> = now
                 .iter()

@@ -433,12 +433,12 @@ internal sealed partial class RouterCore
             // as the TypeScript side reads a call's credential before its signal (spec/debugging.md 9.3)
             CallSession.AssertPresentable(options.Credential);
 
-            // drawn once the call starts: a cancelled token draws nothing
-            token.ThrowIfCancellationRequested();
-
             // ! a credential no header of its request holds, whatever its payload, is a programmer's
             // error, thrown before the call starts and not counted (spec 4.4)
             AssertHeaderHolds(request);
+
+            // drawn once the call starts: a cancelled token draws nothing
+            token.ThrowIfCancellationRequested();
 
             // * nothing made it a programmer's error: the call starts (spec/debugging.md 9.3), and each
             // refusal after ends it in this turn
