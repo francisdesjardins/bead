@@ -117,6 +117,34 @@ public sealed partial class RouterServerTests
 
     // definition
 
+    // spec 9.2
+    [Fact]
+    public async Task Relays_a_destination_s_SESSION_REQUIRED_unchanged_to_a_call_that_presented_OPAQUE()
+    {
+        using var device = StartRelayed(new Setup
+        {
+            SessionOf = (request, _) =>
+            {
+                return ValueTask.FromResult(CallSession.ConnectionSessionOf(request.Header.Credential, (Token, "leg A")));
+            },
+        });
+        var signIn = Echo with { ProcedureId = 6, ProcedureName = "signIn" };
+        var refusal = Failure.OfProtocol(ProtocolCode.SessionRequired, "sign in at the destination");
+        var services = new ServiceManager(device.Router);
+        services.GetRequestResolver(signIn, new RequestResolverDependencies<string, string> { Serializer = Text })((_, response) =>
+        {
+            return response.Fail(refusal);
+        });
+
+        Deliver(First, To(7, Presenting(RequestOf(1, signIn), Token)));
+        await Settle();
+
+        var answer = Assert.Single(_transport.Sent);
+        Assert.Equal(1u, answer.Envelope.Header.CallId);
+        Assert.Equal(refusal with { Relays = 1 }, answer.Envelope.Failure);
+    }
+
+
     [Fact]
     public async Task Relays_a_request_to_the_destination_it_names_admitted_once_and_brings_the_answer_back_under_its_call_id_a_failure_of_the_target_s_one_relay_more()
     {
