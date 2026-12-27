@@ -112,6 +112,7 @@ export const RULES = Object.freeze({
   PROCEDURE_ID_UNIQUE: { level: Level.BLUEPRINT, severity: Severity.ERROR },
   ID_RESERVED: { level: Level.BLUEPRINT, severity: Severity.ERROR },
   NAME_UNIQUE: { level: Level.BLUEPRINT, severity: Severity.ERROR },
+  ADMISSION_HOOK_COMMAND: { level: Level.BLUEPRINT, severity: Severity.ERROR },
   NAME_RESERVED: { level: Level.BLUEPRINT, severity: Severity.ERROR },
   ENCODING_FIT: { level: Level.BLUEPRINT, severity: Severity.ERROR },
   NOTIFICATION_MESSAGE: { level: Level.BOTH, severity: Severity.ERROR },

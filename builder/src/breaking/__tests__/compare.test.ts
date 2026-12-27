@@ -477,3 +477,33 @@ test("a revision moves with what a file gives its messages on the wire or in a t
     ])
   ).toEqual(['SERVICE_REVISION']);
 });
+
+test("a command's earlier hook, which admitted no peer, is a rule nobody loses: the revision alone must move", () => {
+  // * the interop's clock, a command; read as an earlier release is, no rule of check's held over it
+  const at = '/services/0/procedures/8/admission';
+  const earlier = readBlueprint(
+    new TextEncoder().encode(
+      formOf(applyPatch(interop(), [{ op: 'replace', path: at, value: { hook: 'nobody' } }]))
+    ),
+    { file: 'earlier.json', rules: false }
+  );
+  const { blueprint, placeOf } = currentOf(
+    applyPatch(interop(), [{ op: 'replace', path: at, value: 'session' }])
+  );
+
+  expect(
+    verdictsOf(
+      compareBlueprints(blueprint, {
+        earlier: earlier.blueprint as IBlueprint,
+        category: Category.API,
+        placeOf,
+      })
+    )
+  ).toEqual([
+    {
+      rule: 'SERVICE_REVISION',
+      pointer: '/services/0/serviceRevision',
+      subject: 'service:1',
+    },
+  ]);
+});

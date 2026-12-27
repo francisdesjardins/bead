@@ -350,6 +350,14 @@ export const checkBlueprint = (
 
       if (typeof procedure.admission === 'object') {
         const hook = procedure.admission.hook;
+
+        if (procedure.procedureKind === 'command') {
+          report('ADMISSION_HOOK_COMMAND', {
+            at: `${procedurePlace}/admission`,
+            message: `${procedure.procedureName} is a command, which a client answers, and its admission asks the hook ${hook}: a client is given no hook. State session or none on the command`,
+          });
+        }
+
         const foldedHook = foldOf(hook);
         const firstHook = hooks.get(foldedHook);
 

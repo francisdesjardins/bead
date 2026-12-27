@@ -664,7 +664,12 @@ export const compareBlueprints = (current: IBlueprint, options: ICompareOptions)
       const hookBefore = hookOf(before.admission);
       const hookAfter = hookOf(after.admission);
 
-      if (
+      if (before.procedureKind === 'command' && hookBefore !== undefined) {
+        // * A client is given no hook, so the old command admitted no peer.
+        if (admissionText(before.admission) !== admissionText(after.admission)) {
+          changed.add(serviceId);
+        }
+      } else if (
         rankAfter > rankBefore ||
         (rankBefore > ADMISSION_RANK.none &&
           rankAfter > ADMISSION_RANK.none &&
