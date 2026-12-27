@@ -380,7 +380,8 @@ PROCEDURES = [
     Procedure(14, 'json', 'bead.Json', 'bead.Json', 'Answers its request.'),
     Procedure(15, 'fail', FAIL_REQUEST.full_name, EMPTY, 'Fails with REFUSED, its detail its request\'s.',
               failures=['TRANSCODING_FAILURE_REFUSED']),
-    Procedure(16, 'whoAmI', EMPTY, WHO.full_name, "Answers its call's session's identifier.", admission='session'),
+    Procedure(16, 'whoAmI', EMPTY, WHO.full_name, "Answers its call's session's identifier.",
+              admission=('session', 'writer')),
     Procedure(17, 'ask', EMPTY, ASK.full_name,
               'Commands its caller, by answer, and answers the code the command failed with, or 0.'),
     Procedure(18, 'answer', EMPTY, EMPTY, 'A command its caller answers.', command=True),
@@ -492,7 +493,11 @@ def rpc_text(procedure):
     if procedure.command:
         options.append('command: {}')
 
-    if procedure.admission:
+    if isinstance(procedure.admission, tuple):
+        rules = ', '.join('{session: {}}' if rule == 'session' else f'{{hook: {json.dumps(rule)}}}'
+                          for rule in procedure.admission)
+        options.extend(['admission: {', '  all_of: {', f'    rules: [{rules}]', '  }', '}'])
+    elif procedure.admission:
         options.append(f'admission: {{{procedure.admission}: {{}}}}')
 
     if procedure.failures:
@@ -3852,6 +3857,14 @@ EXCHANGES = [
     exchange("ELSEWHERE presents the authorization field whole", ['2.4', '2.4.1'],
              [json_post('/api/Transcoding/whoAmI', '{}', ['authorization:   Bearer good  ']),
               answered(result('WhoAmIResponse', {'session': 'ada'}))]),
+    exchange("the session and its writer hook behind a gateway: 401, 403, then the result",
+             ['2.4', '7.6.8', '11.5', '11.6', 'spec:9.2.6'],
+             [json_post('/api/Transcoding/whoAmI', '{}', on='a'),
+              call_failed({'code': 32, 'arose': 'server', 'detail': CALL_IN_NO_SESSION}, on='a'),
+              json_post('/api/Transcoding/whoAmI', '{}', ['authorization: Bearer reader'], on='b'),
+              call_failed({'code': 33, 'arose': 'server', 'detail': 'writers alone'}, on='b'),
+              json_post('/api/Transcoding/whoAmI', '{}', ['authorization: Bearer good'], on='c'),
+              answered(result('WhoAmIResponse', {'session': 'ada'}), on='c')]),
     exchange("a credential that does not hold: 401, invalid_token", ['2.4', '7.6.8'],
              [json_post('/api/Transcoding/whoAmI', '{}', ['authorization: Bearer bad']),
               call_failed({'code': 32, 'arose': 'server', 'credential': True, 'detail': 'the credential does not hold'})]),

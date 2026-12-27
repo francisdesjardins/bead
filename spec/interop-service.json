@@ -116,6 +116,18 @@
       "procedureName": "checked",
       "request": "an object holding names, an array of strings, its other members aside, judged before its resolver by rules each server gives its descriptor by hand, as section 18 judges a request's (spec 18.1): names holds 50 items at most, repeated.max_items, its bounds {\"max_items\":\"50\"}; then each item, names[i], 1 character at least, string.min_len, its bounds {\"min_len\":\"1\"}, and 3 at most, string.max_len, its bounds {\"max_len\":\"3\"}, its characters counted as code points, the words of each as spec 18.8.6 gives them. A request that is no such object breaks required at names, \"value is required\", alone",
       "answers": "the count of its names, a number, once its rules take it; PAYLOAD_INVALID where they refuse it, its violations in its detail (18.6), and its resolver never called"
+    },
+    {
+      "procedureName": "guarded",
+      "request": "any JSON value",
+      "admits": "a call whose session is ada's, by three rules asked in this order, the first that refuses answering: a session, one in none refused with SESSION_REQUIRED, detail \"the call runs in no session\"; known, which refuses a session whose name is none of ada, grace and breaks with ACCESS_DENIED, detail \"this procedure knows nobody of that name\", and throws \"this admission breaks, on purpose\" for breaks, which its server answers with PROCEDURE_FAILED and reports; writer, which refuses any name but ada with ACCESS_DENIED, detail \"this procedure lets writers alone in\"",
+      "answers": "its request's payload, the same value"
+    },
+    {
+      "procedureName": "barred",
+      "request": "any JSON value",
+      "admits": "nobody, by two rules asked in this order: nobody, which refuses every request, in a session or in none, with ACCESS_DENIED, detail \"this procedure admits nobody\"; then a session, never asked",
+      "answers": "null, never reached"
     }
   ],
   "credentials": {
