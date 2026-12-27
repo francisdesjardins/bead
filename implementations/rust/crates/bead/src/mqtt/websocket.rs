@@ -5,7 +5,8 @@
 //! payload as its bytes come, handed to the packet reader as a TCP read is, so a packet across
 //! messages or fragments is read whole, several in one frame each read, and no message is bounded
 //! but by the packets it holds (spec 15.29). A ping is answered with its pong, a close with its
-//! echo (RFC 6455 §5.5.1), and a text frame, or any frame RFC 6455 refuses, fails the link.
+//! echo (RFC 6455 §5.5.1); a text message, told at its first frame, loses the link, its connection
+//! read on (spec 15.25), and any frame RFC 6455 refuses fails it.
 
 #[cfg(test)]
 mod tests;
@@ -30,11 +31,14 @@ const SUBPROTOCOL: &str = "mqtt";
 // ── Its frames, read ─────────────────────────────────────────────────────────────────────────
 
 /// What a server's frames give, read by an [`MqttFrameReader`]: a piece of a binary message, in its
-/// order, or a control frame whole.
+/// order, a text message's head, or a control frame whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MqttFrameEvent {
     /// The next bytes of a binary message's payload, a frame's or a continuation's, as they came.
     Bytes(Bytes),
+    /// A text message, told once at its first frame's head, whatever its payload, which is passed
+    /// unread: MQTT never sends one ([MQTT-6.0.0-1]).
+    Text,
     /// A ping, its payload, which its pong carries back.
     Ping(Bytes),
     /// A pong.
@@ -63,8 +67,6 @@ pub enum MqttFrameRefusal {
     ContinuationOutsideAMessage,
     /// A text or binary frame inside a fragmented message (§5.4).
     DataInsideAMessage,
-    /// A text frame, which MQTT over a WebSocket never sends ([MQTT-6.0.0-1]).
-    Text,
 }
 
 impl core::fmt::Display for MqttFrameRefusal {
@@ -88,9 +90,6 @@ impl core::fmt::Display for MqttFrameRefusal {
             Self::DataInsideAMessage => {
                 formatter.write_str("a data frame inside a fragmented message")
             }
-            Self::Text => {
-                formatter.write_str("a text message, which MQTT over a WebSocket never sends")
-            }
         }
     }
 }
@@ -112,6 +111,8 @@ pub struct MqttFrameReader {
     remaining: u64,
     // whether a fragmented message is open, its final frame not yet read
     is_in_message: bool,
+    // whether the message under way is a text one
+    is_text: bool,
 }
 
 impl MqttFrameReader {
@@ -125,8 +126,8 @@ impl MqttFrameReader {
     ///
     /// # Errors
     ///
-    /// A frame RFC 6455 refuses from a server, or a text frame, as [`MqttFrameRefusal`] names
-    /// them; the link fails on the first.
+    /// A frame RFC 6455 refuses from a server, as [`MqttFrameRefusal`] names them; the link fails on
+    /// the first.
     pub fn read(
         &mut self,
         bytes: &mut BytesMut,
@@ -144,7 +145,13 @@ impl MqttFrameReader {
                     .remaining
                     .saturating_sub(u64::try_from(taken).unwrap_or(u64::MAX));
 
-                return Ok(Some(MqttFrameEvent::Bytes(front_of(bytes, taken).freeze())));
+                let piece = front_of(bytes, taken).freeze();
+
+                if self.is_text {
+                    continue;
+                }
+
+                return Ok(Some(MqttFrameEvent::Bytes(piece)));
             }
 
             let mut cursor = Cursor::new(bytes.as_ref());
@@ -184,20 +191,27 @@ impl MqttFrameReader {
                 }
                 OpCode::Data(data) => {
                     match (data, self.is_in_message) {
-                        (Data::Text, _) => return Err(MqttFrameRefusal::Text),
                         (Data::Reserved(opcode), _) => {
                             return Err(MqttFrameRefusal::ReservedOpcode(opcode));
                         }
                         (Data::Continue, false) => {
                             return Err(MqttFrameRefusal::ContinuationOutsideAMessage);
                         }
-                        (Data::Binary, true) => return Err(MqttFrameRefusal::DataInsideAMessage),
-                        (Data::Continue, true) | (Data::Binary, false) => {}
+                        (Data::Text | Data::Binary, true) => {
+                            return Err(MqttFrameRefusal::DataInsideAMessage);
+                        }
+                        (Data::Continue, true) => {}
+                        (Data::Text, false) => self.is_text = true,
+                        (Data::Binary, false) => self.is_text = false,
                     }
 
                     bytes.advance(head_bytes);
                     self.remaining = length;
                     self.is_in_message = !head.is_final;
+
+                    if data == Data::Text {
+                        return Ok(Some(MqttFrameEvent::Text));
+                    }
                 }
             }
         }

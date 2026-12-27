@@ -19,6 +19,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
 import { build } from 'esbuild';
+import { WebSocketServer } from 'ws';
 import { createFrameRelay, unwholeOf } from '../../src/mqtt/__tests__/frame-relay';
 import type { IMqttPageReport, IMqttPageTarget } from '../mqtt-page';
 import { createNamedFront, PAGE_SERVER_NAMES } from './named-front';
@@ -233,6 +234,100 @@ test.describe('a page over MQTT 5, its own', () => {
         taken: count,
       });
       expect(count).toBeGreaterThan(1);
+    } finally {
+      served.close();
+    }
+  });
+
+  // spec 15.25, 15.26
+  test("ends a page's MQTT link on a text message, on its broker's DISCONNECT and on no subprotocol, its connection kept open", async ({
+    page,
+  }) => {
+    const CONNACK = Uint8Array.of(0x20, 0x03, 0x00, 0x00, 0x00);
+    const cases = [
+      {
+        downs: [false],
+        failure:
+          'the link of page went down: its broker sent a text WebSocket message, which MQTT never sends',
+        isBinary: false,
+        sent: Buffer.from('beat'),
+      },
+      {
+        downs: [true],
+        failure: 'the link of page was taken over',
+        isBinary: true,
+        sent: Uint8Array.of(0xe0, 0x01, 0x8e),
+      },
+      {
+        downs: [],
+        failure:
+          "the link of page ended before its CONNACK: its broker's upgrade answered no subprotocol mqtt",
+        isUnnamed: true,
+        isBinary: true,
+        sent: undefined,
+      },
+    ];
+    const served = await servePage();
+
+    try {
+      await loaded(page, served.port);
+
+      for (const { downs, failure, isBinary, isUnnamed = false, sent } of cases) {
+        const packets: number[] = [];
+        const closed: number[] = [];
+        const broker = new WebSocketServer({ host: HOST, port: 0 });
+
+        await once(broker, 'listening');
+        broker.on('connection', (socket) => {
+          socket.on('message', (data: Buffer) => {
+            const type = (data[0] ?? 0) >> 4;
+
+            packets.push(type);
+
+            if (type === 1) {
+              socket.send(CONNACK);
+            } else if (sent !== undefined) {
+              socket.send(sent, { binary: isBinary });
+            }
+          });
+          socket.on('close', (code) => {
+            closed.push(code);
+          });
+        });
+
+        try {
+          const report = await page.evaluate(
+            (given) => {
+              const { endOverMqtt } = globalThis as unknown as {
+                endOverMqtt: (on: typeof given) => Promise<{ downs: boolean[]; failure: string }>;
+              };
+
+              return endOverMqtt(given);
+            },
+            {
+              id: 'page',
+              isUnnamed,
+              password: 'secret',
+              url: `ws://${HOST}:${String((broker.address() as AddressInfo).port)}/mqtt`,
+            }
+          );
+
+          expect(report).toEqual({ downs, failure: expect.stringContaining(failure) });
+          // * no CONNECT where it chose no subprotocol, nor a DISCONNECT in any
+          expect(packets).toEqual(isUnnamed ? [] : [1, 3]);
+          await expect
+            .poll(() => {
+              return closed;
+            })
+            .toEqual([1000]);
+        } finally {
+          for (const socket of broker.clients) {
+            socket.terminate();
+          }
+
+          broker.close();
+        }
+      }
     } finally {
       served.close();
     }

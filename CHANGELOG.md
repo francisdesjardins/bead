@@ -51,6 +51,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   C# side, a peer that has not read what waited by then loses it, as on the other sides.
 - The OpenAPI document beadc writes refuses a day its month does not have, such as `2026-02-30`.
   The schema and the gateway apply the same calendar rule.
+- Over MQTT 5, every side ends its link on the same packets: one whose first byte no broker sends a
+  client, an AUTH among them, its broker's DISCONNECT as it is read, and a WebSocket message of text.
+  It fails its start on a packet before the CONNACK, on a CONNACK whose reserved flags are set, and on
+  an upgrade that does not name the subprotocol `mqtt`, each named by the same words.
+- Over MQTT 5, every side drops a message of QoS 2, completes its exchange and keeps its link. The
+  TypeScript and C# sides handed it on, and the Rust side lost its link and linked again without end.
+- Over MQTT 5, a start that fails on a CONNACK of Session Present 1 sends a DISCONNECT of 0x82.
 
 ### Fixed
 
@@ -73,6 +80,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   close, as RFC 6455 asks.
 - The Rust WebSocket sends its own close when its peer closes with messages waiting. The close follows
   the messages its socket took.
+- Over MQTT 5, on the TypeScript side, an adapter's link taken over while its application holds a
+  message unsettled is told taken over, where it was told lost.
+- On the C# side, an MQTT 5 link whose broker has stopped reading ends at once on a DISCONNECT behind
+  a PUBREL, told taken over on a 0x8E. It stayed up until its connection closed or its Keep Alive ran
+  out, then was told lost.
+- On the C# side, an MQTT 5 link over TCP or TLS begins no packet once it is lost. A PUBCOMP, a PINGREQ
+  or a stop's DISCONNECT could follow the PUBLISH that loss had cut, and the broker could then deliver
+  that message with their bytes at the end of its payload.
+- On the C# side, an empty binary WebSocket message no longer ends an MQTT 5 link.
+- Over MQTT 5, a stop answers no PUBREL read once its DISCONNECT is asked. The C# side wrote a PUBCOMP
+  behind that DISCONNECT, and the TypeScript side could end its stop with no DISCONNECT, its will
+  published.
 
 ## [0.20.0] - 2026-12-26
 

@@ -16,7 +16,9 @@ use libfuzzer_sys::fuzz_target;
 fuzz_target!(|data: &[u8]| {
     let (packet, length) = match read_packet(data, LARGEST_PACKET_SIZE) {
         Ok(MqttReading::Packet { packet, length }) => (packet, length),
-        Ok(MqttReading::Partial) | Err(MqttRefusal::Malformed(_)) => return,
+        Ok(MqttReading::Partial) | Err(MqttRefusal::Unread { .. } | MqttRefusal::Malformed(_)) => {
+            return;
+        }
         Err(refused) => panic!("refused past the largest packet: {refused}"),
     };
 

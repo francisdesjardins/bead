@@ -114,6 +114,48 @@ const burstOverMqtt = async (
   }
 };
 
+/**
+ * Links `target.id` to its broker over its WebSocket, publishes once and waits for its link's end:
+ * what its start or its publication failed with, and whether its down says it was taken over. Where
+ * `isUnnamed`, its WebSocket says it chose no subprotocol, as WebKit opens one.
+ */
+const endOverMqtt = async (
+  target: Omit<IMqttPageTarget, 'server'> & { isUnnamed: boolean }
+): Promise<{ downs: boolean[]; failure: string }> => {
+  const { WebSocket: original } = globalThis;
+
+  if (target.isUnnamed) {
+    globalThis.WebSocket = class extends original {
+      override get protocol(): string {
+        return '';
+      }
+    };
+  }
+
+  const adapter = createMqttBrokerAdapter({
+    id: target.id,
+    password: target.password,
+    url: target.url,
+  });
+  const downs: boolean[] = [];
+
+  adapter.on('down', ({ isTakenOver }) => {
+    downs.push(isTakenOver);
+  });
+
+  try {
+    await adapter.start();
+    await adapter.publish({ payload: Uint8Array.of(1), topic: ['bead', 'i', 'bob'] });
+
+    return { downs, failure: 'none' };
+  } catch (error) {
+    return { downs, failure: String(error) };
+  } finally {
+    globalThis.WebSocket = original;
+    await adapter.stop();
+  }
+};
+
 /** Links `target.id` to its broker over its WebSocket and stops: whether it linked, or why not. */
 const linkOverMqtt = async (target: Omit<IMqttPageTarget, 'server'>): Promise<IMqttPageReport> => {
   const adapter = createMqttBrokerAdapter({
@@ -186,6 +228,7 @@ const refuseTcp = (): string[] => {
 Object.assign(globalThis, {
   burstOverMqtt,
   callOverMqtt,
+  endOverMqtt,
   linkOverMqtt,
   refuseCertificate,
   refuseTcp,

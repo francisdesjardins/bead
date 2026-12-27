@@ -315,8 +315,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// does not authenticate it; settles once its CONNACK said 0x00 with Session Present 0 and a
     /// Maximum QoS that is not 0, a loss after it, before it settles, its link lost and
     /// <see cref="Down"/> told once. A CONNACK of any other code, of Session Present 1 or of Maximum
-    /// QoS 0 fails it naming it, a <see cref="IOException"/>, reads nothing past it and sends
-    /// nothing; no password nor CONNACK within its connect timeout, a <see cref="TimeoutException"/>;
+    /// QoS 0 fails it naming it, a <see cref="IOException"/>, and hands on nothing past it; Session
+    /// Present 1 alone is told to its broker, by a DISCONNECT of 0x82; another packet before it, a
+    /// DISCONNECT among them, fails it too, naming it; no password nor CONNACK within its connect
+    /// timeout, a <see cref="TimeoutException"/>;
     /// a link up already, an <see cref="InvalidOperationException"/>. Refused with an
     /// <see cref="ObjectDisposedException"/> once disposed, before anything moves (decision 0003).
     /// </summary>
@@ -336,6 +338,17 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                     PastMaximum((guarded, size));
                 }
             },
+            Refused = (sent) =>
+            {
+                if (guarded is not null)
+                {
+                    Lost((guarded, new IOException($"the link of {Id} went down: its broker sent {sent}")));
+                }
+            },
+            Ended = (end) =>
+            {
+                return guarded is null ? Task.CompletedTask : EndedBy(guarded, end);
+            },
             ReadsEnded = () =>
             {
                 if (guarded is not null)
@@ -352,6 +365,13 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 if (guarded is not null)
                 {
                     Written(guarded);
+                }
+            },
+            Completing = (completing) =>
+            {
+                if (guarded is not null)
+                {
+                    _ = Completed(guarded, completing);
                 }
             },
         }, _webSockets);
@@ -432,6 +452,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
                     if (RefusalOf(connect.Result) is { } refused)
                     {
+                        // * under a CONNACK of 0x00, told to its broker (MQTT 5.0 §4.13.1)
+                        link.IsRefusing = connect.Result is { ResultCode: MqttClientConnectResultCode.Success, IsSessionPresent: true };
                         End((link, null), refused);
 
                         return;
@@ -442,7 +464,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 connected = await connecting;
             }
             // * a packet its client cannot read, read before its CONNACK or as it: past its own Maximum
-            // Packet Size, its CONNACK among them, or an acknowledgement its table does not name
+            // Packet Size, its CONNACK among them, one it does not read, or a DISCONNECT
             catch (Exception) when (link.Unreadable is not null)
             {
                 throw link.Unreadable;
@@ -1090,7 +1112,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
     // awaited before a DISCONNECT is written: the acknowledgements under way, whose PUBACKs go first
     // ([MQTT-3.14.4-1]), then its link looked at again, no DISCONNECT begun once it is lost
-    // ! a DISCONNECT its stop did not ask passes: MQTTnet's own, as it ends a link on an AUTH
+    // ! a DISCONNECT its stop did not ask passes: that of 0x82, its link ended already
     private async Task BeforeDisconnect(Link link, CancellationToken cancellationToken)
     {
         lock (_gate)
@@ -1112,13 +1134,13 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
     }
 
-    // told once a DISCONNECT is written: its stop's, whose connection over TCP then closes in stages
-    // ! never on MQTTnet's own, after an AUTH: a silent broker would hold a link nobody stopped
+    // told once a DISCONNECT is written, its stop's or that of 0x82: its connection over TCP then
+    // closes in stages
     private void Written(Link link)
     {
         lock (_gate)
         {
-            if (!link.IsDisconnecting)
+            if (!link.IsDisconnecting && !link.IsRefusing)
             {
                 return;
             }
@@ -1220,22 +1242,44 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         // decode fails what waits with that packet's violation, before it ends the link
         catch (Exception reason) when (asked.Link.IsEnded || !asked.Link.Client.IsConnected || reason is MqttClientDisconnectedException or MqttClientUnexpectedDisconnectReceivedException or MqttClientNotConnectedException or MqttProtocolViolationException || IsFailedWrite(reason))
         {
-            // ! its reads tell the end a failed write is part of; where none does within a
-            // connectTimeout, its link is lost all the same, and nothing waits on it for good. A
-            // link stopping is left to its stop, whose own bounds end it
             if (IsFailedWrite(reason))
             {
-                await Quietly(asked.Link.Told.Task.WaitAsync(_options.ConnectTimeout, _platform));
-
-                if (!IsStopping(asked.Link))
-                {
-                    End((asked.Link, new BrokerDown()), new IOException($"the link of {Id} was lost: a write of its failed"));
-                }
+                await Unwritten(asked.Link);
             }
 
             await asked.Link.Told.Task;
 
             throw new IOException(asked.Link.Ended?.Message ?? $"the link of {Id} went down", reason);
+        }
+    }
+
+    // ! its reads tell the end a failed write is part of; where none does within a connectTimeout, its
+    // link is lost all the same, and nothing waits on it for good. A link stopping is left to its
+    // stop, whose own bounds end it
+    private async Task Unwritten(Link link)
+    {
+        await Quietly(link.Told.Task.WaitAsync(_options.ConnectTimeout, _platform));
+
+        if (!IsStopping(link))
+        {
+            End((link, new BrokerDown()), new IOException($"the link of {Id} was lost: a write of its failed"));
+        }
+    }
+
+    // a PUBCOMP, which no call of its link waits on: a write of it that fails ends its link too
+    private async Task Completed(Link link, Task completing)
+    {
+        try
+        {
+            await completing;
+        }
+        catch (Exception reason) when (IsFailedWrite(reason))
+        {
+            await Unwritten(link);
+        }
+        catch (Exception reason) when (reason is not OutOfMemoryException)
+        {
+            // its link's end tells what failed
         }
     }
 
@@ -1273,7 +1317,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         // * subscriptions of QoS 1 and a will of QoS 1: a broker of Maximum QoS 0 carries neither
         if (connected.MaximumQoS == MqttQualityOfServiceLevel.AtMostOnce)
         {
-            return new IOException($"its broker's CONNACK gives the link of {Id} a Maximum QoS 0, and Bead's subscriptions and will are of QoS 1");
+            return new IOException($"the broker of {Id} says Maximum QoS 0, and its link is of QoS 1");
         }
 
         return null;
@@ -1386,15 +1430,11 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         };
         link.Client.DisconnectedAsync += (disconnected) =>
         {
-            // * a DISCONNECT of 0x8E: another link of its Client Identifier took it over, a server
-            // sending none before a CONNACK under 0x80
-            var down = new BrokerDown { IsTakenOver = disconnected.Reason == MqttClientDisconnectReason.SessionTakenOver };
-
             // ! a link stopping is lost too until its DISCONNECT is written: its stop ends here, or it
             // waits its whole first bound on a settle no PUBACK can follow
             if (IsUnwritten(link))
             {
-                End((link, down), new IOException(down.IsTakenOver ? $"the link of {Id} was taken over" : $"the link of {Id} was lost: {disconnected.Reason}"));
+                End((link, new BrokerDown()), new IOException($"the link of {Id} was lost: {disconnected.Reason}"));
             }
 
             return Task.CompletedTask;
@@ -1436,6 +1476,31 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         var (link, size) = past;
 
         Lost((link, new IOException(string.Create(CultureInfo.InvariantCulture, $"the link of {Id} went down: its broker sent a packet of {FailureException.ByteCountOf(size)}, past its Maximum Packet Size, {FailureException.ByteCountOf(_options.MaximumPacketSize)}"))));
+    }
+
+    // its broker's DISCONNECT, or another packet before its CONNACK, on MQTTnet's receive loop, its
+    // network connection closed behind it or not (spec 15.26): its start failed, or its link ended,
+    // taken over on 0x8E, once each PUBLISH read before it was handed on
+    private async Task EndedBy(Link link, MqttPacketEnd end)
+    {
+        var sent = end.Code is { } code ? MqttPackets.DisconnectOf(code) : "its broker sent another packet first";
+
+        if (end.IsFirst)
+        {
+            Lost((link, new IOException($"the link of {Id} ended before its CONNACK: {sent}")));
+
+            return;
+        }
+
+        await CaughtUp(link).ConfigureAwait(false);
+
+        // * once its stop's DISCONNECT is written, its broker's ends nothing: its connection's end does
+        if (IsUnwritten(link))
+        {
+            var down = new BrokerDown { IsTakenOver = end.Code == MqttPackets.SessionTakenOver };
+
+            End((link, down), new IOException(down.IsTakenOver ? $"the link of {Id} was taken over" : $"the link of {Id} was lost: {sent}"));
+        }
     }
 
     // a packet its client cannot read (spec 15.29), on MQTTnet's receive loop, in every phase: its
@@ -1520,6 +1585,13 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         var message = received.ApplicationMessage;
         var isAcknowledged = message.QualityOfServiceLevel != MqttQualityOfServiceLevel.AtMostOnce;
 
+        if (message.QualityOfServiceLevel == MqttQualityOfServiceLevel.ExactlyOnce)
+        {
+            Drop((link, received));
+
+            return;
+        }
+
         // ! handed on under its link's hand-on, which its end awaits before it tells its down
         lock (link.Handing)
         {
@@ -1540,6 +1612,28 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
             HandOn((link, received), isAcknowledged);
         }
+    }
+
+    // ! a message of QoS 2, which none of its subscriptions asks: handed on to nobody, its exchange
+    // completed, since a broker may send its PUBREL behind a PUBREC that refuses, or keep that one
+    // counted against its send quota (spec 15.29); nothing once its stop asked its DISCONNECT
+    private void Drop((Link Link, MqttApplicationMessageReceivedEventArgs Received) dropped)
+    {
+        var (link, received) = dropped;
+        CancellationToken life;
+
+        lock (_gate)
+        {
+            if (link.IsEnded || link.IsDisconnecting)
+            {
+                return;
+            }
+
+            link.Acknowledging += 1;
+            life = link.Life.Token;
+        }
+
+        _ = Acknowledge((link, received), life);
     }
 
     // a PUBLISH MQTTnet dispatched, handed on or dropped: each wait for the ones read before it that
@@ -1862,8 +1956,12 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         {
         }
 
-        // * no data frame begins once its down is told
-        link.Adapters?.WebSocket?.Seal();
+        // * no packet begins once its down is told; its DISCONNECT of 0x82 is one yet
+        if (!link.IsRefusing)
+        {
+            link.Adapters?.WebSocket?.Seal();
+            link.Streams.Connected?.Seal();
+        }
 
         // * told first, before Told: its participant counts that Down as it is raised, and judges what
         // fails of the link after it on a lost link (spec 15.24)
@@ -1892,11 +1990,33 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
 
         // * let go of off this thread: MQTTnet's callback that ended it may be the one running
-        _ = Task.Run(() =>
+        _ = Task.Run(async () =>
         {
+            if (link.IsRefusing)
+            {
+                await RefuseSession(link);
+            }
+
             link.Client.Dispose();
             link.Life.Dispose();
         });
+    }
+
+    // a Session Present of 1 told to its broker, a DISCONNECT of 0x82, then its connection closed in
+    // stages, as a stop's is, 5 seconds at most from its start's failure (spec 15.26)
+    private async Task RefuseSession(Link link)
+    {
+        using var bound = new CancellationTokenSource(MqttCloseTimeout, _platform);
+        var stream = link.Streams.Connected;
+
+        link.Adapters?.WebSocket?.Disconnecting(bound.Token);
+        stream?.Disconnecting(bound.Token);
+        await Quietly(link.Client.DisconnectAsync(new MqttClientDisconnectOptionsBuilder().WithReason(MqttClientDisconnectOptionsReason.ProtocolError).Build(), bound.Token));
+
+        if (stream is not null)
+        {
+            await Quietly(stream.Closed.WaitAsync(bound.Token));
+        }
     }
 
     // the filter a SUBSCRIBE named, recorded as it goes, an instance of its own, so that what lets
@@ -1947,6 +2067,9 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         public bool IsUp { get; set; }
 
         public bool IsEnded { get; set; }
+
+        // whether its start failed on a Session Present of 1, which its end tells its broker
+        public bool IsRefusing { get; set; }
 
         public bool IsStopping { get; set; }
 

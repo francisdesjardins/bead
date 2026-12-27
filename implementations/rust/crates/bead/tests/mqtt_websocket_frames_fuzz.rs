@@ -65,6 +65,7 @@ impl Read {
     fn push(&mut self, event: MqttFrameEvent) {
         let (kind, bytes) = match event {
             MqttFrameEvent::Bytes(bytes) => ("bytes", bytes.to_vec()),
+            MqttFrameEvent::Text => ("text", Vec::new()),
             MqttFrameEvent::Ping(payload) => ("ping", payload.to_vec()),
             MqttFrameEvent::Pong => ("pong", Vec::new()),
             MqttFrameEvent::Close(body) => ("close", body.to_vec()),

@@ -1463,6 +1463,7 @@ crate::mqtt::packets
   const MAXIMUM_PACKET_SIZE: u32 #[cfg(feature = "mqtt")]
   enum MqttRefusal #[cfg(feature = "mqtt")]
     PastMaximum { size: u64, maximum: u32 } #[cfg(feature = "mqtt")]
+    Unread { first: u8 } #[cfg(feature = "mqtt")]
     Malformed(String) #[cfg(feature = "mqtt")]
     implements Display, Error
     derives Clone, Debug, Eq, PartialEq #[cfg(feature = "mqtt")]
@@ -1492,11 +1493,12 @@ crate::mqtt::packets
     derives Clone, Debug, Default, Eq, PartialEq #[cfg(feature = "mqtt")]
   struct MqttDisconnect #[non_exhaustive] #[cfg(feature = "mqtt")]
     pub reason_code: u8 #[cfg(feature = "mqtt")]
-    pub reason_string: Option<String> #[cfg(feature = "mqtt")]
     derives Clone, Debug, Default, Eq, PartialEq #[cfg(feature = "mqtt")]
   enum MqttPacket #[non_exhaustive] #[cfg(feature = "mqtt")]
     Connack(MqttConnack) #[cfg(feature = "mqtt")]
     Publish(MqttPublish) #[cfg(feature = "mqtt")]
+    ExactlyOnce(u16) #[cfg(feature = "mqtt")]
+    Pubrel(u16) #[cfg(feature = "mqtt")]
     Puback(MqttAcknowledgement) #[cfg(feature = "mqtt")]
     Suback(MqttAcknowledgement) #[cfg(feature = "mqtt")]
     Unsuback(MqttAcknowledgement) #[cfg(feature = "mqtt")]
@@ -1519,6 +1521,7 @@ crate::mqtt::packets
 crate::mqtt::websocket
   enum MqttFrameEvent #[cfg(feature = "mqtt")]
     Bytes(Bytes) #[cfg(feature = "mqtt")]
+    Text #[cfg(feature = "mqtt")]
     Ping(Bytes) #[cfg(feature = "mqtt")]
     Pong #[cfg(feature = "mqtt")]
     Close(Bytes) #[cfg(feature = "mqtt")]
@@ -1532,7 +1535,6 @@ crate::mqtt::websocket
     LongControl #[cfg(feature = "mqtt")]
     ContinuationOutsideAMessage #[cfg(feature = "mqtt")]
     DataInsideAMessage #[cfg(feature = "mqtt")]
-    Text #[cfg(feature = "mqtt")]
     implements Display, Error
     derives Clone, Copy, Debug, Eq, PartialEq #[cfg(feature = "mqtt")]
   struct MqttFrameReader #[cfg(feature = "mqtt")]

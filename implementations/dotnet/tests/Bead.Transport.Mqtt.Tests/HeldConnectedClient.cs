@@ -79,6 +79,9 @@ internal sealed class HeldConnectedClient(IMqttClient inner) : IMqttClient
     /// <summary>What each publication's send fails with, none written; none unless told.</summary>
     public Exception? SendFailure { get; set; }
 
+    /// <summary>Run as its link lets go of it, before it does; none unless told.</summary>
+    public Action? LettingGo { get; set; }
+
     /// <summary>The DISCONNECTs it was asked.</summary>
     public int Disconnects
     {
@@ -143,6 +146,7 @@ internal sealed class HeldConnectedClient(IMqttClient inner) : IMqttClient
 
     public void Dispose()
     {
+        LettingGo?.Invoke();
         inner.Dispose();
     }
 }
