@@ -1111,6 +1111,38 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         Assert.True(client.Transport.IsOpen);
     }
 
+    // spec 13.14.5
+    [Fact]
+    public async Task Reports_a_timer_its_clock_refuses_and_authenticates_at_the_first_call_past_the_end()
+    {
+        const string reason = "the clock refuses this renewal";
+        var clock = new FakeTimeProvider();
+        _clock.Source = clock;
+        var timing = new ShiftedClock { Source = clock, RefusedDelay = TimeSpan.FromSeconds(300) };
+        var reports = new ConcurrentQueue<string>();
+        _checked = new ConcurrentQueue<string>();
+        var asks = 0;
+        await using var client = await Connected((_) =>
+        {
+            Interlocked.Increment(ref asks);
+
+            return "ada";
+        }, timing);
+        client.Router.Error += (error) => { reports.Enqueue(error.Message); };
+
+        Assert.Equal("ada", await Ask(client));
+        Assert.Equal([reason], reports.ToArray());
+        clock.Advance(TimeSpan.FromMilliseconds(599_999));
+        Assert.Equal("ada", await Ask(client));
+        Assert.Equal(1, asks);
+        Assert.Equal(["ada"], _checked.ToArray());
+        clock.Advance(TimeSpan.FromMilliseconds(2));
+        Assert.Equal("ada", await Ask(client));
+        Assert.Equal(2, asks);
+        Assert.Equal(["ada", "ada"], _checked.ToArray());
+        Assert.True(client.Transport.IsOpen);
+    }
+
     // spec 13.14.7
     [Fact]
     public async Task Leaves_its_connection_anonymous_when_its_function_gives_none_and_asks_again_on_the_next_connection()
@@ -1340,6 +1372,8 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
 
         public TimeProvider Source { get; set; } = System;
 
+        public TimeSpan? RefusedDelay { get; init; }
+
         public override DateTimeOffset GetUtcNow()
         {
             return (At ?? Source.GetUtcNow()) + Shift;
@@ -1360,6 +1394,11 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
+            if (dueTime == RefusedDelay)
+            {
+                throw new InvalidOperationException("the clock refuses this renewal");
+            }
+
             return Source.CreateTimer(callback, state, dueTime, period);
         }
     }

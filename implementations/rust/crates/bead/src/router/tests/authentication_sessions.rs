@@ -15,14 +15,14 @@ use crate::credentials::{AccessTokenVerifier, Credentials};
 use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions};
 use crate::envelope::constants::{ProcedureKind, ProtocolCode};
 use crate::envelope::payloads::TextCodec;
-use crate::failures::errors::CallError;
+use crate::failures::errors::{CallError, ProgrammerError};
 use crate::failures::failure::Failure;
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::types::{
     RequestCredential, ResolvedRequestOptions, RouterLimitsOptions, RouterRequest,
     SessionIdentifier, Subscriber,
 };
-use crate::runtime::clock::SharedClock;
+use crate::runtime::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
 use crate::server::ServerOptions;
 use crate::service::identity::Procedure;
 use crate::service::manager::{
@@ -109,30 +109,13 @@ struct VerifierGate {
     release: Notify,
 }
 
-async fn fed_with_options(
-    provider: impl Into<Option<AccessTokenProvider>>,
-    waits: bool,
-    feed_options: &FeedOptions,
-) -> Feed {
-    let mut client = ClientOptions::default();
-    let mut credentials = Credentials::default();
-    let mut server = ServerOptions::default();
-    let mut options = PairOptions::default();
+fn verifier_of(feed_options: &FeedOptions) -> AccessTokenVerifier {
     let start = crate::runtime::clock::milliseconds_since_epoch(new_year()) / 1000;
 
-    client.access_token = provider.into();
-    client.limits = feed_options
-        .maximum_answering_calls
-        .map(|maximum| RouterLimitsOptions {
-            maximum_answering_calls: Some(maximum),
-            ..RouterLimitsOptions::default()
-        });
-    client.metrics_registry = feed_options.registry.clone();
-    credentials.audiences = vec!["api".to_owned()];
     let first_in_round = feed_options.first_in_round.clone();
     let checked = feed_options.checked.clone();
     let verifier_gate = feed_options.verifier_gate.clone();
-    credentials.verify_access_token = Some(AccessTokenVerifier::new(move |token, _signal| {
+    AccessTokenVerifier::new(move |token, _signal| {
         let first_in_round = first_in_round.clone();
         let verifier_gate = verifier_gate.clone();
         if let Some(checked) = &checked {
@@ -195,7 +178,28 @@ async fn fed_with_options(
                 serde_json::json!({ "aud": "api", "exp": start.saturating_add(end), "iss": ISSUER, "sub": sub })
             }))
         }
-    }));
+    })
+}
+
+async fn fed_with_options(
+    provider: impl Into<Option<AccessTokenProvider>>,
+    waits: bool,
+    feed_options: &FeedOptions,
+) -> Feed {
+    let mut client = ClientOptions::default();
+    let mut credentials = Credentials::default();
+    let mut server = ServerOptions::default();
+    let mut options = PairOptions::default();
+    client.access_token = provider.into();
+    client.limits = feed_options
+        .maximum_answering_calls
+        .map(|maximum| RouterLimitsOptions {
+            maximum_answering_calls: Some(maximum),
+            ..RouterLimitsOptions::default()
+        });
+    client.metrics_registry = feed_options.registry.clone();
+    credentials.audiences = vec!["api".to_owned()];
+    credentials.verify_access_token = Some(verifier_of(feed_options));
     server.credentials = Some(credentials);
     options.client = Some(client);
     options.server = Some(server);
@@ -1419,6 +1423,10 @@ async fn counts_a_call_and_its_duration_from_the_turn_it_is_made_its_wait_in_it(
 
 // spec 13.14.2
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the three call budgets share one scenario and its assertions"
+)]
 async fn counts_the_calls_that_wait_against_those_made_after_them_and_never_against_the_authentication()
  {
     for public_calls in [0, 1, 2] {
@@ -1727,6 +1735,135 @@ async fn asks_again_after_an_ask_that_failed_or_gave_the_token_in_force_and_time
 
     assert_eq!(*checked.lock().unwrap(), ["ada.5"]);
     assert!(feed.pair.transport.is_open());
+}
+
+const REFUSED_RENEWAL: &str = "the clock refuses this renewal";
+
+#[derive(Debug)]
+struct RefusingRenewalClock(Arc<SteppingClock>);
+
+impl Clock for RefusingRenewalClock {
+    fn monotonic(&self) -> Duration {
+        self.0.monotonic()
+    }
+
+    fn wall(&self) -> std::time::SystemTime {
+        self.0.wall()
+    }
+
+    fn arm(
+        &self,
+        schedule: Schedule,
+        callback: TimerCallback,
+    ) -> Result<Arc<dyn Timer>, ProgrammerError> {
+        if schedule == Schedule::Once(Duration::from_secs(300)) {
+            return Err(ProgrammerError::new(REFUSED_RENEWAL));
+        }
+
+        self.0.arm(schedule, callback)
+    }
+
+    fn activity(&self) -> Option<Arc<crate::testing::Activity>> {
+        self.0.activity()
+    }
+}
+
+// spec 13.14.5
+#[tokio::test]
+async fn reports_a_timer_its_clock_refuses_and_authenticates_at_the_first_call_past_the_end() {
+    use crate::client::Client;
+    use crate::memory::{
+        MemoryTransportClient, MemoryTransportClientConnectOptions, MemoryTransportClientOptions,
+    };
+
+    let checked: Told = Arc::default();
+    let feed = fed_with_options(
+        None,
+        false,
+        &FeedOptions {
+            checked: Some(Arc::clone(&checked)),
+            ..FeedOptions::default()
+        },
+    )
+    .await;
+    let transport = Arc::new(
+        MemoryTransportClient::new(&MemoryTransportClientOptions {
+            clock: Some(Arc::new(RefusingRenewalClock(Arc::clone(&feed.pair.clock)))),
+        })
+        .unwrap(),
+    );
+    let asks = Arc::new(AtomicUsize::new(0));
+    let asking = Arc::clone(&asks);
+    let client = Client::new(
+        Arc::clone(&transport),
+        &ClientOptions {
+            access_token: Some(AccessTokenProvider::new(move |_| {
+                let first = asking.fetch_add(1, Ordering::Relaxed) == 0;
+
+                async move { Ok(if first { "ada.600" } else { "ada.1200" }.to_owned()) }
+            })),
+            ..ClientOptions::default()
+        },
+    )
+    .unwrap();
+    client
+        .connect(&MemoryTransportClientConnectOptions::new(
+            feed.pair.memory.clone(),
+        ))
+        .await
+        .unwrap();
+    let reports: Told = Arc::default();
+    let reporting = Arc::clone(&reports);
+    client.router().on_error(Arc::new(move |error| {
+        reporting.lock().unwrap().push(error.to_string());
+    }));
+    let who = client
+        .services()
+        .get_request(&whoami(), RequestDependencies::new(TextCodec, TextCodec))
+        .unwrap();
+    let ask = || who.call(String::new(), &RequestOptions::default()).unwrap();
+
+    assert_eq!(
+        crate::testing::patience(Duration::from_secs(1), ask())
+            .await
+            .unwrap()
+            .unwrap(),
+        "ada"
+    );
+    assert!(
+        reports
+            .lock()
+            .unwrap()
+            .first()
+            .unwrap()
+            .contains(REFUSED_RENEWAL)
+    );
+    assert_eq!(reports.lock().unwrap().len(), 1);
+    feed.pair
+        .clock
+        .advance(Duration::from_millis(599_999))
+        .await;
+    assert_eq!(
+        crate::testing::patience(Duration::from_secs(1), ask())
+            .await
+            .unwrap()
+            .unwrap(),
+        "ada"
+    );
+    assert_eq!(asks.load(Ordering::Relaxed), 1);
+    assert_eq!(*checked.lock().unwrap(), ["ada.600"]);
+    feed.pair.clock.advance(Duration::from_millis(2)).await;
+    assert_eq!(
+        crate::testing::patience(Duration::from_secs(1), ask())
+            .await
+            .unwrap()
+            .unwrap(),
+        "ada"
+    );
+    assert_eq!(asks.load(Ordering::Relaxed), 2);
+    assert_eq!(*checked.lock().unwrap(), ["ada.600", "ada.1200"]);
+    assert!(transport.is_open());
+    client.dispose().await.unwrap();
 }
 
 // spec 13.14.7

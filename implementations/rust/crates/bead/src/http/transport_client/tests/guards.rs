@@ -128,6 +128,27 @@ async fn refuses_a_connect_while_its_close_is_under_way_and_connects_again_once_
 }
 
 #[tokio::test]
+async fn says_whether_it_is_open_through_its_connect_its_reconnection_and_its_close() {
+    let server = started(&HttpTransportServerOptions::default()).await;
+    let client = client_of(&not_listening());
+
+    assert!(!client.is_open());
+    settled(client.connect(&to(server.port))).await.unwrap();
+    assert!(client.is_open());
+    within(
+        client
+            .reconnect(&TransportClientReconnectOptions::default())
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(client.is_open());
+    disconnected(&client, &TransportClientDisconnectOptions::default()).await;
+    assert!(!client.is_open());
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn reconnects_after_a_close() {
     let server = started(&HttpTransportServerOptions::default()).await;
     let client = client_of(&not_listening());
