@@ -1283,10 +1283,9 @@ public sealed class WebSocketTransportClient : IClientTransport<WebSocketTranspo
         catch (Exception reason) when (reason is WebSocketException or OperationCanceledException or IOException)
         {
             // ! a protocol error alone, which .NET 10 raises as Faulted: a server gone without its
-            // closing handshake, its TCP connection ended or reset, is ConnectionClosedPrematurely; its
-            // heartbeat's drop an OperationCanceledException around the KeepAliveTimeout's; and once
-            // this side ended it of its own, failed by a verdict or aborted past its close timeout, what
-            // its socket meets says nothing more (spec 15.1)
+            // closing handshake, its TCP connection ended or reset, is ConnectionClosedPrematurely. Once
+            // this side ended it of its own, dropped by its heartbeat, failed by a verdict or aborted
+            // past its close timeout, what its socket meets says nothing more (spec 15.1)
             if (!connection.IsEndedHere && reason is WebSocketException { WebSocketErrorCode: WebSocketError.Faulted })
             {
                 failure = reason;

@@ -45,12 +45,14 @@ platform's.** The clock times everything the spec times — a call's timeout and
 it — the bounds of section 15.12, a body's rate among them, but not those it holds a platform's
 socket and parser to, and a client's connect and its waits. The platform's clock times, alike on
 every side, what bounds a platform's close or stop against a peer that does not answer — a close
-handshake, a stop's grace, a disconnect's `DELETE`, a lingering close's 2 seconds — and a heartbeat:
-a WebSocket's ping, which the C# side's platform library times, and a broker's, which each side
-times on its stack's platform clock, `heartbeat.ts`, `Heartbeat.cs` and `broker/heartbeat.rs`, a
-ping on a connection silent for its `heartbeat` (spec 15.21;
-[0040](0040-a-brokers-adapter-offers-bytes-at-topics-and-bead-keeps-its-own-credit-credential-and-heartbeat.md)),
-each played in real time by the conformance files ([0004](0004-one-behaviour-in-every-language.md)).
+handshake, a stop's grace, a disconnect's `DELETE`, a lingering close's 2 seconds — and a heartbeat,
+a ping on a connection silent for its `heartbeat`. Each side times its own pings on its stack's
+platform clock: a WebSocket's (spec 15.3) in `heartbeat.ts`, `WebSocketHeartbeat.cs` and
+`websocket/heartbeat.rs`, and a broker's (spec 15.21;
+[0040](0040-a-brokers-adapter-offers-bytes-at-topics-and-bead-keeps-its-own-credit-credential-and-heartbeat.md))
+in `heartbeat.ts`, `Heartbeat.cs` and `broker/heartbeat.rs`. The C# side's WebSocket transports set
+.NET's keep-alive to infinite. The conformance files play both heartbeats in real time
+([0004](0004-one-behaviour-in-every-language.md)).
 What the spec times over a broker beside it takes the clock: a half-open connection's
 `acceptTimeout`, and the rate of an envelope's parts (spec 15.18, 15.20). It times as well what
 15.12 holds a platform's socket and parser to: what waits for a socket, its pace and its bound,

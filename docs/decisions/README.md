@@ -133,8 +133,8 @@ that meets the Tenth Man:
   requesters share ([0004](0004-one-behaviour-in-every-language.md),
   [0019](0019-a-relay-terminates-each-leg-and-routes-nothing-past-it.md));
 - **MQTT 5's DISCONNECT of 0x95, 0x81 or 0x82 on a packet past a participant's own Maximum Packet
-  Size or one its client cannot read**, every side sending it before it closes, its broker keeping its
-  will
+  Size, one its client cannot read, or one before its CONNACK**, every side sending it before it closes,
+  its broker keeping its will
   ([0041](0041-over-mqtt-5-a-participant-is-one-clean-link-and-a-parcel-one-publish-each-counted-to-its-byte.md));
 - **the DevTools extension on Firefox**, its own glue beside the core every browser shares, and an
   adapter's own gauges in its Broker view, MQTT 5's Receive Maximum and its PUBACKs to settle among

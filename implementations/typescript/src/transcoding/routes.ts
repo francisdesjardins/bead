@@ -51,7 +51,7 @@ export interface IHttpRouteInit {
 
 /**
  * The contract 5 (decision 0037): a route table's, `routeOf` and the transcoding layer that reads it,
- * beside the contracts 8 and 11 of `./service`, all that a project with no route table needs; a
+ * beside the contracts 8, 11 and 12 of `./service`, all that a project with no route table needs; a
  * route table holds descriptors and calls no codec, so it stays at 5.
  *
  * @example

@@ -33,11 +33,11 @@ just before the dispose, or within a telling, then never reaches the wire: it re
 after the dispose though it never went, or fails as its transport closed. A side's dispose is the side's whole, its
 transport included, so the transport closes behind the router's job.
 
-**A dispose is final** ([0003](0003-one-word-one-meaning.md)). A server's transport, a broker's
-adapter and a broker participant are let go for good by theirs, and spec 15.21 says so for a
-participant. A client's transport takes the same word, so its dispose means the same: a
-reconnection it leaves running, or a connect it takes after it, would give `dispose` a second
-meaning, and fix that meaning in a public trait third parties implement.
+**A dispose is final** ([0003](0003-one-word-one-meaning.md)). A server's transport and a broker
+participant are let go for good by theirs, and spec 15.21 says so for a participant. A client's
+transport takes the same word, so its dispose means the same: a reconnection it leaves running, or a
+connect it takes after it, would give `dispose` a second meaning, and fix that meaning in a public
+trait third parties implement.
 
 **A client owns its transport's lifetime.** It connects, disconnects and reconnects through it, and
 a reconnection it started ends with it. The Rust side's `Client` does what the TypeScript side's
@@ -243,7 +243,8 @@ the Rust side gives the transport's failure.** It is one number on every side. T
 `bead_wiring.rs`, needs it: its `stop` disposes each client, which closes its transport, and gathers
 each one's error, then the gateway's, then the server's. The TypeScript and C# wirings dispose each
 client through the runtime's own dispose and need nothing new. Each wiring names a later contract,
-11, which includes this one
+which includes this one: 11 on the TypeScript side, 12 on the C# and Rust sides. The contract 12
+means a client typed by its transport and connected through it
 ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
 
 ### The spec
@@ -268,9 +269,9 @@ client's dispose is its side's, its transport included.
   dispose, outside a telling and within one, and of a router's awaited dispose.
 - **The surface breaks, which SemVer allows before 1.0.0.** A router a TypeScript client's layers
   build must have `[Symbol.asyncDispose]`. The C# side's `RouterClient` is `IAsyncDisposable`. On
-  the Rust side, a client transport's `disconnect`, `dispose` and `reconnect` are reached through
-  the traits, every implementation of `RouterClientTransport` takes the disconnect's options, and a
-  client's or a facade's `dispose` gives a `Result`.
+  the Rust side, a client transport's `connect`, `disconnect`, `dispose` and `reconnect` are
+  reached through the traits, every implementation of `RouterClientTransport` takes the disconnect's
+  options, and a client's or a facade's `dispose` gives a `Result`.
 - **A test that connects again after a dispose tests the drop**, or is refused its connect. Each
   side's twins name one sentence: a dispose that takes the layers apart in reverse, a call made
   just before it that goes, a second dispose that settles with the first, a failure given with its
@@ -278,9 +279,10 @@ client's dispose is its side's, its transport included.
   reconnection and tells one close.
 - **The wiring's stop gives a Rust client's failure**, under the contract its Rust target names.
 - **Its gates**: `tools/check-twins.mjs` holds the twins by their titles; `tools/check-names.mjs`
-  holds `ClientTransport` and `GENERATED_CODE_SUPPORTS_VERSION_11` to `tools/names.tsv`; each
-  side's surface list pins its members; `spec/check.py` holds unit 15.15's text to
-  `spec/units.txt` ([0006](0006-a-rule-has-its-gate.md)).
+  holds `ClientTransport`, `GENERATED_CODE_SUPPORTS_VERSION_11` and
+  `GENERATED_CODE_SUPPORTS_VERSION_12` to `tools/names.tsv`; each side's surface list pins its
+  members; `spec/check.py` holds unit 15.15's text to `spec/units.txt`
+  ([0006](0006-a-rule-has-its-gate.md)).
 
 ## The Tenth Man
 
