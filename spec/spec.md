@@ -1084,8 +1084,10 @@ or the failure of section 13.6, should one go out first — announces the end.
 13.6. A session that ends ends the subscriptions it bounds (section 11.3): a connection's session,
 those of its connection that no credential's session bounds; a credential's session, those its
 calls hold on each connection that keeps it, at its end, or by its identifier or its issuer
-(section 13.10). Each is answered with a failure on its call id, `SESSION_REQUIRED`; a call still
-unanswered is left to its own answer. The connection stays, to open another session.
+(section 13.10). Each is answered with a failure on its call id, `SESSION_REQUIRED`. A call still
+unanswered keeps its own answer. Where that answer subscribes a call that runs in its connection's
+session, ended since, `SESSION_REQUIRED` goes on its call id right behind it. The connection stays,
+to open another session.
 
 13.7. A connection's session has two inactivity timeouts: past its session timeout, the session
 ends, and the connection stays; past its connection timeout, the connection is closed, and takes its

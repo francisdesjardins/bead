@@ -403,9 +403,9 @@ def jwt(token):
     return f'00 02 {word(len(data), 2)}  {hexadecimal(data + bytes(-len(data) % 4))}'
 
 
-def subscribing(call_id, block):
+def subscribing(call_id, block, *, hold=None):
     # a request to ticks that opens a subscription, presenting a credential: SUBSCRIPTION and CREDENTIAL
-    return json_request(call_id, 'ticks', 'null', flags=0x18, words=3 + len(block.split()) // 4, tail=block)
+    return json_request(call_id, 'ticks', 'null' if hold is None else '{"hold":%d}' % hold, flags=0x18, words=3 + len(block.split()) // 4, tail=block)
 
 
 def ticked(call_id, value, block):
@@ -578,6 +578,13 @@ def jwt_conversations():
              on(subscribing(7, jwt(HS_GRACE)), 'client'), on(result(7, 'null'), 'client'),
              on(ticked(9, 2, jwt(HS_GRACE)), 'client'), on(notification(7, '2'), 'client'), on(result(9, 'null'), 'client'),
              on(ticked(11, 3, jwt(ES_GRACE)), 'client'), on(notification(3, '3'), 'client'), on(result(11, 'null'), 'client')]),
+        ('a call that subscribes, answered once its credential\'s session ended, opens it anew: the credential still holds',
+         ['13.6', '13.10'], None, [
+             opened('client'), opened('admin'),
+             on(subscribing(1, jwt(HS_GRACE), hold=1), 'client'),
+             on(json_request(1, 'endSession', GRACE), 'admin'), on(result(1, 'null'), 'admin'),
+             on(ticked(3, 1, jwt(HS_GRACE)), 'client'), on(notification(1, '1'), 'client'), on(result(1, 'null'), 'client'), on(result(3, 'null'), 'client'),
+             on(ticked(5, 2, jwt(HS_GRACE)), 'client'), on(notification(1, '2'), 'client'), on(result(5, 'null'), 'client')]),
         # endSessionsOf, on a connection of its own, ends every session of the HS256 issuer on every
         # connection that keeps one, grace's and carol's, and nothing of the ES256 issuer's under the
         # same sub; grace's token still holds, and its tick runs in a session no longer kept
@@ -1261,6 +1268,19 @@ conversations = [
         login(1, 'ada'), result(1, '"ada"', OPENED), subscribe(3), result(3, 'null'),
         json_request(5, 'logout', 'null'), failure(3, SESSION_REQUIRED, credential=ENDED, detail=CONNECTION_SESSION_ENDED), result(5, 'null'),
         tick(7, 1), result(7, 'null')]),
+    # the tick releases the subscribing call held, in flight until then: its answer goes, and its end
+    ('a call that subscribes, answered once its connection\'s session ended, is ended right behind its answer', ['13.6'], None, [
+        login(1, 'ada'), result(1, '"ada"', OPENED), subscribe(3, hold=1),
+        json_request(5, 'logout', 'null'), result(5, 'null', ENDED),
+        tick(7, 1), notification(3, '1'), result(3, 'null'), failure(3, SESSION_REQUIRED, detail=CONNECTION_SESSION_ENDED), result(7, 'null'),
+        tick(9, 2), result(9, 'null')]),
+    ('a call that subscribes, answered once its connection\'s session ended, leaves its place to the one the next session\'s call took meanwhile',
+     ['11.3', '13.6'], None, [
+         login(1, 'ada'), result(1, '"ada"', OPENED), subscribe(3, hold=1),
+         json_request(5, 'logout', 'null'), result(5, 'null', ENDED),
+         login(7, 'bob'), result(7, '"bob"', OPENED), subscribe(9), result(9, 'null'),
+         tick(11, 1), notification(3, '1'), result(3, 'null'), failure(3, SESSION_REQUIRED, detail=CONNECTION_SESSION_ENDED), result(11, 'null'),
+         tick(13, 2), notification(9, '2'), result(13, 'null')]),
     # 13.8 and 13.10: a JWT's session, kept while it bounds a subscription, and its end
     *jwt_conversations(),
     # 9.2, step 6: a request's credential resolves to its call's session, which its admission reads
