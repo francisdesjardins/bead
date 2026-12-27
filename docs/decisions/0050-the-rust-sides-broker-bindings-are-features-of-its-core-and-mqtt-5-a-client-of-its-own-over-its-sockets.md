@@ -319,7 +319,7 @@ Windows leg runs every scripted twin; the fixture's twins and the cases skip the
   [0041](0041-over-mqtt-5-a-participant-is-one-clean-link-and-a-parcel-one-publish-each-counted-to-its-byte.md)'s,
   their reasons Mosquitto's will handling and, on the C# side, MQTTnet's
   channel. It parts from the other sides in the rows of Differences
-  `What dates an MQTT 5 link's Keep Alive, and what answers its PINGREQ`,
+  `Whether what an MQTT 5 link reads ahead of its end, in the same read, is acknowledged`,
   `An MQTT 5 WebSocket message, read as its frames come or once whole` and
   `An MQTT 5 WebSocket message of text that is not UTF-8`.
 - **The `mqtt` job builds from the `rust` job's cache**, beside it, not behind it.

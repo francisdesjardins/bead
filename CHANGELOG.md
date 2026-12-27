@@ -94,6 +94,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Over MQTT 5, a stop answers no PUBREL read once its DISCONNECT is asked. The C# side wrote a PUBCOMP
   behind that DISCONNECT, and the TypeScript side could end its stop with no DISCONNECT, its will
   published.
+- Over MQTT 5, a publication at most once is told taken once it is written, or failed where its link
+  ends first, on every side. The TypeScript side told some failed that its broker then read, and over
+  TCP it took a burst asked in one turn while its broker read nothing. In a page it took some that its
+  WebSocket was never given. Over TCP and TLS it now writes one packet at a time, which halves the rate
+  of a burst of small publications, or worse on Windows.
+- Over MQTT 5, a link that ends on a packet its client cannot read first hands on every message read
+  before it. The TypeScript and C# sides could drop some of them. Over a WebSocket in Node, the
+  TypeScript side also dropped messages that its broker's close came right behind.
+- On the C# and Rust sides, an MQTT 5 link's first Keep Alive runs from its CONNECT. It ran from its
+  CONNACK, so a late CONNACK could put its first PINGREQ past what its broker allows.
+- On the C# side, an MQTT 5 link whose broker reads nothing is lost within one and a half Keep Alives,
+  whatever its application goes on publishing. It stayed up and held each publication.
+- On the Rust side, no end of an MQTT 5 link resets its connection, which lost publications already
+  taken. An MQTT 5 stop goes to its end once asked, though its future and every handle on its adapter
+  are dropped: it sends its DISCONNECT, and no will is published.
 
 ## [0.20.0] - 2026-12-26
 

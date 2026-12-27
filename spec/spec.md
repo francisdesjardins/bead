@@ -3045,9 +3045,12 @@ of its CONNECT's Keep Alive and its CONNACK's Server Keep Alive, its CONNECT's w
 names none or 0: a client may send a PINGREQ at any time, and one that sends within the shorter
 never passes the Server Keep Alive it uses ([MQTT-3.1.2-21], [MQTT-3.2.2-21], [MQTT 5.0
 §3.1.2.10](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). It sends a packet
-within each Keep Alive in force, a PINGREQ once nothing else went for that long, and a PINGREQ whose
-PINGRESP has not come within half the Keep Alive in force loses its link, no DISCONNECT, its will
-going. Its broker counts its link lost silent for half again as long as the Server Keep Alive its
+within each Keep Alive in force, a PINGREQ once nothing else went for that long, counted from the
+last packet it wrote whole to its network connection, its CONNECT first, whatever it reads
+([MQTT-3.1.2-20]), so that packets waiting behind a write its broker does not read keep no link. A PINGRESP alone answers a
+PINGREQ, and one whose PINGRESP has not come within half the Keep Alive in force loses its link, no
+DISCONNECT, its will going. One side's library dates both from some of what it reads
+([`docs/support.md`](../docs/support.md), "Differences"). Its broker counts its link lost silent for half again as long as the Server Keep Alive its
 CONNACK names, or as its CONNECT's Keep Alive where it names none, and counts nothing under a Server
 Keep Alive of 0 ([MQTT-3.1.2-22], [MQTT-3.2.2-22]): its will then goes on no silence, and its peers
 find it gone by their heartbeat (section 15.21). A participant's stop takes no new publication; once
@@ -3123,7 +3126,8 @@ from the moment its DISCONNECT is written, as over a WebSocket; past it, its con
 same. Its stop settles when that wait ends, or once its DISCONNECT's `connectTimeout` runs out, its
 connection then ended at once, no down told. A start that fails at a Session Present of 1 ends its
 connection the same way behind its DISCONNECT, at most 5 seconds from its failure, which a stop
-asked meanwhile neither awaits nor shortens. Every other end closes its connection at once and
+asked meanwhile neither awaits nor shortens. Every other end closes its connection at once, asking
+for no reset, so that its broker can still read what was written, and
 writes nothing it had not begun to write, no `close_notify` among it: a lost link's down is told as
 it is lost, but at its stop, and a start's failure as it fails. A link whose TLS sends no
 `close_notify` at its end of writing ends it without one ([`docs/support.md`](../docs/support.md),
@@ -3195,7 +3199,10 @@ subscribers, says no subscriber takes it; any code of 0x80 or more refuses it, w
 PUBACK's table names it
 ([MQTT 5.0 §2.4, §3.4.2.1, §4.13.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html));
 any other PUBACK is section 15.29's. A PUBLISH of QoS 0 is taken once it is written to its network
-connection, whatever its broker then reads of it. A publication whose packet, counted as section
+connection, whatever its broker then reads of it, and stays unsettled until its fate is known, at
+its stop too: taken as it is written, failed where its link ends first. One that fails was never
+written whole, but the one its link was writing as it ended, which its broker may still read. A
+publication whose packet, counted as section
 15.30 counts it, would pass its CONNACK's Maximum Packet Size is refused as it is asked, and never
 sent.
 
@@ -3219,7 +3226,9 @@ Error ([MQTT-2.1.3-1], [MQTT-3.3.1-2], [MQTT-3.3.1-4], [MQTT-4.12.0-6], [MQTT 5.
 read. Any other packet its client cannot read is a Malformed Packet or a Protocol Error that
 client finds
 ([MQTT 5.0 §4.13.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)).
-On each it closes its network connection, reading nothing more of it, one past its bound as it reads
+On each it first handles every packet it read whole before that one, in their order, a message among
+them handed on, whatever read brought them. It then closes its network connection, reading nothing
+more of it, one past its bound as it reads
 that length, over a WebSocket as the bytes that hold it come, or once its message is whole on a
 platform that hands one on only so (section 15.25), before the packet's body comes: its link lost
 where it was established, its participant's stop letting its names go among it (section 15.21), what
