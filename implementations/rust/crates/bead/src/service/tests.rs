@@ -26,6 +26,7 @@ use crate::service::manager::{
 };
 use crate::testing::pair::{Pair, PairOptions, echo};
 
+mod admissions;
 mod client;
 mod descriptors;
 mod failures;

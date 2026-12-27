@@ -170,7 +170,7 @@ pub use server::{
 pub use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_5;
 pub use service::generated_code::{
     GENERATED_CODE_SUPPORTS_VERSION_8, GENERATED_CODE_SUPPORTS_VERSION_11,
-    GENERATED_CODE_SUPPORTS_VERSION_12,
+    GENERATED_CODE_SUPPORTS_VERSION_12, GENERATED_CODE_SUPPORTS_VERSION_13,
 };
 pub use service::identity::{DeclarationWay, Deprecation, IdentityRefusal, Procedure};
 pub use service::manager::{
@@ -185,10 +185,10 @@ pub use service::manager::{
     resolver_of,
 };
 pub use service::{
-    AdmissionHook, AdmissionRule, Descriptor, DescriptorInit, FailureCatalogue, ListedFailure,
-    NotifyingDescriptor, ServiceClient, ServiceClientOptions, ServiceConnection,
-    ServiceConnections, ServiceProcedure, ServiceServer, ServiceServerOptions, command_of,
-    failures_of, notifying_of, request_of,
+    AdmissionHook, AdmissionRule, Descriptor, DescriptorInit, FailureCatalogue,
+    ListedAdmissionRule, ListedFailure, NotifyingDescriptor, ServiceClient, ServiceClientOptions,
+    ServiceConnection, ServiceConnections, ServiceProcedure, ServiceServer, ServiceServerOptions,
+    command_of, failures_of, notifying_of, request_of,
 };
 #[cfg(feature = "transcoding")]
 pub use transcoding::form::{

@@ -4,14 +4,14 @@ mod credentials;
 mod lifecycle;
 mod timers;
 
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 
 use super::locked;
 use super::server::{Served, first, header_of};
-use crate::credentials::admissions::BeforeRequest;
+use crate::credentials::admissions::{BeforeRequest, require_session};
 use crate::debug::DebugDirection;
 use crate::envelope::constants::{EnvelopeKind, FailureScope, ProtocolCode};
 use crate::envelope::payloads::TextCodec;
@@ -217,6 +217,64 @@ impl Relayed {
             .await
             .expect("disposed");
     }
+}
+
+#[tokio::test]
+async fn a_relay_returns_the_first_refusal_of_a_destinations_ordered_admission_with_its_detail() {
+    let relayed = Relayed::new(&RelayedOptions {
+        relay: admitting(),
+        ..RelayedOptions::default()
+    })
+    .await;
+    let procedure = procedure((4, "edit"));
+    let admit_writer = Arc::new(AtomicBool::new(false));
+    let admitted = Arc::clone(&admit_writer);
+    let writer = BeforeRequest::new(
+        move |_| admitted.load(Ordering::Relaxed),
+        Some(
+            Failure::protocol(
+                ProtocolCode::ACCESS_DENIED,
+                crate::envelope::constants::RouterSide::Server,
+            )
+            .saying("writers alone".to_owned()),
+        ),
+    );
+    let mut dependencies = RequestResolverDependencies::new(TextCodec, TextCodec);
+
+    dependencies.before_request = BeforeRequest::in_order(vec![writer, require_session()]);
+    relayed
+        .device
+        .server
+        .services()
+        .get_request_resolver(&procedure, dependencies)
+        .expect("the resolver")
+        .on(Arc::new(|_, _| {
+            panic!("a refused call reached its resolver")
+        }))
+        .expect("the procedure");
+    relayed.deliver(&request((1, 7), (&procedure, "")));
+    relayed.served.settle().await;
+    admit_writer.store(true, Ordering::Relaxed);
+    relayed.deliver(&request((3, 7), (&procedure, "")));
+    relayed.served.settle().await;
+
+    assert_eq!(
+        relayed.served.transport.take(),
+        [
+            (
+                first(),
+                failure((1, ProtocolCode::ACCESS_DENIED), ("writers alone", 1))
+            ),
+            (
+                first(),
+                failure(
+                    (3, ProtocolCode::SESSION_REQUIRED),
+                    ("the call runs in no session", 1)
+                )
+            ),
+        ]
+    );
+    relayed.dispose().await;
 }
 
 #[tokio::test]

@@ -21,9 +21,9 @@ use crate::service::manager::{
     CommandOptions, DebugEvent, RegistrationOptions, RequestOptions, TracedError,
 };
 use crate::service::{
-    AdmissionRule, DescriptorInit, ListedFailure, NotifyingDescriptor, ServiceClient,
-    ServiceClientOptions, ServiceProcedure, ServiceServer, ServiceServerOptions, command_of,
-    failures_of, notifying_of, request_of,
+    AdmissionRule, DescriptorInit, ListedAdmissionRule, ListedFailure, NotifyingDescriptor,
+    ServiceClient, ServiceClientOptions, ServiceProcedure, ServiceServer, ServiceServerOptions,
+    command_of, failures_of, notifying_of, request_of,
 };
 use crate::testing::pair::Pair;
 use crate::testing::scripted::RequesterProbe;
@@ -190,16 +190,25 @@ async fn admits_a_command_by_its_rule() {
 #[tokio::test]
 async fn refuses_a_command_admitted_by_a_hook_which_a_client_side_is_given_none_of() {
     let pair = pair().await;
-    let clock = command_of(init((9, "clock"), AdmissionRule::Hook("loud"))).expect("clock");
-    let client = client_of(&pair, vec![ServiceProcedure::from(&clock)]);
 
-    assert_eq!(
-        client
-            .on(&clock, answer())
-            .expect_err("a hook's command")
-            .message(),
-        "clock is admitted by the hook loud, which a client side is given none of"
-    );
+    for admission in [
+        AdmissionRule::Hook("loud"),
+        AdmissionRule::AllOf(&[
+            ListedAdmissionRule::Session,
+            ListedAdmissionRule::Hook("loud"),
+        ]),
+    ] {
+        let clock = command_of(init((9, "clock"), admission)).expect("clock");
+        let client = client_of(&pair, vec![ServiceProcedure::from(&clock)]);
+
+        assert_eq!(
+            client
+                .on(&clock, answer())
+                .expect_err("a hook's command")
+                .message(),
+            "clock is admitted by the hook loud, which a client side is given none of"
+        );
+    }
 }
 
 #[tokio::test]
