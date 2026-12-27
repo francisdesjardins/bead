@@ -60,6 +60,7 @@
   TRANSPORT_BROKER	src/transport/constants.ts
   createBrokerTransportServer	src/broker/broker-transport-server.ts
 ./client
+  AccessTokenProvider	src/credentials/authenticating.ts
   CLIENT_FAILURES	src/envelope/constants.ts
   CancelError	src/transport/errors.ts
   ConnectError	src/transport/errors.ts
@@ -69,6 +70,7 @@
   FailureError	src/failures/errors.ts
   FailureScope	src/envelope/constants.ts
   GenericError	src/transport/errors.ts
+  IAccessTokenAsk	src/credentials/authenticating.ts
   ICallSession	src/router/types.ts
   IClient	src/client-types.ts
   IClientOptions	src/client-types.ts
@@ -104,6 +106,7 @@
   errorLineOf	src/failures/error-line.ts
   escapedOf	src/failures/escaped.ts
 ./http-client
+  AccessTokenProvider	src/credentials/authenticating.ts
   CLIENT_FAILURES	src/envelope/constants.ts
   CancelError	src/transport/errors.ts
   ConnectError	src/transport/errors.ts
@@ -114,6 +117,7 @@
   FailureScope	src/envelope/constants.ts
   GenericError	src/transport/errors.ts
   HTTPClient	src/http/http-client.ts
+  IAccessTokenAsk	src/credentials/authenticating.ts
   ICallSession	src/router/types.ts
   IClient	src/client-types.ts
   IClientOptions	src/client-types.ts
@@ -399,6 +403,7 @@
   utf8Length	src/proto/validate.ts
   validatorOf	src/proto/validate.ts
 ./router-client
+  AccessTokenProvider	src/credentials/authenticating.ts
   Announcement	src/router/types.ts
   CLIENT_FAILURES	src/envelope/constants.ts
   CallId	src/router/types.ts
@@ -416,6 +421,7 @@
   FailureScope	src/envelope/constants.ts
   GenericError	src/transport/errors.ts
   HandedCredential	src/router/types.ts
+  IAccessTokenAsk	src/credentials/authenticating.ts
   ICallSession	src/router/types.ts
   ICancelHeader	src/router/types.ts
   IChunkHeader	src/router/types.ts
@@ -974,6 +980,7 @@
   TransportServerOnMessageCallback	src/transport/server-types.ts
   TransportServerOnRefusalCallback	src/transport/server-types.ts
 ./websocket-client
+  AccessTokenProvider	src/credentials/authenticating.ts
   CLIENT_FAILURES	src/envelope/constants.ts
   CancelError	src/transport/errors.ts
   ConnectError	src/transport/errors.ts
@@ -983,6 +990,7 @@
   FailureError	src/failures/errors.ts
   FailureScope	src/envelope/constants.ts
   GenericError	src/transport/errors.ts
+  IAccessTokenAsk	src/credentials/authenticating.ts
   ICallSession	src/router/types.ts
   IClient	src/client-types.ts
   IClientOptions	src/client-types.ts
@@ -1143,6 +1151,7 @@
   WebSocketTransportServer	src/transport/server-types.ts
   createWebSocketTransportServer	src/websocket/websocket-transport-server.ts
 ./worker-client
+  AccessTokenProvider	src/credentials/authenticating.ts
   CLIENT_FAILURES	src/envelope/constants.ts
   CancelError	src/transport/errors.ts
   ConnectError	src/transport/errors.ts
@@ -1152,6 +1161,7 @@
   FailureError	src/failures/errors.ts
   FailureScope	src/envelope/constants.ts
   GenericError	src/transport/errors.ts
+  IAccessTokenAsk	src/credentials/authenticating.ts
   ICallSession	src/router/types.ts
   IClient	src/client-types.ts
   IClientOptions	src/client-types.ts
@@ -1452,6 +1462,7 @@ src/client-types.ts IClient
     [Symbol.asyncDispose](): Promise<void>
 src/client-types.ts IClientOptions
   interface IClientOptions
+    accessToken?: AccessTokenProvider | undefined
     credential?: DefaultCredential | undefined
     credentials?: ICredentials | undefined
     devtools?: boolean | undefined
@@ -1486,6 +1497,12 @@ src/credentials/admissions.ts requireSession
   const requireSession: (({session}: Pick<IAdmissionRequest<TransportServerConnectionHandle>, 'session'>) => boolean) & {refusal: import("../router/types").IProtocolFailure<32>}
 src/credentials/admissions.ts shareLegBSession
   const shareLegBSession: (({header, session}: Pick<IAdmissionRequest<TransportServerConnectionHandle>, 'header' | 'session'>) => boolean) & {refusal: import("../router/types").IProtocolFailure<32>}
+src/credentials/authenticating.ts AccessTokenProvider
+  type AccessTokenProvider = (ask: IAccessTokenAsk) => string | null | undefined | Promise<string | null | undefined>
+src/credentials/authenticating.ts IAccessTokenAsk
+  interface IAccessTokenAsk
+    refresh: boolean
+    signal: AbortSignal
 src/credentials/jwt-verifier.ts IJwtKey
   interface IJwtKey
     readonly algorithm: JwtAlgorithm
@@ -1692,6 +1709,7 @@ src/http/http-client.ts HTTPClient
 src/http/http-client.ts IHTTPClientOptions
   interface IHTTPClientOptions extends IClientOptions
     transport?: Omit<IHTTPTransportClientOptions, 'maximumBodyBytes'> | undefined
+    accessToken?: AccessTokenProvider | undefined
     credential?: DefaultCredential | undefined
     credentials?: ICredentials | undefined
     devtools?: boolean | undefined
@@ -1901,6 +1919,7 @@ src/router/client-types.ts IRouterClient
     unregisterNotification(notification: INotificationLike, options?: IUnregisterNotificationOptions): Promise<unknown>
 src/router/client-types.ts IRouterClientOptions
   interface IRouterClientOptions
+    accessToken?: AccessTokenProvider | undefined
     clock?: IClock | undefined
     credential?: DefaultCredential | undefined
     credentials?: ICredentials | undefined
@@ -1910,8 +1929,9 @@ src/router/client-types.ts IRouterClientOptions
 src/router/client-types.ts IRouterClientTransportLike
   interface IRouterClientTransportLike
     carries?(credential: string): boolean
+    isOpen?(): boolean
     readonly clock: IClock
-    disconnect?(): Promise<unknown>
+    disconnect?(options?: {isClean?: boolean | undefined}): Promise<unknown>
     readonly isSecure?: boolean | undefined
     off(event: 'close', listener: (wasClean: boolean, wasQuick: boolean) => void): unknown
     off(event: 'message', listener: (message: ITransportMessage) => void): unknown
@@ -1995,6 +2015,7 @@ src/router/server-types.ts IRouterServer
     dropSubscriptions(connectionHandle: TransportServerConnectionHandle, failure: IFailure): Promise<void>
     endSession(identifier: SessionIdentifier): Promise<void>
     endSessionsOf(issuer: string): Promise<void>
+    [HAS_AUTHENTICATED]?(connectionHandle: TransportServerConnectionHandle): boolean
     events<K extends ROUTER_SERVER_EVENTS>(event: K, options?: IEventIteratorOptions): AsyncIterableIterator<RouterServerEventMap[K], undefined>
     gauges(): IGauges<TransportServerConnectionHandle>
     off<K extends ROUTER_SERVER_EVENTS>(event: K, listener: EmitterListener<RouterServerEventMap[K]>): this
@@ -2093,6 +2114,7 @@ src/router/server-types.ts ISessionManager
     updateSessionInactivityTimeout(session: ISession<Data>): ISession<Data> | undefined
     [FILTERED_DATA_OF]?(connectionHandle: TransportServerConnectionHandle): (() => Data | undefined) | undefined
     [IS_ACTIVITY_HEARD]?(): boolean
+    [HAS_AUTHENTICATED]?(has: (connectionHandle: TransportServerConnectionHandle) => boolean): void
     [REPORT_TO]?(report: (error: Error, connectionHandle?: TransportServerConnectionHandle) => void, react: (event: SESSION_MANAGER_EVENTS, connectionHandle: TransportServerConnectionHandle) => void): void
     [Symbol.dispose](): void
 src/router/server-types.ts ISessionManagerOptions
@@ -2211,10 +2233,11 @@ src/router/types.ts ICredentialRefused
     readonly refused: string
 src/router/types.ts ICredentials
   interface ICredentials
-    readonly audience?: string | undefined
+    readonly audiences?: readonly string[] | undefined
     readonly keys?: readonly IJwtKey[] | undefined
     readonly keySet?: IJwtKeySet | undefined
     readonly verify?: | ((carried: string, signal: AbortSignal) => IElsewhereSession | undefined | PromiseLike<IElsewhereSession | undefined>) | undefined
+    readonly verifyAccessToken?: | ((token: string, signal: AbortSignal) => object | null | undefined | PromiseLike<object | null | undefined>) | undefined
 src/router/types.ts ICreditHeader
   interface ICreditHeader
     callId: CallId
@@ -2394,7 +2417,7 @@ src/router/types.ts IReceivedFailure
     code: number
     scope: FailureScope
 src/router/types.ts IRegistrationOptions
-  type IRegistrationOptions = Pick<IRequestOptions, 'destinationId' | 'signal' | 'timeout'>
+  type IRegistrationOptions = Pick<IRequestOptions, 'destinationId' | 'signal' | 'timeout'> & {credential?: Readonly<{scheme: typeof CredentialScheme.NONE}> | undefined}
 src/router/types.ts IRequest
   interface IRequest<RequestPayload, ResponsePayload> extends IProcedure
     (requestPayload: RequestPayload, options?: IRequestOptions): Promise<ResponsePayload>
@@ -2641,7 +2664,7 @@ src/router/types.ts ServiceManagerOnDroppedCallback
 src/router/types.ts ServiceRevision
   type ServiceRevision = number
 src/router/types.ts SessionIdentifier
-  type SessionIdentifier = | Readonly<{id: string; scheme: typeof CredentialScheme.ELSEWHERE}> | Readonly<{issuer: string; scheme: typeof CredentialScheme.JWT; sid: string}> | Readonly<{issuer: string; scheme: typeof CredentialScheme.JWT; sub: string}>
+  type SessionIdentifier = | Readonly<{id: string}> | Readonly<{issuer: string; sid: string}> | Readonly<{issuer: string; sub: string}>
 src/router/types.ts SessionOf
   type SessionOf<Handle extends string = ConnectionHandle> = (request: ISessionRequest<Handle>, signal: AbortSignal) => | ICallSession | ICredentialRefused | undefined | PromiseLike<ICallSession | ICredentialRefused | undefined>
 src/router/types.ts SessionToken
@@ -3799,6 +3822,7 @@ src/transport/types.ts ITransportMessage
   interface ITransportMessage
     readonly address?: string | undefined
     readonly credential?: string | undefined
+    readonly isCredential?: boolean | undefined
     readonly data: Data
     readonly mayOvertake?: boolean | undefined
     readonly port?: number | undefined
@@ -3815,6 +3839,7 @@ src/transport/types.ts IWorkerPortLike
 src/websocket/websocket-client.ts IWebSocketClientOptions
   interface IWebSocketClientOptions extends IClientOptions
     transport?: | (Omit<IWebSocketTransportClientOptions, 'binaryType'> & {binaryType?: 'arraybuffer' | 'nodebuffer' | undefined}) | undefined
+    accessToken?: AccessTokenProvider | undefined
     credential?: DefaultCredential | undefined
     credentials?: ICredentials | undefined
     devtools?: boolean | undefined
@@ -3858,6 +3883,7 @@ src/websocket/websocket-transport-server.ts createWebSocketTransportServer
 src/worker/worker-client.ts IWorkerClientOptions
   interface IWorkerClientOptions extends IClientOptions
     transport: IWorkerTransportClientOptions
+    accessToken?: AccessTokenProvider | undefined
     credential?: DefaultCredential | undefined
     credentials?: ICredentials | undefined
     devtools?: boolean | undefined

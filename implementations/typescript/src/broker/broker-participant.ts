@@ -1343,6 +1343,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
           }
 
           const credential = sendOptions?.credential;
+          const isCredential = sendOptions?.isCredential === true;
           const room = Math.min(peer.bound, adapter.maximumPayloadBytes(peerInbox));
           let pieces: Uint8Array[];
 
@@ -1365,7 +1366,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
                 flags: index < pieces.length - 1 ? ParcelFlag.MORE : 0,
                 kind: ParcelKind.DATA,
               },
-              isCarrying ? { expiresAfter: credentialLife } : {}
+              isCarrying || isCredential ? { expiresAfter: credentialLife } : {}
             );
           }
 

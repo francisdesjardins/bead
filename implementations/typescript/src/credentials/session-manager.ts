@@ -20,6 +20,7 @@ import {
   DATA_CHANGED_EVENT,
   DELETED_EVENT,
   FILTERED_DATA_OF,
+  HAS_AUTHENTICATED,
   IS_ACTIVITY_HEARD,
   LAST_ACTIVITY_CHANGED_EVENT,
   REPORT_TO,
@@ -165,6 +166,19 @@ export const createSessionManager = <Data>(
     report?.(reason);
   });
   const timers = createTimers(timing);
+  // whether a connection authenticated, given by its server; none with no server
+  let hasAuthenticated:
+    | ((connectionHandle: TransportServerConnectionHandle) => boolean)
+    | undefined;
+
+  // ! a connection that authenticated has its token's session, ended or not, and none beside it
+  const assertNotAuthenticated = (connectionHandle: TransportServerConnectionHandle): void => {
+    if (hasAuthenticated?.(connectionHandle) === true) {
+      throw new ProgrammerError(
+        'the connection authenticated by an access token keeps the session that token gave it: endSession ends it'
+      );
+    }
+  };
   const tell = createTell<SessionManagerEventMap<Data>, TransportServerConnectionHandle>(
     emitter,
     (error, connectionHandle) => {
@@ -371,6 +385,8 @@ export const createSessionManager = <Data>(
       const session = storedOf(connectionHandle);
 
       if (session === undefined) {
+        assertNotAuthenticated(connectionHandle);
+
         return false;
       }
 
@@ -457,6 +473,9 @@ export const createSessionManager = <Data>(
       }
 
       const { connectionHandle } = session;
+
+      assertNotAuthenticated(connectionHandle);
+
       const storedSession = storedOf(connectionHandle);
       const isNew = session.sessionToken === undefined;
 
@@ -698,6 +717,9 @@ export const createSessionManager = <Data>(
     },
     // ! a function the server calls, never a value it sets: a wrapper made by a spread copies the
     // function, which reaches this manager's own state
+    [HAS_AUTHENTICATED]: (given) => {
+      hasAuthenticated = given;
+    },
     [REPORT_TO]: (given, reacting) => {
       report = given;
       react = reacting;

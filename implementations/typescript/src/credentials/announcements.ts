@@ -15,11 +15,11 @@ export interface IAnnouncements<Handle extends string> {
    * `envelope` as it goes out to `connectionHandle`: an answer carries the connection's session when
    * it changed since the last one announced, recorded as the answer is written, so answers that go
    * out together announce in the order they were written. `restore` undoes it, should the answer not
-   * go out.
+   * go out. An authentication's answer, `isAlways`, carries it changed or not (spec 13.3).
    */
   announce(
     envelope: OutgoingEnvelope,
-    connectionHandle: Handle
+    options: { connectionHandle: Handle; isAlways?: boolean | undefined }
   ): { envelope: OutgoingEnvelope; restore: () => void };
   /** Forgets what `connectionHandle` — every connection, when none is given — was told. */
   forget(connectionHandle?: Handle): void;
@@ -40,7 +40,7 @@ export const createAnnouncements = <Handle extends string>(
   const announced = new Map<Handle, SessionToken | null>();
 
   return {
-    announce: (envelope, connectionHandle) => {
+    announce: (envelope, { connectionHandle, isAlways = false }) => {
       const unchanged = {
         envelope,
         restore: () => {
@@ -59,7 +59,7 @@ export const createAnnouncements = <Handle extends string>(
       const hadPrevious = announced.has(connectionHandle);
       const previous = announced.get(connectionHandle) ?? null;
 
-      if (current === previous) {
+      if (current === previous && !isAlways) {
         return unchanged;
       }
 

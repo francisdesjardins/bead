@@ -62,7 +62,10 @@ export interface IBrokerConnection {
    */
   resume(): void;
   /** Sends an envelope, in parts past what its peer takes whole, a credential beside it. */
-  send(data: Uint8Array, options?: { credential?: string | undefined }): Promise<void>;
+  send(
+    data: Uint8Array,
+    options?: { credential?: string | undefined; isCredential?: boolean | undefined }
+  ): Promise<void>;
 }
 
 /** What a client's connect is told of the answers naming its half. */

@@ -47,6 +47,8 @@ export type {
   IMetricsRegistryOptions,
 } from './router/router-client';
 export type {
+  AccessTokenProvider,
+  IAccessTokenAsk,
   ICallSession,
   IIntakeLimits,
   IntakeLimitsOptions,
@@ -85,6 +87,7 @@ export const createClient = <Transport extends IClientTransportLike>(
   }: IClientLayers<Transport> = layers;
   const { clock } = transport;
   const router = createRouter(transport, {
+    accessToken: options?.accessToken,
     clock,
     credential: options?.credential,
     credentials: options?.credentials,

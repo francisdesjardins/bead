@@ -50,6 +50,7 @@ import type {
   DELETED_EVENT,
   DISPOSE_FAILURE,
   FILTERED_DATA_OF,
+  HAS_AUTHENTICATED,
   HAS_SESSION_ENDED,
   IS_ACTIVITY_HEARD,
   REPORT_TO,
@@ -158,6 +159,8 @@ export interface ISubscription
  * entry point exports it.
  */
 export interface IPresented {
+  /** What presented it: a connection's authentication, a `JWT`, or an `ELSEWHERE`. */
+  readonly by: 'authentication' | 'elsewhere' | 'jwt';
   /** Its request's place in the order its router took them. */
   readonly number: number;
   /**
@@ -165,6 +168,8 @@ export interface IPresented {
    * of the session the call runs in; none for a credential without one.
    */
   readonly ownEnd: number | undefined;
+  /** The `sub` its claims hold, beside a `sid` that identifies it or not; none for an `id`. */
+  readonly sub: string | undefined;
   /** The session the call runs in, its data the credential's. */
   readonly session: ICredentialSession;
 }
@@ -413,6 +418,13 @@ export interface ISessionManager<Data> {
    *
    * @internal
    */
+  /**
+   * What its server calls as it is built, giving whether a connection authenticated: such a one
+   * keeps no session here.
+   *
+   * @internal
+   */
+  [HAS_AUTHENTICATED]?(has: (connectionHandle: TransportServerConnectionHandle) => boolean): void;
   [REPORT_TO]?(
     report: (error: Error, connectionHandle?: TransportServerConnectionHandle) => void,
     react: (
@@ -578,6 +590,8 @@ export interface IRouterServer<
    * serves.
    */
   endSessionsOf(issuer: string): Promise<void>;
+  /** @internal */
+  [HAS_AUTHENTICATED]?(connectionHandle: TransportServerConnectionHandle): boolean;
   /**
    * Every `event` from now on, as its arguments, for `for await`; the signal, a `break` or a throw
    * ends it.

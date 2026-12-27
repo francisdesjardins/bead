@@ -6,6 +6,7 @@ import {
   audiencesOf,
   type IJwtKey,
   type JwtAlgorithm,
+  readAccessTokenClaims,
   readJwt,
   verifyJwt,
 } from '../jwt-verifier';
@@ -421,5 +422,42 @@ test.describe('verifyJwt', () => {
       reason: 'signature',
     });
     expect(readings).toHaveLength(1);
+  });
+});
+
+test("reads each access token's claims of spec/vectors.json", () => {
+  for (const {
+    audiences,
+    claims,
+    end,
+    fails,
+    identifier,
+    name,
+    refused,
+  } of VECTORS.accessTokenClaims) {
+    if (fails) {
+      expect(() => {
+        return readAccessTokenClaims(claims, audiences);
+      }, name).toThrow();
+    } else {
+      expect(readAccessTokenClaims(claims, audiences), name).toEqual(
+        refused === undefined ? { end, identifier } : undefined
+      );
+    }
+  }
+});
+
+test('reads a claim given as undefined as absent (spec 13.11)', () => {
+  const claims = {
+    aud: undefined,
+    exp: 1,
+    iss: 'https://issuer.example',
+    sid: undefined,
+    sub: 'ada',
+  };
+
+  expect(readAccessTokenClaims(claims, undefined)).toEqual({
+    end: 1_000,
+    identifier: { issuer: 'https://issuer.example', sub: 'ada' },
   });
 });

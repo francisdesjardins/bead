@@ -1,0 +1,572 @@
+// The session a connection authenticated, over the in-memory transport: what its end takes with it,
+// when its function is told that a kept token will not do, and what its gauges count (spec 13.6,
+// 13.13, 13.14).
+
+import { expect, test } from '@playwright/test';
+
+import { createClient } from '../../client';
+import { CredentialScheme, ProtocolCode } from '../../envelope/constants';
+import { createMemoryTransportClient } from '../../memory/memory-transport-client';
+import { createMemoryTransportServer } from '../../memory/memory-transport-server';
+import { createServer } from '../../server';
+import { createTestClock } from '../../transport/__tests__/fixtures';
+import type { IClock } from '../../runtime/clock';
+import type { AccessTokenProvider } from '../authenticating';
+
+// constants
+
+const ISSUER = 'https://issuer.example';
+const WHOAMI = { procedureId: 2, procedureName: 'whoami', serviceId: 1, serviceRevision: 1 };
+const FEED = { procedureId: 7, procedureName: 'feed', serviceId: 1, serviceRevision: 1 };
+const AUTHENTICATE = {
+  maximumPayloadBytes: 65_535,
+  procedureId: 1,
+  procedureName: 'authenticate',
+  serviceId: 0,
+  serviceRevision: 1,
+};
+const NONE = { scheme: CredentialScheme.NONE } as const;
+const text = {
+  decode: (bytes: Uint8Array) => {
+    return new TextDecoder().decode(bytes);
+  },
+  encode: (value: string) => {
+    return new TextEncoder().encode(value);
+  },
+};
+
+// helpers
+
+const subOf = (session: { data?: unknown } | undefined): string => {
+  return (session?.data as { sub?: string } | undefined)?.sub ?? 'nobody';
+};
+
+// a server whose verifier takes a token for its `sub`, ten minutes from its wall clock's reading
+const fed = async (accessToken?: AccessTokenProvider, clock?: IClock) => {
+  const settling = Promise.withResolvers<undefined>();
+  const answering = Promise.withResolvers<undefined>();
+  const taken = Promise.withResolvers<undefined>();
+  let shift = 0;
+  const wall = () => {
+    return (clock?.Date.now() ?? Date.now()) + shift;
+  };
+  let isHeld = false;
+  const transport = createMemoryTransportServer({
+    clock: {
+      Date: {
+        now: () => {
+          return wall();
+        },
+      },
+      clearInterval: (id) => {
+        clearInterval(id as Parameters<typeof clearInterval>[0]);
+      },
+      clearTimeout: (id) => {
+        clearTimeout(id as Parameters<typeof clearTimeout>[0]);
+      },
+      performance,
+      setInterval: (run, every) => {
+        return setInterval(run, every);
+      },
+      setTimeout: (run, wait) => {
+        return setTimeout(run, wait);
+      },
+    },
+  });
+  const server = createServer(
+    { transport },
+    {
+      credentials: {
+        audiences: ['api'],
+        verifyAccessToken: async (token) => {
+          if (token === 'slow') {
+            await settling.promise;
+          }
+
+          if (token.startsWith('fault.')) {
+            throw new Error('the verifier failed');
+          }
+
+          return token.startsWith('refused')
+            ? undefined
+            : {
+                aud: 'api',
+                exp: wall() / 1000 + (token === 'long' ? 3_600 : token === 'short' ? 240 : 600),
+                iss: ISSUER,
+                sub: token === 'slow' || token.endsWith('.private') ? 'ada' : token,
+              };
+        },
+      },
+    }
+  );
+  const heard: string[] = [];
+
+  await transport.start();
+  server.services.getRequestResolver(WHOAMI, { serializer: text })(({ session }, response) => {
+    return response(subOf(session));
+  });
+
+  const { notify } = server.services.getNotificationResolver(FEED, {
+    serializer: { ...text, encodeNotification: text.encode },
+  })(async (_request, response) => {
+    if (isHeld) {
+      taken.resolve(undefined);
+      await answering.promise;
+    }
+
+    return response('');
+  });
+  const client = createClient(
+    { transport: createMemoryTransportClient({ clock }) },
+    { accessToken }
+  );
+
+  client.router.on('error', () => {
+    return undefined;
+  });
+  client.services.on('dropped', (_procedure, failure) => {
+    heard.push(`ended ${String(failure?.code)}`);
+  });
+  await client.connect({ server: transport });
+
+  return {
+    answering,
+    client,
+    ask: async () => {
+      try {
+        return await client.services.getRequest(WHOAMI, { serializer: text })('');
+      } catch (reason) {
+        return String((reason as { code?: number }).code ?? (reason as Error).message);
+      }
+    },
+    authenticate: async (token: string) => {
+      const { payload } = await client.router.request(text.encode(`Bearer ${token}`), {
+        options: { credential: NONE, timeout: 5_000 },
+        procedure: AUTHENTICATE,
+      });
+
+      return new DataView(payload.buffer, payload.byteOffset).getUint32(0);
+    },
+    heard,
+    hold: () => {
+      isHeld = true;
+    },
+    notified: async () => {
+      const read: string[] = [];
+
+      await notify('one', {
+        filter: ({ session }) => {
+          read.push(subOf(session));
+
+          return true;
+        },
+      });
+
+      return read;
+    },
+    register: (options?: { credential?: typeof NONE }) => {
+      return client.services
+        .getNotification(FEED, {
+          serializer: { ...text, decodeNotification: text.decode },
+        })(
+          '',
+          () => {
+            heard.push('heard');
+          },
+          options
+        )
+        .catch(() => {
+          return undefined;
+        });
+    },
+    server,
+    settling,
+    step: (by: number) => {
+      shift += by;
+    },
+    taken,
+  };
+};
+
+const ada = () => {
+  return 'ada';
+};
+
+// tests
+
+test.describe('the session a connection authenticated', () => {
+  test('ends behind its answer what a call subscribed in a session ended since, another opened or not', async () => {
+    for (const isOpenedAnew of [false, true]) {
+      const { answering, ask, heard, hold, notified, register, server, taken } = await fed(ada);
+
+      expect(await ask()).toBe('ada');
+      hold();
+
+      const registering = register();
+
+      await taken.promise;
+      await server.router.endSession({ issuer: ISSUER, sub: 'ada' });
+
+      if (isOpenedAnew) {
+        expect([await ask(), await ask()]).toEqual(['32', 'ada']);
+      }
+
+      answering.resolve(undefined);
+      await registering;
+      await expect
+        .poll(() => {
+          return heard;
+        })
+        .toEqual(['ended 32']);
+      expect(await notified()).toEqual([]);
+    }
+  });
+
+  // spec 13.14.6
+  test('tells its function again that a kept token will not do after an ask that gave nothing', async () => {
+    let kept = 'refused';
+    let isAway = true;
+    const { ask } = await fed(({ refresh }) => {
+      if (refresh && isAway) {
+        isAway = false;
+
+        throw new Error('the network blinked');
+      }
+
+      kept = refresh ? 'ada' : kept;
+
+      return kept;
+    });
+
+    expect([await ask(), await ask(), await ask()]).toEqual(['32', 'the network blinked', 'ada']);
+  });
+
+  test('tells its function again that a kept token will not do after an ask that outlasted its time', async () => {
+    const clock = createTestClock();
+    const asked = Promise.withResolvers<undefined>();
+    const settling = Promise.withResolvers<string>();
+    const told: boolean[] = [];
+    // ! it reads no signal, and settles long after its ten seconds
+    const { ask } = await fed(({ refresh }) => {
+      told.push(refresh);
+
+      if (told.length === 2) {
+        asked.resolve(undefined);
+
+        return settling.promise;
+      }
+
+      return refresh ? 'ada' : 'refused';
+    }, clock);
+
+    expect(await ask()).toBe('32');
+
+    const under = ask();
+
+    await asked.promise;
+    await clock.tickAsync(10_000);
+    expect(await under).toBe('no answer came in 5000 milliseconds');
+    settling.resolve('refused');
+
+    expect([await ask(), told]).toEqual(['ada', [false, true, true]]);
+  });
+
+  test('tells no ask so within the minute for one not told so that throws', async () => {
+    const told: boolean[] = [];
+    const { ask } = await fed(({ refresh }) => {
+      told.push(refresh);
+
+      if (told.length === 3) {
+        throw new Error('the network blinked');
+      }
+
+      return 'refused';
+    });
+
+    for (let call = 0; call < 5; call += 1) {
+      await ask();
+    }
+
+    expect(told).toEqual([false, true, false, false, false]);
+  });
+
+  test('tells no ask so within the minute of one its connection closed under', async () => {
+    const asked = Promise.withResolvers<undefined>();
+    const settling = Promise.withResolvers<string>();
+    const told: boolean[] = [];
+    const { ask, client } = await fed(({ refresh }) => {
+      told.push(refresh);
+
+      if (told.length === 2) {
+        asked.resolve(undefined);
+
+        return settling.promise;
+      }
+
+      return 'refused';
+    });
+
+    await ask();
+
+    const under = ask();
+
+    await asked.promise;
+    await client.reconnect();
+    await under;
+    settling.resolve('refused');
+    await ask();
+    await ask();
+
+    expect(told).toEqual([false, true, false, false]);
+  });
+
+  test("counts the timer of a credential's session alone as timed", async () => {
+    const { ask, server } = await fed(ada);
+
+    expect(await ask()).toBe('ada');
+    expect(server.gauges().router.counts).toMatchObject({
+      authenticatedSessions: 1,
+      credentialSessions: 0,
+      timedCredentialSessions: 0,
+    });
+  });
+
+  test('ends what a session past its end held before another opens, its timer not come', async () => {
+    const { ask, heard, notified, register, step } = await fed(ada);
+
+    await register();
+    step(700_000);
+
+    expect([await ask(), await ask()]).toEqual(['32', 'ada']);
+    expect(await notified()).toEqual([]);
+    expect(heard).toEqual(['ended 32']);
+  });
+
+  test("opens no session for an authentication overtaken whose connection's session ended since", async () => {
+    const { authenticate, notified, register, server, settling } = await fed();
+    const slow = authenticate('slow');
+
+    expect(await authenticate('ada')).toBeGreaterThan(0);
+    await server.router.endSession({ issuer: ISSUER, sub: 'ada' });
+    settling.resolve(undefined);
+
+    expect(await slow).toBe(0);
+    expect(server.gauges().router.counts['authenticatedSessions']).toBe(0);
+    await register({ credential: NONE });
+    expect(await notified()).toEqual(['nobody']);
+  });
+});
+
+test('carries its token in no event, no trace and no report (spec 13.14)', async () => {
+  const observed: unknown[] = [];
+  const tokens = ['refused.private', 'fault.private', 'accepted.private'];
+  const pair = await fed(() => {
+    return tokens.shift();
+  });
+  await using client = pair.client;
+  await using server = pair.server;
+
+  client.router.on('debug', (envelope) => {
+    observed.push(envelope);
+  });
+  client.router.on('error', (error) => {
+    observed.push(String(error));
+  });
+  server.router.on('debug', (envelope) => {
+    observed.push(envelope);
+  });
+  server.router.on('error', (error) => {
+    observed.push(String(error));
+  });
+  server.router.on('accessRefused', (refusal) => {
+    observed.push(refusal);
+  });
+
+  expect(await pair.ask()).toBe('32');
+  expect(await pair.ask()).toBe(String(ProtocolCode.PROCEDURE_FAILED));
+  expect(await pair.ask()).toBe('ada');
+  expect(observed.length).toBeGreaterThan(1);
+  expect(JSON.stringify(observed)).not.toContain('.private');
+});
+
+test("presents its connection's session for a call that gives no credential, and what it gives for any other (spec 13.14.1)", async () => {
+  const asked = Promise.withResolvers<undefined>();
+  const supplied = Promise.withResolvers<string>();
+  const pair = await fed(() => {
+    asked.resolve(undefined);
+
+    return supplied.promise;
+  });
+  await using client = pair.client;
+  await using _server = pair.server;
+
+  const waiting = pair.ask();
+  await asked.promise;
+
+  const askPublicly = async () => {
+    const { payload } = await client.router.request(new Uint8Array(), {
+      options: { credential: NONE, timeout: 5_000 },
+      procedure: WHOAMI,
+    });
+
+    return text.decode(payload);
+  };
+
+  expect(await askPublicly()).toBe('nobody');
+  supplied.resolve('ada');
+  expect(await waiting).toBe('ada');
+  expect(await askPublicly()).toBe('ada');
+});
+
+test('holds a call until its connection authenticated, within its own timeout and its own signal, then sends it once (spec 13.14.2)', async () => {
+  const clock = createTestClock();
+  const asked = Promise.withResolvers<undefined>();
+  const supplied = Promise.withResolvers<string>();
+  let asks = 0;
+  const pair = await fed(() => {
+    asks += 1;
+    asked.resolve(undefined);
+
+    return supplied.promise;
+  }, clock);
+  await using client = pair.client;
+  await using _server = pair.server;
+  const signal = new AbortController();
+  const waiting = pair.ask();
+  const timingOut = client.router.request(new Uint8Array(), {
+    options: { timeout: 200 },
+    procedure: WHOAMI,
+  });
+  const cancelled = client.router.request(new Uint8Array(), {
+    options: { signal: signal.signal, timeout: 5_000 },
+    procedure: WHOAMI,
+  });
+  const timeout = expect(timingOut).rejects.toThrow(/200 milliseconds/u);
+  const cancellation = expect(cancelled).rejects.toThrow();
+
+  await asked.promise;
+  await clock.tickAsync(199);
+  signal.abort();
+  await cancellation;
+  await clock.tickAsync(1);
+  await timeout;
+  supplied.resolve('ada');
+
+  expect(await waiting).toBe('ada');
+  expect(asks).toBe(1);
+  await clock.tickAsync(14_000);
+});
+
+test('asks its function at the first call alone, at no connect, no reconnection and on no connection that is not open (spec 13.14.3)', async () => {
+  const clock = createTestClock();
+  let asks = 0;
+  const pair = await fed(() => {
+    asks += 1;
+
+    return 'ada';
+  }, clock);
+  await using client = pair.client;
+  await using _server = pair.server;
+
+  await clock.tickAsync(64_000);
+  await client.reconnect();
+  await clock.tickAsync(64_000);
+  expect(asks).toBe(0);
+  expect(await pair.ask()).toBe('ada');
+
+  await client.transport.disconnect();
+  await pair.ask();
+  await clock.tickAsync(64_000);
+  expect(asks).toBe(1);
+});
+
+test('sends no call again that its server refused as its session ended, and authenticates before the next (spec 13.14.4)', async () => {
+  let asks = 0;
+  const pair = await fed(() => {
+    asks += 1;
+
+    return 'ada';
+  });
+  await using _client = pair.client;
+  await using _server = pair.server;
+
+  expect(await pair.ask()).toBe('ada');
+  pair.step(700_000);
+  expect(await pair.ask()).toBe('32');
+  expect(asks).toBe(1);
+  expect(await pair.ask()).toBe('ada');
+  expect(asks).toBe(2);
+});
+
+test('asks again five minutes before the end, or halfway to it where that is later (spec 13.14.5)', async () => {
+  for (const { renew, token } of [
+    { renew: 3_300_000, token: 'long' },
+    { renew: 120_000, token: 'short' },
+  ]) {
+    const clock = createTestClock();
+    const asked = Promise.withResolvers<undefined>();
+    const seen: boolean[] = [];
+    const pair = await fed(({ refresh }) => {
+      seen.push(refresh);
+      if (refresh) {
+        asked.resolve(undefined);
+      }
+
+      return token;
+    }, clock);
+    await using _client = pair.client;
+    await using _server = pair.server;
+
+    expect(await pair.ask()).toBe(token);
+    await clock.tickAsync(renew - 1);
+    expect(seen).toEqual([false]);
+    await clock.tickAsync(1);
+    await asked.promise;
+    expect(seen).toEqual([false, true]);
+  }
+});
+
+test('leaves its connection anonymous when its function gives none, and asks again on the next connection (spec 13.14.7)', async () => {
+  const clock = createTestClock();
+  let asks = 0;
+  const pair = await fed(() => {
+    asks += 1;
+
+    return undefined;
+  }, clock);
+  await using client = pair.client;
+  await using _server = pair.server;
+
+  expect(await pair.ask()).toBe('nobody');
+  await clock.tickAsync(64_000);
+  expect(await pair.ask()).toBe('nobody');
+  expect(asks).toBe(1);
+  await client.reconnect();
+
+  expect(await pair.ask()).toBe('nobody');
+  expect(asks).toBe(2);
+});
+
+test("lets its connection go as lost for another's token, and for a function that gives none any more (spec 13.14.8)", async () => {
+  for (const replacement of ['grace', undefined]) {
+    let token: string | undefined = 'ada';
+    const pair = await fed(() => {
+      return token;
+    });
+    await using client = pair.client;
+    await using server = pair.server;
+
+    expect(await pair.ask()).toBe('ada');
+    token = replacement;
+    await server.router.endSession({ issuer: ISSUER, sub: 'ada' });
+    expect(await pair.ask()).toBe('32');
+    await pair.ask();
+    await expect
+      .poll(() => {
+        return client.transport.isOpen();
+      })
+      .toBe(false);
+    await client.reconnect();
+    expect(await pair.ask()).toBe(replacement ?? 'nobody');
+  }
+});

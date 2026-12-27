@@ -13,6 +13,7 @@ import {
   type JwtVerdict,
   JwtRefusal,
   jwtStringOf,
+  readAccessTokenClaims,
   readJwt,
   verifyJwt,
 } from './jwt-verifier';
@@ -46,8 +47,13 @@ export interface ICredentialRequest {
 
 /** What a side resolves a `JWT` and an `ELSEWHERE` with, built from its credentials. */
 export interface ICredentialResolver {
+  resolveAccessToken(
+    token: string,
+    options: { onRefused?: ((reason: string) => void) | undefined; signal: AbortSignal }
+  ): Promise<ICredentialSession | undefined>;
   /** The credential schemes it takes besides `OPAQUE`: a `JWT`, an `ELSEWHERE`, as it was given. */
   readonly schemes: readonly CredentialScheme[];
+  readonly takesAccessTokens: boolean;
   /** Whether it takes a `JWT`: its limits must hold one (spec 12.2). */
   readonly takesJwt: boolean;
 
@@ -243,6 +249,14 @@ export const presentsJwtOf = (credential: DefaultCredential | undefined): boolea
   return (credential as { scheme?: unknown } | undefined)?.scheme === CredentialScheme.JWT;
 };
 
+// a credential of the scheme Bearer (RFC 6750 section 2.1), its scheme read without regard to case
+const BEARER = /^bearer +([A-Za-z0-9._~+/-]+=*)$/iu;
+
+/** The token of a `Bearer` credential; none of any other, or without a verifier of access tokens. */
+export const bearerTokenOf = (carried: string): string | undefined => {
+  return BEARER.exec(carried)?.[1];
+};
+
 // definition
 
 /**
@@ -274,7 +288,9 @@ export const createCredentialResolver = (
   credentials: ICredentials | undefined,
   { clock }: { clock: IClock }
 ): ICredentialResolver => {
-  const { audience, keySet, keys = [], verify } = credentials ?? {};
+  const { audiences: given, keySet, keys = [], verify, verifyAccessToken } = credentials ?? {};
+  // an empty list is none
+  const audiences = (given?.length ?? 0) > 0 ? given : undefined;
   const takesJwt = takesJwtOf(credentials);
 
   for (const key of keys) {
@@ -300,14 +316,14 @@ export const createCredentialResolver = (
     })
   );
 
-  if (audience !== undefined && !isAudience(audience)) {
+  if (audiences !== undefined && !audiences.every(isAudience)) {
     throw new ProgrammerError('an audience is a string of well-formed Unicode');
   }
 
   // ! keys held to no audience would refuse every JWT SESSION_REQUIRED, which withdraws a client's
   // default: the application's fault, told as the side is built, never charged to a token. A relay
   // that verifies holds its destinations' audiences, but a request to the side itself holds its own
-  if (takesJwt && audience === undefined) {
+  if (takesJwt && audiences === undefined) {
     throw new ProgrammerError("a side given a JWT's keys or a key set is given its audience too");
   }
 
@@ -706,7 +722,7 @@ export const createCredentialResolver = (
     return Object.freeze({
       data: claims,
       end,
-      identifier: Object.freeze({ ...identifier, scheme: CredentialScheme.JWT }),
+      identifier: Object.freeze(identifier),
     });
   };
 
@@ -718,6 +734,12 @@ export const createCredentialResolver = (
       signal,
     }: { onRefused: ((reason: string) => void) | undefined; signal: AbortSignal }
   ): Promise<ICredentialSession | undefined> => {
+    const token = verifyAccessToken === undefined ? undefined : bearerTokenOf(carried);
+
+    if (token !== undefined) {
+      return resolveAccessToken(token, { onRefused, signal });
+    }
+
     const session: unknown = await verify?.(carried, signal);
 
     if (session === undefined) {
@@ -751,21 +773,58 @@ export const createCredentialResolver = (
     return Object.freeze({
       data,
       end: held,
-      identifier: Object.freeze({ id, scheme: CredentialScheme.ELSEWHERE }),
+      identifier: Object.freeze({ id }),
+    });
+  };
+
+  // * an access token's session, read of its claims as its verifier gives them (spec 13.11)
+  const resolveAccessToken: ICredentialResolver['resolveAccessToken'] = async (
+    token,
+    { onRefused, signal }
+  ) => {
+    const claims = (await verifyAccessToken?.(token, signal)) as
+      | Record<string, unknown>
+      | null
+      | undefined;
+
+    if (claims === undefined || claims === null) {
+      return (onRefused?.('verifier'), undefined);
+    }
+
+    const read = readAccessTokenClaims(claims, audiences);
+
+    if (read === undefined) {
+      return (onRefused?.('audience'), undefined);
+    }
+
+    const { end, identifier } = read;
+
+    if (wallNow() >= end) {
+      return (onRefused?.('end'), undefined);
+    }
+
+    return Object.freeze({
+      data: claims,
+      end,
+      identifier: Object.freeze(identifier),
     });
   };
 
   return {
     schemes: Object.freeze([
       ...(takesJwt ? [CredentialScheme.JWT] : []),
-      ...(verify === undefined ? [] : [CredentialScheme.ELSEWHERE]),
+      ...(verify === undefined && verifyAccessToken === undefined
+        ? []
+        : [CredentialScheme.ELSEWHERE]),
     ]),
+    takesAccessTokens: verifyAccessToken !== undefined,
     takesJwt,
 
-    resolve: ({ audience: given, credential, onRefused, transportCredential }, signal) => {
+    resolveAccessToken,
+    resolve: ({ audience: relayed, credential, onRefused, transportCredential }, signal) => {
       if (credential.scheme === CredentialScheme.JWT && 'token' in credential) {
         return resolveJwt(credential.token, {
-          audiences: given ?? audience ?? [],
+          audiences: relayed ?? audiences ?? [],
           onRefused,
           signal,
         });

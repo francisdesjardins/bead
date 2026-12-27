@@ -385,6 +385,10 @@ export const createCallBook = (options?: ICallBookOptions): ICallBook => {
     },
     markers,
     nameOf: ({ procedureId, serviceId, source }) => {
+      if (serviceId === 0 && procedureId === 1) {
+        return 'authenticate';
+      }
+
       const suffix = `/${String(serviceId)}/${String(procedureId)}`;
 
       if (source !== undefined) {

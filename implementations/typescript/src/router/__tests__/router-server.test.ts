@@ -1,3 +1,4 @@
+import { authenticationOf } from '../../envelope/authenticate';
 import { lineOf } from './core-fixtures';
 import { createHmac } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -3364,7 +3365,7 @@ test.describe('createRouterServer, credentials', () => {
     using router = createRouterServer(transport, {
       clock,
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keys: [KEY],
         verify: () => {
           return Promise.resolve({ id: 'ada' });
@@ -3728,7 +3729,7 @@ test.describe('createRouterServer, credentials', () => {
     for (const credentials of [{ keys: [key] }, { keySet }]) {
       expect(() => {
         return createRouterServer(transport, {
-          credentials: { ...credentials, audience: 'https://bead.example' },
+          credentials: { ...credentials, audiences: ['https://bead.example'] },
           limits,
         });
       }).toThrow(/limits do not hold together/);
@@ -3737,7 +3738,7 @@ test.describe('createRouterServer, credentials', () => {
     expect(() => {
       return createRouterServer(transport, {
         credentials: {
-          audience: 'https://bead.example',
+          audiences: ['https://bead.example'],
           keys: [{ ...key, jwk: { k: 'A'.repeat(42), kty: 'oct' } }],
         },
       });
@@ -3780,7 +3781,7 @@ test.describe('createRouterServer, credentials', () => {
 
     expect(() => {
       return createRouterServer(transport, {
-        credentials: { audience: 'https://bead.example', keySet: { ask, issuers: [] } },
+        credentials: { audiences: ['https://bead.example'], keySet: { ask, issuers: [] } },
       });
     }).toThrow(ProgrammerError);
 
@@ -3879,7 +3880,7 @@ test.describe('createRouterServer, credentials', () => {
         session: {
           data: { name: 'ada' },
           end,
-          identifier: { id: 'ada', scheme: CredentialScheme.ELSEWHERE },
+          identifier: { id: 'ada' },
         },
       },
     ]);
@@ -3940,9 +3941,9 @@ test.describe('createRouterServer, credentials', () => {
       },
     });
     await notification.notify('to all');
-    await router.endSession({ id: 'bob', scheme: CredentialScheme.ELSEWHERE });
+    await router.endSession({ id: 'bob' });
     // none keeps it now: it ends nothing
-    await router.endSession({ id: 'bob', scheme: CredentialScheme.ELSEWHERE });
+    await router.endSession({ id: 'bob' });
 
     expect(answersOf(sent)).toEqual([
       [first, EnvelopeKind.NOTIFICATION, 3, 'to ada'],
@@ -3957,7 +3958,7 @@ test.describe('createRouterServer, credentials', () => {
       })
     ).toEqual([
       [1, undefined],
-      [3, { id: 'ada', scheme: CredentialScheme.ELSEWHERE }],
+      [3, { id: 'ada' }],
     ]);
   });
 
@@ -3968,7 +3969,7 @@ test.describe('createRouterServer, credentials', () => {
     const credential = { scheme: CredentialScheme.JWT, token: jwtOf(NOW / 1_000 + 60) } as const;
     using server = createRouterServer(pipe.server, {
       clock,
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     using client = createRouterClient(pipe.client, { clock, credential });
     const serverServices = createServiceManager(server);
@@ -4092,7 +4093,7 @@ test.describe('createRouterServer, credentials', () => {
     const { deliver, sent, transport } = createScriptedTransport({ clock });
     using router = createRouterServer(transport, {
       clock,
-      credentials: { audience: AUDIENCE, keySet },
+      credentials: { audiences: [AUDIENCE], keySet },
     });
     const errors = recordErrors(router);
     const presenting = {
@@ -4138,7 +4139,7 @@ test.describe('createRouterServer, credentials', () => {
     const { deliver, sent, transport } = createScriptedTransport({ clock });
     const router = createRouterServer(transport, {
       clock,
-      credentials: { audience: AUDIENCE, keySet },
+      credentials: { audiences: [AUDIENCE], keySet },
     });
     const errors = recordErrors(router);
     // a router left live, given the same call: once it answered, the disposed one had its key and
@@ -4147,7 +4148,7 @@ test.describe('createRouterServer, credentials', () => {
     const live = createScriptedTransport({ clock: liveClock });
     using liveRouter = createRouterServer(live.transport, {
       clock: liveClock,
-      credentials: { audience: AUDIENCE, keySet },
+      credentials: { audiences: [AUDIENCE], keySet },
     });
     const request = requestOf(1, {
       credential: {
@@ -4197,7 +4198,7 @@ test.describe('createRouterServer, credentials', () => {
     const credential = { scheme: CredentialScheme.JWT, token: jwtOf(NOW / 1_000 + 3_600) } as const;
     using server = createRouterServer(pipe.server, {
       clock,
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     using client = createRouterClient(pipe.client, { clock, credential });
     const errors = recordErrors(server);
@@ -4259,7 +4260,7 @@ test.describe('createRouterServer, credentials', () => {
     } as const;
     using server = createRouterServer(pipe.server, {
       clock,
-      credentials: { audience: AUDIENCE, keySet: { ...keySet, maximumWaitingCalls: 1 } },
+      credentials: { audiences: [AUDIENCE], keySet: { ...keySet, maximumWaitingCalls: 1 } },
     });
     using client = createRouterClient(pipe.client, { clock, credential });
     const errors = recordErrors(server);
@@ -4340,7 +4341,7 @@ test.describe('createRouterServer, credentials', () => {
     using router = createRouterServer(transport, {
       clock,
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keys: [KEY, { ...KEY, issuer: otherIssuer }],
         verify: (carried) => {
           return Promise.resolve({ data: carried, id: carried });
@@ -4409,8 +4410,8 @@ test.describe('createRouterServer, credentials', () => {
           return Number(a) - Number(b);
         })
     ).toEqual([
-      [first, 5, { issuer: otherIssuer, scheme: CredentialScheme.JWT, sub: 'grace' }],
-      [first, 7, { id: ISSUER, scheme: CredentialScheme.ELSEWHERE }],
+      [first, 5, { issuer: otherIssuer, sub: 'grace' }],
+      [first, 7, { id: ISSUER }],
     ]);
 
     // ending refuses no credential: one that still holds opens its session anew
@@ -4441,7 +4442,7 @@ test.describe('createRouterServer, credentials', () => {
     const { deliver, sent, transport } = createScriptedTransport({ clock });
     using router = createRouterServer(transport, {
       clock,
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     const errors = recordErrors(router);
     const subscribing = subscribingOf(1);
@@ -4480,8 +4481,8 @@ test.describe('createRouterServer, credentials', () => {
 test.describe('createRouterServer, the session a filter reads', () => {
   const MINUTE = 60_000;
   const ELSEWHERE = Object.freeze({ scheme: CredentialScheme.ELSEWHERE });
-  const GRACE = Object.freeze({ issuer: ISSUER, scheme: CredentialScheme.JWT, sub: 'grace' });
-  const ADA = Object.freeze({ id: 'ada', scheme: CredentialScheme.ELSEWHERE });
+  const GRACE = Object.freeze({ issuer: ISSUER, sub: 'grace' });
+  const ADA = Object.freeze({ id: 'ada' });
   const DESTINATION = 'https://device.example';
   const LATE_KID = 'set-2';
   const LATE_KEY: IJwtSetKey = { ...SET_KEY, jwk: { ...SET_KEY.jwk, kid: LATE_KID } };
@@ -4542,7 +4543,7 @@ test.describe('createRouterServer, the session a filter reads', () => {
     const router = createRouterServer(scripted.transport, {
       clock,
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keys: [KEY],
         keySet,
         verify: (carried) => {
@@ -5165,7 +5166,7 @@ test.describe('createRouterServer, the session a filter reads', () => {
   test('reads a session given to subscribe that its router did not resolve as it was given, a call it takes later giving the data', async () => {
     const { deliver, open, transport } = createScriptedTransport();
     using router = createRouterServer(transport, {
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     const handed = Promise.withResolvers<IRequestResolverProps<Handle>>();
     const end = Math.floor(Date.now() / 1_000) * 1_000 + 3_600_000;
@@ -5225,7 +5226,7 @@ test.describe('createRouterServer, the session a filter reads', () => {
   test('leaves out a role withdrawn while its token still holds, once the hook and the filter read it withdrawn', async () => {
     const { deliver, sent, transport } = createScriptedTransport();
     using router = createRouterServer(transport, {
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     const services = createServiceManager(router);
     const withdrawn = new Set<unknown>();
@@ -5619,7 +5620,7 @@ test.describe('createRouterServer, relaying', () => {
     const { asks, keySet } = createKeySet();
     using router = createRouterServer(legA.transport, {
       clock,
-      credentials: { audience: AUDIENCE, keySet: { ...keySet, maximumWaitingCalls: 1 } },
+      credentials: { audiences: [AUDIENCE], keySet: { ...keySet, maximumWaitingCalls: 1 } },
       relay: { ...admitting, verifies: true },
     });
     using behind = createDevice({ clock });
@@ -7519,7 +7520,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
 
   test("tells each access it refuses, its stage, its code, its reason and what was called, with the connection and the request's address and port, never the credential", async () => {
     const { errors, send, sent, told } = createRefusing({
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     const token = 'eyJ.not.a-token';
 
@@ -7586,7 +7587,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
       const isSet = Array.isArray(audience);
       const { open, router, send, told } = createRefusing({
         clock,
-        credentials: { audience: isSet ? audience[0] : audience, keys },
+        credentials: { audiences: isSet ? audience.slice(0, 1) : [audience], keys },
         ...(isSet ? { relay: { beforeRoute: admitsAll, verifies: true } } : {}),
       });
 
@@ -7635,6 +7636,70 @@ test.describe('createRouterServer, the accesses it refuses', () => {
 
   test("tells each credential refused by the reason spec/vectors.json's credentialRefusals gives it", async () => {
     for (const { code, name, reason, scheme, situation } of VECTORS.credentialRefusals) {
+      if (situation.startsWith('authentication-')) {
+        const clock = createTestClock(NOW);
+        const procedure = { ...echo, procedureId: 1, procedureName: 'authenticate', serviceId: 0 };
+        const { router, send, sent, told } = createRefusing({
+          clock,
+          credentials: {
+            audiences: ['api'],
+            verifyAccessToken: (token) => {
+              if (situation === 'authentication-makes-none') {
+                return Promise.resolve(undefined);
+              }
+
+              return Promise.resolve({
+                aud: situation === 'authentication-other-audience' ? 'other' : 'api',
+                exp: NOW / 1_000 + (situation === 'authentication-end-come' ? 0 : 60),
+                iss: ISSUER,
+                sub: token,
+              });
+            },
+          },
+          sessionTokenOf: () => {
+            return situation === 'authentication-application-session' ? TOKEN : undefined;
+          },
+        });
+        const sendAuthentication = (callId: number, token: string) => {
+          send(requestOf(callId, { payload: authenticationOf(token), procedure }));
+        };
+
+        if (situation === 'authentication-as-another') {
+          sendAuthentication(3, 'grace');
+          await expect
+            .poll(() => {
+              return answersOf(sent).map((answer) => {
+                return answer.slice(0, 3);
+              });
+            })
+            .toEqual([[first, 'result', 3]]);
+        }
+
+        sendAuthentication(1, 'ada');
+        await expect
+          .poll(
+            () => {
+              return told.length;
+            },
+            { message: name }
+          )
+          .toBe(1);
+        expect(answersOf(sent).at(-1), name).toEqual([first, 'failure', 1, code]);
+        expect(told, name).toEqual([
+          {
+            ...FROM,
+            code,
+            connectionHandle: first,
+            procedureId: 1,
+            reason,
+            serviceId: 0,
+            stage: 'credential',
+          },
+        ]);
+        router[Symbol.dispose]();
+        continue;
+      }
+
       // * the scheme the entry names, a name or a number to come, as the C# side reads it
       const credentialScheme = typeof scheme === 'number' ? scheme : CredentialScheme[scheme];
       const clock = createTestClock(NOW);
@@ -7672,7 +7737,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
         'nothing-carried': ELSEWHERE,
         'scheme-to-come': { bytes: new Uint8Array(0), scheme: credentialScheme },
         'verifier-makes-none': ELSEWHERE,
-      }[situation];
+      }[situation as Exclude<typeof situation, `authentication-${string}`>];
 
       send(
         requestOf(1, { credential }),
@@ -7780,7 +7845,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
       },
       clock,
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keySet: { ...keySet, maximumWaitingCalls: 1 },
         verify: () => {
           return Promise.reject(new Error('the verifier fails'));
@@ -7834,7 +7899,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
     const { errors, send, sent } = createRefusing({
       clock: createTestClock(NOW),
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keys: [
           {
             algorithm: 'ES256',
@@ -8180,7 +8245,7 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
     const started = clock.Date.now();
     const router = createRouterServer(transport, {
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keys: [KEY],
         verify: (carried) => {
           const [id = '', end] = carried.split(':');
@@ -8279,7 +8344,7 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
       await settle();
 
       if (isEnded) {
-        await router.endSession({ id: 'ada', scheme: CredentialScheme.ELSEWHERE });
+        await router.endSession({ id: 'ada' });
         control.refuses = (delay) => {
           return delay === 61_000;
         };

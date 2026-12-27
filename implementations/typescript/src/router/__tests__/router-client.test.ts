@@ -1262,7 +1262,7 @@ test.describe('createRouterClient', () => {
       }).toThrow(/limits do not hold together/);
       expect(() => {
         return createRouterClient(transport, {
-          credentials: { audience: 'https://bead.example', keys: [key] },
+          credentials: { audiences: ['https://bead.example'], keys: [key] },
           limits,
         });
       }).toThrow(/limits do not hold together/);
@@ -1295,7 +1295,7 @@ test.describe('createRouterClient', () => {
         }).toThrow(ProgrammerError);
 
         using router = createRouterClient(transport, {
-          credentials: { ...credentials, audience: 'https://bead.example' },
+          credentials: { ...credentials, audiences: ['https://bead.example'] },
         });
 
         expect(router.credential).toBeUndefined();
@@ -3113,7 +3113,7 @@ test.describe('createRouterClient', () => {
           {
             data: { sub: 'ada' },
             end: undefined,
-            identifier: { id: 'ada', scheme: CredentialScheme.ELSEWHERE },
+            identifier: { id: 'ada' },
           },
         ],
       ]);
@@ -4899,4 +4899,37 @@ test('answers the command its server asks it on an even call id', async () => {
   );
   expect(received).toEqual([2]);
   expect(reports).toEqual([]);
+});
+
+test('asks for no token over a transport that leaves the machine in the clear (spec 13.14.9)', async () => {
+  const clock = createTestClock();
+  const { sent, transport } = createScriptedTransport({ clock, isSecure: false });
+  let asks = 0;
+  using client = createRouterClient(transport, {
+    accessToken: () => {
+      asks += 1;
+
+      return 'ada';
+    },
+  });
+
+  await expect(
+    client.request(new Uint8Array(), { options: { timeout: 5_000 }, procedure: ECHO })
+  ).rejects.toMatchObject({
+    code: ProtocolCode.DESTINATION_UNREACHABLE,
+  });
+  await clock.tickAsync(14_000);
+  expect(asks).toBe(0);
+  expect(sent).toEqual([]);
+});
+
+test("refuses an access token's function beside a default credential", () => {
+  expect(() => {
+    return createRouterClient(createScriptedTransport().transport, {
+      accessToken: () => {
+        return 'ada';
+      },
+      credential: JWT,
+    });
+  }).toThrow('a client is given an accessToken or a default credential, never both');
 });
