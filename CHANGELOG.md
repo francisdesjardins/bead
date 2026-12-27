@@ -61,6 +61,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- An AMQP 1.0 adapter reports its link down from the stop's call. Deliveries it handed on still
+  count as unsettled until they settle or their link ends.
 - On the C# and Rust sides, an in-memory connect under way no longer opens once its client's dispose
   was called. Disposing a client with no open or closing connection ends its transport within the
   call.
