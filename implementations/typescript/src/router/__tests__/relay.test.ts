@@ -2,6 +2,8 @@ import { once } from 'node:events';
 import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect, test } from '@playwright/test';
+import { createServer as createBeadServer } from '../../server';
+import { createTestClock } from '../../transport/__tests__/fixtures';
 import { createHTTPTransportClient } from '../../http/http-transport-client';
 import { createMemoryTransportClient } from '../../memory/memory-transport-client';
 import { createMemoryTransportServer } from '../../memory/memory-transport-server';
@@ -875,6 +877,87 @@ test.describe('createRelay, over HTTP', () => {
       listener.close();
     }
   });
+});
+
+test("lends its connection's session to a call it forwards after a call of its own alone (spec 14.7)", async () => {
+  const clock = createTestClock();
+  const issuer = 'https://issuer.example';
+  const procedure = { procedureId: 1, procedureName: 'session', serviceId: 2, serviceRevision: 1 };
+  const serializer = {
+    decode: (data: Uint8Array) => {
+      return new TextDecoder().decode(data);
+    },
+    encode: (value: string) => {
+      return new TextEncoder().encode(value);
+    },
+  };
+  let asks = 0;
+  const atDestination = createMemoryTransportServer({ clock });
+  await using destination = createBeadServer(
+    { transport: atDestination },
+    {
+      credentials: {
+        audiences: ['api'],
+        verifyAccessToken: (token) => {
+          expect(token).toBe('relay');
+
+          return { aud: 'api', exp: clock.Date.now() / 1000 + 600, iss: issuer, sub: token };
+        },
+      },
+    }
+  );
+  destination.services.getRequestResolver(procedure, { serializer })(({ session }, respond) => {
+    const person = (session?.data as { sub?: string } | undefined)?.sub;
+
+    return respond(person ?? 'nobody');
+  });
+  await atDestination.start();
+  await using toDestination = createMemoryTransportClient({ clock });
+  using legB = createRouterClient(toDestination, {
+    accessToken: () => {
+      asks += 1;
+
+      return 'relay';
+    },
+  });
+  await toDestination.connect({ server: atDestination });
+
+  const atRelay = createMemoryTransportServer({ clock });
+  await using relaying = createBeadServer(
+    { transport: atRelay },
+    { relay: { beforeRoute: shareLegBSession } }
+  );
+  relaying.router.registerDestination(legB, { destinationId: 7 });
+  await atRelay.start();
+  await using toRelay = createMemoryTransportClient({ clock });
+  using legA = createRouterClient(toRelay);
+  await toRelay.connect({ server: atRelay });
+  const connection = atRelay.clients[0]!.connectionHandle;
+  relaying.sessions.set(relaying.sessions.create(connection));
+
+  const forwarded = async () => {
+    const { payload } = await legA.request(new Uint8Array(), {
+      options: { destinationId: 7, timeout: 5_000 },
+      procedure,
+    });
+
+    return serializer.decode(payload);
+  };
+
+  expect(await forwarded()).toBe('nobody');
+  expect(asks).toBe(0);
+  const own = await legB.request(new Uint8Array(), {
+    options: { timeout: 5_000 },
+    procedure,
+  });
+  expect(serializer.decode(own.payload)).toBe('relay');
+  expect(await forwarded()).toBe('relay');
+  await destination.router.endSession({ issuer, sub: 'relay' });
+  expect(await forwarded()).toBe('nobody');
+  await toDestination.reconnect();
+  expect(await forwarded()).toBe('nobody');
+  await clock.tickAsync(14_000);
+  expect(asks).toBe(1);
 });
 
 test.describe('createRelay', () => {

@@ -345,6 +345,159 @@ async fn keeps_the_default_jwt_a_client_presents_through_a_relay_whose_before_ro
     behind.dispose().await;
 }
 
+// spec 14.7
+#[tokio::test]
+async fn lends_its_connections_session_to_a_call_it_forwards_after_a_call_of_its_own_alone() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::client::ClientOptions;
+    use crate::credentials::{
+        AccessTokenVerifier, Credentials, authenticating::AccessTokenProvider,
+    };
+    use crate::envelope::payloads::TextCodec;
+    use crate::router::relay::DestinationOptions;
+    use crate::router::types::{ResolvedRequestOptions, RouterRequest, SessionIdentifier};
+    use crate::server::ServerOptions;
+    use crate::service::manager::{RequestResolverDependencies, Response};
+    use crate::transport::TransportClientReconnectOptions;
+
+    const ISSUER: &str = "https://issuer.example";
+    let start = super::super::january_first();
+    let expiry = crate::runtime::clock::milliseconds_since_epoch(start) / 1_000 + 600;
+    let asks = Arc::new(AtomicUsize::new(0));
+    let asking = Arc::clone(&asks);
+    let leg_b = Pair::connected(
+        start,
+        &PairOptions {
+            server: Some(ServerOptions {
+                credentials: Some(Credentials {
+                    audiences: vec!["api".to_owned()],
+                    verify_access_token: Some(AccessTokenVerifier::new(
+                        move |token, _| async move {
+                            assert_eq!(token, "relay");
+
+                            Ok(Some(
+                                json!({ "aud": "api", "exp": expiry, "iss": ISSUER, "sub": token }),
+                            ))
+                        },
+                    )),
+                    ..Credentials::default()
+                }),
+                ..ServerOptions::default()
+            }),
+            client: Some(ClientOptions {
+                access_token: Some(AccessTokenProvider::new(move |_| {
+                    asking.fetch_add(1, Ordering::Relaxed);
+
+                    async { Ok("relay".to_owned()) }
+                })),
+                ..ClientOptions::default()
+            }),
+        },
+    )
+    .await
+    .expect("leg B connected");
+    leg_b
+        .server
+        .services()
+        .get_request_resolver(
+            &echo(),
+            RequestResolverDependencies::new(TextCodec, TextCodec),
+        )
+        .expect("a resolver")
+        .on(Arc::new(|request, response: Response<TextCodec>| {
+            let session = request
+                .session
+                .as_ref()
+                .and_then(|session| session.data.as_ref());
+            let person = session
+                .and_then(|data| data["sub"].as_str())
+                .unwrap_or("nobody");
+
+            response.answer(person.to_owned())
+        }))
+        .expect("registered");
+
+    let leg_a = Pair::connected(
+        start,
+        &PairOptions {
+            server: Some(ServerOptions {
+                relay: Some(RelayOptions {
+                    before_route: Some(crate::share_leg_b_session()),
+                    ..RelayOptions::default()
+                }),
+                ..ServerOptions::default()
+            }),
+            ..PairOptions::default()
+        },
+    )
+    .await
+    .expect("leg A connected");
+    leg_a
+        .server
+        .router()
+        .register_destination(
+            leg_b.client.router().as_relay_target(),
+            &DestinationOptions {
+                destination_id: Some(7),
+                ..DestinationOptions::default()
+            },
+        )
+        .expect("the destination");
+    let sessions = leg_a.server.sessions();
+    let own = sessions.create(Arc::clone(&leg_a.connection_handle));
+    sessions
+        .set(own)
+        .unwrap()
+        .await
+        .expect("requester's session");
+
+    let mut options = ResolvedRequestOptions::new(Duration::from_secs(5));
+    options.destination_id = Some(7);
+    let forwarded = || {
+        leg_a
+            .client
+            .router()
+            .request(Bytes::new(), RouterRequest::new(echo(), &options))
+            .expect("relayed")
+    };
+    assert_eq!(answered(forwarded()).await.unwrap().payload, "nobody");
+    assert_eq!(asks.load(Ordering::Relaxed), 0);
+    let own = leg_b
+        .client
+        .router()
+        .request(
+            Bytes::new(),
+            RouterRequest::new(echo(), &ResolvedRequestOptions::new(Duration::from_secs(5))),
+        )
+        .expect("the relay's own call");
+    assert_eq!(answered(own).await.unwrap().payload, "relay");
+    assert_eq!(answered(forwarded()).await.unwrap().payload, "relay");
+    leg_b
+        .server
+        .router()
+        .end_session(SessionIdentifier::Sub {
+            issuer: ISSUER.to_owned(),
+            sub: "relay".to_owned(),
+        })
+        .await;
+    assert_eq!(answered(forwarded()).await.unwrap().payload, "nobody");
+    leg_b
+        .client
+        .reconnect(&TransportClientReconnectOptions::default())
+        .unwrap()
+        .await
+        .unwrap();
+    assert_eq!(answered(forwarded()).await.unwrap().payload, "nobody");
+    leg_b.clock.advance(Duration::from_secs(14)).await;
+    assert_eq!(asks.load(Ordering::Relaxed), 1);
+
+    leg_a.client.dispose().await.unwrap();
+    leg_a.server.dispose().await.unwrap();
+    leg_b.client.dispose().await.unwrap();
+    leg_b.server.dispose().await.unwrap();
+}
+
 #[tokio::test]
 async fn answers_a_jwt_past_the_calls_its_key_set_lets_wait_capacity_exceeded_at_its_first_step_reporting_nothing_as_a_relay_that_verifies()
  {

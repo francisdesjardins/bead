@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Bead.Tests;
 
 /// <summary>
@@ -388,6 +390,87 @@ public sealed partial class RouterServerTests
         Assert.Empty(withdrawn);
         Assert.Equal(credential, requester.Credential);
         Assert.Empty(device.Pipe.ClientSent);
+    }
+
+    // spec 14.7
+    [Fact]
+    public async Task Lends_its_connections_session_to_a_call_it_forwards_after_a_call_of_its_own_alone()
+    {
+        var asks = 0;
+        await using var transport = new MemoryTransportServer(new MemoryTransportServerOptions { Clock = _time });
+        await using var destination = new Server<string>(transport, new ServerOptions
+        {
+            Credentials = new Credentials
+            {
+                Audiences = ["api"],
+                VerifyAccessToken = (token, _) =>
+                {
+                    Assert.Equal("relay", token);
+
+                    return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
+                    {
+                        aud = "api",
+                        exp = _time.GetUtcNow().ToUnixTimeSeconds() + 600,
+                        iss = Issuer,
+                        sub = token,
+                    }));
+                },
+            },
+        });
+        destination.Services.GetRequestResolver(Echo, new RequestResolverDependencies<string, string> { Serializer = Text })((request, response) =>
+        {
+            var person = request.Session?.Data is JsonElement claims ? claims.GetProperty("sub").GetString() : null;
+
+            return response.Answer(person ?? "nobody");
+        });
+        await transport.Start();
+        await using var outbound = new MemoryTransportClient(new MemoryTransportClientOptions { Clock = _time });
+        using var legB = new RouterClient(outbound, new RouterClientOptions
+        {
+            AccessToken = (_) =>
+            {
+                Interlocked.Increment(ref asks);
+
+                return ValueTask.FromResult<string?>("relay");
+            },
+        });
+        await outbound.Connect(new MemoryTransportClientConnectOptions { Server = transport });
+        var legA = new Pipe(First, null) { Clock = _time, IsSecure = true };
+        using var relaying = new RouterServer(legA.Server, new RouterServerOptions
+        {
+            Relay = new RelayOptions { BeforeRoute = destination.ShareLegBSession },
+            SessionOf = (request, _) =>
+            {
+                return ValueTask.FromResult(CallSession.ConnectionSessionOf(request.Header.Credential, (Token, "requester")));
+            },
+        });
+        using var requester = new RouterClient(legA.Client, new RouterClientOptions());
+        relaying.RegisterDestination(legB, new DestinationOptions { DestinationId = 7 });
+        legA.Open();
+
+        Assert.Equal("nobody", await Forwarded());
+        Assert.Equal(0, asks);
+        var own = await legB.Request(ReadOnlyMemory<byte>.Empty, new RouterRequest(Echo, new ResolvedRequestOptions { Timeout = Patience }))
+            .WaitAsync(Patience, Cancelled);
+        Assert.Equal("relay", Text.Decode(own.Payload));
+        Assert.Equal("relay", await Forwarded());
+        await destination.Router.EndSession(new SessionIdentifier { Issuer = Issuer, Sub = "relay" });
+        Assert.Equal("nobody", await Forwarded());
+        await outbound.Reconnect();
+        Assert.Equal("nobody", await Forwarded());
+        _time.Advance(TimeSpan.FromSeconds(14));
+        Assert.Equal(1, asks);
+
+        async Task<string> Forwarded()
+        {
+            var answer = await requester.Request(ReadOnlyMemory<byte>.Empty, new RouterRequest(Echo, new ResolvedRequestOptions
+            {
+                DestinationId = 7,
+                Timeout = Patience,
+            })).WaitAsync(Patience, Cancelled);
+
+            return Text.Decode(answer.Payload);
+        }
     }
 
     [Fact]
