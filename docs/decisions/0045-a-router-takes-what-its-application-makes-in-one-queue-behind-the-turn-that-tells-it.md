@@ -283,7 +283,7 @@ handle's mark, set at once, and the state's is set first in the job the dispose 
 | ----------------------- | ----------------- | ------------------- | ------------- |
 | A call's signal         | `Disposal::watch` | `createCallSignals` | `CallSignals` |
 
-The handle's mark follows the signal until its turn. The first mark stands.
+Until a waiting call's turn, the first mark stands. A signal that ended first fails the call as cancelled. A dispose marked first fails the call as disposed.
 
 **The conformance.** Four conversations of `spec/conversations.json` carry a `listener`,
 `{"telling": "report" | "read" | "activity", "command": "clock"}`, the corpus's scripted listeners: the

@@ -341,6 +341,8 @@ session is kept and be answered once it is not: the application ended it, or its
 went. If that call subscribes, the session takes its credential's own end, whatever later end was
 kept before.
 
+A call that runs in its connection's session has no credential to open it anew. Answered once that session ended, it gets its answer, then `SESSION_REQUIRED` where the answer subscribed it (spec 13.6).
+
 **A right is withdrawn by the application's own admission, then by the session's end.** A token that
 says `admin` for 24 hours gives that role to a filter until it ends, though each later token of its
 session is shorter and lacks it. To withdraw the role sooner, an application acts twice:

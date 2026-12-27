@@ -18,6 +18,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** a call that opens a subscription, answered once its connection's session
+  ended, gets its answer and then the failure `SESSION_REQUIRED` that ends the subscription
+  (spec 13.6).
 - **Breaking:** a server tells each connection's session events in order. Each event reaches
   every listener registered when its telling starts before the next event is told.
 - **Breaking:** a call runs in the session its message came in. `requireSession` admits a call
