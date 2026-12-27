@@ -645,11 +645,17 @@ fn arm(state: &mut ClientState, wait: Duration) {
         timer.cancel();
     }
 
-    match state
-        .core
-        .after(wait.max(SHORTEST_WAIT), |state: &mut ClientState| {
+    let delay = wait.max(SHORTEST_WAIT);
+    let due = state.core.now().saturating_add(delay);
+    if of(state).ends_at.is_none_or(|end| due >= end) {
+        return;
+    }
+
+    match state.core.after(delay, |state: &mut ClientState| {
+        if is_held(state) {
             start(state, true);
-        }) {
+        }
+    }) {
         Ok(timer) => of(state).timer = Some(timer),
         Err(error) => state.report_error(&RouterError::Other(Arc::new(error))),
     }

@@ -126,7 +126,15 @@ const fed = async (
             ? undefined
             : {
                 aud: 'api',
-                exp: wall() / 1000 + (token === 'long' ? 3_600 : token === 'short' ? 240 : 600),
+                exp:
+                  wall() / 1000 +
+                  (token === 'long'
+                    ? 3_600
+                    : token === 'short'
+                      ? 240
+                      : token === 'brief'
+                        ? 5
+                        : 600),
                 iss: ISSUER,
                 sub: token === 'slow' || token.endsWith('.private') ? 'ada' : token,
               };
@@ -1056,6 +1064,51 @@ test('drops what its verifier settles to once its connection closed', async () =
   } finally {
     release.resolve();
   }
+});
+
+test('asks again after an ask that failed or gave the token in force, and times none past the end (spec 13.14.5)', async () => {
+  const clock = createTestClock();
+  const told: boolean[] = [];
+  const checked: string[] = [];
+  const pair = await fed(
+    ({ refresh }) => {
+      told.push(refresh);
+      if (told.length === 2) {
+        throw new Error('the issuer did not answer');
+      }
+
+      return 'brief';
+    },
+    clock,
+    {
+      onVerify: (token) => {
+        checked.push(token);
+      },
+    }
+  );
+  await using client = pair.client;
+  await using _server = pair.server;
+
+  expect(await pair.ask()).toBe('brief');
+  await clock.tickAsync(2_499);
+  expect(told).toEqual([false]);
+  await clock.tickAsync(1);
+  expect(told).toEqual([false, true]);
+  await clock.tickAsync(1_249);
+  expect(told).toEqual([false, true]);
+  await clock.tickAsync(1);
+  expect(told).toEqual([false, true, true]);
+  await clock.tickAsync(999);
+  expect(told).toEqual([false, true, true]);
+  await clock.tickAsync(1);
+  expect(told).toEqual([false, true, true, true]);
+  expect(client.transport.isOpen()).toBe(true);
+  expect(checked).toEqual(['brief']);
+
+  await clock.tickAsync(74_250);
+  expect(told).toEqual([false, true, true, true]);
+  expect(checked).toEqual(['brief']);
+  expect(client.transport.isOpen()).toBe(true);
 });
 
 test('leaves its connection anonymous when its function gives none, and asks again on the next connection (spec 13.14.7)', async () => {

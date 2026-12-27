@@ -137,15 +137,19 @@ export const createAuthenticating = ({
   const arm = (wait: number): void => {
     clock.clearTimeout(timer);
     timer = undefined;
+    const delay = Math.ceil(Math.max(SHORTEST_WAIT, wait));
+
+    if (clock.performance.now() + delay >= endsAt) {
+      return;
+    }
 
     try {
-      timer = clock.setTimeout(
-        () => {
-          timer = undefined;
+      timer = clock.setTimeout(() => {
+        timer = undefined;
+        if (isHeld()) {
           void start(true);
-        },
-        Math.ceil(Math.max(SHORTEST_WAIT, wait))
-      );
+        }
+      }, delay);
     } catch (reason) {
       report(reason);
     }

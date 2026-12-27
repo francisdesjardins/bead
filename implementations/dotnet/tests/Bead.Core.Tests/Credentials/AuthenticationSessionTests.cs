@@ -363,6 +363,7 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
                 ["exp"] = _clock.GetUtcNow().ToUnixTimeSeconds() + (token switch
                 {
                     "long" => 3_600,
+                    "brief" => 5,
                     "short" => 240,
                     _ => 600,
                 }),
@@ -1055,6 +1056,61 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         }
     }
 
+    // spec 13.14.5
+    [Fact]
+    public async Task Asks_again_after_an_ask_that_failed_or_gave_the_token_in_force_and_times_none_past_the_end()
+    {
+        var clock = new FakeTimeProvider();
+        _clock.Source = clock;
+        using var finished = new SemaphoreSlim(0);
+        var timing = new WatchingRenewals(clock, finished);
+        var told = new ConcurrentQueue<bool>();
+        _checked = new ConcurrentQueue<string>();
+        var asks = 0;
+        await using var client = await Connected(timing, new ClientOptions
+        {
+            AccessToken = (request) =>
+            {
+                told.Enqueue(request.Refresh);
+                if (Interlocked.Increment(ref asks) == 2)
+                {
+                    throw new IOException("the issuer did not answer");
+                }
+
+                return ValueTask.FromResult<string?>("brief");
+            },
+        });
+        timing.Watches = true;
+        var ask = client.Services.GetRequest(WhoAmI, new RequestDependencies<string, string> { Serializer = Utf8 });
+
+        Assert.Equal("brief", await ask("", new RequestOptions { Timeout = TimeSpan.FromSeconds(20) }));
+        Assert.True(await finished.WaitAsync(Patience, Cancelled));
+        clock.Advance(TimeSpan.FromMilliseconds(2_499));
+        Assert.Equal([false], told.ToArray());
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.True(await finished.WaitAsync(Patience, Cancelled));
+        Assert.Equal([false, true], told.ToArray());
+        clock.Advance(TimeSpan.FromMilliseconds(1_249));
+        Assert.Equal([false, true], told.ToArray());
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.True(await finished.WaitAsync(Patience, Cancelled));
+        Assert.Equal([false, true, true], told.ToArray());
+        clock.Advance(TimeSpan.FromMilliseconds(999));
+        Assert.Equal([false, true, true], told.ToArray());
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.True(await finished.WaitAsync(Patience, Cancelled));
+        Assert.Equal([false, true, true, true], told.ToArray());
+        Assert.Equal(["brief"], _checked.ToArray());
+        Assert.Equal(
+            [TimeSpan.FromMilliseconds(2_500), TimeSpan.FromMilliseconds(1_250), TimeSpan.FromSeconds(1)],
+            timing.Renewals.ToArray());
+
+        clock.Advance(TimeSpan.FromMilliseconds(74_250));
+        Assert.Equal([false, true, true, true], told.ToArray());
+        Assert.Equal(["brief"], _checked.ToArray());
+        Assert.True(client.Transport.IsOpen);
+    }
+
     // spec 13.14.7
     [Fact]
     public async Task Leaves_its_connection_anonymous_when_its_function_gives_none_and_asks_again_on_the_next_connection()
@@ -1211,6 +1267,68 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         for (var waited = 0; !Told().Contains(what) && waited < 200; waited++)
         {
             await Task.Delay(5, Cancelled);
+        }
+    }
+
+    private sealed class WatchingRenewals(FakeTimeProvider clock, SemaphoreSlim finished) : TimeProvider
+    {
+        public bool Watches { get; set; }
+
+        public ConcurrentQueue<TimeSpan> Renewals { get; } = new();
+
+        public override long TimestampFrequency
+        {
+            get
+            {
+                return clock.TimestampFrequency;
+            }
+        }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            return clock.GetUtcNow();
+        }
+
+        public override long GetTimestamp()
+        {
+            return clock.GetTimestamp();
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = clock.CreateTimer(callback, state, dueTime, period);
+            if (Watches && dueTime == TimeSpan.FromSeconds(10))
+            {
+                return new WatchingAsk(timer, finished);
+            }
+
+            if (Watches && dueTime >= TimeSpan.FromSeconds(1) && dueTime <= TimeSpan.FromSeconds(3))
+            {
+                Renewals.Enqueue(dueTime);
+            }
+
+            return timer;
+        }
+    }
+
+    private sealed class WatchingAsk(ITimer timer, SemaphoreSlim finished) : ITimer
+    {
+        public bool Change(TimeSpan dueTime, TimeSpan period)
+        {
+            return timer.Change(dueTime, period);
+        }
+
+        public void Dispose()
+        {
+            timer.Dispose();
+            finished.Release();
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Dispose();
+
+            return ValueTask.CompletedTask;
         }
     }
 
