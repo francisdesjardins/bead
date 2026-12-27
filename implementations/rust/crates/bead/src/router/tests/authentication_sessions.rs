@@ -12,13 +12,15 @@ use tokio::sync::{Notify, Semaphore};
 use crate::client::ClientOptions;
 use crate::credentials::authenticating::AccessTokenProvider;
 use crate::credentials::{AccessTokenVerifier, Credentials};
+use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions};
 use crate::envelope::constants::{ProcedureKind, ProtocolCode};
 use crate::envelope::payloads::TextCodec;
 use crate::failures::errors::CallError;
 use crate::failures::failure::Failure;
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::types::{
-    RequestCredential, ResolvedRequestOptions, RouterRequest, SessionIdentifier, Subscriber,
+    RequestCredential, ResolvedRequestOptions, RouterLimitsOptions, RouterRequest,
+    SessionIdentifier, Subscriber,
 };
 use crate::runtime::clock::SharedClock;
 use crate::server::ServerOptions;
@@ -96,6 +98,8 @@ async fn fed(provider: impl Into<Option<AccessTokenProvider>>, waits: bool) -> F
 struct FeedOptions {
     first_in_round: Option<Arc<Semaphore>>,
     checked: Option<Told>,
+    maximum_answering_calls: Option<u64>,
+    registry: Option<MetricsRegistry>,
 }
 
 async fn fed_with_order(
@@ -110,6 +114,13 @@ async fn fed_with_order(
     let start = crate::runtime::clock::milliseconds_since_epoch(new_year()) / 1000;
 
     client.access_token = provider.into();
+    client.limits = feed_options
+        .maximum_answering_calls
+        .map(|maximum| RouterLimitsOptions {
+            maximum_answering_calls: Some(maximum),
+            ..RouterLimitsOptions::default()
+        });
+    client.metrics_registry = feed_options.registry.clone();
     credentials.audiences = vec!["api".to_owned()];
     let first_in_round = feed_options.first_in_round.clone();
     let checked = feed_options.checked.clone();
@@ -1317,6 +1328,198 @@ async fn tells_its_function_for_a_call_that_a_kept_token_will_not_do_once_a_minu
             "refused", "refused", "refused", "refused", "refused", "ada", "refused", "refused"
         ]
     );
+}
+
+// spec 13.14.2
+#[tokio::test]
+async fn counts_a_call_and_its_duration_from_the_turn_it_is_made_its_wait_in_it() {
+    let registry = MetricsRegistry::new(&MetricsRegistryOptions::default()).unwrap();
+    let supplied = Arc::new(Semaphore::new(0));
+    let supplying = Arc::clone(&supplied);
+    let feed = fed_with_order(
+        AccessTokenProvider::new(move |_| {
+            let supplying = Arc::clone(&supplying);
+
+            async move {
+                supplying.acquire().await.unwrap().forget();
+                Ok("ada".to_owned())
+            }
+        }),
+        false,
+        &FeedOptions {
+            registry: Some(registry.clone()),
+            ..FeedOptions::default()
+        },
+    )
+    .await;
+    let request = feed
+        .pair
+        .client
+        .services()
+        .get_request(&whoami(), RequestDependencies::new(TextCodec, TextCodec))
+        .expect("declared");
+    let waiting = crate::testing::spawn(
+        request
+            .call(String::new(), &RequestOptions::default())
+            .expect("started"),
+    );
+    settled(&feed).await;
+    assert!(
+        registry
+            .exposition()
+            .text
+            .contains("bead_client_call_started_total{rpc_method=\"1/whoami\"} 1\n")
+    );
+    feed.pair.clock.advance(Duration::from_millis(300)).await;
+    supplied.add_permits(1);
+    settled(&feed).await;
+    assert_eq!(waiting.await.unwrap().unwrap(), "ada");
+    assert!(registry.exposition().text.contains(
+        "rpc_client_call_duration_seconds_sum{rpc_system_name=\"bead\",rpc_method=\"1/whoami\",rpc_status_code=\"OK\"} 0.3\n"
+    ));
+
+    reconnect(&feed).await;
+    let expired = crate::testing::spawn(
+        request
+            .call(
+                String::new(),
+                &RequestOptions {
+                    timeout: Some(Duration::from_millis(200)),
+                    ..RequestOptions::default()
+                },
+            )
+            .expect("started"),
+    );
+    settled(&feed).await;
+    feed.pair.clock.advance(Duration::from_millis(200)).await;
+    settled(&feed).await;
+    assert!(matches!(
+        expired.await.unwrap(),
+        Err(CallError::TimedOut(_))
+    ));
+    assert!(registry.exposition().text.contains(
+        "bead_client_call_handled_total{rpc_method=\"1/whoami\",error_type=\"timeout\",rpc_status_code=\"timeout\"} 1\n"
+    ));
+    supplied.add_permits(1);
+    settled(&feed).await;
+}
+
+// spec 13.14.2
+#[tokio::test]
+async fn counts_the_calls_that_wait_against_those_made_after_them_and_never_against_the_authentication()
+ {
+    for public_calls in [0, 1, 2] {
+        let limit = if public_calls == 0 { 4 } else { 2 };
+        let supplied = Arc::new(Notify::new());
+        let supplying = Arc::clone(&supplied);
+        let asks = Arc::new(AtomicUsize::new(0));
+        let asking = Arc::clone(&asks);
+        let feed = fed_with_order(
+            AccessTokenProvider::new(move |_| {
+                let supplying = Arc::clone(&supplying);
+                asking.fetch_add(1, Ordering::Relaxed);
+
+                async move {
+                    supplying.notified().await;
+                    Ok("ada".to_owned())
+                }
+            }),
+            false,
+            &FeedOptions {
+                maximum_answering_calls: Some(limit),
+                ..FeedOptions::default()
+            },
+        )
+        .await;
+        let public = Procedure {
+            procedure_id: 3,
+            procedure_name: "public".to_owned(),
+            ..whoami()
+        };
+        let released = Arc::new(Semaphore::new(0));
+        let releasing = Arc::clone(&released);
+        let entered = Arc::new(AtomicUsize::new(0));
+        let entering = Arc::clone(&entered);
+        feed.pair
+            .server
+            .services()
+            .get_request_resolver(
+                &public,
+                RequestResolverDependencies::new(TextCodec, TextCodec),
+            )
+            .expect("made")
+            .on(Arc::new(move |_, response: Response<TextCodec>| {
+                let releasing = Arc::clone(&releasing);
+                entering.fetch_add(1, Ordering::Relaxed);
+
+                Box::pin(async move {
+                    releasing.acquire().await.unwrap().forget();
+                    response.answer("public".to_owned()).await
+                })
+            }))
+            .expect("declared");
+
+        let mut public_options = ResolvedRequestOptions::new(Duration::from_secs(5));
+        public_options.credential = Some(RequestCredential::None);
+        let underway: Vec<_> = (0..public_calls)
+            .map(|_| {
+                crate::testing::spawn(
+                    feed.pair
+                        .client
+                        .router()
+                        .request(
+                            Bytes::new(),
+                            RouterRequest::new(public.clone(), &public_options),
+                        )
+                        .expect("started"),
+                )
+            })
+            .collect();
+        settled(&feed).await;
+        assert_eq!(entered.load(Ordering::Relaxed), public_calls);
+
+        let options = ResolvedRequestOptions::new(Duration::from_secs(5));
+        let room = usize::try_from(limit).unwrap() - public_calls;
+        let accepted: Vec<_> = (0..room)
+            .map(|_| crate::testing::spawn(sent_request(&feed, &options)))
+            .collect();
+        let excess: Vec<_> = (0..if public_calls == 0 { 3 } else { 1 })
+            .map(|_| crate::testing::spawn(sent_request(&feed, &options)))
+            .collect();
+        settled(&feed).await;
+
+        for refused in excess {
+            assert!(refused.is_finished());
+            assert!(
+                matches!(refused.await.unwrap(), Err(CallError::Failure(failure))
+                if failure.code() == ProtocolCode::CAPACITY_EXCEEDED.get())
+            );
+        }
+        if room > 0 {
+            assert_eq!(asks.load(Ordering::Relaxed), 1);
+            supplied.notify_one();
+        }
+        settled(&feed).await;
+        for answered in accepted {
+            assert!(answered.is_finished());
+            assert_eq!(
+                answered.await.unwrap().unwrap().payload,
+                Bytes::from_static(b"ada")
+            );
+        }
+
+        released.add_permits(public_calls);
+        settled(&feed).await;
+        for public_call in underway {
+            assert_eq!(
+                public_call.await.unwrap().unwrap().payload,
+                Bytes::from_static(b"public")
+            );
+        }
+        feed.pair.clock.advance(Duration::from_secs(14)).await;
+        settled(&feed).await;
+        assert_eq!(asks.load(Ordering::Relaxed), usize::from(room > 0));
+    }
 }
 
 // spec 13.14.7

@@ -824,6 +824,126 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         Assert.Equal(["refused", "refused", "refused", "refused", "refused", "ada", "refused", "refused"], _checked.ToArray());
     }
 
+    // spec 13.14.2
+    [Fact]
+    public async Task Counts_a_call_and_its_duration_from_the_turn_it_is_made_its_wait_in_it()
+    {
+        var clock = new FakeTimeProvider();
+        var registry = new MetricsRegistry();
+        var supplied = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var client = await Connected(clock, new ClientOptions
+        {
+            AccessToken = (_) =>
+            {
+                asked.TrySetResult();
+
+                return new ValueTask<string?>(supplied.Task);
+            },
+            MetricsRegistry = registry,
+        });
+        var request = client.Services.GetRequest(WhoAmI, new RequestDependencies<string, string> { Serializer = Utf8 });
+
+        var waiting = request("", null);
+        Assert.Contains("bead_client_call_started_total{rpc_method=\"1/whoami\"} 1", MetricsTests.CountsOf(registry));
+        await asked.Task.WaitAsync(Patience, Cancelled);
+        clock.Advance(TimeSpan.FromMilliseconds(300));
+        supplied.SetResult("ada");
+        Assert.Equal("ada", await waiting.WaitAsync(Patience, Cancelled));
+        Assert.Contains("rpc_client_call_duration_seconds_sum{rpc_system_name=\"bead\",rpc_method=\"1/whoami\",rpc_status_code=\"OK\"} 0.3", MetricsTests.CountsOf(registry));
+
+        await client.Transport.Reconnect();
+        supplied = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var expired = request("", new RequestOptions { Timeout = TimeSpan.FromMilliseconds(200) });
+        await asked.Task.WaitAsync(Patience, Cancelled);
+        clock.Advance(TimeSpan.FromMilliseconds(200));
+        Assert.Same(expired, await Task.WhenAny(expired, Task.Delay(Patience, Cancelled)));
+        await Assert.ThrowsAsync<TimeoutException>(() => { return expired; });
+        Assert.Contains("bead_client_call_handled_total{rpc_method=\"1/whoami\",error_type=\"timeout\",rpc_status_code=\"timeout\"} 1", MetricsTests.CountsOf(registry));
+        supplied.TrySetResult("ada");
+    }
+
+    // spec 13.14.2
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Counts_the_calls_that_wait_against_those_made_after_them_and_never_against_the_authentication(int publicCalls)
+    {
+        var limit = publicCalls == 0 ? 4 : 2;
+        var clock = new FakeTimeProvider();
+        var supplied = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asks = 0;
+        var reached = 0;
+        var releasedByServer = new Procedure { ServiceId = 1, ServiceRevision = 1, ProcedureId = 3, ProcedureName = "public" };
+        _server.Services.GetRequestResolver(releasedByServer, new RequestResolverDependencies<string, string> { Serializer = Utf8 })(async (_, response) =>
+        {
+            if (Interlocked.Increment(ref reached) == publicCalls)
+            {
+                held.TrySetResult();
+            }
+
+            await released.Task;
+            await response.Answer("public");
+        });
+        await using var client = await Connected(clock, new ClientOptions
+        {
+            AccessToken = (_) =>
+            {
+                Interlocked.Increment(ref asks);
+                asked.TrySetResult();
+
+                return new ValueTask<string?>(supplied.Task);
+            },
+            Limits = RouterLimits.Default with { MaximumAnsweringCalls = limit },
+        });
+        var publicly = client.Services.GetRequest(releasedByServer, new RequestDependencies<string, string> { Serializer = Utf8 });
+        var publicAnswers = Task.WhenAll(Enumerable.Range(0, publicCalls).Select((_) =>
+        {
+            return publicly("", new RequestOptions { Credential = Credential.None });
+        }));
+        var request = client.Services.GetRequest(WhoAmI, new RequestDependencies<string, string> { Serializer = Utf8 });
+        var room = limit - publicCalls;
+
+        try
+        {
+            if (publicCalls > 0)
+            {
+                await held.Task.WaitAsync(Patience, Cancelled);
+            }
+
+            var answers = Task.WhenAll(Enumerable.Range(0, room).Select((_) => { return request("", null); }));
+            var excess = Enumerable.Range(0, publicCalls == 0 ? 3 : 1).Select((_) => { return request("", null); }).ToArray();
+
+            foreach (var call in excess)
+            {
+                var refused = await Assert.ThrowsAsync<FailureException>(() => { return call.WaitAsync(Patience, Cancelled); });
+                Assert.Equal((ushort)ProtocolCode.CapacityExceeded, refused.Code);
+            }
+
+            if (room > 0)
+            {
+                await asked.Task.WaitAsync(Patience, Cancelled);
+                supplied.SetResult("ada");
+            }
+
+            Assert.Equal(Enumerable.Repeat("ada", room), await answers.WaitAsync(Patience, Cancelled));
+            released.SetResult();
+            Assert.Equal(Enumerable.Repeat("public", publicCalls), await publicAnswers.WaitAsync(Patience, Cancelled));
+            clock.Advance(TimeSpan.FromSeconds(14));
+            Assert.Equal(room == 0 ? 0 : 1, asks);
+        }
+        finally
+        {
+            supplied.TrySetResult("ada");
+            released.TrySetResult();
+        }
+    }
+
     // spec 13.14.7
     [Fact]
     public async Task Leaves_its_connection_anonymous_when_its_function_gives_none_and_asks_again_on_the_next_connection()
@@ -906,6 +1026,14 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
                 _heard.Add($"ended {failure?.Code}");
             }
         };
+        await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = _transport });
+
+        return client;
+    }
+
+    private async Task<Client<MemoryTransportClient>> Connected(TimeProvider clock, ClientOptions options)
+    {
+        var client = new Client<MemoryTransportClient>(new MemoryTransportClient(new MemoryTransportClientOptions { Clock = clock }), options);
         await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = _transport });
 
         return client;
