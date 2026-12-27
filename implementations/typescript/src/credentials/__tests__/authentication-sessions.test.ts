@@ -53,6 +53,7 @@ const fed = async (
     maximumAnsweringCalls?: number;
     metricsRegistry?: IMetricsRegistry;
     onVerify?: (token: string) => void;
+    serverClock?: IClock;
   }
 ) => {
   const settling = Promise.withResolvers<undefined>();
@@ -64,7 +65,7 @@ const fed = async (
   };
   let isHeld = false;
   const transport = createMemoryTransportServer({
-    clock: {
+    clock: options?.serverClock ?? {
       Date: {
         now: () => {
           return wall();
@@ -93,6 +94,10 @@ const fed = async (
         verifyAccessToken: async (token) => {
           options?.onVerify?.(token);
 
+          if (options?.beforeVerified !== undefined) {
+            await options.beforeVerified(token);
+          }
+
           if (token === 'slow') {
             await settling.promise;
           }
@@ -102,8 +107,6 @@ const fed = async (
           }
 
           if (token.startsWith('round-')) {
-            await options?.beforeVerified?.(token);
-
             return { aud: 'api', exp: wall() / 1000 + 600, iss: ISSUER, order: token, sub: 'ada' };
           }
 
@@ -952,6 +955,106 @@ test('counts the calls that wait against those made after them, and never agains
       supplied.resolve('ada');
       released.resolve();
     }
+  }
+});
+
+test("ends its function's signal past ten seconds and as its connection closes, and lets it run to its end (spec 13.14.6)", async () => {
+  for (const closes of [false, true]) {
+    const clock = createTestClock();
+    const started = Promise.withResolvers<AbortSignal>();
+    const release = Promise.withResolvers<void>();
+    const checked: string[] = [];
+    const finished: boolean[] = [];
+    let asks = 0;
+    let firstSettled = false;
+    const pair = await fed(
+      async ({ signal }) => {
+        asks += 1;
+        if (asks === 1) {
+          started.resolve(signal);
+          await release.promise;
+          firstSettled = true;
+
+          return 'refused-late';
+        }
+
+        finished.push(firstSettled);
+
+        return 'ada';
+      },
+      clock,
+      {
+        onVerify: (token) => {
+          checked.push(token);
+        },
+      }
+    );
+    await using client = pair.client;
+    await using _server = pair.server;
+    const request = client.services.getRequest(WHOAMI, { serializer: text });
+    const first = request('', { timeout: 20_000 });
+    const failed = expect(first).rejects.toThrow();
+
+    try {
+      const signal = await started.promise;
+      if (closes) {
+        await client.reconnect();
+      } else {
+        await clock.tickAsync(9_999);
+        expect(signal.aborted).toBe(false);
+        await clock.tickAsync(1);
+      }
+
+      await failed;
+      expect(signal.aborted).toBe(true);
+      expect(firstSettled).toBe(false);
+
+      const next = request('', { timeout: 20_000 });
+      await clock.tickAsync(5_000);
+      expect(asks).toBe(1);
+      expect(checked).toEqual([]);
+      release.resolve();
+
+      expect(await next).toBe('ada');
+      expect(finished).toEqual([true]);
+      expect(checked).toEqual(['ada']);
+    } finally {
+      release.resolve();
+    }
+  }
+});
+
+test('drops what its verifier settles to once its connection closed', async () => {
+  const clock = createTestClock();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const pair = await fed(undefined, clock, {
+    beforeVerified: async () => {
+      entered.resolve();
+      await release.promise;
+    },
+    serverClock: clock,
+  });
+  await using client = pair.client;
+  await using server = pair.server;
+  const heard: string[] = [];
+  server.router.on('debug', ({ direction }) => {
+    heard.push(direction);
+  });
+
+  const answered = expect(pair.authenticate('ada')).rejects.toThrow();
+  try {
+    await entered.promise;
+    await client.transport.disconnect();
+    await answered;
+    const before = heard.length;
+    await clock.tickAsync(1_000);
+    release.resolve();
+    await clock.tickAsync(4_000);
+    expect(heard).toHaveLength(before);
+    expect(server.gauges().router.counts['authenticatedSessions']).toBe(0);
+  } finally {
+    release.resolve();
   }
 });
 

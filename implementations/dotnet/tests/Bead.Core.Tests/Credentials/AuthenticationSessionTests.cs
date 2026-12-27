@@ -29,6 +29,7 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
     private readonly TaskCompletionSource _slow = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TaskCompletionSource? _firstInRound;
     private ConcurrentQueue<string>? _checked;
+    private TaskCompletionSource? _settledSlow;
     private bool _waits;
 
     public AuthenticationSessionTests()
@@ -308,6 +309,7 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         {
             _subscribing.TrySetResult();
             await _slow.Task;
+            _settledSlow?.TrySetResult();
         }
 
         if (token.StartsWith("fault.", StringComparison.Ordinal))
@@ -944,6 +946,115 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         }
     }
 
+    // spec 13.14.6
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ends_its_functions_signal_past_ten_seconds_and_as_its_connection_closes_and_lets_it_run_to_its_end(bool closes)
+    {
+        var clock = new FakeTimeProvider();
+        var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new ConcurrentQueue<bool>();
+        _checked = new ConcurrentQueue<string>();
+        var asks = 0;
+        var firstSettled = false;
+        await using var client = await Connected(clock, new ClientOptions
+        {
+            AccessToken = async (request) =>
+            {
+                if (Interlocked.Increment(ref asks) == 1)
+                {
+                    started.SetResult(request.CancellationToken);
+                    await release.Task;
+                    Volatile.Write(ref firstSettled, true);
+
+                    return "refused-late";
+                }
+
+                finished.Enqueue(Volatile.Read(ref firstSettled));
+
+                return "ada";
+            },
+        });
+        var ask = client.Services.GetRequest(WhoAmI, new RequestDependencies<string, string> { Serializer = Utf8 });
+        var options = new RequestOptions { Timeout = TimeSpan.FromSeconds(20) };
+        var first = ask("", options);
+
+        try
+        {
+            var signal = await started.Task.WaitAsync(Patience, Cancelled);
+            Assert.False(signal.IsCancellationRequested);
+            if (closes)
+            {
+                await client.Transport.Reconnect();
+                await Assert.ThrowsAsync<DisconnectException>(() => { return first.WaitAsync(Patience, Cancelled); });
+            }
+            else
+            {
+                clock.Advance(TimeSpan.FromMilliseconds(9_999));
+                Assert.False(signal.IsCancellationRequested);
+                Assert.False(first.IsCompleted);
+                clock.Advance(TimeSpan.FromMilliseconds(1));
+                Assert.Same(first, await Task.WhenAny(first, Task.Delay(Patience, Cancelled)));
+                await Assert.ThrowsAsync<TimeoutException>(() => { return first; });
+            }
+
+            Assert.True(signal.IsCancellationRequested);
+            Assert.False(Volatile.Read(ref firstSettled));
+
+            var next = ask("", options);
+            clock.Advance(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, Volatile.Read(ref asks));
+            Assert.Empty(_checked);
+            release.SetResult();
+
+            Assert.Equal("ada", await next.WaitAsync(Patience, Cancelled));
+            Assert.Equal([true], finished.ToArray());
+            Assert.Equal(["ada"], _checked.ToArray());
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task Drops_what_its_verifier_settles_to_once_its_connection_closed()
+    {
+        var clock = new FakeTimeProvider();
+        _clock.Source = clock;
+        _settledSlow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new ConcurrentQueue<TracedEnvelope>();
+        _server.Router.Debug += (direction, envelope) =>
+        {
+            if (direction == DebugDirection.Tx)
+            {
+                sent.Enqueue(envelope);
+            }
+        };
+        await using var client = await Connected(clock, new ClientOptions());
+
+        var attempt = Authenticated(client, "slow");
+        try
+        {
+            await _subscribing.Task.WaitAsync(Patience, Cancelled);
+            await client.Transport.CloseConnection();
+            await Assert.ThrowsAsync<DisconnectException>(() => { return attempt.WaitAsync(Patience, Cancelled); });
+            var before = sent.Count;
+            clock.Advance(TimeSpan.FromSeconds(1));
+            _slow.SetResult();
+            await _settledSlow.Task.WaitAsync(Patience, Cancelled);
+            clock.Advance(TimeSpan.FromSeconds(4));
+            Assert.Equal(0, (await _server.Gauges()).Router.Counts["authenticatedSessions"]);
+            Assert.Equal(before, sent.Count);
+        }
+        finally
+        {
+            _slow.TrySetResult();
+        }
+    }
+
     // spec 13.14.7
     [Fact]
     public async Task Leaves_its_connection_anonymous_when_its_function_gives_none_and_asks_again_on_the_next_connection()
@@ -1109,9 +1220,29 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
 
         public DateTimeOffset? At { get; set; }
 
+        public TimeProvider Source { get; set; } = System;
+
         public override DateTimeOffset GetUtcNow()
         {
-            return (At ?? System.GetUtcNow()) + Shift;
+            return (At ?? Source.GetUtcNow()) + Shift;
+        }
+
+        public override long GetTimestamp()
+        {
+            return Source.GetTimestamp();
+        }
+
+        public override long TimestampFrequency
+        {
+            get
+            {
+                return Source.TimestampFrequency;
+            }
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            return Source.CreateTimer(callback, state, dueTime, period);
         }
     }
 

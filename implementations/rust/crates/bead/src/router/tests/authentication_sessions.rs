@@ -91,7 +91,7 @@ static SLOW: Notify = Notify::const_new();
 
 // a pair whose verifier takes a token for its `sub`, ten minutes from `new_year`'s wall reading
 async fn fed(provider: impl Into<Option<AccessTokenProvider>>, waits: bool) -> Feed {
-    fed_with_order(provider, waits, &FeedOptions::default()).await
+    fed_with_options(provider, waits, &FeedOptions::default()).await
 }
 
 #[derive(Default)]
@@ -100,9 +100,16 @@ struct FeedOptions {
     checked: Option<Told>,
     maximum_answering_calls: Option<u64>,
     registry: Option<MetricsRegistry>,
+    verifier_gate: Option<Arc<VerifierGate>>,
 }
 
-async fn fed_with_order(
+#[derive(Default)]
+struct VerifierGate {
+    entered: Notify,
+    release: Notify,
+}
+
+async fn fed_with_options(
     provider: impl Into<Option<AccessTokenProvider>>,
     waits: bool,
     feed_options: &FeedOptions,
@@ -124,8 +131,10 @@ async fn fed_with_order(
     credentials.audiences = vec!["api".to_owned()];
     let first_in_round = feed_options.first_in_round.clone();
     let checked = feed_options.checked.clone();
+    let verifier_gate = feed_options.verifier_gate.clone();
     credentials.verify_access_token = Some(AccessTokenVerifier::new(move |token, _signal| {
         let first_in_round = first_in_round.clone();
+        let verifier_gate = verifier_gate.clone();
         if let Some(checked) = &checked {
             checked.lock().unwrap().push(token.clone());
         }
@@ -135,6 +144,10 @@ async fn fed_with_order(
         );
 
         async move {
+            if let Some(gate) = verifier_gate {
+                gate.entered.notify_one();
+                gate.release.notified().await;
+            }
             if sub == "slow" {
                 SLOW.notified().await;
             }
@@ -501,7 +514,7 @@ fn authenticates(feed: &Feed, token: &str) -> tokio::task::JoinHandle<u32> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn keeps_the_last_of_five_authentications_sent_in_one_turn() {
     let first = Arc::new(Semaphore::new(0));
-    let feed = fed_with_order(
+    let feed = fed_with_options(
         None,
         false,
         &FeedOptions {
@@ -1282,7 +1295,7 @@ async fn tells_its_function_for_a_call_that_a_kept_token_will_not_do_once_a_minu
     let told = Arc::new(Mutex::new(Vec::new()));
     let telling = Arc::clone(&told);
     let checked: Told = Arc::default();
-    let feed = fed_with_order(
+    let feed = fed_with_options(
         AccessTokenProvider::new(move |ask| {
             counted((&telling, ask.refresh));
             let value = *given.lock().unwrap();
@@ -1336,7 +1349,7 @@ async fn counts_a_call_and_its_duration_from_the_turn_it_is_made_its_wait_in_it(
     let registry = MetricsRegistry::new(&MetricsRegistryOptions::default()).unwrap();
     let supplied = Arc::new(Semaphore::new(0));
     let supplying = Arc::clone(&supplied);
-    let feed = fed_with_order(
+    let feed = fed_with_options(
         AccessTokenProvider::new(move |_| {
             let supplying = Arc::clone(&supplying);
 
@@ -1414,7 +1427,7 @@ async fn counts_the_calls_that_wait_against_those_made_after_them_and_never_agai
         let supplying = Arc::clone(&supplied);
         let asks = Arc::new(AtomicUsize::new(0));
         let asking = Arc::clone(&asks);
-        let feed = fed_with_order(
+        let feed = fed_with_options(
             AccessTokenProvider::new(move |_| {
                 let supplying = Arc::clone(&supplying);
                 asking.fetch_add(1, Ordering::Relaxed);
@@ -1520,6 +1533,154 @@ async fn counts_the_calls_that_wait_against_those_made_after_them_and_never_agai
         settled(&feed).await;
         assert_eq!(asks.load(Ordering::Relaxed), usize::from(room > 0));
     }
+}
+
+// spec 13.14.6
+#[tokio::test]
+async fn ends_its_functions_signal_past_ten_seconds_and_as_its_connection_closes_and_lets_it_run_to_its_end()
+ {
+    for closes in [false, true] {
+        use core::sync::atomic::AtomicBool;
+
+        let asks = Arc::new(AtomicUsize::new(0));
+        let asking = Arc::clone(&asks);
+        let started = Arc::new(Mutex::new(None));
+        let starting = Arc::clone(&started);
+        let first_settled = Arc::new(AtomicBool::new(false));
+        let settling = Arc::clone(&first_settled);
+        let finished = Arc::new(Mutex::new(Vec::new()));
+        let finishing = Arc::clone(&finished);
+        let release = Arc::new(Notify::new());
+        let releasing = Arc::clone(&release);
+        let checked: Told = Arc::default();
+        let feed = fed_with_options(
+            AccessTokenProvider::new(move |request| {
+                let first = asking.fetch_add(1, Ordering::Relaxed) == 0;
+                let settling = Arc::clone(&settling);
+                let releasing = Arc::clone(&releasing);
+                let finishing = Arc::clone(&finishing);
+                if first {
+                    *starting.lock().unwrap() = Some(request.signal);
+                }
+
+                async move {
+                    if first {
+                        releasing.notified().await;
+                        settling.store(true, Ordering::Relaxed);
+                        return Ok("refused-late".to_owned());
+                    }
+
+                    finishing
+                        .lock()
+                        .unwrap()
+                        .push(settling.load(Ordering::Relaxed));
+                    Ok("ada".to_owned())
+                }
+            }),
+            false,
+            &FeedOptions {
+                checked: Some(Arc::clone(&checked)),
+                ..FeedOptions::default()
+            },
+        )
+        .await;
+        let options = ResolvedRequestOptions::new(Duration::from_secs(20));
+        let first = crate::testing::spawn(sent_request(&feed, &options));
+        settled(&feed).await;
+        let signal = started.lock().unwrap().take().expect("provider started");
+
+        assert!(!signal.is_cancelled());
+        if closes {
+            reconnect(&feed).await;
+        } else {
+            feed.pair.clock.advance(Duration::from_millis(9_999)).await;
+            settled(&feed).await;
+            assert!(!signal.is_cancelled());
+            assert!(!first.is_finished());
+            feed.pair.clock.advance(Duration::from_millis(1)).await;
+        }
+
+        settled(&feed).await;
+        assert!(first.is_finished());
+        let failure = first.await.unwrap().unwrap_err();
+        if closes {
+            assert!(matches!(failure, CallError::Disconnected(_)));
+        } else {
+            assert!(matches!(failure, CallError::TimedOut(_)));
+        }
+        assert!(signal.is_cancelled());
+        assert!(!first_settled.load(Ordering::Relaxed));
+
+        let next = crate::testing::spawn(sent_request(&feed, &options));
+        feed.pair.clock.advance(Duration::from_secs(5)).await;
+        settled(&feed).await;
+        assert_eq!(asks.load(Ordering::Relaxed), 1);
+        assert!(checked.lock().unwrap().is_empty());
+        release.notify_one();
+        settled(&feed).await;
+
+        assert!(next.is_finished());
+        assert_eq!(
+            next.await.unwrap().unwrap().payload,
+            Bytes::from_static(b"ada")
+        );
+        assert_eq!(*finished.lock().unwrap(), [true]);
+        assert_eq!(*checked.lock().unwrap(), ["ada"]);
+    }
+}
+
+#[tokio::test]
+async fn drops_what_its_verifier_settles_to_once_its_connection_closed() {
+    let gate = Arc::new(VerifierGate::default());
+    let feed = fed_with_options(
+        None,
+        false,
+        &FeedOptions {
+            verifier_gate: Some(Arc::clone(&gate)),
+            ..FeedOptions::default()
+        },
+    )
+    .await;
+    let sent = Arc::new(AtomicUsize::new(0));
+    let sending = Arc::clone(&sent);
+    feed.pair
+        .server
+        .router()
+        .on_debug(Arc::new(move |direction, _| {
+            if direction == crate::debug::DebugDirection::Tx {
+                sending.fetch_add(1, Ordering::Relaxed);
+            }
+        }));
+
+    let attempt = crate::testing::spawn(authentication_request(&feed, "ada"));
+    settled(&feed).await;
+    crate::testing::patience(Duration::from_secs(1), gate.entered.notified())
+        .await
+        .expect("verifier started");
+    let disconnect = crate::testing::spawn(
+        feed.pair
+            .transport
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .unwrap(),
+    );
+    settled(&feed).await;
+    disconnect.await.unwrap();
+    assert!(matches!(
+        attempt.await.unwrap(),
+        Err(CallError::Disconnected(_))
+    ));
+    let before = sent.load(Ordering::Relaxed);
+    feed.pair.clock.advance(Duration::from_secs(1)).await;
+    gate.release.notify_one();
+    settled(&feed).await;
+    feed.pair.clock.advance(Duration::from_secs(4)).await;
+    settled(&feed).await;
+
+    assert_eq!(
+        feed.pair.server.gauges().await.unwrap().router.counts["authenticatedSessions"],
+        0
+    );
+    assert_eq!(sent.load(Ordering::Relaxed), before);
 }
 
 // spec 13.14.7
