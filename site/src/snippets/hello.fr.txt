@@ -1,6 +1,6 @@
 // le serveur : un résolveur dans son fichier, qui demande quelque chose à son appelant
 // avant de répondre
-export const sayHello = resolver.sayHello(({ greeted }, { to }) => {
+export const sayHello = helloDefiners<IDependencies>().sayHello(({ greeted }, { to }) => {
   return async ({ connectionHandle, payload }, response) => {
     const caller = to(connectionHandle);
     const name =
@@ -28,6 +28,7 @@ const hello = new HelloServer({
 });
 
 hello.on('sayHello', sayHello(dependencies, hello));
+hello.on('countDown', countDown(dependencies, hello)); // son résolveur, dans son fichier
 hello.offer(server);
 
 // le client : répond à la commande du serveur, appelle, et suit un abonnement à son rythme

@@ -202,8 +202,7 @@ pub struct WebSocketClientOptions {
 /// on its transport's clock. What an application starts from.
 #[derive(Clone)]
 pub struct WebSocketClient {
-    client: Client,
-    transport: WebSocketTransportClient,
+    client: Client<WebSocketTransportClient>,
 }
 
 impl fmt::Debug for WebSocketClient {
@@ -246,14 +245,14 @@ impl WebSocketClient {
         )?);
 
         let transport = WebSocketTransportClient::new(&transport_options)?;
-        let client = Client::new(Arc::new(transport.clone()), &client_options)?;
+        let client = Client::new(Arc::new(transport), &client_options)?;
 
-        Ok(Self { client, transport })
+        Ok(Self { client })
     }
 
     /// The client it builds on, which every client's code takes.
     #[must_use]
-    pub const fn client(&self) -> &Client {
+    pub const fn client(&self) -> &Client<WebSocketTransportClient> {
         &self.client
     }
 
@@ -271,13 +270,13 @@ impl WebSocketClient {
 
     /// Its transport.
     #[must_use]
-    pub const fn transport(&self) -> &WebSocketTransportClient {
-        &self.transport
+    pub fn transport(&self) -> &WebSocketTransportClient {
+        self.client.transport()
     }
 
-    /// Connects its transport, as [`WebSocketTransportClient::connect`] does.
+    /// Connects its transport, as its [`Client::connect`] does.
     pub fn connect(&self, options: &WebSocketTransportClientConnectOptions) -> Connect {
-        self.transport.connect(options)
+        self.client.connect(options)
     }
 
     /// Closes its transport's connection, as its [`Client::disconnect`] does.

@@ -34,7 +34,7 @@ import type {
   IBrokerAdapter,
   IBrokerMessage,
 } from '../../transport/types';
-import { createTestClock, trapUncaught } from '../../transport/__tests__/fixtures';
+import { createTestClock, delaysOn, trapUncaught } from '../../transport/__tests__/fixtures';
 import { createMqttScript, type IScriptedLink } from '../../mqtt/__tests__/script';
 import {
   askedOf,
@@ -97,10 +97,12 @@ const startsIn = (log: string[]): number => {
 };
 
 /** What `participant` reports, each kept whole, its `cause` among it. */
-const hearing = (participant: ReturnType<typeof createBrokerParticipant>): Error[] => {
+const hearing = (heard: {
+  on(event: 'error', listener: (error: Error) => void): unknown;
+}): Error[] => {
   const reported: Error[] = [];
 
-  participant.on('error', (error) => {
+  heard.on('error', (error) => {
     reported.push(error);
   });
 
@@ -1069,6 +1071,7 @@ const linkingOf = async (
   const seam = control.wrap(adapter);
   const calls: string[] = [];
   const inbox = { grants: [] as (() => void)[], isHolding: false };
+  const starts = { isRefused: false };
   const logged = Object.assign(Object.create(seam) as IBrokerAdapter, {
     publish: (publication: Parameters<IBrokerAdapter['publish']>[0]) => {
       const read = readParcel(publication.payload);
@@ -1078,6 +1081,11 @@ const linkingOf = async (
       }
 
       return seam.publish(publication);
+    },
+    start: (startOptions?: Parameters<IBrokerAdapter['start']>[0]) => {
+      return starts.isRefused
+        ? Promise.reject(new GenericError('its broker is away'))
+        : seam.start(startOptions);
     },
     stop: () => {
       calls.push('stop');
@@ -1154,7 +1162,27 @@ const linkingOf = async (
   });
   await server.start();
 
-  return { adapter, broker, calls, clock, inbox, links, participant, reported, server, told };
+  return {
+    adapter,
+    broker,
+    calls,
+    clock,
+    inbox,
+    links,
+    participant,
+    reported,
+    server,
+    starts,
+    told,
+  };
+};
+
+/** Lets pass the second `linking`'s participant waits behind a link lost before its up. */
+const passed = async ({ clock }: Awaited<ReturnType<typeof linkingOf>>): Promise<void> => {
+  await until(() => {
+    return delaysOn(clock).includes(1_000);
+  }, 'its wait behind a link lost before its up');
+  await clock.tickAsync(1_000);
 };
 
 /** A participant `id`'s over `linking`'s broker and clock, with `count` client transports of it. */
@@ -3634,6 +3662,63 @@ test.describe('broker participant', () => {
     await participant.stop();
   });
 
+  test('ends its reconnection by the first to come of its signal and its stop, the stop its cause only where it came first', async () => {
+    for (const isStopFirst of [true, false]) {
+      const clock = createTestClock();
+      const broker = createMemoryBroker({ clock });
+      const adapter = broker.adapter({ id: 'ada' });
+      const tapped: number[] = [];
+      const giving = new AbortController();
+      const cause = new Error('let go');
+      const participant = createBrokerParticipant({
+        adapter,
+        clock,
+        reconnect: {
+          delay: 10_000,
+          signal: giving.signal,
+          tap: (delay) => {
+            tapped.push(delay);
+          },
+        },
+      });
+      const reported = hearing(participant);
+
+      await participant.start();
+      adapter.lose();
+      await adapter.start();
+      await until(() => {
+        return tapped.length === 1;
+      }, 'its first wait told');
+
+      let stopping: Promise<void>;
+
+      if (isStopFirst) {
+        stopping = participant.stop();
+        giving.abort(cause);
+      } else {
+        giving.abort(cause);
+        stopping = participant.stop();
+      }
+
+      await stopping;
+      await until(() => {
+        return reported.length === 1;
+      }, 'its reconnection ended');
+      expect(wordsOf(reported)).toEqual([
+        'the link of ada went down, and its reconnection ended: the reconnection was cancelled',
+      ]);
+
+      const failure = reported[0]?.cause;
+
+      expect(failure).toBeInstanceOf(CancelError);
+      if (isStopFirst) {
+        expect((failure as Error).cause).toMatchObject({ message: 'the participant ada stopped' });
+      } else {
+        expect((failure as Error).cause).toBe(cause);
+      }
+    }
+  });
+
   // spec 15.21
   test('ends its reconnection at once as it is stopped, in a wait or in an attempt, told so, the stop its cause', async () => {
     // in a wait: on the test's clock, a delay of 10 s never advanced, its first attempt refused
@@ -5231,9 +5316,12 @@ test.describe('broker participant', () => {
       },
     });
     const participant = createBrokerParticipant({ adapter: refusing, reconnect: { delay: 0 } });
-    const reported = hearing(participant);
+    const server = participant.server({ names: ['interop'] });
+    const other = participant.server({ names: ['echo'] });
+    const reported = hearing(server);
+    const elsewhere = [participant, other].map(hearing);
 
-    await participant.server({ names: ['interop'] }).start();
+    await server.start();
     expect([...participant.names], 'served').toEqual(['interop']);
     inner.lose();
     await until(() => {
@@ -5242,6 +5330,7 @@ test.describe('broker participant', () => {
     expect(wordsOf(reported), 'reported').toEqual([
       'the name interop is not served: its broker refused the subscription to bead/s/interop: 0x87',
     ]);
+    expect(elsewhere, 'by its own server alone').toEqual([[], []]);
     expect([participant.isLinked, [...participant.names]], 'linked, unheld').toEqual([true, []]);
     await participant.stop();
   });
@@ -5423,18 +5512,12 @@ test.describe('broker participant', () => {
         }
 
         if (late !== undefined) {
-          // * an OPEN its broker hands the name: refused 503, its let-go asked once more
+          // * an OPEN its broker hands the name: dropped, its let-go asked once more
           await openFrom(late, { id: 'late', opener: HALF });
           await untilHolds(() => {
-            return late.heard.length === 1 && askedOf(control, 'unsubscribe') === asked + 2;
+            return askedOf(control, 'unsubscribe') === asked + 2;
           });
-          await settled();
-          expect(
-            late.heard.map(({ parcel }) => {
-              return [parcel?.kind, parcel?.status];
-            }),
-            `${leg}: refused 503`
-          ).toEqual([[ParcelKind.REFUSE, 503]]);
+          expect(late.heard, leg).toEqual([]);
         }
 
         expect(askedOf(control, 'unsubscribe') - asked, `${leg}: its asks`).toBe(
@@ -5744,7 +5827,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test("asks again the let-go of a name its stopped server's transport refuses an OPEN to, and tells it once let go (spec 15.21)", async () => {
+  test("asks again the let-go of a name its stopped server's transport drops an OPEN to, and tells it once let go (spec 15.21)", async () => {
     for (const isRefusedAgain of [false, true]) {
       const what = isRefusedAgain ? 'its second ask refused' : 'its second ask granted';
       const control = createNameControl();
@@ -5760,20 +5843,29 @@ test.describe('broker participant', () => {
 
         const from = controlled.told.length;
 
-        // * an OPEN refused 503 asks its let-go again
+        const seen: string[] = [];
+
+        controlled.participant.on('debug', (event) => {
+          if (event.direction === 'rx' && event.kind === 'OPEN') {
+            seen.push(event.id ?? '');
+          }
+        });
+
+        // * an OPEN dropped asks its let-go again
         await openFrom(first, { id: 'first', opener: HALF });
         await untilHolds(() => {
-          return first.heard.length === 1 && control.unsubscribes.length === 1;
+          return control.unsubscribes.length === 1;
         });
 
         // * another, while that ask is under way, asks nothing
         await openFrom(second, { id: 'second', opener: HALF });
         await untilHolds(() => {
-          return second.heard.length === 1;
+          return seen.includes('second');
         });
-        await settled();
-        expect(askedOf(control, 'unsubscribe'), `${what}: one ask under way`).toBe(2);
-        expect(controlled.served.refusals, what).toEqual([503, 503]);
+        expect(first.heard, what).toEqual([]);
+        expect(second.heard, what).toEqual([]);
+        expect(askedOf(control, 'unsubscribe'), what).toBe(2);
+        expect(controlled.served.refusals, what).toEqual([]);
 
         if (isRefusedAgain) {
           control.unsubscribes[0]?.refuse();
@@ -5888,6 +5980,156 @@ test.describe('broker participant', () => {
       expect(controlled.told.slice(from), 'told').toEqual(['link down', 'link up', 'interop held']);
       expect(holdingOf(controlled), 'held still').toEqual({ gauge: 1, names: ['interop'] });
     } finally {
+      answerAll(control);
+      passAll(control);
+      await controlled.participant.stop();
+    }
+  });
+
+  test("settles started a server's start made as its participant connects anew, and serves its names at that link (spec 15.21)", async () => {
+    for (const isGranted of [true, false]) {
+      const control = createNameControl();
+      const wrap = control.wrap;
+      const reconnecting = Promise.withResolvers<void>();
+      const released = Promise.withResolvers<void>();
+      const asked: string[] = [];
+      let isHoldingStart = false;
+
+      control.wrap = (adapter) => {
+        const wrapped = wrap(adapter);
+        const subscribe = wrapped.subscribe;
+
+        return Object.assign(wrapped, {
+          start: async (options?: Parameters<IBrokerAdapter['start']>[0]) => {
+            if (isHoldingStart) {
+              reconnecting.resolve();
+              await released.promise;
+            }
+
+            return adapter.start(options);
+          },
+          subscribe: (topic: BrokerTopic, options?: Parameters<IBrokerAdapter['subscribe']>[1]) => {
+            asked.push(topic.join('/'));
+
+            return subscribe(topic, options);
+          },
+        });
+      };
+
+      const controlled = await controlledOf(control);
+
+      try {
+        await controlled.server.stop();
+
+        const reported = hearing(controlled.server);
+        const from = controlled.told.length;
+        const mark = asked.length;
+
+        isHoldingStart = true;
+        control.isHoldingSubscribes = true;
+        controlled.adapter.lose();
+        await reconnecting.promise;
+        await controlled.server.start();
+        expect(controlled.server.isOpen()).toBe(true);
+        expect(asked.slice(mark)).toEqual([]);
+        expect(holdingOf(controlled)).toEqual({ gauge: 0, names: [] });
+
+        released.resolve();
+        await untilHolds(() => {
+          return control.subscribes.length === 1;
+        });
+        expect(asked.slice(mark)).toEqual(['bead/i/server', 'bead/s/interop']);
+        expect(controlled.told.slice(from)).toEqual(['link down']);
+
+        if (isGranted) {
+          control.subscribes[0]?.grant();
+        } else {
+          control.subscribes[0]?.refuse();
+        }
+        await untilHolds(() => {
+          return controlled.told.slice(from).includes('link up');
+        });
+        expect(controlled.server.isOpen()).toBe(true);
+
+        if (isGranted) {
+          expect(holdingOf(controlled)).toEqual({ gauge: 1, names: ['interop'] });
+          expect(reported).toHaveLength(0);
+          expect(controlled.told.slice(from)).toEqual(['link down', 'interop held', 'link up']);
+
+          const peer = await connectedOf(controlled.broker, 'client');
+
+          await peer.participant.stop();
+        } else {
+          expect(holdingOf(controlled)).toEqual({ gauge: 0, names: [] });
+          expect(reported).toHaveLength(1);
+          expect(controlled.reported).toHaveLength(0);
+          expect(controlled.told.slice(from)).toEqual(['link down', 'report', 'link up']);
+        }
+      } finally {
+        released.resolve();
+        answerAll(control);
+        passAll(control);
+        await controlled.participant.stop();
+      }
+    }
+
+    const control = createNameControl();
+    const wrap = control.wrap;
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const groups: (string | undefined)[] = [];
+    let isHoldingStart = false;
+
+    control.wrap = (adapter) => {
+      const wrapped = wrap(adapter);
+      const subscribe = wrapped.subscribe;
+
+      return Object.assign(wrapped, {
+        start: async (options?: Parameters<IBrokerAdapter['start']>[0]) => {
+          if (isHoldingStart) {
+            held.resolve();
+            await release.promise;
+          }
+
+          return adapter.start(options);
+        },
+        subscribe: (topic: BrokerTopic, options?: Parameters<IBrokerAdapter['subscribe']>[1]) => {
+          if (topic[1] === 's') {
+            groups.push(options?.group);
+          }
+
+          return subscribe(topic, options);
+        },
+      });
+    };
+
+    const controlled = await controlledOf(control);
+
+    try {
+      control.isHoldingUnsubscribes = true;
+      const disposing = controlled.server[Symbol.asyncDispose]();
+
+      await untilHolds(() => {
+        return control.unsubscribes.length === 1;
+      });
+      isHoldingStart = true;
+      controlled.adapter.lose();
+      await held.promise;
+      await disposing;
+      const next = controlled.participant.server({ isInGroup: true, names: ['interop'] });
+
+      await next.start();
+      expect(next.isOpen()).toBe(true);
+      expect(groups).toEqual([undefined]);
+      control.isHoldingUnsubscribes = false;
+      release.resolve();
+      await untilHolds(() => {
+        return controlled.participant.isLinked;
+      });
+      expect(groups).toEqual([undefined, 'interop']);
+      expect(holdingOf({ ...controlled, server: next })).toEqual({ gauge: 1, names: ['interop'] });
+    } finally {
+      release.resolve();
       answerAll(control);
       passAll(control);
       await controlled.participant.stop();
@@ -6094,7 +6336,7 @@ test.describe('broker participant', () => {
 
   // ── a link that connects until up, each OPEN held until then (spec 15.18, 15.21) ──
 
-  test('ends a reconnection bounded to one attempt whose link is lost again as it subscribes its names, telling its link down once and holding no name (spec 15.21)', async () => {
+  test('ends a reconnection bounded to one attempt by one that brings no link, after a link lost again as it subscribes its names, telling its link down once and holding no name (spec 15.21)', async () => {
     const control = createNameControl();
     const linking = await linkingOf(control, { maximumAttempts: 1, names: ['alpha', 'beta'] });
     const { adapter, participant, reported, told } = linking;
@@ -6115,6 +6357,8 @@ test.describe('broker participant', () => {
 
       await idle();
       adapter.lose();
+      linking.starts.isRefused = true;
+      await passed(linking);
       await until(() => {
         return reported.length === 1;
       }, 'its reconnection ended');
@@ -6219,6 +6463,7 @@ test.describe('broker participant', () => {
           return linking.told.includes('rx OPEN client taken');
         }, 'lost: the OPEN taken');
         linking.adapter.lose();
+        await passed(linking);
         await until(() => {
           return control.subscribes.length === 2;
         }, 'lost: its name asked on its next attempt');
@@ -6624,6 +6869,7 @@ test.describe('broker participant', () => {
       const callsFrom = calls.length;
 
       adapter.lose();
+      await passed(linking);
       await until(() => {
         return control.subscribes.length === 4;
       }, 'its names asked on its next attempt');
@@ -6836,7 +7082,7 @@ test.describe('broker participant', () => {
         }, `${end}: its name asked anew`);
 
         const connecting = outcomeOf(
-          clients[0]?.connect({ server: 'interop', timeout: 1_000 }) ??
+          clients[0]?.connect({ server: 'interop', timeout: 2_000 }) ??
             Promise.reject(new Error('no client'))
         );
 
@@ -6848,6 +7094,8 @@ test.describe('broker participant', () => {
           linking.adapter.takeOver();
         } else {
           linking.adapter.lose();
+          linking.starts.isRefused = true;
+          await passed(linking);
         }
 
         await until(() => {
@@ -6862,7 +7110,7 @@ test.describe('broker participant', () => {
         ).toEqual([]);
         expect(connectionsOf(linking).halfOpen, `${end}: forgotten`).toBe(0);
         expect(connecting.isSettled, `${end}: its connect under way`).toBe(false);
-        await linking.clock.tickAsync(1_000);
+        await linking.clock.tickAsync(2_000);
         await idle();
         expect(connecting, `${end}: its connect timed out`).toMatchObject({
           error: { name: 'TimeoutError' },
@@ -6938,6 +7186,7 @@ test.describe('broker participant', () => {
         linking.adapter.lose();
         await idle();
         control.subscribes[0]?.refuse(lost);
+        await passed(linking);
         await until(() => {
           return control.subscribes.length === 2;
         }, 'lost: its name asked on its next attempt');
@@ -7098,7 +7347,6 @@ test.describe('broker participant', () => {
       heartbeat: Infinity,
       reconnect: { delay: 0 },
     });
-    const reported = hearing(participant);
     const told: string[] = [];
 
     participant.on('debug', (event) => {
@@ -7112,6 +7360,7 @@ test.describe('broker participant', () => {
     });
 
     const server = participant.server({ names: ['alpha', 'beta'] });
+    const reported = hearing(server);
     const clientele = createBrokerParticipant({
       adapter: broker.adapter({ id: 'client' }),
       heartbeat: Infinity,
@@ -7267,13 +7516,9 @@ test.describe('broker participant', () => {
       const refusal =
         'the name b is not served: its broker refused the subscription to bead/s/b: no channel left under its channel-max';
 
-      expect(wordsOf(reported), 'b reported once, by its participant').toEqual([refusal]);
-      // ! each server's transport re-emits what its participant reports of its names: that same
-      // report, and no other
-      expect(heard, "its participant's report alone").toEqual([
-        `A ${refusal}`,
-        `S ${refusal}`,
-        `B ${refusal}`,
+      expect([wordsOf(reported), heard], 'b reported once, on B alone').toEqual([
+        [],
+        [`B ${refusal}`],
       ]);
       expect(log.slice(from), 'up without it').toEqual([
         'link down',
@@ -7323,7 +7568,7 @@ test.describe('broker participant', () => {
         return starting.isSettled;
       }, 'S started');
       expect(starting.error, 'S started').toBeUndefined();
-      expect([wordsOf(reported).length, heard.length], 'no report').toEqual([1, 3]);
+      expect([wordsOf(reported).length, heard.length], 'no report').toEqual([0, 1]);
 
       // * leg 4: a capacity of three with a start under way refuses s, after up, and fails S's
       // start alone; its link and A's and B's names kept (support.md)
@@ -7349,7 +7594,7 @@ test.describe('broker participant', () => {
         [participant.isLinked, [...participant.names].toSorted()],
         "linked, A's and B's names held"
       ).toEqual([true, ['a1', 'a2', 'b']]);
-      expect([wordsOf(reported).length, heard.length], 'no report').toEqual([1, 3]);
+      expect([wordsOf(reported).length, heard.length], 'no report').toEqual([0, 1]);
     } finally {
       holding.isHolding = false;
       answerEach([...answers.keys()]);

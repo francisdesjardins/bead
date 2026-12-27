@@ -3430,7 +3430,7 @@ test.describe('createRouterCore', () => {
     // each resolver hears
     const closeAwaiting = async ({ forward, incoming }: { forward: boolean; incoming: number }) => {
       const registry = createMetricsRegistry() as IMetricsRegistryInternal;
-      const metrics = registry.attach('server');
+      const metrics = registry.attach();
       const clock = createTestClock();
       const { port, reported, sent } = createPort();
       using core = createRouterCore(port, { clock, limits, metrics });
@@ -3532,13 +3532,13 @@ test.describe('createRouterCore', () => {
     // what a connection's close leaves of one call it answered and the call its resolver made
     const expectClosedOnce = (text: string) => {
       expect(text).toContain(
-        'bead_server_call_handled_total{service="2",procedure="echo",type="request",outcome="closed"} 1\n'
+        'bead_server_call_handled_total{rpc_method="2/echo",rpc_status_code="closed"} 1\n'
       );
       expect(text).toContain(
-        'bead_server_call_duration_seconds_count{service="2",procedure="echo",type="request"} 1\n'
+        'rpc_server_call_duration_seconds_count{rpc_system_name="bead",rpc_method="2/echo",rpc_status_code="closed"} 1\n'
       );
       expect(text).toContain(
-        'bead_client_call_handled_total{service="2",procedure="echo",type="command",outcome="closed"} 1\n'
+        'bead_client_call_handled_total{rpc_method="2/echo",error_type="closed",rpc_status_code="closed"} 1\n'
       );
       expect(text).not.toMatch(/outcome="cancelled"\} [1-9]/);
     };
@@ -5909,12 +5909,12 @@ test.describe('createRouterCore', () => {
   });
 
   test.describe('its metrics', () => {
-    const answered = lineOf('bead_server_call_', 'service="2",procedure="echo",type="request"');
+    const answered = lineOf('server', '2/echo');
 
     // debugging 9.2 and 9.4.21
     test('count a call answered whose answer its transport throws on as an error, and one its transport rejects once it has it as answered', async () => {
       const registry = createMetricsRegistry() as IMetricsRegistryInternal;
-      const metrics = registry.attach('server');
+      const metrics = registry.attach();
       const refusal = { isThrown: true };
       const { port } = createPort({
         send: () => {
@@ -5944,10 +5944,11 @@ test.describe('createRouterCore', () => {
       await Promise.all(answers);
 
       expect(countedOf(registry)).toEqual([
-        answered('duration_seconds_count{} 2'),
-        answered('handled_total{outcome="result"} 1'),
-        answered('handled_total{outcome="error"} 1'),
+        answered('handled_total{rpc_status_code="OK"} 1'),
+        answered('handled_total{error_type="error",rpc_status_code="error"} 1'),
         answered('started_total{} 2'),
+        answered('duration_seconds_count{rpc_status_code="OK"} 1'),
+        answered('duration_seconds_count{error_type="error",rpc_status_code="error"} 1'),
       ]);
     });
 
@@ -5958,7 +5959,7 @@ test.describe('createRouterCore', () => {
         const clock = createTestClock();
         const { port } = createPort();
         const metrics = isCounted
-          ? (createMetricsRegistry() as IMetricsRegistryInternal).attach('server')
+          ? (createMetricsRegistry() as IMetricsRegistryInternal).attach()
           : undefined;
         using core = createRouterCore(port, { clock, metrics });
         const read = () => {
@@ -6036,7 +6037,7 @@ test.describe('createRouterCore', () => {
         };
         using core = createRouterCore(port, {
           clock: createTestClock(),
-          metrics: registry.attach('server'),
+          metrics: registry.attach(),
         });
         // * a readable prefix names the call; its request header has no procedure fields.
         const unreadable = fromHexadecimal('A1 10 00 02 00 00 00 01');
@@ -6064,21 +6065,26 @@ test.describe('createRouterCore', () => {
         });
         expect(core.gauges().counts['answeringCalls']).toBe(0);
         expect(countedOf(registry)).toEqual([
-          'bead_server_call_duration_seconds_count{service="_OTHER",procedure="_OTHER",type="request"} 2',
-          `bead_server_call_handled_total{service="_OTHER",procedure="_OTHER",type="request",outcome="failure",code="ENVELOPE_MALFORMED"} ${isThrown ? '1' : '2'}`,
+          `bead_server_call_handled_total{rpc_method="_OTHER",rpc_status_code="ENVELOPE_MALFORMED"} ${isThrown ? '1' : '2'}`,
           ...(isThrown
             ? [
-                'bead_server_call_handled_total{service="_OTHER",procedure="_OTHER",type="request",outcome="error"} 1',
+                'bead_server_call_handled_total{rpc_method="_OTHER",error_type="error",rpc_status_code="error"} 1',
               ]
             : []),
-          'bead_server_call_started_total{service="_OTHER",procedure="_OTHER",type="request"} 2',
+          'bead_server_call_started_total{rpc_method="_OTHER"} 2',
+          `rpc_server_call_duration_seconds_count{rpc_system_name="bead",rpc_method="_OTHER",rpc_status_code="ENVELOPE_MALFORMED"} ${isThrown ? '1' : '2'}`,
+          ...(isThrown
+            ? [
+                'rpc_server_call_duration_seconds_count{rpc_system_name="bead",rpc_method="_OTHER",error_type="error",rpc_status_code="error"} 1',
+              ]
+            : []),
         ]);
       }
     });
 
     test('count a call that carries no series under _OTHER, and a router given no registry counts nothing', async () => {
       const registry = createMetricsRegistry() as IMetricsRegistryInternal;
-      const metrics = registry.attach('server');
+      const metrics = registry.attach();
       using counted = createRouterCore(createPort().port, { clock: createTestClock(), metrics });
       using uncounted = createRouterCore(createPort().port, { clock: createTestClock() });
 
@@ -6101,7 +6107,7 @@ test.describe('createRouterCore', () => {
       await sleep(0);
 
       expect(countedOf(registry)).toEqual([
-        'bead_client_call_started_total{service="_OTHER",procedure="_OTHER",type="command"} 1',
+        'bead_client_call_started_total{rpc_method="_OTHER"} 1',
       ]);
     });
   });
@@ -6539,7 +6545,7 @@ test('sends nothing of a call whose timer its clock cannot arm, no request and n
 
 test("holds a duration in whole microseconds, its fraction dropped, a TimeSpan's ticks over 10", async () => {
   const registry = createMetricsRegistry() as IMetricsRegistryInternal;
-  const metrics = registry.attach('client');
+  const metrics = registry.attach();
   const series = metrics.declareRequester(echo);
   const { port, reported } = createPort({ failures: CLIENT_FAILURES });
   const time = createTestClock();
@@ -6574,10 +6580,10 @@ test("holds a duration in whole microseconds, its fraction dropped, a TimeSpan's
   const samples = registry.exposition().text.split('\n');
 
   expect(samples).toContain(
-    'bead_client_call_duration_seconds_sum{service="2",procedure="echo",type="request"} 0.030601'
+    'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/echo",rpc_status_code="OK"} 0.030601'
   );
   expect(samples).toContain(
-    'bead_client_call_duration_seconds_bucket{service="2",procedure="echo",type="request",le="1e-05"} 1'
+    'rpc_client_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="2/echo",rpc_status_code="OK",le="0.0001"} 1'
   );
   expect(reported).toEqual([]);
 });

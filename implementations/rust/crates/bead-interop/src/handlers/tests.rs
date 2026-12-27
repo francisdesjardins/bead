@@ -111,14 +111,11 @@ fn the_interop_services_end_sessions_of_takes_an_issuer_alone_a_string_and_throw
 fn answered_in(exposition: &str) -> Vec<String> {
     let mut names: Vec<String> = exposition
         .lines()
-        .filter_map(|line| {
-            line.strip_prefix("bead_server_call_handled_total{service=\"1\",procedure=\"")
-        })
+        .filter_map(|line| line.strip_prefix("bead_server_call_started_total{rpc_method=\"1/"))
         .filter_map(|rest| rest.split('"').next())
         .map(str::to_owned)
         .collect();
     names.sort_unstable();
-    names.dedup();
     names
 }
 

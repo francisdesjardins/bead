@@ -19,7 +19,7 @@ of an `ELSEWHERE` — and the wire carries the code alone, `SESSION_REQUIRED`, `
 `CREDENTIAL_UNSUPPORTED`. The admissions Bead ships refuse on the application's behalf, with no
 place for it to log them: `requireSession`, `requireCredential`, every server relay's admission by
 default, `shareLegBSession`, and a relay with no `beforeRoute`, which admits nobody. Without an
-event, an operator reads a count, `bead_server_handled_total{code="SESSION_REQUIRED"}`, and a trace
+event, an operator reads a count, `bead_server_handled_total{rpc_status_code="SESSION_REQUIRED"}`, and a trace
 that names the scheme alone, so a scanner's tokens, a stolen token replayed and an admission that
 refuses a whole tenant pass unseen. A client tells its own side, its default withdrawn, by its
 scheme alone (spec 13.4).

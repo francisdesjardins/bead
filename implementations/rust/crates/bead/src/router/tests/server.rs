@@ -18,7 +18,8 @@ use crate::failures::errors::CallError;
 use crate::router::relay::{DestinationOptions, RelayOptions};
 use crate::router::server::{RouterServer, RouterServerOptions};
 use crate::router::types::{
-    ConnectionHandle, RequestCredential, RouterActivity, RouterError, RouterLimitsOptions,
+    ConnectionHandle, RequestCredential, ResolvedRequestOptions, RouterActivity, RouterError,
+    RouterLimitsOptions,
 };
 use crate::runtime::clock::SharedClock;
 use crate::service::identity::Procedure;
@@ -255,14 +256,18 @@ pub(super) fn counted_options(registry: &MetricsRegistry) -> RouterServerOptions
     }
 }
 
-// what a registry counted of a procedure of service 2, its labels but the first two left out
+// what a registry counted of a procedure of service 2, its method and system labels left out
 pub(super) fn counted_of((registry, procedure): (&MetricsRegistry, &str)) -> Vec<String> {
-    let labels = format!("service=\"2\",procedure=\"{procedure}\"");
+    let labels = format!("rpc_method=\"2/{procedure}\"");
 
     super::metrics::counts_of(registry)
         .into_iter()
         .filter(|line| line.contains(&labels))
-        .map(|line| line.replace(&format!("{labels},"), "").replace(&labels, ""))
+        .map(|line| {
+            line.replace("rpc_system_name=\"bead\",", "")
+                .replace(&format!("{labels},"), "")
+                .replace(&labels, "")
+        })
         .collect()
 }
 
@@ -365,8 +370,8 @@ async fn counts_a_notification_it_cannot_hand_to_its_transport_as_failed_and_one
     assert_eq!(
         notifications_of(&registry),
         [
-            "bead_notifications_sent_total{outcome=\"sent\"} 2",
-            "bead_notifications_sent_total{outcome=\"failed\"} 1",
+            "bead_notifications_sent_total{} 2",
+            "bead_notifications_sent_total{error_type=\"error\"} 1",
         ],
         "two sent, one failed"
     );
@@ -430,7 +435,7 @@ async fn counts_a_notification_whose_value_does_not_write_as_failed_for_each_sub
     );
     assert_eq!(
         notifications_of(&registry),
-        ["bead_notifications_sent_total{outcome=\"failed\"} 2"],
+        ["bead_notifications_sent_total{error_type=\"error\"} 2"],
         "failed for each subscription"
     );
 
@@ -491,7 +496,7 @@ async fn counts_a_call_whose_admission_fails_procedure_failed_and_one_whose_subs
     );
     assert!(
         counted_of((&registry, "echo")).contains(
-            &"bead_server_call_handled_total{type=\"request\",outcome=\"failure\",code=\"PROCEDURE_FAILED\"} 1"
+            &"bead_server_call_handled_total{error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 1"
                 .to_owned()
         ),
         "echo counted: {:?}",
@@ -499,7 +504,7 @@ async fn counts_a_call_whose_admission_fails_procedure_failed_and_one_whose_subs
     );
     assert!(
         counted_of((&registry, "news")).contains(
-            &"bead_server_call_handled_total{type=\"request\",outcome=\"failure\",code=\"SUBSCRIPTION_UNSUPPORTED\"} 1"
+            &"bead_server_call_handled_total{rpc_status_code=\"SUBSCRIPTION_UNSUPPORTED\"} 1"
                 .to_owned()
         ),
         "news counted: {:?}",
@@ -510,7 +515,7 @@ async fn counts_a_call_whose_admission_fails_procedure_failed_and_one_whose_subs
     assert!(
         !counted_of((&registry, "news"))
             .iter()
-            .any(|line| line.starts_with("bead_subscriptions_dropped_total")),
+            .any(|line| line.starts_with("bead_server_subscriptions_dropped_total")),
         "none dropped"
     );
 }
@@ -577,10 +582,9 @@ fn assert_counted_procedure_failed(counted: &[String]) {
     assert_eq!(
         counted,
         [
-            "bead_server_call_duration_seconds_bucket{type=\"request\",le=\"0.0\"} 1",
-            "bead_server_call_duration_seconds_count{type=\"request\"} 1",
-            "bead_server_call_handled_total{type=\"request\",outcome=\"failure\",code=\"PROCEDURE_FAILED\"} 1",
-            "bead_server_call_started_total{type=\"request\"} 1",
+            "bead_server_call_handled_total{error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 1",
+            "bead_server_call_started_total{} 1",
+            "rpc_server_call_duration_seconds_count{error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 1",
         ],
         "one immediate failure, never PAYLOAD_UNDECODABLE or an error"
     );
@@ -707,10 +711,9 @@ async fn count_a_command_to_a_connection_not_open(credential: RequestCredential)
     assert_eq!(
         counted_of((&registry, "echo")),
         [
-            "bead_client_call_duration_seconds_bucket{type=\"command\",le=\"0.0\"} 1",
-            "bead_client_call_duration_seconds_count{type=\"command\"} 1",
-            "bead_client_call_handled_total{type=\"command\",outcome=\"closed\"} 1",
-            "bead_client_call_started_total{type=\"command\"} 1",
+            "bead_client_call_handled_total{error_type=\"closed\",rpc_status_code=\"closed\"} 1",
+            "bead_client_call_started_total{} 1",
+            "rpc_client_call_duration_seconds_count{error_type=\"closed\",rpc_status_code=\"closed\"} 1",
         ],
         "started and closed at once"
     );
@@ -777,17 +780,135 @@ async fn counts_a_command_whose_signal_ends_after_the_dispose_as_closed_failed_a
         assert_eq!(
             counted_of((&registry, "echo")),
             [
-                "bead_client_call_duration_seconds_bucket{type=\"command\",le=\"0.0\"} 1"
-                    .to_owned(),
-                "bead_client_call_duration_seconds_count{type=\"command\"} 1".to_owned(),
                 format!(
-                    "bead_client_call_handled_total{{type=\"command\",outcome=\"{outcome}\"}} 1"
+                    "bead_client_call_handled_total{{error_type=\"{outcome}\",rpc_status_code=\"{outcome}\"}} 1"
                 ),
-                "bead_client_call_started_total{type=\"command\"} 1".to_owned(),
+                "bead_client_call_started_total{} 1".to_owned(),
+                format!(
+                    "rpc_client_call_duration_seconds_count{{error_type=\"{outcome}\",rpc_status_code=\"{outcome}\"}} 1"
+                ),
             ],
             "signal first {is_signal_first}"
         );
     }
+}
+
+fn options_ending(ending: &CancellationToken) -> ResolvedRequestOptions {
+    let mut options = options_of(Duration::from_secs(1));
+
+    options.connection_handle = Some(first());
+    options.signal = Some(ending.clone());
+
+    options
+}
+
+// a command to the first connection, counted into its requester's series
+fn commanded(
+    served: &Served,
+    options: &ResolvedRequestOptions,
+) -> Result<crate::router::server::Call, crate::failures::errors::ProgrammerError> {
+    let command = Procedure {
+        procedure_kind: Some(ProcedureKind::Command),
+        ..echo()
+    };
+    let mut request = RouterRequest::new(command.clone(), options);
+
+    request.series = served
+        .router
+        .declare_requester(&command)
+        .expect("echo declared");
+    served.router.request(Bytes::from_static(b"x"), request)
+}
+
+// spec 9.1; debugging 9.3
+#[tokio::test]
+async fn a_call_whose_signal_ends_after_its_router_s_dispose_and_before_its_turn_fails_as_disposed_and_one_whose_signal_ended_before_that_dispose_as_cancelled()
+ {
+    for is_signal_first in [true, false] {
+        let registry = registry();
+        let served = Served::new(&counted_options(&registry));
+        let ending = CancellationToken::new();
+
+        served.transport.open(&first(), true);
+        served.settle().await;
+        drop(served.sent_since());
+
+        let waiting = commanded(&served, &options_ending(&ending)).expect("a command");
+
+        if is_signal_first {
+            ending.cancel();
+        }
+
+        let disposed = served.router.dispose();
+
+        ending.cancel();
+        disposed.await.expect("disposed");
+
+        let ended = answered(waiting).await.expect_err("ended");
+
+        // * past every bound a side gives a send (spec 15.12): one cancelled never goes
+        served.clock.advance(Duration::from_secs(5)).await;
+
+        let went = served.sent_since().len();
+
+        if is_signal_first {
+            assert!(matches!(ended, CallError::Cancelled(_)), "{ended:?}");
+            assert!(counted_of((&registry, "echo")).is_empty(), "no call");
+            assert_eq!(went, 0, "unsent");
+        } else {
+            assert_eq!(
+                ended.to_string(),
+                "the router was disposed before the answer"
+            );
+            assert!(
+                counted_of((&registry, "echo"))
+                    .iter()
+                    .any(|line| line.contains("rpc_status_code=\"closed\"")),
+                "closed"
+            );
+            assert_eq!(went, 1, "it went");
+        }
+    }
+}
+
+// spec 9.1; debugging 9.3
+#[tokio::test]
+async fn a_call_whose_signal_had_ended_as_it_was_made_is_refused_behind_a_programmer_s_error_and_counts_nothing()
+ {
+    let registry = registry();
+    let ended = CancellationToken::new();
+
+    ended.cancel();
+
+    let served = Served::new(&counted_options(&registry));
+
+    served.transport.open(&first(), true);
+    served.settle().await;
+    drop(served.sent_since());
+
+    let made = |credential: Option<RequestCredential>| {
+        let mut options = options_ending(&ended);
+
+        options.credential = credential;
+
+        commanded(&served, &options)
+    };
+
+    // a credential no header of its request holds, whatever its payload
+    let long = core::iter::repeat_n('a', 1_005).collect::<String>();
+    let refused = made(Some(RequestCredential::Jwt(long))).expect("a call");
+
+    assert!(matches!(
+        answered(refused).await,
+        Err(CallError::Refused(_))
+    ));
+    assert!(matches!(
+        answered(made(None).expect("a call")).await,
+        Err(CallError::Cancelled(_))
+    ));
+    served.clock.advance(Duration::from_secs(5)).await;
+    assert!(served.sent_since().is_empty(), "unsent");
+    assert!(counted_of((&registry, "echo")).is_empty(), "no call");
 }
 
 // spec 16.7

@@ -10,7 +10,6 @@ import { CredentialScheme, ProtocolCode } from '../../envelope/constants';
 import { PAYLOAD_CODECS } from '../../envelope/payloads';
 import { createServiceManager } from '../../service/service-manager';
 import type { IProcedure, IProcedureAddress } from '../../router/types';
-import { createServer } from '../../server';
 import {
   encodeParcel,
   type IParcel,
@@ -1627,25 +1626,336 @@ test.describe('createBrokerTransportServer', () => {
     await participant.stop();
   });
 
-  // spec 15.16
-  test('refuses a name again while the disposed server transport that served it is held', async () => {
+  test('gives its names back as its dispose settles, and none at its stop (spec 15.16)', async () => {
+    const control = createNameControl();
+    const broker = createMemoryBroker();
     const participant = createBrokerParticipant({
-      adapter: createMemoryBroker().adapter({ id: 'server' }),
+      adapter: control.wrap(broker.adapter({ id: 'server' })),
     });
-    const transport = participant.server({ names: ['interop'] });
-    const server = createServer({ transport });
-
-    await transport.start();
-    await server[Symbol.asyncDispose]();
-    expect(transport.isClosed()).toBe(true);
-    expect(() => {
-      return participant.server({ names: ['interop'] });
-    }).toThrow(
-      new ProgrammerError(
-        'the name interop is served already by a server transport of this participant'
-      )
+    const peer = createBrokerParticipant({ adapter: broker.adapter({ id: 'client' }) });
+    const make = () => {
+      return participant.server({ names: ['a'] });
+    };
+    const duplicate = new ProgrammerError(
+      'the name a is served already by a server transport of this participant'
     );
-    await participant.stop();
+    const unused = make();
+
+    await unused[Symbol.asyncDispose]();
+    const stopped = make();
+
+    try {
+      await stopped.start();
+      await stopped.stop();
+      expect(make).toThrow(duplicate);
+
+      control.isHoldingSubscribes = true;
+      const failing = stopped.start();
+      const failed = expect(failing).rejects.toThrow(REFUSED.message);
+
+      await untilHolds(() => {
+        return control.subscribes.length === 1;
+      });
+      control.subscribes[0]?.refuse();
+      await failed;
+      expect(make).toThrow(duplicate);
+
+      control.isHoldingSubscribes = false;
+      await stopped.start();
+      control.isHoldingUnsubscribes = true;
+      const disposing = stopped[Symbol.asyncDispose]();
+
+      await untilHolds(() => {
+        return control.unsubscribes.length === 1;
+      });
+      expect(make).toThrow(duplicate);
+      control.unsubscribes[0]?.grant();
+      await disposing;
+
+      const replacement = make();
+
+      control.isHoldingUnsubscribes = false;
+      await replacement.start();
+      const client = peer.client();
+
+      await client.connect({ server: 'a' });
+      expect(client.isOpen()).toBe(true);
+      await stopped[Symbol.asyncDispose]();
+      expect(make).toThrow(duplicate);
+
+      const before = askedOf(control, 'unsubscribe');
+
+      await peer.stop();
+      await participant[Symbol.asyncDispose]();
+      await replacement[Symbol.asyncDispose]();
+      expect(askedOf(control, 'unsubscribe') - before).toBe(1);
+      await expect(make().start()).rejects.toThrow('the participant server is disposed');
+    } finally {
+      control.isHoldingUnsubscribes = false;
+      control.unsubscribes.forEach((answer) => {
+        answer.grant();
+      });
+      await peer.stop();
+      await participant[Symbol.asyncDispose]();
+    }
+  });
+
+  test('asks a name again once what a disposed transport left under way on it was answered, the let-go of a failed start or a subscription its dispose met (spec 15.21)', async () => {
+    for (const isFailedStart of [true, false]) {
+      const control = createNameControl();
+      const broker = createMemoryBroker();
+      const participant = createBrokerParticipant({
+        adapter: control.wrap(broker.adapter({ id: 'server' })),
+      });
+      const peer = createBrokerParticipant({ adapter: broker.adapter({ id: 'client' }) });
+      const server = participant.server({ names: isFailedStart ? ['a', 'b'] : ['a'] });
+
+      control.isHoldingSubscribes = true;
+      control.isHoldingUnsubscribes = isFailedStart;
+      const opening = server.start();
+      const ended = expect(opening).rejects.toThrow(isFailedStart ? REFUSED.message : OVERTAKEN);
+
+      try {
+        await untilHolds(() => {
+          return control.subscribes.length === (isFailedStart ? 2 : 1);
+        });
+        if (isFailedStart) {
+          control.subscribes[0]?.grant();
+          control.subscribes[1]?.refuse();
+
+          await ended;
+          await untilHolds(() => {
+            return control.unsubscribes.length > 0;
+          });
+        }
+        await server[Symbol.asyncDispose]();
+        await ended;
+
+        control.isHoldingSubscribes = false;
+        const before = askedOf(control, 'subscribe');
+        const replacement = participant.server({ names: ['a'] });
+        const starting = replacement.start();
+
+        await sleep(2500);
+        expect(replacement.isConnecting()).toBe(true);
+        expect(askedOf(control, 'subscribe')).toBe(before);
+        if (isFailedStart) {
+          for (const answer of control.unsubscribes) {
+            answer.grant();
+          }
+        } else {
+          control.subscribes[0]?.answer();
+        }
+
+        await starting;
+        expect(replacement.isOpen()).toBe(true);
+        expect(askedOf(control, 'subscribe')).toBe(before + 1);
+        const client = peer.client();
+
+        await client.connect({ server: 'a' });
+        expect(client.isOpen()).toBe(true);
+      } finally {
+        control.isHoldingUnsubscribes = false;
+        control.isHoldingSubscribes = false;
+        for (const answer of [...control.unsubscribes, ...control.subscribes]) {
+          answer.answer();
+        }
+        await peer.stop();
+        await participant[Symbol.asyncDispose]();
+      }
+    }
+  });
+
+  test('serves a name taken again as its new transport says, alone or in its group, and leaves the disposed one nothing of it (spec 15.16)', async () => {
+    for (const startsInGroup of [false, true]) {
+      const broker = createMemoryBroker();
+      const adapter = broker.adapter({ id: 'server' });
+      const calls: string[] = [];
+      const recorded = Object.assign(Object.create(adapter) as IBrokerAdapter, {
+        subscribe: (topic: BrokerTopic, options?: Parameters<IBrokerAdapter['subscribe']>[1]) => {
+          if (topic[1] === 's') {
+            calls.push(options?.group === undefined ? 'subscribe a' : 'subscribe a in group a');
+          }
+
+          return adapter.subscribe(topic, options);
+        },
+        unsubscribe: (topic: BrokerTopic) => {
+          if (topic[1] === 's') {
+            calls.push('unsubscribe a');
+          }
+
+          return adapter.unsubscribe(topic);
+        },
+      });
+      const participant = createBrokerParticipant({ adapter: recorded });
+      const errors: number[] = Array.from({ length: 6 }, () => {
+        return 0;
+      });
+      const sender = broker.adapter({ id: 'sender' });
+
+      try {
+        for (let round = 0; round < errors.length; round += 1) {
+          const server = participant.server({
+            names: ['a'],
+            isInGroup: round % 2 === 0 ? startsInGroup : !startsInGroup,
+          });
+
+          server.on('error', () => {
+            errors[round] = (errors[round] ?? 0) + 1;
+          });
+          await server.start();
+          expect(server.gauges().counts['names']).toBe(1);
+          if (round < errors.length - 1) {
+            await server[Symbol.asyncDispose]();
+            expect(server.gauges().counts['names']).toBe(0);
+          }
+        }
+
+        expect(calls.slice(0, 3)).toEqual(
+          startsInGroup
+            ? ['subscribe a in group a', 'unsubscribe a', 'subscribe a']
+            : ['subscribe a', 'unsubscribe a', 'subscribe a in group a']
+        );
+        await sender.start();
+        await sender.publish({ topic: ['bead', 's', 'a'], payload: Uint8Array.of(0) });
+        await untilHolds(() => {
+          return errors.at(-1) === 1;
+        });
+        expect(errors).toEqual([0, 0, 0, 0, 0, 1]);
+      } finally {
+        await sender.stop();
+        await participant[Symbol.asyncDispose]();
+      }
+    }
+  });
+
+  test('drops an OPEN to a name its broker did not let go once its transport is disposed or stopped, or another was built and never started, and asks that let-go again (spec 15.21)', async () => {
+    for (const state of ['disposed', 'stopped', 'unstarted'] as const) {
+      const control = createNameControl();
+      const broker = createMemoryBroker();
+      const participant = createBrokerParticipant({
+        adapter: control.wrap(broker.adapter({ id: 'server' })),
+      });
+      const receiving = broker.adapter({ id: 'other' });
+      const publishing = Promise.withResolvers<void>();
+      const holding = Object.assign(Object.create(receiving) as IBrokerAdapter, {
+        publish: async (publication: Parameters<IBrokerAdapter['publish']>[0]) => {
+          const read = readParcel(publication.payload);
+
+          if ('parcel' in read && read.parcel.kind === ParcelKind.ACCEPT) {
+            await publishing.promise;
+          }
+
+          return receiving.publish(publication);
+        },
+      });
+      const other = createBrokerParticipant({ adapter: holding });
+      const peer = createBrokerParticipant({ adapter: broker.adapter({ id: 'client' }) });
+      const first = participant.server({ names: ['a'] });
+      const second = other.server({ names: ['a'] });
+      const reports: string[] = [];
+      const refusals: number[] = [];
+      const offTopic: string[] = [];
+
+      participant.on('error', (error) => {
+        reports.push(error.message);
+      });
+      participant.on('debug', (event) => {
+        if (event.verdict === 'off-topic') {
+          offTopic.push(event.topic?.join('/') ?? '');
+        }
+      });
+      first.on('refusal', ({ status }) => {
+        refusals.push(status);
+      });
+      try {
+        await first.start();
+        control.refusing = REFUSED;
+        if (state === 'stopped') {
+          await first.stop();
+        } else {
+          await first[Symbol.asyncDispose]();
+        }
+        if (state === 'unstarted') {
+          const unstarted = participant.server({ names: ['a'] });
+
+          unstarted.on('refusal', ({ status }) => {
+            refusals.push(status);
+          });
+        }
+
+        await second.start();
+        const client = peer.client();
+        const opening = client.connect({ server: 'a', timeout: 2500 });
+
+        await untilHolds(() => {
+          return askedOf(control, 'unsubscribe') === 2;
+        });
+        publishing.resolve();
+        await opening;
+        expect(client.isOpen()).toBe(true);
+        await other[Symbol.asyncDispose]();
+        await expect(peer.client().connect({ server: 'a', timeout: 2500 })).rejects.toThrow(
+          'timed out after 2500ms'
+        );
+
+        expect(askedOf(control, 'unsubscribe')).toBe(3);
+        expect(reports).toEqual([REFUSED.message]);
+        expect(refusals).toEqual([]);
+        expect(offTopic).toEqual(state === 'disposed' ? ['bead/s/a', 'bead/s/a'] : []);
+        await participant.stop();
+        expect(askedOf(control, 'unsubscribe')).toBe(4);
+      } finally {
+        publishing.resolve();
+        await peer.stop();
+        await other[Symbol.asyncDispose]();
+        await participant[Symbol.asyncDispose]();
+      }
+    }
+  });
+
+  test('lets go again of a name its broker holds otherwise before it asks it alone or in its group, and fails its start where its broker does not (spec 15.21)', async () => {
+    for (const isInGroup of [true, false]) {
+      for (const isAgainRefused of [false, true]) {
+        const control = createNameControl();
+        const participant = createBrokerParticipant({
+          adapter: control.wrap(createMemoryBroker().adapter({ id: 'server' })),
+        });
+        const first = participant.server({ isInGroup, names: ['a'] });
+
+        try {
+          await first.start();
+          control.refusing = REFUSED;
+          await first[Symbol.asyncDispose]();
+          const replacement = participant.server({ isInGroup: !isInGroup, names: ['a'] });
+
+          if (isAgainRefused) {
+            const how = isInGroup ? 'in its group' : 'alone';
+
+            await expect(replacement.start()).rejects.toThrow(
+              'the name a is still held ' + how + ', its let-go having failed'
+            );
+            expect(control.asked).toEqual([
+              'subscribe',
+              'unsubscribe',
+              'unsubscribe',
+              'unsubscribe',
+            ]);
+            await participant.stop();
+            await participant.start();
+          } else {
+            control.refusing = undefined;
+          }
+
+          await replacement.start();
+          expect(replacement.isOpen()).toBe(true);
+          expect(control.asked.slice(-2)).toEqual(['unsubscribe', 'subscribe']);
+        } finally {
+          control.refusing = undefined;
+          await participant[Symbol.asyncDispose]();
+        }
+      }
+    }
   });
 
   // spec 15.21

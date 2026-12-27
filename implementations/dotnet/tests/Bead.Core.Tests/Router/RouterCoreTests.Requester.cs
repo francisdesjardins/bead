@@ -1656,17 +1656,23 @@ public sealed partial class RouterCoreTests
         // each refusal ended in the turn it started, the clock unmoved: in the bucket of 0
         Assert.Equal(
             [
-                "bead_client_call_duration_seconds_bucket{le=\"0.0\"} 6",
-                "bead_client_call_duration_seconds_count{} 6",
-                "bead_client_call_handled_total{outcome=\"failure\",code=\"DESTINATION_UNREACHABLE\"} 1",
-                "bead_client_call_handled_total{outcome=\"failure\",code=\"SESSION_REQUIRED\"} 1",
-                "bead_client_call_handled_total{outcome=\"failure\",code=\"PAYLOAD_TOO_LARGE\"} 2",
-                "bead_client_call_handled_total{outcome=\"failure\",code=\"CAPACITY_EXCEEDED\"} 1",
-                "bead_client_call_handled_total{outcome=\"closed\"} 1",
+                "bead_client_call_handled_total{error_type=\"DESTINATION_UNREACHABLE\",rpc_status_code=\"DESTINATION_UNREACHABLE\"} 1",
+                "bead_client_call_handled_total{error_type=\"SESSION_REQUIRED\",rpc_status_code=\"SESSION_REQUIRED\"} 1",
+                "bead_client_call_handled_total{error_type=\"PAYLOAD_TOO_LARGE\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 2",
+                "bead_client_call_handled_total{error_type=\"CAPACITY_EXCEEDED\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 1",
+                "bead_client_call_handled_total{error_type=\"closed\",rpc_status_code=\"closed\"} 1",
                 "bead_client_call_started_total{} 8",
+                "rpc_client_call_duration_seconds_count{error_type=\"DESTINATION_UNREACHABLE\",rpc_status_code=\"DESTINATION_UNREACHABLE\"} 1",
+                "rpc_client_call_duration_seconds_count{error_type=\"SESSION_REQUIRED\",rpc_status_code=\"SESSION_REQUIRED\"} 1",
+                "rpc_client_call_duration_seconds_count{error_type=\"PAYLOAD_TOO_LARGE\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 2",
+                "rpc_client_call_duration_seconds_count{error_type=\"CAPACITY_EXCEEDED\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 1",
+                "rpc_client_call_duration_seconds_count{error_type=\"closed\",rpc_status_code=\"closed\"} 1",
             ],
             MadeOf(registry));
-        Assert.EndsWith("} 0", SumOf(registry), StringComparison.Ordinal);
+        foreach (var status in new[] { "DESTINATION_UNREACHABLE", "SESSION_REQUIRED", "PAYLOAD_TOO_LARGE", "CAPACITY_EXCEEDED", "closed" })
+        {
+            Assert.EndsWith("} 0", SumOf(registry, status), StringComparison.Ordinal);
+        }
 
         using var aborted = new CancellationTokenSource();
 
@@ -1694,27 +1700,27 @@ public sealed partial class RouterCoreTests
         }
         Assert.Equal((ushort)ProtocolCode.PayloadTooLarge, CodeOf(await RefusedByServer(serverCall with { Procedure = Echo with { MaximumPayloadBytes = 8 } }, 9)));
         Assert.Equal([
-            "bead_client_call_duration_seconds_bucket{le=\"0.0\"} 1",
-            "bead_client_call_duration_seconds_count{} 1",
-            "bead_client_call_handled_total{outcome=\"failure\",code=\"PAYLOAD_TOO_LARGE\"} 1",
+            "bead_client_call_handled_total{error_type=\"PAYLOAD_TOO_LARGE\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 1",
             "bead_client_call_started_total{} 1",
-        ], MadeOf(serverRegistry, "command"));
+            "rpc_client_call_duration_seconds_count{error_type=\"PAYLOAD_TOO_LARGE\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 1",
+        ], MadeOf(serverRegistry));
         Assert.Equal((ushort)ProtocolCode.PayloadTooLarge, CodeOf(await RefusedByServer(serverCall with { Options = serverCall.Options with { Credential = Credential.Jwt(new string('x', 40)) } }, 100)));
         var waiting = serverCore.Request(ReadOnlyMemory<byte>.Empty, serverCall);
         Assert.Equal((ushort)ProtocolCode.CapacityExceeded, CodeOf(await RefusedByServer(serverCall)));
         Assert.Equal([
-            "bead_client_call_duration_seconds_bucket{le=\"0.0\"} 3",
-            "bead_client_call_duration_seconds_count{} 3",
-            "bead_client_call_handled_total{outcome=\"failure\",code=\"PAYLOAD_TOO_LARGE\"} 2",
-            "bead_client_call_handled_total{outcome=\"failure\",code=\"CAPACITY_EXCEEDED\"} 1",
+            "bead_client_call_handled_total{error_type=\"PAYLOAD_TOO_LARGE\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 2",
+            "bead_client_call_handled_total{error_type=\"CAPACITY_EXCEEDED\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 1",
             "bead_client_call_started_total{} 4",
-        ], MadeOf(serverRegistry, "command"));
-        Assert.EndsWith("} 0", SumOf(serverRegistry), StringComparison.Ordinal);
+            "rpc_client_call_duration_seconds_count{error_type=\"PAYLOAD_TOO_LARGE\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 2",
+            "rpc_client_call_duration_seconds_count{error_type=\"CAPACITY_EXCEEDED\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 1",
+        ], MadeOf(serverRegistry));
+        Assert.EndsWith("} 0", SumOf(serverRegistry, "PAYLOAD_TOO_LARGE"), StringComparison.Ordinal);
+        Assert.EndsWith("} 0", SumOf(serverRegistry, "CAPACITY_EXCEEDED"), StringComparison.Ordinal);
         Assert.IsType<ArgumentOutOfRangeException>(await RefusedByServer(serverCall with { Options = serverCall.Options with { Timeout = TimeSpan.Zero } }));
         Assert.IsType<ArgumentException>(await RefusedByServer(serverCall with { Procedure = Echo with { MaximumPayloadBytes = 0 } }));
         Assert.IsType<ArgumentException>(await RefusedByServer(serverCall with { Options = serverCall.Options with { Credential = Credential.Jwt(new string('x', 1_005)) } }));
         Assert.IsType<OperationCanceledException>(await RefusedByServer(serverCall with { Options = serverCall.Options with { CancellationToken = aborted.Token } }));
-        Assert.Contains("bead_client_call_started_total{} 4", MadeOf(serverRegistry, "command"));
+        Assert.Contains("bead_client_call_started_total{} 4", MadeOf(serverRegistry));
         server.Deliver(new Envelope { Header = new ResultHeader { CallId = 2 } });
         await waiting.WaitAsync(Patience, TestContext.Current.CancellationToken);
     }
@@ -1777,18 +1783,23 @@ public sealed partial class RouterCoreTests
 
         Assert.Equal(
             [
-                "bead_client_call_duration_seconds_bucket{le=\"0.0\"} 5",
-                "bead_client_call_duration_seconds_count{} 6",
-                "bead_client_call_handled_total{outcome=\"result\"} 1",
-                "bead_client_call_handled_total{outcome=\"failure\",code=\"application\"} 1",
-                "bead_client_call_handled_total{outcome=\"timeout\"} 1",
-                "bead_client_call_handled_total{outcome=\"cancelled\"} 1",
-                "bead_client_call_handled_total{outcome=\"closed\"} 1",
-                "bead_client_call_handled_total{outcome=\"error\"} 1",
+                "bead_client_call_handled_total{rpc_status_code=\"OK\"} 1",
+                "bead_client_call_handled_total{error_type=\"application\",rpc_status_code=\"application\"} 1",
+                "bead_client_call_handled_total{error_type=\"timeout\",rpc_status_code=\"timeout\"} 1",
+                "bead_client_call_handled_total{error_type=\"cancelled\",rpc_status_code=\"cancelled\"} 1",
+                "bead_client_call_handled_total{error_type=\"closed\",rpc_status_code=\"closed\"} 1",
+                "bead_client_call_handled_total{error_type=\"error\",rpc_status_code=\"error\"} 1",
                 "bead_client_call_started_total{} 6",
+                "rpc_client_call_duration_seconds_count{rpc_status_code=\"OK\"} 1",
+                "rpc_client_call_duration_seconds_count{error_type=\"application\",rpc_status_code=\"application\"} 1",
+                "rpc_client_call_duration_seconds_sum{error_type=\"timeout\",rpc_status_code=\"timeout\"} 0.01",
+                "rpc_client_call_duration_seconds_count{error_type=\"timeout\",rpc_status_code=\"timeout\"} 1",
+                "rpc_client_call_duration_seconds_count{error_type=\"cancelled\",rpc_status_code=\"cancelled\"} 1",
+                "rpc_client_call_duration_seconds_count{error_type=\"closed\",rpc_status_code=\"closed\"} 1",
+                "rpc_client_call_duration_seconds_count{error_type=\"error\",rpc_status_code=\"error\"} 1",
             ],
             MadeOf(registry));
-        Assert.EndsWith("} 0.01", SumOf(registry), StringComparison.Ordinal);
+        Assert.EndsWith("} 0.01", SumOf(registry, "timeout"), StringComparison.Ordinal);
     }
 
     [Fact]

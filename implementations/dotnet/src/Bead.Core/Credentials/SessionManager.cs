@@ -103,6 +103,23 @@ public sealed record SessionManagerOptions
     /// server's router; none for a manager no server holds, where it is unseen.
     /// </summary>
     internal Action<Exception, string?>? Report { get; init; }
+
+    /// <summary>What its server does of an event, by its connection, as it happens and ahead of its listeners.</summary>
+    internal Action<SessionEvent, string>? React { get; init; }
+
+    /// <summary>Where a thread leaves the events it does not tell itself; the thread pool when none.</summary>
+    internal Action<Action>? Elsewhere { get; init; }
+}
+
+/// <summary>The events a server acts on, and <see cref="Other"/> for the rest.</summary>
+internal enum SessionEvent
+{
+    Created,
+    Updated,
+    Deleted,
+    ConnectionInactivityTimeoutReached,
+    SessionInactivityTimeoutReached,
+    Other,
 }
 
 /// <summary>
@@ -110,7 +127,10 @@ public sealed record SessionManagerOptions
 /// timers. Called from any thread — a resolver, a timer — it holds one lock, and raises its events
 /// once it let go of it, so a handler may call it back. A listener that throws changes nothing: the
 /// listeners after it are told, the call or the timer goes on, and the router's <c>Error</c> tells
-/// it, with the session's connection. With no server it is unseen.
+/// it, with the session's connection. With no server it is unseen. An event raised while another
+/// thread tells one of its connection waits behind it in memory. Under a server, past
+/// <see cref="RouterLimits.MaximumAnsweringCalls"/> of them that connection's next calls wait, once
+/// judged, for half to be told: a listener returns soon, and leaves what takes long to a task.
 /// </summary>
 /// <typeparam name="TData">What the server keeps about a session.</typeparam>
 public sealed class SessionManager<TData> : IDisposable
@@ -123,6 +143,8 @@ public sealed class SessionManager<TData> : IDisposable
     private readonly Action<Span<byte>> _fill;
     private readonly System.Collections.IEqualityComparer? _dataComparer;
     private readonly ListenerGuard _listeners;
+    private readonly Action<SessionEvent, string>? _react;
+    private readonly Tellings _tellings;
 
     // by token, so a draw or a check costs nothing, and by connection through the token each holds
     private readonly Dictionary<SessionToken, StoredSession> _sessions = [];
@@ -150,6 +172,12 @@ public sealed class SessionManager<TData> : IDisposable
         _dataComparer = options?.DataComparer;
 
         var report = options?.Report;
+
+        _react = options?.React;
+        _tellings = new Tellings(options?.Elsewhere ?? ((tell) =>
+        {
+            _ = Task.Run(tell);
+        }));
 
         _timing = new GuardedClock(_clock, (reason) =>
         {
@@ -188,11 +216,12 @@ public sealed class SessionManager<TData> : IDisposable
     /// A listener that throws changes nothing, as <see cref="SessionManager{TData}"/> says.
     /// </summary>
     /// <remarks>
-    /// Under a server, a message's or a close's is told on the transport's thread, ahead of the turn
-    /// that takes it, so a call a listener makes goes ahead of what that message is answered with. A
-    /// listener that blocks there holds its connection, and in memory every connection of its
-    /// transport, and one that waits for an answer that connection would bring does not get it: await
-    /// the call instead.
+    /// Told on the thread that raised it, or elsewhere while another thread tells one of its
+    /// connection, each to every listener before the next. Under a server, a message's or a close's is
+    /// told on the transport's thread, beside the turn that takes it: a call a listener makes goes
+    /// behind what that message is answered with. A listener that blocks there holds its connection,
+    /// and in memory every connection of its transport, and one that waits for an answer that
+    /// connection would bring does not get it: await the call instead.
     /// </remarks>
     public event Action<Session<TData>>? Deleted;
 
@@ -214,11 +243,14 @@ public sealed class SessionManager<TData> : IDisposable
     /// A listener that throws changes nothing, as <see cref="SessionManager{TData}"/> says.
     /// </summary>
     /// <remarks>
-    /// Under a server, a message's or a close's is told on the transport's thread, ahead of the turn
-    /// that takes it, so a call a listener makes goes ahead of what that message is answered with. A
-    /// listener that blocks there holds its connection, and in memory every connection of its
-    /// transport, and one that waits for an answer that connection would bring does not get it: await
-    /// the call instead.
+    /// Told on the thread that raised it, or elsewhere while another thread tells one of its
+    /// connection, each to every listener before the next. Under a server, a message's or a close's is
+    /// told on the transport's thread, beside the turn that takes it: a call a listener makes goes
+    /// behind what that message is answered with. A listener that blocks there holds its connection,
+    /// and in memory every connection of its transport, and one that waits for an answer that
+    /// connection would bring does not get it: await the call instead.
+    /// The activity that comes while another thread tells an event of its connection is told as one
+    /// change, from the first instant to the last.
     /// </remarks>
     public event Action<SessionChange<TData, DateTimeOffset>>? LastActivityChanged;
 
@@ -268,6 +300,7 @@ public sealed class SessionManager<TData> : IDisposable
     public bool Delete(string connectionHandle)
     {
         Session<TData>? deleted;
+        (SessionEvent, Telling)? raised;
 
         lock (_gate)
         {
@@ -277,13 +310,15 @@ public sealed class SessionManager<TData> : IDisposable
             }
 
             deleted = stored.Value;
+            stored.Life.End();
             _tokens.Remove(connectionHandle);
             _sessions.Remove(stored.Token);
             StopTimers(connectionHandle);
             _timers.Remove(connectionHandle);
+            raised = PlaceOf((SessionEvent.Deleted, connectionHandle), ((manager) => { return manager.Deleted; }, deleted));
         }
 
-        _listeners.TellAbout(Deleted, (deleted, connectionHandle));
+        Raise(raised);
 
         return true;
     }
@@ -402,7 +437,7 @@ public sealed class SessionManager<TData> : IDisposable
         ArgumentNullException.ThrowIfNull(session);
 
         Session<TData> next;
-        Action? raise = null;
+        (SessionEvent, Telling)? raise = null;
 
         lock (_gate)
         {
@@ -465,9 +500,10 @@ public sealed class SessionManager<TData> : IDisposable
             }
 
             // ! a holder of its own, never the one replaced, which is compared below
-            _sessions[token] = new StoredSession(token)
+            _sessions[token] = new StoredSession((token, stored?.Life ?? new SessionLife()))
             {
                 Value = next,
+                Untold = stored?.Untold,
                 ConnectionInactivityTimeout = connectionTimeout,
                 SessionInactivityTimeout = sessionTimeout,
             };
@@ -494,21 +530,15 @@ public sealed class SessionManager<TData> : IDisposable
 
             if (stored is null)
             {
-                raise = () =>
-                {
-                    _listeners.TellAbout(Created, (created, connectionHandle));
-                };
+                raise = PlaceOf((SessionEvent.Created, connectionHandle), ((manager) => { return manager.Created; }, created));
             }
             else if (!IsAlike(stored.Value, next))
             {
-                raise = () =>
-                {
-                    _listeners.TellAbout(Updated, (created, connectionHandle));
-                };
+                raise = PlaceOf((SessionEvent.Updated, connectionHandle), ((manager) => { return manager.Updated; }, created));
             }
         }
 
-        raise?.Invoke();
+        Raise(raise);
 
         return next;
     }
@@ -519,7 +549,45 @@ public sealed class SessionManager<TData> : IDisposable
     /// </summary>
     public bool Touch(string connectionHandle)
     {
-        return Stamp(connectionHandle) is not null;
+        return Touched(connectionHandle) is not null;
+    }
+
+    /// <summary>
+    /// As <see cref="Touch"/>, for a message whose turn is not queued yet: the session it came in, how
+    /// long that session lasts, and its event's place, which the caller MUST open by
+    /// <see cref="Tell"/>; none when nobody hears it, or when one still to be told took it in.
+    /// </summary>
+    internal Heard Activity(string connectionHandle)
+    {
+        lock (_gate)
+        {
+            var (session, telling) = Stamp(connectionHandle);
+
+            return new Heard { Session = session, Life = StoredOf(connectionHandle)?.Life, Telling = telling };
+        }
+    }
+
+    /// <summary>The session of a connection with how long it lasts, read at once; none when it has none.</summary>
+    internal (Session<TData>? Session, SessionLife? Life) Held(string connectionHandle)
+    {
+        lock (_gate)
+        {
+            var stored = StoredOf(connectionHandle);
+
+            return (stored?.Value, stored?.Life);
+        }
+    }
+
+    /// <summary>As <see cref="Tellings.ShortOf"/>, of the events a connection has still to tell.</summary>
+    internal Task? ShortOf(string connectionHandle, int most)
+    {
+        return _tellings.ShortOf(connectionHandle, most);
+    }
+
+    /// <summary>Opens the place <see cref="Activity"/> gave.</summary>
+    internal void Tell(Telling telling)
+    {
+        _tellings.Open(telling);
     }
 
     /// <summary>Stores a session's data; raises <see cref="DataChanged"/> when it is not equal to the last.</summary>
@@ -529,6 +597,7 @@ public sealed class SessionManager<TData> : IDisposable
 
         Session<TData> updated;
         TData? old;
+        (SessionEvent, Telling)? raised;
 
         lock (_gate)
         {
@@ -545,12 +614,11 @@ public sealed class SessionManager<TData> : IDisposable
             {
                 return updated;
             }
+
+            raised = PlaceOf((SessionEvent.Other, updated.ConnectionHandle), ((manager) => { return manager.DataChanged; }, new SessionChange<TData, TData?> { Session = updated, NewValue = updated.Data, OldValue = old }));
         }
 
-        if (DataChanged is { } listeners)
-        {
-            _listeners.TellAbout(listeners, (new SessionChange<TData, TData?> { Session = updated, NewValue = updated.Data, OldValue = old }, updated.ConnectionHandle));
-        }
+        Raise(raised);
 
         return updated;
     }
@@ -569,6 +637,7 @@ public sealed class SessionManager<TData> : IDisposable
         Session<TData> updated;
         TimeSpan held;
         TimeSpan old;
+        (SessionEvent, Telling)? raised;
 
         lock (_gate)
         {
@@ -594,12 +663,10 @@ public sealed class SessionManager<TData> : IDisposable
             stored.Value = updated;
             stored.ConnectionInactivityTimeout = held;
             PlaceConnectionTimer(session.ConnectionHandle, armed);
+            raised = PlaceOf((SessionEvent.Other, updated.ConnectionHandle), ((manager) => { return manager.ConnectionInactivityTimeoutChanged; }, new SessionChange<TData, TimeSpan> { Session = updated, NewValue = held, OldValue = old }));
         }
 
-        if (ConnectionInactivityTimeoutChanged is { } listeners)
-        {
-            _listeners.TellAbout(listeners, (new SessionChange<TData, TimeSpan> { Session = updated, NewValue = held, OldValue = old }, updated.ConnectionHandle));
-        }
+        Raise(raised);
 
         return updated;
     }
@@ -612,7 +679,7 @@ public sealed class SessionManager<TData> : IDisposable
     {
         ArgumentNullException.ThrowIfNull(session);
 
-        return Stamp(session.ConnectionHandle);
+        return Touched(session.ConnectionHandle);
     }
 
     /// <summary>As <see cref="UpdateConnectionInactivityTimeout"/>, for the session timeout.</summary>
@@ -623,6 +690,7 @@ public sealed class SessionManager<TData> : IDisposable
         Session<TData> updated;
         TimeSpan held;
         TimeSpan old;
+        (SessionEvent, Telling)? raised;
 
         lock (_gate)
         {
@@ -648,12 +716,10 @@ public sealed class SessionManager<TData> : IDisposable
             stored.Value = updated;
             stored.SessionInactivityTimeout = held;
             PlaceSessionTimer(session.ConnectionHandle, armed);
+            raised = PlaceOf((SessionEvent.Other, updated.ConnectionHandle), ((manager) => { return manager.SessionInactivityTimeoutChanged; }, new SessionChange<TData, TimeSpan> { Session = updated, NewValue = held, OldValue = old }));
         }
 
-        if (SessionInactivityTimeoutChanged is { } listeners)
-        {
-            _listeners.TellAbout(listeners, (new SessionChange<TData, TimeSpan> { Session = updated, NewValue = held, OldValue = old }, updated.ConnectionHandle));
-        }
+        Raise(raised);
 
         return updated;
     }
@@ -673,6 +739,49 @@ public sealed class SessionManager<TData> : IDisposable
             _timers.Clear();
             _sessions.Clear();
             _tokens.Clear();
+        }
+    }
+
+    // an event's place in its connection's line, taken under the gate; none for one that nobody hears
+    // and its server does nothing of
+    private (SessionEvent Name, Telling Telling)? PlaceOf<T>((SessionEvent Name, string ConnectionHandle) raised, (Func<SessionManager<TData>, Action<T>?> Listeners, T Argument) told)
+    {
+        // * one that waits may be heard by a listener added before it is told
+        var isHeard = told.Listeners(this) is not null || _tellings.IsWaiting(raised.ConnectionHandle);
+
+        if (!isHeard && raised.Name == SessionEvent.Other)
+        {
+            return null;
+        }
+
+        return (raised.Name, _tellings.Reserve(raised.ConnectionHandle, isHeard ? TellOf(raised.ConnectionHandle, told) : null));
+    }
+
+    // what tells an event to the listeners it has then: one taken off since it was raised hears
+    // nothing, one added since hears it
+    private Action TellOf<T>(string connectionHandle, (Func<SessionManager<TData>, Action<T>?> Listeners, T Argument) told)
+    {
+        return () =>
+        {
+            _listeners.TellAbout(told.Listeners(this), (told.Argument, connectionHandle));
+        };
+    }
+
+    // its server acts on it first, then it is told behind what its connection has still to tell
+    private void Raise((SessionEvent Name, Telling Telling)? raised)
+    {
+        if (raised is not { } raising)
+        {
+            return;
+        }
+
+        try
+        {
+            _react?.Invoke(raising.Name, raising.Telling.ConnectionHandle);
+        }
+        finally
+        {
+            _tellings.Open(raising.Telling);
         }
     }
 
@@ -719,36 +828,57 @@ public sealed class SessionManager<TData> : IDisposable
 
     // activity now: both timers start anew, even within the same millisecond, and the change is
     // said once a millisecond, as activity comes with every message
-    private Session<TData>? Stamp(string connectionHandle)
+    private Session<TData>? Touched(string connectionHandle)
     {
-        Session<TData> stamped;
-        DateTimeOffset old;
+        var heard = Activity(connectionHandle);
 
-        lock (_gate)
+        if (heard.Telling is { } telling)
         {
-            if (StoredOf(connectionHandle) is not { } stored)
-            {
-                return null;
-            }
-
-            old = stored.Value.LastActivity;
-            stamped = stored.Value with { LastActivity = _clock.GetUtcNow() };
-            stored.Value = stamped;
-            ArmConnectionTimer(connectionHandle, stored.ConnectionInactivityTimeout);
-            ArmSessionTimer(connectionHandle, stored.SessionInactivityTimeout);
-
-            if (stamped.LastActivity.ToUnixTimeMilliseconds() == old.ToUnixTimeMilliseconds())
-            {
-                return stamped;
-            }
+            Tell(telling);
         }
 
-        if (LastActivityChanged is { } listeners)
+        return (Session<TData>?)heard.Session;
+    }
+
+    // under the gate
+    private (Session<TData>? Session, Telling? Telling) Stamp(string connectionHandle)
+    {
+        if (StoredOf(connectionHandle) is not { } stored)
         {
-            _listeners.TellAbout(listeners, (new SessionChange<TData, DateTimeOffset> { Session = stamped, NewValue = stamped.LastActivity, OldValue = old }, connectionHandle));
+            return (null, null);
         }
 
-        return stamped;
+        var old = stored.Value.LastActivity;
+        var stamped = stored.Value with { LastActivity = _clock.GetUtcNow() };
+
+        stored.Value = stamped;
+        ArmConnectionTimer(connectionHandle, stored.ConnectionInactivityTimeout);
+        ArmSessionTimer(connectionHandle, stored.SessionInactivityTimeout);
+
+        if (stamped.LastActivity.ToUnixTimeMilliseconds() == old.ToUnixTimeMilliseconds())
+        {
+            return (stamped, null);
+        }
+
+        // ! an activity that another thread has still to tell takes this one in: a peer that speaks
+        // while a listener holds its connection's line would fill it, and no turn empties it
+        if (stored.Untold is { Telling.IsBegun: false } untold
+            && _tellings.Retell(untold.Telling, TellOf(connectionHandle, ActivityOf(stamped, untold.Old))))
+        {
+            return (stamped, null);
+        }
+
+        var telling = PlaceOf((SessionEvent.Other, connectionHandle), ActivityOf(stamped, old))?.Telling;
+
+        stored.Untold = telling is null ? null : (telling, old);
+
+        return (stamped, telling);
+    }
+
+    // the event of an activity that moved from an instant
+    private static (Func<SessionManager<TData>, Action<SessionChange<TData, DateTimeOffset>>?> Listeners, SessionChange<TData, DateTimeOffset> Argument) ActivityOf(Session<TData> stamped, DateTimeOffset old)
+    {
+        return ((manager) => { return manager.LastActivityChanged; }, new SessionChange<TData, DateTimeOffset> { Session = stamped, NewValue = stamped.LastActivity, OldValue = old });
     }
 
     private void StopTimers(string connectionHandle)
@@ -806,6 +936,7 @@ public sealed class SessionManager<TData> : IDisposable
             (_) =>
             {
                 Session<TData>? reached;
+                (SessionEvent, Telling)? raised;
 
                 lock (_gate)
                 {
@@ -819,21 +950,18 @@ public sealed class SessionManager<TData> : IDisposable
                     }
 
                     reached = StoredOf(connectionHandle)?.Value;
+
+                    if (reached is null)
+                    {
+                        return;
+                    }
+
+                    raised = timer.IsConnection
+                        ? PlaceOf((SessionEvent.ConnectionInactivityTimeoutReached, connectionHandle), ((manager) => { return manager.ConnectionInactivityTimeoutReached; }, reached))
+                        : PlaceOf((SessionEvent.SessionInactivityTimeoutReached, connectionHandle), ((manager) => { return manager.SessionInactivityTimeoutReached; }, reached));
                 }
 
-                if (reached is null)
-                {
-                    return;
-                }
-
-                if (timer.IsConnection)
-                {
-                    _listeners.TellAbout(ConnectionInactivityTimeoutReached, (reached, connectionHandle));
-                }
-                else
-                {
-                    _listeners.TellAbout(SessionInactivityTimeoutReached, (reached, connectionHandle));
-                }
+                Raise(raised);
             },
             null,
             timer.Timeout,
@@ -844,9 +972,14 @@ public sealed class SessionManager<TData> : IDisposable
 
     // a session held, its token and its timeouts resolved: read and changed under the gate alone, in
     // its place, as a message stamps it
-    private sealed class StoredSession(SessionToken token)
+    private sealed class StoredSession((SessionToken Token, SessionLife Life) held)
     {
-        public SessionToken Token { get; } = token;
+        public SessionToken Token { get; } = held.Token;
+
+        public SessionLife Life { get; } = held.Life;
+
+        // the last place taken for its activity, with the instant it moved from
+        public (Telling Telling, DateTimeOffset Old)? Untold { get; set; }
 
         public required Session<TData> Value { get; set; }
 

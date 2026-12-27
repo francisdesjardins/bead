@@ -1,6 +1,7 @@
 //! A client's core and a server linked in memory: the result and failure of a request, its
 //! cancellation reaching its resolver, its call id reserved, and its closing connection.
 
+use crate::transport::ClientTransport as _;
 use core::num::NonZeroU16;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;

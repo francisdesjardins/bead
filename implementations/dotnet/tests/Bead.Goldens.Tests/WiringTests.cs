@@ -570,7 +570,7 @@ public sealed class WiringTests
 
         Assert.Equal(8, (await wiring.Clients.WebSocket.Async.Report(at, elsewhere)).GetProperty("length").GetInt32());
         Assert.Equal([Carried], verified);
-        Assert.Contains("bead_server_call_started_total{service=\"4\",procedure=\"report\",type=\"request\"} 1", registry.Exposition().Text.Split('\n'));
+        Assert.Contains("bead_server_call_started_total{rpc_method=\"4/report\"} 1", registry.Exposition().Text.Split('\n'));
     }
 
     [Fact]

@@ -27,9 +27,9 @@ test('filters metric rows and their exposition by procedure while keeping unlabe
             [
               1,
               [
-                'bead_client_call_started_total{service="1",procedure="metrics",type="request"} 2',
-                'bead_client_call_started_total{service="1",procedure="reader",type="request"} 1',
-                'bead_connections 3',
+                'bead_client_call_started_total{rpc_method="1/metrics"} 2',
+                'bead_client_call_started_total{rpc_method="1/reader"} 1',
+                'hello_connections 3',
               ].join('\n'),
             ],
           ]),
@@ -40,6 +40,32 @@ test('filters metric rows and their exposition by procedure while keeping unlabe
     await expect(page.locator('.filter-count')).toHaveText(
       `${String(2 - count)} hidden by the filter`
     );
-    await expect(page.locator('pre')).toContainText('bead_connections 3');
+    await expect(page.locator('pre')).toContainText('hello_connections 3');
   }
+});
+
+test('says that the page runs another release of Bead, and draws no row, for a text whose series carry no rpc_method', async ({
+  page,
+}) => {
+  await loadView(page, 'metrics');
+  const text = 'bead_client_call_started_total{service="1",procedure="read",type="request"} 2';
+  await page.evaluate((value) => {
+    const { view } = globalThis as unknown as {
+      view: { metricsViewOf: typeof metricsViewOf };
+    };
+    document.getElementById('root')?.replaceChildren(
+      ...view.metricsViewOf({
+        sources: [1],
+        expositions: new Map([[1, value]]),
+        history: new Map(),
+        onProcedure: () => {},
+      })
+    );
+  }, text);
+
+  await expect(page.locator('tbody tr')).toHaveCount(0);
+  await expect(page.locator('.note:not(.filter-count)')).toHaveText(
+    'This page runs another release of Bead, whose metrics this extension does not read.'
+  );
+  await expect(page.locator('pre')).toHaveText(text);
 });

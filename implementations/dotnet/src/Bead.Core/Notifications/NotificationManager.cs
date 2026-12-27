@@ -39,6 +39,9 @@ internal readonly record struct SubscribingCall(uint CallId, string ConnectionHa
     /// <summary>What it presented for its credential's session; none for its connection's.</summary>
     public Presented? Presented { get; init; }
 
+    /// <summary>Whether its connection's session, which it runs in, ended before its answer.</summary>
+    public bool IsSessionEnded { get; init; }
+
     /// <summary>
     /// The place of its subscription: its connection, and its session's identifier, none for its
     /// connection's, which a call presenting none or OPAQUE counts as.

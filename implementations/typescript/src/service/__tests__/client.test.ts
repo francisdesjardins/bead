@@ -471,7 +471,7 @@ test.describe('createServiceClient', () => {
     await using connected = await connectWorker({ clientMetricsRegistry });
     const echo = createServiceServer(ECHO_PROCEDURES);
     const validating = createServiceClient(ECHO_PROCEDURES, connected.client, { validates: true });
-    const labels = 'service="8",procedure="echo",type="request"';
+    const labels = 'rpc_method="8/echo"';
     const steps: [unknown, IDebugEvent][] = [];
 
     echo.on('echo', (request, response) => {
@@ -491,9 +491,11 @@ test.describe('createServiceClient', () => {
 
     expect(text).toContain(`bead_client_call_started_total{${labels}} 1\n`);
     expect(text).toContain(
-      `bead_client_call_handled_total{${labels},outcome="failure",code="PAYLOAD_INVALID"} 1\n`
+      `bead_client_call_handled_total{${labels},error_type="PAYLOAD_INVALID",rpc_status_code="PAYLOAD_INVALID"} 1\n`
     );
-    expect(text).toContain(`bead_client_call_duration_seconds_count{${labels}} 1\n`);
+    expect(text).toContain(
+      `rpc_client_call_duration_seconds_count{rpc_system_name="bead",${labels},error_type="PAYLOAD_INVALID",rpc_status_code="PAYLOAD_INVALID"} 1\n`
+    );
     expect((await refused).code).toBe(ProtocolCode.PAYLOAD_INVALID);
 
     // its tx step told as it was refused, naming no call, then its failure

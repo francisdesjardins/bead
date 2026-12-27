@@ -65,7 +65,9 @@ fn seeds() -> Result<&'static [Vec<u8>], String> {
 fn broken(input: &[u8]) -> Option<String> {
     let (packet, length) = match read_packet(input, LARGEST_PACKET_SIZE) {
         Ok(MqttReading::Packet { packet, length }) => (packet, length),
-        Ok(MqttReading::Partial) | Err(MqttRefusal::Malformed(_)) => return None,
+        Ok(MqttReading::Partial) | Err(MqttRefusal::Unread { .. } | MqttRefusal::Malformed(_)) => {
+            return None;
+        }
         Err(refused @ MqttRefusal::PastMaximum { .. }) => {
             return Some(format!("refused past the largest packet: {refused}"));
         }

@@ -29,7 +29,11 @@ export const WORDS = Object.freeze([
   { pattern: /\.claude\/local\b/g, reason: 'what a clone keeps for itself' },
   { pattern: /_scratch\b/g, reason: 'a scratch folder outside the repository' },
   { pattern: /\bhandoff\//g, reason: "an agent's hand-off folder" },
-  { pattern: /\bverify\//g, reason: "a round's folder of proofs, outside the repository" },
+  {
+    pattern: /\b(?:evidence|probes|proofs|revised?|tenth|verify)\//g,
+    reason: "a round's folder of proofs, outside the repository",
+  },
+  { pattern: /[\w-]+\.(?:jsonl|out\.txt)\b/g, reason: "a probe's output, outside the repository" },
   { pattern: /\bverified\.md\b/g, reason: "a round's verdicts, outside the repository" },
   { pattern: /\bCodex\b/g, reason: "an agent's queue" },
 ]);

@@ -28,6 +28,14 @@ internal sealed class ReadGate
     private bool _isEnded;
     private TaskCompletionSource? _resumed;
     private TaskCompletionSource? _readable;
+    private GatedStream? _stream;
+
+    public WebSocketHeartbeat? Heartbeat { get; set; }
+
+    public ValueTask WritePing(ReadOnlyMemory<byte> frame, CancellationToken cancellationToken)
+    {
+        return _stream?.WritePing(frame, cancellationToken) ?? ValueTask.CompletedTask;
+    }
 
     /// <summary>
     /// The meter its socket's stream is read through, which judges each frame at its head; none
@@ -410,6 +418,8 @@ internal sealed class ReadGate
     {
         private readonly Stream _inner;
         private readonly ReadGate _gate;
+        // ! .NET writes each frame in one call. A ping takes the same lock and lands between frames.
+        private readonly SemaphoreSlim _writes = new(1);
 
         // what its last read of its socket brought and its meter handed on, rented until served: from
         // _at to _end; and whether a verdict cut that read, what came before it served first. Its
@@ -423,6 +433,7 @@ internal sealed class ReadGate
         {
             _inner = inner;
             _gate = gate;
+            gate._stream = this;
         }
 
         public override bool CanRead
@@ -594,6 +605,7 @@ internal sealed class ReadGate
             _at = 0;
             _end = meter.Read(_held.AsSpan(0, read));
             _isCut = meter.Verdict is not null;
+            _gate.Heartbeat?.Heard(meter.HasMessage);
 
             if (_end == 0)
             {
@@ -633,32 +645,80 @@ internal sealed class ReadGate
 
         public override void Write(byte[] buffer, int offset, int count)
         {
-            _inner.Write(buffer, offset, count);
+            Write(buffer.AsSpan(offset, count));
         }
 
         public override void Write(ReadOnlySpan<byte> buffer)
         {
-            _inner.Write(buffer);
+            _writes.Wait();
+            try
+            {
+                _inner.Write(buffer);
+            }
+            finally
+            {
+                _writes.Release();
+            }
         }
 
         public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         {
-            return _inner.WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+            return WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
         }
 
-        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            return _inner.WriteAsync(buffer, cancellationToken);
+            await _writes.WaitAsync(cancellationToken);
+            try
+            {
+                await _inner.WriteAsync(buffer, cancellationToken);
+            }
+            finally
+            {
+                _writes.Release();
+            }
+        }
+
+        public async ValueTask WritePing(ReadOnlyMemory<byte> frame, CancellationToken cancellationToken)
+        {
+            await _writes.WaitAsync(cancellationToken);
+            try
+            {
+                if (_gate.Heartbeat?.IsOpen() is true)
+                {
+                    await _inner.WriteAsync(frame, cancellationToken);
+                }
+            }
+            finally
+            {
+                _writes.Release();
+            }
         }
 
         public override void Flush()
         {
-            _inner.Flush();
+            _writes.Wait();
+            try
+            {
+                _inner.Flush();
+            }
+            finally
+            {
+                _writes.Release();
+            }
         }
 
-        public override Task FlushAsync(CancellationToken cancellationToken)
+        public override async Task FlushAsync(CancellationToken cancellationToken)
         {
-            return _inner.FlushAsync(cancellationToken);
+            await _writes.WaitAsync(cancellationToken);
+            try
+            {
+                await _inner.FlushAsync(cancellationToken);
+            }
+            finally
+            {
+                _writes.Release();
+            }
         }
 
         // its socket gone, as .NET's keep-alive drops it: a read waiting at its gate meets the end

@@ -3,6 +3,7 @@
 //! over it; what of a broker no case of `spec/transports.json` reaches, by the other sides'
 //! sentences.
 
+use crate::transport::ClientTransport as _;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use core::time::Duration;
 use std::error::Error;
@@ -37,6 +38,7 @@ mod message;
 mod parcel;
 mod participant;
 mod sequence;
+mod subscription_refusal;
 mod transport_client;
 mod transport_server;
 
@@ -203,8 +205,9 @@ pub(super) async fn peer_of(
 /// `fails_at_stop` is, its stop fails each subscription to a server's name it holds unanswered, as
 /// an adapter whose stop fails what its link awaited; each name `fails_names` lists fails its next
 /// subscription at once in the words given beside it, its broker holding nothing of it; the next
-/// `refuses_inbox` subscriptions to its inbox are refused, its link left up; each start is refused
-/// while `refusing_starts` is, and held until a test releases it while `holding_starts` is; and when
+/// `refuses_inbox` subscriptions to its inbox are refused, its link left up; its link is lost as each
+/// next one `cuts_inbox` lists is asked, which fails as given there; each start is refused while
+/// `refusing_starts` is, and held until a test releases it while `holding_starts` is; and when
 /// `holds_departures` is, each subscription to a peer's departure is held until a test grants it,
 /// one to a departure `refuses_departures` names refused at once. It writes down each listener it
 /// is asked to let go of, and counts those it holds.
@@ -244,6 +247,9 @@ pub(super) struct Calling {
     pub(super) at_ping: Mutex<Option<AtPing>>,
     pub(super) at_let_go: Mutex<Option<AtPing>>,
     pub(super) calls: Mutex<Vec<String>>,
+    pub(super) name_subscriptions: Mutex<Vec<(String, Option<String>)>>,
+    pub(super) name_let_go_failure: Mutex<Option<String>>,
+    pub(super) accept_gate: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     pub(super) lives: Mutex<Vec<(&'static str, Option<Duration>)>>,
     pub(super) held: Mutex<Vec<tokio::sync::oneshot::Sender<()>>>,
     pub(super) inbox: Mutex<Vec<tokio::sync::oneshot::Sender<()>>>,
@@ -256,6 +262,7 @@ pub(super) struct Calling {
     pub(super) fails_at_stop: bool,
     pub(super) fails_names: Mutex<Vec<(String, String)>>,
     pub(super) refuses_inbox: AtomicUsize,
+    pub(super) cuts_inbox: Mutex<Vec<BrokerError>>,
     pub(super) refusing_starts: AtomicBool,
     pub(super) holding_starts: AtomicBool,
     pub(super) holds_departures: bool,
@@ -300,6 +307,9 @@ impl Calling {
             at_ping: Mutex::new(None),
             at_let_go: Mutex::new(None),
             calls: Mutex::default(),
+            name_subscriptions: Mutex::default(),
+            name_let_go_failure: Mutex::default(),
+            accept_gate: Mutex::default(),
             lives: Mutex::default(),
             held: Mutex::default(),
             inbox: Mutex::default(),
@@ -311,12 +321,17 @@ impl Calling {
             fails_at_stop: false,
             fails_names: Mutex::default(),
             refuses_inbox: AtomicUsize::new(0),
+            cuts_inbox: Mutex::default(),
             refusing_starts: AtomicBool::new(false),
             holding_starts: AtomicBool::new(false),
             holds_departures: false,
             departing: Mutex::default(),
             refuses_departures: Vec::new(),
         }
+    }
+
+    fn next_cut(&self) -> Option<BrokerError> {
+        locked(&self.cuts_inbox).pop()
     }
 
     /// Grants the subscription to a peer's departure its participant asked first of those it holds.
@@ -579,8 +594,25 @@ impl BrokerAdapter for Calling {
     ) -> crate::router::types::BoxFuture<Result<(), BrokerError>> {
         locked(&self.calls).push(format!("subscribe {}", topic.join("/")));
 
+        if let [_, place, name] = topic
+            && place == "s"
+        {
+            locked(&self.name_subscriptions).push((name.clone(), options.group.clone()));
+        }
+
         let place = topic.get(1).map(String::as_str);
         let last = topic.get(2).cloned().unwrap_or_default();
+
+        // * its link lost as its inbox is asked, told before what it fails
+        if place == Some("i")
+            && let Some(failure) = self.next_cut()
+        {
+            self.inner.lose();
+
+            let asked = self.inner.subscribe(topic, options);
+
+            return Box::pin(async move { asked.await.map_err(|_lost| failure) });
+        }
 
         // * its inbox refused, its link left up
         if place == Some("i")
@@ -702,6 +734,14 @@ impl BrokerAdapter for Calling {
         locked(&self.calls).push(format!("unsubscribe {}", topic.join("/")));
 
         if topic.get(1).is_some_and(|place| place == "s")
+            && let Some(message) = locked(&self.name_let_go_failure).as_ref()
+        {
+            let failure = BrokerError::failed(message.clone());
+
+            return Box::pin(async move { Err(failure) });
+        }
+
+        if topic.get(1).is_some_and(|place| place == "s")
             && let Some(AtPing(called)) = locked(&self.at_let_go).take()
         {
             called();
@@ -764,6 +804,19 @@ impl BrokerAdapter for Calling {
 
         let parcel = parcel_of(&publication.payload);
         let kind = parcel.as_ref().map(|parcel| parcel.kind);
+
+        if kind == Some(super::parcel::kinds::ACCEPT)
+            && let Some(accept) = locked(&self.accept_gate).take()
+        {
+            let inner = self.inner.clone();
+
+            return Box::pin(async move {
+                accept
+                    .await
+                    .map_err(|_gone| BrokerError::failed("the ACCEPT was given up"))?;
+                inner.publish(publication).await
+            });
+        }
 
         if kind == Some(super::parcel::kinds::PING)
             && let Some(AtPing(called)) = locked(&self.at_ping).take()

@@ -5,8 +5,9 @@
 //!
 //! A client writes CONNECT, PUBLISH, PUBACK, SUBSCRIBE, UNSUBSCRIBE, PINGREQ and DISCONNECT; it reads
 //! CONNACK, PUBLISH, PUBACK, SUBACK, UNSUBACK, PINGRESP and DISCONNECT, each property in any order
-//! §2.2.2 allows, and refuses AUTH, which no CONNECT of Bead's asks for, and every packet a broker
-//! never sends a client. Its reader parses a peer's bytes by checked operations alone, refusing
+//! §2.2.2 allows, and refuses every other first byte as it is read, which `mqttFirstBytes` holds
+//! every side to with no broker (spec 15.29). It completes the exchange of a PUBLISH of `QoS` 2 it
+//! drops: it writes a PUBREC and a PUBCOMP, and reads the PUBREL between them. Its reader parses a peer's bytes by checked operations alone, refusing
 //! what is malformed or past its bound, and never panics. It judges a PUBACK's, a SUBACK's and an
 //! UNSUBACK's Reason Codes by their packet's table, which `mqttAcknowledgementCodes` holds every
 //! side to with no broker (spec 15.27 to 15.29): one under 0x80 its table does not name refused as
@@ -43,6 +44,15 @@ const PUBLISH: u8 = 3;
 /// MQTT 5.0 §2.1.2, Table 2-1: the type of a `QoS` 1 PUBLISH's acknowledgement.
 const PUBACK: u8 = 4;
 
+/// MQTT 5.0 §2.1.2, Table 2-1: the type of a `QoS` 2 PUBLISH's first answer.
+const PUBREC: u8 = 5;
+
+/// MQTT 5.0 §2.1.2, Table 2-1: the type of a `QoS` 2 PUBLISH's release.
+const PUBREL: u8 = 6;
+
+/// MQTT 5.0 §2.1.2, Table 2-1: the type of a PUBREL's answer, which ends its exchange.
+const PUBCOMP: u8 = 7;
+
 /// MQTT 5.0 §2.1.2, Table 2-1: the type of a request to subscribe.
 const SUBSCRIBE: u8 = 8;
 
@@ -64,14 +74,35 @@ const PINGRESP: u8 = 13;
 /// MQTT 5.0 §2.1.2, Table 2-1: the type of a disconnect notification.
 const DISCONNECT: u8 = 14;
 
-/// MQTT 5.0 §2.1.2, Table 2-1: the type of an authentication exchange.
-const AUTH: u8 = 15;
-
 /// MQTT 5.0 §2.1.2: the type's position, the fixed header's high four bits.
 const PACKET_TYPE_SHIFT: u32 = 4;
 
 /// MQTT 5.0 §2.1.3: the flags, the fixed header's low four bits.
 const FLAGS_MASK: u8 = 0x0F;
+
+const NO_FLAGS: &[u8] = &[0];
+
+// each packet type of MQTT 5.0 Table 2-1 as a refusal names it, and the flags a client reads it
+// under: a PUBLISH's DUP at QoS 1 and 2 alone ([MQTT-3.3.1-2]), a PUBREL's 2 ([MQTT-3.6.1-1]), any
+// other packet's 0
+const PACKETS: [(&str, &[u8]); 16] = [
+    ("a packet of the reserved type 0", &[]),
+    ("a CONNECT", &[]),
+    ("a CONNACK", NO_FLAGS),
+    ("a PUBLISH", &[0, 1, 2, 3, 4, 5, 10, 11, 12, 13]),
+    ("a PUBACK", NO_FLAGS),
+    ("a PUBREC", &[]),
+    ("a PUBREL", &[2]),
+    ("a PUBCOMP", &[]),
+    ("a SUBSCRIBE", &[]),
+    ("a SUBACK", NO_FLAGS),
+    ("an UNSUBSCRIBE", &[]),
+    ("an UNSUBACK", NO_FLAGS),
+    ("a PINGREQ", &[]),
+    ("a PINGRESP", NO_FLAGS),
+    ("a DISCONNECT", NO_FLAGS),
+    ("an AUTH", &[]),
+];
 
 /// MQTT 5.0 §3.3.1.1: a PUBLISH's DUP flag, set on a redelivery.
 const DUP_FLAG: u8 = 0x08;
@@ -225,18 +256,12 @@ const PUBLISH_PROPERTIES: [u8; 8] = [
     CONTENT_TYPE,
 ];
 const ACKNOWLEDGEMENT_PROPERTIES: [u8; 2] = [REASON_STRING, USER_PROPERTY];
-// ! a Session Expiry Interval among them, which a broker never sends ([MQTT-3.14.2-2]): a
-// DISCONNECT is read by its Reason Code whatever it carries, its link ending either way
-// ([MQTT-3.14.4-2]), so that one of 0x8E keeps its fence (spec 15.21)
-const DISCONNECT_PROPERTIES: [u8; 4] = [
-    SESSION_EXPIRY_INTERVAL,
-    REASON_STRING,
-    USER_PROPERTY,
-    SERVER_REFERENCE,
-];
 
 /// PUBACK's Reason Codes, its table's (MQTT 5.0 §3.4.2.1).
 pub(crate) const PUBACK_CODES: [u8; 9] = [0x00, 0x10, 0x80, 0x83, 0x87, 0x90, 0x91, 0x97, 0x99];
+
+/// PUBREL's Reason Codes, its table's (MQTT 5.0 §3.6.2.1).
+const PUBREL_CODES: [u8; 2] = [0x00, 0x92];
 
 /// SUBACK's Reason Codes, its table's (MQTT 5.0 §3.9.3, Table 3-8).
 pub(crate) const SUBACK_CODES: [u8; 12] = [
@@ -278,6 +303,12 @@ pub(crate) const NO_MATCHING_SUBSCRIBERS: u8 = 0x10;
 /// MQTT 5.0 §2.4, Table 2-6: No subscription existed.
 pub(crate) const NO_SUBSCRIPTION_EXISTED: u8 = 0x11;
 
+/// MQTT 5.0 §2.4, Table 2-6: Protocol Error.
+const PROTOCOL_ERROR: u8 = 0x82;
+
+/// MQTT 5.0 §2.4, Table 2-6: Not authorized.
+pub(crate) const NOT_AUTHORIZED: u8 = 0x87;
+
 /// MQTT 5.0 §2.4, Table 2-6: Session taken over.
 pub(crate) const SESSION_TAKEN_OVER: u8 = 0x8E;
 
@@ -296,7 +327,12 @@ pub enum MqttRefusal {
         /// The bound.
         maximum: u32,
     },
-    /// A packet that does not read as MQTT 5 writes one, or that no client reads, saying why.
+    /// A packet of a first byte a client does not read, its type or its flags, refused at that byte.
+    Unread {
+        /// Its first byte.
+        first: u8,
+    },
+    /// A packet that does not read as MQTT 5 writes one, saying why.
     Malformed(String),
 }
 
@@ -308,6 +344,12 @@ impl core::fmt::Display for MqttRefusal {
                 "a packet of {}, past its Maximum Packet Size, {}",
                 byte_count_of(*size),
                 byte_count_of(*maximum)
+            ),
+            Self::Unread { first } => write!(
+                formatter,
+                "{} (first byte {}), which its client does not read",
+                packet_named(*first).0,
+                code_of(*first)
             ),
             Self::Malformed(why) => write!(formatter, "a malformed packet: {why}"),
         }
@@ -426,14 +468,12 @@ impl MqttAcknowledgement {
     }
 }
 
-/// A DISCONNECT (MQTT 5.0 §3.14): its Reason Code, and what it says of it.
+/// A DISCONNECT (MQTT 5.0 §3.14), read by its Reason Code alone, whatever its body holds past it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MqttDisconnect {
     /// Its Reason Code: 0x00 a clean end, 0x8E a session taken over.
     pub reason_code: u8,
-    /// Its Reason String.
-    pub reason_string: Option<String>,
 }
 
 /// A packet a client reads from its broker.
@@ -442,8 +482,12 @@ pub struct MqttDisconnect {
 pub enum MqttPacket {
     /// A CONNACK.
     Connack(MqttConnack),
-    /// A PUBLISH.
+    /// A PUBLISH of `QoS` 0 or 1.
     Publish(MqttPublish),
+    /// A PUBLISH of `QoS` 2, by its Packet Identifier, which its client drops.
+    ExactlyOnce(u16),
+    /// A PUBREL, by its Packet Identifier.
+    Pubrel(u16),
     /// A PUBACK.
     Puback(MqttAcknowledgement),
     /// A SUBACK.
@@ -631,19 +675,19 @@ const REASON_NAMES: [(u8, &str); 43] = [
     (0xA2, "Wildcard Subscriptions not supported"),
 ];
 
-/// What MQTT 5 calls a Reason Code (MQTT 5.0 §2.4).
-pub(crate) const fn reason_name_of(code: u8) -> &'static str {
+/// What MQTT 5 calls a Reason Code (MQTT 5.0 §2.4), none for one it does not name.
+pub(crate) const fn named_reason_of(code: u8) -> Option<&'static str> {
     let mut rows: &[(u8, &str)] = &REASON_NAMES;
 
     while let [(named, name), rest @ ..] = rows {
         if *named == code {
-            return name;
+            return Some(name);
         }
 
         rows = rest;
     }
 
-    "no Reason Code of MQTT 5's"
+    None
 }
 
 // ── The reader ───────────────────────────────────────────────────────────────────────────────
@@ -952,11 +996,6 @@ fn ended(cursor: &Cursor<'_>) -> Result<(), MqttRefusal> {
 
 fn connack_of(cursor: &mut Cursor<'_>) -> Result<MqttPacket, MqttRefusal> {
     let flags = cursor.byte()?;
-
-    if flags & CONNACK_RESERVED_MASK != 0 {
-        return Err(malformed("a CONNACK's reserved flags set"));
-    }
-
     let reason_code = cursor.byte()?;
     let properties = properties_of(cursor, &CONNACK_PROPERTIES)?;
 
@@ -981,27 +1020,16 @@ fn publish_of(flags: u8, cursor: &mut Cursor<'_>) -> Result<MqttPacket, MqttRefu
         .checked_shr(QOS_SHIFT)
         .unwrap_or_default();
 
-    match qos {
-        0 if dup => return Err(malformed("a PUBLISH of QoS 0 marked DUP")),
-        0 | 1 => {}
-        2 => {
-            return Err(malformed(
-                "a PUBLISH of QoS 2, which no subscription of QoS 1 is handed",
-            ));
-        }
-        _ => return Err(malformed("a PUBLISH of QoS 3")),
-    }
-
     let topic = cursor.text()?;
 
     if topic.contains(['+', '#']) {
         return Err(malformed("a Topic Name holding a wildcard"));
     }
 
-    let packet_identifier = if qos == 1 {
-        Some(identifier_of(cursor)?)
-    } else {
+    let packet_identifier = if qos == 0 {
         None
+    } else {
+        Some(identifier_of(cursor)?)
     };
     let properties = properties_of(cursor, &PUBLISH_PROPERTIES)?;
 
@@ -1016,6 +1044,10 @@ fn publish_of(flags: u8, cursor: &mut Cursor<'_>) -> Result<MqttPacket, MqttRefu
         return Err(malformed("an empty Topic Name"));
     }
 
+    if let (2, Some(identifier)) = (qos, packet_identifier) {
+        return Ok(MqttPacket::ExactlyOnce(identifier));
+    }
+
     Ok(MqttPacket::Publish(MqttPublish {
         topic: topic.to_owned(),
         packet_identifier,
@@ -1026,8 +1058,12 @@ fn publish_of(flags: u8, cursor: &mut Cursor<'_>) -> Result<MqttPacket, MqttRefu
     }))
 }
 
-// a PUBACK: its identifier, then a Reason Code and properties where its Remaining Length holds them
-fn puback_of(cursor: &mut Cursor<'_>) -> Result<MqttPacket, MqttRefusal> {
+// a PUBACK's or a PUBREL's: its identifier, then a Reason Code and properties where its Remaining
+// Length holds them
+fn puback_of(
+    cursor: &mut Cursor<'_>,
+    packet: (&str, &[u8]),
+) -> Result<MqttAcknowledgement, MqttRefusal> {
     let packet_identifier = identifier_of(cursor)?;
     let mut acknowledgement = MqttAcknowledgement {
         packet_identifier,
@@ -1045,9 +1081,9 @@ fn puback_of(cursor: &mut Cursor<'_>) -> Result<MqttPacket, MqttRefusal> {
     }
 
     ended(cursor)?;
-    judged(("a PUBACK", &PUBACK_CODES), &acknowledgement.reason_codes)?;
+    judged(packet, &acknowledgement.reason_codes)?;
 
-    Ok(MqttPacket::Puback(acknowledgement))
+    Ok(acknowledgement)
 }
 
 // a SUBACK's or an UNSUBACK's: its identifier, its properties, then a Reason Code per filter, each
@@ -1073,100 +1109,123 @@ fn acknowledgement_of(
     })
 }
 
-fn disconnect_of(cursor: &mut Cursor<'_>) -> Result<MqttPacket, MqttRefusal> {
-    let mut disconnect = MqttDisconnect::default();
-
-    if !cursor.is_empty() {
-        disconnect.reason_code = cursor.byte()?;
-
-        if !cursor.is_empty() {
-            disconnect.reason_string = properties_of(cursor, &DISCONNECT_PROPERTIES)?.reason_string;
-        }
-    }
-
-    ended(cursor)?;
-
-    Ok(MqttPacket::Disconnect(disconnect))
+// * by its Reason Code alone: what follows it, malformed or not, keeps no link and hides no code,
+// so that one of 0x8E keeps its fence (spec 15.21; [MQTT-3.14.4-2])
+fn disconnect_of(body: &[u8]) -> MqttPacket {
+    MqttPacket::Disconnect(MqttDisconnect {
+        reason_code: body.first().copied().unwrap_or(SUCCESS),
+    })
 }
 
-// the type a refusal names a packet a client never reads by
-const fn name_of(kind: u8) -> &'static str {
-    match kind {
-        CONNECT => "a CONNECT",
-        5..=7 => "a QoS 2 acknowledgement",
-        SUBSCRIBE => "a SUBSCRIBE",
-        UNSUBSCRIBE => "an UNSUBSCRIBE",
-        PINGREQ => "a PINGREQ",
-        _ => "a packet of the reserved type 0",
-    }
+const fn kind_of(first: u8) -> u8 {
+    first >> PACKET_TYPE_SHIFT
 }
 
-// whether a packet's type is one a client reads, its flags held to what MQTT 5 sets them to
-fn kind_of(first: u8) -> Result<(u8, u8), MqttRefusal> {
-    let kind = first.checked_shr(PACKET_TYPE_SHIFT).unwrap_or_default();
-    let flags = first & FLAGS_MASK;
-
-    match kind {
-        PUBLISH => Ok((kind, flags)),
-        CONNACK | PUBACK | SUBACK | UNSUBACK | PINGRESP | DISCONNECT if flags == 0 => {
-            Ok((kind, flags))
-        }
-        CONNACK | PUBACK | SUBACK | UNSUBACK | PINGRESP | DISCONNECT => {
-            Err(malformed("a packet's reserved flags set"))
-        }
-        AUTH => Err(malformed(
-            "an AUTH, which no CONNECT of Bead's asks for: it names no Authentication Method",
-        )),
-        _ => Err(malformed(format!(
-            "{}, which no broker sends a client",
-            name_of(kind)
-        ))),
-    }
+// the packet `first` opens, as a refusal names it, and the flags its client reads it under
+fn packet_named(first: u8) -> (&'static str, &'static [u8]) {
+    PACKETS
+        .get(usize::from(kind_of(first)))
+        .copied()
+        .unwrap_or_default()
 }
 
-/// The packet at the front of `bytes`, as a client reads it from its broker, or the want of more
-/// bytes.
-///
-/// A packet past `maximum_packet_size`, whatever its kind, is refused as soon as its Remaining
-/// Length is read, before its body comes (spec 15.29).
-///
-/// # Errors
-///
-/// A [`MqttRefusal`] for a packet past its bound, malformed, or one no client reads.
-pub fn read_packet(bytes: &[u8], maximum_packet_size: u32) -> Result<MqttReading, MqttRefusal> {
+/// A packet at the front of what was read, its first byte one a client reads and its size within
+/// its bound: its body as far as it came.
+struct Framed<'a> {
+    first: u8,
+    body: &'a [u8],
+    /// The bytes it takes once whole; none while more are wanted.
+    length: Option<usize>,
+}
+
+// the packet at the front of `bytes`, its body unread; none while its fixed header is not whole
+fn framed_of(bytes: &[u8], maximum: u32) -> Result<Option<Framed<'_>>, MqttRefusal> {
     let Some((first, after)) = bytes.split_first() else {
-        return Ok(MqttReading::Partial);
+        return Ok(None);
     };
-    let Some((remaining, width)) = variable_of(after)? else {
-        kind_of(*first)?;
 
-        return Ok(MqttReading::Partial);
+    // ! at that byte, before its length: a packet its client does not read may never come whole
+    if !packet_named(*first).1.contains(&(first & FLAGS_MASK)) {
+        return Err(MqttRefusal::Unread { first: *first });
+    }
+
+    let Some((remaining, width)) = variable_of(after)? else {
+        return Ok(None);
     };
     let size = 1_u64
         .saturating_add(u64::try_from(width).unwrap_or(u64::MAX))
         .saturating_add(u64::from(remaining));
 
-    if size > u64::from(maximum_packet_size) {
-        return Err(MqttRefusal::PastMaximum {
-            size,
-            maximum: maximum_packet_size,
-        });
+    if size > u64::from(maximum) {
+        return Err(MqttRefusal::PastMaximum { size, maximum });
     }
 
-    let (kind, flags) = kind_of(*first)?;
     let start = width.saturating_add(1);
     let end = usize::try_from(remaining)
         .ok()
         .and_then(|remaining| start.checked_add(remaining))
         .ok_or_else(short)?;
-    let Some(body) = bytes.get(start..end) else {
+    let whole = bytes.get(start..end);
+
+    Ok(Some(Framed {
+        first: *first,
+        body: whole.or_else(|| bytes.get(start..)).unwrap_or_default(),
+        length: whole.map(|_body| end),
+    }))
+}
+
+/// Whether the packet at the front of `bytes`, a stream's first, is whole and neither a CONNACK nor
+/// a DISCONNECT: told by what it is, its body unread (spec 15.26).
+pub(crate) fn opens_with_another(bytes: &[u8], maximum_packet_size: u32) -> bool {
+    framed_of(bytes, maximum_packet_size)
+        .ok()
+        .flatten()
+        .is_some_and(|framed| {
+            framed.length.is_some() && !matches!(kind_of(framed.first), CONNACK | DISCONNECT)
+        })
+}
+
+/// The packet at the front of `bytes`, as a client reads it from its broker, or the want of more
+/// bytes.
+///
+/// One of a first byte a client does not read is refused at that byte, one past
+/// `maximum_packet_size` as soon as its Remaining Length is read, and a CONNACK of a reserved flag
+/// set at its flags, before the rest of its body comes (spec 15.26, 15.29).
+///
+/// # Errors
+///
+/// A [`MqttRefusal`] for a packet past its bound, malformed, or one no client reads.
+pub fn read_packet(bytes: &[u8], maximum_packet_size: u32) -> Result<MqttReading, MqttRefusal> {
+    let Some(Framed {
+        first,
+        body,
+        length,
+    }) = framed_of(bytes, maximum_packet_size)?
+    else {
+        return Ok(MqttReading::Partial);
+    };
+    let kind = kind_of(first);
+
+    // * its flags read before the rest of it comes ([MQTT-3.2.2-1])
+    if kind == CONNACK
+        && body
+            .first()
+            .is_some_and(|flags| flags & CONNACK_RESERVED_MASK != 0)
+    {
+        return Err(malformed("a CONNACK's reserved flags set"));
+    }
+
+    let Some(length) = length else {
         return Ok(MqttReading::Partial);
     };
     let mut cursor = Cursor { rest: body };
     let packet = match kind {
         CONNACK => connack_of(&mut cursor)?,
-        PUBLISH => publish_of(flags, &mut cursor)?,
-        PUBACK => puback_of(&mut cursor)?,
+        PUBLISH => publish_of(first & FLAGS_MASK, &mut cursor)?,
+        PUBACK => MqttPacket::Puback(puback_of(&mut cursor, ("a PUBACK", &PUBACK_CODES))?),
+        PUBREL => MqttPacket::Pubrel(
+            puback_of(&mut cursor, ("a PUBREL", &PUBREL_CODES))?.packet_identifier,
+        ),
         SUBACK => MqttPacket::Suback(acknowledgement_of(
             &mut cursor,
             ("a SUBACK", &SUBACK_CODES),
@@ -1180,13 +1239,10 @@ pub fn read_packet(bytes: &[u8], maximum_packet_size: u32) -> Result<MqttReading
 
             MqttPacket::Pingresp
         }
-        _ => disconnect_of(&mut cursor)?,
+        _ => disconnect_of(body),
     };
 
-    Ok(MqttReading::Packet {
-        packet,
-        length: end,
-    })
+    Ok(MqttReading::Packet { packet, length })
 }
 
 // ── The writer ───────────────────────────────────────────────────────────────────────────────
@@ -1409,6 +1465,22 @@ pub(crate) fn write_puback(packet_identifier: u16) -> Vec<u8> {
     vec![first_of(PUBACK), 2, high, low]
 }
 
+/// A PUBREC of 0x00 to the PUBLISH of `QoS` 2 of `packet_identifier`, its Reason Code left out (MQTT
+/// 5.0 §3.5.2.1).
+pub(crate) fn write_pubrec(packet_identifier: u16) -> Vec<u8> {
+    let [high, low] = packet_identifier.to_be_bytes();
+
+    vec![first_of(PUBREC), 2, high, low]
+}
+
+/// A PUBCOMP of 0x00 to the PUBREL of `packet_identifier`, its Reason Code left out (MQTT 5.0
+/// §3.7.2.1).
+pub(crate) fn write_pubcomp(packet_identifier: u16) -> Vec<u8> {
+    let [high, low] = packet_identifier.to_be_bytes();
+
+    vec![first_of(PUBCOMP), 2, high, low]
+}
+
 /// A SUBSCRIBE of one filter: `QoS` 1, No Local 0, Retain As Published 0, Retain Handling 2 (spec
 /// 15.27).
 pub(crate) fn write_subscribe(
@@ -1444,4 +1516,10 @@ pub(crate) fn write_pingreq() -> Vec<u8> {
 /// (MQTT 5.0 §3.14.2.1).
 pub(crate) fn write_disconnect() -> Vec<u8> {
     vec![first_of(DISCONNECT), 0]
+}
+
+/// A DISCONNECT of 0x82, Protocol Error: a session its broker says it kept under Clean Start 1
+/// (MQTT 5.0 §4.13.1; spec 15.26).
+pub(crate) fn write_protocol_error() -> Vec<u8> {
+    vec![first_of(DISCONNECT), 1, PROTOCOL_ERROR]
 }

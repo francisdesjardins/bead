@@ -7,7 +7,7 @@
   messages, through the pinned `protoc-gen-buffa` (`messages: generate`) or an application's build
   script through `bead_protobuf_build::config_of` (`messages: external`), and the pin of the plugin
   beside Buffa's crates required exactly; the validators' runtime in `bead-protobuf`; the Rust
-  side's counter of the contract with generated code, 5, 8 and 11; `ProtoCodec::new`'s refusal of a
+  side's counter of the contract with generated code, 5, 8 and 12; `ProtoCodec::new`'s refusal of a
   message whose generator left a repeated closed enum closed; the crate `bead-goldens` and the gates
   of the Rust goldens; `examples/hello`'s Rust half; and the Rust interop's descriptors, generated.
   The builder, its blueprint, its outputs and its other targets stay
@@ -419,23 +419,23 @@ message its fields reach, and refuses one whose repeated or map field of a close
 folds the error into `get`'s; a caller that writes its codec takes `?`. A break, while the major
 is 0.
 
-### The counter: 5, 8 and 11, the other runtimes' numbers
+### The counter: 5, 8 and 12, the other runtimes' numbers
 
-`bead::GENERATED_CODE_SUPPORTS_VERSION_8` and `bead::GENERATED_CODE_SUPPORTS_VERSION_11`, `bool`
-constants `true` in the core, answer for `bead-protobuf`'s calls too. One number is one contract,
-every side's, moved together, and a file names the highest it needs
+`bead::GENERATED_CODE_SUPPORTS_VERSION_8` and `_12`, `bool` constants `true` in the
+core, answer for `bead-protobuf`'s calls too. One number is one contract, every side's, moved
+together, and a file names the highest it needs
 ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)):
-a package's file of services and `bead_wiring.rs` name 11, as `hello_bead.ts`, `HelloBead.cs`,
-`bead_wiring.ts` and `BeadWiring.cs` do, and `bead_served.rs` names 8, as `bead_served.ts` and
-`BeadServed.cs` do. The Rust runtime meets
-the two contracts and, under `gateway`, the route table's 5, which `bead_http.rs` names as `bead_http.ts`
-and `BeadHttp.cs` do
-([0052](0052-the-rust-sides-gateway-is-a-feature-of-its-core-its-json-mapping-a-feature-of-its-proto-codec-and-a-head-never-holds-a-stream.md));
-it holds those three alone, since no Rust code names another. A package's file ends:
+a package's file of services and `bead_wiring.rs` name 12, as `BeadWiring.cs` does.
+`hello_bead.ts`, `HelloBead.cs` and `bead_wiring.ts` name 11. `bead_served.rs` names 8, as
+`bead_served.ts` and `BeadServed.cs` do. The Rust runtime holds the two
+constants and, under `gateway`, the route table's 5, which `bead_http.rs` names as `bead_http.ts` and
+`BeadHttp.cs` do
+([0052](0052-the-rust-sides-gateway-is-a-feature-of-its-core-its-json-mapping-a-feature-of-its-proto-codec-and-a-head-never-holds-a-stream.md)).
+A package's file ends:
 
 ```rust
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
-const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;
+const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;
 ```
 
 A runtime that lacks it fails the build, E0425, as TS2724 and CS0117.

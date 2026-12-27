@@ -113,7 +113,7 @@ does not hold (15.14).
 procedure's where its router declares it, as a call past step 3 is, and ends `failure` with the
 code it was answered (debugging 8.3): its series tells it from an absent procedure's, which no peer
 can. A procedure's server series therefore take `SERVICE_UNKNOWN` and `PROCEDURE_UNKNOWN` among
-their codes, 15 of them, 64 series a procedure (7.6, 7.7).
+their codes, 15 of them, 41 series a procedure (7.6, 7.7).
 
 **One `.proto` gives several packages.** An output of `beadc.yaml` holds three keys, each holding a
 selection of procedures:
@@ -193,7 +193,7 @@ Nothing new goes on the wire.
   side, the descriptors of one service
   sharing one type tag: a platform row of `docs/support.md`.
 - **The series a procedure takes grow by two**, `failure` under `SERVICE_UNKNOWN` and
-  `PROCEDURE_UNKNOWN`: 64 in the server families, 6,400 for 100 procedures (0013).
+  `PROCEDURE_UNKNOWN`: 64 in the server families, 4,100 for 100 procedures (0013).
 - **The Rust target writes the addresses** as the other two do, `SERVED_PROCEDURES` in
   `bead_served.rs`, a `const` whose field a key is a list of exhaustive `ProcedureAddress`es,
   naming 8 ([0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)).

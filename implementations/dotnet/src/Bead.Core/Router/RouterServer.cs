@@ -179,6 +179,12 @@ public sealed record RouterServerOptions
     /// </summary>
     public IntakeLimits? Intake { get; init; }
 
+    /// <summary>Whether its server hands it each message and each close, in place of its transport.</summary>
+    internal bool IsHanded { get; init; }
+
+    /// <summary>As <see cref="IRouterCorePort.EventsToldOf"/>, of the sessions its server holds.</summary>
+    internal Func<string, int, Task?>? EventsToldOf { get; init; }
+
     /// <summary>How it relays a request that names a destination registered in it.</summary>
     public RelayOptions? Relay { get; init; }
 
@@ -263,6 +269,9 @@ public sealed record RouterServerOptions
 /// </summary>
 public sealed class RouterServer : IRouterLike, IDisposable
 {
+    // the failure of a subscription its connection's session ends
+    internal const string ConnectionSessionEnded = "its connection's session ended";
+
     // the failure of a subscription its credential's session ends
     private const string CredentialSessionEnded = "its credential's session ended";
 
@@ -284,6 +293,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
     private readonly SubscriptionPlaces _places;
     private readonly Func<string, SessionToken?>? _sessionTokenOf;
     private readonly Func<string, CallSession?>? _connectionSessionOf;
+    private readonly Func<string, int, Task?>? _eventsToldOf;
     private readonly Func<SessionRequest, CancellationToken, ValueTask<CallSession?>>? _sessionOf;
 
     // what resolves a JWT and an ELSEWHERE, from its credentials
@@ -347,8 +357,9 @@ public sealed class RouterServer : IRouterLike, IDisposable
             });
         _sessionTokenOf = options?.SessionTokenOf;
         _connectionSessionOf = options?.ConnectionSessionOf;
+        _eventsToldOf = options?.EventsToldOf;
         _sessionOf = options?.SessionOf;
-        _metrics = options?.MetricsRegistry?.Give(RouterSide.Server);
+        _metrics = options?.MetricsRegistry?.Give();
         _listeners = new ListenerGuard((reason, connectionHandle) =>
         {
             ListenerGuard.TellError(Error, (reason, connectionHandle));
@@ -399,8 +410,13 @@ public sealed class RouterServer : IRouterLike, IDisposable
                 Transport.Close -= OnClose;
             });
         transport.Connection += OnConnection;
-        transport.Message += OnMessage;
-        transport.Close += OnClose;
+
+        // a server hears the messages and the closes for its router, and hands each in its own order
+        if (options?.IsHanded != true)
+        {
+            transport.Message += OnMessage;
+            transport.Close += OnClose;
+        }
     }
 
     /// <summary>
@@ -523,10 +539,12 @@ public sealed class RouterServer : IRouterLike, IDisposable
             return Task.FromException<RouterResult>(new DisconnectException(RouterCore.Disposed));
         }
 
-        return _core.Loop.RunBehind(() =>
+        return _core.RunCall((token) =>
         {
-            return RequestOnLoop(payload, request);
-        });
+            return RequestOnLoop(
+                payload,
+                token == request.Options.CancellationToken ? request : request with { Options = request.Options with { CancellationToken = token } });
+        }, request.Options.CancellationToken);
     }
 
     /// <inheritdoc/>
@@ -766,7 +784,8 @@ public sealed class RouterServer : IRouterLike, IDisposable
     /// credential's session bounds — established by its answer, with <paramref name="failure"/> on
     /// its call id — SESSION_REQUIRED when its session ended, say, whose end the first failure
     /// announces — then forgets it; each call waiting ends the same way. A subscribing call still in
-    /// flight is left to its own answer. Settles once each failure was tried; one that cannot go out
+    /// flight is left to its own answer, behind which its server ends it when its session ended
+    /// meanwhile (spec 13.6). Settles once each failure was tried; one that cannot go out
     /// is reported.
     /// </summary>
     public Task DropSubscriptions(string connectionHandle, Failure failure)
@@ -1040,14 +1059,29 @@ public sealed class RouterServer : IRouterLike, IDisposable
     // the subscriptions a notification goes to, as its filter keeps them, settled before any is sent
     private List<(string ConnectionHandle, uint CallId)> TargetsOf(NotifyRequest request)
     {
-        return [.. _notifications.Candidates(request.Procedure, request.Recipients).Where((candidate) =>
+        var candidates = _notifications.Candidates(request.Procedure, request.Recipients);
+
+        if (request.Filter is not { } filter)
         {
-            return request.Filter is null || request.Filter(new Subscriber
+            return [.. candidates];
+        }
+
+        // ! every session read before the first filter is asked: one may delete the next one's
+        var subscribers = candidates.Select((candidate) =>
+        {
+            return (Candidate: candidate, Session: SessionReadOf(candidate.CallId, candidate.ConnectionHandle));
+        }).ToList();
+
+        return
+        [
+            .. subscribers.Where((subscriber) =>
             {
-                ConnectionHandle = candidate.ConnectionHandle,
-                Session = SessionReadOf(candidate.CallId, candidate.ConnectionHandle),
-            });
-        })];
+                return filter(new Subscriber { ConnectionHandle = subscriber.Candidate.ConnectionHandle, Session = subscriber.Session });
+            }).Select((subscriber) =>
+            {
+                return subscriber.Candidate;
+            }),
+        ];
     }
 
     // what a filter reads of the session a subscription is in: its connection's or, for a
@@ -1212,7 +1246,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
         }
     }
 
-    // the subscriptions a close ends — a connection's, or every one — each dropped with no code, at
+    // the subscriptions a close ends — a connection's, or every one — each dropped as closed, at
     // the side that notifies (spec/debugging.md 10.3)
     private void DropEstablished(string? connectionHandle)
     {
@@ -1316,11 +1350,40 @@ public sealed class RouterServer : IRouterLike, IDisposable
         Follow(connectionHandle);
     }
 
+    /// <summary>Counts what its server runs elsewhere, whose listeners post here, as work of its own.</summary>
+    internal void Cover(Task task)
+    {
+        _core.Loop.Cover(task);
+    }
+
+    /// <summary>What its server heard of the message the turn running now takes.</summary>
+    internal Heard Taking
+    {
+        get
+        {
+            return _core.Taking;
+        }
+
+        set
+        {
+            _core.Taking = value;
+        }
+    }
+
+    private void OnMessage(TransportMessage message, string connectionHandle)
+    {
+        Hear(message, (connectionHandle, default));
+    }
+
     // * counted as it is handed, one within a telling among them, and released once the job that
     // takes it returned or threw: the scheduler goes on past a throw, so a release in its finally
     // never leaves its connection paused (decision 0046)
-    private void OnMessage(TransportMessage message, string connectionHandle)
+
+    /// <summary>A message as its transport, or the server that hears it, hands it.</summary>
+    internal void Hear(TransportMessage message, (string ConnectionHandle, Heard Heard) handed)
     {
+        var (connectionHandle, heard) = handed;
+
         if (_core.IsDisposed)
         {
             return;
@@ -1352,18 +1415,21 @@ public sealed class RouterServer : IRouterLike, IDisposable
         {
             _core.Post(() =>
             {
+                _core.Taking = heard;
+
                 if (!_core.IsStateDisposed)
                 {
                     ListenerGuard.TellError(Error, (FailureException.OfProtocol(ProtocolCode.EnvelopeMalformed, RouterSide.Server, "an envelope is binary, not a string"), connectionHandle));
                 }
 
+                _core.Taking = default;
                 Taken();
             });
 
             return;
         }
 
-        _core.Receive(message, (connectionHandle, Taken));
+        _core.Receive(message, (connectionHandle, heard with { Taken = Taken }));
     }
 
     // the transport paused on a connection, what it throws dropped as a send's is: what the count
@@ -1400,6 +1466,12 @@ public sealed class RouterServer : IRouterLike, IDisposable
     }
 
     private void OnClose(bool wasClean, string connectionHandle)
+    {
+        HearClose(connectionHandle);
+    }
+
+    /// <summary>A close as its transport, or the server that hears it, hands it.</summary>
+    internal void HearClose(string connectionHandle)
     {
         _core.Post(() =>
         {
@@ -1471,7 +1543,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
         public Action? BeforeAnswer(AnswerInfo answer)
         {
             var (connectionHandle, header) = answer.Target;
-            var call = new SubscribingCall(header.CallId, connectionHandle, header.Paced) { Presented = answer.Presented };
+            var call = new SubscribingCall(header.CallId, connectionHandle, header.Paced) { Presented = answer.Presented, IsSessionEnded = answer.IsSessionEnded };
             var undo = server._places.Settle(
                 call,
                 (answer.IsFailure,
@@ -1486,6 +1558,25 @@ public sealed class RouterServer : IRouterLike, IDisposable
             }
 
             return undo;
+        }
+
+        public Task? EventsToldOf(string connectionHandle, int most)
+        {
+            return server._eventsToldOf?.Invoke(connectionHandle, most);
+        }
+
+        // an answer of a session that ended leaves no subscription: its failure goes right behind
+        public void OnAnsweredPastSession(AnswerTarget target)
+        {
+            var (connectionHandle, header) = target;
+            var call = new CallAddress(header.CallId, connectionHandle);
+
+            if (server._places.End(call))
+            {
+                _ = server.EndSubscription(
+                    (call, server._core.NotifyingSeriesOf(new ProcedureAddress(header.ServiceId, header.ProcedureId))),
+                    Failure.OfProtocol(ProtocolCode.SessionRequired, ConnectionSessionEnded));
+            }
         }
 
         // a cancel takes away what its call subscribed, established or still in flight

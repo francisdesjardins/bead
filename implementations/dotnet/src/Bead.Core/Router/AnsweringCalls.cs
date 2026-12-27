@@ -49,6 +49,9 @@ internal sealed class AnsweringCall
     /// <summary>The call's session, once its credential resolved; none for a call in none.</summary>
     public CallSession? Session { get; set; }
 
+    /// <summary>How long its connection's session lasts, for a call that runs in it; none for any other.</summary>
+    public SessionLife? Life { get; set; }
+
     /// <summary>The end of its own credential, which the session it runs in may outlast; none for one that never ends.</summary>
     public long? OwnEnd { get; set; }
 

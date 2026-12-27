@@ -212,8 +212,7 @@ pub struct HttpClientOptions {
 /// not to.
 #[derive(Clone)]
 pub struct HttpClient {
-    client: Client,
-    transport: HttpTransportClient,
+    client: Client<HttpTransportClient>,
 }
 
 impl fmt::Debug for HttpClient {
@@ -252,14 +251,14 @@ impl HttpClient {
         client_options.limits = Some(whole);
 
         let transport = HttpTransportClient::new(&transport_options)?;
-        let client = Client::new(Arc::new(transport.clone()), &client_options)?;
+        let client = Client::new(Arc::new(transport), &client_options)?;
 
-        Ok(Self { client, transport })
+        Ok(Self { client })
     }
 
     /// The client it builds on, which every client's code takes.
     #[must_use]
-    pub const fn client(&self) -> &Client {
+    pub const fn client(&self) -> &Client<HttpTransportClient> {
         &self.client
     }
 
@@ -277,13 +276,13 @@ impl HttpClient {
 
     /// Its transport.
     #[must_use]
-    pub const fn transport(&self) -> &HttpTransportClient {
-        &self.transport
+    pub fn transport(&self) -> &HttpTransportClient {
+        self.client.transport()
     }
 
-    /// Connects its transport, as [`HttpTransportClient::connect`] does.
+    /// Connects its transport, as its [`Client::connect`] does.
     pub fn connect(&self, options: &HttpTransportClientConnectOptions) -> Connect {
-        self.transport.connect(options)
+        self.client.connect(options)
     }
 
     /// Closes its transport's connection, as its [`Client::disconnect`] does.

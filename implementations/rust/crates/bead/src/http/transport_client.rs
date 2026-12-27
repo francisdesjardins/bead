@@ -1659,17 +1659,6 @@ impl HttpTransportClient {
         })
     }
 
-    /// Connects to its server, started as it is called: open once its server drew a connection,
-    /// answering 201 with its token.
-    ///
-    /// It judges what it is given before anything moves, in spec 15.15's order: a timeout out of
-    /// bounds, a host no host name holds (spec 13.4), then a `pathname` whose path holds `%00`
-    /// (spec 15.40). No socket opens, and its state, its security and the target a reconnection replays
-    /// stay as they were.
-    pub fn connect(&self, options: &HttpTransportClientConnectOptions) -> Connect {
-        Connect::started(self.start_connect((options, false)))
-    }
-
     fn start_connect(
         &self,
         (options, is_attempt): (&HttpTransportClientConnectOptions, bool),
@@ -1990,6 +1979,19 @@ impl RouterClientTransport for HttpTransportClient {
 }
 
 impl ClientTransport for HttpTransportClient {
+    type ConnectOptions = HttpTransportClientConnectOptions;
+
+    /// Connects to its server, started as it is called: open once its server drew a connection,
+    /// answering 201 with its token.
+    ///
+    /// It judges what it is given before anything moves, in spec 15.15's order: a timeout out of
+    /// bounds, a host no host name holds (spec 13.4), then a `pathname` whose path holds `%00`
+    /// (spec 15.40). No socket opens, and its state, its security and the target a reconnection replays
+    /// stay as they were.
+    fn connect(&self, options: &HttpTransportClientConnectOptions) -> Connect {
+        Connect::started(self.start_connect((options, false)))
+    }
+
     /// Connects again with the options of the last connect its guard let through, replacing an
     /// open connection without a close, its server told by a `DELETE` nobody waits on, and tells
     /// `on_reconnect` as it starts. The first attempt goes at once, each next one after its delay;

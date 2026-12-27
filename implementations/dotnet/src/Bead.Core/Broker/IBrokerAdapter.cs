@@ -219,7 +219,7 @@ public interface IBrokerAdapter
     /// <summary>
     /// Ends its link cleanly, so its broker publishes no will; settles once its broker let go of
     /// each subscription of its link, as its unsubscription lets one go, so that its broker hands
-    /// it nothing more.
+    /// it nothing more. An adapter has no dispose: its stop lets go of what it holds (decision 0003).
     /// </summary>
     [SuppressMessage(
         "Naming",

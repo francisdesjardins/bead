@@ -435,7 +435,8 @@ device comes back, register its new connection with `Replaces`.
 servers are those two over their own.
 
 Both ends of a WebSocket ping a connection that has been silent for `Heartbeat`, 30 seconds by default, and
-drop it when no answer comes within another. HTTP is for the networks that let no WebSocket through. Each
+drop it when neither a pong that echoes the ping nor a message comes within another. HTTP is for the networks
+that let no WebSocket through. Each
 envelope goes in a request of its own, and the client keeps one more open, a listen, through which the server
 sends its notifications and commands. `IsListening = false` on the client turns that off: its subscriptions
 are then refused, and a command to it fails.
@@ -466,7 +467,7 @@ var broker = new MemoryBroker();
 await using var serving = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
 await using var calling = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "client" }));
 await using var transport = serving.Server(new BrokerTransportServerOptions { Names = ["interop"] });
-var client = calling.Client();
+await using var client = new Client<BrokerTransportClient>(calling.Client());
 
 await transport.Start();
 await client.Connect(new BrokerTransportClientConnectOptions { Server = "interop" });
@@ -480,7 +481,7 @@ a `TimeoutException`, after 10 seconds by default.
 When the link is lost, every connection of the participant closes, and the participant links itself again. It
 tries without end unless `Reconnect` bounds it, or stays down with `Reconnects = false`. When another link
 takes over its id, it stays down until you start it again. You can start a participant again after `Stop`, not
-after its dispose. You dispose of its adapter yourself.
+after its dispose. Its adapter needs no dispose of its own.
 
 `MemoryBroker` is a whole broker in one process, for tests. `Fault` makes it hold, drop or repeat a message,
 and an adapter's `Lose` and `TakeOver` end its link.

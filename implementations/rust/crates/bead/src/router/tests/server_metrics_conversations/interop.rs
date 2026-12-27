@@ -59,7 +59,7 @@ pub(super) async fn play() {
         .text
         .lines()
         .filter(|line| {
-            line.starts_with("bead_")
+            (line.starts_with("bead_") || line.starts_with("rpc_"))
                 && !line.ends_with(" 0")
                 && !line.contains("_sum{")
                 && !line.contains("_bucket{")

@@ -9,8 +9,8 @@ include the libraries and `SHA256SUMS`, and put it in place of `X.Y.Z` below.
 
 `beadc`, the generator, is a container image.
 [The image and its wrappers](../../builder/README.md#the-image-and-its-wrappers) shows how to verify it
-and pin it. If you are starting from an empty folder, [Getting started](getting-started.md) takes you
-through all of this with a working service at the end.
+and pin it. If you are starting from an empty folder, follow [Your first service](first-service.md), then
+[Getting started](getting-started.md), which goes through all of this in a complete project.
 
 ## Check the release's archives
 
@@ -19,10 +19,11 @@ packages and their sums, then checks each file twice: its sum, and the attestati
 workflow built it, from which tag.
 
 ```sh
-set -eu
-gh release download vX.Y.Z --repo francisdesjardins/bead \
-  --pattern '*.tgz' --pattern '*.nupkg' --pattern SHA256SUMS --dir bead-release-X.Y.Z
 (
+  # stops at the first check that fails, and leaves your shell open
+  set -eu
+  gh release download vX.Y.Z --repo francisdesjardins/bead \
+    --pattern '*.tgz' --pattern '*.nupkg' --pattern SHA256SUMS --dir bead-release-X.Y.Z
   cd bead-release-X.Y.Z
   sha256sum --check SHA256SUMS
   for archive in *.tgz *.nupkg SHA256SUMS; do

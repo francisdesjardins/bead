@@ -2,7 +2,7 @@ const webSocket = createWebSocketTransportServer();
 const memory = createMemoryTransportServer();
 const server = createServer({ transport: joinTransports([webSocket, memory]) });
 
-offerHello(server);
+hello.offer(server); // le HelloServer du premier exemple
 
 // ce que beadc génère : la table des routes, le document, la base des types de problème
 const gateway = createHTTPGateway({

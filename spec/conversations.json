@@ -11,11 +11,11 @@
     "A conversation that opens its connections, open, plays them all at once: every other step names its connection, on, but a step that moves time, which is the server's, and each connection has its own expectations; one that opens none plays one connection, opened before its first step. twoWay false beside open declares a connection that carries nothing back, as an HTTP client that does not listen; carries false, one whose transport carries no credential beside an envelope it sends, as a WebSocket's toward its client or a listen's batch; secure false, one that reaches off the machine in the clear, neither over TLS nor within the machine. By default a connection carries a credential and is secure. procedures beside open declares the procedures that connection's transport takes, by service id and procedure id (section 9.11): absent, every one; empty, none. A connection closed and opened again is a new connection under the same name.",
     "Before each send, after close, and at the end, nothing more was sent or reported: what a conversation does not expect, a server does not do.",
     "limits, where given, are the server's limits, by the names section 12.2 gives them, in milliseconds for a time; any other is its default. pacing, where given, bounds the queues of its paced subscriptions. relay, where given, sets the options of the server's relay: verifies true has it verify what it forwards (decision 0010); beforeRoute names its admission, requireCredential by default, shareLegBSession or requireSession.",
-    "listener, where given, is what the server's application does from within a telling: on the first telling of its kind on a connection, and once, it calls command, a command of the interop service's, on that connection, with the clock's question as its payload, and lets its answer go. telling report is a report it hears with that connection; read, its debug listener hearing an envelope read on it.",
+    "listener, where given, is what the server's application does from within a telling: on the first telling of its kind on a connection, and once, it calls command, a command of the interop service's, on that connection, with the clock's question as its payload, and lets its answer go. telling report is a report it hears with that connection; read, its debug listener hearing an envelope read on it; activity, its sessions telling that a message moved the last activity of that connection's session (13.7).",
     "The server is given the interop service's credentials: credentials.jwt, its keys, its audience, and its key set with the issuers it answers for, which answers on the server's clock as its words say, and with maximumWaitingCalls, the most calls that wait for one issuer's deadline at once; and credentials.elsewhere, its verifier, which settles on the server's clock as its words say. A server whose limits hold chunkBytes or maximumEnvelopeBytes under 1,024 bytes is given no JWT key and no key set, which section 12.2 forbids beside them, and takes no JWT. A JWT a send presents is written as its characters' bytes, as any header byte is.",
     "clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8."
   ],
-  "specVersion": "0.23.0",
+  "specVersion": "0.24.0",
   "wallClock": "2026-01-01T00:00:00Z",
   "conversations": [
     {
@@ -913,6 +913,117 @@
         },
         {
           "report": "exception"
+        },
+        {
+          "send": "A1 11 00 02  00 00 00 02 | 22 6E 6F 6F 6E 22"
+        }
+      ]
+    },
+    {
+      "name": "a call a session's listener makes as a message comes goes behind what that message's turn answers",
+      "clauses": [
+        "9.0",
+        "13.7"
+      ],
+      "listener": {
+        "telling": "activity",
+        "command": "clock"
+      },
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 61 64 61 22",
+            "credential": "OPAQUE"
+          }
+        },
+        {
+          "wall": 1
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 63 | 7B 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 19,
+              "scope": 0,
+              "relays": 0,
+              "detail": "no procedure 99 in service 1"
+            }
+          }
+        },
+        {
+          "expect": {
+            "kind": 16,
+            "callId": 2,
+            "flags": 0,
+            "serviceId": 1,
+            "procedureId": 9,
+            "payload": "22 57 68 61 74 20 74 69 6D 65 20 69 73 20 69 74 20 77 68 65 72 65 20 79 6F 75 20 61 72 65 3F 22"
+          }
+        },
+        {
+          "send": "A1 11 00 02  00 00 00 02 | 22 6E 6F 6F 6E 22"
+        }
+      ]
+    },
+    {
+      "name": "a call a session's listener makes as a message comes goes before the refusal its turn defers",
+      "clauses": [
+        "9.0",
+        "13.7",
+        "15.1"
+      ],
+      "listener": {
+        "telling": "activity",
+        "command": "clock"
+      },
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 61 64 61 22",
+            "credential": "OPAQUE"
+          }
+        },
+        {
+          "wall": 1
+        },
+        {
+          "send": "A1 10 08 04  00 00 00 03  00 01 00 01  00 03 00 00 | 22 78 22"
+        },
+        {
+          "expect": {
+            "kind": 16,
+            "callId": 2,
+            "flags": 0,
+            "serviceId": 1,
+            "procedureId": 9,
+            "payload": "22 57 68 61 74 20 74 69 6D 65 20 69 73 20 69 74 20 77 68 65 72 65 20 79 6F 75 20 61 72 65 3F 22"
+          }
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "no credential came"
+            }
+          }
         },
         {
           "send": "A1 11 00 02  00 00 00 02 | 22 6E 6F 6F 6E 22"
@@ -3346,6 +3457,193 @@
       ]
     },
     {
+      "name": "a call that subscribes, answered once its connection's session ended, is ended right behind its answer",
+      "clauses": [
+        "13.6"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 61 64 61 22",
+            "credential": "OPAQUE"
+          }
+        },
+        {
+          "send": "A1 10 10 03  00 00 00 03  00 01 00 0A | 7B 22 68 6F 6C 64 22 3A 31 7D"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 05  00 01 00 0D | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
+            "payload": "6E 75 6C 6C",
+            "credential": "NONE"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 07  00 01 00 0B | 7B 22 76 61 6C 75 65 22 3A 31 7D"
+        },
+        {
+          "expect": {
+            "kind": 19,
+            "callId": 3,
+            "payload": "31"
+          }
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "its connection's session ended"
+            }
+          }
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 7,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 09  00 01 00 0B | 7B 22 76 61 6C 75 65 22 3A 32 7D"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 9,
+            "payload": "6E 75 6C 6C"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a call that subscribes, answered once its connection's session ended, leaves its place to the one the next session's call took meanwhile",
+      "clauses": [
+        "11.3",
+        "13.6"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 61 64 61 22",
+            "credential": "OPAQUE"
+          }
+        },
+        {
+          "send": "A1 10 10 03  00 00 00 03  00 01 00 0A | 7B 22 68 6F 6C 64 22 3A 31 7D"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 05  00 01 00 0D | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
+            "payload": "6E 75 6C 6C",
+            "credential": "NONE"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 07  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 62 6F 62 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 7,
+            "payload": "22 62 6F 62 22",
+            "credential": "OPAQUE"
+          }
+        },
+        {
+          "send": "A1 10 10 03  00 00 00 09  00 01 00 0A | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 9,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 0B  00 01 00 0B | 7B 22 76 61 6C 75 65 22 3A 31 7D"
+        },
+        {
+          "expect": {
+            "kind": 19,
+            "callId": 3,
+            "payload": "31"
+          }
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "its connection's session ended"
+            }
+          }
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 11,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 0D  00 01 00 0B | 7B 22 76 61 6C 75 65 22 3A 32 7D"
+        },
+        {
+          "expect": {
+            "kind": 19,
+            "callId": 9,
+            "payload": "32"
+          }
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 13,
+            "payload": "6E 75 6C 6C"
+          }
+        }
+      ]
+    },
+    {
       "name": "a request presenting a JWT that verifies runs in its credential's session, never its connection's",
       "clauses": [
         "9.2.6",
@@ -4063,6 +4361,85 @@
           "expect": {
             "kind": 17,
             "callId": 11,
+            "payload": "6E 75 6C 6C"
+          },
+          "on": "client"
+        }
+      ]
+    },
+    {
+      "name": "a call that subscribes, answered once its credential's session ended, opens it anew: the credential still holds",
+      "clauses": [
+        "13.6",
+        "13.10"
+      ],
+      "steps": [
+        {
+          "open": "client"
+        },
+        {
+          "open": "admin"
+        },
+        {
+          "send": "A1 10 18 52  00 00 00 01  00 01 00 0A  00 02 01 37  65 79 4A 68 62 47 63 69 4F 69 4A 49 55 7A 49 31 4E 69 49 73 49 6E 52 35 63 43 49 36 49 6D 46 30 4B 32 70 33 64 43 4A 39 2E 65 79 4A 70 63 33 4D 69 4F 69 4A 6F 64 48 52 77 63 7A 6F 76 4C 32 68 7A 4D 6A 55 32 4C 6D 6C 75 64 47 56 79 62 33 41 75 59 6D 56 68 5A 43 35 6C 65 47 46 74 63 47 78 6C 49 69 77 69 63 33 56 69 49 6A 6F 69 5A 33 4A 68 59 32 55 69 4C 43 4A 68 64 57 51 69 4F 69 4A 69 5A 57 46 6B 4C 57 6C 75 64 47 56 79 62 33 41 69 4C 43 4A 6C 65 48 41 69 4F 6A 45 33 4E 6A 63 79 4D 6A 6B 79 4D 44 41 73 49 6D 6C 68 64 43 49 36 4D 54 63 32 4E 7A 49 79 4E 54 59 77 4D 43 77 69 61 6E 52 70 49 6A 6F 69 59 58 51 74 61 48 4D 79 4E 54 59 74 4D 44 41 77 4D 53 49 73 49 6D 4E 73 61 57 56 75 64 46 39 70 5A 43 49 36 49 6D 4A 6C 59 57 51 74 61 57 35 30 5A 58 4A 76 63 43 31 6A 62 47 6C 6C 62 6E 51 69 66 51 2E 73 47 35 77 74 4B 45 45 4D 64 6B 79 6E 74 75 32 38 6F 66 62 2D 50 31 47 38 79 45 36 65 49 6C 32 4F 73 43 4B 76 33 56 58 4E 34 49 00 | 7B 22 68 6F 6C 64 22 3A 31 7D",
+          "on": "client"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 11 | 7B 22 69 73 73 75 65 72 22 3A 22 68 74 74 70 73 3A 2F 2F 68 73 32 35 36 2E 69 6E 74 65 72 6F 70 2E 62 65 61 64 2E 65 78 61 6D 70 6C 65 22 2C 22 73 75 62 22 3A 22 67 72 61 63 65 22 7D",
+          "on": "admin"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "6E 75 6C 6C"
+          },
+          "on": "admin"
+        },
+        {
+          "send": "A1 10 08 52  00 00 00 03  00 01 00 0B  00 02 01 37  65 79 4A 68 62 47 63 69 4F 69 4A 49 55 7A 49 31 4E 69 49 73 49 6E 52 35 63 43 49 36 49 6D 46 30 4B 32 70 33 64 43 4A 39 2E 65 79 4A 70 63 33 4D 69 4F 69 4A 6F 64 48 52 77 63 7A 6F 76 4C 32 68 7A 4D 6A 55 32 4C 6D 6C 75 64 47 56 79 62 33 41 75 59 6D 56 68 5A 43 35 6C 65 47 46 74 63 47 78 6C 49 69 77 69 63 33 56 69 49 6A 6F 69 5A 33 4A 68 59 32 55 69 4C 43 4A 68 64 57 51 69 4F 69 4A 69 5A 57 46 6B 4C 57 6C 75 64 47 56 79 62 33 41 69 4C 43 4A 6C 65 48 41 69 4F 6A 45 33 4E 6A 63 79 4D 6A 6B 79 4D 44 41 73 49 6D 6C 68 64 43 49 36 4D 54 63 32 4E 7A 49 79 4E 54 59 77 4D 43 77 69 61 6E 52 70 49 6A 6F 69 59 58 51 74 61 48 4D 79 4E 54 59 74 4D 44 41 77 4D 53 49 73 49 6D 4E 73 61 57 56 75 64 46 39 70 5A 43 49 36 49 6D 4A 6C 59 57 51 74 61 57 35 30 5A 58 4A 76 63 43 31 6A 62 47 6C 6C 62 6E 51 69 66 51 2E 73 47 35 77 74 4B 45 45 4D 64 6B 79 6E 74 75 32 38 6F 66 62 2D 50 31 47 38 79 45 36 65 49 6C 32 4F 73 43 4B 76 33 56 58 4E 34 49 00 | 7B 22 76 61 6C 75 65 22 3A 31 7D",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 19,
+            "callId": 1,
+            "payload": "31"
+          },
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "6E 75 6C 6C"
+          },
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "6E 75 6C 6C"
+          },
+          "on": "client"
+        },
+        {
+          "send": "A1 10 08 52  00 00 00 05  00 01 00 0B  00 02 01 37  65 79 4A 68 62 47 63 69 4F 69 4A 49 55 7A 49 31 4E 69 49 73 49 6E 52 35 63 43 49 36 49 6D 46 30 4B 32 70 33 64 43 4A 39 2E 65 79 4A 70 63 33 4D 69 4F 69 4A 6F 64 48 52 77 63 7A 6F 76 4C 32 68 7A 4D 6A 55 32 4C 6D 6C 75 64 47 56 79 62 33 41 75 59 6D 56 68 5A 43 35 6C 65 47 46 74 63 47 78 6C 49 69 77 69 63 33 56 69 49 6A 6F 69 5A 33 4A 68 59 32 55 69 4C 43 4A 68 64 57 51 69 4F 69 4A 69 5A 57 46 6B 4C 57 6C 75 64 47 56 79 62 33 41 69 4C 43 4A 6C 65 48 41 69 4F 6A 45 33 4E 6A 63 79 4D 6A 6B 79 4D 44 41 73 49 6D 6C 68 64 43 49 36 4D 54 63 32 4E 7A 49 79 4E 54 59 77 4D 43 77 69 61 6E 52 70 49 6A 6F 69 59 58 51 74 61 48 4D 79 4E 54 59 74 4D 44 41 77 4D 53 49 73 49 6D 4E 73 61 57 56 75 64 46 39 70 5A 43 49 36 49 6D 4A 6C 59 57 51 74 61 57 35 30 5A 58 4A 76 63 43 31 6A 62 47 6C 6C 62 6E 51 69 66 51 2E 73 47 35 77 74 4B 45 45 4D 64 6B 79 6E 74 75 32 38 6F 66 62 2D 50 31 47 38 79 45 36 65 49 6C 32 4F 73 43 4B 76 33 56 58 4E 34 49 00 | 7B 22 76 61 6C 75 65 22 3A 32 7D",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 19,
+            "callId": 1,
+            "payload": "32"
+          },
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
             "payload": "6E 75 6C 6C"
           },
           "on": "client"

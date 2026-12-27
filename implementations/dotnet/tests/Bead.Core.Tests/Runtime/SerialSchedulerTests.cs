@@ -144,4 +144,59 @@ public sealed class SerialSchedulerTests
         Assert.Equal(["posted", "on its behalf"], ran);
         Assert.True(scheduler.WhenIdle().IsCompleted);
     }
+
+    // spec 9.0; decision 0045: whatever queues it, none of them held by the site that does
+    [Fact]
+    public async Task What_a_held_turn_queues_runs_once_it_is_released_in_the_order_queued_whatever_queued_it()
+    {
+        var scheduler = new SerialScheduler();
+        var held = new Held();
+        var ran = new List<string>();
+        using var isOver = new ManualResetEventSlim();
+
+        async Task Awaiting()
+        {
+            await Task.Yield();
+            ran.Add("await");
+        }
+
+        scheduler.Post(() =>
+        {
+            scheduler.Holding = held;
+            scheduler.Post(() =>
+            {
+                ran.Add("post");
+            });
+            _ = scheduler.RunBehind(() =>
+            {
+                ran.Add("behind");
+
+                return Task.CompletedTask;
+            });
+            _ = Awaiting();
+            Task.CompletedTask.ContinueWith(
+                (_) =>
+                {
+                    ran.Add("continuation");
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.DenyChildAttach,
+                scheduler);
+            scheduler.Holding = null;
+        });
+        scheduler.Post(() =>
+        {
+            ran.Add("the next turn");
+            isOver.Set();
+        });
+
+        var idle = scheduler.WhenIdle();
+
+        Assert.True(isOver.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        Assert.False(idle.IsCompleted);
+        held.Release();
+        await idle.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.Equal(["the next turn", "post", "behind", "await", "continuation"], ran);
+    }
 }

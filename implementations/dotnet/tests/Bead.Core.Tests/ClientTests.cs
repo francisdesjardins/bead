@@ -87,7 +87,7 @@ public sealed class ClientTests
         var disconnect = new TransportClientDisconnectOptions { IsClean = false };
 
         // * its connect is its transport's own, with that transport's options
-        await client.Transport.Connect(connect);
+        await client.Connect(connect);
         await client.Disconnect(disconnect);
         Assert.Equal("given up", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
         {
@@ -108,6 +108,81 @@ public sealed class ClientTests
         Assert.True(reconnect.CancellationToken.CanBeCanceled);
         Assert.Same(transport, client.Transport);
         Assert.Same(transport, client.Router.Transport);
+    }
+
+    // spec 15.15: its application's misuse, refused by the client itself whatever its transport holds
+    [Theory]
+    [InlineData(ReadyState.Closed)]
+    [InlineData(ReadyState.Open)]
+    public async Task Refuses_a_connect_or_a_reconnect_made_once_its_dispose_was_called_its_transport_never_asked(ReadyState ready)
+    {
+        var transport = new EchoTransport { ReadyState = ready };
+        var client = new Client<EchoTransport>(transport);
+
+        async Task Refused()
+        {
+            var connect = await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            {
+                return client.Connect(new EchoConnectOptions { Host = "h" });
+            });
+            var reconnect = await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            {
+                return client.Reconnect();
+            });
+
+            Assert.Equal("the client is disposed", connect.Message);
+            Assert.Equal("the client is disposed", reconnect.Message);
+        }
+
+        var disposing = client.DisposeAsync();
+
+        await Refused();
+        await disposing;
+        await Refused();
+        Assert.Equal(["DisposeAsync"], transport.Calls.Select((call) =>
+        {
+            return call.Name;
+        }));
+    }
+
+    // spec 15.15: nothing opens once its dispose was called
+    [Fact]
+    public async Task A_dispose_ends_a_transport_that_holds_no_connection_within_its_call_a_connect_under_way_with_it()
+    {
+        foreach (var ready in new[] { ReadyState.Uninitialized, ReadyState.Connecting, ReadyState.Reconnecting, ReadyState.Closed })
+        {
+            var transport = new EchoTransport { ReadyState = ready };
+            var disposing = new Client<EchoTransport>(transport).DisposeAsync();
+
+            Assert.Equal("DisposeAsync", Assert.Single(transport.Calls).Name);
+            await disposing;
+            Assert.Single(transport.Calls);
+        }
+
+        await using var server = new MemoryTransportServer();
+
+        await server.Start();
+
+        var client = new Client<MemoryTransportClient>(new MemoryTransportClient());
+        var connecting = OutcomeOf(client.Connect(new MemoryTransportClientConnectOptions { Server = server }));
+        var disposed = client.DisposeAsync();
+
+        Assert.NotEqual(ReadyState.Connecting, client.Transport.ReadyState);
+        await disposed;
+
+        // * it opened before the call, or never does
+        Assert.Contains(await connecting, (string[])["resolved", "ConnectException: the transport client was disposed as it connected"]);
+        Assert.Equal(ReadyState.Closed, client.Transport.ReadyState);
+    }
+
+    [Fact]
+    public async Task A_connect_dropped_as_it_is_made_goes_on_over_a_transport_its_application_writes()
+    {
+        var transport = new EchoTransport();
+        await using var client = new Client<EchoTransport>(transport);
+
+        _ = client.Connect(new EchoConnectOptions { Host = "h" });
+        Assert.Equal("Connect", Assert.Single(transport.Calls).Name);
     }
 
     [Fact]
@@ -381,7 +456,7 @@ public sealed class ClientTests
 
     // a transport that records its calls, and answers each request with its own payload, in a
     // later turn
-    private sealed class EchoTransport : IClientTransport
+    private sealed class EchoTransport : IClientTransport<EchoConnectOptions>
     {
         private readonly ConcurrentQueue<(string Name, object? Options)> _calls = new();
 
@@ -405,6 +480,9 @@ public sealed class ClientTests
             {
             }
         }
+
+        // where it stands: open, unless its test says otherwise
+        public ReadyState ReadyState { get; set; } = ReadyState.Open;
 
         // each call, by its name, with the options it was given
         public List<(string Name, object? Options)> Calls

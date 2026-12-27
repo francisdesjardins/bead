@@ -591,6 +591,33 @@ async fn takes_a_link_over_as_a_test_asks_as_a_second_link_of_its_id_would_its_s
     assert_eq!(*locked(&downs), [true, false], "a loss told");
 }
 
+struct Throwing;
+
+impl BrokerListener for Throwing {
+    fn on_down(&self, _down: BrokerDown) {
+        panic!("a listener that throws");
+    }
+}
+
+// spec 15.24
+#[tokio::test]
+async fn tells_a_down_in_memory_to_each_listener_though_one_throws() {
+    let (broker, clock) = broker_on(&MemoryBrokerOptions::default());
+    let ada = broker
+        .adapter(&MemoryBrokerAdapterOptions::new("ada"))
+        .expect("an adapter");
+
+    ada.listen(Arc::new(Throwing));
+
+    let (_, downs) = heard_by(&ada);
+
+    ada.start(BrokerStart::default()).await.expect("started");
+    ada.lose();
+    clock.settle().await;
+
+    assert_eq!(*locked(&downs), [false], "told to the one behind it");
+}
+
 #[tokio::test]
 async fn refuses_a_second_adapter_of_one_id_and_a_will_asked_of_an_adapter_that_takes_none() {
     let (broker, _clock) = broker_on(&MemoryBrokerOptions::default());

@@ -614,7 +614,7 @@
       "properties": {
         "telling": {
           "description": "report: a report the application hears with a connection; read: its debug listener hearing an envelope read on a connection.",
-          "enum": ["report", "read"]
+          "enum": ["report", "read", "activity"]
         },
         "command": {
           "description": "A procedure of the interop service's blueprint whose kind is command, which spec/check.py holds.",

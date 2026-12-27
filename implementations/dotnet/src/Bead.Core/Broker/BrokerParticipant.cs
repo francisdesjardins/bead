@@ -51,10 +51,13 @@ public sealed record BrokerParticipantOptions
     /// delay held as it is built whatever <see cref="Reconnects"/>; its attempts without end unless
     /// <see cref="TransportClientReconnectOptions.MaximumAttempts"/> bounds them; its token read
     /// before each attempt and during each wait, an attempt under way not cut short; a wait of zero
-    /// none, its next attempt in a later turn of its scheduler; its tap told each wait. A stop ends
-    /// it at once, in a wait or once its attempt under way failed, no wait told after it, the stop its
-    /// cause. Once it ends it is reported through <see cref="BrokerParticipant.Error"/>, what ended it
-    /// the inner exception, and the next start or connect links it anew.
+    /// none, its next attempt in a later turn of its scheduler; its tap told each wait. A link it
+    /// brought, lost before its up or within a second of it, is no attempt that failed: the attempts
+    /// and their delays begin anew behind it, after a wait of a second, or of the fixed delay where
+    /// that is longer, which its tap is told as attempt 0 and the delay's resolver is not asked for.
+    /// A stop ends it at once, in a wait or once its attempt under way failed, no wait told after it,
+    /// the stop its cause. Once it ends it is reported through <see cref="BrokerParticipant.Error"/>,
+    /// what ended it the inner exception, and the next start or connect links it anew.
     /// </summary>
     public TransportClientReconnectOptions? Reconnect { get; init; }
 
@@ -159,12 +162,19 @@ public sealed class BrokerParticipant : IAsyncDisposable
     // not asked since, so that an OPEN its server's transports hold can be refused; touched in its
     // turn alone (spec 15.21)
     private bool _isAdapterUp;
+    // in its turn: whether the link holds its inbox and asks its names
+    private bool _areNamesAsked;
     // its last stop's end, which a stop called before its next link's start shares; set under its gate
     private Task? _stopped;
     // its dispose's end, which every later dispose shares; set under its gate
     private Task? _disposed;
-    // each peer whose CLOSE its broker did not take as it last stopped, reset at its next link; touched in its turn alone
-    private readonly List<(string PeerId, (ulong Opener, ulong Acceptor) Pair)> _unreset = [];
+    // each peer whose CLOSE or RESET its broker did not take as it last stopped, reset at its next link, with the
+    // name its OPEN came to, none at its opener; touched in its turn alone
+    private readonly List<(string? Name, (string PeerId, (ulong Opener, ulong Acceptor) Pair) Peer)> _unreset = [];
+    // * whether a reconnection brought its link, no start nor connect, and when that link told up, on its clock (spec
+    // 15.21); touched in its turn alone
+    private bool _isBrought;
+    private long _upAt;
     // what hears its adapter, let go of as it is disposed
     private readonly Action<BrokerMessage> _hearMessage;
     private readonly Action<BrokerDown> _hearDown;
@@ -618,8 +628,9 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
     /// <summary>
     /// A server transport over it, serving <see cref="BrokerTransportServerOptions.Names"/>; a name
-    /// they give twice, or one another of its server transports serves, is an
-    /// <see cref="ArgumentException"/> (spec 15.16).
+    /// they give twice, or one another of its server transports has until its dispose settles, is
+    /// an <see cref="ArgumentException"/> (spec 15.16). A name its broker refuses to let go is
+    /// freed by this participant's stop.
     /// </summary>
     public BrokerTransportServer Server(BrokerTransportServerOptions options)
     {
@@ -644,6 +655,22 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
 
         return server;
+    }
+
+    internal void GiveBack(BrokerTransportServer server)
+    {
+        lock (_gate)
+        {
+            foreach (var name in server.Names)
+            {
+                if (_names.GetValueOrDefault(name) == server)
+                {
+                    _names.Remove(name);
+                }
+            }
+
+            _servers.Remove(server);
+        }
     }
 
     /// <summary>A client transport over it, of one connection at a time.</summary>
@@ -703,6 +730,9 @@ public sealed class BrokerParticipant : IAsyncDisposable
                 // ! behind the turn under way, which may be its last link's loss still being told
                 _starting = _scheduler.RunBehind(() =>
                 {
+                    // * a start or a connect links it, no reconnection
+                    _isBrought = false;
+
                     return Link(record);
                 });
             }
@@ -723,9 +753,9 @@ public sealed class BrokerParticipant : IAsyncDisposable
     /// which sends those CLOSEs, then has its broker let go of each subscription of its link, before
     /// it ends the link, so its broker publishes no will of a link it held and hands it nothing once
     /// it settled. A name its broker refuses to let go is reported, unless its link was lost
-    /// meanwhile, and stays held until it stopped. A connect awaiting its link or its answer fails,
-    /// stopped as it connected, and a reconnection, its own or a client's, ends at once, the stop
-    /// its cause.
+    /// meanwhile, and stays held until it stopped. A connect awaiting its link, answer or opening
+    /// fails at once, stopped as it connected unless another end came first. A reconnection ends
+    /// at once, the stop its cause only where it came first.
     /// Once it settled, its start, a server's start over it, or a client's connect or reconnection
     /// over it links it anew as another incarnation, its transports kept, and resets each peer whose
     /// CLOSE its broker did not take. A stop called again before its next link's start settles with
@@ -821,10 +851,12 @@ public sealed class BrokerParticipant : IAsyncDisposable
         {
             List<BrokerTransportServer> serving;
             Task? reconnection;
+            List<string> unheld;
 
             lock (_gate)
             {
                 serving = [.. _servers];
+                unheld = [.. _records.Keys.Where((name) => { return !_names.ContainsKey(name); })];
                 reconnection = _reconnection;
             }
 
@@ -835,7 +867,10 @@ public sealed class BrokerParticipant : IAsyncDisposable
                 ? serving.Select((server) =>
                 {
                     return server.LettingGo();
-                }).ToList()
+                }).Concat(unheld.Select((name) =>
+                {
+                    return Unsubscribe((name, NameLetGoCause.ParticipantStop));
+                })).ToList()
                 : [];
             // * each OPEN its server's transports hold until its link is up: refused 503 at its call
             // while its adapter is up, handed before its stop, forgotten otherwise, telling nothing
@@ -850,19 +885,33 @@ public sealed class BrokerParticipant : IAsyncDisposable
             }
 
             var ended = IsDebugging ? _connections.Values.Select((connection) => { return connection.Ordinal; }).ToArray() : null;
-            var closing = new List<(string PeerId, (ulong Opener, ulong Acceptor) Pair, Task<BrokerPublished> Published)>();
+            var closing = new List<((string? Name, (string PeerId, (ulong Opener, ulong Acceptor) Pair) Peer) Unreset, Task<BrokerPublished> Published)>();
 
             foreach (var connection in _connections.Values.ToList())
             {
                 if (connection.Close((1001, false)) is { } published)
                 {
-                    closing.Add((connection.PeerId, connection.Pair, published));
+                    closing.Add(((connection.Name, (connection.PeerId, connection.Pair)), published));
                 }
+            }
+
+            // * the RESETs a server's start still held go beside those CLOSEs, on the link that is up, and
+            // each its broker does not take waits for its next link as they do
+            if (isLinked)
+            {
+                foreach (var unreset in _unreset)
+                {
+                    var (publication, parcel) = ResetOf(unreset.Peer);
+
+                    closing.Add((unreset, Publish(publication, parcel)));
+                }
+
+                _unreset.Clear();
             }
 
             foreach (var pending in _connects.Values.ToList())
             {
-                pending.Down(StoppedAsItConnected().Message);
+                pending.Fail(StoppedAsItConnected());
             }
 
             _connects.Clear();
@@ -893,15 +942,16 @@ public sealed class BrokerParticipant : IAsyncDisposable
             // its own, and fails what has not gone by then (spec 15.24); its adapter up no more,
             // though the start it gave up settled since
             _isAdapterUp = false;
+            _areNamesAsked = false;
             await _adapter.Stop();
 
-            foreach (var (peerId, pair, published) in closing)
+            foreach (var (unreset, published) in closing)
             {
                 await ((Task)published).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
 
                 if (!published.IsCompletedSuccessfully || published.Result != BrokerPublished.Taken)
                 {
-                    _unreset.Add((peerId, pair));
+                    _unreset.Add(unreset);
                 }
             }
 
@@ -931,11 +981,10 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
     /// <summary>
     /// Stops it, then ends it for good (spec 15.21; decision 0003): its listeners on its adapter let
-    /// go of, its adapter the application's to dispose. Its start, and a client's connect or
-    /// reconnection or a server's start over it, made after it, is its application's misuse, an
-    /// <see cref="ObjectDisposedException"/>, refused before anything moves; a stop or a dispose
-    /// after it settles with it. An adapter that awaits it from within one of its own calls waits on
-    /// itself.
+    /// go of. Its start, and a client's connect or reconnection or a server's start over it, made
+    /// after it, is its application's misuse, an <see cref="ObjectDisposedException"/>, refused before
+    /// anything moves; a stop or a dispose after it settles with it. An adapter that awaits it from
+    /// within one of its own calls waits on itself.
     /// </summary>
     public async ValueTask DisposeAsync()
     {
@@ -1015,11 +1064,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
     /// </summary>
     internal async Task WhenLinked(BrokerStopRecord captured, CancellationToken cancellationToken)
     {
-        // ! the stop first: a connect it overtook fails as one, never the takeover's words
-        if (captured.IsMarked)
-        {
-            throw StoppedAsItConnected();
-        }
+        // ! its ends first, its stop among them: a connect it overtook never fails in the takeover's words
+        cancellationToken.ThrowIfCancellationRequested();
 
         lock (_gate)
         {
@@ -1029,12 +1075,9 @@ public sealed class BrokerParticipant : IAsyncDisposable
             }
         }
 
-        // * its stop at once, its link's own end awaited by the stop alone (spec 15.21)
-        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, captured.Ending);
-
         try
         {
-            await Starting(captured).WaitAsync(waiting.Token);
+            await Starting(captured).WaitAsync(cancellationToken);
 
             Task live;
 
@@ -1043,14 +1086,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
                 live = _live.Task;
             }
 
-            await live.WaitAsync(waiting.Token);
-        }
-        catch (Exception reason) when (captured.IsMarked)
-        {
-            // * its stop met as it linked, the stop's own refusal racing this check among it: a
-            // connect it overtook, what its link failed with inside, but none for the stop's own
-            // cancellation, as on the other sides
-            throw StoppedAsItConnected(reason is OperationCanceledException ? null : reason);
+            await live.WaitAsync(cancellationToken);
         }
         catch (Exception reason) when (reason is not (ConnectException or OperationCanceledException) && IsFenced)
         {
@@ -1201,10 +1237,17 @@ public sealed class BrokerParticipant : IAsyncDisposable
     /// <summary>In its turn: a RESET of a pair, to its peer's inbox.</summary>
     internal void Reset((string PeerId, (ulong Opener, ulong Acceptor) Pair) reset)
     {
-        var (opener, acceptor) = reset.Pair;
+        var (publication, parcel) = ResetOf(reset);
 
+        Send(publication, parcel);
+    }
+
+    private (BrokerPublication Publication, BrokerParcel Parcel) ResetOf((string PeerId, (ulong Opener, ulong Acceptor) Pair) reset)
+    {
+        var (opener, acceptor) = reset.Pair;
         var parcel = new BrokerParcel { Kind = BrokerParcelKinds.Reset, Opener = opener, Acceptor = acceptor };
-        Send(new BrokerPublication
+
+        return (new BrokerPublication
         {
             Topic = InboxOf(reset.PeerId),
             Payload = BrokerParcels.Write(parcel),
@@ -1269,7 +1312,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
     /// waits, unhanded, until those answered, then asks only if the name is wanted still and not
     /// held, or held only as a residual. Settles true once its broker holds the name, false where its
     /// link was lost meanwhile, a let-go met it or cancelled it, or the name is wanted no more, never
-    /// a failure then; its broker's refusal otherwise fails it.
+    /// a failure then; its broker's refusal otherwise fails it, one its adapter gave before it told
+    /// that loss among them.
     /// </summary>
     internal Task<bool> Subscribe((string Name, bool IsInGroup) name)
     {
@@ -1295,7 +1339,26 @@ public sealed class BrokerParticipant : IAsyncDisposable
             return Task.FromResult(true);
         }
 
+        if (IsHeldOtherwise((name.Name, record)))
+        {
+            _ = Unsubscribe((name.Name, NameLetGoCause.Again));
+            record.Waiting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            return record.Waiting.Task;
+        }
+
+        // ! no link asks its names yet: wanted, for the next one to ask
+        if (!_areNamesAsked)
+        {
+            return Task.FromResult(false);
+        }
+
         return Subscribing((name.Name, record));
+    }
+
+    private bool IsHeldOtherwise((string Name, NameRecord Record) asked)
+    {
+        return _heldNames.TryGetValue(asked.Name, out var group) && group != asked.Record.Group;
     }
 
     /// <summary>
@@ -1366,25 +1429,34 @@ public sealed class BrokerParticipant : IAsyncDisposable
         return asked.Done;
     }
 
+    /// <summary>In its turn: whether its broker still holds <paramref name="name"/>, a let-go of it having failed, though no server wants it.</summary>
+    internal bool IsLeft(string name)
+    {
+        return _records.TryGetValue(name, out var record) && record.IsResidual && !record.IsWanted && IsHeld(name);
+    }
+
     /// <summary>
-    /// In its turn: an OPEN refused 503 for <paramref name="name"/>: a name held still though its
-    /// server does not want it, a let-go of it having failed, asks that let-go again, unless one is
-    /// under way; a failure of it reported no more (spec 15.18, 15.21).
+    /// In its turn, as an OPEN to <paramref name="name"/> is refused 503 or dropped: a name left held
+    /// asks its let-go again, unless one is under way; a failure of it reported no more (spec 15.18,
+    /// 15.21).
     /// </summary>
     internal void AskLetGoAgain(string name)
     {
-        if (_records.TryGetValue(name, out var record) && record.IsResidual && !record.IsWanted && IsHeld(name))
+        if (IsLeft(name))
         {
             _ = Unsubscribe((name, NameLetGoCause.Again));
         }
     }
 
-    /// <summary>The names of <paramref name="names"/> its broker holds: what a server's transport counts.</summary>
-    internal int HeldOf(IReadOnlyList<string> names)
+    /// <summary>The names of <paramref name="server"/> its broker holds: what a server's transport counts.</summary>
+    internal int HeldOf(BrokerTransportServer server)
     {
         lock (_gate)
         {
-            return names.Count(_heldNames.ContainsKey);
+            return server.Names.Count((name) =>
+            {
+                return _heldNames.ContainsKey(name) && _names.GetValueOrDefault(name) == server;
+            });
         }
     }
 
@@ -1434,7 +1506,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
     {
         var (name, record) = subscribing;
         var stop = Captured();
-        var asked = new NameSubscription { Link = _linkEpoch };
+        var asked = new NameSubscription { Group = record.Group, Link = _linkEpoch };
         Exception? failure = null;
 
         record.Subscription = asked;
@@ -1478,13 +1550,13 @@ public sealed class BrokerParticipant : IAsyncDisposable
             {
                 record.IsResidual = false;
                 isHeld = true;
-                Hold((name, record));
+                Hold((name, asked.Group));
             }
             else if (asked.IsLetGoFailed && asked.IsHoldable && !IsStopping)
             {
                 // * a let-go that met it failed first: held, told once, after its report
                 record.IsResidual = true;
-                Hold((name, record));
+                Hold((name, asked.Group));
             }
             else
             {
@@ -1494,13 +1566,50 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
         Waited((name, record));
 
-        // * a refusal on its link fails it, unless a let-go met it
-        if (isOnLink && !asked.IsMet && failure is not null)
+        // * a refusal on its link fails it, unless a let-go met it, and so does its broker's its
+        // adapter gave before it told that link lost (spec 15.21)
+        if (failure is not null && !asked.IsMet && (isOnLink || (failure is SubscriptionRefusal && !stop.IsMarked)))
         {
             ExceptionDispatchInfo.Throw(failure);
         }
 
         return isHeld;
+    }
+
+    /// <summary>A server's start settled: the RESETs its last stop left to the peers of its names go (spec 15.21).</summary>
+    internal void Started()
+    {
+        _scheduler.Post(() =>
+        {
+            if (IsLinked)
+            {
+                ResetUnclosed();
+            }
+        });
+    }
+
+    // * in its turn, its link up: each peer whose CLOSE its broker did not take as it last stopped,
+    // reset, unless a start under way asks the name it had opened to, whichever server serves it now:
+    // one that connects again at once then finds that name held, and one that let its pair go drops it
+    // in silence (spec 15.21). Sent once, its broker's word on it left: one that ends its link on a
+    // publication it refuses would end each link after it
+    private void ResetUnclosed()
+    {
+        List<BrokerTransportServer> starting;
+
+        lock (_gate)
+        {
+            starting = [.. _servers.Where((server) => { return server.IsStarting; })];
+        }
+
+        foreach (var unreset in _unreset.ToList())
+        {
+            if (!starting.Any((server) => { return server.Names.Contains(unreset.Name, StringComparer.Ordinal); }))
+            {
+                _unreset.Remove(unreset);
+                Reset(unreset.Peer);
+            }
+        }
     }
 
     // in its turn: a name's let-go asked of its broker, its answer judged by the link it was asked on,
@@ -1537,11 +1646,14 @@ public sealed class BrokerParticipant : IAsyncDisposable
         });
     }
 
-    // what its adapter answered, or nothing once the operation that awaits it was released as its
-    // link ended, whichever came first; a failure that comes after that release observed, never thrown
+    // what its adapter answered, or nothing once the operation that awaits it was released as its link
+    // ended, whichever came first; a failure that comes after that release observed, never thrown
     private static async Task Answered(Task answer, Task released)
     {
-        if (await Task.WhenAny(answer, released) == answer)
+        await Task.WhenAny(answer, released);
+
+        // ! read by its state: of an answer and a loss told right behind it, WhenAny may give the loss
+        if (answer.IsCompleted)
         {
             await answer;
 
@@ -1587,7 +1699,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
                     if (met.IsGranted)
                     {
                         record.IsResidual = true;
-                        Hold((name, record));
+                        Hold((name, met.Group));
                     }
                     else
                     {
@@ -1614,6 +1726,13 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
         record.Waiting = null;
 
+        if (record.IsWanted && IsHeldOtherwise(waited))
+        {
+            waiting.TrySetException(new IOException($"the name {name} is still held {(_heldNames[name] is null ? "alone" : "in its group")}, its let-go having failed"));
+
+            return;
+        }
+
         if (record.IsWanted && (!IsHeld(name) || record.IsResidual))
         {
             _ = Forwarded((Subscribing(waited), waiting));
@@ -1639,14 +1758,14 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
     // in its turn: a name held, told once, as its broker said: at once on a link up, and as its link
     // tells up where it connects, its pull reading it held from now on (debugging 13.5)
-    private void Hold((string Name, NameRecord Record) held)
+    private void Hold((string Name, string? Group) held)
     {
-        var (name, record) = held;
+        var (name, group) = held;
         bool isUp;
 
         lock (_gate)
         {
-            if (!_heldNames.TryAdd(name, record.Group))
+            if (!_heldNames.TryAdd(name, group))
             {
                 return;
             }
@@ -1657,14 +1776,14 @@ public sealed class BrokerParticipant : IAsyncDisposable
         // * kept whether or not its trace is watched: a listener that comes before its up hears it
         if (!isUp)
         {
-            _heldForUp.Add((name, record.Group));
+            _heldForUp.Add((name, group));
 
             return;
         }
 
         if (IsDebugging)
         {
-            Trace(new ParticipantDebugEvent { Event = "names", Name = name, IsHeld = true, Group = record.Group });
+            Trace(new ParticipantDebugEvent { Event = "names", Name = name, IsHeld = true, Group = group });
         }
     }
 
@@ -1791,6 +1910,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
     // granted it first, and what releases it once its link ended
     private sealed class NameSubscription
     {
+        public string? Group { get; init; }
+
         public long Link { get; init; }
 
         public bool IsMet { get; set; }
@@ -1868,6 +1989,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
         _isDownAsItLinks = false;
         _isAdapterUp = false;
+        _areNamesAsked = false;
         _linkEpoch += 1;
 
         // * what an earlier link asked of its names and left under way ends with it, and what it held
@@ -1901,7 +2023,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
             throw StoppedAsItStarted(reason);
         }
 
-        _isAdapterUp = true;
+        // * a loss may have come before this start settled (spec 15.26)
+        _isAdapterUp = !_isDownAsItLinks && !IsLossUntaken;
 
         try
         {
@@ -1913,6 +2036,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
             // adapter's stop, within that stop's bounds, before it fails: its next attempt or start
             // links anew, and a stop called meanwhile awaits that end (spec 15.21)
             _isAdapterUp = false;
+            _areNamesAsked = false;
 
             var ending = _adapter.Stop();
 
@@ -1951,6 +2075,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
             throw StoppedAsItStarted();
         }
 
+        _areNamesAsked = !_isDownAsItLinks;
+
         List<BrokerTransportServer> servers;
 
         lock (_gate)
@@ -1958,37 +2084,12 @@ public sealed class BrokerParticipant : IAsyncDisposable
             servers = [.. _servers];
         }
 
-        // * the names of every start under way go first, asked together, since a refusal of one fails
-        // this attempt: no started server's name is then granted only to be dropped by its adapter's
-        // stop. The started servers' names are then asked together, in the order they were made, and
-        // up waits for each to settle (spec 15.21)
-        var started = servers.Where((server) =>
-        {
-            return server.IsStarted;
-        }).ToList();
-        var others = servers.Except(started).ToList();
-
-        var starting = others.Select((server) =>
+        // * asked together, in the order its servers' transports were made, those of a server that
+        // starts only once its start asked them; up waits for each to settle (spec 15.21)
+        await Task.WhenAll(servers.Select((server) =>
         {
             return server.Relink();
-        }).ToList();
-
-        // ! the first refusal fails this attempt, the others left to settle as its adapter stops, their
-        // failure observed
-        foreach (var each in starting)
-        {
-            LateFailures.Observe(each);
-        }
-
-        while (starting.Count > 0)
-        {
-            var settled = await Task.WhenAny(starting);
-
-            starting.Remove(settled);
-            await settled;
-        }
-
-        await Task.WhenAll(started.Select(RelinkStarted).ToList());
+        }).ToList());
 
         lock (_gate)
         {
@@ -2021,6 +2122,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
 
         _heldForUp.Clear();
+        _upAt = _clock.GetTimestamp();
         Transition("up");
 
         foreach (var server in servers)
@@ -2028,28 +2130,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
             server.AnswerHeld();
         }
 
-        // * each peer whose CLOSE its broker did not take as it last stopped, reset once its names
-        // are subscribed again (spec 15.21): one that let its pair go drops it in silence
-        foreach (var peer in _unreset)
-        {
-            Reset(peer);
-        }
-
-        _unreset.Clear();
-    }
-
-    // in its turn: a started server's names asked again as its link connects; a refusal judged once
-    // its stop began, before that stop let its names go, fails nothing and is reported nowhere, as
-    // one that stop met (spec 15.21)
-    private static async Task RelinkStarted(BrokerTransportServer server)
-    {
-        try
-        {
-            await server.Relink();
-        }
-        catch (Exception) when (server.ReadyState is ReadyState.Closing or ReadyState.Closed)
-        {
-        }
+        ResetUnclosed();
     }
 
     // in its turn: its link lost: each connection closed, unclean, each connect to send its OPEN
@@ -2099,6 +2180,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
 
         _isAdapterUp = false;
+        _areNamesAsked = false;
 
         // ! a loss heard as it stops ends, as it sees them, its names' operations under way on that
         // link, its stop letting the rest go
@@ -2142,7 +2224,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
         foreach (var pending in _connects.Values.ToList())
         {
-            pending.Down(words);
+            pending.Fail(new ConnectException(words));
         }
 
         _connects.Clear();
@@ -2235,6 +2317,23 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
     }
 
+    // in its turn: its link connected, and whether it came up. One its broker took, then lost before its
+    // up, is lost too soon as one lost behind it: which came first is its broker's timing. Its inbox
+    // refused, it brought no link, and fails (spec 15.21)
+    private async Task<bool> LinkedAnew(BrokerStopRecord record)
+    {
+        try
+        {
+            await Link(record);
+
+            return true;
+        }
+        catch (Exception reason) when (!record.IsMarked && reason is not SubscriptionRefusal && (_isDownAsItLinks || IsLossUntaken))
+        {
+            return false;
+        }
+    }
+
     // its link connected again, as its reconnection says, without end unless its application bounds
     // it; ended, reported, what ended it inside, and its next start or connect links it anew. The
     // stop `record` names ends it at once, in a wait or once its attempt under way failed, no wait
@@ -2244,12 +2343,21 @@ public sealed class BrokerParticipant : IAsyncDisposable
         var (peers, record) = relinked;
         var reconnect = _options.Reconnect ?? new TransportClientReconnectOptions();
         using var fenced = new CancellationTokenSource();
-        // cancelled by an attempt that failed with its stop come, so that none follows it
-        using var stopping = new CancellationTokenSource();
-        // * ended by its application's token, by a takeover, or at once by its stop
-        using var relinking = CancellationTokenSource.CreateLinkedTokenSource([reconnect.CancellationToken, fenced.Token, stopping.Token, record.Ending]);
-        // the attempts made, which its end's words count
+        // * the first of its application's token and its stop, which its cause names
+        using var end = new ConnectEnd(static (words) => { return new ConnectException(words); }, reconnect.CancellationToken);
+        var stopped = BrokerStopRecord.CauseOf(Id);
+
+        record.Tell(end, stopped);
+
+        // * ended by either, or by a takeover
+        using var relinking = CancellationTokenSource.CreateLinkedTokenSource(end.Token, fenced.Token);
+        // * a link its reconnection brought, lost too soon, has a wait go first, so that a
+        // broker that ends each link is never linked again without a wait (spec 15.21)
+        var isLost = _isBrought && _clock.GetElapsedTime(_upAt) < TransportReconnection.Soonest;
+        // the attempts that brought no link, which its end's words count
         var attempts = 0;
+
+        _isBrought = true;
 
         lock (_gate)
         {
@@ -2265,18 +2373,30 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
                     try
                     {
-                        await _scheduler.Run(() =>
+                        var isUp = await _scheduler.Run(() =>
                         {
-                            return Link(record);
+                            return LinkedAnew(record);
                         });
-                    }
-                    catch (Exception reason) when (record.IsMarked)
-                    {
-                        // ! its stop is marked before its signal is cancelled: an attempt that failed
-                        // with its stop come ends it itself, so no wait is told after it
-                        await stopping.CancelAsync();
 
-                        throw new OperationCanceledException(TransportReconnection.Cancelled, reason, stopping.Token);
+                        if (!isUp)
+                        {
+                            attempts = 0;
+
+                            if (end.HasCome)
+                            {
+                                await relinking.CancelAsync();
+                            }
+                        }
+
+                        return isUp;
+                    }
+                    catch (Exception) when (end.HasCome)
+                    {
+                        // ! recorded before what joins it is cancelled, by a callback that runs apart:
+                        // cancelled here, so no wait is told after it
+                        await relinking.CancelAsync();
+
+                        throw;
                     }
                     catch (ArgumentException reason)
                     {
@@ -2284,15 +2404,20 @@ public sealed class BrokerParticipant : IAsyncDisposable
                         throw new IOException(reason.Message, reason);
                     }
                 },
-                (reconnect with { CancellationToken = relinking.Token, MaximumAttempts = reconnect.MaximumAttempts ?? int.MaxValue }, _clock));
+                (reconnect with
+                {
+                    CancellationToken = relinking.Token,
+                    MaximumAttempts = reconnect.MaximumAttempts ?? int.MaxValue,
+                }, _clock),
+                isLost);
         }
         catch (Exception) when (record.IsMarked)
         {
-            // * ended by its stop, which let go of its start already: the stop its cause, in the
-            // other sides' words (spec 15.21)
+            // * ended as its stop came, which let go of its start already: the stop its cause, unless
+            // its application's token was cancelled first (spec 15.21)
             Report(new IOException(
                 $"the link of {Id} went down, and its reconnection ended: {TransportReconnection.Cancelled}",
-                new OperationCanceledException(TransportReconnection.Cancelled, BrokerStopRecord.CauseOf(Id))));
+                new OperationCanceledException(TransportReconnection.Cancelled, end.Failure == stopped ? stopped : null)));
 
             return;
         }
@@ -2316,6 +2441,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
         finally
         {
+            record.Forget(end);
+
             lock (_gate)
             {
                 // * its own still, so that a stop awaits no reconnection that ended
@@ -2464,6 +2591,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
                 if (server is null)
                 {
                     TraceIncoming(null, (message, ParcelVerdict.OffTopic));
+                    AskLetGoAgain(name);
                     return;
                 }
                 var read = BrokerParcels.Read(message.Payload);
@@ -2599,6 +2727,9 @@ internal sealed class BrokerPendingConnect
 
     public required ulong Opener { get; init; }
 
+    /// <summary>Its connect's first end, which a failure of it is recorded in, in the turn that met it.</summary>
+    public required ConnectEnd End { get; init; }
+
     /// <summary>Takes an ACCEPT naming its half: its connection made, held and opened, in that turn.</summary>
     public required Func<BrokerHandshake, BrokerConnection> Accept { get; init; }
 
@@ -2625,7 +2756,7 @@ internal sealed class BrokerPendingConnect
             _ => "busy",
         };
 
-        _settled.TrySetException(BrokerRefusedException.ConnectOf(new BrokerRefusal
+        Fail(BrokerRefusedException.ConnectOf(new BrokerRefusal
         {
             Reason = reason,
             Status = refuse.Status,
@@ -2636,9 +2767,10 @@ internal sealed class BrokerPendingConnect
         }));
     }
 
-    /// <summary>Fails it, saying why: what it opened toward is the former link's.</summary>
-    public void Down(string why)
+    /// <summary>Fails it with <paramref name="reason"/>, unless an end of its connect came before it.</summary>
+    public void Fail(Exception reason)
     {
-        _settled.TrySetException(new ConnectException(why));
+        End.Come(reason);
+        _settled.TrySetCanceled();
     }
 }

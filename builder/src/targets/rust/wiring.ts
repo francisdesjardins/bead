@@ -774,11 +774,9 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
             ...(isBrokerKind(transport.kind)
               ? [
                   {
-                    summary:
-                      "Its transport, over its kind's client participant, which connects it.",
-                    declaration: 'pub transport: ::bead::BrokerTransportClient,',
+                    summary: 'The client.',
+                    declaration: 'pub client: ::bead::Client<::bead::BrokerTransportClient>,',
                   },
-                  { summary: 'The client.', declaration: 'pub client: ::bead::Client,' },
                 ]
               : [
                   {
@@ -978,7 +976,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       ...(isBrokerKind(transport.kind)
         ? [
             `let ${key}_transport_client = ${transport.kind}_client_participant.client(&transports.client.${key}.transport)?;`,
-            `let ${key}_client = ::bead::Client::new(${ARC}::new(${key}_transport_client.clone()), &transports.client.${key}.client)?;`,
+            `let ${key}_client = ::bead::Client::new(${ARC}::new(${key}_transport_client), &transports.client.${key}.client)?;`,
           ]
         : [
             `let ${key}_client = ${SOCKETS[transport.kind].client}::new(&transports.client.${key}.client)?;`,
@@ -1044,9 +1042,6 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
 
             return [
               `${INDENT}${key}: ${servicesOf(transport.key)} {`,
-              ...(isBrokerKind(transport.kind)
-                ? [`${INDENT}${INDENT}transport: ${key}_transport_client,`]
-                : []),
               `${INDENT}${INDENT}client: ${key}_client,`,
               ...wired
                 .filter(({ client }) => {
@@ -1106,7 +1101,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       return [
         'self.clients',
         `${INDENT}.${key}`,
-        `${INDENT}.${isBrokerKind(transport.kind) ? 'transport' : 'client'}`,
+        `${INDENT}.client`,
         `${INDENT}.connect(&options.client.${key}.connect)`,
         `${INDENT}.await`,
         `${INDENT}.map_err(WiringStartError::Connect)?;`,
@@ -1316,7 +1311,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     '}',
     '',
     '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
-    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;',
+    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;',
     ''
   );
 

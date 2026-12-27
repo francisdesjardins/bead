@@ -10,17 +10,17 @@ public sealed partial class RouterServerTests
 {
     // helpers
 
-    // what a registry counted of a procedure of service 2, its labels but the first two left out
+    // what a registry counted of a procedure of service 2, its method and system labels left out
     private static List<string> CountedOf((MetricsRegistry Registry, string Procedure) counted)
     {
-        var labels = $"service=\"2\",procedure=\"{counted.Procedure}\"";
+        var labels = $"rpc_method=\"2/{counted.Procedure}\"";
 
         return [.. MetricsTests.CountsOf(counted.Registry).Where((line) =>
         {
             return line.Contains(labels, StringComparison.Ordinal);
         }).Select((line) =>
         {
-            return line.Replace($"{labels},", "", StringComparison.Ordinal).Replace(labels, "", StringComparison.Ordinal);
+            return line.Replace("rpc_system_name=\"bead\",", "", StringComparison.Ordinal).Replace($"{labels},", "", StringComparison.Ordinal).Replace(labels, "", StringComparison.Ordinal);
         })];
     }
 
@@ -29,7 +29,7 @@ public sealed partial class RouterServerTests
     {
         return [.. CountedOf((registry, "news")).Where((line) =>
         {
-            return line.StartsWith("bead_subscriptions_dropped_total", StringComparison.Ordinal);
+            return line.StartsWith("bead_server_subscriptions_dropped_total", StringComparison.Ordinal);
         }).Select((line) =>
         {
             return line.Replace("{}", "", StringComparison.Ordinal);
@@ -66,10 +66,9 @@ public sealed partial class RouterServerTests
     {
         Assert.Equal(
             [
-                "bead_server_call_duration_seconds_bucket{type=\"request\",le=\"0.0\"} 1",
-                "bead_server_call_duration_seconds_count{type=\"request\"} 1",
-                "bead_server_call_handled_total{type=\"request\",outcome=\"failure\",code=\"PROCEDURE_FAILED\"} 1",
-                "bead_server_call_started_total{type=\"request\"} 1",
+                "bead_server_call_handled_total{error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 1",
+                "bead_server_call_started_total{} 1",
+                "rpc_server_call_duration_seconds_count{error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 1",
             ],
             counted);
     }
@@ -103,8 +102,8 @@ public sealed partial class RouterServerTests
         Assert.Equal(["PayloadTooLarge first", "refused first"], Reported());
         Assert.Equal(
             [
-                "bead_notifications_sent_total{outcome=\"sent\"} 2",
-                "bead_notifications_sent_total{outcome=\"failed\"} 1",
+                "bead_notifications_sent_total{} 2",
+                "bead_notifications_sent_total{error_type=\"error\"} 1",
             ],
             CountedOf((registry, "news")).Where((line) =>
             {
@@ -147,7 +146,7 @@ public sealed partial class RouterServerTests
         Assert.Equal(["a surrogate alone no connection"], Reported());
         Assert.Equal(
             [
-                "bead_notifications_sent_total{outcome=\"failed\"} 2",
+                "bead_notifications_sent_total{error_type=\"error\"} 2",
             ],
             CountedOf((registry, "news")).Where((line) =>
             {
@@ -198,16 +197,16 @@ public sealed partial class RouterServerTests
         Assert.Equal(["first failure 1 ProcedureFailed", "second failure 1 SubscriptionUnsupported"], SentSince());
         Assert.Equal(["this admission fails, on purpose first"], Reported());
         Assert.Contains(
-            "bead_server_call_handled_total{type=\"request\",outcome=\"failure\",code=\"PROCEDURE_FAILED\"} 1",
+            "bead_server_call_handled_total{error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 1",
             CountedOf((registry, "echo")));
         Assert.Contains(
-            "bead_server_call_handled_total{type=\"request\",outcome=\"failure\",code=\"SUBSCRIPTION_UNSUPPORTED\"} 1",
+            "bead_server_call_handled_total{rpc_status_code=\"SUBSCRIPTION_UNSUPPORTED\"} 1",
             CountedOf((registry, "news")));
 
         // a subscription refused in its own answer is its call's failure: none dropped
         Assert.DoesNotContain(CountedOf((registry, "news")), (line) =>
         {
-            return line.StartsWith("bead_subscriptions_dropped_total", StringComparison.Ordinal);
+            return line.StartsWith("bead_server_subscriptions_dropped_total", StringComparison.Ordinal);
         });
     }
 
@@ -266,10 +265,9 @@ public sealed partial class RouterServerTests
         });
         Assert.Equal(
             [
-                "bead_client_call_duration_seconds_bucket{type=\"command\",le=\"0.0\"} 1",
-                "bead_client_call_duration_seconds_count{type=\"command\"} 1",
-                "bead_client_call_handled_total{type=\"command\",outcome=\"closed\"} 1",
-                "bead_client_call_started_total{type=\"command\"} 1",
+                "bead_client_call_handled_total{error_type=\"closed\",rpc_status_code=\"closed\"} 1",
+                "bead_client_call_started_total{} 1",
+                "rpc_client_call_duration_seconds_count{error_type=\"closed\",rpc_status_code=\"closed\"} 1",
             ],
             CountedOf((registry, "echo")));
     }
@@ -318,12 +316,12 @@ public sealed partial class RouterServerTests
                 })).Message);
             }
 
+            var status = isSignalFirst ? "cancelled" : "closed";
             Assert.Equal(
                 [
-                    "bead_client_call_duration_seconds_bucket{type=\"command\",le=\"0.0\"} 1",
-                    "bead_client_call_duration_seconds_count{type=\"command\"} 1",
-                    $"bead_client_call_handled_total{{type=\"command\",outcome=\"{(isSignalFirst ? "cancelled" : "closed")}\"}} 1",
-                    "bead_client_call_started_total{type=\"command\"} 1",
+                    $"bead_client_call_handled_total{{error_type=\"{status}\",rpc_status_code=\"{status}\"}} 1",
+                    "bead_client_call_started_total{} 1",
+                    $"rpc_client_call_duration_seconds_count{{error_type=\"{status}\",rpc_status_code=\"{status}\"}} 1",
                 ],
                 CountedOf((registry, "echo")));
         }
@@ -345,10 +343,9 @@ public sealed partial class RouterServerTests
         Assert.Equal(["this handler breaks, on purpose first"], Reported());
         Assert.Equal(
             [
-                "bead_server_call_duration_seconds_bucket{type=\"request\",le=\"0.0\"} 1",
-                "bead_server_call_duration_seconds_count{type=\"request\"} 1",
-                "bead_server_call_handled_total{type=\"request\",outcome=\"failure\",code=\"PROCEDURE_FAILED\"} 1",
-                "bead_server_call_started_total{type=\"request\"} 1",
+                "bead_server_call_handled_total{error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 1",
+                "bead_server_call_started_total{} 1",
+                "rpc_server_call_duration_seconds_count{error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 1",
             ],
             CountedOf((registry, "other")));
     }
@@ -447,8 +444,8 @@ public sealed partial class RouterServerTests
         {
             return line.StartsWith("services", StringComparison.Ordinal);
         });
-        Assert.Contains("bead_server_call_started_total{type=\"request\"} 1", CountedOf((registry, "echo")));
-        Assert.Contains("bead_notifications_sent_total{outcome=\"sent\"} 1", CountedOf((registry, "news")));
+        Assert.Contains("bead_server_call_started_total{} 1", CountedOf((registry, "echo")));
+        Assert.Contains("bead_notifications_sent_total{} 1", CountedOf((registry, "news")));
         Assert.Empty(errors);
     }
 
@@ -529,7 +526,7 @@ public sealed partial class RouterServerTests
     }
 
     [Fact]
-    public async Task Drops_each_subscription_a_close_or_its_disposal_ends_with_no_code_and_none_its_client_cancels()
+    public async Task Drops_each_subscription_a_close_or_its_disposal_ends_as_closed_and_none_its_client_cancels()
     {
         var registry = new MetricsRegistry();
 
@@ -554,11 +551,11 @@ public sealed partial class RouterServerTests
 
         _transport.Closed(First);
         await Settle();
-        Assert.Equal(["bead_subscriptions_dropped_total 1"], DroppedOf(registry));
+        Assert.Equal(["bead_server_subscriptions_dropped_total{rpc_status_code=\"closed\"} 1"], DroppedOf(registry));
 
         Router.Dispose();
         await Settle();
-        Assert.Equal(["bead_subscriptions_dropped_total 2"], DroppedOf(registry));
+        Assert.Equal(["bead_server_subscriptions_dropped_total{rpc_status_code=\"closed\"} 2"], DroppedOf(registry));
     }
 
     [Fact]
@@ -592,17 +589,17 @@ public sealed partial class RouterServerTests
         // nothing under none, and every code a series, made at 0 as its procedure was declared
         Assert.Equal(
             [
-                "bead_subscriptions_dropped_total{code=\"ACCESS_DENIED\"} 1",
-                "bead_subscriptions_dropped_total{code=\"application\"} 1",
-                "bead_subscriptions_dropped_total{code=\"_OTHER\"} 1",
+                "bead_server_subscriptions_dropped_total{rpc_status_code=\"ACCESS_DENIED\"} 1",
+                "bead_server_subscriptions_dropped_total{rpc_status_code=\"application\"} 1",
+                "bead_server_subscriptions_dropped_total{rpc_status_code=\"_OTHER\"} 1",
             ],
             CountedOf((registry, "news")).Where((line) =>
             {
-                return line.StartsWith("bead_subscriptions_dropped_total", StringComparison.Ordinal);
+                return line.StartsWith("bead_server_subscriptions_dropped_total", StringComparison.Ordinal);
             }));
         Assert.Equal(26, registry.Exposition().Text.Split('\n').Count((line) =>
         {
-            return line.StartsWith("bead_subscriptions_dropped_total{service=\"2\",procedure=\"news\"", StringComparison.Ordinal);
+            return line.StartsWith("bead_server_subscriptions_dropped_total{rpc_method=\"2/news\"", StringComparison.Ordinal);
         }));
     }
 

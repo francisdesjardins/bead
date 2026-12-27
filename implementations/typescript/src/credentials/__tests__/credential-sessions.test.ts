@@ -61,7 +61,7 @@ test.describe('createCredentialSessions', () => {
     const { notifications } = sessions;
     const registry = createMetricsRegistry() as IMetricsRegistryInternal;
     const series = registry
-      .attach('server')
+      .attach()
       .declareResolver(
         { ...news, procedureName: 'news', serviceRevision: 1 },
         { notifies: true }

@@ -117,9 +117,14 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     private readonly List<(BrokerHandshake Open, string Name)> _opens = [];
     // whether it left its names while it holds its bound, served in a group
     private bool _isFull;
-    // ! whether its last start failed: it wants no name from the turn that let them go, before its
-    // ready state says closed, so that a link anew between the two asks none (spec 15.21)
-    private volatile bool _hasGivenUp;
+    // ! whether its last start asked its names, and has not failed since: a link asks none of them
+    // before, so that a refusal there is its start's own, nor from the turn that let them go, before
+    // its ready state says closed (spec 15.21)
+    private volatile bool _hasAsked;
+    // whether its start is under way, until its names settled
+    private volatile bool _isStarting;
+    // the end of a link last reported as its broker's refusal; touched in its participant's turn alone
+    private Exception? _ending;
     private long _arrivals;
 
     internal BrokerTransportServer(BrokerParticipant participant, BrokerTransportServerOptions options)
@@ -277,7 +282,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     public Gauges Gauges()
     {
         // * its participant's word on its names, read before its own gate
-        var names = _participant.HeldOf(_options.Names);
+        var names = _participant.HeldOf(this);
 
         lock (_gate)
         {
@@ -342,29 +347,40 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
 
         return _life.Start(async (ending) =>
         {
-            _hasGivenUp = false;
-            await Within(_participant.Start(), ending);
-            await _participant.Scheduler.Run(async () =>
+            _isStarting = true;
+            _hasAsked = false;
+
+            try
             {
-                try
+                await Within(_participant.Start(), ending);
+                await _participant.Scheduler.Run(async () =>
                 {
-                    await Within(Relink(), ending);
-                }
-                catch
-                {
-                    // * a start that fails serves nothing: each name its broker granted it, or grants
-                    // it late, let go as its stop lets it go, handed before it fails (spec 15.21); a
-                    // stop that met it lets them go itself, asking each once
-                    _hasGivenUp = true;
-
-                    if (_life.ReadyState != ReadyState.Closing)
+                    try
                     {
-                        _ = Leaving(NameLetGoCause.Stop);
+                        _hasAsked = true;
+                        await Within(Join(true), ending);
                     }
+                    catch
+                    {
+                        // * a start that fails serves nothing: each name its broker granted it, or
+                        // grants it late, let go as its stop lets it go, handed before it fails (spec
+                        // 15.21); a stop that met it lets them go itself, asking each once
+                        _hasAsked = false;
 
-                    throw;
-                }
-            });
+                        if (_life.ReadyState != ReadyState.Closing)
+                        {
+                            _ = Leaving(NameLetGoCause.Stop);
+                        }
+
+                        throw;
+                    }
+                });
+            }
+            finally
+            {
+                _isStarting = false;
+                _participant.Started();
+            }
 
             return new TransportServerAddress(_participant.Id, 0);
         });
@@ -394,10 +410,18 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     /// Stops it, as <see cref="Stop"/>, then ends it for good (decision 0003): a start after it is
     /// its application's misuse, an <see cref="ObjectDisposedException"/>, its state kept; a later
     /// dispose settles with the first. Its participant is its application's to dispose.
+    /// Its names are given back to its participant as the dispose settles.
     /// </summary>
     public async ValueTask DisposeAsync()
     {
-        await _life.Dispose(Stopping);
+        try
+        {
+            await _life.Dispose(Stopping);
+        }
+        finally
+        {
+            _participant.GiveBack(this);
+        }
     }
 
     // waits for `task` until `ending`: what it gives up goes on, and what that fails with later is
@@ -679,6 +703,14 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
             return;
         }
 
+        // ! closed or never started, its name left held: another may serve it, whose ACCEPT a refusal would beat
+        if (_life.ReadyState is ReadyState.Closed or ReadyState.Uninitialized && _participant.IsLeft(name))
+        {
+            _participant.AskLetGoAgain(name);
+
+            return;
+        }
+
         if (open.Layout != BrokerParcels.Layout)
         {
             Refuse((open, 426, "layout-refused"));
@@ -789,30 +821,51 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         }
     }
 
-    /// <summary>Whether it is started: its names a link anew asks together (spec 15.21).</summary>
-    internal bool IsStarted
+    /// <summary>Whether its start is under way, its names not all settled: its participant's RESETs to its peers wait (spec 15.21).</summary>
+    internal bool IsStarting
     {
         get
         {
-            return _life.ReadyState == ReadyState.Open;
+            return _isStarting;
         }
     }
 
     /// <summary>
-    /// In its participant's turn: its names subscribed, as it starts, a name refused failing its
-    /// start, and as its participant's link connects again or a rejoin, a name refused by its broker
-    /// or by its adapter, or failed past its adapter's bound, then reported in its adapter's words and
-    /// left unheld until its next start, its group's next rejoin, or its participant's next link
-    /// (spec 15.21).
+    /// In its participant's turn, as its link connects: its names subscribed, once its start asked
+    /// them, never before; a name refused by its broker or by its adapter, or failed past its
+    /// adapter's bound, reported in its adapter's words and left unheld until its next start, its
+    /// group's next rejoin, or its participant's next link (spec 15.21).
     /// </summary>
     internal async Task Relink()
     {
-        if (_life.ReadyState is not (ReadyState.Open or ReadyState.Connecting) || _isFull || _hasGivenUp)
+        if (_life.ReadyState is ReadyState.Open or ReadyState.Connecting && _hasAsked)
         {
-            return;
+            await Join(false);
+        }
+    }
+
+    /// <summary>
+    /// In its participant's turn: a name of its own refused to a link or to its group's return, told
+    /// here alone, for <paramref name="reason"/>; one judged once its stop began is told nowhere, as
+    /// one that stop met, and a link's end that refused several is one refusal, reported once (spec
+    /// 15.21).
+    /// </summary>
+    internal void Unserved(string name, Exception reason)
+    {
+        if (reason is SubscriptionRefusal { InnerException: { } ending })
+        {
+            if (ReferenceEquals(ending, _ending))
+            {
+                return;
+            }
+
+            _ending = ending;
         }
 
-        await Join();
+        if (_life.ReadyState is ReadyState.Open or ReadyState.Connecting)
+        {
+            Report(new IOException($"the name {name} is not served: {reason.Message}", reason));
+        }
     }
 
     /// <summary>
@@ -1023,11 +1076,19 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     // in its participant's turn: its names subscribed, alone or in its group, all asked at once, each
     // counted once its broker holds it; refused or failed past its adapter's bound as it starts, its
     // start fails, and at a link anew or a rejoin, it is reported and left unheld, the gauge saying so
-    private async Task Join()
+    private async Task Join(bool isStart)
     {
+        if (_isFull)
+        {
+            return;
+        }
+
         // * a name its broker holds already is asked nothing, one a let-go of it failed to let go
         // asked again, and one under way waited for (spec 15.21)
-        var joining = _options.Names.Select(JoinOne).ToList();
+        var joining = _options.Names.Select((name) =>
+        {
+            return JoinOne(name, isStart);
+        }).ToList();
 
         // ! a start fails at its first name refused, as soon as its broker refused it, the others
         // left to settle on their own, their failure observed
@@ -1048,15 +1109,22 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     // in its participant's turn: one name subscribed; a subscription a let-go met, or one of a link
     // lost, settles unheld, never a failure, so that a start its participant's stop met settles
     // started, its name kept wanted for its participant's next link (spec 15.21)
-    private async Task JoinOne(string name)
+    private async Task JoinOne(string name, bool isStart)
     {
         try
         {
             await _participant.Subscribe((name, _options.IsInGroup));
         }
-        catch (Exception reason) when (_life.ReadyState == ReadyState.Open)
+        catch (Exception reason) when (!isStart)
         {
-            Report(new IOException($"the name {name} is not served: {reason.Message}", reason));
+            Unserved(name, reason);
+        }
+        catch
+        {
+            // ! its start fails some turns later, by when its participant's next link may ask its names
+            _hasAsked = false;
+
+            throw;
         }
     }
 
@@ -1102,7 +1170,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
 
         if (_life.ReadyState == ReadyState.Open && _participant.IsLinked)
         {
-            _participant.Scheduler.Cover(Join());
+            _participant.Scheduler.Cover(Join(false));
         }
     }
 }

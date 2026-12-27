@@ -1,5 +1,5 @@
 // the server: a resolver in a file of its own, which asks its caller back before it answers
-export const sayHello = resolver.sayHello(({ greeted }, { to }) => {
+export const sayHello = helloDefiners<IDependencies>().sayHello(({ greeted }, { to }) => {
   return async ({ connectionHandle, payload }, response) => {
     const caller = to(connectionHandle);
     const name =
@@ -27,6 +27,7 @@ const hello = new HelloServer({
 });
 
 hello.on('sayHello', sayHello(dependencies, hello));
+hello.on('countDown', countDown(dependencies, hello)); // its resolver, in its own file
 hello.offer(server);
 
 // the client: answers the server's command, calls, and follows a subscription at its own pace

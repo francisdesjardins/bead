@@ -374,7 +374,8 @@ message whose generator left a repeated or map field of a closed enum closed, wh
 `Client` and `Server` take any transport. `WebSocketClient`, `HttpClient` and their servers wrap those two.
 
 Both ends of a WebSocket ping a connection that has been silent for `heartbeat`, 30 seconds by default, and
-drop it when no answer comes within another. HTTP is for the networks that let no WebSocket through. Each
+drop it when neither a pong that echoes the ping nor a message comes within another. HTTP is for the networks
+that let no WebSocket through. Each
 envelope goes in a request of its own, and the client keeps one more open, a listen, through which the server
 sends its notifications and commands. `Some(false)` as `is_listening` turns that off: the client's
 subscriptions are then refused, and a command to it fails.
@@ -394,6 +395,13 @@ transport takes `procedures_by_name` as well, a list for each name it serves.
 A `BrokerParticipant` is one link to a broker, through an adapter. Its `server` gives a transport that serves
 names, and its `client` one that connects to a name. With `is_in_group`, the broker places each new connection
 on one of the servers that share the name.
+
+```rust
+use bead::{BrokerTransportClientConnectOptions, BrokerTransportClientOptions, Client, ClientOptions};
+
+let client = Client::new(calling.client(&BrokerTransportClientOptions::default())?, &ClientOptions::default())?;
+client.connect(&BrokerTransportClientConnectOptions::new("echo")).await?;
+```
 
 When the link is lost, every connection of the participant closes, and the participant links itself again. It
 tries without end unless `reconnect` bounds it, or stays down with `reconnects` at `Some(false)`. When another

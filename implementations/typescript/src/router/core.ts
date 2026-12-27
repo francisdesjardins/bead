@@ -61,6 +61,7 @@ import type {
   OutgoingEnvelope,
   RouterAnswer,
   RouterSide,
+  SessionCameIn,
   SessionOf,
 } from './types';
 
@@ -746,13 +747,19 @@ export const createRouterCore = <Handle extends string>(
             request: header,
           })
         : undefined;
+    const session = callSessions.get(header);
+    const isPastSession =
+      response.failure === undefined &&
+      session !== undefined &&
+      port.hasSessionEnded?.(session) === true;
     const undo = heard(() => {
       return port.beforeAnswer?.({
         connectionHandle,
         header,
         isFailure: response.failure !== undefined,
+        isPastSession,
         resolver,
-        session: callSessions.get(header),
+        session,
       });
     });
 
@@ -805,6 +812,10 @@ export const createRouterCore = <Handle extends string>(
                 }
 
                 answeringCalls.close({ callId, connectionHandle }, controller);
+
+                if (isPastSession) {
+                  port.onAnsweredPastSession?.({ callId, connectionHandle });
+                }
               },
             }
           )
@@ -1422,11 +1433,13 @@ export const createRouterCore = <Handle extends string>(
       address,
       connectionHandle,
       port: from,
+      sessionCameIn,
       transportCredential,
     }: {
       address: string | undefined;
       connectionHandle: Handle;
       port: number | undefined;
+      sessionCameIn: SessionCameIn | undefined;
       transportCredential: string | undefined;
     }
   ): void => {
@@ -1480,6 +1493,7 @@ export const createRouterCore = <Handle extends string>(
     const came = {
       connectionHandle,
       header,
+      ...(sessionCameIn === undefined ? {} : { sessionCameIn }),
       ...(carried === undefined ? {} : { transportCredential: carried }),
     };
     const dispatched: IDispatched<Handle> = { ...request, controller };
@@ -1723,12 +1737,16 @@ export const createRouterCore = <Handle extends string>(
     );
   };
 
-  const take = (message: Data | ITransportMessage, connectionHandle: Handle): void => {
+  const take = (
+    message: Data | ITransportMessage,
+    connectionHandle: Handle,
+    options?: { sessionCameIn?: SessionCameIn | undefined }
+  ): void => {
     // ! handed within a telling, it is taken in a later turn, behind what came before it (spec 9.0)
     if (telling.isTelling()) {
       return (
         queueMicrotask(() => {
-          take(message, connectionHandle);
+          take(message, connectionHandle, options);
         }),
         undefined
       );
@@ -1803,7 +1821,13 @@ export const createRouterCore = <Handle extends string>(
     switch (envelope.kind) {
       case EnvelopeKind.REQUEST:
         return (
-          receiveRequest(envelope, { address, connectionHandle, port: from, transportCredential }),
+          receiveRequest(envelope, {
+            address,
+            connectionHandle,
+            port: from,
+            sessionCameIn: options?.sessionCameIn,
+            transportCredential,
+          }),
           undefined
         );
       case EnvelopeKind.FAILURE:
@@ -1830,9 +1854,13 @@ export const createRouterCore = <Handle extends string>(
 
   // * counted as its transport hands it, one within a telling among them, before it is taken: its
   // connection paused at a bound, the envelope that reached it taken all the same (spec 15.12)
-  const receive = (message: Data | ITransportMessage, connectionHandle: Handle): void => {
+  const receive = (
+    message: Data | ITransportMessage,
+    connectionHandle: Handle,
+    options?: { sessionCameIn?: SessionCameIn | undefined }
+  ): void => {
     intake.handed(connectionHandle, messageOf(message).data);
-    take(message, connectionHandle);
+    take(message, connectionHandle, options);
   };
 
   const rejectPending = (reason: string, connectionHandle?: Handle): void => {

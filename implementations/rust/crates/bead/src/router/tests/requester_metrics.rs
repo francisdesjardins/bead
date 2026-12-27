@@ -36,7 +36,7 @@ impl Counted {
         .expect("the source call ID range");
         let registry =
             MetricsRegistry::new(&MetricsRegistryOptions::default()).expect("a registry");
-        let metrics = registry.attach(side);
+        let metrics = registry.attach();
         let series = metrics
             .declare_requester(&crate::testing::pair::echo())
             .expect("echo counted");
@@ -73,21 +73,22 @@ impl Counted {
         let mut actual = actual
             .iter()
             .map(|line| {
-                line.replace("service=\"2\",procedure=\"echo\",type=\"request\"", "")
-                    .replace("service=\"2\",procedure=\"echo\",type=\"command\"", "")
-                    .replace("{,", "{")
+                line.replace("rpc_system_name=\"bead\",", "")
+                    .replace("rpc_method=\"2/echo\",", "")
+                    .replace("rpc_method=\"2/echo\"", "")
             })
             .collect::<Vec<_>>();
         actual.sort();
-        let mut expected = expected
-            .iter()
-            .map(|line| format!("bead_client_call_{line}"))
-            .collect::<Vec<_>>();
-        expected.sort();
+        let mut expected = expected.to_vec();
+        expected.sort_unstable();
         assert_eq!(actual, expected);
-        assert!(self.registry.exposition().text.lines().any(|line| {
-            line.starts_with("bead_client_call_duration_seconds_sum{") && line.ends_with(" 0")
-        }));
+        let exposition = self.registry.exposition();
+        let sums = exposition.text.lines().filter(|line| {
+            line.starts_with("rpc_client_call_duration_seconds_sum{")
+                && line.contains("rpc_method=\"2/echo\"")
+        });
+        assert!(sums.clone().count() > 0);
+        assert!(sums.into_iter().all(|line| line.ends_with(" 0")));
     }
 }
 
@@ -127,10 +128,9 @@ async fn counted_server() {
     let too_large = counted.ask(Bytes::from(vec![0; 9]), request);
     counted
         .checkpoint(&[
-            "duration_seconds_bucket{le=\"0.0\"} 1",
-            "duration_seconds_count{} 1",
-            "handled_total{outcome=\"failure\",code=\"PAYLOAD_TOO_LARGE\"} 1",
-            "started_total{} 1",
+            "bead_client_call_handled_total{error_type=\"PAYLOAD_TOO_LARGE\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 1",
+            "bead_client_call_started_total{} 1",
+            "rpc_client_call_duration_seconds_count{error_type=\"PAYLOAD_TOO_LARGE\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 1",
         ])
         .await;
     let mut request = request_of("a");
@@ -139,11 +139,11 @@ async fn counted_server() {
     let waiting = counted.ask(Bytes::new(), request_of("a"));
     let no_id = counted.ask(Bytes::new(), request_of("a"));
     let expected = [
-        "duration_seconds_bucket{le=\"0.0\"} 3",
-        "duration_seconds_count{} 3",
-        "handled_total{outcome=\"failure\",code=\"CAPACITY_EXCEEDED\"} 1",
-        "handled_total{outcome=\"failure\",code=\"PAYLOAD_TOO_LARGE\"} 2",
-        "started_total{} 4",
+        "bead_client_call_handled_total{error_type=\"CAPACITY_EXCEEDED\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 1",
+        "bead_client_call_handled_total{error_type=\"PAYLOAD_TOO_LARGE\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 2",
+        "bead_client_call_started_total{} 4",
+        "rpc_client_call_duration_seconds_count{error_type=\"CAPACITY_EXCEEDED\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 1",
+        "rpc_client_call_duration_seconds_count{error_type=\"PAYLOAD_TOO_LARGE\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 2",
     ];
     counted.checkpoint(&expected).await;
     uncounted(&counted).await;
@@ -265,14 +265,17 @@ async fn counted_client() {
         matches!(completed(counted.ask(Bytes::from_static(&[0]), client_request(&ClientOptions::default()))).await, Err(CallError::Failure(failure)) if failure.code() == ProtocolCode::CAPACITY_EXCEEDED.get())
     );
     let expected = [
-        "duration_seconds_bucket{le=\"0.0\"} 6",
-        "duration_seconds_count{} 6",
-        "handled_total{outcome=\"failure\",code=\"CAPACITY_EXCEEDED\"} 1",
-        "handled_total{outcome=\"failure\",code=\"DESTINATION_UNREACHABLE\"} 1",
-        "handled_total{outcome=\"failure\",code=\"PAYLOAD_TOO_LARGE\"} 2",
-        "handled_total{outcome=\"failure\",code=\"SESSION_REQUIRED\"} 1",
-        "handled_total{outcome=\"closed\"} 1",
-        "started_total{} 8",
+        "bead_client_call_handled_total{error_type=\"CAPACITY_EXCEEDED\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 1",
+        "bead_client_call_handled_total{error_type=\"DESTINATION_UNREACHABLE\",rpc_status_code=\"DESTINATION_UNREACHABLE\"} 1",
+        "bead_client_call_handled_total{error_type=\"PAYLOAD_TOO_LARGE\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 2",
+        "bead_client_call_handled_total{error_type=\"SESSION_REQUIRED\",rpc_status_code=\"SESSION_REQUIRED\"} 1",
+        "bead_client_call_handled_total{error_type=\"closed\",rpc_status_code=\"closed\"} 1",
+        "bead_client_call_started_total{} 8",
+        "rpc_client_call_duration_seconds_count{error_type=\"CAPACITY_EXCEEDED\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 1",
+        "rpc_client_call_duration_seconds_count{error_type=\"DESTINATION_UNREACHABLE\",rpc_status_code=\"DESTINATION_UNREACHABLE\"} 1",
+        "rpc_client_call_duration_seconds_count{error_type=\"PAYLOAD_TOO_LARGE\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 2",
+        "rpc_client_call_duration_seconds_count{error_type=\"SESSION_REQUIRED\",rpc_status_code=\"SESSION_REQUIRED\"} 1",
+        "rpc_client_call_duration_seconds_count{error_type=\"closed\",rpc_status_code=\"closed\"} 1",
     ];
     counted.checkpoint(&expected).await;
     uncounted(&counted).await;

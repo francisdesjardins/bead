@@ -2110,6 +2110,61 @@ public sealed class BrokerParticipantTests
     }
 
     // spec 15.21
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Ends_its_reconnection_by_the_first_to_come_of_its_signal_and_its_stop_the_stop_its_cause_only_where_it_came_first(bool isStopFirst)
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var broker = new MemoryBroker();
+        var adapter = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
+        var recording = new CallingAdapter(adapter);
+        var tapped = new ConcurrentQueue<TimeSpan>();
+        using var giving = new CancellationTokenSource();
+        await using var participant = new BrokerParticipant(recording, new BrokerParticipantOptions
+        {
+            Clock = clock,
+            Reconnect = new TransportClientReconnectOptions
+            {
+                CancellationToken = giving.Token,
+                Delay = new TransportClientReconnectDelay(TimeSpan.FromSeconds(10)),
+                Tap = (delay, _) =>
+                {
+                    tapped.Enqueue(delay);
+                },
+            },
+        });
+        var reported = Hearing(participant);
+
+        await participant.Start();
+        recording.Refusing = true;
+        adapter.Lose();
+        await BrokerPair.Until(() =>
+        {
+            return tapped.Count == 1;
+        }, "its first wait told");
+        var first = isStopFirst ? participant.Stop() : giving.CancelAsync();
+        var second = isStopFirst ? giving.CancelAsync() : participant.Stop();
+
+        await Task.WhenAll(first, second).WaitAsync(BrokerPair.Patience, Cancelled);
+        await participant.Scheduler.WhenIdle();
+        var ended = Assert.Single(reported);
+
+        Assert.Equal("the link of ada went down, and its reconnection ended: the reconnection was cancelled", ended.Message);
+        var cancelled = Assert.IsType<OperationCanceledException>(ended.InnerException);
+
+        if (isStopFirst)
+        {
+            Assert.IsType<IOException>(cancelled.InnerException);
+            Assert.Equal("the participant ada stopped", cancelled.InnerException?.Message);
+        }
+        else
+        {
+            Assert.DoesNotContain("the participant ada stopped", cancelled.ToString(), StringComparison.Ordinal);
+        }
+        Assert.Equal([TimeSpan.FromSeconds(10)], tapped);
+    }
+
     [Fact]
     public async Task Ends_its_reconnection_at_once_as_it_is_stopped_in_a_wait_or_in_an_attempt_told_so_the_stop_its_cause()
     {
@@ -3907,14 +3962,18 @@ public sealed class BrokerParticipantTests
             Assert.Equal(["interop"], pair.Participant.Names);
             Assert.Equal(1, pair.Server.Gauges().Counts["names"]);
 
-            // * in a group: an OPEN its broker hands the name refused 503, its let-go asked once
-            // more, refused too and reported no more
+            // * in a group: an OPEN its broker hands the name is dropped, and asks the let-go again
             if (isInGroup)
             {
                 await using var late = pair.Clients.Client();
-                var refusing = Record.ExceptionAsync(() =>
+                var missing = Assert.ThrowsAsync<TimeoutException>(() =>
                 {
-                    return late.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+                    return late.Connect(new BrokerTransportClientConnectOptions
+                    {
+                        Server = "interop",
+                        Timeout = TimeSpan.FromMilliseconds(2500),
+                        CancellationToken = Cancelled,
+                    });
                 });
 
                 await BrokerPair.Until(
@@ -3923,12 +3982,9 @@ public sealed class BrokerParticipantTests
                         return pair.Calling.Unsubscribing == 1;
                     },
                     "its name let go of again");
-                Assert.NotNull(await refusing);
                 await LetGoSettled((pair, new IOException(LetGoRefused)));
-                Assert.Equal([503], pair.Refusals.Select((refusal) =>
-                {
-                    return refusal.Status;
-                }));
+                await missing;
+                Assert.Empty(pair.Refusals);
             }
 
             Assert.Equal(isInGroup ? 2 : 1, CallsOf(pair.Calling, NameLetGo));
@@ -4082,26 +4138,6 @@ public sealed class BrokerParticipantTests
             Assert.Equal(["admin", "orders"], participant.Names.Order(StringComparer.Ordinal));
             Assert.Equal(2, server.Gauges().Counts["names"]);
         }
-    }
-
-    [Fact]
-    public async Task Holds_no_name_of_a_link_that_a_server_s_refused_start_ended_spec_15_21()
-    {
-        var calling = new CallingAdapter(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "server" })) { HoldsNames = true };
-        await using var participant = new BrokerParticipant(calling);
-        var server = participant.Server(new BrokerTransportServerOptions { Names = ["orders", "admin"] });
-
-        // * a first name granted, a second refused, its participant linked by that start: its link ends
-        await RefusedAtItsSecondName((calling, server));
-        await Task.Delay(Silence, Cancelled);
-        Assert.Equal((false, 0, 0L), (participant.IsLinked, participant.Names.Count, server.Gauges().Counts["names"]));
-
-        // * its adapter stopped, no unsubscription is asked of it
-        Assert.Equal("stop", calling.Calls.Last());
-        Assert.DoesNotContain(calling.Calls, (call) =>
-        {
-            return call.StartsWith("unsubscribe", StringComparison.Ordinal);
-        });
     }
 
     // what shows that nothing happens: past the 2 seconds of spec 15.12 and every platform's check
@@ -4297,7 +4333,7 @@ public sealed class BrokerParticipantTests
     }
 
     [Fact]
-    public async Task Asks_again_the_let_go_of_a_name_its_stopped_server_s_transport_refuses_an_OPEN_to_and_tells_it_once_let_go_spec_15_21()
+    public async Task Asks_again_the_let_go_of_a_name_its_stopped_server_s_transport_drops_an_OPEN_to_and_tells_it_once_let_go_spec_15_21()
     {
         foreach (var isGranted in new[] { true, false })
         {
@@ -4322,33 +4358,32 @@ public sealed class BrokerParticipantTests
             await stopping.WaitAsync(BrokerPair.Patience, Cancelled);
             Assert.Equal([LetGoRefused], WordsOf(reported));
 
-            // * a client's OPEN refused 503 asks that let-go again, its answer held
+            // * the first OPEN asks the let-go again and the second joins the silence
             await using var first = pair.Clients.Client();
-
-            Assert.NotNull(await Record.ExceptionAsync(() =>
+            await using var second = pair.Clients.Client();
+            var options = new BrokerTransportClientConnectOptions
             {
-                return first.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
-            }));
+                Server = "interop",
+                Timeout = TimeSpan.FromMilliseconds(2500),
+                CancellationToken = Cancelled,
+            };
+            var firstSilent = Assert.ThrowsAsync<TimeoutException>(() =>
+            {
+                return first.Connect(options);
+            });
             await BrokerPair.Until(
                 () =>
                 {
                     return pair.Calling.Unsubscribing == 1;
                 },
                 "its name let go of again");
-
-            // * another OPEN while that ask is under way: refused 503, and nothing asked
-            await using var second = pair.Clients.Client();
-
-            Assert.NotNull(await Record.ExceptionAsync(() =>
+            var secondSilent = Assert.ThrowsAsync<TimeoutException>(() =>
             {
-                return second.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
-            }));
-            await BrokerPair.Delivered(Task.CompletedTask, pair.Scheduler);
+                return second.Connect(options);
+            });
+            await Task.WhenAll(firstSilent, secondSilent);
             Assert.Equal(2, CallsOf(pair.Calling, NameLetGo));
-            Assert.Equal([503, 503], pair.Refusals.Select((refusal) =>
-            {
-                return refusal.Status;
-            }));
+            Assert.Empty(pair.Refusals);
 
             if (isGranted)
             {
@@ -4412,6 +4447,120 @@ public sealed class BrokerParticipantTests
         Assert.Empty(pair.Reported);
         Assert.Empty(pair.ServerReported);
         await pair.Released();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Settles_started_a_server_s_start_made_as_its_participant_connects_anew_and_serves_its_names_at_that_link(bool isGranted)
+    {
+        var pair = await SettlingPair.Of(holdsStart: 1);
+        var mark = pair.Calling.Calls.Count;
+        var steps = pair.Steps.Count;
+
+        pair.Calling.HoldsNames = true;
+        try
+        {
+            pair.Inner.Lose();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Holding == 1;
+                },
+                "its next start held");
+
+            await pair.Server.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal(ReadyState.Open, pair.Server.ReadyState);
+            Assert.Equal(["start"], pair.Calling.Calls.Skip(mark));
+            Assert.Empty(pair.Participant.Names);
+
+            Assert.True(pair.Calling.Release());
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Naming == 1;
+                },
+                "the next link asks the name");
+            Assert.Equal(["start", "subscribe bead/i/server", "subscribe bead/s/interop"], pair.Calling.Calls.Skip(mark));
+            Assert.DoesNotContain("up", pair.Steps.Skip(steps));
+
+            Assert.True(isGranted ? pair.Calling.GrantName() : pair.Calling.RefuseName(new IOException("the broker refuses")));
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Steps.Skip(steps).Contains("up");
+                },
+                "its link up again");
+            await pair.Scheduler.WhenIdle().WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal(ReadyState.Open, pair.Server.ReadyState);
+            Assert.Empty(pair.Reported);
+
+            if (isGranted)
+            {
+                Assert.Equal(["interop"], pair.Participant.Names);
+                Assert.Empty(pair.ServerReported);
+                Assert.Equal(["down", "held", "up"], pair.Steps.Skip(steps));
+
+                await using var peer = new BrokerParticipant(pair.Broker.Adapter(new MemoryBrokerAdapterOptions { Id = "client" }));
+                await using var client = peer.Client();
+
+                await client.Connect(new BrokerTransportClientConnectOptions { Server = "interop" }).WaitAsync(BrokerPair.Patience, Cancelled);
+                Assert.Equal(ReadyState.Open, client.ReadyState);
+            }
+            else
+            {
+                Assert.Empty(pair.Participant.Names);
+                Assert.Single(pair.ServerReported);
+                Assert.Equal(["down", "report", "up"], pair.Steps.Skip(steps));
+            }
+        }
+        finally
+        {
+            pair.Calling.Release();
+            await pair.Released();
+        }
+
+        if (isGranted)
+        {
+            var next = await SettlingPair.Of(holdsStart: 1);
+            try
+            {
+                await next.Server.Start();
+                next.Calling.HoldsUnsubscribes = true;
+                var disposing = next.Server.DisposeAsync();
+                await BrokerPair.Until(() =>
+                {
+                    return next.Calling.Unsubscribing == 1;
+                }, "the let-go held");
+
+                next.Inner.Lose();
+                await BrokerPair.Until(() =>
+                {
+                    return next.Calling.Holding == 1;
+                }, "the next link's start held");
+                await disposing.AsTask().WaitAsync(BrokerPair.Patience, Cancelled);
+
+                var replacement = next.Participant.Server(new BrokerTransportServerOptions { IsInGroup = true, Names = ["interop"] });
+
+                await replacement.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+                Assert.Equal(ReadyState.Open, replacement.ReadyState);
+                Assert.Single(next.Calling.NameSubscriptions);
+                next.Calling.HoldsUnsubscribes = false;
+                Assert.True(next.Calling.Release());
+                await BrokerPair.Until(() =>
+                {
+                    return next.Participant.IsLinked;
+                }, "the next link up");
+
+                Assert.Equal([(Name: "interop", Group: (string?)null), (Name: "interop", Group: (string?)"interop")], next.Calling.NameSubscriptions);
+                Assert.Equal(["interop"], next.Participant.Names);
+            }
+            finally
+            {
+                next.Calling.Release();
+                await next.Released();
+            }
+        }
     }
 
     [Fact]
@@ -4777,11 +4926,11 @@ public sealed class BrokerParticipantTests
     // reports, and what its trace tells from then on
     private sealed class SettlingPair
     {
-        private SettlingPair()
+        private SettlingPair(int? holdsStart)
         {
             Broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = Scheduler });
             Inner = Broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" });
-            Calling = new CallingAdapter(Inner);
+            Calling = new CallingAdapter(Inner) { HoldsStart = holdsStart };
             Participant = new BrokerParticipant(Calling, new BrokerParticipantOptions { Scheduler = Scheduler, Reconnect = new TransportClientReconnectOptions { Delay = Immediately } });
             Server = Participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
             Reported = Hearing(Participant);
@@ -4807,9 +4956,9 @@ public sealed class BrokerParticipantTests
 
         public ConcurrentQueue<string> Steps { get; }
 
-        public static async Task<SettlingPair> Of()
+        public static async Task<SettlingPair> Of(int? holdsStart = null)
         {
-            var pair = new SettlingPair();
+            var pair = new SettlingPair(holdsStart);
 
             await pair.Participant.Start().WaitAsync(BrokerPair.Patience, Cancelled);
 
@@ -5352,7 +5501,7 @@ public sealed class BrokerParticipantTests
     }
 
     [Fact]
-    public async Task Ends_a_reconnection_bounded_to_one_attempt_whose_link_is_lost_again_as_it_subscribes_its_names_telling_its_link_down_once_and_holding_no_name()
+    public async Task Ends_a_reconnection_bounded_to_one_attempt_by_one_that_brings_no_link_after_a_link_lost_again_as_it_subscribes_its_names_telling_its_link_down_once_and_holding_no_name()
     {
         await using var pair = await LinkingPair.Of(new LinkingPairOptions { Names = ["alpha", "beta"], MaximumAttempts = 1 });
         await using var waiting = pair.Participant.Client();
@@ -5375,8 +5524,11 @@ public sealed class BrokerParticipantTests
         await BrokerPair.Drained(pair.Scheduler);
         Assert.False(connecting.IsCompleted);
 
-        // * lost again as it connects: its one attempt failed, its reconnection ended, reported
+        // * lost again as it connects, then its broker takes no link: its one attempt failed, its
+        // reconnection ended, reported
         pair.Inner.Lose();
+        pair.Calling.Refusing = true;
+        await pair.Passed();
         await BrokerPair.Until(
             () =>
             {
@@ -5446,6 +5598,7 @@ public sealed class BrokerParticipantTests
 
             await pair.UntilOpens(1);
             pair.Inner.Lose();
+            await pair.Passed();
             await BrokerPair.Until(
                 () =>
                 {
@@ -5845,6 +5998,7 @@ public sealed class BrokerParticipantTests
         Assert.True(pair.Calling.GrantName());
         await BrokerPair.Delivered(pair.Calling.NameAnswers.First(), pair.Scheduler);
         pair.Inner.Lose();
+        await pair.Passed();
         await BrokerPair.Until(
             () =>
             {
@@ -5982,6 +6136,8 @@ public sealed class BrokerParticipantTests
 
             await pair.UntilOpens(1);
             pair.Inner.Lose();
+            pair.Calling.Refusing = true;
+            await pair.Passed();
             await BrokerPair.Until(
                 () =>
                 {
@@ -6037,6 +6193,7 @@ public sealed class BrokerParticipantTests
 
                 return Task.CompletedTask;
             });
+            await pair.Passed();
             await BrokerPair.Until(
                 () =>
                 {
@@ -6361,8 +6518,7 @@ public sealed class BrokerParticipantTests
             Assert.Equal(["link down", "handed a1", "handed a2", "handed b", "report", "a1 held", "a2 held", "link up"], log.Skip(from));
             Assert.Equal(["a1", "a2"], participant.Names.Order(StringComparer.Ordinal));
 
-            // * leg 3: a start under way's name asked first, alone, and A's and B's only once it
-            // settled (support.md)
+            // * leg 3: a start under way's name after up, A's and B's asked first
             handing.Capacity = int.MaxValue;
             await participant.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
             from = log.Count;
@@ -6373,41 +6529,50 @@ public sealed class BrokerParticipantTests
             await BrokerPair.Until(
                 () =>
                 {
-                    return HandedSince((log, from)).Length == 1;
+                    return HandedSince((log, from)).Length == 3;
                 },
-                "s handed");
+                "three names handed");
             await BrokerPair.Drained(scheduler);
-            Assert.Equal(["handed s"], HandedSince((log, from)));
-            handing.AnswerEach(["s"]);
+            Assert.Equal(["handed a1", "handed a2", "handed b"], HandedSince((log, from)));
+
+            foreach (var name in new[] { "a1", "a2", "b" })
+            {
+                handing.AnswerEach([name]);
+                await BrokerPair.Until(
+                    () =>
+                    {
+                        return participant.Names.Contains(name);
+                    },
+                    $"{name} held");
+            }
+
             await BrokerPair.Until(
                 () =>
                 {
                     return HandedSince((log, from)).Length == 4;
                 },
-                "three more names handed");
-            Assert.Equal(["handed s", "handed a1", "handed a2", "handed b"], HandedSince((log, from)));
-            handing.AnswerEach(["a1", "a2", "b"]);
+                "s handed");
+            Assert.Equal(["handed a1", "handed a2", "handed b", "a1 held", "a2 held", "b held", "link up", "handed s"], log.Skip(from));
+            handing.AnswerEach(["s"]);
             await starting.WaitAsync(BrokerPair.Patience, Cancelled);
-            await BrokerPair.Drained(scheduler);
-            Assert.Equal(ReadyState.Open, underWay.ReadyState);
-            Assert.True(
-                log.Skip(from).ToList().IndexOf("link up") > log.Skip(from).ToList().IndexOf("handed b"),
-                "up told once every name settled");
             Assert.Equal(["a1", "a2", "b", "s"], participant.Names.Order(StringComparer.Ordinal));
             Assert.Equal([$"B {Refusal}"], reported);
 
-            // * leg 4: a capacity of three with a start under way refuses B's name, the last in its
-            // order, and its link and S's start are kept
+            // * leg 4: a capacity of three refuses s, after up, and fails S's start alone, its link
+            // and A's and B's names kept
             await underWay.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
             await participant.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
             handing.HoldsNames = false;
             handing.Capacity = 3;
-            await underWay.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Contains("bead/s/s", (await Assert.ThrowsAsync<IOException>(() =>
+            {
+                return underWay.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+            })).Message, StringComparison.Ordinal);
             await BrokerPair.Drained(scheduler);
-            Assert.Equal([$"B {Refusal}", $"B {Refusal}"], reported);
-            Assert.Equal(ReadyState.Open, underWay.ReadyState);
+            Assert.Equal([$"B {Refusal}"], reported);
+            Assert.Equal(ReadyState.Closed, underWay.ReadyState);
             Assert.True(participant.IsLinked, "its link kept");
-            Assert.Equal(["a1", "a2", "s"], participant.Names.Order(StringComparer.Ordinal));
+            Assert.Equal(["a1", "a2", "b"], participant.Names.Order(StringComparer.Ordinal));
         }
         finally
         {
@@ -6890,6 +7055,8 @@ public sealed class BrokerParticipantTests
     {
         private readonly List<BrokerParticipant> _clients = [];
 
+        private readonly ConcurrentQueue<TimeSpan> _waits = new();
+
         private LinkingPair(LinkingPairOptions options)
         {
             Clock = new SteppingClock(DateTimeOffset.UnixEpoch)
@@ -6907,7 +7074,15 @@ public sealed class BrokerParticipantTests
                 Scheduler = Scheduler,
                 Clock = Clock,
                 Heartbeat = Timeout.InfiniteTimeSpan,
-                Reconnect = new TransportClientReconnectOptions { Delay = Immediately, MaximumAttempts = options.MaximumAttempts },
+                Reconnect = new TransportClientReconnectOptions
+                {
+                    Delay = Immediately,
+                    MaximumAttempts = options.MaximumAttempts,
+                    Tap = (delay, _) =>
+                    {
+                        _waits.Enqueue(delay);
+                    },
+                },
             });
             Server = Participant.Server(new BrokerTransportServerOptions
             {
@@ -6976,6 +7151,18 @@ public sealed class BrokerParticipantTests
                 "its relink's subscription asked");
 
             return mark;
+        }
+
+        // lets pass the second it waits behind a link lost before its up
+        public async Task Passed()
+        {
+            await BrokerPair.Until(
+                () =>
+                {
+                    return _waits.Contains(TimeSpan.FromSeconds(1));
+                },
+                "its wait behind a link lost before its up");
+            await Clock.Advance(TimeSpan.FromSeconds(1));
         }
 
         // until its trace told `count` OPENs taken since it was made, then its scheduler drained

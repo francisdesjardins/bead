@@ -260,7 +260,7 @@ crate
   use server::WARNING_RATIO
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_5 #[cfg(feature = "gateway")]
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_8
-  use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_11
+  use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_12
   use service::identity::DeclarationWay
   use service::identity::Deprecation
   use service::identity::IdentityRefusal
@@ -576,7 +576,6 @@ crate::broker::transport_client
     derives Clone, Debug
   struct BrokerTransportClient
     fn new(participant: &BrokerParticipant, options: &BrokerTransportClientOptions) -> Result<Self, ProgrammerError>
-    fn connect(&self, options: &BrokerTransportClientConnectOptions) -> Connect
     implements ClientTransport, Debug, RouterClientTransport
     derives Clone
 crate::broker::transport_server
@@ -613,16 +612,16 @@ crate::client
     pub intake: Option<IntakeLimitsOptions>
     implements Debug
     derives Clone, Default
-  struct Client
-    fn new(transport: Arc<dyn ClientTransport>, options: &ClientOptions) -> Result<Self, ProgrammerError>
+  struct Client<T: ClientTransport + ?Sized = dyn ClientTransport>
+    fn new(transport: Arc<T>, options: &ClientOptions) -> Result<Self, ProgrammerError>
+    fn connect(&self, options: &T::ConnectOptions) -> Connect
     const fn router(&self) -> &RouterClient
     const fn services(&self) -> &ServiceManagerClient
-    fn transport(&self) -> Arc<dyn ClientTransport>
+    fn transport(&self) -> &T
     fn disconnect(&self, options: &TransportClientDisconnectOptions) -> Result<BoxFuture<()>, TransportError>
     fn reconnect(&self, options: &TransportClientReconnectOptions) -> Result<BoxFuture<Result<(), TransportError>>, TransportError>
     fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
-    implements Debug
-    derives Clone
+    implements Clone, Debug, From
 crate::credentials
   const JWT_LIMIT_BYTES: u64
   struct JwtSetKey
@@ -858,7 +857,7 @@ crate::debug::metrics
     fn declare_resolver(&self, procedure: &Procedure, notifies: bool) -> Result<ResolverSeries, ProgrammerError>
     fn declare_notification(&self, procedure: &Procedure) -> Result<NotificationSeries, ProgrammerError>
     derives Clone, Debug
-  fn router_metrics_of(registry: &MetricsRegistry, side: RouterSide) -> RouterMetrics
+  fn router_metrics_of(registry: &MetricsRegistry) -> RouterMetrics
 crate::debug::participant
   enum ParcelVerdict #[non_exhaustive]
     Advisory
@@ -1273,10 +1272,10 @@ crate::http::facade
     derives Clone, Debug, Default #[cfg(feature = "http")]
   struct HttpClient #[cfg(feature = "http")]
     fn new(options: &HttpClientOptions) -> Result<Self, ProgrammerError>
-    const fn client(&self) -> &Client
+    const fn client(&self) -> &Client<HttpTransportClient>
     const fn router(&self) -> &RouterClient
     const fn services(&self) -> &ServiceManagerClient
-    const fn transport(&self) -> &HttpTransportClient
+    fn transport(&self) -> &HttpTransportClient
     fn connect(&self, options: &HttpTransportClientConnectOptions) -> Connect
     fn disconnect(&self, options: &TransportClientDisconnectOptions) -> Result<BoxFuture<()>, TransportError>
     fn reconnect(&self, options: &TransportClientReconnectOptions) -> Result<BoxFuture<Result<(), TransportError>>, TransportError>
@@ -1323,7 +1322,6 @@ crate::http::transport_client
     derives Clone, Debug #[cfg(feature = "http")]
   struct HttpTransportClient #[cfg(feature = "http")]
     fn new(options: &HttpTransportClientOptions) -> Result<Self, ProgrammerError>
-    fn connect(&self, options: &HttpTransportClientConnectOptions) -> Connect
     implements ClientTransport, Debug, RouterClientTransport
     derives Clone #[cfg(feature = "http")]
 crate::http::transport_server
@@ -1429,7 +1427,6 @@ crate::memory
     derives Clone, Debug
   struct MemoryTransportClient
     fn new(options: &MemoryTransportClientOptions) -> Result<Self, ProgrammerError>
-    fn connect(&self, options: &MemoryTransportClientConnectOptions) -> Connect
     implements ClientTransport, Debug, RouterClientTransport
     derives Clone
 crate::mqtt::adapter
@@ -1465,6 +1462,7 @@ crate::mqtt::packets
   const MAXIMUM_PACKET_SIZE: u32 #[cfg(feature = "mqtt")]
   enum MqttRefusal #[cfg(feature = "mqtt")]
     PastMaximum { size: u64, maximum: u32 } #[cfg(feature = "mqtt")]
+    Unread { first: u8 } #[cfg(feature = "mqtt")]
     Malformed(String) #[cfg(feature = "mqtt")]
     implements Display, Error
     derives Clone, Debug, Eq, PartialEq #[cfg(feature = "mqtt")]
@@ -1494,11 +1492,12 @@ crate::mqtt::packets
     derives Clone, Debug, Default, Eq, PartialEq #[cfg(feature = "mqtt")]
   struct MqttDisconnect #[non_exhaustive] #[cfg(feature = "mqtt")]
     pub reason_code: u8 #[cfg(feature = "mqtt")]
-    pub reason_string: Option<String> #[cfg(feature = "mqtt")]
     derives Clone, Debug, Default, Eq, PartialEq #[cfg(feature = "mqtt")]
   enum MqttPacket #[non_exhaustive] #[cfg(feature = "mqtt")]
     Connack(MqttConnack) #[cfg(feature = "mqtt")]
     Publish(MqttPublish) #[cfg(feature = "mqtt")]
+    ExactlyOnce(u16) #[cfg(feature = "mqtt")]
+    Pubrel(u16) #[cfg(feature = "mqtt")]
     Puback(MqttAcknowledgement) #[cfg(feature = "mqtt")]
     Suback(MqttAcknowledgement) #[cfg(feature = "mqtt")]
     Unsuback(MqttAcknowledgement) #[cfg(feature = "mqtt")]
@@ -1521,6 +1520,7 @@ crate::mqtt::packets
 crate::mqtt::websocket
   enum MqttFrameEvent #[cfg(feature = "mqtt")]
     Bytes(Bytes) #[cfg(feature = "mqtt")]
+    Text #[cfg(feature = "mqtt")]
     Ping(Bytes) #[cfg(feature = "mqtt")]
     Pong #[cfg(feature = "mqtt")]
     Close(Bytes) #[cfg(feature = "mqtt")]
@@ -1534,7 +1534,6 @@ crate::mqtt::websocket
     LongControl #[cfg(feature = "mqtt")]
     ContinuationOutsideAMessage #[cfg(feature = "mqtt")]
     DataInsideAMessage #[cfg(feature = "mqtt")]
-    Text #[cfg(feature = "mqtt")]
     implements Display, Error
     derives Clone, Copy, Debug, Eq, PartialEq #[cfg(feature = "mqtt")]
   struct MqttFrameReader #[cfg(feature = "mqtt")]
@@ -2305,7 +2304,7 @@ crate::service
     pub windows: Option<BTreeMap<String, u64>>
     derives Clone, Debug, Default
   struct ServiceClient
-    fn new(procedures: Vec<ServiceProcedure>, client: &Client, options: &ServiceClientOptions) -> Result<Self, ProgrammerError>
+    fn new<T: ClientTransport + ?Sized>(procedures: Vec<ServiceProcedure>, client: &Client<T>, options: &ServiceClientOptions) -> Result<Self, ProgrammerError>
     fn requester_of<Req, Res>(&self, descriptor: &Descriptor<Req, Res>) -> Result<Request<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec,
     fn notification_of<Req, Res, Not>(&self, descriptor: &NotifyingDescriptor<Req, Res, Not>) -> Result<Notification<Req, Res, Not>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec,
     fn on<Req, Res>(&self, descriptor: &Descriptor<Req, Res>, callback: ResolverCallback<Req, Res>) -> Result<(), ProgrammerError> where Req: PayloadCodec + Clone, Res: PayloadCodec + Clone, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
@@ -2314,7 +2313,7 @@ crate::service
 crate::service::generated_code
   const GENERATED_CODE_SUPPORTS_VERSION_5: bool
   const GENERATED_CODE_SUPPORTS_VERSION_8: bool
-  const GENERATED_CODE_SUPPORTS_VERSION_11: bool
+  const GENERATED_CODE_SUPPORTS_VERSION_12: bool
 crate::service::identity
   enum IdentityRefusal #[non_exhaustive]
     OutOfItsRange
@@ -2940,7 +2939,9 @@ crate::transport
     fn carries(&self, _credential: &str) -> bool
     fn is_open(&self) -> bool
     fn ready_state(&self) -> ReadyState
-  trait ClientTransport: RouterClientTransport
+  trait ClientTransport: RouterClientTransport + 'static
+    type ConnectOptions where Self: Sized
+    fn connect(&self, options: &Self::ConnectOptions) -> Connect where Self: Sized
     fn reconnect(&self, options: &TransportClientReconnectOptions) -> Result<BoxFuture<Result<(), TransportError>>, TransportError>
     fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
   struct TransportClientDisconnectOptions #[non_exhaustive]
@@ -2965,8 +2966,8 @@ crate::transport
   struct ListenerId(u64);
     derives Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
   struct Connect
-    implements Future
-    derives Debug
+    fn new(settling: BoxFuture<Result<(), TransportError>>) -> Self
+    implements Debug, Future
 crate::transport::joined_server
   struct JoinedTransportServer
     fn new(transports: Vec<Arc<dyn ServerTransport>>) -> Result<Self, ProgrammerError>
@@ -3005,10 +3006,10 @@ crate::websocket::facade
     derives Clone, Debug, Default #[cfg(feature = "websocket")]
   struct WebSocketClient #[cfg(feature = "websocket")]
     fn new(options: &WebSocketClientOptions) -> Result<Self, ProgrammerError>
-    const fn client(&self) -> &Client
+    const fn client(&self) -> &Client<WebSocketTransportClient>
     const fn router(&self) -> &RouterClient
     const fn services(&self) -> &ServiceManagerClient
-    const fn transport(&self) -> &WebSocketTransportClient
+    fn transport(&self) -> &WebSocketTransportClient
     fn connect(&self, options: &WebSocketTransportClientConnectOptions) -> Connect
     fn disconnect(&self, options: &TransportClientDisconnectOptions) -> Result<BoxFuture<()>, TransportError>
     fn reconnect(&self, options: &TransportClientReconnectOptions) -> Result<BoxFuture<Result<(), TransportError>>, TransportError>
@@ -3040,7 +3041,6 @@ crate::websocket::transport_client
     derives Clone #[cfg(feature = "websocket")]
   struct WebSocketTransportClient #[cfg(feature = "websocket")]
     fn new(options: &WebSocketTransportClientOptions) -> Result<Self, ProgrammerError>
-    fn connect(&self, options: &WebSocketTransportClientConnectOptions) -> Connect
     implements ClientTransport, Debug, RouterClientTransport
     derives Clone #[cfg(feature = "websocket")]
 crate::websocket::transport_server

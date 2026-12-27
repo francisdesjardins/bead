@@ -1,5 +1,6 @@
 //! A client and a server converse over a binary in-memory link, through their service managers.
 
+use crate::transport::ClientTransport as _;
 use std::sync::{Arc, Mutex};
 
 use super::locked;

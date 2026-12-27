@@ -8,7 +8,7 @@
 // or a number; a repeated field an array; a map an object whose `propertyNames` are its key's form;
 // a `oneof` its members, two never together; the well-known types in their own forms. Where the base
 // dialect's `format` and `contentEncoding` only annotate, a `pattern` beside them holds exactly what
-// the mapping reads, in ECMA-262's dialect with no lookaround (11.8); what no schema carries is said
+// the mapping reads, in ECMA-262's dialect with no lookaround (11.8); what a schema leaves out is said
 // in its `description` (11.9). A message's rules join its fields' schemas (`rules.ts`).
 
 // dependencies
@@ -56,11 +56,12 @@ export const UNSIGNED_64_PATTERN = '^(0|[1-9][0-9]{0,19})$';
 
 /**
  * A `Timestamp` as Bead's mapping reads one (transcoding 5.4.1): RFC 3339's `date-time`, a year of
- * `0001` to `9999`, its month and day by their digits, its hour `00` to `23`, its minute and second
+ * `0001` to `9999`, each month its own days, 29 February in a leap year alone, its hour `00` to `23`,
+ * its minute and second
  * `00` to `59`, 1 to 9 fraction digits or none, upper-case `T`, and `Z` or an offset `±hh:mm`.
  */
 export const TIMESTAMP_PATTERN =
-  '^([1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$';
+  '^(([1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|(0[48]|[2468][048]|[13579][26])00)-02-29)T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$';
 
 /** A `Duration` as Bead's mapping reads one (5.4.2). */
 export const DURATION_PATTERN = '^-?(0|[1-9][0-9]*)(\\.[0-9]{1,9})?s$';
@@ -84,7 +85,7 @@ const WELL_KNOWN: Readonly<Record<string, Schema>> = Object.freeze({
     format: 'date-time',
     pattern: TIMESTAMP_PATTERN,
     description:
-      "A google.protobuf.Timestamp: RFC 3339's date-time, written in UTC with Z. A day past its month's end, and an instant outside 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z, are refused, which its pattern does not hold.",
+      "A google.protobuf.Timestamp: RFC 3339's date-time, written in UTC with Z. An instant outside 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z is refused, which its pattern does not hold.",
   },
   'google.protobuf.Duration': {
     type: 'string',

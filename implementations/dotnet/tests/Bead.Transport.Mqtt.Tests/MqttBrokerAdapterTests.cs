@@ -31,85 +31,33 @@ namespace Bead.Transport.Mqtt.Tests;
 public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 {
     [Fact]
-    public async Task Keeps_its_MQTT_link_while_publications_at_most_once_keep_its_blocked_send_busy()
+    public async Task Stops_an_MQTT_link_after_its_CONNACK_is_read_while_its_library_still_connects_its_DISCONNECT_sent()
     {
-        await using var adapter = AdapterOf((options) =>
-        {
-            return options with { Delivery = BrokerDelivery.AtMostOnce, KeepAlive = TimeSpan.FromSeconds(2), ConnectTimeout = TimeSpan.FromSeconds(1) };
-        });
-        var (_, downs) = HeardOf(adapter);
-        var link = await LinkUp((adapter, _script));
-        var payload = new byte[1_048_576];
-        link.Pause();
-        var pending = Enumerable.Range(0, 64).Select((_) =>
-        {
-            return adapter.Publish(new BrokerPublication { Topic = Inbox, Payload = payload });
-        }).ToList();
-        var failures = pending.Select((publishing) =>
-        {
-            return Record.ExceptionAsync(() => { return publishing; }).AsTask();
-        }).ToList();
-        try
-        {
-            for (var index = 0; index < 16; index += 1)
-            {
-                var publishing = adapter.Publish(new BrokerPublication { Topic = Inbox, Payload = new byte[] { 7 } });
-                pending.Add(publishing);
-                failures.Add(Record.ExceptionAsync(() => { return publishing; }).AsTask());
-                await Task.Delay(150, Cancelled);
-            }
-
-            Assert.Contains(pending, (publishing) => { return !publishing.IsCompleted; });
-            Assert.DoesNotContain(pending, (publishing) => { return publishing.IsFaulted; });
-            Assert.True(adapter.IsLinked);
-            Assert.Empty(downs);
-            Assert.Empty(link.PacketsOf<MqttPingReqPacket>());
-        }
-        finally
-        {
-            // stopped while its peer reads nothing: its drain and its DISCONNECT are each bounded by
-            // its connectTimeout, where a resumed peer would first read the 64 MiB, at 2 MiB a second
-            // on Linux
-            await adapter.Stop().WaitAsync(Patience, Cancelled);
-            link.Resume();
-            await Task.WhenAll(failures).WaitAsync(Patience, Cancelled);
-        }
-    }
-
-    [Fact]
-    public async Task Stops_an_MQTT_link_after_its_CONNACK_is_read_while_its_library_still_connects()
-    {
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with
             {
                 ClientOf = (client) =>
                 {
-                    client.InspectPacketAsync += async (packet) =>
-                    {
-                        if (packet.Direction == MqttPacketFlowDirection.Inbound && packet.Buffer is [0x20, ..])
-                        {
-                            entered.TrySetResult();
-                            await released.Task.WaitAsync(Patience, Cancelled);
-                        }
-                    };
-                    return client;
+                    return new HeldConnectedClient(client) { Connecting = released.Task };
                 },
             };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var starting = adapter.Start();
         var link = await _script.Link();
         await link.Send(ScriptedLink.ConnAck());
-        await entered.Task.WaitAsync(Patience, Cancelled);
 
         try
         {
-            Assert.False(adapter.IsLinked);
+            await Until(() => { return adapter.IsLinked; });
             Assert.False(starting.IsCompleted);
-            await adapter.Stop().WaitAsync(Patience, Cancelled);
+            var stopping = adapter.Stop();
+            Assert.False(adapter.IsLinked);
+            released.TrySetResult();
+            await stopping.WaitAsync(Patience, Cancelled);
         }
         finally
         {
@@ -118,8 +66,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         Assert.Null(await Record.ExceptionAsync(() => { return starting.WaitAsync(Patience, Cancelled); }));
         await link.Closed.WaitAsync(Patience, Cancelled);
-        Assert.IsType<MqttConnectPacket>(Assert.Single(link.Packets));
-        Assert.False(adapter.IsLinked);
+        Assert.Collection(link.Packets, (packet) => { Assert.IsType<MqttConnectPacket>(packet); }, (packet) => { Assert.Equal(MqttDisconnectReasonCode.NormalDisconnection, Assert.IsType<MqttDisconnectPacket>(packet).ReasonCode); });
         Assert.Empty(messages);
         Assert.Empty(downs);
     }
@@ -129,7 +76,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with
             {
@@ -149,6 +96,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var link = await LinkUp((adapter, _script));
         var first = adapter.Publish(new BrokerPublication { Topic = Inbox, Payload = new byte[] { 7 } });
@@ -181,104 +129,406 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Handles_a_broker_DISCONNECT_while_its_network_connection_stays_open()
+    public async Task Ends_its_link_as_it_reads_its_broker_s_DISCONNECT_its_network_connection_kept_open_spec_15_26()
     {
-        foreach (var reason in new[] { MqttDisconnectReasonCode.NormalDisconnection, MqttDisconnectReasonCode.SessionTakenOver, MqttDisconnectReasonCode.PacketTooLarge })
+        // * a code its table does not name, last, by its code alone
+        (byte Code, string Told)[] cases =
+        [
+            (0x00, "was lost: DISCONNECT 0x00, Normal disconnection"),
+            (0x8B, "was lost: DISCONNECT 0x8B, Server shutting down"),
+            (0x8E, "was taken over"),
+            (0x7F, "was lost: DISCONNECT 0x7F"),
+        ];
+
+        foreach (var (code, told) in cases)
         {
-            await using var adapter = AdapterOf();
-            var (messages, downs) = HeardOf(adapter);
-            var link = await LinkUp((adapter, _script));
+            await using var own = await LinkedTo();
+            var publishing = own.Adapter.Publish(PublicationOf((0, 16)));
 
-            await link.Send(new MqttDisconnectPacket { ReasonCode = reason });
-            await link.Closed.WaitAsync(Patience, Cancelled);
-            await Until(() => { return !downs.IsEmpty; });
+            await own.Link.Next<MqttPublishPacket>();
 
-            Assert.False(adapter.IsLinked);
-            Assert.Empty(messages);
-            Assert.Equal([new BrokerDown { IsTakenOver = reason == MqttDisconnectReasonCode.SessionTakenOver }], downs);
+            // * a PUBLISH to its inbox behind it in one write, never handed on
+            await own.Link.Write([0xE0, 0x01, code, .. EncodedOf(PublishOf((string.Join('/', Inbox), [7], 9)))]);
+            await Until(() => { return !own.Downs.IsEmpty; }, AtOnce);
+            Assert.Equal([new BrokerDown { IsTakenOver = code == 0x8E }], own.Downs);
+            Assert.Equal($"the link of ada {told}", Assert.IsType<IOException>(await FailureOf(() => { return publishing; })).Message);
+            Assert.False(own.Adapter.IsLinked);
+            await own.Link.Closed.WaitAsync(AtOnce, Cancelled);
+            Assert.True(await own.Link.IsClosedWithin(AtOnce));
+            await Task.Delay(Moment, Cancelled);
+            Assert.Single(own.Downs);
+            Assert.Empty(own.Messages);
+            Assert.Empty(own.Link.PacketsOf<MqttDisconnectPacket>());
         }
     }
 
     [Fact]
-    public async Task Handles_an_MQTT_AUTH_that_its_CONNECT_never_asks_for()
+    public async Task Tells_its_link_taken_over_on_a_DISCONNECT_of_0x8E_behind_a_message_its_application_has_not_settled_spec_15_21()
     {
-        await using var adapter = AdapterOf();
-        var (messages, downs) = HeardOf(adapter);
-        var link = await LinkUp((adapter, _script));
-
-        await link.Write([0xf0, 0x02, 0x00, 0x00]);
-        var disconnect = await link.Next<MqttDisconnectPacket>();
-        await link.Closed.WaitAsync(Patience, Cancelled);
-        await Until(() => { return !downs.IsEmpty; });
-
-        Assert.Equal(MqttDisconnectReasonCode.ImplementationSpecificError, disconnect.ReasonCode);
-        Assert.False(adapter.IsLinked);
-        Assert.Empty(messages);
-        Assert.Equal([new BrokerDown()], downs);
-
-        // * its broker's side kept open: its connection ends at once all the same, no stop asked
-        await using var own = await LinkedTo();
-
-        await own.Link.Write([0xf0, 0x02, 0x00, 0x00]);
-        await Until(() => { return !own.Downs.IsEmpty; });
-        Assert.Equal([new BrokerDown()], own.Downs);
-        await own.Link.Closed.WaitAsync(AtOnce, Cancelled);
-        Assert.IsType<MqttDisconnectPacket>(own.Link.Packets[^1]);
-        Assert.True(await own.Link.IsClosedWithin(AtOnce));
-    }
-
-    [Fact]
-    public async Task Handles_an_MQTT_PUBLISH_of_QoS_3_and_a_PUBACK_with_reserved_flags()
-    {
-        await using var adapter = AdapterOf();
-        var (messages, downs) = HeardOf(adapter);
-        var link = await LinkUp((adapter, _script));
-        var malformed = EncodedOf(new MqttPublishPacket
+        // * its connection closed behind it, kept open, and a packet no client reads behind it
+        foreach (var behind in new[] { "end", "open", "unreadable" })
         {
-            Topic = "bead/i/ada",
-            PayloadSegment = new byte[] { (byte)'x' },
-            QualityOfServiceLevel = MqttQualityOfServiceLevel.AtLeastOnce,
-            PacketIdentifier = 1,
-        });
-        malformed[0] = 0x36;
+            await using var own = await LinkedTo();
 
-        await link.Write(malformed);
-        await Until(() => { return !messages.IsEmpty; });
-        var message = Assert.Single(messages);
-        Assert.Equal(new byte[] { (byte)'x' }, message.Payload.ToArray());
-        message.Settle();
+            await own.Link.Send(PublishOf((string.Join('/', Inbox), [7], 9)));
+            await Until(() => { return !own.Messages.IsEmpty; });
+            await own.Link.Write([0xE0, 0x01, 0x8E, .. behind == "unreadable" ? (byte[])[0x00, 0x00] : []]);
 
-        var publishing = adapter.Publish(new BrokerPublication { Topic = Inbox, Payload = new byte[] { 7 } });
-        var sent = await link.Next<MqttPublishPacket>();
-        await link.Write([0x41, 0x02, (byte)(sent.PacketIdentifier >> 8), (byte)(sent.PacketIdentifier & 0xff)]);
+            if (behind == "end")
+            {
+                own.Link.EndWriting();
+            }
 
-        Assert.Equal(BrokerPublished.Taken, await publishing.WaitAsync(Patience, Cancelled));
-        Assert.True(adapter.IsLinked);
-        Assert.Empty(downs);
+            await Until(() => { return !own.Downs.IsEmpty; }, AtOnce);
+            Assert.Equal([new BrokerDown { IsTakenOver = true }], own.Downs);
+            Assert.False(own.Adapter.IsLinked);
+            Assert.Equal(0, own.Adapter.Unsettled);
+            Assert.Single(own.Messages).Settle();
+            await Task.Delay(Moment, Cancelled);
+            Assert.IsType<MqttConnectPacket>(Assert.Single(own.Link.Packets));
+        }
     }
 
     [Fact]
-    public async Task Judges_an_MQTT_WebSocket_upgrade_that_names_no_subprotocol()
+    public async Task Tells_its_link_taken_over_on_a_DISCONNECT_of_0x8E_behind_a_PUBREL_whose_PUBCOMP_its_broker_does_not_read_spec_15_26()
     {
-        foreach (var protocol in new[] { "", "MQTT", "mqtt\r\nSec-WebSocket-Protocol: mqtt" })
+        await using var own = await LinkedTo((options) =>
+        {
+            return options with { Delivery = BrokerDelivery.AtMostOnce };
+        });
+
+        own.Link.Pause();
+
+        var (_, unwritten) = await StalledOf(own.Adapter);
+
+        await own.Link.Write([0x62, 0x02, 0x00, 0x07, 0xE0, 0x01, 0x8E]);
+        await Until(() => { return !own.Downs.IsEmpty; }, AtOnce);
+        Assert.Equal([new BrokerDown { IsTakenOver = true }], own.Downs);
+        Assert.False(own.Adapter.IsLinked);
+        await Task.WhenAny(unwritten).WaitAsync(Patience, Cancelled);
+    }
+
+    [Fact]
+    public async Task Begins_no_packet_over_TCP_once_its_link_is_lost_though_its_library_still_holds_some_spec_15_26()
+    {
+        // * a PUBCOMP asked before its loss, alone, then a stop's DISCONNECT behind it
+        foreach (var isStopping in new[] { false, true })
         {
             using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            using var giving = new CancellationTokenSource();
+            using var letGo = new ManualResetEventSlim();
+
             listener.Start();
-            await using var adapter = WebSocketAdapterOf(listener);
+
+            var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions
+            {
+                Id = Id,
+                Password = Password,
+                Uri = new Uri($"mqtt://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}"),
+                Delivery = BrokerDelivery.AtMostOnce,
+                ClientOf = (client) =>
+                {
+                    // ! its client let go of late, as on a busy pool: MQTTnet's own packets wait on it alone
+                    return new HeldConnectedClient(client)
+                    {
+                        LettingGo = () =>
+                        {
+                            letGo.Wait(Patience);
+                        },
+                    };
+                },
+            });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var (_, downs) = HeardOf(adapter);
             var starting = adapter.Start();
-            using var upgraded = await UpgradedOf(listener, (answer) =>
-            {
-                return answer.Replace("Sec-WebSocket-Protocol: mqtt\r\n", protocol.Length == 0 ? "" : $"Sec-WebSocket-Protocol: {protocol}\r\n", StringComparison.Ordinal);
-            });
-            await ConnectReadOf(upgraded.Broker);
-            await upgraded.Broker.SendAsync(EncodedOf(ScriptedLink.ConnAck()), System.Net.WebSockets.WebSocketMessageType.Binary, true, Cancelled);
+            using var peer = await listener.AcceptTcpClientAsync(Cancelled);
+            var broker = peer.GetStream();
+
+            Assert.True(await broker.ReadAsync(new byte[4_096], Cancelled) > 0);
+            await broker.WriteAsync((byte[])[0x20, 0x03, 0x00, 0x00, 0x00], Cancelled);
             await starting.WaitAsync(Patience, Cancelled);
 
-            Assert.Contains("Sec-WebSocket-Protocol: mqtt", upgraded.Head, StringComparison.OrdinalIgnoreCase);
-            Assert.True(adapter.IsLinked);
+            var (_, unwritten) = await StalledOf(adapter, (publication) =>
+            {
+                return publication with { CancellationToken = giving.Token };
+            });
+
+            await broker.WriteAsync((byte[])[0x62, 0x02, 0x00, 0x07], Cancelled);
+            await Task.Delay(Moment, Cancelled);
+
+            var stopping = isStopping ? adapter.Stop() : Task.CompletedTask;
+
+            await Task.Delay(Moment, Cancelled);
+            await giving.CancelAsync();
+            await FailureOf(() =>
+            {
+                return unwritten;
+            });
+
+            var came = await UnreadOf(broker);
+
+            letGo.Set();
+            Assert.Equal(-1, came.AsSpan().IndexOf((byte[])[0x70, 0x02, 0x00, 0x07]));
+            Assert.Equal(-1, came.AsSpan().IndexOf((byte[])[0xE0, 0x02, 0x00, 0x00]));
+            await stopping.WaitAsync(Patience, Cancelled);
+            Assert.Equal(isStopping ? [] : [new BrokerDown()], downs);
+        }
+    }
+
+    [Fact]
+    public async Task Hands_on_every_message_read_whole_before_its_broker_s_close_over_an_MQTT_WebSocket_whether_its_DISCONNECT_a_packet_its_client_cannot_read_or_nothing_comes_ahead_of_that_close_spec_15_26_15_29()
+    {
+        foreach (var end in (byte[][])[[0xE0, 0x01, 0x8B], [0x00, 0x00], []])
+        {
+            foreach (var isJoined in (bool[])[false, true])
+            {
+                using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                var adapter = WebSocketAdapterOf(listener);
+                await using var adapterEnd = AdapterEnd.Of(adapter);
+                var (messages, downs) = HeardOf(adapter);
+
+                adapter.Message += (message) =>
+                {
+                    message.Settle();
+                };
+
+                using var upgraded = await LinkedOf((adapter, listener));
+                var packets = new List<byte[]>();
+
+                foreach (var id in (byte[])[1, 2, 3])
+                {
+                    var payload = new byte[20_000];
+
+                    Array.Fill(payload, id);
+                    packets.Add(EncodedOf(PublishOf((string.Join('/', Inbox), payload, id))));
+                }
+
+                if (end.Length > 0)
+                {
+                    packets.Add(end);
+                }
+
+                // * each packet its own WebSocket message, or all in one, the close right behind
+                var sent = new List<byte>();
+
+                foreach (var packet in isJoined ? [packets.SelectMany((bytes) => { return bytes; }).ToArray()] : packets)
+                {
+                    sent.AddRange(FrameOf(packet));
+                }
+
+                await upgraded.Peer.GetStream().WriteAsync((byte[])[.. sent, .. CloseOf((1000, ""))], Cancelled);
+                await Until(() => { return !downs.IsEmpty; });
+                Assert.Equal([1, 2, 3], messages.Select((message) => { return (int)message.Payload.Span[0]; }));
+                await adapter.Stop();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Hands_on_what_came_before_its_broker_s_DISCONNECT_in_one_read_and_nothing_behind_it_spec_15_26()
+    {
+        await using var own = await LinkedTo();
+        var inbox = string.Join('/', Inbox);
+
+        own.Adapter.Message += (message) =>
+        {
+            message.Settle();
+        };
+
+        var publishing = own.Adapter.Publish(PublicationOf((0, 16)));
+        var published = await own.Link.Next<MqttPublishPacket>();
+
+        // * two messages and a PUBACK, then the DISCONNECT, a third message behind it
+        await own.Link.Write([
+            .. EncodedOf(PublishOf((inbox, [1], 1))),
+            .. EncodedOf(PublishOf((inbox, [2], 2))),
+            0x40, 0x03, .. IdentifierOf(published.PacketIdentifier), 0x00,
+            0xE0, 0x01, 0x8E,
+            .. EncodedOf(PublishOf((inbox, [3], 3)))]);
+        Assert.Equal(BrokerPublished.Taken, await publishing.WaitAsync(Patience, Cancelled));
+        await Until(() => { return !own.Downs.IsEmpty; }, AtOnce);
+        await Task.Delay(Moment, Cancelled);
+        Assert.Equal([new BrokerDown { IsTakenOver = true }], own.Downs);
+
+        // * handed on alone: which of their PUBACKs go differs by side (docs/support.md)
+        Assert.Equal([1, 2], own.Messages.Select((message) => { return (int)message.Payload.Span[0]; }));
+    }
+
+    [Fact]
+    public async Task Hands_on_each_message_its_broker_s_DISCONNECT_comes_behind_none_of_them_settled_spec_15_26()
+    {
+        await using var own = await LinkedTo();
+        var inbox = string.Join('/', Inbox);
+        var publishing = own.Adapter.Publish(PublicationOf((0, 16)));
+        var published = await own.Link.Next<MqttPublishPacket>();
+
+        await own.Link.Write([
+            .. EncodedOf(PublishOf((inbox, [1], 1))),
+            .. EncodedOf(PublishOf((inbox, [2], 2))),
+            0x40, 0x03, .. IdentifierOf(published.PacketIdentifier), 0x00,
+            0xE0, 0x01, 0x8E,
+            .. EncodedOf(PublishOf((inbox, [3], 3)))]);
+        Assert.Equal(BrokerPublished.Taken, await publishing.WaitAsync(Patience, Cancelled));
+        await Until(() => { return !own.Downs.IsEmpty; }, AtOnce);
+
+        foreach (var message in own.Messages)
+        {
+            message.Settle();
+        }
+
+        await Task.Delay(Moment, Cancelled);
+        Assert.Equal([new BrokerDown { IsTakenOver = true }], own.Downs);
+        Assert.Equal([1, 2], own.Messages.Select((message) => { return (int)message.Payload.Span[0]; }));
+        Assert.Empty(own.Link.PacketsOf<MqttPubAckPacket>());
+        Assert.Equal(0, own.Adapter.Unsettled);
+    }
+
+    [Fact]
+    public async Task Loses_its_link_no_DISCONNECT_on_a_packet_of_a_first_byte_its_client_does_not_read_its_start_failed_before_its_CONNACK_spec_15_26_15_29()
+    {
+        // * each that byte alone, its Remaining Length unread, its broker's side kept open
+        (byte First, string Packet)[] cases =
+        [
+            (0x00, "a packet of the reserved type 0"),
+            (0x22, "a CONNACK"),
+            (0x36, "a PUBLISH"),
+            (0x38, "a PUBLISH"),
+            (0x41, "a PUBACK"),
+            (0x60, "a PUBREL"),
+            (0xC0, "a PINGREQ"),
+            (0xF0, "an AUTH"),
+        ];
+
+        foreach (var (first, packet) in cases)
+        {
+            var words = $"the link of ada went down: its broker sent {packet} (first byte 0x{first:X2}), which its client does not read";
+            await using var own = await LinkedTo();
+            var publishing = own.Adapter.Publish(PublicationOf((0, 16)));
+
+            await own.Link.Next<MqttPublishPacket>();
+            await own.Link.Write([first]);
+            Assert.Equal(words, Assert.IsType<IOException>(await FailureOf(() => { return publishing; })).Message);
+            await Until(() => { return !own.Downs.IsEmpty; }, AtOnce);
+            Assert.Equal([new BrokerDown()], own.Downs);
+            await own.Link.Closed.WaitAsync(AtOnce, Cancelled);
+            Assert.True(await own.Link.IsClosedWithin(AtOnce));
+            Assert.Empty(own.Link.PacketsOf<MqttDisconnectPacket>());
+
+            var starting = own.Adapter.Start();
+            var refused = await own.Script.Link();
+
+            await refused.Write([first]);
+            Assert.Equal(words, Assert.IsType<IOException>(await FailureOf(() => { return starting; })).Message);
+            await refused.Closed.WaitAsync(AtOnce, Cancelled);
+            Assert.IsType<MqttConnectPacket>(Assert.Single(refused.Packets));
+            Assert.Single(own.Downs);
+            Assert.Empty(own.Messages);
+        }
+    }
+
+    [Fact]
+    public async Task Fails_its_start_on_a_CONNACK_whose_reserved_flags_are_set_no_DISCONNECT_spec_15_26()
+    {
+        // * beside a Session Present of 1, and a code that refuses, all the same
+        foreach (var (flags, code) in new (byte, byte)[] { (0x02, 0x00), (0x81, 0x00), (0x02, 0x87) })
+        {
+            var adapter = AdapterOf();
+            await using var adapterEnd = AdapterEnd.Of(adapter);
+            var (_, downs) = HeardOf(adapter);
+            var starting = adapter.Start();
+            var link = await _script.Link();
+
+            await link.Write([0x20, 0x03, flags, code, 0x00]);
+            Assert.Equal("the link of ada went down: its broker sent a malformed packet: a CONNACK's reserved flags set", Assert.IsType<IOException>(await FailureOf(() => { return starting; })).Message);
+            await link.Closed.WaitAsync(Patience, Cancelled);
+            Assert.IsType<MqttConnectPacket>(Assert.Single(link.Packets));
             Assert.Empty(downs);
         }
+    }
+
+    [Fact]
+    public async Task Completes_a_QoS_2_message_s_exchange_handed_on_to_nobody_its_link_kept_spec_15_29()
+    {
+        await using var own = await LinkedTo();
+
+        own.Adapter.Message += (message) =>
+        {
+            message.Settle();
+        };
+
+        byte[] ExactlyOnce(bool isDuplicate)
+        {
+            var publish = PublishOf((string.Join('/', Inbox), [7], 7));
+
+            publish.QualityOfServiceLevel = MqttQualityOfServiceLevel.ExactlyOnce;
+            publish.Dup = isDuplicate;
+
+            return EncodedOf(publish);
+        }
+
+        // * as sent, then as sent again, each answered, its PUBREL too; one of QoS 1 behind them handed on
+        await own.Link.Write([.. ExactlyOnce(false), .. ExactlyOnce(true), 0x62, 0x02, 0x00, 0x07, .. EncodedOf(PublishOf((string.Join('/', Inbox), [9], 9)))]);
+        Assert.Equal(9, (await own.Link.Next<MqttPubAckPacket>()).PacketIdentifier);
+        await Until(() => { return own.Link.PacketsOf<MqttPubRecPacket>().Count == 2; });
+        Assert.Equal([(7, MqttPubRecReasonCode.Success), (7, MqttPubRecReasonCode.Success)], own.Link.PacketsOf<MqttPubRecPacket>().Select((refusal) => { return ((int)refusal.PacketIdentifier, refusal.ReasonCode); }));
+        await Until(() => { return own.Link.PacketsOf<MqttPubCompPacket>().Count == 1; });
+        Assert.Equal(7, own.Link.PacketsOf<MqttPubCompPacket>()[0].PacketIdentifier);
+        Assert.Equal(9, Assert.Single(own.Messages).Payload.Span[0]);
+        Assert.True(own.Adapter.IsLinked);
+        Assert.Equal(0, own.Adapter.Unsettled);
+        Assert.Empty(own.Downs);
+
+        // * its stop's DISCONNECT asked, one more is dropped, no PUBREC sent
+        var stopping = own.Adapter.Stop();
+
+        await own.Link.Next<MqttDisconnectPacket>();
+        await own.Link.Write(ExactlyOnce(false));
+        await Task.Delay(Moment, Cancelled);
+        own.Link.EndWriting();
+        await stopping.WaitAsync(Patience, Cancelled);
+        Assert.IsType<MqttDisconnectPacket>(own.Link.Packets[^1]);
+        Assert.Equal(2, own.Link.PacketsOf<MqttPubRecPacket>().Count);
+    }
+
+    [Fact]
+    public async Task Answers_no_PUBREL_read_once_its_stop_asked_its_DISCONNECT_spec_15_26()
+    {
+        await using var own = await LinkedTo((options) =>
+        {
+            return options with { Delivery = BrokerDelivery.AtMostOnce, ConnectTimeout = TimeSpan.FromSeconds(30) };
+        });
+
+        own.Adapter.Message += (message) =>
+        {
+            message.Settle();
+        };
+
+        var publish = PublishOf((string.Join('/', Inbox), [7], 7));
+
+        publish.QualityOfServiceLevel = MqttQualityOfServiceLevel.ExactlyOnce;
+        await own.Link.Write(EncodedOf(publish));
+        await own.Link.Next<MqttPubRecPacket>();
+
+        // * its DISCONNECT asked and held behind what its broker does not read yet, that message's
+        // PUBREL read then, and one of no message
+        own.Link.Pause();
+
+        var (_, unwritten) = await StalledOf(own.Adapter);
+        var stopping = own.Adapter.Stop();
+
+        await StillPending(stopping);
+        await own.Link.Write([0x62, 0x02, 0x00, 0x07, 0x62, 0x02, 0x00, 0x08]);
+        await Task.Delay(Moment, Cancelled);
+        own.Link.Resume();
+        await own.Link.Closed.WaitAsync(Patience, Cancelled);
+        own.Link.EndWriting();
+        await stopping.WaitAsync(Patience, Cancelled);
+        await Task.WhenAny(unwritten).WaitAsync(Patience, Cancelled);
+        Assert.IsType<MqttDisconnectPacket>(own.Link.Packets[^1]);
+        Assert.Empty(own.Link.PacketsOf<MqttPubCompPacket>());
+        Assert.Empty(own.Messages);
+        Assert.Empty(own.Downs);
     }
 
     [Fact]
@@ -286,7 +536,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener);
+        var adapter = WebSocketAdapterOf(listener);
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var starting = adapter.Start();
         using var upgraded = await UpgradedOf(listener);
@@ -312,11 +563,12 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         {
             foreach (var query in new[] { "clientId=query-id", "clientId=", "clientId=a&clientId=b" })
             {
-                await using (var adapter = AdapterOf((options) =>
+                await using (var adapterEnd = AdapterEnd.Of(AdapterOf((options) =>
                 {
                     return options with { Uri = new Uri($"{_script.Uri.OriginalString.Replace("127.0.0.1", host, StringComparison.Ordinal)}?{query}") };
-                }))
+                })))
                 {
+                    var adapter = adapterEnd.Adapter;
                     var link = await LinkUp((adapter, _script));
 
                     Assert.Equal((Id, Id), (link.Connect.ClientId, link.Connect.Username));
@@ -324,10 +576,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
                 using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
                 listener.Start();
-                await using var web = WebSocketAdapterOf(listener, (options) =>
+                var web = WebSocketAdapterOf(listener, (options) =>
                 {
                     return options with { Uri = new Uri($"{options.Uri.OriginalString.Replace("127.0.0.1", host, StringComparison.Ordinal)}?{query}&token=x") };
                 });
+                await using var webEnd = AdapterEnd.Of(web);
                 var starting = web.Start();
                 using var upgraded = await UpgradedOf(listener);
                 var connect = await ConnectReadOf(upgraded.Broker);
@@ -352,7 +605,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.IPv6Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = new Uri($"ws://[::1]:{port}/mqtt?token=x") });
+        var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = new Uri($"ws://[::1]:{port}/mqtt?token=x") });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var starting = adapter.Start();
         using var upgraded = await UpgradedOf(listener);
         var connect = await ConnectReadOf(upgraded.Broker);
@@ -370,10 +624,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener, (options) =>
+        var adapter = WebSocketAdapterOf(listener, (options) =>
         {
             return options with { Uri = new Uri(options.Uri.OriginalString.Replace("/mqtt", "/a%2fb/%41[c]?token=a|b'c[d]{e}", StringComparison.Ordinal)) };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var starting = adapter.Start();
         using var upgraded = await UpgradedOf(listener);
 
@@ -390,7 +645,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         foreach (var url in new[] { $" {_script.Uri}", $"\t{_script.Uri}", $"{_script.Uri} ", $"{_script.Uri}\t" })
         {
             var uri = new Uri(url);
-            await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = uri });
+            var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = uri });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var link = await LinkUp((adapter, _script));
 
             Assert.Equal("127.0.0.1", uri.Host);
@@ -413,13 +669,14 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         {
             var vector = Vectors.Of("mqttConnect", name.Data);
             var id = vector.GetProperty("id").GetString()!;
-            await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions
+            var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions
             {
                 Id = id,
                 Uri = _script.Uri,
                 KeepAlive = TimeSpan.FromSeconds(vector.GetProperty("keepAlive").GetInt32()),
                 MaximumPacketSize = vector.GetProperty("maximumPacketSize").GetInt64(),
             });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var will = vector.TryGetProperty("will", out var given)
                 ? new BrokerPublication { Topic = given.GetProperty("topic").GetString()!.Split('/'), Payload = Vectors.FromHexadecimal(given.GetProperty("payload").GetString()!) }
                 : null;
@@ -485,7 +742,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         foreach (var id in new[] { "ada", new string('a', 64), "A-_0" })
         {
-            await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = id, Uri = new Uri("mqtt://127.0.0.1"), Password = Password });
+            var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = id, Uri = new Uri("mqtt://127.0.0.1"), Password = Password });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
 
             Assert.Equal(id, adapter.Id);
         }
@@ -547,7 +805,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         foreach (var url in new[] { "mqtt://127.0.0.1:01883", "mqtt://127.0.0.1:" })
         {
             var uri = new Uri(url);
-            await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = uri, Password = Password });
+            var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = uri, Password = Password });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
 
             Assert.True(adapter.IsSecure);
             Assert.True(uri.Port is 1883 or -1);
@@ -561,13 +820,14 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         securedScript.IsTakingNoCertificate = true;
 
-        await using var secured = new MqttBrokerAdapter(new MqttBrokerAdapterOptions
+        var secured = new MqttBrokerAdapter(new MqttBrokerAdapterOptions
         {
             Id = Id,
             Password = Password,
             Tls = new TlsOptions { Authorities = SelfSigned.Value.Pem },
             Uri = new Uri("mqtts://127.0.0.1:"),
         });
+        await using var securedEnd = AdapterEnd.Of(secured);
         var securedLink = await LinkUp((secured, securedScript));
 
         Assert.Equal((Id, Id), (securedLink.Connect.ClientId, securedLink.Connect.Username));
@@ -643,7 +903,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             }
         }
 
-        await using var adapter = new MqttBrokerAdapter(options with { SecuredElsewhere = true });
+        var adapter = new MqttBrokerAdapter(options with { SecuredElsewhere = true });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
 
         Assert.Equal(0, asked);
     }
@@ -700,7 +961,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with
             {
@@ -715,6 +976,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var link = await LinkUp((adapter, _script));
         var subscribing = adapter.Subscribe(Inbox);
@@ -756,11 +1018,17 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             Assert.Empty(messages);
             if (isLost)
             {
-                link.End();
-                await Until(() =>
+                // * a publication given up, which waits for no message to be handed on
+                using var giving = new CancellationTokenSource();
+                var given = adapter.Publish(new BrokerPublication { Topic = Name, Payload = (byte[])[1], CancellationToken = giving.Token });
+
+                await link.Next<MqttPublishPacket>();
+                await giving.CancelAsync();
+                await FailureOf(() =>
                 {
-                    return !downs.IsEmpty;
+                    return given;
                 });
+                Assert.Single(downs);
             }
             else
             {
@@ -819,6 +1087,9 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
     // a ping of its broker's, of "beat"
     private static readonly byte[] Beat = [0x89, 4, .. "beat"u8];
+
+    // a message of its broker's of text, of "beat"
+    private static readonly byte[] Text = [0x81, 4, .. "beat"u8];
 
     // the losses of a link over TCP: its broker's end, a reset, and a packet of type 0 with its
     // connection left open
@@ -1020,7 +1291,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     private static async Task LostUnanswered((string Case, TimeSpan KeepAlive, byte[] ConnAck) silent)
     {
         await using var script = MqttScript.Start();
-        await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, KeepAlive = silent.KeepAlive });
+        var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, KeepAlive = silent.KeepAlive });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var starting = adapter.Start();
         var link = await script.Link();
@@ -1125,7 +1397,14 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     // the adapter's CONNECT read off its WebSocket, which comes first
-    private static async Task<MqttConnectPacket> ConnectReadOf(System.Net.WebSockets.WebSocket broker)
+    private static Task<MqttConnectPacket> ConnectReadOf(System.Net.WebSockets.WebSocket broker)
+    {
+        return ReadOf<MqttConnectPacket>(broker);
+    }
+
+    // the next packet read off the adapter's WebSocket, one a message
+    private static async Task<T> ReadOf<T>(System.Net.WebSockets.WebSocket broker)
+        where T : MqttPacket
     {
         var bytes = new byte[4_096];
         var received = await broker.ReceiveAsync(bytes, Cancelled).WaitAsync(Patience, Cancelled);
@@ -1138,56 +1417,62 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         Assert.True(received.EndOfMessage);
 
-        return Assert.IsType<MqttConnectPacket>(new MqttV5PacketDecoder().Decode(new ReceivedMqttPacket(bytes[0], new ArraySegment<byte>(bytes, at, received.Count - at), received.Count)));
+        return Assert.IsType<T>(new MqttV5PacketDecoder().Decode(new ReceivedMqttPacket(bytes[0], new ArraySegment<byte>(bytes, at, received.Count - at), received.Count)));
     }
 
     // definition
 
     /// <summary>Fails its start on a disconnect or another packet before its CONNACK.</summary>
-    [Fact(Skip = "divergence: MQTTnet reports authentication failure without the DISCONNECT code")]
+    [Fact]
     public async Task Fails_its_start_on_a_disconnect_or_another_packet_before_its_CONNACK()
     {
+        var publish = EncodedOf(PublishOf((string.Join('/', Inbox), [7], 9)));
+
+        // * each with a CONNACK and a PUBLISH to its inbox right behind it, which put no link up
         (byte[] Packet, string Reason)[] packets =
         [
             ([0xE0, 0x02, 0x87, 0x00], "DISCONNECT 0x87, Not authorized"),
+            ([0xE0, 0x02, 0x8E, 0x05], "DISCONNECT 0x8E, Session taken over"),
+            ([0xE0, 0x00], "DISCONNECT 0x00, Normal disconnection"),
             ([0xD0, 0x00], "its broker sent another packet first"),
+            (publish, "its broker sent another packet first"),
         ];
 
         foreach (var (packet, reason) in packets)
         {
-            await using var adapter = AdapterOf((options) =>
-            {
-                return options with { ConnectTimeout = TimeSpan.FromMilliseconds(500) };
-            });
-            var (_, downs) = HeardOf(adapter);
+            var adapter = AdapterOf();
+            await using var adapterEnd = AdapterEnd.Of(adapter);
+            var (messages, downs) = HeardOf(adapter);
             var starting = adapter.Start();
             var link = await _script.Link();
 
-            await link.Write(packet);
-            var failure = Assert.IsType<IOException>(await FailureOf(() =>
-            {
-                return starting;
-            }));
-            Assert.Equal($"the link of ada ended before its CONNACK: {reason}", failure.Message);
+            await link.Write([.. packet, 0x20, 0x03, 0x00, 0x00, 0x00, .. publish]);
+            Assert.Equal($"the link of ada ended before its CONNACK: {reason}", Assert.IsType<IOException>(await FailureOf(() => { return starting; })).Message);
+            await link.Closed.WaitAsync(Patience, Cancelled);
+            Assert.IsType<MqttConnectPacket>(Assert.Single(link.Packets));
             Assert.False(adapter.IsLinked);
+            await Task.Delay(Moment, Cancelled);
             Assert.Empty(downs);
+            Assert.Empty(messages);
         }
     }
 
     /// <summary>Loses its link on a second CONNACK or a malformed packet.</summary>
-    [Fact(Skip = "divergence: a PUBACK with reserved flags leaves the link open, where a second CONNACK loses it")]
+    [Fact]
     public async Task Loses_its_link_on_a_second_CONNACK_or_a_malformed_packet()
     {
         byte[][] packets = [[0x20, 0x03, 0x00, 0x00, 0x00], [0x41, 0x02, 0x00, 0x01]];
 
         foreach (var packet in packets)
         {
-            await using var adapter = AdapterOf();
+            var adapter = AdapterOf();
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var (_, downs) = HeardOf(adapter);
             var link = await LinkUp((adapter, _script));
 
             await link.Write(packet);
             await link.Closed.WaitAsync(Patience, Cancelled);
+            await Until(() => { return !downs.IsEmpty; });
             Assert.Equal([new BrokerDown()], downs);
             Assert.False(adapter.IsLinked);
             Assert.DoesNotContain(link.Packets, (sent) =>
@@ -1198,23 +1483,32 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     /// <summary>Fails its start over a WebSocket whose upgrade answers no subprotocol mqtt.</summary>
-    [Fact(Skip = "divergence: a link without the mqtt subprotocol can start")]
+    [Fact]
     public async Task Fails_its_start_over_a_WebSocket_whose_upgrade_answers_no_subprotocol_mqtt()
     {
-        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener);
-        var starting = adapter.Start();
-        using var upgraded = await UpgradedOf(listener, (head) =>
-        {
-            return head.Replace("Sec-WebSocket-Protocol: mqtt\r\n", "", StringComparison.Ordinal)
-                + Encoding.Latin1.GetString([0x82, 5, 0x20, 3, 0, 0, 0]);
-        });
-        var failure = Assert.IsType<IOException>(await FailureOf(() => { return starting; }));
+        const string Field = "Sec-WebSocket-Protocol: mqtt\r\n";
 
-        Assert.Contains("the link of ada ended before its CONNACK:", failure.Message, StringComparison.Ordinal);
-        Assert.Contains("subprotocol", failure.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.False(adapter.IsLinked);
+        // * none, another case, mqtt beside another token, mqtt on two lines, and an empty value
+        foreach (var answered in new[] { "", "Sec-WebSocket-Protocol: MQTT\r\n", "Sec-WebSocket-Protocol: mqtt, mqttv3.1\r\n", $"{Field}{Field}", "Sec-WebSocket-Protocol: \r\n" })
+        {
+            using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var adapter = WebSocketAdapterOf(listener);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
+            var (_, downs) = HeardOf(adapter);
+            var starting = adapter.Start();
+            using var upgraded = await UpgradedOf(listener, (head) =>
+            {
+                return head.Replace(Field, answered, StringComparison.Ordinal);
+            });
+
+            Assert.Equal("the link of ada ended before its CONNACK: its broker's upgrade answered no subprotocol mqtt", Assert.IsType<IOException>(await FailureOf(() => { return starting; })).Message);
+            Assert.False(adapter.IsLinked);
+            Assert.Empty(downs);
+
+            // * no CONNECT, nor a close: no WebSocket opened
+            Assert.Empty(await FramesToEndOf(upgraded.Peer.GetStream()));
+        }
     }
 
     /// <summary>Fails its start over a WebSocket whose upgrade is no 101 accepts another key or names an extension.</summary>
@@ -1225,7 +1519,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         {
             using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
             listener.Start();
-            await using var adapter = WebSocketAdapterOf(listener);
+            var adapter = WebSocketAdapterOf(listener);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var starting = adapter.Start();
             using var upgraded = await UpgradedOf(listener, (head) =>
             {
@@ -1258,7 +1553,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener);
+        var adapter = WebSocketAdapterOf(listener);
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var starting = adapter.Start();
         using var upgraded = await UpgradedOf(listener, (head) =>
         {
@@ -1280,7 +1576,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         {
             using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
             listener.Start();
-            await using var adapter = WebSocketAdapterOf(listener);
+            var adapter = WebSocketAdapterOf(listener);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var (_, downs) = HeardOf(adapter);
             var starting = adapter.Start();
             using var upgraded = await UpgradedOf(listener);
@@ -1311,7 +1608,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener);
+        var adapter = WebSocketAdapterOf(listener);
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var starting = adapter.Start();
         using var upgraded = await UpgradedOf(listener);
@@ -1337,10 +1635,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener, (options) =>
+        var adapter = WebSocketAdapterOf(listener, (options) =>
         {
             return options with { Platform = clock };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         using var upgraded = await LinkedOf((adapter, listener));
         var stream = upgraded.Peer.GetStream();
@@ -1373,10 +1672,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         var connectTimeout = TimeSpan.FromMilliseconds(500);
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener, (options) =>
+        var adapter = WebSocketAdapterOf(listener, (options) =>
         {
             return options with { ConnectTimeout = connectTimeout, Platform = clock };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         using var upgraded = await LinkedOf((adapter, listener));
         var stream = upgraded.Peer.GetStream();
@@ -1403,10 +1703,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener, (options) =>
+        var adapter = WebSocketAdapterOf(listener, (options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromSeconds(30), Platform = clock };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         using var upgraded = await LinkedOf((adapter, listener));
         var stream = upgraded.Peer.GetStream();
@@ -1432,7 +1733,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener);
+        var adapter = WebSocketAdapterOf(listener);
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         using var upgraded = await LinkedOf((adapter, listener));
         var stream = upgraded.Peer.GetStream();
@@ -1458,7 +1760,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         {
             using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
             listener.Start();
-            await using var adapter = WebSocketAdapterOf(listener);
+            var adapter = WebSocketAdapterOf(listener);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var (_, downs) = HeardOf(adapter);
             using var upgraded = await LinkedOf((adapter, listener));
             var stream = upgraded.Peer.GetStream();
@@ -1483,7 +1786,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener);
+        var adapter = WebSocketAdapterOf(listener);
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         using var upgraded = await LinkedOf((adapter, listener));
         var stream = upgraded.Peer.GetStream();
@@ -1515,10 +1819,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener, (options) =>
+        var adapter = WebSocketAdapterOf(listener, (options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromSeconds(1), Platform = clock };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         using var upgraded = await LinkedOf((adapter, listener));
         var stream = upgraded.Peer.GetStream();
@@ -1539,11 +1844,12 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Drains_its_MQTT_WebSocket_without_answering_a_ping_after_its_close()
+    public async Task Drains_its_MQTT_WebSocket_answering_a_ping_after_its_close()
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener);
+        var adapter = WebSocketAdapterOf(listener);
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         using var upgraded = await LinkedOf((adapter, listener));
         var stream = upgraded.Peer.GetStream();
         var stopping = adapter.Stop();
@@ -1552,13 +1858,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         Assert.Equal((8, "03E8"), await NextFrameOf(stream));
 
         await stream.WriteAsync((byte[])[0x89, 4, .. "beat"u8], Cancelled);
-        var reading = stream.ReadAsync(new byte[1], Cancelled).AsTask();
-        await Task.Delay(250, Cancelled);
-        Assert.False(reading.IsCompleted);
+        Assert.Equal((10, "62656174"), await NextFrameOf(stream));
         Assert.False(stopping.IsCompleted);
 
         await stream.WriteAsync(CloseOf((1000, "")), Cancelled);
-        Assert.Equal(0, await reading.WaitAsync(Patience, Cancelled));
+        Assert.Equal(0, await stream.ReadAsync(new byte[1], Cancelled).AsTask().WaitAsync(Patience, Cancelled));
         Assert.False(stopping.IsCompleted);
         upgraded.Peer.Client.Shutdown(System.Net.Sockets.SocketShutdown.Send);
         await stopping.WaitAsync(Patience, Cancelled);
@@ -1614,10 +1918,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         listener.Start();
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
         var timeout = TimeSpan.FromMilliseconds(500);
-        await using var adapter = WebSocketAdapterOf(listener, (options) =>
+        var adapter = WebSocketAdapterOf(listener, (options) =>
         {
             return options with { ConnectTimeout = timeout, Platform = clock };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         using var upgraded = await LinkedOf((adapter, listener));
         var stream = upgraded.Peer.GetStream();
         var channel = WebSocketOf(adapter);
@@ -1656,15 +1961,16 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Cancels_its_blocked_MQTT_WebSocket_close_write_when_its_adapter_is_disposed()
+    public async Task Ends_its_MQTT_WebSocket_at_its_close_bound_its_close_never_written()
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
-        await using var adapter = WebSocketAdapterOf(listener, (options) =>
+        var adapter = WebSocketAdapterOf(listener, (options) =>
         {
             return options with { Platform = clock };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var starting = FailureOf(() => { return adapter.Start(); });
         using var upgraded = await UpgradedOf(listener);
         var stream = upgraded.Peer.GetStream();
@@ -1681,7 +1987,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             await starting.WaitAsync(Patience, Cancelled);
             Assert.Contains(CloseBound, await clock.UntilArmed(CloseBound, Patience));
 
-            await adapter.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+            await clock.Advance(CloseBound);
             Assert.Equal(0, await stream.ReadAsync(new byte[1], Cancelled).AsTask().WaitAsync(Patience, Cancelled));
         }
         finally
@@ -1867,10 +2173,12 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 return own.Close((1000, ""));
             });
 
-            // * its pong goes before its close where that frame drains first, or not at all
-            Assert.Equal((8, "03E8"), controls[^1]);
+            Assert.Contains((8, "03E8"), controls);
             Assert.InRange(controls.Count, 1, 2);
-            Assert.All(controls.SkipLast(1), (pong) =>
+            Assert.All(controls.Where((frame) =>
+            {
+                return frame.Item1 != 8;
+            }), (pong) =>
             {
                 Assert.Equal((10, "62656174"), pong);
             });
@@ -1914,9 +2222,9 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         await Stepped(CloseBound);
     }
 
-    /// <summary>Answers no ping its broker sends over an MQTT WebSocket once its link is lost, its close waiting behind the frame it is writing.</summary>
+    /// <summary>Answers a ping its broker sends over an MQTT WebSocket once its link is lost, its close waiting behind the frame it is writing.</summary>
     [Fact]
-    public async Task Answers_no_ping_its_broker_sends_over_an_MQTT_WebSocket_once_its_link_is_lost_its_close_waiting_behind_the_frame_it_is_writing()
+    public async Task Answers_a_ping_its_broker_sends_over_an_MQTT_WebSocket_once_its_link_is_lost_its_close_waiting_behind_the_frame_it_is_writing()
     {
         await using var own = await WebSocketLinkOf();
         var held = await HeldOf(own, isMarked: true);
@@ -1927,10 +2235,13 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         await own.Stream.WriteAsync(Beat, Cancelled);
         await Task.Delay(Moment, Cancelled);
 
-        Assert.Equal([(8, "03E8")], await ReadOnOf(held, () =>
+        var controls = await ReadOnOf(held, () =>
         {
             return own.Close((1000, ""));
-        }));
+        });
+        Assert.Equal(2, controls.Count);
+        Assert.Contains((8, "03E8"), controls);
+        Assert.Contains((10, "62656174"), controls);
         await DownOnce(own.Downs);
     }
 
@@ -2071,6 +2382,25 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         await Stopping(CloseOf((1001, "going away")));
         await Stopping(FrameOf([0x00, 0x00]));
         await Stopping([]);
+    }
+
+    /// <summary>Loses its link over an MQTT WebSocket within its Keep Alive and a half where its reads wait behind a ping and a frame its broker does not read.</summary>
+    [Fact]
+    public async Task Loses_its_link_over_an_MQTT_WebSocket_within_its_Keep_Alive_and_a_half_where_its_reads_wait_behind_a_ping_and_a_frame_its_broker_does_not_read()
+    {
+        await using var own = await WebSocketLinkOf((options) =>
+        {
+            return options with { Delivery = BrokerDelivery.AtMostOnce, KeepAlive = TimeSpan.FromSeconds(2) };
+        });
+
+        await HeldOf(own);
+
+        // * a ping, then a DISCONNECT its reads never reach: its Keep Alive alone tells its link's loss
+        await own.Stream.WriteAsync(Beat, Cancelled);
+        await Task.Delay(TimeSpan.FromMilliseconds(100), Cancelled);
+        await own.Stream.WriteAsync(FrameOf([0xE0, 0x01, 0x8E]), Cancelled);
+        await Until(() => { return !own.Downs.IsEmpty; }, TimeSpan.FromSeconds(4));
+        Assert.Equal([new BrokerDown()], own.Downs);
     }
 
     /// <summary>Drops what it reads over an MQTT WebSocket once its DISCONNECT is written, a packet it cannot read among it.</summary>
@@ -2290,7 +2620,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = new Uri($"mqtts://127.0.0.1:{port}"), Tls = CertifiedOf(isTrusting: true) });
+        var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = new Uri($"mqtts://127.0.0.1:{port}"), Tls = CertifiedOf(isTrusting: true) });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var starting = adapter.Start();
         using var client = await listener.AcceptTcpClientAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled);
         using var server = new System.Net.Sockets.TcpClient();
@@ -2439,6 +2770,65 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
     }
 
+    /// <summary>Settles each publication at most once left unwritten at its stop by what comes of it, taken as it is written and failed where its link ends first.</summary>
+    [Theory]
+    [InlineData(true, HeldPublications, RawBroker.HeldBytes)]
+    [InlineData(false, HeldPublications, RawBroker.HeldBytes)]
+    // * small ones, many to what its socket takes at once
+    [InlineData(false, 32_768, 1_024)]
+    public async Task Settles_each_publication_at_most_once_left_unwritten_at_its_stop_by_what_comes_of_it_taken_as_it_is_written_and_failed_where_its_link_ends_first_spec_15_24(bool isRead, int count, int size)
+    {
+        await using var own = await LinkedTo((options) =>
+        {
+            return options with { Delivery = BrokerDelivery.AtMostOnce, ConnectTimeout = isRead ? TimeSpan.FromSeconds(30) : TimeSpan.FromMilliseconds(500) };
+        });
+
+        own.Link.Pause();
+
+        var publishing = Enumerable.Range(0, count).Select((index) =>
+        {
+            return own.Adapter.Publish(PublicationOf((index, size)));
+        }).ToArray();
+        var stopping = own.Adapter.Stop();
+        // * the first byte of each one's payload, in their order
+        var indexes = Enumerable.Range(0, count).Select((index) => { return index % 256; });
+
+        await StillPending(stopping);
+
+        // * its broker reads on once its stop is asked, or never does
+        if (isRead)
+        {
+            own.Link.Resume();
+            Assert.All(await Task.WhenAll(publishing).WaitAsync(TimeSpan.FromSeconds(30), Cancelled), (published) => { Assert.Equal(BrokerPublished.Taken, published); });
+            await own.Link.Next<MqttDisconnectPacket>(TimeSpan.FromSeconds(30));
+            Assert.Equal(indexes, IndexesOf(own.Link));
+            own.Link.EndWriting();
+            await stopping.WaitAsync(Patience, Cancelled);
+        }
+        else
+        {
+            await stopping.WaitAsync(Patience, Cancelled);
+
+            var failures = await Task.WhenAll(publishing.Select((one) =>
+            {
+                return Record.ExceptionAsync(() => { return one.WaitAsync(Patience, Cancelled); }).AsTask();
+            }));
+            var taken = failures.TakeWhile((failure) => { return failure is null; }).Count();
+
+            Assert.True(taken < count);
+            Assert.All(failures.Skip(taken), (failure) => { Assert.Equal("the link of ada stopped", Assert.IsType<IOException>(failure).Message); });
+
+            // * none told failed was read whole, but the one its socket was writing
+            own.Link.Resume();
+            await own.Link.Closed.WaitAsync(Patience, Cancelled);
+            Assert.InRange(IndexesOf(own.Link).Count, taken, taken + 1);
+            Assert.Equal(indexes.Take(taken), IndexesOf(own.Link).Take(taken));
+        }
+
+        await Task.Delay(Moment, Cancelled);
+        Assert.Empty(own.Downs);
+    }
+
     /// <summary>Ends its connection over MQTT over TCP at its connect timeout where its DISCONNECT is still unwritten, or at once where its link is lost first.</summary>
     [Fact]
     public async Task Ends_its_connection_over_MQTT_over_TCP_at_its_connect_timeout_where_its_DISCONNECT_is_still_unwritten_or_at_once_where_its_link_is_lost_first()
@@ -2505,10 +2895,10 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             }
 
             await stopping.WaitAsync(AtOnce, Cancelled);
-            Assert.Equal("the link of ada went down", Assert.IsType<IOException>(await FailureOf(() =>
+            Assert.StartsWith(lost.Written is [0xE0, ..] ? "the link of ada was taken over" : "the link of ada went down", Assert.IsType<IOException>(await FailureOf(() =>
             {
                 return unwritten;
-            })).Message[..25]);
+            })).Message, StringComparison.Ordinal);
             await ReadOn((own, taken));
 
             if (!lost.IsKept && lost.Written.Length > 0)
@@ -2526,6 +2916,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             Lost(([], false)),
             Lost(([0x00, 0x00], false)),
             Lost(([0x40, 0x03, 0x00, 0x01, 0x01], false)),
+            Lost(([0xE0, 0x01, 0x8E], false)),
             Lost((EncodedOf(PublishOf((string.Join('/', Inbox), [7], 1))), true)));
     }
 
@@ -2688,7 +3079,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         async Task Acknowledged((bool IsPublishedFirst, bool IsSettledLater) sent)
         {
             await using var script = MqttScript.Start();
-            await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri });
+            var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var (messages, _) = HeardOf(adapter);
 
             adapter.Message += (message) =>
@@ -2966,7 +3358,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with
             {
@@ -2983,6 +3375,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, _) = HeardOf(adapter);
 
         adapter.Message += (message) =>
@@ -3029,7 +3422,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
         var connectTimeout = TimeSpan.FromMilliseconds(500);
         await using var script = MqttScript.Start();
-        await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, ConnectTimeout = connectTimeout, Platform = clock });
+        var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, ConnectTimeout = connectTimeout, Platform = clock });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var heard = new ConcurrentQueue<int>();
         var settled = new ConcurrentQueue<int>();
 
@@ -3137,25 +3531,32 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             });
         }
 
-        async Task OverWebSocket()
+        async Task OverWebSocket(byte[] loss)
         {
             await using var own = await WebSocketLinkOf(FarOff);
 
             await own.Stream.WriteAsync(FrameOf(EncodedOf(PublishOf((string.Join('/', Inbox), [7], 1)))), Cancelled);
             await Settled((own.Adapter, own.Messages, own.Downs), () =>
             {
-                return own.Stream.WriteAsync(CloseOf((1001, "going away")), Cancelled).AsTask();
+                return own.Stream.WriteAsync(loss, Cancelled).AsTask();
             });
         }
 
-        await Task.WhenAll([.. Losses.Select(OverTcp), OverWebSocket()]);
+        // * a packet its client does not read, its broker's DISCONNECT, its connection kept open, and
+        // over a WebSocket its broker's close and a message of text
+        await Task.WhenAll([
+            .. Losses.Select(OverTcp),
+            OverTcp((link) => { return link.Write([0x36]); }),
+            OverTcp((link) => { return link.Write([0xE0, 0x01, 0x8E]); }),
+            OverWebSocket(CloseOf((1001, "going away"))),
+            OverWebSocket(Text)]);
     }
 
     /// <summary>Ends its MQTT stop at once where its link is lost while it waits for a PUBACK, what it awaited failing with that loss.</summary>
     [Fact]
     public async Task Ends_its_MQTT_stop_at_once_where_its_link_is_lost_while_it_waits_for_a_PUBACK_what_it_awaited_failing_with_that_loss()
     {
-        async Task Awaited(Func<ScriptedLink, Task> lose)
+        async Task Awaited((Func<ScriptedLink, Task> Lose, bool IsTakenOver) loss)
         {
             await using var own = await LinkedTo((options) =>
             {
@@ -3167,7 +3568,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             var stopping = own.Adapter.Stop();
 
             await StillPending(stopping);
-            await lose(own.Link);
+            await loss.Lose(own.Link);
             await stopping.WaitAsync(AtOnce, Cancelled);
 
             var failure = Assert.IsType<IOException>(await FailureOf(() =>
@@ -3175,40 +3576,36 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 return publishing;
             }));
 
-            Assert.True(failure.Message.StartsWith("the link of ada went down", StringComparison.Ordinal) || failure.Message.StartsWith("the link of ada was lost", StringComparison.Ordinal), failure.Message);
+            if (loss.IsTakenOver)
+            {
+                Assert.Equal("the link of ada was taken over", failure.Message);
+            }
+            else
+            {
+                Assert.True(failure.Message.StartsWith("the link of ada went down", StringComparison.Ordinal) || failure.Message.StartsWith("the link of ada was lost", StringComparison.Ordinal), failure.Message);
+            }
+
             await Task.Delay(AtOnce, Cancelled);
             Assert.Empty(own.Downs);
             Assert.Empty(own.Link.PacketsOf<MqttDisconnectPacket>());
         }
 
-        await Task.WhenAll(Losses.Select(Awaited));
+        // * its broker's DISCONNECT of 0x8E among them, its connection kept open
+        await Task.WhenAll([
+            .. Losses.Select((lose) => { return Awaited((lose, false)); }),
+            Awaited(((link) => { return link.Write([0xE0, 0x01, 0x8E]); }, true))]);
     }
 
     /// <summary>Settles a stop of its MQTT link asked again with the one under way, its start refused meanwhile.</summary>
     [Fact]
     public async Task Settles_a_stop_of_its_MQTT_link_asked_again_with_the_one_under_way_its_start_refused_meanwhile()
     {
-        // its stop asked again, or its dispose
-        static Task Again((MqttBrokerAdapter Adapter, bool IsDisposed) asked)
+        static async Task Refused(MqttBrokerAdapter adapter)
         {
-            return asked.IsDisposed ? asked.Adapter.DisposeAsync().AsTask() : asked.Adapter.Stop();
-        }
-
-        static async Task Refused((MqttBrokerAdapter Adapter, bool IsDisposed) asked)
-        {
-            var refusal = await FailureOf(() =>
+            Assert.Equal("the link of ada is up already", Assert.IsType<InvalidOperationException>(await FailureOf(() =>
             {
-                return asked.Adapter.Start();
-            });
-
-            if (asked.IsDisposed)
-            {
-                Assert.IsType<ObjectDisposedException>(refusal);
-            }
-            else
-            {
-                Assert.Equal("the link of ada is up already", Assert.IsType<InvalidOperationException>(refusal).Message);
-            }
+                return adapter.Start();
+            })).Message);
         }
 
         static MqttBrokerAdapterOptions AtMostOnce(MqttBrokerAdapterOptions options)
@@ -3216,7 +3613,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             return options with { Delivery = BrokerDelivery.AtMostOnce, ConnectTimeout = TimeSpan.FromSeconds(30) };
         }
 
-        async Task Unwritten(bool isDisposed)
+        async Task Unwritten()
         {
             var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
             await using var own = await LinkedTo((options) =>
@@ -3228,8 +3625,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             var stopping = own.Adapter.Stop();
 
             await clock.Advance(TimeSpan.FromMilliseconds(500));
-            var again = Again((own.Adapter, isDisposed));
-            await Refused((own.Adapter, isDisposed));
+            var again = own.Adapter.Stop();
+            await Refused(own.Adapter);
             await clock.Advance(TimeSpan.FromMilliseconds(499));
             await StillPending(Task.WhenAny(stopping, again));
 
@@ -3243,57 +3640,45 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             Assert.Empty(own.Downs);
         }
 
-        async Task Written(bool isDisposed)
+        async Task Written()
         {
             await using var own = await LinkedTo(AtMostOnce);
             var stopping = own.Adapter.Stop();
 
             await own.Link.Closed.WaitAsync(Patience, Cancelled);
             Assert.IsType<MqttDisconnectPacket>(own.Link.Packets[^1]);
-            var again = Again((own.Adapter, isDisposed));
-            await Refused((own.Adapter, isDisposed));
+            var again = own.Adapter.Stop();
+            await Refused(own.Adapter);
             await StillPending(Task.WhenAny(stopping, again));
 
             own.Link.EndWriting();
             await Task.WhenAll(stopping, again).WaitAsync(AtOnce, Cancelled);
             Assert.Empty(own.Downs);
 
-            if (!isDisposed)
-            {
-                await LinkUp((own.Adapter, own.Script));
-                Assert.True(own.Adapter.IsLinked);
-            }
+            await LinkUp((own.Adapter, own.Script));
+            Assert.True(own.Adapter.IsLinked);
         }
 
-        async Task OverWebSocket(bool isDisposed)
+        async Task OverWebSocket()
         {
             await using var own = await WebSocketLinkOf(AtMostOnce);
             var stopping = own.Adapter.Stop();
 
             Assert.Equal((2, "E0020000"), await NextFrameOf(own.Stream));
             Assert.Equal((8, "03E8"), await NextFrameOf(own.Stream));
-            var again = Again((own.Adapter, isDisposed));
-            await Refused((own.Adapter, isDisposed));
+            var again = own.Adapter.Stop();
+            await Refused(own.Adapter);
             await StillPending(Task.WhenAny(stopping, again));
 
             await own.Close((1000, ""));
             await Task.WhenAll(stopping, again).WaitAsync(AtOnce, Cancelled);
             Assert.Empty(own.Downs);
 
-            if (!isDisposed)
-            {
-                using var next = await LinkedOf((own.Adapter, own.Listener));
-                Assert.True(own.Adapter.IsLinked);
-            }
+            using var next = await LinkedOf((own.Adapter, own.Listener));
+            Assert.True(own.Adapter.IsLinked);
         }
 
-        await Task.WhenAll(
-            Unwritten(isDisposed: false),
-            Written(isDisposed: false),
-            OverWebSocket(isDisposed: false),
-            Unwritten(isDisposed: true),
-            Written(isDisposed: true),
-            OverWebSocket(isDisposed: true));
+        await Task.WhenAll(Unwritten(), Written(), OverWebSocket());
     }
 
     /// <summary>Loses its MQTT link where a write of its fails and nothing it reads tells that end.</summary>
@@ -3334,6 +3719,697 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         })).Message);
         Assert.Equal([new BrokerDown()], own.Downs);
         Assert.False(own.Adapter.IsLinked);
+    }
+
+    /// <summary>Loses its MQTT link where a PUBCOMP of its library's or a PUBACK fails and nothing it reads tells that end.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Loses_its_MQTT_link_where_a_PUBCOMP_of_its_library_s_or_a_PUBACK_fails_and_nothing_it_reads_tells_that_end(bool isCompleting)
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var connectTimeout = TimeSpan.FromMilliseconds(500);
+        await using var own = await LinkedTo((options) =>
+        {
+            return options with { ConnectTimeout = connectTimeout, Platform = clock };
+        });
+        var link = FieldOf<object>(own.Adapter, "_link");
+        var streams = Assert.IsType<RacingStreamProvider>(link.GetType().GetProperty("Streams")?.GetValue(link));
+
+        // * each write of its connection fails from here, and each read goes on
+        Assert.NotNull(streams.Connected);
+        streams.Connected.Seal();
+
+        if (isCompleting)
+        {
+            await own.Link.Write([0x62, 0x02, 0x00, 0x07]);
+        }
+        else
+        {
+            await own.Link.Send(PublishOf((string.Join('/', Inbox), [7], 8)));
+            await Until(() => { return !own.Messages.IsEmpty; });
+            Assert.Single(own.Messages).Settle();
+        }
+
+        Assert.Contains(connectTimeout, await clock.UntilArmed(connectTimeout, Patience));
+        await clock.Advance(connectTimeout - TimeSpan.FromMilliseconds(1));
+
+        var handed = own.Messages.Count;
+
+        await own.Link.Send(PublishOf((string.Join('/', Inbox), [7], 9)));
+        await Until(() => { return own.Messages.Count > handed; });
+        Assert.Empty(own.Downs);
+
+        await clock.Advance(TimeSpan.FromMilliseconds(1));
+        await Until(() => { return !own.Downs.IsEmpty; }, AtOnce);
+        Assert.Equal([new BrokerDown()], own.Downs);
+        Assert.False(own.Adapter.IsLinked);
+    }
+
+    /// <summary>Loses its MQTT link, or ends its stop, on a PUBREL of a Packet Identifier of 0, which no PUBCOMP answers.</summary>
+    [Fact]
+    public async Task Loses_its_MQTT_link_or_ends_its_stop_on_a_PUBREL_of_a_Packet_Identifier_of_0_no_DISCONNECT_spec_15_29()
+    {
+        // * its link up; its stop waiting for a message to be settled; a write its broker leaves unread;
+        // and a stop's DISCONNECT asked behind that write
+        foreach (var when in new[] { "up", "settling", "unread", "asked" })
+        {
+            await using var own = await LinkedTo((options) =>
+            {
+                return options with { Delivery = when is "unread" or "asked" ? BrokerDelivery.AtMostOnce : options.Delivery };
+            });
+            var stopping = Task.CompletedTask;
+            Task unwritten = Task.CompletedTask;
+            var isStopping = when is "settling" or "asked";
+
+            if (when == "settling")
+            {
+                await own.Link.Send(PublishOf((string.Join('/', Inbox), [7], 9)));
+                await Until(() => { return !own.Messages.IsEmpty; });
+            }
+            else if (when is "unread" or "asked")
+            {
+                own.Link.Pause();
+                (_, unwritten) = await StalledOf(own.Adapter);
+            }
+
+            if (isStopping)
+            {
+                stopping = own.Adapter.Stop();
+                await StillPending(stopping);
+            }
+
+            var handedOn = own.Messages.Count;
+
+            // * a PUBLISH to its inbox behind it in one write, never handed on
+            await own.Link.Write([0x62, 0x02, 0x00, 0x00, .. EncodedOf(PublishOf((string.Join('/', Inbox), [7], 10)))]);
+            await stopping.WaitAsync(AtOnce, Cancelled);
+            await Until(() => { return isStopping || !own.Downs.IsEmpty; }, AtOnce);
+            Assert.False(own.Adapter.IsLinked);
+            own.Link.Resume();
+            await own.Link.Closed.WaitAsync(Patience, Cancelled);
+            Assert.True(await own.Link.IsClosedWithin(AtOnce));
+
+            if (when == "unread")
+            {
+                Assert.Equal("the link of ada went down: its broker sent a malformed packet: a Packet Identifier of 0", Assert.IsType<IOException>(await FailureOf(() => { return unwritten; })).Message);
+            }
+
+            await Task.WhenAny(unwritten).WaitAsync(Patience, Cancelled);
+            Assert.Equal(isStopping ? [] : [new BrokerDown()], own.Downs);
+            Assert.Equal(handedOn, own.Messages.Count);
+            Assert.All(own.Link.Packets, (packet) =>
+            {
+                Assert.True(packet is MqttConnectPacket or MqttPublishPacket, $"{packet}");
+            });
+        }
+    }
+
+    /// <summary>Refuses what is asked of a link MQTTnet knows down once that link's down is told, never before.</summary>
+    [Fact]
+    public async Task Refuses_what_is_asked_of_a_link_its_library_knows_down_once_its_down_is_told_spec_15_24()
+    {
+        HeldConnectedClient? held = null;
+        await using var own = await LinkedTo((options) =>
+        {
+            return options with
+            {
+                ClientOf = (client) =>
+                {
+                    return held = new HeldConnectedClient(client);
+                },
+            };
+        });
+
+        Assert.NotNull(held);
+        held.IsKnownDown = true;
+
+        Task[] asked = [own.Adapter.Subscribe(["bead", "s", "echo"]), own.Adapter.Unsubscribe(["bead", "s", "echo"]), own.Adapter.Publish(PublicationOf((0, 16)))];
+
+        foreach (var asking in asked)
+        {
+            await StillPending(asking);
+        }
+
+        Assert.Empty(own.Downs);
+        own.Link.Cut();
+
+        foreach (var asking in asked)
+        {
+            var failure = await FailureOf(() =>
+            {
+                return asking;
+            });
+
+            Assert.Equal("the link of ada is not up", Assert.IsType<InvalidOperationException>(failure).Message);
+            Assert.Equal([new BrokerDown()], own.Downs);
+        }
+    }
+
+    /// <summary>Fails what is asked of a link MQTTnet knows down, its end never told, and tells that link down, within its connect timeout.</summary>
+    [Fact]
+    public async Task Fails_what_is_asked_of_a_link_its_library_knows_down_whose_end_it_never_tells_within_its_connectTimeout_that_link_told_down_spec_15_24()
+    {
+        HeldConnectedClient? held = null;
+        await using var own = await LinkedTo((options) =>
+        {
+            return options with
+            {
+                ConnectTimeout = TimeSpan.FromMilliseconds(500),
+                ClientOf = (client) =>
+                {
+                    return held = new HeldConnectedClient(client);
+                },
+            };
+        });
+
+        Assert.NotNull(held);
+        held.IsKnownDown = true;
+
+        Task[] asked = [own.Adapter.Subscribe(["bead", "s", "echo"]), own.Adapter.Unsubscribe(["bead", "s", "echo"]), own.Adapter.Publish(PublicationOf((0, 16)))];
+
+        foreach (var asking in asked)
+        {
+            var failure = await FailureOf(() =>
+            {
+                return asking;
+            });
+
+            Assert.Equal("the link of ada is not up", Assert.IsType<InvalidOperationException>(failure).Message);
+        }
+
+        Assert.Equal([new BrokerDown()], own.Downs);
+        Assert.False(own.Adapter.IsLinked);
+    }
+
+    /// <summary>Takes what is asked of a link from the time it says it is up, MQTTnet's connect not returned yet.</summary>
+    [Fact]
+    public async Task Takes_what_is_asked_of_a_link_from_the_time_it_says_it_is_up_its_library_still_connecting_spec_15_24()
+    {
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var adapter = AdapterOf((options) =>
+        {
+            return options with
+            {
+                ClientOf = (client) =>
+                {
+                    return new HeldConnectedClient(client) { Connecting = released.Task };
+                },
+            };
+        });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var starting = adapter.Start();
+        var link = await _script.Link();
+
+        await link.Send(ScriptedLink.ConnAck());
+        await Until(() =>
+        {
+            return adapter.IsLinked;
+        });
+
+        var subscribing = adapter.Subscribe(Name);
+
+        await StillPending(subscribing);
+        released.SetResult();
+        await SubAckOf((link, 1));
+        await subscribing.WaitAsync(Patience, Cancelled);
+        await starting.WaitAsync(Patience, Cancelled);
+        await adapter.Stop().WaitAsync(Patience, Cancelled);
+    }
+
+    /// <summary>Fails the start of a name its broker refuses as it ends the link, however it says so.</summary>
+    [Fact]
+    public async Task Fails_a_start_whose_name_its_MQTT_broker_refuses_as_it_ends_the_link_by_a_SUBACK_of_0x87_a_DISCONNECT_of_0x87_or_both_at_once_and_links_again_without_it_spec_15_21_15_27()
+    {
+        foreach (var (isAcknowledged, isDisconnected) in RefusingBroker.Endings)
+        {
+            foreach (var isRefusedFirst in new[] { false, true })
+            {
+                await using var refusing = new RefusingBroker((isAcknowledged, isDisconnected), 1);
+                await using var participant = ParticipantOf(refusing);
+                var reported = new ConcurrentQueue<string>();
+
+                string[] names = isRefusedFirst ? ["admin", "interop"] : ["interop", "admin"];
+
+                // ! both begun from one turn, so that their names are asked in this order
+                var starts = await participant.Scheduler.Run(() =>
+                {
+                    return Task.FromResult(names.Select((name) =>
+                    {
+                        var server = participant.Server(new BrokerTransportServerOptions { Names = [name] });
+
+                        server.Error += (reason, _) =>
+                        {
+                            reported.Enqueue(reason.Message);
+                        };
+
+                        return server.Start();
+                    }).ToList());
+                });
+                var failures = new List<string?>();
+
+                foreach (var start in starts)
+                {
+                    failures.Add((await Record.ExceptionAsync(() =>
+                    {
+                        return start.WaitAsync(Patience, Cancelled);
+                    }))?.Message);
+                }
+
+                // * a DISCONNECT names no subscription: alone, it refuses each one it leaves unanswered
+                var isEachRefused = isRefusedFirst && !isAcknowledged;
+                var refused = isEachRefused
+                    ? "the broker of ada refused one of the 2 subscriptions it left unanswered, bead/s/admin among them: DISCONNECT 0x87, Not authorized"
+                    : $"the broker of ada refused the subscription to bead/s/admin: {(isAcknowledged ? "0x87" : "DISCONNECT 0x87, Not authorized")}";
+                var permitted = isEachRefused ? "the broker of ada refused one of the 2 subscriptions it left unanswered, bead/s/interop among them: DISCONNECT 0x87, Not authorized" : null;
+
+                Assert.Equal(isRefusedFirst ? [refused, permitted] : [permitted, refused], failures);
+                await Until(() =>
+                {
+                    return refusing.Links.Count == 2 && participant.IsLinked;
+                });
+                Assert.Empty(reported);
+                Assert.Equal(isEachRefused ? [] : ["interop"], participant.Names);
+            }
+        }
+    }
+
+    /// <summary>Asks a started server's refused name again at each link, however its broker says no.</summary>
+    [Fact]
+    public async Task Asks_again_at_each_link_a_name_its_MQTT_broker_refuses_a_started_server_as_it_ends_the_link_by_a_SUBACK_of_0x87_a_DISCONNECT_of_0x87_or_both_at_once_and_serves_it_once_granted_spec_15_21_15_27()
+    {
+        foreach (var (isAcknowledged, isDisconnected) in RefusingBroker.Endings)
+        {
+            await using var refusing = new RefusingBroker((isAcknowledged, isDisconnected), 0);
+            await using var participant = ParticipantOf(refusing);
+            var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop", "admin"] });
+            var reported = new ConcurrentQueue<string>();
+
+            server.Error += (reason, _) =>
+            {
+                reported.Enqueue(reason.Message);
+            };
+            await server.Start().WaitAsync(Patience, Cancelled);
+            refusing.Refuse(2);
+            Assert.Single(refusing.Links).Cut();
+            await Until(() =>
+            {
+                return participant.Names.Count == 2 && refusing.Links.Count == 4 && participant.IsLinked;
+            });
+
+            var refusal = $"the name admin is not served: the broker of ada refused the subscription to bead/s/admin: {(isAcknowledged ? "0x87" : "DISCONNECT 0x87, Not authorized")}";
+
+            Assert.Equal([refusal, refusal], reported);
+        }
+    }
+
+    /// <summary>Reports a DISCONNECT that leaves several names unanswered once on each server, never once a name.</summary>
+    [Fact]
+    public async Task Reports_once_on_each_server_a_DISCONNECT_of_0x87_that_leaves_several_of_its_names_unanswered_naming_how_many_spec_15_21_15_27()
+    {
+        await using var refusing = new RefusingBroker((false, true), 0) { Refused = ["admin", "interop", "echo", "other"] };
+        await using var participant = ParticipantOf(refusing);
+        var reported = new List<ConcurrentQueue<string>>();
+
+        foreach (var names in new string[][] { ["admin", "interop", "echo"], ["other"] })
+        {
+            var server = participant.Server(new BrokerTransportServerOptions { Names = names });
+            var words = new ConcurrentQueue<string>();
+
+            server.Error += (reason, _) =>
+            {
+                words.Enqueue(reason.Message);
+            };
+            reported.Add(words);
+            await server.Start().WaitAsync(Patience, Cancelled);
+        }
+
+        refusing.Refuse(2);
+        Assert.Single(refusing.Links).Cut();
+        await Until(() =>
+        {
+            return participant.Names.Count == 4 && refusing.Links.Count == 4 && participant.IsLinked;
+        });
+
+        static string RefusalOf(string name)
+        {
+            return $"the name {name} is not served: the broker of ada refused one of the 4 subscriptions it left unanswered, bead/s/{name} among them: DISCONNECT 0x87, Not authorized";
+        }
+
+        // * by whichever of its names it hears refused first
+        Assert.Equal(2, reported[0].Count);
+        Assert.All(reported[0], (words) =>
+        {
+            Assert.Contains(words, new[] { RefusalOf("admin"), RefusalOf("interop"), RefusalOf("echo") });
+        });
+        Assert.Equal([RefusalOf("other"), RefusalOf("other")], reported[1]);
+    }
+
+    /// <summary>Takes a DISCONNECT that may refuse a publication for a loss, which refuses no name.</summary>
+    [Fact]
+    public async Task Refuses_no_name_by_a_DISCONNECT_of_0x87_that_may_refuse_a_publication_unanswered_refused_just_before_by_its_PUBACK_or_of_QoS_0_and_serves_each_at_its_next_link_spec_15_21_15_27()
+    {
+        foreach (var (isAcknowledged, delivery) in new[] { (false, BrokerDelivery.AtLeastOnce), (true, BrokerDelivery.AtLeastOnce), (false, BrokerDelivery.AtMostOnce) })
+        {
+            await using var script = MqttScript.Start();
+            await using var participant = new BrokerParticipant(new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, Delivery = delivery }), new BrokerParticipantOptions
+            {
+                Heartbeat = Timeout.InfiniteTimeSpan,
+                Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.FromMilliseconds(50)) },
+            });
+            var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+            var reported = new ConcurrentQueue<string>();
+
+            server.Error += (reason, _) =>
+            {
+                reported.Enqueue(reason.Message);
+            };
+
+            var linking = participant.Start();
+            var first = await script.Link();
+
+            await first.Send(ScriptedLink.ConnAck());
+            await SubAckOf((first, 1));
+            await linking.WaitAsync(Patience, Cancelled);
+
+            // * an OPEN to a name it may not reach, ahead of its own name's SUBSCRIBE
+            await using var client = participant.Client();
+            var connecting = Record.ExceptionAsync(() =>
+            {
+                return client.Connect(new BrokerTransportClientConnectOptions { Server = "forbidden", CancellationToken = Cancelled });
+            });
+            var identifier = (await first.Next<MqttPublishPacket>()).PacketIdentifier;
+            var starting = server.Start();
+
+            await first.Next<MqttSubscribePacket>();
+
+            byte[] acknowledged = isAcknowledged ? [0x40, 3, (byte)(identifier >> 8), (byte)identifier, 0x87] : [];
+
+            await first.Write([.. acknowledged, 0xE0, 2, 0x87, 0]);
+            first.EndWriting();
+            await starting.WaitAsync(Patience, Cancelled);
+            Assert.NotNull(await connecting.AsTask().WaitAsync(Patience, Cancelled));
+
+            var second = await script.Link();
+
+            await second.Send(ScriptedLink.ConnAck());
+            await SubAckOf((second, 1));
+            await SubAckOf((second, 1));
+            await Until(() =>
+            {
+                return participant.IsLinked;
+            });
+            Assert.Equal(["interop"], participant.Names);
+            Assert.Empty(reported);
+        }
+    }
+
+    /// <summary>Takes a DISCONNECT for the refusal of the name left unanswered, whatever was published behind its SUBSCRIBE.</summary>
+    [Fact]
+    public async Task Refuses_a_name_by_a_DISCONNECT_of_0x87_whatever_its_participant_published_behind_its_SUBSCRIBE_spec_15_21_15_27()
+    {
+        foreach (var delivery in new[] { BrokerDelivery.AtLeastOnce, BrokerDelivery.AtMostOnce })
+        {
+            await using var script = MqttScript.Start();
+            await using var participant = new BrokerParticipant(new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, Delivery = delivery }), new BrokerParticipantOptions
+            {
+                Heartbeat = Timeout.InfiniteTimeSpan,
+                Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.FromMilliseconds(50)) },
+            });
+            var starting = participant.Server(new BrokerTransportServerOptions { Names = ["admin"] }).Start();
+            var first = await script.Link();
+
+            await first.Send(ScriptedLink.ConnAck());
+            await SubAckOf((first, 1));
+            await first.Next<MqttSubscribePacket>();
+
+            await using var client = participant.Client();
+            var connecting = Record.ExceptionAsync(() =>
+            {
+                return client.Connect(new BrokerTransportClientConnectOptions { Server = "elsewhere", CancellationToken = Cancelled });
+            });
+
+            await first.Next<MqttPublishPacket>();
+            await first.Write([0xE0, 2, 0x87, 0]);
+            first.EndWriting();
+
+            var refused = await Record.ExceptionAsync(() =>
+            {
+                return starting.WaitAsync(Patience, Cancelled);
+            });
+
+            Assert.Equal("the broker of ada refused the subscription to bead/s/admin: DISCONNECT 0x87, Not authorized", refused?.Message);
+            Assert.NotNull(await connecting.AsTask().WaitAsync(Patience, Cancelled));
+
+            var second = await script.Link();
+
+            await second.Send(ScriptedLink.ConnAck());
+            await SubAckOf((second, 1));
+            await Until(() =>
+            {
+                return participant.IsLinked;
+            });
+            Assert.Empty(participant.Names);
+        }
+    }
+
+    /// <summary>Links again at a start behind a stop, both asked while its last link's down is told to another listener.</summary>
+    [Fact]
+    public async Task Stays_linked_at_a_start_behind_a_stop_asked_while_its_last_link_s_down_is_being_told_spec_15_24()
+    {
+        var adapter = AdapterOf();
+        var heard = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var told = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var returned = new ManualResetEventSlim();
+
+        // * one of the application's own, heard ahead of its participant's, which takes its time
+        adapter.Down += (_) =>
+        {
+            heard.TrySetResult();
+            returned.Wait(TimeSpan.FromMilliseconds(500));
+        };
+
+        await using var participant = new BrokerParticipant(adapter, new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan });
+
+        // * heard behind its participant's: that down was told to it
+        adapter.Down += (_) =>
+        {
+            told.TrySetResult();
+        };
+
+        var starting = participant.Start();
+        var first = await _script.Link();
+
+        await first.Send(ScriptedLink.ConnAck());
+        await SubAckOf((first, 1));
+        await starting.WaitAsync(Patience, Cancelled);
+        first.Cut();
+        await heard.Task.WaitAsync(Patience, Cancelled);
+        await participant.Stop().WaitAsync(Patience, Cancelled);
+
+        var again = participant.Start();
+        var second = await _script.Link();
+
+        await second.Send(ScriptedLink.ConnAck());
+        await SubAckOf((second, 1));
+        await again.WaitAsync(Patience, Cancelled);
+        returned.Set();
+        await told.Task.WaitAsync(Patience, Cancelled);
+        await Task.Delay(300, Cancelled);
+        Assert.Equal((true, true), (participant.IsLinked, adapter.IsLinked));
+    }
+
+    /// <summary>Tells its down to each listener, so that its participant links again though one ahead of it throws.</summary>
+    [Fact]
+    public async Task Tells_its_down_to_each_of_its_listeners_though_one_throws_its_participant_linked_again_spec_15_24()
+    {
+        var adapter = AdapterOf();
+
+        adapter.Down += (_) =>
+        {
+            throw new InvalidOperationException("a listener that throws");
+        };
+
+        await using var participant = new BrokerParticipant(adapter, new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan });
+        var starting = participant.Start();
+        var first = await _script.Link();
+
+        await first.Send(ScriptedLink.ConnAck());
+        await SubAckOf((first, 1));
+        await starting.WaitAsync(Patience, Cancelled);
+        first.Cut();
+
+        var second = await _script.Link();
+
+        await second.Send(ScriptedLink.ConnAck());
+        await SubAckOf((second, 1));
+        await Until(() =>
+        {
+            return participant.IsLinked;
+        });
+        Assert.Equal((true, true), (participant.IsLinked, adapter.IsLinked));
+    }
+
+    /// <summary>Takes a DISCONNECT behind answered publications for the refusal of the name left unanswered.</summary>
+    [Fact]
+    public async Task Refuses_a_name_by_a_DISCONNECT_of_0x87_once_each_publication_before_it_was_answered_by_a_PUBACK_of_two_bytes_of_three_or_of_another_failure_spec_15_21_15_27()
+    {
+        // * each PUBACK's Reason Code, none where it is of two bytes; the last refused a publication, and
+        // another was taken since
+        foreach (var codes in new byte?[][] { [null], [0x00], [0x97], [0x87, 0x00] })
+        {
+            await using var script = MqttScript.Start();
+            await using var participant = new BrokerParticipant(new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri }), new BrokerParticipantOptions
+            {
+                Heartbeat = Timeout.InfiniteTimeSpan,
+                Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.FromMilliseconds(50)) },
+            });
+            var permitted = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+            var refused = participant.Server(new BrokerTransportServerOptions { Names = ["admin"] });
+            var reported = new ConcurrentQueue<string>();
+
+            foreach (var server in new[] { permitted, refused })
+            {
+                server.Error += (reason, _) =>
+                {
+                    reported.Enqueue(reason.Message);
+                };
+            }
+
+            var starting = permitted.Start();
+            var first = await script.Link();
+
+            await first.Send(ScriptedLink.ConnAck());
+            await SubAckOf((first, 1));
+            await SubAckOf((first, 1));
+            await starting.WaitAsync(Patience, Cancelled);
+
+            var connecting = new List<Task<Exception?>>();
+
+            foreach (var code in codes)
+            {
+                connecting.Add(Record.ExceptionAsync(() =>
+                {
+                    return participant.Client().Connect(new BrokerTransportClientConnectOptions { Server = "elsewhere", CancellationToken = Cancelled });
+                }).AsTask());
+
+                var identifier = (await first.Next<MqttPublishPacket>()).PacketIdentifier;
+                byte[] answered = [(byte)(identifier >> 8), (byte)identifier, .. code is { } told ? [told] : Array.Empty<byte>()];
+
+                await first.Write([0x40, (byte)answered.Length, .. answered]);
+            }
+
+            var failing = refused.Start();
+
+            await first.Next<MqttSubscribePacket>();
+            await first.Write([0xE0, 2, 0x87, 0]);
+            first.EndWriting();
+            Assert.Equal("the broker of ada refused the subscription to bead/s/admin: DISCONNECT 0x87, Not authorized", (await FailureOf(() =>
+            {
+                return failing.WaitAsync(Patience, Cancelled);
+            })).Message);
+            Assert.All(await Task.WhenAll(connecting).WaitAsync(Patience, Cancelled), Assert.NotNull);
+
+            var second = await script.Link();
+
+            await second.Send(ScriptedLink.ConnAck());
+            await SubAckOf((second, 1));
+            await SubAckOf((second, 1));
+            await Until(() =>
+            {
+                return participant.IsLinked;
+            });
+            Assert.Equal(["interop"], participant.Names);
+            Assert.Empty(reported);
+        }
+    }
+
+    /// <summary>Hears a refusal its broker wrote behind a message, whatever ends the WebSocket behind it.</summary>
+    [Fact]
+    public async Task Fails_a_start_whose_name_its_MQTT_broker_refuses_behind_a_message_over_a_WebSocket_it_closes_behind_that_refusal_spec_15_21_15_27()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        await using var participant = new BrokerParticipant(WebSocketAdapterOf(listener), new BrokerParticipantOptions
+        {
+            Heartbeat = Timeout.InfiniteTimeSpan,
+            Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.FromMilliseconds(50)) },
+        });
+        var starting = participant.Server(new BrokerTransportServerOptions { Names = ["admin"] }).Start();
+        using var upgraded = await UpgradedOf(listener);
+
+        await ReadOf<MqttConnectPacket>(upgraded.Broker);
+        await Sent(EncodedOf(ScriptedLink.ConnAck()));
+
+        var inbox = await ReadOf<MqttSubscribePacket>(upgraded.Broker);
+
+        await Sent(EncodedOf(new MqttSubAckPacket { PacketIdentifier = inbox.PacketIdentifier, ReasonCodes = [MqttSubscribeReasonCode.GrantedQoS1] }));
+
+        var name = await ReadOf<MqttSubscribePacket>(upgraded.Broker);
+
+        // * a PUBLISH of QoS 1 to its inbox, the refusal, then its close
+        await Sent(
+        [
+            .. EncodedOf(PublishOf((string.Join('/', Inbox), [2], 9))),
+            .. EncodedOf(new MqttSubAckPacket { PacketIdentifier = name.PacketIdentifier, ReasonCodes = [MqttSubscribeReasonCode.NotAuthorized] }),
+        ]);
+        await upgraded.Broker.CloseOutputAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, null, Cancelled);
+
+        Assert.Equal("the broker of ada refused the subscription to bead/s/admin: 0x87", (await FailureOf(() =>
+        {
+            return starting.WaitAsync(Patience, Cancelled);
+        })).Message);
+
+        Task Sent(byte[] bytes)
+        {
+            return upgraded.Broker.SendAsync(bytes, System.Net.WebSockets.WebSocketMessageType.Binary, true, Cancelled);
+        }
+    }
+
+    /// <summary>Lets a caller give up what it asked of a link MQTTnet knows down, its end not told yet.</summary>
+    [Fact]
+    public async Task Settles_what_is_asked_of_a_link_its_library_knows_down_as_its_caller_gives_it_up_never_once_its_connectTimeout_passed()
+    {
+        HeldConnectedClient? held = null;
+        await using var own = await LinkedTo((options) =>
+        {
+            return options with
+            {
+                ConnectTimeout = TimeSpan.FromMinutes(30),
+                ClientOf = (client) =>
+                {
+                    return held = new HeldConnectedClient(client);
+                },
+            };
+        });
+
+        Assert.NotNull(held);
+        held.IsKnownDown = true;
+
+        using var given = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        Task[] asked =
+        [
+            own.Adapter.Subscribe(["bead", "s", "echo"], new BrokerSubscription { CancellationToken = given.Token }),
+            own.Adapter.Publish(PublicationOf((0, 16)) with { CancellationToken = given.Token }),
+        ];
+
+        foreach (var asking in asked)
+        {
+            await StillPending(asking);
+        }
+
+        await given.CancelAsync();
+
+        foreach (var asking in asked)
+        {
+            Assert.IsAssignableFrom<OperationCanceledException>(await FailureOf(() =>
+            {
+                return asking.WaitAsync(Patience, Cancelled);
+            }));
+        }
+
+        Assert.Empty(own.Downs);
+        held.IsKnownDown = false;
     }
 
     /// <summary>Loses its MQTT link where a write is cancelled that its caller did not cancel, as a socket ended under it does.</summary>
@@ -3456,7 +4532,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener);
+        var adapter = WebSocketAdapterOf(listener);
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var starting = FailureOf(() => { return adapter.Start(); });
         using var upgraded = await UpgradedOf(listener);
@@ -3479,7 +4556,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener);
+        var adapter = WebSocketAdapterOf(listener);
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         using var upgraded = await LinkedOf((adapter, listener));
         var stream = upgraded.Peer.GetStream();
@@ -3513,10 +4591,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener, (options) =>
+        var adapter = WebSocketAdapterOf(listener, (options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromMilliseconds(300) };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var watch = Stopwatch.StartNew();
 
         async Task<TimeSpan> FailedAfter()
@@ -3547,7 +4626,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener);
+        var adapter = WebSocketAdapterOf(listener);
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         using var upgraded = await LinkedOf((adapter, listener));
         var stream = upgraded.Peer.GetStream();
@@ -3569,7 +4649,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener);
+        var adapter = WebSocketAdapterOf(listener);
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         using var upgraded = await LinkedOf((adapter, listener));
         var stream = upgraded.Peer.GetStream();
@@ -3586,13 +4667,14 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     /// <summary>Loses its link where its broker reads nothing under a steady flow at most once its Keep Alive counted from what was written.</summary>
-    [Fact(Skip = "divergence: a blocked writer gives no Keep Alive loss within five seconds")]
+    [Fact]
     public async Task Loses_its_link_where_its_broker_reads_nothing_under_a_steady_flow_at_most_once_its_Keep_Alive_counted_from_what_was_written()
     {
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { Delivery = BrokerDelivery.AtMostOnce, KeepAlive = TimeSpan.FromSeconds(1), ConnectTimeout = TimeSpan.FromMilliseconds(500) };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var link = await LinkUp((adapter, _script));
         var payload = new byte[1_048_576];
@@ -3608,7 +4690,6 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             while (downs.IsEmpty && started.Elapsed < Patience)
             {
                 publishing.Add(adapter.Publish(new BrokerPublication { Topic = Inbox, Payload = (byte[])[1] }));
-                // real I/O and MQTTnet's Keep Alive run on the platform's clock
                 await Task.Delay(200, Cancelled);
             }
             Assert.Equal([new BrokerDown()], downs);
@@ -3701,10 +4782,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Takes_a_publication_at_most_once_once_its_packet_is_written_holding_it_while_its_broker_reads_nothing()
     {
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { Delivery = BrokerDelivery.AtMostOnce };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var link = await LinkUp((adapter, _script));
         var payload = new byte[1_048_576];
         link.Pause();
@@ -3737,7 +4819,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        await using var adapter = WebSocketAdapterOf(listener);
+        var adapter = WebSocketAdapterOf(listener);
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var starting = adapter.Start();
         using var upgraded = await UpgradedOf(listener);
         var stream = upgraded.Peer.GetStream();
@@ -3762,10 +4845,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         foreach (var provider in providers)
         {
-            await using var adapter = AdapterOf((options) =>
+            var adapter = AdapterOf((options) =>
             {
                 return options with { Password = null, PasswordProvider = provider };
             });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var failure = Assert.IsType<IOException>(await FailureOf(() =>
             {
                 return adapter.Start();
@@ -3786,7 +4870,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     public async Task Connects_a_link_that_keeps_no_session_its_id_its_Client_Identifier_its_password_under_its_id_or_none_under_a_certificate_Topic_Alias_Maximum_0_its_Maximum_Packet_Size_and_its_Keep_Alive_spec_15_26()
     {
         var asked = 0;
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with
             {
@@ -3799,6 +4883,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var connect = (await LinkUp((adapter, _script))).Connect;
 
         Assert.Equal(
@@ -3816,12 +4901,13 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         // under a client certificate its broker ties to its id, over TLS: neither User Name nor Password
         await using (var secured = MqttScript.Start(Certificate.Value))
         {
-            await using var certified = new MqttBrokerAdapter(new MqttBrokerAdapterOptions
+            var certified = new MqttBrokerAdapter(new MqttBrokerAdapterOptions
             {
                 Id = Id,
                 Tls = CertifiedOf(true),
                 Uri = secured.Uri,
             });
+            await using var certifiedEnd = AdapterEnd.Of(certified);
             var bare = (await LinkUp((certified, secured))).Connect;
 
             Assert.Equal((Id, (string?)null, (byte[]?)null, true), (bare.ClientId, bare.Username, bare.Password, certified.IsSecure));
@@ -3833,13 +4919,14 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         {
             secured.IsTakingNoCertificate = true;
 
-            await using var trusting = new MqttBrokerAdapter(new MqttBrokerAdapterOptions
+            var trusting = new MqttBrokerAdapter(new MqttBrokerAdapterOptions
             {
                 Id = Id,
                 Password = Password,
                 Tls = new TlsOptions { Authorities = SelfSigned.Value.Pem },
                 Uri = secured.Uri,
             });
+            await using var trustingEnd = AdapterEnd.Of(trusting);
             var named = (await LinkUp((trusting, secured))).Connect;
 
             Assert.Equal((Id, Password, true), (named.Username, Encoding.UTF8.GetString(named.Password), trusting.IsSecure));
@@ -3861,7 +4948,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Fails_its_start_on_a_refusing_CONNACK_naming_its_code_and_its_MQTT_5_name()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
 
         foreach (var (code, name) in new (byte, string?)[]
@@ -3915,37 +5003,80 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         Assert.Empty(downs);
     }
 
-    // spec 15.26; MQTT-3.2.2-4
     [Fact]
-    public async Task Fails_its_start_on_a_CONNACK_whose_Session_Present_is_1_closing_its_network_connection_without_a_DISCONNECT()
+    public async Task Fails_its_start_on_a_CONNACK_whose_Session_Present_is_1_its_DISCONNECT_of_0x82_sent_before_it_closes_spec_15_26()
     {
-        await using var adapter = AdapterOf();
-        var (_, downs) = HeardOf(adapter);
+        // * a PUBLISH behind its CONNACK in one write, dropped
+        byte[] answer = [0x20, 0x03, 0x01, 0x00, 0x00, .. EncodedOf(PublishOf((string.Join('/', Inbox), [7], 9)))];
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var (messages, downs) = HeardOf(adapter);
         var starting = adapter.Start();
         var link = await _script.Link();
-        var answer = ScriptedLink.ConnAck();
 
-        answer.IsSessionPresent = true;
-        await link.Send(answer);
-        Assert.Contains("Session Present 1", (await FailureOf(() =>
-        {
-            return starting;
-        })).Message, StringComparison.Ordinal);
+        await link.Write(answer);
+        Assert.Contains("Session Present 1", (await FailureOf(() => { return starting; })).Message, StringComparison.Ordinal);
         Assert.False(adapter.IsLinked);
+        Assert.Equal(MqttDisconnectReasonCode.ProtocolError, (await link.Next<MqttDisconnectPacket>()).ReasonCode);
         await link.Closed.WaitAsync(Patience, Cancelled);
-        Assert.IsType<MqttConnectPacket>(Assert.Single(link.Packets));
+        Assert.False(link.IsReset);
+        Assert.Equal(2, link.Packets.Count);
         Assert.Empty(downs);
+        Assert.Empty(messages);
 
         await LinkUp((adapter, _script));
         Assert.True(adapter.IsLinked);
         await adapter.Stop();
         Assert.Empty(downs);
+
+        // * over a WebSocket, its close of 1000 behind its DISCONNECT
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var web = WebSocketAdapterOf(listener);
+        await using var webEnd = AdapterEnd.Of(web);
+        var opening = web.Start();
+        using var upgraded = await UpgradedOf(listener);
+        var stream = upgraded.Peer.GetStream();
+
+        await ConnectReadOf(upgraded.Broker);
+        await stream.WriteAsync(FrameOf(answer), Cancelled);
+        Assert.Contains("Session Present 1", (await FailureOf(() => { return opening; })).Message, StringComparison.Ordinal);
+        Assert.StartsWith("E0", (await NextFrameOf(stream))?.Payload, StringComparison.Ordinal);
+        Assert.Equal((8, "03E8"), await NextFrameOf(stream));
+        await stream.WriteAsync(CloseOf((1000, "")), Cancelled);
+        upgraded.Peer.Client.Shutdown(System.Net.Sockets.SocketShutdown.Send);
+        Assert.Empty(await FramesToEndOf(stream));
+    }
+
+    [Fact]
+    public async Task Ends_its_connection_five_seconds_after_its_start_failed_on_a_Session_Present_of_1_its_broker_silent_behind_its_DISCONNECT_spec_15_26()
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        await using var script = MqttScript.Start(options: new MqttScriptOptions { IsHalfOpen = true });
+        var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, Platform = clock });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var starting = adapter.Start();
+        var link = await script.Link();
+
+        await link.Write([0x20, 0x03, 0x01, 0x00, 0x00]);
+        await FailureOf(() => { return starting; });
+        await link.Closed.WaitAsync(Patience, Cancelled);
+        Assert.False(link.IsReset);
+        Assert.IsType<MqttDisconnectPacket>(link.Packets[^1]);
+        Assert.Contains(CloseBound, await clock.UntilArmed(CloseBound, Patience));
+
+        // * its broker's end still read, 1 ms before its bound
+        await clock.Advance(CloseBound - TimeSpan.FromMilliseconds(1));
+        Assert.False(await link.IsClosedWithin(Moment));
+        await clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.True(await link.IsClosedWithin(AtOnce));
     }
 
     [Fact]
     public async Task Fails_its_start_on_a_CONNACK_whose_Maximum_QoS_is_0_naming_it_spec_15_26()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var limited = ScriptedLink.ConnAck();
 
@@ -3955,7 +5086,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         var link = await _script.Link();
 
         await link.Send(limited);
-        Assert.Contains("Maximum QoS 0", (await FailureOf(() =>
+        Assert.Contains("the broker of ada says Maximum QoS 0, and its link is of QoS 1", (await FailureOf(() =>
         {
             return limiting;
         })).Message, StringComparison.Ordinal);
@@ -3976,10 +5107,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         })).Message, StringComparison.Ordinal);
 
         // and so does no CONNACK within connectTimeout
-        await using var waiting = AdapterOf((options) =>
+        var waiting = AdapterOf((options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromMilliseconds(200) };
         });
+        await using var waitingEnd = AdapterEnd.Of(waiting);
 
         Assert.Contains("no CONNACK within 200 ms", Assert.IsType<TimeoutException>(await FailureOf(() =>
         {
@@ -3996,10 +5128,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         foreach (var uri in new[] { $"mqtt://127.0.0.1:{port}", $"mqtts://127.0.0.1:{port}", $"ws://127.0.0.1:{port}/mqtt", $"wss://127.0.0.1:{port}/mqtt" })
         {
-            await using var adapter = AdapterOf((options) =>
+            var adapter = AdapterOf((options) =>
             {
                 return options with { Uri = new Uri(uri) };
             });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var (_, downs) = HeardOf(adapter);
 
             Assert.Contains("the link of ada ended before its CONNACK", Assert.IsType<IOException>(await FailureOf(() =>
@@ -4016,10 +5149,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         using var resolver = new StandInResolver();
         await using var listener = new HeadListener();
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { Uri = new Uri($"mqtt://bead-probe.localhost:{listener.Port}") };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
 
         // * its CONNECT reaches the listener, which answers nothing
         await FailureOf(() =>
@@ -4040,10 +5174,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         using var resolver = new StandInResolver();
         await using var listener = new HeadListener();
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { Uri = new Uri($"ws://bead-probe.localhost:{listener.Port}/mqtt") };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
 
         // * its upgrade reaches the listener, which answers nothing
         await FailureOf(() =>
@@ -4068,14 +5203,16 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         foreach (var host in new[] { "127.0.0.1.", "127.1" })
         {
             await using var listener = new HeadListener();
-            await using var tcp = AdapterOf((options) =>
+            var tcp = AdapterOf((options) =>
             {
                 return options with { Uri = new Uri($"mqtt://{host}:{listener.Port}") };
             });
-            await using var webSocket = AdapterOf((options) =>
+            await using var tcpEnd = AdapterEnd.Of(tcp);
+            var webSocket = AdapterOf((options) =>
             {
                 return options with { Uri = new Uri($"ws://{host}:{listener.Port}/mqtt") };
             });
+            await using var webSocketEnd = AdapterEnd.Of(webSocket);
 
             // * its CONNECT, then its upgrade, reach the listener on 127.0.0.1, which answers nothing
             await FailureOf(() =>
@@ -4130,10 +5267,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         foreach (var host in new[] { "bead-probe.localhost", "127.0.0.1" })
         {
             await using var listener = new HeadListener();
-            await using var adapter = AdapterOf((options) =>
+            var adapter = AdapterOf((options) =>
             {
                 return options with { Uri = new Uri($"ws://{host}:{listener.Port}/mqtt") };
             });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
 
             await FailureOf(() =>
             {
@@ -4154,12 +5292,13 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     public async Task Fails_its_start_over_TLS_where_its_broker_s_certificate_chains_to_no_authority_it_trusts()
     {
         await using var secured = MqttScript.Start(Certificate.Value);
-        await using var untrusting = new MqttBrokerAdapter(new MqttBrokerAdapterOptions
+        var untrusting = new MqttBrokerAdapter(new MqttBrokerAdapterOptions
         {
             Id = Id,
             Tls = CertifiedOf(false),
             Uri = secured.Uri,
         });
+        await using var untrustingEnd = AdapterEnd.Of(untrusting);
 
         Assert.Contains("the link of ada ended before its CONNACK", Assert.IsType<IOException>(await FailureOf(() =>
         {
@@ -4187,12 +5326,14 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
             secured.IsTakingNoCertificate = true;
 
-            await using var taken = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Tls = tls, Uri = new Uri($"mqtts://{named}:{secured.Uri.Port}") });
+            var taken = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Tls = tls, Uri = new Uri($"mqtts://{named}:{secured.Uri.Port}") });
+            await using var takenEnd = AdapterEnd.Of(taken);
 
             await LinkUp((taken, secured));
             await taken.Stop();
 
-            await using var refused = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Tls = tls, Uri = new Uri($"mqtts://{other}:{secured.Uri.Port}") });
+            var refused = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Tls = tls, Uri = new Uri($"mqtts://{other}:{secured.Uri.Port}") });
+            await using var refusedEnd = AdapterEnd.Of(refused);
 
             Assert.Contains("the link of ada ended before its CONNACK", Assert.IsType<IOException>(await FailureOf(() =>
             {
@@ -4217,10 +5358,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         // * the test kit's TLS front, under a leaf of the PKI's root, before a WebSocket answered by hand
         await using var front = TlsFront.Start(((IPEndPoint)listener.LocalEndpoint).Port, new TlsFrontOptions { IsRequiring = false, Serving = "named-server" });
-        await using var adapter = WebSocketAdapterOf(listener, (options) =>
+        var adapter = WebSocketAdapterOf(listener, (options) =>
         {
             return options with { Tls = new TlsOptions { Authorities = Pki.Read("root.pem") }, Uri = new Uri($"wss://localhost:{front.Port}/mqtt") };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var starting = adapter.Start();
         using var upgraded = await UpgradedOf(listener);
 
@@ -4229,6 +5371,87 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         await starting.WaitAsync(Patience, Cancelled);
         Assert.True(adapter.IsSecure);
         await StoppedOver((adapter, upgraded));
+    }
+
+    // spec 15.39; decision 0003
+    [Fact]
+    public async Task Presents_its_client_certificate_at_each_MQTT_link_and_holds_its_key_until_that_link_s_end_alone()
+    {
+        // * the script takes no link without a certificate
+        await using var secured = MqttScript.Start(Certificate.Value);
+        var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Tls = CertifiedOf(true), Uri = secured.Uri });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+
+        for (var link = 0; link < 3; link += 1)
+        {
+            await LinkUp((adapter, secured));
+            var key = KeyOf(adapter);
+
+            Assert.NotEqual(IntPtr.Zero, key.Handle);
+            await adapter.Stop().WaitAsync(Patience, Cancelled);
+            await LetGoOf(key);
+        }
+
+        // * and at its loss, whatever a listener of that loss throws
+        adapter.Down += (_) =>
+        {
+            throw new InvalidOperationException("a listener's own");
+        };
+
+        var lost = await LinkUp((adapter, secured));
+        var lostKey = KeyOf(adapter);
+
+        lost.Cut();
+        await LetGoOf(lostKey);
+
+        // * and at the end of a start stopped within its handshake, which its broker never answers
+        using var silent = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+
+        silent.Start();
+
+        foreach (var scheme in new[] { "mqtts", "wss" })
+        {
+            var stopped = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Tls = CertifiedOf(true), Uri = new Uri($"{scheme}://127.0.0.1:{((IPEndPoint)silent.LocalEndpoint).Port}/mqtt") });
+            await using var stoppedEnd = AdapterEnd.Of(stopped);
+            var starting = FailureOf(() => { return stopped.Start(); });
+            using var peer = await silent.AcceptTcpClientAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled);
+
+            Assert.NotEqual(0, await peer.GetStream().ReadAsync(new byte[1], Cancelled).AsTask().WaitAsync(Patience, Cancelled));
+            var held = KeyOf(stopped);
+
+            await stopped.Stop().WaitAsync(Patience, Cancelled);
+            Assert.IsType<IOException>(await starting);
+            await LetGoOf(held);
+        }
+    }
+
+    // spec 15.39
+    [Fact]
+    public async Task Presents_its_client_certificate_at_each_link_over_an_MQTT_WebSocket()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+
+        listener.Start();
+        await using var front = TlsFront.Start(((IPEndPoint)listener.LocalEndpoint).Port, new TlsFrontOptions { Serving = "named-server" });
+        var adapter = WebSocketAdapterOf(listener, (options) =>
+        {
+            return options with { Password = null, Tls = Pki.Client(), Uri = new Uri($"wss://localhost:{front.Port}/mqtt") };
+        });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+
+        for (var link = 0; link < 2; link += 1)
+        {
+            var starting = adapter.Start();
+            using var upgraded = await UpgradedOf(listener);
+
+            await ConnectReadOf(upgraded.Broker);
+            await upgraded.Broker.SendAsync(EncodedOf(ScriptedLink.ConnAck()), System.Net.WebSockets.WebSocketMessageType.Binary, true, Cancelled);
+            await starting.WaitAsync(Patience, Cancelled);
+            var key = KeyOf(adapter);
+
+            await StoppedOver((adapter, upgraded));
+            await LetGoOf(key);
+        }
     }
 
     // spec 13.4, 15.39; RFC 6066 §3: the platform's resolver stood in for, process-wide, as the broker's classes run alone
@@ -4249,7 +5472,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         // * the leaf names localhost alone, which the handshake checked
         await using (var front = TlsFront.Start(_script.Uri.Port, serving))
         {
-            await using var adapter = AdapterTo("localhost.", front.Port);
+            var adapter = AdapterTo("localhost.", front.Port);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
 
             await LinkUp((adapter, _script));
             await adapter.Stop();
@@ -4262,7 +5486,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         // callback refuses it, which names no reason, and the chain is the one taken above
         await using (var front = TlsFront.Start(_script.Uri.Port, serving))
         {
-            await using var adapter = AdapterTo("other.localhost.", front.Port);
+            var adapter = AdapterTo("other.localhost.", front.Port);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var refused = await FailureOf(() =>
             {
                 return adapter.Start();
@@ -4296,7 +5521,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         // * the leaf names localhost alone, which the handshake checked, and the upgrade's Host keeps the dot
         await using (var front = TlsFront.Start(((IPEndPoint)listener.LocalEndpoint).Port, serving))
         {
-            await using var adapter = AdapterTo("localhost.", front.Port);
+            var adapter = AdapterTo("localhost.", front.Port);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var starting = adapter.Start();
             using var upgraded = await UpgradedOf(listener);
 
@@ -4313,7 +5539,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         // * a name the leaf does not hold refused on it, no upgrade reaching the broker
         await using (var front = TlsFront.Start(((IPEndPoint)listener.LocalEndpoint).Port, serving))
         {
-            await using var adapter = AdapterTo("other.localhost.", front.Port);
+            var adapter = AdapterTo("other.localhost.", front.Port);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var refused = await FailureOf(() =>
             {
                 return adapter.Start();
@@ -4332,10 +5559,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Keeps_a_Server_Keep_Alive_shorter_than_its_own_a_PINGREQ_once_nothing_went_for_that_long_spec_15_26()
     {
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { KeepAlive = TimeSpan.FromSeconds(30) };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var answer = ScriptedLink.ConnAck();
 
         answer.ServerKeepAlive = 1;
@@ -4355,10 +5583,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         foreach (var server in new byte[] { 0, 3 })
         {
-            await using var adapter = AdapterOf((options) =>
+            var adapter = AdapterOf((options) =>
             {
                 return options with { KeepAlive = TimeSpan.FromSeconds(1) };
             });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var starting = adapter.Start();
             var link = await _script.Link();
 
@@ -4390,7 +5619,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         // first, then each failed in the loss's words, none in a refusal's
         {
             await using var script = MqttScript.Start();
-            await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, KeepAlive = TimeSpan.FromSeconds(1) });
+            var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, KeepAlive = TimeSpan.FromSeconds(1) });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var log = new ConcurrentQueue<string>();
 
             adapter.Down += (_) =>
@@ -4476,12 +5706,88 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Counts_its_first_Keep_Alive_from_its_CONNECT_however_long_its_CONNACK_takes_spec_15_26()
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var adapter = AdapterOf((options) =>
+        {
+            return options with { KeepAlive = TimeSpan.FromSeconds(2), Platform = clock };
+        });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var starting = adapter.Start();
+        var link = await _script.Link();
+
+        await Task.Delay(TimeSpan.FromMilliseconds(20), Cancelled);
+        await clock.Advance(TimeSpan.FromMilliseconds(1_500));
+        await link.Send(ScriptedLink.ConnAck());
+        await starting.WaitAsync(Patience, Cancelled);
+        await clock.Advance(TimeSpan.FromMilliseconds(499));
+        await Task.Delay(Moment, Cancelled);
+        Assert.Empty(link.PacketsOf<MqttPingReqPacket>());
+        await clock.Advance(TimeSpan.FromMilliseconds(1));
+        await link.Next<MqttPingReqPacket>(Patience);
+    }
+
+    [Fact]
+    public async Task Dates_its_Keep_Alive_from_the_last_packet_it_wrote_whatever_it_reads_and_takes_a_PINGRESP_alone_for_the_answer_to_its_PINGREQ_spec_15_26()
+    {
+        // * its own Keep Alive, then a shorter Server Keep Alive, the same timer
+        foreach (var (keepAlive, told) in new[] { (2, 0), (30, 2) })
+        {
+            var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+            var connAck = ScriptedLink.ConnAck();
+
+            connAck.ServerKeepAlive = (ushort)told;
+
+            await using var own = await LinkedTo((options) =>
+            {
+                return options with { Delivery = BrokerDelivery.AtMostOnce, KeepAlive = TimeSpan.FromSeconds(keepAlive), Platform = clock };
+            }, connAck);
+
+            Assert.Equal(keepAlive, own.Link.Connect.KeepAlivePeriod);
+
+            // * a publication each 1,500 ms, no answer to any: no PINGREQ
+            for (var index = 0; index < 4; index += 1)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(20), Cancelled);
+                await clock.Advance(TimeSpan.FromMilliseconds(1_500));
+                Assert.Equal(BrokerPublished.Taken, await own.Adapter.Publish(PublicationOf((index, 16))));
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(20), Cancelled);
+            await clock.Advance(TimeSpan.FromMilliseconds(1_999));
+            await Task.Delay(Moment, Cancelled);
+            Assert.Empty(own.Link.PacketsOf<MqttPingReqPacket>());
+
+            // * what it reads dates nothing: a message, then a PINGREQ 2,000 ms after its last write
+            await own.Link.Send(PublishOf((string.Join('/', Inbox), [7], 9)));
+            await Until(() => { return !own.Messages.IsEmpty; });
+            await clock.Advance(TimeSpan.FromMilliseconds(1));
+            await own.Link.Next<MqttPingReqPacket>(AtOnce);
+
+            // * a SUBACK is no PINGRESP
+            var subscribing = own.Adapter.Subscribe(Inbox);
+
+            await SubAckOf((own.Link, 1));
+            await subscribing.WaitAsync(Patience, Cancelled);
+            await clock.Advance(TimeSpan.FromMilliseconds(999));
+            await Task.Delay(Moment, Cancelled);
+            Assert.Empty(own.Downs);
+            await clock.Advance(TimeSpan.FromMilliseconds(1));
+            await Until(() => { return !own.Downs.IsEmpty; });
+            Assert.Equal([new BrokerDown()], own.Downs);
+            Assert.Empty(own.Link.PacketsOf<MqttDisconnectPacket>());
+        }
+    }
+
+    [Fact]
     public async Task Runs_a_Keep_Alive_under_a_second_as_its_CONNECT_announces_it_a_whole_second_rounded_up_spec_15_26()
     {
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { KeepAlive = TimeSpan.FromMilliseconds(200) };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var link = await LinkUp((adapter, _script));
         var watch = Stopwatch.StartNew();
@@ -4506,7 +5812,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Leaves_a_will_of_its_GONE_QoS_1_RETAIN_0_and_a_Will_Delay_Interval_of_0_and_stops_with_a_DISCONNECT_of_0x00_spec_15_26()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var gone = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Gone, Id = Id, Incarnation = UInt128.MaxValue / 3 });
         var link = await LinkUp((adapter, _script), (null, new BrokerPublication { Topic = ["bead", "d", Id], Payload = gone }));
         var connect = link.Connect;
@@ -4570,7 +5877,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Tells_its_link_taken_over_on_a_DISCONNECT_of_0x8E_and_lost_on_any_other_end_spec_15_26()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var first = await LinkUp((adapter, _script));
 
@@ -4605,28 +5913,39 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Tells_its_link_taken_over_on_a_DISCONNECT_of_0x8E_whatever_else_it_carries_a_Session_Expiry_Interval_among_it_spec_15_21()
     {
-        await using var adapter = AdapterOf();
-        var (_, downs) = HeardOf(adapter);
-        var link = await LinkUp((adapter, _script));
+        // * judged by its code alone, which its broker closes behind ([MQTT-3.14.4-2]): a Session Expiry
+        // Interval, which a broker never sends ([MQTT-3.14.2-2]), and a Reason String; a Property
+        // Length past its body; a property no DISCONNECT has; one twice; a Reason String that is no UTF-8
+        byte[][] behind =
+        [
+            [0x09, 0x11, 0x00, 0x00, 0x00, 0x00, 0x1F, 0x00, 0x01, (byte)'n'],
+            [0x05],
+            [0x02, 0x24, 0x01],
+            [0x0A, 0x11, 0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x00, 0x00, 0x00],
+            [0x05, 0x1F, 0x00, 0x02, 0xC3, 0x28],
+        ];
 
-        // * a DISCONNECT of 0x8E, its Session Expiry Interval of 0 and its Reason String "n", which a
-        // broker never sends together ([MQTT-3.14.2-2]) and which end its link all the same
-        // ([MQTT-3.14.4-2])
-        await link.Write([0xE0, 0x0B, 0x8E, 0x09, 0x11, 0x00, 0x00, 0x00, 0x00, 0x1F, 0x00, 0x01, (byte)'n']);
-        link.End();
-        await Until(() =>
+        foreach (var carried in behind)
         {
-            return !downs.IsEmpty;
-        });
-        Assert.Equal([new BrokerDown { IsTakenOver = true }], downs);
-        Assert.False(adapter.IsLinked);
-        Assert.IsType<MqttConnectPacket>(Assert.Single(link.Packets));
+            var adapter = AdapterOf();
+            await using var adapterEnd = AdapterEnd.Of(adapter);
+            var (_, downs) = HeardOf(adapter);
+            var link = await LinkUp((adapter, _script));
+
+            await link.Write([0xE0, (byte)(1 + carried.Length), 0x8E, .. carried]);
+            await Until(() => { return !downs.IsEmpty; }, AtOnce);
+            Assert.Equal([new BrokerDown { IsTakenOver = true }], downs);
+            Assert.False(adapter.IsLinked);
+            await link.Closed.WaitAsync(Patience, Cancelled);
+            Assert.IsType<MqttConnectPacket>(Assert.Single(link.Packets));
+        }
     }
 
     [Fact]
     public async Task Subscribes_at_QoS_1_No_Local_0_Retain_As_Published_0_and_Retain_Handling_2_a_group_as_its_shared_subscription_held_once_its_SUBACK_grants_QoS_1_refused_on_QoS_0_or_2_granted_its_filter_kept_and_on_0x80_or_more_spec_15_27()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var link = await LinkUp((adapter, _script));
         var subscribing = adapter.Subscribe(Inbox);
         var subscribe = await link.Next<MqttSubscribePacket>();
@@ -4681,7 +6000,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Lets_a_subscription_go_once_its_UNSUBACK_came_naming_the_topic_itself_where_it_held_none_and_refuses_it_on_a_code_of_0x80_or_more_spec_15_27()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var link = await LinkUp((adapter, _script));
 
         _script.IsHoldingUnsubscribes = true;
@@ -4729,10 +6049,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Fails_an_unsubscription_whose_UNSUBACK_has_not_come_within_connectTimeout_its_link_kept_and_no_will_gone_then_reads_the_late_UNSUBACK_spec_15_27()
     {
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromMilliseconds(300) };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var link = await LinkUp((adapter, _script));
         var subscribing = adapter.Subscribe(Name);
@@ -4797,7 +6118,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         // * granted late: read, holding nothing; its UNSUBSCRIBE's UNSUBACK lets it go, and its
         // stop lets go of nothing more
         {
-            await using var adapter = AdapterOf(oneSecond);
+            var adapter = AdapterOf(oneSecond);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var (_, downs) = HeardOf(adapter);
             var link = await LinkUp((adapter, _script));
 
@@ -4827,7 +6149,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         // * refused late, 0x87: nothing more told
         {
             const string Bob = "bead/d/bob";
-            await using var adapter = AdapterOf(oneSecond);
+            var adapter = AdapterOf(oneSecond);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var (_, downs) = HeardOf(adapter);
             var link = await LinkUp((adapter, _script));
             var (subscribe, unsubscribe) = await PastItsBound((adapter, link), ["bead", "d", "bob"]);
@@ -4858,7 +6181,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         // * asked again before the late UNSUBACK came: held, that UNSUBACK letting go only the
         // record its own UNSUBSCRIBE named, so that its stop lets the second go
         {
-            await using var adapter = AdapterOf(oneSecond);
+            var adapter = AdapterOf(oneSecond);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var link = await LinkUp((adapter, _script));
 
             _script.IsHoldingUnsubscribes = true;
@@ -4990,10 +6314,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         // * a SUBSCRIBE and its UNSUBSCRIBE never answered, then 65,535 QoS 1 PUBLISHes, each
         // acknowledged at once: none takes their identifiers
         {
-            await using var adapter = AdapterOf((options) =>
+            var adapter = AdapterOf((options) =>
             {
                 return options with { ConnectTimeout = TimeSpan.FromSeconds(1) };
             });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var link = await LinkUp((adapter, _script));
 
             _script.IsHoldingUnsubscribes = true;
@@ -5029,10 +6354,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         // * a Receive Maximum of 65,535, nothing answered: one SUBSCRIBE and 65,534 QoS 1 PUBLISHes
         // awaiting take every identifier, and a further subscription fails at once
         {
-            await using var adapter = AdapterOf((options) =>
+            var adapter = AdapterOf((options) =>
             {
                 return options with { ConnectTimeout = TimeSpan.FromSeconds(60) };
             });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var link = await LinkUp((adapter, _script), (ConnAckOf(65_535), null));
             var subscribing = adapter.Subscribe(Name);
 
@@ -5065,7 +6391,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Refuses_a_group_once_its_CONNACK_says_Shared_Subscription_Available_0_or_its_SUBACK_0x9E_spec_15_25()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var unshared = ScriptedLink.ConnAck();
 
         unshared.SharedSubscriptionAvailable = false;
@@ -5096,10 +6423,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         await adapter.Stop();
 
         // and an adapter told its broker offers none states it, and refuses one as asked
-        await using var none = AdapterOf((options) =>
+        var none = AdapterOf((options) =>
         {
             return options with { Groups = false };
         });
+        await using var noneEnd = AdapterEnd.Of(none);
 
         Assert.Equal((BrokerCapabilities)0, none.Capabilities & BrokerCapabilities.Groups);
         Assert.Equal(BrokerCapabilities.Groups, adapter.Capabilities & BrokerCapabilities.Groups);
@@ -5112,7 +6440,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Publishes_at_QoS_1_and_RETAIN_0_a_life_in_whole_seconds_rounded_up_where_one_is_asked_and_no_other_property_spec_15_28()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var link = await LinkUp((adapter, _script));
         byte[] payload = [1, 2, 3];
 
@@ -5137,10 +6466,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         await adapter.Stop();
 
         // at most once, each of QoS 0, which no PUBACK answers
-        await using var quick = AdapterOf((options) =>
+        var quick = AdapterOf((options) =>
         {
             return options with { Delivery = BrokerDelivery.AtMostOnce };
         });
+        await using var quickEnd = AdapterEnd.Of(quick);
         var quickLink = await LinkUp((quick, _script));
 
         Assert.Equal((BrokerDelivery.AtMostOnce, (BrokerCapabilities)0), (quick.Delivery, quick.Capabilities & BrokerCapabilities.NoSubscriber));
@@ -5155,7 +6485,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Holds_its_QoS_1_publications_to_its_CONNACK_s_Receive_Maximum_the_next_one_going_once_a_PUBACK_came_and_delays_no_other_packet_for_them_spec_15_28()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var answer = ScriptedLink.ConnAck();
 
         answer.ReceiveMaximum = 2;
@@ -5205,7 +6536,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Reads_a_PUBACK_of_0x00_or_of_none_as_taken_0x10_as_no_subscriber_and_0x80_or_more_as_refused_spec_15_28()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var link = await LinkUp((adapter, _script));
 
@@ -5249,7 +6581,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Refuses_a_publication_past_its_CONNACK_s_Maximum_Packet_Size_before_it_goes_spec_15_28()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var answer = ScriptedLink.ConnAck();
 
         answer.MaximumPacketSize = 1_024;
@@ -5277,7 +6610,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Refuses_as_it_is_asked_a_PUBLISH_or_a_SUBSCRIBE_to_a_topic_that_is_not_of_tokens_and_sends_neither()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
 
         // * refused first, its link not up: no word of its topic
         Assert.Equal("a publication to a topic that is not of tokens", Assert.IsType<ArgumentException>(await FailureOf(() =>
@@ -5333,7 +6667,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Reports_no_payload_room_where_its_CONNACK_s_Maximum_Packet_Size_cannot_hold_a_PUBLISH_to_the_topic_and_refuses_even_an_empty_publication_spec_15_28()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var answer = ScriptedLink.ConnAck();
 
         answer.MaximumPacketSize = 16;
@@ -5354,7 +6689,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Writes_1_byte_for_a_CONNACK_s_Maximum_Packet_Size_of_1()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var answer = ScriptedLink.ConnAck();
 
         answer.MaximumPacketSize = 1;
@@ -5370,7 +6706,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Tells_its_link_up_once_its_CONNACK_came_and_bounds_what_it_publishes_by_that_CONNACK_s_Maximum_Packet_Size_the_last_link_s_while_it_is_down_spec_15_30()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
 
         (bool, long?) Read()
         {
@@ -5415,7 +6752,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Hands_each_message_on_before_its_PUBACK_which_goes_once_it_is_settled_and_once_spec_15_29()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, _) = HeardOf(adapter);
         var link = await LinkUp((adapter, _script));
 
@@ -5463,7 +6801,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Drops_a_message_whose_RETAIN_is_1_acknowledging_it_spec_15_29()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         await using var participant = new BrokerParticipant(adapter, new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan });
         var errors = new ConcurrentQueue<Exception>();
 
@@ -5489,10 +6828,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Closes_its_link_no_DISCONNECT_on_a_packet_past_its_own_Maximum_Packet_Size_read_at_its_length_spec_15_29()
     {
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { MaximumPacketSize = 1_100 };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
 
         void Unanswered(ScriptedLink closed)
@@ -5546,10 +6886,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Writes_1_byte_for_its_own_Maximum_Packet_Size_of_1()
     {
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { MaximumPacketSize = 1 };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var starting = adapter.Start();
         var link = await _script.Link();
 
@@ -5565,7 +6906,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Loses_its_link_no_DISCONNECT_on_a_packet_its_client_cannot_read_spec_15_29()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         // * a PUBLISH to its inbox carrying a property MQTT 5 does not define, 0x7F, and a Remaining
         // Length still continuing at its fourth byte (MQTT 5.0 §2.2.2.2, §1.5.5)
@@ -5609,7 +6951,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Loses_its_link_no_DISCONNECT_on_an_acknowledgement_of_a_Reason_Code_under_0x80_its_table_does_not_name_or_of_a_count_of_codes_other_than_one_awaited_or_not_its_start_failed_before_its_CONNACK_spec_15_26_15_27_15_28_15_29()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
 
         // * a PUBLISH to its inbox behind each, in the same write, never handed on
@@ -5726,12 +7069,6 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             return [0x90, 0x06, .. id, 0x02, 0x7F, 0x00, 0x03];
         }));
 
-        // * a PUBACK of 0x01 whose reserved flags are set, which MQTTnet reads: judged by its code
-        await IsLostOn(("a PUBACK", Publishing), To<MqttPublishPacket>((id) =>
-        {
-            return [0x42, 0x03, .. id, 0x01];
-        }));
-
         // * no request awaiting it, an identifier its link never used
         foreach (byte[] unawaited in new byte[][] { [0xB0, 0x04, 0x77, 0x77, 0x00, 0x01], [0x40, 0x03, 0x77, 0x77, 0x01], [0x90, 0x05, 0x77, 0x77, 0x00, 0x01, 0x01], [0xB0, 0x03, 0x77, 0x77, 0x00] })
         {
@@ -5741,17 +7078,17 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             });
         }
 
-        // * before its CONNACK, an UNSUBACK of 0x01, then the CONNACK in the same write: its start
-        // fails, no down
+        // * before its CONNACK, an UNSUBACK of 0x01, then the CONNACK in the same write: another packet
+        // first, its code unread, no down
         var told = downs.Count;
         var starting = adapter.Start();
         var early = await _script.Link();
 
         await early.Write([0xB0, 0x04, 0x00, 0x01, 0x00, 0x01, 0x20, 0x03, 0x00, 0x00, 0x00]);
-        Assert.StartsWith("the link of ada went down: its broker sent an UNSUBACK ", Assert.IsType<IOException>(await FailureOf(() =>
+        Assert.Equal("the link of ada ended before its CONNACK: its broker sent another packet first", Assert.IsType<IOException>(await FailureOf(() =>
         {
             return starting;
-        })).Message, StringComparison.Ordinal);
+        })).Message);
         await early.Closed.WaitAsync(Patience, Cancelled);
         Assert.IsType<MqttConnectPacket>(Assert.Single(early.Packets));
         await Task.Delay(50, Cancelled);
@@ -5805,7 +7142,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             });
             Assert.Empty(up.Downs);
             Assert.False(up.Adapter.IsLinked);
-            await up.Adapter.DisposeAsync();
+            await up.Adapter.Stop();
         }
 
         // * in its let-go, a PUBLISH carrying property 0x7F
@@ -5915,7 +7252,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 return packet is MqttDisconnectPacket;
             });
             up.Client.IsHeld = false;
-            await up.Adapter.DisposeAsync();
+            await up.Adapter.Stop();
         }
 
         // * in its drain, no filter held: its publication's PUBACK awaited
@@ -5940,7 +7277,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Reads_an_acknowledgement_of_0x80_or_more_its_table_does_not_name_as_a_refusal_awaited_or_not_naming_its_code_its_link_kept_spec_15_27_15_28()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var link = await LinkUp((adapter, _script));
 
@@ -6006,75 +7344,129 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         Assert.Equal(["bead/i/ada", "bead/i/ada"], LetGoOf(link));
     }
 
-    // ! the tests of docs/support.md's row "What an MQTT 5 link lost on a packet its client cannot
-    // read hands on of what came before it in one read": each asserts what held 40 runs of 40, a
-    // PUBLISH before an UNSUBACK no request awaits handed on or not by the scheduler
     [Fact]
-    public async Task Hands_on_what_came_before_a_packet_its_client_cannot_read_in_one_read_as_far_as_its_side_does_spec_15_29()
+    public async Task Hands_on_what_came_before_a_packet_its_client_cannot_read_in_one_read_in_its_order_then_loses_its_link_spec_15_29()
     {
-        await using var adapter = AdapterOf();
-        var (messages, downs) = HeardOf(adapter);
-        byte[] property = [0x30, 0x0F, 0x00, 0x0A, .. Encoding.UTF8.GetBytes("bead/i/ada"), 0x02, 0x7F, 0x00];
+        // * an UNSUBACK of 0x01 no request awaits, judged at its inspector; a PUBLISH of property
+        // 0x7F, which MQTTnet refuses as it decodes it; a packet of type 0 and one past its Maximum
+        // Packet Size, its guard's; a PUBREL of a Packet Identifier of 0, judged as it is answered;
+        // and its connection's end
+        byte[][] unreadables =
+        [
+            [0xB0, 0x04, 0x77, 0x77, 0x00, 0x01],
+            [0x30, 0x0F, 0x00, 0x0A, .. Encoding.UTF8.GetBytes("bead/i/ada"), 0x02, 0x7F, 0x00],
+            [0x00, 0x00],
+            [0x30, 0x80, 0x80, 0x04],
+            [0x62, 0x02, 0x00, 0x00],
+            [],
+        ];
 
-        // in one write, a PUBACK of 0x00 to its publication and a PUBLISH to its inbox of the payload
-        // given, then what it cannot read: what its publication gave, nothing handed on after its down
-        async Task<BrokerPublished> Before((byte[] Unreadable, byte Payload) read)
+        foreach (var unreadable in unreadables)
         {
-            var link = await LinkUp((adapter, _script));
-            var told = downs.Count;
-            var publishing = adapter.Publish(new BrokerPublication { Topic = Name, Payload = (byte[])[1] });
-            var publish = await link.Next<MqttPublishPacket>();
-            var inbox = EncodedOf(PublishOf(("bead/i/ada", [read.Payload], 9)));
-
-            await link.Write([0x40, 0x03, .. IdentifierOf(publish.PacketIdentifier), 0x00, .. inbox, .. read.Unreadable]);
-            await link.Closed.WaitAsync(Patience, Cancelled);
-            await Until(() =>
+            await using var own = await LinkedTo((options) =>
             {
-                return downs.Count > told;
+                return options with { MaximumPacketSize = 2_048 };
             });
-            var handed = messages.Count;
+            var publishing = own.Adapter.Publish(PublicationOf((0, 16)));
+            var publish = await own.Link.Next<MqttPublishPacket>();
+            byte[] handed = [.. Enumerable.Range(0, 32).Select((index) => { return (byte)index; })];
+            var beside = handed.SelectMany((index) => { return EncodedOf(PublishOf((string.Join('/', Inbox), [index], (ushort)(index + 1)))); });
+            var heard = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            Assert.Equal(told + 1, downs.Count);
-            Assert.False(adapter.IsLinked);
+            own.Adapter.Down += (_) =>
+            {
+                heard.TrySetResult(own.Messages.Count);
+            };
+            // * the first one held a moment by its listener, those behind it still in MQTTnet's queue as
+            // what ends the link is read
+            own.Adapter.Message += (message) =>
+            {
+                if (message.Payload.Span[0] == 0)
+                {
+                    Thread.Sleep(Moment);
+                }
+            };
+            await own.Link.Write([0x40, 0x03, .. IdentifierOf(publish.PacketIdentifier), 0x00, .. beside, .. unreadable]);
 
-            var published = await publishing.WaitAsync(Patience, Cancelled);
+            if (unreadable.Length == 0)
+            {
+                own.Link.EndWriting();
+            }
 
-            // ! nothing of its link handed on once its down was told
-            await Task.Delay(TimeSpan.FromMilliseconds(200), Cancelled);
-            Assert.Equal(handed, messages.Count);
+            // * each handed on once, in its order, before its down
+            Assert.Equal(handed.Length, await heard.Task.WaitAsync(Patience, Cancelled));
+            Assert.Equal(BrokerPublished.Taken, await publishing.WaitAsync(Patience, Cancelled));
+            await Task.Delay(Moment, Cancelled);
+            Assert.Equal(handed, own.Messages.Select((message) => { return message.Payload.Span[0]; }));
+            Assert.Equal([new BrokerDown()], own.Downs);
+            Assert.Empty(own.Link.PacketsOf<MqttDisconnectPacket>());
+        }
+    }
 
-            return published;
+    // docs/support.md, Differences, "The order of an MQTT 5 link's PUBACKs"
+    [Fact]
+    public async Task Acknowledges_each_message_as_it_is_settled_whatever_order_they_came_in()
+    {
+        await using var own = await LinkedTo();
+
+        await own.Link.Write([.. new ushort[] { 9, 10 }.SelectMany((identifier) => { return EncodedOf(PublishOf((string.Join('/', Inbox), [7], identifier))); })]);
+        await Until(() => { return own.Messages.Count == 2; });
+
+        foreach (var (index, identifier) in new[] { (1, 10), (0, 9) })
+        {
+            own.Messages.ElementAt(index).Settle();
+            await Until(() => { return own.Link.PacketsOf<MqttPubAckPacket>().Any((puback) => { return puback.PacketIdentifier == identifier; }); });
         }
 
-        // the messages of the payload given handed on so far
-        int HandedOn(byte payload)
+        Assert.Equal([10, 9], own.Link.PacketsOf<MqttPubAckPacket>().Select((puback) => { return (int)puback.PacketIdentifier; }));
+        await own.Adapter.Stop();
+    }
+
+    [Fact]
+    public async Task Reads_on_behind_an_acknowledgement_its_broker_does_not_read()
+    {
+        await using var own = await LinkedTo((options) =>
         {
-            return messages.Count((message) =>
-            {
-                return message.Payload.Span.SequenceEqual([payload]);
-            });
+            return options with { Delivery = BrokerDelivery.AtMostOnce };
+        });
+
+        own.Link.Pause();
+
+        var (_, unwritten) = await StalledOf(own.Adapter);
+
+        // * a message at least once settled as it comes, one of QoS 2 and its release, then its
+        // broker's DISCONNECT, each its own read
+        own.Adapter.Message += (message) =>
+        {
+            message.Settle();
+        };
+
+        foreach (var bytes in new byte[][]
+        {
+            EncodedOf(PublishOf((string.Join('/', Inbox), [7], 9))),
+            [0x34, 0x0F, 0x00, 0x0A, .. Encoding.UTF8.GetBytes("bead/i/ada"), 0x00, 0x07, 0x00],
+            [0x62, 0x02, 0x00, 0x07],
+            [0xE0, 0x01, 0x8E],
+        })
+        {
+            await own.Link.Write(bytes);
+            await Task.Delay(Moment, Cancelled);
         }
 
-        // * (i) an UNSUBACK of 0x01 no request awaits, judged at its inspector: its publication
-        // taken, its PUBLISH handed on or not by the scheduler
-        Assert.Equal(BrokerPublished.Taken, await Before(([0xB0, 0x04, 0x77, 0x77, 0x00, 0x01], 7)));
-
-        // * (ii) a PUBLISH carrying property 0x7F, which MQTTnet refuses as it decodes it: its
-        // publication taken, its PUBLISH handed on or not by the scheduler, MQTTnet dispatching it
-        // as the decoder's refusal retires the link; once at most, and the one read before
-        Assert.Equal(BrokerPublished.Taken, await Before((property, 8)));
-        Assert.True(HandedOn(7) <= 1);
-        Assert.True(HandedOn(8) <= 1);
-        Assert.Equal(messages.Count, HandedOn(7) + HandedOn(8));
+        await Until(() => { return !own.Downs.IsEmpty; }, AtOnce);
+        Assert.Equal([new BrokerDown { IsTakenOver = true }], own.Downs);
+        Assert.Single(own.Messages);
+        Assert.Contains("was taken over", (await FailureOf(() => { return unwritten; })).Message, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task Loses_its_link_once_on_a_packet_past_its_Maximum_Packet_Size_beside_its_CONNACK_in_one_read_spec_15_29()
     {
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { MaximumPacketSize = 1_100 };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var starting = adapter.Start();
         var link = await _script.Link();
@@ -6097,10 +7489,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Loses_its_link_once_on_a_packet_past_its_Maximum_Packet_Size_after_its_CONNACK_before_its_caller_resumes_spec_15_29()
     {
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { MaximumPacketSize = 1_100 };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var held = new HeldContinuation();
         var previous = SynchronizationContext.Current;
@@ -6127,7 +7520,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         try
         {
             Assert.False(starting.IsCompleted);
-            Assert.False(adapter.IsLinked);
+            Assert.True(adapter.IsLinked);
             await link.Write([0x32, 0x80, 0x80, 0x80, 0x08]);
             await link.Closed.WaitAsync(Patience, Cancelled);
         }
@@ -6152,7 +7545,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Loses_its_link_once_as_its_network_connection_ends_after_its_CONNACK_before_its_caller_resumes_spec_15_26()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var held = new HeldContinuation();
         var previous = SynchronizationContext.Current;
@@ -6214,10 +7608,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         foreach (var (connAck, named) in refusals)
         {
-            await using var adapter = AdapterOf((options) =>
+            var adapter = AdapterOf((options) =>
             {
                 return options with { MaximumPacketSize = 1_100 };
             });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var (messages, downs) = HeardOf(adapter);
             var starting = adapter.Start();
             var link = await _script.Link();
@@ -6242,18 +7637,19 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     public async Task Fails_its_start_on_a_CONNACK_that_refuses_says_Session_Present_1_or_says_Maximum_QoS_0_beside_a_PUBREL_and_a_PUBLISH_of_QoS_1_in_one_read_handing_nothing_on_and_acknowledging_nothing_spec_15_26()
     {
         // * one broker write each: a CONNACK, a PUBREL of packet identifier 7, then a PUBLISH of QoS 1
-        // to its inbox, packet identifier 7, one byte of payload
-        (byte[] ConnAck, string Named)[] answers =
+        // to its inbox, packet identifier 7, one byte of payload; Session Present 1 alone told to its broker, by a DISCONNECT
+        (byte[] ConnAck, string Named, bool IsTold)[] answers =
         [
-            ([0x20, 0x03, 0, 0x86, 0], "CONNACK 0x86, Bad User Name or Password"),
-            ([0x20, 0x03, 0x01, 0, 0], "Session Present 1"),
-            ([0x20, 0x05, 0, 0, 0x02, 0x24, 0], "Maximum QoS 0"),
+            ([0x20, 0x03, 0, 0x86, 0], "CONNACK 0x86, Bad User Name or Password", false),
+            ([0x20, 0x03, 0x01, 0, 0], "Session Present 1", true),
+            ([0x20, 0x05, 0, 0, 0x02, 0x24, 0], "Maximum QoS 0", false),
         ];
         byte[] publish = [0x32, 0x10, 0x00, 0x0a, .. "bead/i/ada"u8, 0x00, 0x07, 0x00, 0xff];
 
-        foreach (var (connAck, named) in answers)
+        foreach (var (connAck, named, isTold) in answers)
         {
-            await using var adapter = AdapterOf();
+            var adapter = AdapterOf();
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var messages = new ConcurrentQueue<BrokerMessage>();
             var downs = new ConcurrentQueue<BrokerDown>();
 
@@ -6307,14 +7703,16 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             Assert.Empty(messages);
             Assert.Empty(downs);
             Assert.False(adapter.IsLinked);
-            Assert.IsType<MqttConnectPacket>(Assert.Single(link.Packets));
+            Assert.Equal(isTold ? 2 : 1, link.Packets.Count);
+            Assert.Equal(isTold ? 1 : 0, link.PacketsOf<MqttDisconnectPacket>().Count);
         }
     }
 
     [Fact]
     public async Task Stops_its_link_with_a_DISCONNECT_of_0x00_after_its_CONNACK_before_its_caller_resumes_its_start_succeeding_and_no_down_told_spec_15_26()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var held = new HeldContinuation();
         var previous = SynchronizationContext.Current;
@@ -6371,10 +7769,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Takes_a_start_from_its_down_s_listener_once_its_link_is_lost_beside_its_CONNACK_spec_15_26()
     {
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { MaximumPacketSize = 1_100 };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var restarted = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -6413,7 +7812,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Tells_its_link_taken_over_its_start_succeeding_on_a_DISCONNECT_of_0x8E_beside_its_CONNACK_in_one_read_spec_15_21_15_26()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var starting = adapter.Start();
         var link = await _script.Link();
@@ -6469,11 +7869,13 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Announces_as_its_receive_bound_the_largest_payload_of_a_message_to_its_inbox_within_its_Maximum_Packet_Size_a_life_counted_spec_15_30()
     {
-        await using var server = AdapterOf();
-        await using var peer = AdapterOf((options) =>
+        var server = AdapterOf();
+        await using var serverEnd = AdapterEnd.Of(server);
+        var peer = AdapterOf((options) =>
         {
             return options with { MaximumPacketSize = 4_096 };
         });
+        await using var peerEnd = AdapterEnd.Of(peer);
 
         Assert.Equal(16_777_188, server.ReceiveBound(["bead", "i", "server"]));
         Assert.Equal(4_072, peer.ReceiveBound(["bead", "i", "peer"]));
@@ -6484,10 +7886,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         // a bound whose receive bound is under 1,024 is refused as its participant is built, and one
         // past what MQTT 5 writes as the adapter is
-        await using var small = AdapterOf((options) =>
+        var small = AdapterOf((options) =>
         {
             return options with { MaximumPacketSize = 1_000 };
         });
+        await using var smallEnd = AdapterEnd.Of(small);
 
         Assert.StartsWith("a participant's inbox takes a parcel of 1,024 bytes at least", Assert.Throws<ArgumentException>(() =>
         {
@@ -6505,7 +7908,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Tells_its_link_lost_once_and_nothing_of_a_lost_link_reaches_the_next_no_message_no_acknowledgement_no_PUBACK_s_reason_no_quota_spec_15_26()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var single = ScriptedLink.ConnAck();
 
@@ -6579,7 +7983,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Refuses_what_is_asked_while_its_link_is_down_and_leaves_no_library_to_reconnect_subscribe_again_or_hold_a_publication_spec_15_26()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
 
         async Task NotUp(Func<Task> asked)
@@ -6636,7 +8041,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Gives_up_a_start_a_subscription_or_a_publication_its_signal_aborts_a_publication_that_waits_on_its_quota_leaving_it_unsent_and_retires_its_link_where_what_it_asked_may_have_gone_spec_15_26()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         using var given = new CancellationTokenSource();
         var starting = adapter.Start(new BrokerStart { CancellationToken = given.Token });
@@ -6664,7 +8070,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         })).Message, StringComparison.Ordinal);
 
         var asking = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var asked = AdapterOf((options) =>
+        var asked = AdapterOf((options) =>
         {
             return options with
             {
@@ -6675,6 +8081,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var askedEnd = AdapterEnd.Of(asked);
         var askedStart = asked.Start();
 
         await asked.Stop();
@@ -6760,10 +8167,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Retires_its_link_where_a_publication_at_most_once_is_given_up_before_its_packet_is_written_spec_15_26_15_28()
     {
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { Delivery = BrokerDelivery.AtMostOnce };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var link = await LinkUp((adapter, _script));
         var mebibyte = new byte[1_048_576];
@@ -6828,7 +8236,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         // thread
         using var isCalling = new ThreadLocal<bool>();
         var asked = new ConcurrentQueue<bool>();
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with
             {
@@ -6841,6 +8249,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         Task starting;
 
         isCalling.Value = true;
@@ -6868,7 +8277,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
         var late = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with
             {
@@ -6881,6 +8290,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
 
         var failing = FailureOf(() =>
@@ -6903,7 +8313,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         Assert.Equal((false, 0), (adapter.IsLinked, downs.Count));
 
         // * one connectTimeout from its start's call: its CONNACK waits what its ask left of it
-        await using var slow = AdapterOf((options) =>
+        var slow = AdapterOf((options) =>
         {
             return options with
             {
@@ -6918,6 +8328,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var slowEnd = AdapterEnd.Of(slow);
         var began = clock.GetTimestamp();
         var waiting = FailureOf(() =>
         {
@@ -6940,7 +8351,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     public async Task Ends_its_start_once_stopped_as_its_password_is_asked_and_links_at_the_next_start_asked_anew()
     {
         var asked = 0;
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with
             {
@@ -6954,6 +8365,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var starting = adapter.Start();
 
         await Until(() =>
@@ -6981,7 +8393,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     public async Task Ends_its_start_at_its_own_cancellation_as_its_password_is_asked()
     {
         var tokens = new ConcurrentQueue<CancellationToken>();
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with
             {
@@ -6995,6 +8407,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         using var given = new CancellationTokenSource();
         var starting = adapter.Start(new BrokerStart { CancellationToken = given.Token });
 
@@ -7047,10 +8460,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         foreach (var provider in providers)
         {
-            await using var adapter = AdapterOf((options) =>
+            var adapter = AdapterOf((options) =>
             {
                 return options with { Password = null, PasswordProvider = provider };
             });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var error = Assert.IsType<IOException>(await FailureOf(() =>
             {
                 return adapter.Start();
@@ -7080,7 +8494,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
             Assert.Equal((Refusal, "options"), (built.Message.Split(" (Parameter", 2)[0], built.ParamName));
 
-            await using var answering = AdapterOf((options) =>
+            var answering = AdapterOf((options) =>
             {
                 return options with
                 {
@@ -7091,6 +8505,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                     },
                 };
             });
+            await using var answeringEnd = AdapterEnd.Of(answering);
             var answered = Assert.IsType<ArgumentException>(await FailureOf(() =>
             {
                 return answering.Start();
@@ -7102,7 +8517,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
 
         // * and an answer that is none: none is never taken for no password
-        await using var unanswered = AdapterOf((options) =>
+        var unanswered = AdapterOf((options) =>
         {
             return options with
             {
@@ -7113,6 +8528,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var unansweredEnd = AdapterEnd.Of(unanswered);
 
         Assert.StartsWith(Refusal, Assert.IsType<ArgumentException>(await FailureOf(() =>
         {
@@ -7128,7 +8544,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     public async Task Aborts_its_password_provider_s_signal_once_its_start_ends_linked_or_not()
     {
         var tokens = new ConcurrentQueue<CancellationToken>();
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with
             {
@@ -7141,6 +8557,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var starting = adapter.Start();
         var link = await _script.Link();
 
@@ -7216,7 +8633,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             }));
 
         // neither: its User Name, its id, with no Password
-        await using var bare = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = _script.Uri });
+        var bare = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = _script.Uri });
+        await using var bareEnd = AdapterEnd.Of(bare);
         var connect = (await LinkUp((bare, _script))).Connect;
 
         Assert.Equal((Id, (byte[]?)null), (connect.Username, connect.Password));
@@ -7239,7 +8657,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             new MqttBrokerAdapterOptions { Id = Id, PasswordProvider = provider, Tls = authorities, Uri = new Uri("mqtts://127.0.0.1:8883") },
         })
         {
-            await using var adapter = new MqttBrokerAdapter(options);
+            var adapter = new MqttBrokerAdapter(options);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
 
             Assert.True(adapter.IsSecure);
         }
@@ -7279,7 +8698,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         // under TLS, or to a host on the loopback, judged as a client's URL is (spec 13.4)
         foreach (var uri in new[] { "mqtts://broker.example", "wss://broker.example/mqtt", "mqtt://127.0.0.1", "mqtt://localhost", "mqtt://[::1]" })
         {
-            await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = new Uri(uri) });
+            var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = new Uri(uri) });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
 
             Assert.True(adapter.IsSecure);
         }
@@ -7313,7 +8733,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 new MqttBrokerAdapterOptions { Id = Id, PasswordProvider = provider, SecuredElsewhere = true, Uri = new Uri(uri) },
             })
             {
-                await using var adapter = new MqttBrokerAdapter(options);
+                var adapter = new MqttBrokerAdapter(options);
+                await using var adapterEnd = AdapterEnd.Of(adapter);
 
                 // ! its word adds no TLS: its leg stays in the clear, as its URL says
                 Assert.False(adapter.IsSecure);
@@ -7329,7 +8750,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             }).Message.Split(" (Parameter", 2)[0]);
 
         // and it never refuses a password under TLS
-        await using var secured = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, SecuredElsewhere = false, Uri = new Uri("mqtts://broker.example") });
+        var secured = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, SecuredElsewhere = false, Uri = new Uri("mqtts://broker.example") });
+        await using var securedEnd = AdapterEnd.Of(secured);
 
         Assert.True(secured.IsSecure);
         Assert.Equal(0, asked);
@@ -7404,7 +8826,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
 
         // an '@' in its query is none of its user information
-        await using var queried = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = new Uri("ws://127.0.0.1:9001/mqtt?x=a@b") });
+        var queried = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = new Uri("ws://127.0.0.1:9001/mqtt?x=a@b") });
+        await using var queriedEnd = AdapterEnd.Of(queried);
 
         Assert.True(queried.IsSecure);
     }
@@ -7484,10 +8907,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         listener.Start();
 
-        await using var adapter = WebSocketAdapterOf(listener, (options) =>
+        var adapter = WebSocketAdapterOf(listener, (options) =>
         {
             return options with { MaximumPacketSize = 1_024 };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var starting = adapter.Start();
         using var upgraded = await UpgradedOf(listener);
@@ -7515,7 +8939,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         listener.Start();
 
-        await using var adapter = WebSocketAdapterOf(listener);
+        var adapter = WebSocketAdapterOf(listener);
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var starting = adapter.Start();
         using var upgraded = await UpgradedOf(listener);
@@ -7538,7 +8963,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         listener.Start();
 
-        await using var adapter = WebSocketAdapterOf(listener);
+        var adapter = WebSocketAdapterOf(listener);
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var starting = adapter.Start();
         using var upgraded = await UpgradedOf(listener);
 
@@ -7565,10 +8991,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         listener.Start();
 
-        await using var adapter = WebSocketAdapterOf(listener, (options) =>
+        var adapter = WebSocketAdapterOf(listener, (options) =>
         {
             return options with { MaximumPacketSize = 1_024 };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var starting = adapter.Start();
         using var upgraded = await UpgradedOf(listener);
@@ -7613,37 +9040,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         Assert.DoesNotContain(System.Net.WebSockets.WebSocketMessageType.Binary, heard);
     }
 
-    // [MQTT-6.0.0-1] closes the link on a text message: MQTTnet reads its bytes, a row of
-    // docs/support.md
-    [Fact]
-    public async Task Reads_a_CONNACK_sent_as_a_text_WebSocket_message_its_link_up()
-    {
-        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-
-        listener.Start();
-
-        await using var adapter = WebSocketAdapterOf(listener);
-        var (_, downs) = HeardOf(adapter);
-        var starting = adapter.Start();
-        using var upgraded = await UpgradedOf(listener);
-        var connAck = EncodedOf(ScriptedLink.ConnAck());
-
-        Assert.True(connAck.All((octet) =>
-        {
-            return octet < 0x80;
-        }), "its bytes ASCII, so valid UTF-8 (RFC 6455 §5.6)");
-        await ConnectReadOf(upgraded.Broker);
-        await upgraded.Broker.SendAsync(connAck, System.Net.WebSockets.WebSocketMessageType.Text, true, Cancelled);
-        await starting.WaitAsync(Patience, Cancelled);
-
-        Assert.True(adapter.IsLinked, "its link up");
-        Assert.Empty(downs);
-    }
-
     [Fact(Skip = MqttFixture.Reason, SkipUnless = nameof(IsMqtt))]
     public async Task Carries_a_link_over_a_WebSocket_of_subprotocol_mqtt_spec_15_25()
     {
-        await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = FixtureUser, Password = MqttFixture.Password, Uri = MqttFixture.WebSocketUrl });
+        var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = FixtureUser, Password = MqttFixture.Password, Uri = MqttFixture.WebSocketUrl });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         string[] inbox = ["bead", "i", FixtureUser];
         var kinds = new ConcurrentQueue<string>();
 
@@ -7685,7 +9086,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     public async Task Sends_each_WebSocket_message_to_its_broker_as_one_binary_frame_a_burst_past_64_KiB_among_them_spec_15_25()
     {
         await using var relay = FrameRelay.Start(MqttFixture.WebSocketUrl);
-        await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = FixtureUser, Password = MqttFixture.Password, Uri = relay.Uri });
+        var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = FixtureUser, Password = MqttFixture.Password, Uri = relay.Uri });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         string[] inbox = ["bead", "i", FixtureUser];
         var heard = new ConcurrentQueue<byte[]>();
 
@@ -7783,7 +9185,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         {
             foreach (var adapter in adapters)
             {
-                await adapter.DisposeAsync();
+                await adapter.Stop();
             }
         }
     }
@@ -7926,7 +9328,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Sends_what_waits_on_its_broker_s_Receive_Maximum_before_its_stop_s_DISCONNECT_within_its_connectTimeout_and_fails_what_has_not_gone_by_then()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var link = await LinkUp((adapter, _script), (ConnAckOf(1), null));
         var publishing = Enumerable.Range(1, 3).Select((index) =>
         {
@@ -7959,10 +9362,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }));
 
         // * past its connectTimeout, what has not gone fails, and its DISCONNECT goes all the same
-        await using var bounded = AdapterOf((options) =>
+        var bounded = AdapterOf((options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromMilliseconds(300) };
         });
+        await using var boundedEnd = AdapterEnd.Of(bounded);
         var held = await LinkUp((bounded, _script), (ConnAckOf(1), null));
         var unanswered = bounded.Publish(new BrokerPublication { Topic = Inbox, Payload = (byte[])[4] });
         var waiting = bounded.Publish(new BrokerPublication { Topic = Inbox, Payload = (byte[])[5] });
@@ -7985,7 +9389,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Lets_go_at_its_stop_of_each_subscription_its_link_holds_once_what_it_was_handed_went_one_UNSUBSCRIBE_per_filter_sent_at_once_and_their_UNSUBACKs_of_0x00_or_0x11_awaited_together_then_sends_its_DISCONNECT_of_0x00_spec_15_24_15_26()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var link = await LinkUp((adapter, _script));
 
@@ -8055,10 +9460,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     public async Task Sends_its_stop_s_DISCONNECT_of_0x00_all_the_same_where_an_UNSUBACK_refuses_or_none_comes_what_it_was_handed_and_its_UNSUBACKs_awaited_within_one_connectTimeout_of_its_call_spec_15_26_15_30()
     {
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromMilliseconds(1_000), Platform = clock };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var link = await LinkUp((adapter, _script));
 
@@ -8116,7 +9522,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         const uint MaximumPacketSize = 64;
 
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var answer = ScriptedLink.ConnAck();
 
         answer.MaximumPacketSize = MaximumPacketSize;
@@ -8162,7 +9569,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Lets_go_at_its_stop_of_a_filter_whose_SUBSCRIBE_went_with_no_SUBACK_yet_its_subscription_failed_spec_15_27()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var link = await LinkUp((adapter, _script));
         var subscribing = adapter.Subscribe(Name, new BrokerSubscription { Group = "interop" });
         var subscribe = await link.Next<MqttSubscribePacket>();
@@ -8188,7 +9596,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Sends_an_UNSUBSCRIBE_asked_while_its_filter_s_SUBACK_has_not_come_at_once_before_what_is_asked_after_it_and_lets_the_filter_go_on_its_UNSUBACK_spec_15_21_15_27()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var link = await LinkUp((adapter, _script));
 
         _script.IsHoldingUnsubscribes = true;
@@ -8231,7 +9640,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Keeps_a_subscription_asked_again_while_its_UNSUBSCRIBE_awaits_its_UNSUBACK_which_its_stop_then_lets_go_spec_15_27()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var link = await LinkUp((adapter, _script));
         var subscribing = adapter.Subscribe(Name, new BrokerSubscription { Group = "interop" });
 
@@ -8261,7 +9671,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Sends_no_UNSUBSCRIBE_at_its_stop_ahead_of_a_publication_that_waits_on_its_broker_s_Receive_Maximum_spec_15_26_15_28()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var link = await LinkUp((adapter, _script), (ConnAckOf(2), null));
         var subscribing = adapter.Subscribe(Inbox);
 
@@ -8315,27 +9726,6 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             {
                 return packet.GetType();
             }));
-    }
-
-    // decision 0003
-    [Fact]
-    public async Task Refuses_a_start_once_disposed_its_state_kept_and_disposes_once_stopping_it_first()
-    {
-        var adapter = AdapterOf();
-        var link = await LinkUp((adapter, _script));
-
-        // * two disposes: one stop, one DISCONNECT of 0x00
-        await Task.WhenAll(adapter.DisposeAsync().AsTask(), adapter.DisposeAsync().AsTask()).WaitAsync(Patience, Cancelled);
-        await link.Closed.WaitAsync(Patience, Cancelled);
-        Assert.Single(link.PacketsOf<MqttDisconnectPacket>());
-        Assert.False(adapter.IsLinked);
-
-        // * a start after it: its application's misuse, refused before anything goes
-        Assert.Equal("the adapter of ada is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
-        {
-            return adapter.Start();
-        })).Message);
-        Assert.False(adapter.IsLinked);
     }
 
     [Fact]
@@ -8494,6 +9884,99 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         await participant.DisposeAsync();
     }
 
+    [Fact]
+    public async Task Closes_its_MQTT_WebSocket_with_1000_on_a_text_message_its_link_lost_or_its_start_failed_spec_15_25()
+    {
+        const string Words = "the link of ada went down: its broker sent a text WebSocket message, which MQTT never sends";
+        byte[] connAck = [0x20, 0x03, 0x00, 0x00, 0x00];
+        var publish = EncodedOf(PublishOf((string.Join('/', Inbox), [7], 9)));
+
+        // a message of text of the bytes given, unmasked
+        static byte[] TextOf(byte[] payload)
+        {
+            return [0x81, (byte)payload.Length, .. payload];
+        }
+
+        // * a CONNACK, whose bytes are UTF-8, and an empty one, a binary CONNACK behind each
+        foreach (var text in new[] { connAck, [] })
+        {
+            using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var adapter = WebSocketAdapterOf(listener);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
+            var (_, downs) = HeardOf(adapter);
+            var starting = adapter.Start();
+            using var upgraded = await UpgradedOf(listener);
+            var stream = upgraded.Peer.GetStream();
+
+            await ConnectReadOf(upgraded.Broker);
+            await stream.WriteAsync((byte[])[.. TextOf(text), .. FrameOf(connAck)], Cancelled);
+            Assert.Equal(Words, Assert.IsType<IOException>(await FailureOf(() => { return starting; })).Message);
+            Assert.False(adapter.IsLinked);
+            Assert.Equal((8, "03E8"), await NextFrameOf(stream));
+            await stream.WriteAsync(CloseOf((1000, "")), Cancelled);
+            upgraded.Peer.Client.Shutdown(System.Net.Sockets.SocketShutdown.Send);
+            Assert.Empty(await FramesToEndOf(stream));
+            Assert.Empty(downs);
+        }
+
+        foreach (var text in new[] { "beat"u8.ToArray(), [] })
+        {
+            await using var own = await WebSocketLinkOf();
+            var publishing = own.Adapter.Publish(PublicationOf((0, 16)));
+
+            Assert.Equal(2, (await NextFrameOf(own.Stream))?.Opcode);
+            await own.Stream.WriteAsync((byte[])[.. TextOf(text), .. FrameOf(publish)], Cancelled);
+            Assert.Equal(Words, Assert.IsType<IOException>(await FailureOf(() => { return publishing; })).Message);
+            await Until(() => { return !own.Downs.IsEmpty; }, AtOnce);
+            Assert.Equal([new BrokerDown()], own.Downs);
+            Assert.Equal((8, "03E8"), await NextFrameOf(own.Stream));
+
+            // * what its broker still sends read and dropped, to its close: no reset
+            for (var index = 0; index < 8; index += 1)
+            {
+                await own.Stream.WriteAsync(FrameOf(publish), Cancelled);
+                await Task.Delay(10, Cancelled);
+            }
+
+            var broker = new RawBroker(own.Stream);
+
+            await own.Close((1000, ""));
+            Assert.Empty(await broker.ToEnd());
+            Assert.False(broker.IsReset);
+            Assert.Empty(own.Messages);
+        }
+    }
+
+    // docs/support.md, "Differences": the TypeScript side judges it once whole
+    [Fact]
+    public async Task Loses_its_MQTT_link_on_a_text_WebSocket_message_sent_in_two_fragments()
+    {
+        await using var own = await WebSocketLinkOf();
+
+        // * its first fragment alone, its FIN unset
+        await own.Stream.WriteAsync((byte[])[0x01, 4, .. "beat"u8], Cancelled);
+        await Until(() => { return !own.Downs.IsEmpty; }, AtOnce);
+        Assert.Equal([new BrokerDown()], own.Downs);
+        Assert.False(own.Adapter.IsLinked);
+        Assert.Equal((8, "03E8"), await NextFrameOf(own.Stream));
+        await own.Close((1000, ""));
+    }
+
+    [Fact]
+    public async Task Keeps_its_MQTT_link_on_a_binary_WebSocket_message_of_no_byte()
+    {
+        await using var own = await WebSocketLinkOf();
+
+        await own.Stream.WriteAsync((byte[])[.. FrameOf([]), .. FrameOf([0x30, 0x0E, 0x00, 0x0A, .. "bead/i/ada"u8, 0x00, 0x78]), .. FrameOf([]), .. FrameOf([])], Cancelled);
+        await Until(() => { return !own.Messages.IsEmpty; });
+        await Task.Delay(Moment, Cancelled);
+        Assert.True(own.Adapter.IsLinked);
+        Assert.Empty(own.Downs);
+        Assert.Single(own.Messages);
+        await StoppedOver((own.Adapter, own.Upgraded));
+    }
+
     // a close of its broker's, unmasked, of the code and the reason given (RFC 6455 §5.5.1)
     private static byte[] CloseOf((int Code, string Reason) close)
     {
@@ -8544,6 +10027,24 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         var factory = (GuardedAdapterFactory)link.GetType().GetProperty("Adapters")!.GetValue(link)!;
 
         return factory.WebSocket!;
+    }
+
+    // the certificate its link presents, which holds its key
+    private static X509Certificate2 KeyOf(MqttBrokerAdapter adapter)
+    {
+        var link = FieldOf<object>(adapter, "_link");
+
+        return ((TlsCredentials)link.GetType().GetProperty("Tls")!.GetValue(link)!).Certificates![0];
+    }
+
+    // until a certificate is let go of, its key with it
+    private static async Task LetGoOf(X509Certificate2 certificate)
+    {
+        await Until(() =>
+        {
+            return LetGoCertificate.Is(certificate);
+        });
+        Assert.True(LetGoCertificate.Is(certificate));
     }
 
     private static SemaphoreSlim WriterOf(RacingWebSocketChannel channel)
@@ -8642,7 +10143,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         catch
         {
             await script.DisposeAsync();
-            await adapter.DisposeAsync();
+            await adapter.Stop();
 
             throw;
         }
@@ -8666,7 +10167,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         catch
         {
             listener.Dispose();
-            await adapter.DisposeAsync();
+            await adapter.Stop();
 
             throw;
         }
@@ -8724,11 +10225,12 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
     // publications of 1 MiB at most once, each asked once the one before was taken, to the first that
     // its broker's unread bytes hold: how many were taken, and that one
-    private static async Task<(int Taken, Task<BrokerPublished> Unwritten)> StalledOf(MqttBrokerAdapter adapter)
+    private static async Task<(int Taken, Task<BrokerPublished> Unwritten)> StalledOf(MqttBrokerAdapter adapter, Func<BrokerPublication, BrokerPublication>? changed = null)
     {
         for (var index = 0; index < HeldPublications; index += 1)
         {
-            var publishing = adapter.Publish(PublicationOf((index, RawBroker.HeldBytes)));
+            var publication = PublicationOf((index, RawBroker.HeldBytes));
+            var publishing = adapter.Publish(changed?.Invoke(publication) ?? publication);
 
             if (await Task.WhenAny(publishing, Task.Delay(Moment, Cancelled)) != publishing)
             {
@@ -8739,6 +10241,36 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
 
         throw new Xunit.Sdk.XunitException("its broker's unread bytes held no write");
+    }
+
+    // what its broker had not read, to its end or to a moment without a byte
+    private static async Task<byte[]> UnreadOf(System.Net.Sockets.NetworkStream broker)
+    {
+        using var came = new MemoryStream();
+        var buffer = new byte[RawBroker.HeldBytes];
+
+        while (true)
+        {
+            using var quiet = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+
+            quiet.CancelAfter(Moment);
+
+            try
+            {
+                var read = await broker.ReadAsync(buffer, quiet.Token);
+
+                if (read == 0)
+                {
+                    return came.ToArray();
+                }
+
+                await came.WriteAsync(buffer.AsMemory(0, read), Cancelled);
+            }
+            catch (OperationCanceledException) when (!Cancelled.IsCancellationRequested)
+            {
+                return came.ToArray();
+            }
+        }
     }
 
     // what is still under way a moment later
@@ -8808,13 +10340,19 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         {
             return frame.Opcode < 8;
         }).ToList();
-        var isClosed = frames.Exists((frame) =>
+        var closeAt = frames.FindIndex((frame) =>
         {
             return frame.Opcode == 8;
         });
+        var isClosed = closeAt >= 0;
 
-        // * nothing follows its close
-        Assert.True(!isClosed || frames[^1].Opcode == 8);
+        if (isClosed)
+        {
+            Assert.All(frames.Skip(closeAt + 1), (frame) =>
+            {
+                Assert.Equal(10, frame.Opcode);
+            });
+        }
         Assert.All(data, (frame) =>
         {
             Assert.Equal(2, frame.Opcode);
@@ -8925,7 +10463,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
     }
 
-    // a link to a script of its own: disposed, its script first, so that no stop waits on its broker
+    // a link to a script of its own: ended, its script first, so that no stop waits on its broker
     private sealed record OwnLink : IAsyncDisposable
     {
         public required MqttScript Script { get; init; }
@@ -8941,18 +10479,18 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         public async ValueTask DisposeAsync()
         {
             await Script.DisposeAsync();
-            await Disposed(Adapter);
+            await Ended(Adapter);
         }
     }
 
     // ! bounded: a test that fails leaves its stop pending on a clock nothing steps any more, and
     // would hang where it should fail
-    private static Task Disposed(MqttBrokerAdapter adapter)
+    private static Task Ended(MqttBrokerAdapter adapter)
     {
-        return adapter.DisposeAsync().AsTask().WaitAsync(Patience, CancellationToken.None);
+        return adapter.Stop().WaitAsync(Patience, CancellationToken.None);
     }
 
-    // a link over a WebSocket of its own, disposed as the one to a script is
+    // a link over a WebSocket of its own, ended as the one to a script is
     private sealed record OwnWebSocket : IAsyncDisposable
     {
         public required System.Net.Sockets.TcpListener Listener { get; init; }
@@ -8985,7 +10523,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         {
             Listener.Dispose();
             Upgraded.Dispose();
-            await Disposed(Adapter);
+            await Ended(Adapter);
         }
     }
 
@@ -9007,6 +10545,138 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             {
                 return Publications[HeldPublications];
             }));
+        }
+    }
+
+    private static BrokerParticipant ParticipantOf(RefusingBroker refusing)
+    {
+        return new BrokerParticipant(new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = refusing.Uri }), new BrokerParticipantOptions
+        {
+            Heartbeat = Timeout.InfiniteTimeSpan,
+            Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.FromMilliseconds(50)) },
+        });
+    }
+
+    // a broker that serves each link, but refuses `admin` the next times it is asked it, ending that
+    // link by its SUBACK then its FIN, by a DISCONNECT in its SUBACK's place, or by both in one write,
+    // once it read each name it refuses
+    private sealed class RefusingBroker : IAsyncDisposable
+    {
+        /// <summary>By its SUBACK, by a DISCONNECT, by both.</summary>
+        public static readonly (bool IsAcknowledged, bool IsDisconnected)[] Endings = [(true, false), (false, true), (true, true)];
+
+        private readonly MqttScript _script = MqttScript.Start();
+        private readonly CancellationTokenSource _ended = new();
+        private readonly (bool IsAcknowledged, bool IsDisconnected) _ending;
+        private readonly Task _serving;
+        private int _refusals;
+
+        public RefusingBroker((bool IsAcknowledged, bool IsDisconnected) ending, int refusals)
+        {
+            _ending = ending;
+            _refusals = refusals;
+            _serving = Serving();
+        }
+
+        /// <summary>The names it leaves unanswered as it refuses.</summary>
+        public IReadOnlyList<string> Refused { get; init; } = ["admin"];
+
+        public ConcurrentQueue<ScriptedLink> Links { get; } = new();
+
+        public Uri Uri
+        {
+            get
+            {
+                return _script.Uri;
+            }
+        }
+
+        public void Refuse(int refusals)
+        {
+            Volatile.Write(ref _refusals, refusals);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _ended.CancelAsync();
+            await _serving;
+            await _script.DisposeAsync();
+            _ended.Dispose();
+        }
+
+        private async Task Serving()
+        {
+            while (!_ended.IsCancellationRequested)
+            {
+                try
+                {
+                    var link = await _script.Link(TimeSpan.FromMilliseconds(100));
+
+                    Links.Enqueue(link);
+                    _ = Served(link);
+                }
+                catch (TimeoutException)
+                {
+                    // none came yet
+                }
+            }
+        }
+
+        private async Task Served(ScriptedLink link)
+        {
+            await link.Send(ScriptedLink.ConnAck());
+
+            var left = new HashSet<string>(Refused.Select((name) =>
+            {
+                return $"bead/s/{name}";
+            }));
+
+            while (!link.Closed.IsCompleted)
+            {
+                if (await Record.ExceptionAsync(() => { return Answered(link, left); }) is not (null or TimeoutException))
+                {
+                    return;
+                }
+            }
+        }
+
+        private async Task Answered(ScriptedLink link, HashSet<string> left)
+        {
+            var packet = await link.Next<MqttPacket>(TimeSpan.FromSeconds(1));
+
+            if (packet is MqttUnsubscribePacket unsubscribe)
+            {
+                await link.Send(new MqttUnsubAckPacket { PacketIdentifier = unsubscribe.PacketIdentifier, ReasonCodes = [MqttUnsubscribeReasonCode.Success] });
+            }
+
+            if (packet is not MqttSubscribePacket subscribe)
+            {
+                return;
+            }
+
+            var identifier = subscribe.PacketIdentifier;
+
+            if (Volatile.Read(ref _refusals) == 0 || !left.Remove(subscribe.TopicFilters[0].Topic))
+            {
+                await link.Send(new MqttSubAckPacket { PacketIdentifier = identifier, ReasonCodes = [MqttSubscribeReasonCode.GrantedQoS1] });
+
+                return;
+            }
+
+            if (left.Count > 0)
+            {
+                return;
+            }
+
+            Interlocked.Decrement(ref _refusals);
+
+            byte[] acknowledged = _ending.IsAcknowledged ? [0x90, 4, (byte)(identifier >> 8), (byte)identifier, 0, 0x87] : [];
+            byte[] disconnected = _ending.IsDisconnected ? [0xE0, 2, 0x87, 0] : [];
+
+            await link.Write([.. acknowledged, .. disconnected]);
+
+            // ! its writing alone: a socket closed with a SUBSCRIBE unread resets, its SUBACK lost
+            link.EndWriting();
         }
     }
 }

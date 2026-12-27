@@ -80,7 +80,8 @@ static ON_THE_BROKER: Mutex<()> = Mutex::new(());
 
 // ! every key of a case and of a step this player reads: one it does not know fails the case,
 // rather than pass it unplayed
-const CASE_KEYS: [&str; 11] = [
+const CASE_KEYS: [&str; 12] = [
+    "answersCloses",
     "answersPings",
     "clauses",
     "differs",

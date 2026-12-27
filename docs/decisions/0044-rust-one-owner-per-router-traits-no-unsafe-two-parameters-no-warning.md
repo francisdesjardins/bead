@@ -389,7 +389,7 @@ its job, behind what came before it, sets the state's mark first and lets go of 
 holds, so the turn it was made in still sends its answer, the two marks read as
 [0045](0045-a-router-takes-what-its-application-makes-in-one-queue-behind-the-turn-that-tells-it.md)'s
 table has them; what its transport tells once it is disposed is dropped at its bridge, as both
-other sides stop listening within their dispose. Twins:
+other sides stop listening within their dispose. Under a server, the router hears its transport's connections by a listener of its own, `OwnBridge`, which its own dispose takes off, and the server's takes both off. A close told while they go is written in `Leaving`, and that dispose ends its session before it settles. Twins:
 `an_envelope_a_listener_hands_its_router_within_a_turn_is_taken_behind_what_came_before_it`,
 spec 9.0's three, a failed resolver's, a failed admission's and a dispose from the report listener,
 `lets_its_connections_go_after_the_turn_its_report_listener_disposes_it_in_behind_the_failed_resolver_s_answer`,
@@ -870,6 +870,10 @@ every side shares hold it too: `tools/check-details.mjs` reads its sources, `too
 and `tools/check-durations.mjs` its surface lists, the differential its testee, a release reads its
 bench's comparison in CI, and its broker trial plays every case no row of the matrix excuses it from
 ([0006](0006-a-rule-has-its-gate.md)).
+
+A `Client<T>` connects through its transport, using that `ClientTransport` implementation's
+`ConnectOptions`. `Client` holds any transport once converted by `client.into()`, and exposes
+the operations that need no transport-specific options.
 
 ## Consequences
 

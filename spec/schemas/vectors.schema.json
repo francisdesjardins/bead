@@ -24,6 +24,7 @@
     "parcels",
     "parcelRefusals",
     "mqttPublishBounds",
+    "mqttFirstBytes",
     "mqttAcknowledgementCodes",
     "mqttConnect",
     "amqpMessages",
@@ -465,6 +466,38 @@
             "description": "The bytes of the PUBLISH that payload makes, or null where none fits.",
             "type": ["integer", "null"],
             "minimum": 1
+          }
+        }
+      }
+    },
+    "mqttFirstBytes": {
+      "description": "Each MQTT 5 packet type, the name a refusal gives it, and the flags its client reads it under, against which a side judges every first byte from 0x00 to 0xFF: read, or its link lost at that byte (section 15.29).",
+      "type": "array",
+      "minItems": 16,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": ["name", "clauses", "packet", "type", "flags"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/name" },
+          "clauses": { "$ref": "common.schema.json#/$defs/clauses" },
+          "packet": {
+            "description": "The packet as a refusal names it, its article with it: a PUBLISH, an AUTH.",
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "description": "Its fixed header's packet type, its first byte's high four bits.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 15
+          },
+          "flags": {
+            "description": "The flags, its first byte's low four bits, its client reads it under, ascending; none where no broker sends that type.",
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "integer", "minimum": 0, "maximum": 15 }
           }
         }
       }

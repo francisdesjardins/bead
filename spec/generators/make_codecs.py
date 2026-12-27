@@ -1004,8 +1004,8 @@ PAYLOADS = [
     ('delimited at the length-delimited wire type', 'proto', ['17.9.5'], bytes.fromhex('6A 03 0A 01 61')),
     # * one stock library reads 02 as the key's length, and the value's record as the key
     ("a map's key at the varint wire type", 'proto', ['17.9.5'], bytes.fromhex('62 04 08 02 12 00')),
-    # * one stock library reads the undeclared field's bytes as the entry's key and value: z to abcd, where
-    # protobuf's reference parsers skip it and read '' to an empty Probe
+    # * C++, Java and Go keep the entry after skipping its undeclared field; upb keeps it among
+    # the unknown fields. Bead refuses it so every reader acts on the same map.
     ("a map's entry with a field it does not declare", 'proto', ['17.9.6'],
      bytes.fromhex('62 0C 1A 0A 01 7A 12 06 0A 04 61 62 63 64')),
     ('an end group no group opened', 'proto', ['17.9.1'], bytes.fromhex('24')),

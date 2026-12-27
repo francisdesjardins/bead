@@ -1,20 +1,23 @@
 export const meta = {
   name: 'bead-tenth-man-round',
   description:
-    'A round of the Tenth Man on one change: drafted, met by one xhigh dissenter, its claims verified, revised with each objection answered; it stops there, for the user',
+    'A round of the Tenth Man on one change: drafted, met by one xhigh dissenter, its grave claims verified, revised with each objection answered and the code that shows it; it stops there, for the user',
   whenToUse:
-    "Every change that reaches across the languages or changes what every language's tests answer to (CLAUDE.md, the Tenth Man Rule), before it is implemented; again on the revision when it changed the proposal's behaviour or contract",
+    "Every change that reaches across the languages or changes what every language's tests answer to (CLAUDE.md, the Tenth Man Rule), before it is implemented; again on the revision when it accepted a grave objection",
   phases: [
     {
       title: 'Draft',
       detail: 'what holds today, what the standards ask, the change; none in a small round',
     },
     { title: 'Tenth Man', detail: 'one xhigh dissenter, one per dimension under split' },
-    { title: 'Verify', detail: "each objection's proof read, its probe run again" },
+    {
+      title: 'Verify',
+      detail: "each grave objection's proof read, its probe run again; none when none is grave",
+    },
     {
       title: 'Revise',
       detail:
-        'each objection answered: the design and its rationale; the decisions for the user, if any',
+        'each objection answered: the design, its rationale and its patches, built and tested; the decisions for the user, if any',
     },
   ],
 };
@@ -42,7 +45,7 @@ export const meta = {
 //   (today's state by file and line, the standards, the change on each side, the twin tests), and
 //   Revise writes the design; not with `draft`;
 // - earlier: the folder of the earlier round on this proposal, for a repeat round: its answers are
-//   checked again first;
+//   checked again first, and its patches are what the dissenter attacks;
 // - dimensions: the angles the dissenter examines first, then every other;
 // - split: dimensions given one dissenter each, beside one on every angle, run one after another.
 const required = (name) => {
@@ -105,9 +108,13 @@ const OBJECTIONS = {
           claim: { type: 'string' },
           evidence: { type: 'string' },
           remedy: { type: 'string' },
+          grave: {
+            type: 'string',
+            enum: ['wrong result', 'loss', 'security', 'public contract', 'no'],
+          },
           verified: { type: 'boolean' },
         },
-        required: ['id', 'claim', 'evidence', 'remedy', 'verified'],
+        required: ['id', 'claim', 'evidence', 'remedy', 'grave', 'verified'],
       },
     },
     tried: { type: 'string' },
@@ -142,6 +149,8 @@ const REVISED = {
   properties: {
     design: { type: 'string' },
     rationale: { type: 'string' },
+    patches: { type: 'array', items: { type: 'string' } },
+    gates: { type: 'string' },
     accepted: { type: 'number' },
     partly: { type: 'number' },
     refused: { type: 'number' },
@@ -153,6 +162,8 @@ const REVISED = {
   required: [
     'design',
     'rationale',
+    'patches',
+    'gates',
     'accepted',
     'partly',
     'refused',
@@ -181,7 +192,7 @@ const SUMMARY = SMALL
   ? ''
   : `\nThe draft's summary, claims to test and not settled facts:\n${drafted}`;
 const REPEAT = args.earlier
-  ? `\nEarlier rounds are answered in ${args.earlier} (its \`rationale.md\` table, its \`dissent-*.md\` beside it). Read their tables, then work in this order. Recheck, against the passage it cites and in the files as they are now, every Refused and Accepted in part answer, and every Accepted answer marked not applied; contest it when that passage moved, changed or no longer supports it. Then examine what an earlier dissent listed as not examined. Then raise your own objections. Raise an earlier objection again only to prove its answer wrong or incomplete. Return all of them together, strongest first.`
+  ? `\nEarlier rounds are answered in ${args.earlier} (its \`rationale.md\` table, its \`dissent-*.md\` beside it). Read their tables, then work in this order. Recheck, against the passage it cites and in the files as they are now, every Refused and Accepted in part answer, and every Accepted answer marked not applied; contest it when that passage moved, changed or no longer supports it. Then attack the code of its last revision, the patches its \`design.md\` names, applied in your clone: read them as a reviewer who means to refuse them, and run them against inputs, orders and peers their tests leave out. Then examine what an earlier dissent listed as not examined. Then raise your own objections. Raise an earlier objection again only to prove its answer wrong or incomplete. Return all of them together, strongest first.`
   : '';
 
 // the dissent: as written by the generic skill's brief, with Bead's probes on copies
@@ -191,7 +202,7 @@ const brief = (focus, at) => {
 The others agree with ${PROPOSAL}. You are bound to disagree: argue that the consensus is wrong, wherever it is. Look at the reading of a standard, a peer or a deployment the change breaks, what each platform lets a side control at all, where the sides would still differ, a case it misses, a name, an order, a cost it leaves out, and a simpler design it passed over. What the others say they verified, and why they set alternatives aside, are claims to test, not settled facts. This brief overrides any role, format or required output your agent type gives you.${focus}${REPEAT}
 First record the tree you judge in \`tree\`: \`git -C ${REPO} rev-parse HEAD\` and the sha256 of \`git -C ${REPO} diff HEAD\`.
 Read the code and the sources yourself. Change nothing in the repository. A probe that builds, tests or writes runs in ${TREE}, never in the repository; keep each probe, its patch and its output under ${OUT}/${at}/, so the next stage can run it again.
-Return every objection the proposal earns, strongest first, with no quota and no cap: an id, the claim attacked, the proof (path:line, a query, a document, a probe's output) and what it would change in the proposal. An objection you could not prove is \`verified: false\`, neither dropped nor padded. Zero objections is a valid answer when the proposal holds; say in \`tried\` what you tried either way, and in \`not_examined\` what you did not reach. Write your reply whole, as you return it, to ${OUT}/dissent-${at}.md.${SUMMARY}`;
+Return every objection the proposal earns, strongest first, with no quota and no cap: an id, the claim attacked, the proof (path:line, a query, a document, a probe's output) and what it would change in the proposal. Say in \`grave\` which grave harm it shows, if any: \`wrong result\`, a value or an outcome that is wrong; \`loss\`, a message, a connection or a resource lost or held for good; \`security\`; \`public contract\`, what an application or a peer relies on; \`no\` for everything else, a wording, a name, a missing test or a cost. An objection you could not prove is \`verified: false\`, neither dropped nor padded. Zero objections is a valid answer when the proposal holds; say in \`tried\` what you tried either way, and in \`not_examined\` what you did not reach. Write your reply whole, as you return it, to ${OUT}/dissent-${at}.md.${SUMMARY}`;
 };
 
 // * one relaunch when a dissenter fails or comes back with nothing it tried
@@ -236,35 +247,59 @@ const objections = reported.flatMap((each, at) => {
   });
 });
 
-phase('Verify');
-const verified = await agent(
-  `${COMMON}
+// * a grave objection is checked by an agent that did not raise it and will not answer it; the reviser
+// checks the others as it answers them
+const grave = objections.filter((each) => {
+  return each.grave !== 'no';
+});
+const others = objections.filter((each) => {
+  return each.grave === 'no';
+});
+if (grave.length > 0) {
+  phase('Verify');
+}
+const verified =
+  grave.length === 0
+    ? undefined
+    : await agent(
+        `${COMMON}
 # Verify (effort high)
-A dissenter argued against ${PROPOSAL}; its objections are below, and its replies whole in ${OUT}/dissent-*.md. An agent's confident tone is not evidence. For each objection, read its proof where it points, and run its probe again in ${TREE}, never in the repository; reading the code or a standard counts as a check. Give each a verdict: confirmed, partly (say which part), refuted (say what shows it), or not checked (it cannot be checked here: say why, and what would settle it). First compare the tree each dissenter recorded with the tree now (\`git rev-parse HEAD\`, the sha256 of \`git diff HEAD\`), and say in \`moved\` what moved since and which objections it touches, or "nothing". Write your verdicts to ${OUT}/verified.md.
+A dissenter argued against ${PROPOSAL}; its grave objections are below, and its replies whole in ${OUT}/dissent-*.md. An agent's confident tone is not evidence. For each objection, read its proof where it points, and run its probe again in ${TREE}, never in the repository; reading the code or a standard counts as a check. Give each a verdict: confirmed, partly (say which part), refuted (say what shows it), or not checked (it cannot be checked here: say why, and what would settle it). First compare the tree each dissenter recorded with the tree now (\`git rev-parse HEAD\`, the sha256 of \`git diff HEAD\`), and say in \`moved\` what moved since and which objections it touches, or "nothing". Write your verdicts to ${OUT}/verified.md.
 The objections:
-${JSON.stringify(objections, null, 1)}
+${JSON.stringify(grave, null, 1)}
 The trees the dissenters recorded: ${reported
-    .map((each) => {
-      return each.tree;
-    })
-    .join('; ')}`,
-  { label: `verify:${SLUG}`, phase: 'Verify', effort: 'high', schema: VERIFIED }
-);
+          .map((each) => {
+            return each.tree;
+          })
+          .join('; ')}`,
+        { label: `verify:${SLUG}`, phase: 'Verify', effort: 'high', schema: VERIFIED }
+      );
 
 phase('Revise');
 const revised = await agent(
   `${COMMON}
 # Revise (effort high)
-Read ${PROPOSAL}, the objections and their verdicts (below, and ${OUT}/verified.md). Answer each: \`Accepted\` (say what the design now says), \`Accepted in part\` (which part holds, which is refused), \`Refused\` (the reason is a fact, the code, a standard, a constraint, a decision only with the fact it rests on), or \`Not checked\` (only where the verdict is not checked: what the proof claims and what would settle it). A Refused or Accepted in part answer cites the passage it rests on: its \`path:line\` and a few of its words, or a document and its section, where a later round checks it again. Never refuse an objection because it is inconvenient, nor accept one unchecked. Write the revised design in two files, each stage of its implementation reading only what it needs:
-- ${OUT}/design.md, the change itself and nothing else: first what every stage shares, under \`## Shared\` (the spec's text, the behaviour, the names, the order of the commits); then one section for each stage that implements it, headed \`## Stage: <key>\` with the key \`bead-implement-every-side\` runs it under: \`spec\` (the spec, the conformance cases by file, name and units, the records, the rows of \`docs/support.md\`, the CHANGELOG line), \`typescript\`, \`csharp\`, \`rust\`, or a stage of the design's own; each section its files and lines, its twin tests by name, and what it must not touch;
+Read ${PROPOSAL}, the objections and the verdicts on the grave ones (below, and ${OUT}/verified.md where there are any). Check yourself each objection that has no verdict before you answer it: read its proof where it points and run its probe again in ${TREE}. Answer each: \`Accepted\` (say what the design now says), \`Accepted in part\` (which part holds, which is refused), \`Refused\` (the reason is a fact, the code, a standard, a constraint, a decision only with the fact it rests on), or \`Not checked\` (only what cannot be checked here: what the proof claims and what would settle it). A Refused or Accepted in part answer cites the passage it rests on: its \`path:line\` and a few of its words, or a document and its section, where a later round checks it again. Never refuse an objection because it is inconvenient, nor accept one unchecked. The revision is code: write the change in ${TREE}, on every side it touches, with its twin tests, build it and run the tests and the linters of what it changes, each new test seen to fail without the change. Keep it as one patch a stage, taken by \`git diff --binary\` against the repository's HEAD, under ${OUT}/patches/ (\`spec.patch\`, \`typescript.patch\`, \`csharp.patch\`, \`rust.patch\`), each applying on its own. A change of text alone is one patch. Give the patches' paths in \`patches\`, none only where the proposal ends with nothing to change, and in \`gates\` what you ran, with its result, and what you left to CI.
+Write the revised design in two files, each stage of its implementation reading only what it needs:
+- ${OUT}/design.md, the change itself and nothing else: first what every stage shares, under \`## Shared\` (the spec's text, the behaviour, the names, the order of the commits); then one section for each stage that implements it, headed \`## Stage: <key>\` with the key \`bead-implement-every-side\` runs it under: \`spec\` (the spec, the conformance cases by file, name and units, the records, the rows of \`docs/support.md\`, the CHANGELOG line), \`typescript\`, \`csharp\`, \`rust\`, or a stage of the design's own; each section its patch, what the patch leaves to do, its twin tests by name, and what it must not touch;
 - ${OUT}/rationale.md, the reasons beside it: what each side does today (file and line) and where they differ, the standards weighed (each named, the RFC and its section), the alternatives refused and why, and the Tenth Man table (Objection | Answer) as it lands in ${RECORD}'s \`## The Tenth Man\`, under a heading of its own, followed by one line, "Judged: …": the files the round judged, and the dissent's model (${MODEL}) and effort (xhigh), with no date, since a record states what holds. In a repeat round, an earlier answer proved wrong goes in the new table, marked "revises round <n>".
 A twin that asserts something does not happen waits past the bound, the window the spec gives its effect (15.12's 2 seconds, say) and the granularity of every platform that holds it (Node's one-second check, Kestrel's heartbeat), so that it can fail on every side; give its wait so.
-List in \`decisions_for_the_user\` only a choice that no standard and no decision already taken settles, a real dilemma, each with its options and your recommendation; an empty list when there is none. In \`repeat\`, say whether the revision changes the proposal's behaviour or contract, or leaves answers Not checked: then recommend a repeat round on the revision (args.earlier set to ${OUT}), and why; "none" when it changes only wording. \`design\` and \`rationale\`: the paths you wrote. \`summary_fr\`: the design in six lines, and the objections accepted, in part, refused and not checked, in French.
-What moved while the dissent ran: ${verified ? verified.moved : 'unknown: the verification did not report'}
-The objections:
-${JSON.stringify(objections, null, 1)}
+List in \`decisions_for_the_user\` only a choice that no standard and no decision already taken settles, a real dilemma, each with its options and your recommendation; an empty list when there is none. In \`repeat\`, recommend a repeat round on the patches (args.earlier set to ${OUT}), and name the objection that asks for it, only where the revision accepted a grave one, whole or in part, or left one Not checked; "none" otherwise, whatever else it changed. \`design\` and \`rationale\`: the paths you wrote. \`summary_fr\`: the design in six lines, and the objections accepted, in part, refused and not checked, in French.
+${
+  grave.length === 0
+    ? `No objection is grave, so none has a verdict. First compare the tree each dissenter recorded with the tree now: ${reported
+        .map((each) => {
+          return each.tree;
+        })
+        .join('; ')}.`
+    : `What moved while the dissent ran: ${verified ? verified.moved : 'unknown: the verification did not report, so check the grave objections yourself'}`
+}
+The grave objections:
+${JSON.stringify(grave, null, 1)}
 Their verdicts:
-${JSON.stringify(verified ? verified.verdicts : [], null, 1)}`,
+${JSON.stringify(verified ? verified.verdicts : [], null, 1)}
+The others, yours to check:
+${JSON.stringify(others, null, 1)}`,
   { label: `revise:${SLUG}`, phase: 'Revise', effort: 'high', schema: REVISED }
 );
 
@@ -273,7 +308,8 @@ return {
   draft: SMALL ? null : draft,
   dissents: reported.length,
   objections: `${OUT}/dissent-*.md`,
-  verified: `${OUT}/verified.md`,
+  verified: grave.length === 0 ? null : `${OUT}/verified.md`,
   raised: objections.length,
+  grave: grave.length,
   ...revised,
 };

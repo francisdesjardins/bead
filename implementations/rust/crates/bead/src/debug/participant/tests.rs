@@ -1,6 +1,7 @@
 //! A participant's parcel trace, by the other sides' sentences (debugging 13), and the parcels it
 //! publishes, the same whether anyone listens or not (debugging 2.1).
 
+use crate::transport::ClientTransport as _;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -188,7 +189,7 @@ async fn orders_a_served_name_against_link_up_on_a_server_start_and_a_participan
     let pair = TracePair::of().await;
     assert_eq!(
         transition_steps(&locked(&pair.server_events)),
-        ["held", "up"]
+        ["up", "held"]
     );
     pair.server.stop().await.unwrap();
     pair.server_participant.stop().await;
@@ -196,7 +197,7 @@ async fn orders_a_served_name_against_link_up_on_a_server_start_and_a_participan
     pair.server.start().await.unwrap();
     assert_eq!(
         transition_steps(&told_from(&pair.server_events, from)),
-        ["held", "up"]
+        ["up", "held"]
     );
     pair.server_participant.stop().await;
     let from = locked(&pair.server_events).len();
@@ -2609,7 +2610,7 @@ async fn tells_nothing_of_a_name_its_server_s_transport_leaves_at_maximum_connec
     settle(&pair.clock, &pair.server_clock).await;
     assert_eq!(
         transition_steps(&locked(&pair.server_events)),
-        ["held", "up", "down", "held", "up"],
+        ["up", "held", "down", "held", "up"],
         "its link lost as the fill let its name go, then held again, and no let-go"
     );
     assert_eq!(held_names(&pair), ["interop"], "held, at once");
@@ -2623,7 +2624,7 @@ async fn tells_nothing_of_a_name_its_server_s_transport_leaves_at_maximum_connec
     settle(&pair.clock, &pair.server_clock).await;
     assert_eq!(
         transition_steps(&locked(&pair.server_events)),
-        ["held", "up", "let-go", "held"],
+        ["up", "held", "let-go", "held"],
         "let go at the fill, held again below it"
     );
     pair.stop().await;

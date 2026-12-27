@@ -245,7 +245,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
         Transport = transport;
         _intake = new RouterIntake(options?.Intake ?? IntakeLimits.Default);
         _callbacks = options?.ResolverScheduler ?? new SerialScheduler();
-        _metrics = options?.MetricsRegistry?.Give(RouterSide.Client);
+        _metrics = options?.MetricsRegistry?.Give();
         _listeners = new ListenerGuard((reason, _) =>
         {
             ListenerGuard.TellError(Error, reason);
@@ -623,10 +623,12 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             return Task.FromException<RouterResult>(new DisconnectException(RouterCore.Disposed));
         }
 
-        return _core.Loop.RunBehind(() =>
+        return _core.RunCall((token) =>
         {
-            return RequestOnLoop(payload, request);
-        });
+            return RequestOnLoop(
+                payload,
+                token == request.Options.CancellationToken ? request : request with { Options = request.Options with { CancellationToken = token } });
+        }, request.Options.CancellationToken);
     }
 
     // a request, in its turn: the credential it presents, as it is then, and the notification it
@@ -1040,7 +1042,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             return;
         }
 
-        _core.Receive(message, (ServerConnectionHandle, Taken));
+        _core.Receive(message, (ServerConnectionHandle, new Heard { Taken = Taken }));
     }
 
     // its transport paused or resumed whole, what it throws reported, never thrown: what the count

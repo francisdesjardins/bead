@@ -170,7 +170,7 @@ const WIRING_ALLOW = [
 // the contract a package's file names, and the line that names it
 const CONTRACT = [
   '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
-  'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;',
+  'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;',
 ];
 
 // helpers

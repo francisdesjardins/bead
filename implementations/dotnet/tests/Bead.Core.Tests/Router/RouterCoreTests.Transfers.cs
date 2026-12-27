@@ -1693,6 +1693,9 @@ public sealed partial class RouterCoreTests
         // whether each connection carries both ways, when the test says it by connection
         public Func<string, bool>? TwoWayOf { get; set; }
 
+        // what a call waits for past its admission, when the test says it: a connection's events
+        public Func<string, Task?>? EventsTold { get; set; }
+
         public int TwoWayAsked { get; private set; }
 
         // the connections asked whether they carry both ways, in order
@@ -1784,6 +1787,11 @@ public sealed partial class RouterCoreTests
             TwoWayAskedOn.Add(connectionHandle);
 
             return TwoWayOf?.Invoke(connectionHandle) ?? IsTwoWayConnection;
+        }
+
+        public Task? EventsToldOf(string connectionHandle, int most)
+        {
+            return EventsTold?.Invoke(connectionHandle);
         }
 
         public void OnNotification(NotificationHeader header, (string ConnectionHandle, ReadOnlyMemory<byte> Payload) notification)

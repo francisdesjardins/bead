@@ -57,7 +57,7 @@ internal sealed record LinkStreamOptions
 /// The stream of a link over TCP, which owns its socket. Its dispose ends its writing, then closes
 /// it at once; but once its stop's DISCONNECT is written, it first reads and drops what comes to its
 /// broker's end, within its close bound and that stop's (RFC 9293 §3.6.1). A read under way ends
-/// with it, giving 0 bytes.
+/// with it, giving 0 bytes. Sealed, once its link is lost, it begins no write.
 /// </summary>
 internal sealed class LinkStream(Socket socket, LinkStreamOptions options) : Stream
 {
@@ -75,6 +75,7 @@ internal sealed class LinkStream(Socket socket, LinkStreamOptions options) : Str
     private CancellationToken _bound;
     private bool _isDisconnectWritten;
     private bool _isDisposed;
+    private volatile bool _isSealed;
 
     /// <summary>Settles once its socket is closed, however it ends.</summary>
     public Task Closed
@@ -146,6 +147,12 @@ internal sealed class LinkStream(Socket socket, LinkStreamOptions options) : Str
         }
     }
 
+    /// <summary>Seals it: no write that has not begun goes from then on.</summary>
+    public void Seal()
+    {
+        _isSealed = true;
+    }
+
     /// <summary>Its stop's DISCONNECT asked, under <paramref name="bound"/>, which ends its close too.</summary>
     public void Disconnecting(CancellationToken bound)
     {
@@ -204,18 +211,21 @@ internal sealed class LinkStream(Socket socket, LinkStreamOptions options) : Str
     /// <inheritdoc/>
     public override void Write(byte[] buffer, int offset, int count)
     {
+        RefuseSealed();
         _inner.Write(buffer, offset, count);
     }
 
     /// <inheritdoc/>
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
     {
-        return _inner.WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+        return WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
     }
 
     /// <inheritdoc/>
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
     {
+        RefuseSealed();
+
         return _inner.WriteAsync(buffer, cancellationToken);
     }
 
@@ -334,6 +344,17 @@ internal sealed class LinkStream(Socket socket, LinkStreamOptions options) : Str
         }
     }
 
+    // ! its loss cuts the PUBLISH being written, and what MQTTnet still holds of its own, PUBCOMPs,
+    // a PINGREQ or a stop's DISCONNECT, waits on another token than its link's: written behind that
+    // cut, it would be read as the rest of the PUBLISH
+    private void RefuseSealed()
+    {
+        if (_isSealed)
+        {
+            throw new IOException("the link is lost: no packet begins on its connection");
+        }
+    }
+
     private void CloseSocket()
     {
         try
@@ -366,89 +387,18 @@ internal sealed class LinkStream(Socket socket, LinkStreamOptions options) : Str
 }
 
 /// <summary>
-/// What every channel over a WebSocket of an adapter is made with: its race's clock, its TLS and
-/// what keeps its closing handshake.
+/// What a channel over a WebSocket is made with: its race's clock, its link's TLS and its close bound.
 /// </summary>
 internal sealed record WebSocketChannelOptions
 {
     /// <summary>The adapter's platform clock, which its race and its close bound run on.</summary>
     public required TimeProvider Platform { get; init; }
 
-    /// <summary>The closing handshakes the adapter's dispose ends and awaits, and their bound.</summary>
-    public required WebSocketClosings Closings { get; init; }
-
-    /// <summary>The adapter's TLS under <c>wss</c>, its options made anew for each channel's handler; none without it.</summary>
-    public TlsCredentials? Tls { get; init; }
-}
-
-/// <summary>
-/// The closing handshakes of an adapter's WebSockets still running, each on its own once its link
-/// ended: the adapter's dispose ends them and awaits them, and one that starts after it starts
-/// ended.
-/// </summary>
-internal sealed class WebSocketClosings(TimeSpan closeTimeout) : IDisposable
-{
-    private readonly Lock _gate = new();
-    private readonly CancellationTokenSource _ending = new();
-    private readonly List<Task> _running = [];
-    private bool _isEnded;
-
     /// <summary>How long a closing handshake lasts at most from its close, or from its broker's that it answered.</summary>
-    public TimeSpan CloseTimeout
-    {
-        get
-        {
-            return closeTimeout;
-        }
-    }
+    public required TimeSpan CloseTimeout { get; init; }
 
-    /// <summary>
-    /// Runs <paramref name="closing"/> under the token that ends it, kept until it ends; once these
-    /// ended, under a token cancelled already.
-    /// </summary>
-    public Task Run(Func<CancellationToken, Task> closing)
-    {
-        lock (_gate)
-        {
-            if (_isEnded)
-            {
-                return closing(new CancellationToken(canceled: true));
-            }
-
-            _running.RemoveAll((running) =>
-            {
-                return running.IsCompleted;
-            });
-
-            var started = closing(_ending.Token);
-
-            _running.Add(started);
-
-            return started;
-        }
-    }
-
-    /// <summary>Ends every closing handshake still running, and awaits them.</summary>
-    public async Task EndAsync()
-    {
-        Task[] running;
-
-        lock (_gate)
-        {
-            _isEnded = true;
-            running = [.. _running];
-            _running.Clear();
-        }
-
-        await _ending.CancelAsync().ConfigureAwait(false);
-        await Task.WhenAll(running).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
-    public void Dispose()
-    {
-        _ending.Dispose();
-    }
+    /// <summary>Its link's TLS under <c>wss</c>, its options made anew for its handler; none without it.</summary>
+    public TlsCredentials? Tls { get; init; }
 }
 
 /// <summary>
@@ -461,6 +411,12 @@ internal sealed class WebSocketClosings(TimeSpan closeTimeout) : IDisposable
 /// </summary>
 internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options, WebSocketChannelOptions settings) : IMqttChannel
 {
+    /// <summary>Awaited, once, on a message of text, which ends its reads; none reads it as binary.</summary>
+    public Func<string, Task>? Refused { get; init; }
+
+    // the subprotocol of MQTT over a WebSocket ([MQTT-6.0.0-3])
+    private const string Subprotocol = "mqtt";
+
     // what its broker's frames are read into once MQTTnet reads no more
     private const int DrainBytes = 4_096;
 
@@ -592,7 +548,23 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
             using var upgrade = new WireUpgrade(upgrading);
             using var invoker = new HttpMessageInvoker(upgrade, disposeHandler: false);
 
-            await socket.ConnectAsync(new Uri(options.Uri), invoker, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await socket.ConnectAsync(new Uri(options.Uri), invoker, cancellationToken).ConfigureAwait(false);
+            }
+            // * its platform's own refusal of an answer that names another, in every side's words
+            catch (WebSocketException reason) when (upgrade.Subprotocols is { } answered && !IsNamed(answered))
+            {
+                throw UnnamedSubprotocol(reason);
+            }
+
+            // ! ClientWebSocket opens on a 101 that names no subprotocol, matches one in any case and
+            // reads one of two lines: the 101's own lines are read, as the rule's other copy reads
+            // them, WebSocketTransportClient.TakesItsSubprotocol (RFC 6455 §4.1, spec 15.25)
+            if (upgrade.Subprotocols is { } named && !IsNamed(named))
+            {
+                throw UnnamedSubprotocol(null);
+            }
 
             var wire = upgrade.Wire ?? throw new WebSocketException(WebSocketError.NotAWebSocket, "the upgrade of the link's WebSocket was not answered with a 101");
 
@@ -661,27 +633,44 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
         }
     }
 
-    /// <inheritdoc/>
+    /// <summary>
+    /// What its broker's binary messages hold, one of no byte passed over; 0 at its close, and at a
+    /// message of text, told as its first fragment comes, which MQTT never sends ([MQTT-6.0.0-1]).
+    /// </summary>
     public async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        Task<ValueWebSocketReceiveResult> receiving;
-
-        lock (_gate)
+        while (true)
         {
-            // ! its closing handshake reads alone once it started: a second read would throw
-            if (_closing is not null)
+            cancellationToken.ThrowIfCancellationRequested();
+
+            Task<ValueWebSocketReceiveResult> receiving;
+
+            lock (_gate)
             {
+                // ! its closing handshake reads alone once it started: a second read would throw
+                if (_closing is not null)
+                {
+                    return 0;
+                }
+
+                receiving = Receive(buffer.AsMemory(offset, count));
+            }
+
+            var received = await receiving.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+            if (received.MessageType == WebSocketMessageType.Text && Refused is { } refused)
+            {
+                await refused("a text WebSocket message, which MQTT never sends").ConfigureAwait(false);
+
                 return 0;
             }
 
-            receiving = Receive(buffer.AsMemory(offset, count));
+            // ! 0 is a connection's end to MQTTnet, and a message of no byte ends nothing
+            if (received.Count > 0 || received.MessageType == WebSocketMessageType.Close)
+            {
+                return received.Count;
+            }
         }
-
-        var received = await receiving.WaitAsync(cancellationToken).ConfigureAwait(false);
-
-        return received.Count;
     }
 
     /// <inheritdoc/>
@@ -736,6 +725,17 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
         _ = HandOff();
     }
 
+    // whether a 101's Sec-WebSocket-Protocol lines name its subprotocol, in one line, byte for byte
+    private static bool IsNamed(IReadOnlyList<string> lines)
+    {
+        return lines is [Subprotocol];
+    }
+
+    private static WebSocketException UnnamedSubprotocol(Exception? reason)
+    {
+        return new WebSocketException(WebSocketError.UnsupportedProtocol, $"its broker's upgrade answered no subprotocol {Subprotocol}", reason);
+    }
+
     // ! a segment a send may read once its caller gave up on it. MQTTnet writes a packet without a
     // payload from the buffer it encodes its next packet in, after a headspace, a PUBLISH of an
     // empty payload among them; a packet joined to its payload fills an array of its own
@@ -779,18 +779,14 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
 
             var stop = _isDisconnectWent ? _stop : CancellationToken.None;
 
-            return _closing = settings.Closings.Run((ending) =>
-            {
-                return Closing(wire, (ending, stop));
-            });
+            return _closing = Closing(wire, stop);
         }
     }
 
     // its closing handshake (RFC 6455 §7.1.1): its close of 1000 where none went, its broker's frames
     // read and dropped to its broker's close, its writing then ended over ws, and its connection read
-    // to its end; within the close bound, the adapter's dispose and, once its DISCONNECT went, its
-    // stop's bound
-    private async Task Closing(WebSocketWire wire, (CancellationToken Ending, CancellationToken Stop) bounds)
+    // to its end; within the close bound and, once its DISCONNECT went, its stop's bound
+    private async Task Closing(WebSocketWire wire, CancellationToken stop)
     {
         // ! on its own, never under the gate of what handed it its socket
         await Task.Yield();
@@ -800,8 +796,8 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
 
         try
         {
-            // ! its close under every bound too: a write that blocks would hold the adapter's dispose
-            using var bounded = CancellationTokenSource.CreateLinkedTokenSource(Bound().Token, bounds.Ending, bounds.Stop);
+            // ! its close under both bounds too: a write that blocks would hold its connection open
+            using var bounded = CancellationTokenSource.CreateLinkedTokenSource(Bound().Token, stop);
 
             if (socket.State == WebSocketState.Open)
             {
@@ -850,7 +846,7 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
         }
         catch (Exception reason) when (reason is OperationCanceledException or IOException or WebSocketException or SocketException or ObjectDisposedException)
         {
-            // its bound spent, the adapter disposed, its stop's bound spent, or its connection ended
+            // its bound or its stop's spent, or its connection ended
         }
         finally
         {
@@ -891,7 +887,7 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
     {
         lock (_gate)
         {
-            return _bound ??= new CancellationTokenSource(settings.Closings.CloseTimeout, settings.Platform);
+            return _bound ??= new CancellationTokenSource(settings.CloseTimeout, settings.Platform);
         }
     }
 
@@ -941,6 +937,9 @@ internal sealed class WireUpgrade(HttpMessageInvoker invoker) : HttpMessageHandl
     /// <summary>The stream its 101 handed the WebSocket, none before it.</summary>
     public WebSocketWire? Wire { get; private set; }
 
+    /// <summary>Its 101's Sec-WebSocket-Protocol lines, empty where it has none; none before a 101.</summary>
+    public IReadOnlyList<string>? Subprotocols { get; private set; }
+
     /// <inheritdoc/>
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -950,6 +949,8 @@ internal sealed class WireUpgrade(HttpMessageInvoker invoker) : HttpMessageHandl
         {
             return response;
         }
+
+        Subprotocols = response.Headers.TryGetValues("Sec-WebSocket-Protocol", out var lines) ? [.. lines] : [];
 
         try
         {
@@ -1194,13 +1195,8 @@ internal sealed class WebSocketWire(Stream inner) : Stream
 
         try
         {
-            if (DropsPong(buffer.AsSpan(offset, count)))
-            {
-                return;
-            }
-
             RefuseSealed(buffer.AsSpan(offset, count));
-            RefuseClosed();
+            RefuseClosed(buffer.AsSpan(offset, count));
             Broken(() =>
             {
                 inner.Write(buffer, offset, count);
@@ -1226,13 +1222,8 @@ internal sealed class WebSocketWire(Stream inner) : Stream
 
         try
         {
-            if (DropsPong(buffer.Span))
-            {
-                return;
-            }
-
             RefuseSealed(buffer.Span);
-            RefuseClosed();
+            RefuseClosed(buffer.Span);
             await Broken(inner.WriteAsync(buffer, cancellationToken).AsTask()).ConfigureAwait(false);
             Closed(buffer.Span);
         }
@@ -1314,13 +1305,6 @@ internal sealed class WebSocketWire(Stream inner) : Stream
         return read;
     }
 
-    // ClientWebSocket answers pings while the drain reads. Drop its Pong after our close so
-    // the drain can reach the broker's close without sending anything.
-    private bool DropsPong(ReadOnlySpan<byte> frame)
-    {
-        return _isClosed && frame is [var first, ..] && (first & 0x0F) == PongOpcode;
-    }
-
     // ! refused before its write, so never a write that breaks it: a broken wire sends no close
     private void RefuseSealed(ReadOnlySpan<byte> frame)
     {
@@ -1330,11 +1314,12 @@ internal sealed class WebSocketWire(Stream inner) : Stream
         }
     }
 
-    private void RefuseClosed()
+    private void RefuseClosed(ReadOnlySpan<byte> frame)
     {
-        if (_isClosed)
+        // ClientWebSocket answers a ping read before the broker's close (RFC 6455 section 5.5.2).
+        if (_isClosed && frame is [var first, ..] && (first & 0x0F) != PongOpcode)
         {
-            throw new IOException("the link's WebSocket sent its close: no frame goes after it (RFC 6455 §5.5.1)");
+            throw new IOException("the link's WebSocket sent its close: only a pong can go after it");
         }
     }
 }

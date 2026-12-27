@@ -14,13 +14,13 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Activity, Instant, SteppingClock, patience, rest, spawn};
 use crate::failures::errors::{ProgrammerError, TransportError};
-use crate::router::types::{BoxFuture, RouterError, TransportMessage};
+use crate::router::types::{BoxFuture, ConnectionHandle, RouterError, TransportMessage};
 use crate::runtime::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
 use crate::runtime::lock::locked;
 use crate::transport::{
     CONNECT_CANCELLED, CONNECT_DISPOSED, ClientListener, ClientTransport, Connect,
-    RECONNECTION_CANCELLED, ReadyState, RouterClientTransport, TransportClientDisconnectOptions,
-    TransportClientReconnectOptions,
+    RECONNECTION_CANCELLED, ReadyState, RouterClientTransport, ServerListener,
+    TransportClientDisconnectOptions, TransportClientReconnectOptions,
 };
 
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -548,6 +548,40 @@ where
     }
 
     settled.iter().filter(|(is_opened, _)| *is_opened).count()
+}
+
+/// Cancels a connect on the server's turn that draws its connection.
+pub(crate) struct CancelAsDrawn(pub(crate) CancellationToken);
+
+impl ServerListener for CancelAsDrawn {
+    fn on_connection(&self, _handle: &ConnectionHandle) {
+        self.0.cancel();
+    }
+}
+
+/// A connect cancelled as its server draws its connection never opens and tells no close.
+/// The outcome holds whether the signal's watch or the opening reads the cancel first.
+pub(crate) async fn is_cancelled_as_it_opens<C: Clients>(clients: &C, signal: CancellationToken) {
+    let client = clients.client();
+    let heard = Heard::of(&client);
+    let outcome = within(clients.connect(
+        &client,
+        ConnectWith {
+            signal: Some(signal.clone()),
+            ..ConnectWith::default()
+        },
+    ))
+    .await;
+
+    assert!(signal.is_cancelled(), "its server answered");
+    assert!(
+        matches!(outcome, Err(TransportError::Cancelled { ref message, ref source }) if message == CONNECT_CANCELLED && source.is_none())
+    );
+    assert_eq!(client.ready_state(), ReadyState::Closed);
+    clients.rested().await;
+    assert_eq!(clients.held(), 0, "its server heard the end");
+    assert_eq!(client.ready_state(), ReadyState::Closed);
+    assert_eq!(heard.events(), Vec::<String>::new());
 }
 
 /// A dispose from another worker of the runtime, spread over twice the time a connect of `clients`

@@ -45,10 +45,11 @@ by protobuf's guide or no rule settles it:
 | `AA 04 1A 0A 01 61 12 01 78 1A 12 01 7A 0A 0E` and 14 × `7A` | a map's entry with a field it does not declare        | `{"zzzzzzzzzzzzzz": "z"}`                            | `{"a": "x"}`    |
 | `AA 04 05 08 03 12 01 78`                                    | a map's key at the varint wire type                   | `{"\u0012\u0001x": ""}`                              | `{"": "x"}`     |
 
-protobuf-es reads a packed record's values while its reader is short of the record's end and never
-checks that the last ended there; it reads a map's entry by `switch (fieldNo) { case 1: case 2: }`,
-with no default and no wire type, so it skips no field the entry does not declare and reads a key
-by its declared type whatever its wire type; and it never counts an entry toward its recursion
+protobuf-es 2.17.0 reads a packed record's values while its reader is short of the record's end and
+never checks that the last ended there; it reads a map's entry by
+`switch (fieldNo) { case 1: case 2: }`, with no default and no wire type, so it skips no field the
+entry does not declare and reads a key by its declared type whatever its wire type; and it never
+counts an entry toward its recursion
 limit, where Google.Protobuf counts it as the message it is on the wire. So through
 `map_string_nested_message`, from 34 cycles to 50 of an entry, a `NestedMessage` and its
 `corecursive`, Google.Protobuf refuses what protobuf-es reads. And a known field at a wire type its
@@ -182,15 +183,15 @@ followed by the case, a field's number in 17.9.5's, and "a proto payload nests a
 tag is read as protobuf defines one, a varint of 5 bytes at most, so every input reaches the same
 case on every side.
 
-**Two levelings, the user's choice, both as recommended**: 17.9.5 and 17.9.6. No standard settles
-either: protobuf states no rule of them, and the reference parsers keep the first as an unknown
-field and skip the second. The parity rule settles the direction
-([0004](0004-one-behaviour-in-every-language.md)): where one library reads Y and the other Y and Z,
-every side reads Y, and refuses the rest, each a row of the matrix's "Leveled down". Without the
-first, protobuf-es still takes a record past its message through a message field at the varint wire
-type, and the TypeScript and C# sides read a map's key at another wire type apart; without the
-second, they read an entry with an undeclared field apart. `WIRE` makes the first break no evolution
-beadc passes.
+**17.9.5 is a leveling.** protobuf keeps a known field at a wire type it does not take as an
+unknown field. The parity rule ([0004](0004-one-behaviour-in-every-language.md)) keeps each side
+to what every side reads. protobuf-es takes a record past its message through a message field at
+the varint wire type, and TypeScript and C# read a map's key at another wire type apart. `WIRE`
+makes this refusal break no evolution beadc passes.
+
+**17.9.6 keeps every side on the same map.** C++, Java and Go skip an entry's undeclared field
+and keep the entry. upb, used by Python, Ruby and PHP, keeps the whole entry among the message's
+unknown fields. Every side refuses the entry so the reader's choice of parser cannot change the map.
 
 **17.9.3 counts a group and a map's entry as a message**, as each is one on the wire ("Maps"), and
 as Google.Protobuf counts them.
@@ -202,15 +203,17 @@ codec of its message's schema, `protoCodecOf(FooSchema)` of `@francisdesjardins/
 them, then reads at 17.9.3's bound and judges the message's required fields
 ([0042](0042-a-proto-message-that-leaves-a-required-field-unset-neither-reads-nor-writes-and-a-gateway-refuses-it-where-its-server-would.md)). 3 is the contract whose code first called the check, since generated code that
 calls it needs an export a runtime without it lacks, which is what moves the counter. **The runtimes
-hold 5, 8 and 11**, on the TypeScript and C# sides, 5 for a route table ([0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)), 8 for the file of the procedures a server's
-transports take ([0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md)) and 11 for a service's file and the wiring
+hold 5, 8, 11 and 12**, on the TypeScript and C# sides, 5 for a route table ([0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)), 8 for the file of the procedures a server's
+transports take ([0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md)), 11 for a service's file and the TypeScript wiring, and 12 for the C# wiring, which
+connects a client typed by its transport through the client itself
 ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)). They hold no
 `GENERATED_CODE_SUPPORTS_VERSION_2`, `_3` or `_4` and no `GeneratedCode.SupportsVersion2`,
 `SupportsVersion3` or `SupportsVersion4`, so code that names 2, 3 or 4, an earlier beadc's, fails its
-type-check and its build until it is regenerated. The Rust runtime holds 8 and 11, and 5 under its
+type-check and its build until it is regenerated. The Rust runtime holds 8 and 12, and 5 under its
 core's feature `gateway`
-([0052](0052-the-rust-sides-gateway-is-a-feature-of-its-core-its-json-mapping-a-feature-of-its-proto-codec-and-a-head-never-holds-a-stream.md)),
-since no Rust code names another ([0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)).
+([0052](0052-the-rust-sides-gateway-is-a-feature-of-its-core-its-json-mapping-a-feature-of-its-proto-codec-and-a-head-never-holds-a-stream.md)).
+Its files of services and its wiring name 12
+([0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)).
 A runtime keeps a constant while it still serves the code that names it, and one that would run
 version-2 code unchecked no longer serves it as Bead conforms: before 1.0.0, an older constant goes
 once the code that names it no longer conforms through the runtime; from 1.0.0, it stays for the
@@ -350,10 +353,10 @@ other parting fails it.
 
 **The matrix holds no open row for a stock library reading past protobuf's rules**, every side
 playing those entries. Its "Leveled down" holds "A known proto field at a wire type its type does
-not take, a map's entry's included", "A proto map's entry with a field other than its key and its
-value" and "A singular closed enum's undeclared number, written back"; three platform rows, "A
-proto message's unknown fields, written back", "A proto map's entry, its key or its value at its
-default, written back" and "A proto map's entries, written back", say what each library writes;
+not take, a map's entry's included" and "A singular closed enum's undeclared number, written back";
+three platform rows, "A proto message's unknown fields, written back", "A proto map's entry, its key
+or its value at its default, written back" and "A proto map's entries, written back", say what each
+library writes;
 and "A proto string no string holds, given to a writer" is a platform row
 ([0031](0031-a-proto-payload-is-protobufs-format-and-bead-states-only-its-own.md)).
 
@@ -466,3 +469,14 @@ objections, each read against the three readers and one probe of the TypeScript 
 | A clause's number, "(spec 17.9.5)", has no place in a cause                                                                                                                                        | Accepted. A cause carries no clause number; the comments beside those lines cite the clauses.                                                                                                                                                                                                                        |
 | One mechanism for every reader's words cannot be built: `not JSON`'s cause is each platform parser's, and `no JSON value`'s frame differs by side                                                  | Accepted. This round aligns this reader alone; `no JSON value`'s words are weighed with the other families.                                                                                                                                                                                                          |
 | The answers need no spec text and no row of the matrix, since no difference is left: the record that owns the check holds them                                                                     | Accepted. This record holds them, in its Decision.                                                                                                                                                                                                                                                                   |
+
+### For 0028: On a map's entry with another field
+
+| Objection                                                                                                                                                           | Answer                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The lifting rests on "protobuf's parsers skip it", and upb keeps the whole entry out of the map: a Python peer sees no entry where Bead's resolver would act on one | **Accepted.** The refusal stays and nothing is lifted. 17.9.6, this record and the code's comments give the true reason: protobuf's own parsers part on such an entry. The row leaves "Leveled down", since no platform forces it any more, and its tests are cited by the payloads' row of "Features" |
+
+Judged: the draft; `spec/spec.md` (17.9), `spec/codecs.json`, `spec/generators/make_codecs.py`; the check of a
+payload's records on the three sides; protobuf 7.36.2 for Python on upb and on its pure Python backend, upb's
+`wire/decode.c` and the C++, Java, Go, Ruby and PHP sources; protobuf-es 2.17.0, Google.Protobuf 3.36.2 and Buffa
+0.9.2, at `8a6a48640`. The dissent was Claude Opus 5.6 (`claude-opus-5-6`) at xhigh effort.

@@ -92,7 +92,7 @@ public sealed partial class RouterCoreTests
         var resolvers = new SerialScheduler();
         var clock = new TeardownClock();
         var registry = new MetricsRegistry();
-        var metrics = registry.Give(RouterSide.Server);
+        var metrics = registry.Give();
         using var core = new RouterCore(port, new RouterCoreOptions
         {
             Clock = clock,
@@ -236,9 +236,9 @@ public sealed partial class RouterCoreTests
     // what a connection's close leaves of one call it answered and the call its resolver made
     private static void AssertClosedOnce(List<string> counts)
     {
-        Assert.Contains("bead_server_call_handled_total{service=\"2\",procedure=\"echo\",type=\"request\",outcome=\"closed\"} 1", counts);
-        Assert.Contains("bead_server_call_duration_seconds_count{service=\"2\",procedure=\"echo\",type=\"request\"} 1", counts);
-        Assert.Contains("bead_client_call_handled_total{service=\"2\",procedure=\"echo\",type=\"command\",outcome=\"closed\"} 1", counts);
+        Assert.Contains("bead_server_call_handled_total{rpc_method=\"2/echo\",rpc_status_code=\"closed\"} 1", counts);
+        Assert.Contains("rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"2/echo\",rpc_status_code=\"closed\"} 1", counts);
+        Assert.Contains("bead_client_call_handled_total{rpc_method=\"2/echo\",error_type=\"closed\",rpc_status_code=\"closed\"} 1", counts);
         Assert.DoesNotContain(counts, (line) =>
         {
             return line.Contains("outcome=\"cancelled\"", StringComparison.Ordinal);

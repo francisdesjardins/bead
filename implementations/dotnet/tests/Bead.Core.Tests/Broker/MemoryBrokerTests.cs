@@ -337,6 +337,29 @@ public sealed class MemoryBrokerTests
     }
 
     [Fact]
+    public async Task Tells_a_down_in_memory_to_each_listener_though_one_throws_spec_15_24()
+    {
+        var scheduler = new SerialScheduler();
+        var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+        var ada = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
+        var downs = new ConcurrentQueue<bool>();
+
+        ada.Down += (_) =>
+        {
+            throw new InvalidOperationException("a listener that throws");
+        };
+        ada.Down += (down) =>
+        {
+            downs.Enqueue(down.IsTakenOver);
+        };
+        await ada.Start();
+        ada.Lose();
+        await scheduler.WhenIdle();
+
+        Assert.Equal([false], downs);
+    }
+
+    [Fact]
     public async Task Refuses_a_second_adapter_of_one_id_and_a_will_asked_of_an_adapter_that_takes_none()
     {
         var broker = new MemoryBroker();

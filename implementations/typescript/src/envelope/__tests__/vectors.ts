@@ -153,6 +153,14 @@ export interface IMqttAcknowledgementCodesVector {
   type: 4 | 9 | 11;
 }
 
+export interface IMqttFirstBytesVector {
+  clauses: string[];
+  flags: number[];
+  name: string;
+  packet: string;
+  type: number;
+}
+
 export interface IMqttPublishBoundVector {
   clauses: string[];
   expiry: boolean;
@@ -232,6 +240,7 @@ export interface IVectors {
     properties: Record<string, string>;
     willProperties?: string;
   }[];
+  mqttFirstBytes: IMqttFirstBytesVector[];
   mqttPublishBounds: IMqttPublishBoundVector[];
   parcelRefusals: IParcelRefusalVector[];
   parcels: IParcelVector[];

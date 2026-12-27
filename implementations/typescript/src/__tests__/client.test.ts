@@ -74,6 +74,12 @@ const createEchoTransport = ({ clock = PLATFORM_CLOCK }: { clock?: IClock | unde
 
   const transport: IEchoTransport = {
     clock,
+    isClosing: () => {
+      return false;
+    },
+    isOpen: () => {
+      return true;
+    },
     off: emitter.off,
     on: emitter.on,
     connect: (options) => {
@@ -225,6 +231,121 @@ test.describe('createClient', () => {
     ]);
     expect(client.transport).toBe(transport);
     expect(client.router.transport).toBe(transport);
+  });
+
+  test('refuses a connect or a reconnect made once its dispose was called, its transport never asked', async () => {
+    for (const isOpen of [false, true]) {
+      const { calls, transport } = createEchoTransport();
+      transport.isOpen = () => {
+        return isOpen;
+      };
+      const client = createClient({ transport });
+      const disposing = client[Symbol.asyncDispose]();
+      const refused = async () => {
+        await expect(client.connect({ host: 'h' })).rejects.toThrow(
+          new ProgrammerError('the client is disposed')
+        );
+        const signal = AbortSignal.abort();
+        await expect(client.reconnect({ signal })).rejects.toThrow(
+          new ProgrammerError('the client is disposed')
+        );
+      };
+
+      await refused();
+      await disposing;
+      await refused();
+      expect(calls).toEqual([['asyncDispose']]);
+    }
+  });
+
+  test('a dispose ends a transport that holds no connection within its call, a connect under way with it', async () => {
+    for (const state of ['uninitialized', 'connecting', 'reconnecting', 'closed'] as const) {
+      const { calls, transport } = createEchoTransport();
+      const scripted = {
+        ...transport,
+        isOpen: () => {
+          return false;
+        },
+        isUninitialized: () => {
+          return state === 'uninitialized';
+        },
+        isConnecting: () => {
+          return state === 'connecting';
+        },
+        isReconnecting: () => {
+          return state === 'reconnecting';
+        },
+        isClosed: () => {
+          return state === 'closed';
+        },
+      };
+      const client = createClient({ transport: scripted });
+      const disposing = client[Symbol.asyncDispose]();
+
+      expect(calls).toEqual([['asyncDispose']]);
+      await disposing;
+      expect(calls).toEqual([['asyncDispose']]);
+    }
+
+    const server = createMemoryTransportServer();
+
+    await server.start();
+
+    const client = createClient({ transport: createMemoryTransportClient() });
+    let closes = 0;
+
+    client.transport.on('close', () => {
+      closes += 1;
+    });
+
+    const connecting = outcomeOf(client.connect({ server }));
+
+    expect(client.transport.isConnecting()).toBe(true);
+
+    const disposing = client[Symbol.asyncDispose]();
+
+    expect(client.transport.isConnecting()).toBe(false);
+    expect(await connecting).toMatchObject({
+      message: 'the transport client was disposed as it connected',
+    });
+    await disposing;
+    expect(client.transport.isClosed()).toBe(true);
+    expect(closes).toBe(0);
+    expect(server.clients).toEqual([]);
+
+    await server.stop();
+  });
+
+  test('a connect dropped as it is made goes on, over a transport its application writes', async () => {
+    const { transport } = createEchoTransport();
+    const connect = transport.connect;
+    const { promise, resolve } = Promise.withResolvers<{ host: string }>();
+    transport.connect = async (options) => {
+      await connect(options);
+      resolve(options);
+    };
+    const client = createClient({ transport });
+
+    void client.connect({ host: 'h' });
+    await expect(promise).resolves.toEqual({ host: 'h' });
+    await client[Symbol.asyncDispose]();
+  });
+
+  test("takes its own transport's connect options alone", async () => {
+    const { calls, transport } = createEchoTransport();
+    const client = createClient({ transport });
+
+    await client.connect({ host: 'h' });
+    expect(calls).toEqual([['connect', { host: 'h' }]]);
+
+    const types = (anyClient: IClient) => {
+      // @ts-expect-error a client with no named transport cannot connect
+      void anyClient.connect({ host: 'h' });
+      // @ts-expect-error the echo transport requires its own options
+      void client.connect({ server: 'echo' });
+    };
+    expect(types).toBeDefined();
+    await client[Symbol.asyncDispose]();
   });
 
   test('builds its router on its transport and its services on its router', async () => {

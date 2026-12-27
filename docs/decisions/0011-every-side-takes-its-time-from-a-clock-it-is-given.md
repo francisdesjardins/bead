@@ -45,12 +45,14 @@ platform's.** The clock times everything the spec times — a call's timeout and
 it — the bounds of section 15.12, a body's rate among them, but not those it holds a platform's
 socket and parser to, and a client's connect and its waits. The platform's clock times, alike on
 every side, what bounds a platform's close or stop against a peer that does not answer — a close
-handshake, a stop's grace, a disconnect's `DELETE`, a lingering close's 2 seconds — and a heartbeat:
-a WebSocket's ping, which the C# side's platform library times, and a broker's, which each side
-times on its stack's platform clock, `heartbeat.ts`, `Heartbeat.cs` and `broker/heartbeat.rs`, a
-ping on a connection silent for its `heartbeat` (spec 15.21;
-[0040](0040-a-brokers-adapter-offers-bytes-at-topics-and-bead-keeps-its-own-credit-credential-and-heartbeat.md)),
-each played in real time by the conformance files ([0004](0004-one-behaviour-in-every-language.md)).
+handshake, a stop's grace, a disconnect's `DELETE`, a lingering close's 2 seconds — and a heartbeat,
+a ping on a connection silent for its `heartbeat`. Each side times its own pings on its stack's
+platform clock: a WebSocket's (spec 15.3) in `heartbeat.ts`, `WebSocketHeartbeat.cs` and
+`websocket/heartbeat.rs`, and a broker's (spec 15.21;
+[0040](0040-a-brokers-adapter-offers-bytes-at-topics-and-bead-keeps-its-own-credit-credential-and-heartbeat.md))
+in `heartbeat.ts`, `Heartbeat.cs` and `broker/heartbeat.rs`. The C# side's WebSocket transports set
+.NET's keep-alive to infinite. The conformance files play both heartbeats in real time
+([0004](0004-one-behaviour-in-every-language.md)).
 What the spec times over a broker beside it takes the clock: a half-open connection's
 `acceptTimeout`, and the rate of an envelope's parts (spec 15.18, 15.20). It times as well what
 15.12 holds a platform's socket and parser to: what waits for a socket, its pace and its bound,
@@ -104,8 +106,7 @@ on it. A test replaces it through a seam outside the public surface:
 No clock is installed on the globals. A replaced platform clock is named "one of its own", as any
 clock that is not the platform's. A platform library's own timers stay on the real clock whatever
 the stack holds: `ws`'s close, the header and keep-alive timers of `node:http`, `undici`, Kestrel
-and hyper, .NET's WebSocket keep-alive, and the broker clients' own. So does a deferral to the next
-turn, which no clock times.
+and hyper, and the broker clients' own. So does a deferral to the next turn, which no clock times.
 
 **The clock has each platform's shape.** On the C# side it is a `TimeProvider`. On the Rust side it
 is a `Clock` trait, its monotonic reading, its wall clock and a timer armed, `SystemClock` the
@@ -240,13 +241,12 @@ deterministic when each step waits on what its due depends on, a timer armed, a 
 read, never on a rest. A conformance case marked `realTime` plays on the platform's clock
 unreplaced, on every side: a head's 408, its `after` and its `within` around its time
 ([0033](0033-a-side-bounds-what-a-peer-holds-of-it.md)), a WebSocket's ping, a broker's heartbeat.
-So does a test of a library's own timer, or of the default itself, each bounded generously. Where a
-heartbeat is its platform library's, the C# side's WebSocket keep-alive, its tests play it in real
-time: a platform row of the support matrix ("A WebSocket's heartbeat and close timeout, stepped by
-a test").
+So does a test of a library's own timer, or of the default itself, each bounded generously. A test
+on any side may step the WebSocket heartbeat by giving its transport a test platform clock. The
+support matrix records which close timer each side can step.
 
-**Every WebSocket end bounds its close on its platform's clock.** Each closing handshake it begins
-waits its close timeout at most, 5 seconds by default (spec 15.3,
+**Every WebSocket end bounds its close on its platform's clock.** Each closing handshake, begun or
+answered, waits its close timeout at most from its beginning, 5 seconds by default (spec 15.3,
 [0014](0014-every-place-that-takes-a-duration-is-a-row-of-one-file.md)'s place
 `webSocketTransport.closeTimeout`), the TypeScript client handing it to `ws`; a client over the
 global `WebSocket` leaves its close to its platform, a platform row of the support matrix ("A
