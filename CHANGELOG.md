@@ -18,6 +18,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** a server tells each connection's session events in order. Each event reaches
+  every listener registered when its telling starts before the next event is told.
+- **Breaking:** a call runs in the session its message came in. `requireSession` admits a call
+  whose session ends before its turn. An admission can read the server's `sessions` to refuse it.
+  A notification's filters read the sessions its turn found.
+- **Breaking:** on the C# side, a call made by a session listener as a message comes goes behind
+  what that message's turn sends. A call made as its connection closes fails unsent. Where
+  another thread tells the events, a signal or failed send can go ahead of that listener, and
+  a call it makes can go behind what the message's turn defers. Activity waiting for that
+  thread is told as one change, and queued events can be told after `DisposeAsync` settles.
+  Past `maximumAnsweringCalls` waiting events, the connection's next calls wait once judged
+  until half of those events are told.
+- A call whose signal ends after its router's dispose fails as disposed. On the TypeScript
+  and C# sides, a call with an ended signal is refused for a programmer's error first.
+  On the Rust side a client's call made after its dispose fails as disposed first.
+- A service keeps a resolver once its server accepts it. A Rust server's router gives a
+  transport panic from its own dispose, and the server tells any session end it hears while
+  taking its listeners off the transport.
 - **Breaking:** on the Rust side, `Client<T>` names its transport. `Client` alone holds any
   transport, by `client.into()`. `ClientTransport` gains `ConnectOptions` and `connect`, so a
   transport's `connect` needs the trait in scope. `Client::transport()` gives `&T`.

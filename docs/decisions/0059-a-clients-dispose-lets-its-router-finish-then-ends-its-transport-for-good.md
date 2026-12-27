@@ -133,7 +133,7 @@ dispose settles with the first.
 | Rust       | `RouterClient::dispose()`'s future, which gives `Result<(), RouterError>`                |
 
 That dispose gives what its transport threw as the router let go of it, once the rest ran, and so
-does a second.
+does a second. A server's own router gives it too, on every side.
 
 **A client's dispose takes its layers apart in reverse**, in this order:
 

@@ -342,7 +342,7 @@ The call has started by then, so a `tx` listener's synchronous work counts in it
 outlasts the round trip, as any work of the caller's turn does. On the C# side the step is told
 once the id is heard, off the caller's thread unless its router drew the id before the manager
 awaits it: steps of calls made from one thread come in no order among themselves, and a listener
-counts on no caller's stack. A listener never runs on a router's scheduler.
+counts on no caller's stack. A listener never runs on a router's scheduler but for a session's event that a filter or an admission raises, told within the call that asks it.
 
 **A step's call id is the wire's, and lives as long as its call.** A reader keys a step and its
 envelopes by connection and call id between the call's opening and its end; a log longer than a
