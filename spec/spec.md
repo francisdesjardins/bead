@@ -3192,10 +3192,13 @@ A SUBACK is judged as it is read, before any packet behind it. A DISCONNECT of 0
 says that its broker refused a request of the link, and names none
 ([MQTT 5.0 §3.14.2.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)).
 It refuses each subscription whose SUBACK has not come, before the link is told lost, unless it may
-refuse something else: a publication of QoS 1 whose PUBACK has not come, one of QoS 0 that link
-sent, or the request that the last PUBACK, SUBACK or UNSUBACK read refused by 0x87, which that
-DISCONNECT then says again. An acknowledgement of another code answers its request and leaves no
-such doubt; a PUBACK that leaves its Reason Code out says 0x00
+refuse something else: a publication sent before the first of their SUBSCRIBEs, of QoS 1 whose
+PUBACK has not come or of QoS 0, or the request that the last PUBACK, SUBACK or UNSUBACK read
+refused by 0x87, which that DISCONNECT then says again. A publication sent behind that SUBSCRIBE
+leaves no such doubt: a participant requires of its broker that it answer a SUBSCRIBE before it ends
+the link for a packet sent behind it, which MQTT 5.0 does not state. An acknowledgement of another
+code answers its request and leaves no such doubt either; a PUBACK that leaves its Reason Code out
+says 0x00
 ([MQTT 5.0 §3.4.2.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). Where it may
 refuse something else, that DISCONNECT is a loss as any other, and refuses no subscription.
 A SUBACK says a subscription is installed. Of a filter that matches a name's topic it also says
