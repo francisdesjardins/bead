@@ -1025,6 +1025,49 @@ async fn holds_a_call_until_its_connection_authenticated_within_its_own_timeout_
     assert_eq!(sent.load(Ordering::Relaxed), 1);
 }
 
+// spec 13.14.2
+#[tokio::test]
+async fn fails_a_call_disposed_while_it_waits_for_authentication_without_sending_it() {
+    let asked = Arc::new(Notify::new());
+    let asking = Arc::clone(&asked);
+    let supplied = Arc::new(Notify::new());
+    let supplying = Arc::clone(&supplied);
+    let feed = fed(
+        AccessTokenProvider::new(move |_| {
+            asking.notify_one();
+            let supplying = Arc::clone(&supplying);
+            async move {
+                supplying.notified().await;
+                Ok("ada".to_owned())
+            }
+        }),
+        false,
+    )
+    .await;
+    let sent = watch_service_requests(&feed);
+    let waiting = crate::testing::spawn(sent_request(
+        &feed,
+        &ResolvedRequestOptions::new(Duration::from_secs(5)),
+    ));
+    settled(&feed).await;
+    crate::testing::patience(Duration::from_secs(1), asked.notified())
+        .await
+        .expect("provider started");
+    feed.pair.client.router().dispose().await.unwrap();
+    settled(&feed).await;
+    assert!(waiting.is_finished());
+    let failure = waiting.await.unwrap().expect_err("a disposed call");
+    let CallError::Disconnected(reason) = failure else {
+        panic!("a disconnection, got {failure:?}");
+    };
+    assert_eq!(reason, "the router was disposed");
+    supplied.notify_one();
+
+    feed.pair.clock.advance(Duration::from_secs(14)).await;
+    settled(&feed).await;
+    assert_eq!(sent.load(Ordering::Relaxed), 0);
+}
+
 // spec 13.14.1
 #[tokio::test]
 async fn subscribes_with_none_in_writing_while_its_function_fails_and_refuses_any_other_credential_on_a_registration()

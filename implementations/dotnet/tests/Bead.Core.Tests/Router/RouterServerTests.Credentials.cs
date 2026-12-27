@@ -1876,6 +1876,42 @@ public sealed partial class RouterServerTests
     }
 
 
+    // spec 9.2
+    [Fact]
+    public async Task Answers_ACCESS_DENIED_where_a_resolver_gives_SESSION_REQUIRED_to_a_call_that_presented_a_credential()
+    {
+        Start(new RouterServerOptions
+        {
+            SessionOf = (request, _) =>
+            {
+                return ValueTask.FromResult(CallSession.ConnectionSessionOf(request.Header.Credential, (Token, "leg A")));
+            },
+        });
+        var raw = Echo with { ProcedureId = 6, ProcedureName = "raw" };
+        var refusal = Failure.OfProtocol(ProtocolCode.SessionRequired, "sign in first");
+        EchoOf((_, response) =>
+        {
+            return response.Fail(refusal);
+        });
+        Router.RegisterResolver(new RawResolver(raw, (request) =>
+        {
+            return Router.Respond(RouterAnswer.OfFailure(refusal), new AnswerTarget(request.ConnectionHandle, request.Header));
+        }));
+        _transport.Open(First);
+
+        Deliver(First, RequestOf(1));
+        Deliver(First, Presenting(RequestOf(3), Token));
+        Deliver(First, Presenting(RequestOf(5, raw), Token));
+        await Settle();
+
+        var sent = _transport.Sent
+            .OrderBy((entry) => { return entry.Envelope.Header.CallId; })
+            .Select((entry) => { return (entry.Envelope.Header.CallId, entry.Envelope.Failure); });
+        var denied = refusal with { Code = (ushort)ProtocolCode.AccessDenied };
+        Assert.Equal([(1u, refusal), (3u, denied), (5u, denied)], sent);
+    }
+
+
     [Fact]
     public async Task Answers_an_admission_s_SESSION_REQUIRED_to_a_call_that_presented_a_credential_ACCESS_DENIED_and_to_one_that_presented_none_SESSION_REQUIRED()
     {

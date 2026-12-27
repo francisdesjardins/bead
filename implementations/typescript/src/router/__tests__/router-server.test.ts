@@ -3606,6 +3606,43 @@ test.describe('createRouterServer, credentials', () => {
     }
   });
 
+  test('answers ACCESS_DENIED where a resolver gives SESSION_REQUIRED to a call that presented a credential (spec 9.2)', async () => {
+    const { deliver, sent, transport } = createScriptedTransport();
+    using router = createRouterServer(transport, {
+      sessionOf: () => {
+        return { data: 'leg A' };
+      },
+    });
+    const raw = { ...echo, procedureId: 6, procedureName: 'raw' };
+    const refusal = { ...SERVER_FAILURES.sessionRequired, detail: 'sign in first' };
+    createServiceManager(router).getRequestResolver(echo, { serializer: answering })(
+      (_request, response) => {
+        return response(null, refusal);
+      }
+    );
+    router.registerResolver(
+      Object.assign((request: IRequestResolverProps<Handle>) => {
+        return router.respond({ failure: refusal }, request);
+      }, raw)
+    );
+
+    for (const [callId, code, procedure, credential] of [
+      [1, ProtocolCode.SESSION_REQUIRED, echo, undefined],
+      [3, ProtocolCode.ACCESS_DENIED, echo, OPAQUE],
+      [5, ProtocolCode.ACCESS_DENIED, raw, OPAQUE],
+    ] as const) {
+      deliver(
+        first,
+        requestOf(callId, { ...(credential === undefined ? {} : { credential }), procedure })
+      );
+      await expect
+        .poll(() => {
+          return failuresOf(sent).at(-1);
+        })
+        .toEqual([callId, code, 'sign in first']);
+    }
+  });
+
   test("answers an admission's SESSION_REQUIRED to a call that presented a credential ACCESS_DENIED, and to one that presented none SESSION_REQUIRED", async () => {
     const clock = createTestClock(NOW);
     const { carry, deliver, sent, transport } = createScriptedTransport({ clock });
