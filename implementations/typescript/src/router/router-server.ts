@@ -41,8 +41,10 @@ import type {
   SessionOf,
 } from './types';
 import {
+  CONNECTION_SESSION_ENDED,
   CONNECTION_SESSION_OF,
   DISPOSE_FAILURE,
+  HAS_SESSION_ENDED,
   SESSION_CAME_IN,
   TELLING,
 } from './server-constants';
@@ -439,7 +441,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
       // * only when its transport names procedures: over one that names none, nothing is asked
       // (spec 9.11)
       ...(takesProcedure === undefined ? {} : { takesProcedure }),
-      beforeAnswer: ({ connectionHandle, header, isFailure, resolver, session }) => {
+      beforeAnswer: ({ connectionHandle, header, isFailure, isPastSession, resolver, session }) => {
         const { callId, procedureId, serviceId } = header;
         const { presented } = subscribingOf(session);
 
@@ -461,6 +463,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
           },
           {
             isFailure,
+            isPastSession,
             // a notification's resolver, answering a request that opens a subscription, on a
             // connection still open
             notifies:
@@ -471,6 +474,20 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
             procedure: { procedureId, serviceId },
           }
         );
+      },
+      hasSessionEnded: (session) => {
+        return options?.[HAS_SESSION_ENDED]?.(session) === true;
+      },
+      // an answer of a session that ended leaves no subscription: its failure goes right behind
+      onAnsweredPastSession: ({ callId, connectionHandle }) => {
+        const ended = places.end({ callId, connectionHandle });
+
+        if (ended !== undefined) {
+          void endSubscription(
+            { ...ended, connectionHandle },
+            { ...SERVER_FAILURES.sessionRequired, detail: CONNECTION_SESSION_ENDED }
+          );
+        }
       },
       // a cancel takes away what its call subscribed, established or still in flight, on that
       // connection alone
@@ -608,7 +625,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
 
   // ends what a session bounds on its connection — its connection's, or a credential's by its
   // identifier: each established subscription, and each call waiting, with a failure on its call id;
-  // a call still in flight is left to its own answer, so no call is answered twice
+  // a call still in flight is left to its own answer, so no call is answered twice (spec 13.6)
   const endSession = async (
     { connectionHandle, identifier }: ISubscriptionPlace,
     failure: IFailure

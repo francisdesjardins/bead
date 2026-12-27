@@ -4,11 +4,13 @@
 
 import {
   CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT,
+  CONNECTION_SESSION_ENDED,
   CONNECTION_SESSION_OF,
   CREATED_EVENT,
   DELETED_EVENT,
   DISPOSE_FAILURE,
   FILTERED_DATA_OF,
+  HAS_SESSION_ENDED,
   IS_ACTIVITY_HEARD,
   REPORT_TO,
   SESSION_CAME_IN,
@@ -24,7 +26,7 @@ import {
 } from './router/router-server';
 import { createSessionManager } from './credentials/session-manager';
 import type { SESSION_MANAGER_EVENTS } from './router/server-types';
-import type { SessionCameIn } from './router/types';
+import type { ICallSession, SessionCameIn } from './router/types';
 import { connectionSessionOf } from './credentials/call-session';
 import { createServiceManager } from './service/service-manager';
 import { createTelling } from './router/telling';
@@ -109,15 +111,15 @@ export type { HealthStatus, IHealth, IHealthCheck, ILayerGauges, ServerGauges } 
 
 // interfaces
 
+// how long a connection's session lasts, which each call that runs in it reads as it is answered
+interface ILife {
+  isEnded: boolean;
+}
+
 // what the server reads of the session an event tells: its connection
 interface ITold {
   connectionHandle: TransportServerConnectionHandle;
 }
-
-// constants
-
-// the failure of a subscription its connection's session ends
-const CONNECTION_SESSION_ENDED = "its connection's session ended";
 
 // definition
 
@@ -312,6 +314,32 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
     wait(connectionHandle);
   };
 
+  // how long each connection's session lasts, for the calls that run in it, and each call's own
+  const lives = new Map<TransportServerConnectionHandle, ILife>();
+  const lifeOfCall = new WeakMap<ICallSession, ILife>();
+
+  const lifeOf = (connectionHandle: TransportServerConnectionHandle): ILife => {
+    const known = lives.get(connectionHandle);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    const life: ILife = { isEnded: false };
+
+    lives.set(connectionHandle, life);
+
+    return life;
+  };
+
+  const lasting = (life: ILife, session: ICallSession | undefined): ICallSession | undefined => {
+    if (session !== undefined) {
+      lifeOfCall.set(session, life);
+    }
+
+    return session;
+  };
+
   // the session the message being heard came in, which the router, told of it next, takes with it
   let sessionCameIn: SessionCameIn | undefined;
 
@@ -331,14 +359,18 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
     }
 
     const data = sessions.get(connectionHandle)?.data;
+    const life = lifeOf(connectionHandle);
 
     return (credential) => {
-      return connectionSessionOf(credential, {
-        dataOf: () => {
-          return data;
-        },
-        token,
-      });
+      return lasting(
+        life,
+        connectionSessionOf(credential, {
+          dataOf: () => {
+            return data;
+          },
+          token,
+        })
+      );
     };
   };
 
@@ -471,12 +503,24 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
       },
       // the connection's session, its data a copy the call keeps, whatever befalls the session
       sessionOf: ({ connectionHandle, header }) => {
-        return connectionSessionOf(header.credential, {
-          dataOf: () => {
-            return sessions.get(connectionHandle)?.data;
-          },
-          token: sessions.sessionTokenOf(connectionHandle),
-        });
+        const token = sessions.sessionTokenOf(connectionHandle);
+
+        if (token === undefined) {
+          return undefined;
+        }
+
+        return lasting(
+          lifeOf(connectionHandle),
+          connectionSessionOf(header.credential, {
+            dataOf: () => {
+              return sessions.get(connectionHandle)?.data;
+            },
+            token,
+          })
+        );
+      },
+      [HAS_SESSION_ENDED]: (session) => {
+        return lifeOfCall.get(session)?.isEnded === true;
       },
       [SESSION_CAME_IN]: () => {
         return sessionCameIn;
@@ -543,6 +587,14 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
   // have — each subscription ends with SESSION_REQUIRED, which a client that only listens hears —
   // and leaves the connection the server's own timeout, counted from the end
   const onSessionDeleted = ({ connectionHandle }: ITold): void => {
+    const life = lives.get(connectionHandle);
+
+    // * read by each call still unanswered, as it is answered
+    if (life !== undefined) {
+      life.isEnded = true;
+      lives.delete(connectionHandle);
+    }
+
     if (connections.has(connectionHandle)) {
       void router.dropSubscriptions(connectionHandle, {
         ...router.failures.sessionRequired,
@@ -651,6 +703,7 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
     idle.clear();
     listens.clear();
     connections.clear();
+    lives.clear();
     // the closes still under way settle on their own: the server asks nothing more of them
     closing.clear();
   };

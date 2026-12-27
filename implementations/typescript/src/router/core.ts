@@ -747,13 +747,19 @@ export const createRouterCore = <Handle extends string>(
             request: header,
           })
         : undefined;
+    const session = callSessions.get(header);
+    const isPastSession =
+      response.failure === undefined &&
+      session !== undefined &&
+      port.hasSessionEnded?.(session) === true;
     const undo = heard(() => {
       return port.beforeAnswer?.({
         connectionHandle,
         header,
         isFailure: response.failure !== undefined,
+        isPastSession,
         resolver,
-        session: callSessions.get(header),
+        session,
       });
     });
 
@@ -806,6 +812,10 @@ export const createRouterCore = <Handle extends string>(
                 }
 
                 answeringCalls.close({ callId, connectionHandle }, controller);
+
+                if (isPastSession) {
+                  port.onAnsweredPastSession?.({ callId, connectionHandle });
+                }
               },
             }
           )

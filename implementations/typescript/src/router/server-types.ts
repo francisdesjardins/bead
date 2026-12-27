@@ -50,6 +50,7 @@ import type {
   DELETED_EVENT,
   DISPOSE_FAILURE,
   FILTERED_DATA_OF,
+  HAS_SESSION_ENDED,
   IS_ACTIVITY_HEARD,
   REPORT_TO,
   SESSION_CAME_IN,
@@ -548,7 +549,8 @@ export interface IRouterServer<
   /**
    * Ends each subscription `connectionHandle` holds, established by its answer, with `failure` on
    * its call id — SESSION_REQUIRED when its session ended, say, whose end the first failure
-   * announces — then forgets it. A subscribing call still in flight is left to its own answer.
+   * announces — then forgets it. A subscribing call still in flight is left to its own answer,
+   * behind which its server ends it when its session ended meanwhile (spec 13.6).
    * Resolves once each failure was tried; one that cannot go out is reported to `error`. A handle
    * that is no string is a {@link ProgrammerError}, nothing moved.
    */
@@ -745,6 +747,14 @@ export interface IRouterServerOptions {
    * @internal
    */
   [SESSION_CAME_IN]?: (() => SessionCameIn | undefined) | undefined;
+  /**
+   * Whether the connection's session a call runs in, as `sessionOf` or `SESSION_CAME_IN` gave it,
+   * ended since: a subscription its answer opens then ends right behind it (spec 13.6). None ends
+   * when not given.
+   *
+   * @internal
+   */
+  [HAS_SESSION_ENDED]?: ((session: ICallSession) => boolean) | undefined;
   /**
    * The session of a connection — a session manager's token, say — which the router announces on
    * the next answer to it whenever it changed, and a command presenting `OPAQUE` presents;

@@ -3654,6 +3654,63 @@ test.describe("the calls a session's listener makes", () => {
     expect(server.sessions.has(first)).toBe(false);
   });
 
+  // spec 13.6 and 9.0
+  test('a call that subscribes in a session a listener deletes as its message comes is ended right behind its answer', async () => {
+    const clock = createTestClock();
+    const { ask, open, sent, server: built } = createSessionServer(forever, { clock });
+
+    await using server = built;
+
+    const { notify } = server.services.getNotificationResolver(news, {
+      serializer: { ...text, encodeNotification: text.encode },
+    })((_, response) => {
+      return response('');
+    });
+
+    open(first);
+    server.sessions.set(server.sessions.create(first));
+    server.sessions.on('lastActivityChanged', ({ session }) => {
+      server.sessions.delete(session.connectionHandle);
+    });
+
+    await clock.tickAsync(1);
+    ask(first, { opensSubscription: true, procedure: news });
+    await expect
+      .poll(() => {
+        return readOf({ sent });
+      })
+      .toEqual([['RESULT'], ['FAILURE', ProtocolCode.SESSION_REQUIRED]]);
+    // no notification reaches it
+    await notify('x');
+    expect(sent).toHaveLength(2);
+  });
+
+  // spec 13.6
+  test('a call that would subscribe, refused once its session ended, gets its failure alone', async () => {
+    const { ask, open, sent, server: built } = createSessionServer(forever);
+
+    await using server = built;
+
+    server.services.getNotificationResolver(news, {
+      serializer: { ...text, encodeNotification: text.encode },
+    })((request, response) => {
+      response.registerNotification();
+      server.sessions.delete(request.connectionHandle);
+
+      return response(null, { code: 7, detail: '' });
+    });
+    open(first);
+    server.sessions.set(server.sessions.create(first));
+    ask(first, { opensSubscription: true, procedure: news });
+    await expect
+      .poll(() => {
+        return readOf({ sent });
+      })
+      .toEqual([['FAILURE', 7]]);
+    await sleep(0);
+    expect(sent).toHaveLength(1);
+  });
+
   // spec 9.0: its transport hands it on within the listener of another's report
   test('a call handed within a telling runs in the session its message came in', async () => {
     const { ask, emitter, open, sent, server: built } = createSessionServer(forever);

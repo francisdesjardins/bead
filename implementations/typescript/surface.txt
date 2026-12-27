@@ -2035,6 +2035,7 @@ src/router/server-types.ts IRouterServerOptions
     sessionOf?: SessionOf<TransportServerConnectionHandle> | undefined
     [CONNECTION_SESSION_OF]?: | ((connectionHandle: TransportServerConnectionHandle) => () => ICallSession | undefined) | undefined
     [SESSION_CAME_IN]?: (() => SessionCameIn | undefined) | undefined
+    [HAS_SESSION_ENDED]?: ((session: ICallSession) => boolean) | undefined
     sessionTokenOf?: | ((connectionHandle: TransportServerConnectionHandle) => SessionToken | undefined) | undefined
 src/router/server-types.ts IRouterServerTransportLike
   interface IRouterServerTransportLike

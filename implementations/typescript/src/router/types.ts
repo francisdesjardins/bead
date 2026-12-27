@@ -871,9 +871,21 @@ export interface IRouterCorePort<Handle extends string> {
     connectionHandle: Handle;
     header: IHandedRequestHeader;
     isFailure: boolean;
+    /** Whether it is a result, and `hasSessionEnded` said that its call's session ended. */
+    isPastSession: boolean;
     resolver: IDestinationHandler<Handle> | IRequestHandler<Handle> | undefined;
     session: ICallSession | undefined;
   }): (() => void) | undefined;
+  /**
+   * Whether the connection's session a call runs in ended, asked as its result is about to be
+   * written; none does without it.
+   */
+  hasSessionEnded?(session: ICallSession): boolean;
+  /**
+   * The result of a call whose connection's session ended before it, handed to its transport: what
+   * it subscribed ends right behind it (spec 13.6).
+   */
+  onAnsweredPastSession?(call: ICallAddress<Handle>): void;
   /**
    * A cancel from `connectionHandle`, once the call it cancels, if open, is forgotten and before its
    * signal is aborted: what the side keeps under that call id — a subscription — goes with it. It
