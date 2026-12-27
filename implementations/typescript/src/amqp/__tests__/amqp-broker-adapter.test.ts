@@ -776,6 +776,53 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect(adapter.isLinked).toBe(false);
   });
 
+  test('keeps AMQP 1.0 deliveries counted during its stop until they settle or their link ends', async () => {
+    const adapter = adapterOf(script);
+    const { messages } = heardOf(adapter);
+    const link = await inboxUp({ adapter, script });
+    const sender = await senderOf(link, INBOX_QUEUE);
+    const first = sender.send(dataOf(Uint8Array.of(1)));
+
+    sender.send(dataOf(Uint8Array.of(2)));
+    await until(() => {
+      return messages.length === 2;
+    });
+    expect(adapter.unsettled).toBe(2);
+
+    script.policy.answer = () => {
+      return 'hold';
+    };
+
+    const stopping = adapter.stop();
+
+    try {
+      expect(adapter.unsettled).toBe(2);
+      await link.until(() => {
+        return link.requests.some(({ method }) => {
+          return method === 'DELETE';
+        });
+      });
+      expect(adapter.unsettled).toBe(2);
+
+      messages[0]?.settle();
+      expect(adapter.unsettled).toBe(1);
+      await until(() => {
+        return outcomeOf(first) === 'accepted';
+      });
+    } finally {
+      link.requests
+        .find(({ method }) => {
+          return method === 'DELETE';
+        })
+        ?.answer(200);
+      await stopping;
+    }
+
+    expect(adapter.unsettled).toBe(0);
+    messages[1]?.settle();
+    expect(adapter.unsettled).toBe(0);
+  });
+
   test('fails its queued publications and pending name subscription when stopped and lets none reach its next link', async () => {
     script.policy.credit = 1;
 

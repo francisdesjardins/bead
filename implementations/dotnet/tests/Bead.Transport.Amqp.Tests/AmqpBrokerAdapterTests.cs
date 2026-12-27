@@ -5190,7 +5190,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         }
     }
 
-    [Fact(Skip = "open: isLinked reads true until its stop ends the link")]
+    [Fact]
     public async Task Reads_its_link_down_from_its_AMQP_1_0_stop_s_call()
     {
         await using var adapter = AdapterOf();
@@ -5203,6 +5203,54 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         Assert.False(adapter.IsLinked);
         await stopping;
         Assert.False(adapter.IsLinked);
+    }
+
+    [Fact]
+    public async Task Keeps_AMQP_1_0_deliveries_counted_during_its_stop_until_they_settle_or_their_link_ends()
+    {
+        await using var adapter = AdapterOf();
+        var (messages, _) = HeardOf(adapter);
+        var connection = await LinkUp((adapter, _script));
+        var inbox = connection.LinkOf(InboxQueue);
+
+        await connection.Deliver((inbox, ParcelOf([1])));
+        await connection.Deliver((inbox, ParcelOf([2])));
+        await Until(() =>
+        {
+            return messages.Count == 2;
+        });
+        Assert.Equal(2, adapter.Unsettled);
+
+        _script.Holding = (frame) =>
+        {
+            return IsRequestOf(frame, "DELETE");
+        };
+
+        var stopping = adapter.Stop();
+
+        Assert.Equal(2, adapter.Unsettled);
+        var (deleted, transfer) = await connection.NextRequest(2);
+        try
+        {
+            Assert.Equal("DELETE", deleted.Method);
+            Assert.Equal(2, adapter.Unsettled);
+            Assert.True(messages.TryDequeue(out var first));
+            first.Settle();
+            Assert.Equal(1, adapter.Unsettled);
+            await connection.Next((frame) =>
+            {
+                return frame.Channel == inbox.Channel && frame.Performative is global::Amqp.Framing.Dispose { State: Accepted };
+            });
+        }
+        finally
+        {
+            await connection.Answer(transfer, ("200", new Map { ["message_count"] = 0UL }));
+            await stopping.WaitAsync(Patience, Cancelled);
+        }
+
+        Assert.Equal(0, adapter.Unsettled);
+        Assert.Single(messages).Settle();
+        Assert.Equal(0, adapter.Unsettled);
     }
 
     [Theory]

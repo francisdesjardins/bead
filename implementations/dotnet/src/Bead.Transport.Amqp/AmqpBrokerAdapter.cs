@@ -243,7 +243,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         {
             lock (_gate)
             {
-                return _link is { IsUp: true, IsEnded: false };
+                return _link is { IsUp: true, IsStopping: false, IsEnded: false };
             }
         }
     }
@@ -785,7 +785,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
 
         AmqpEndpoints.CloseAtOnce(receiving.Session);
-        Forget(receiving);
+        Forget((link, receiving));
     }
 
     // * an inbox, deleted by its broker's management within its connect timeout, handing on and
@@ -836,7 +836,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             // * its messages end with it: its receiver and its session ended at once, where its broker did not
             AmqpEndpoints.CloseAtOnce(receiving.Receiver);
             AmqpEndpoints.CloseAtOnce(receiving.Session);
-            Forget(receiving);
+            Forget((link, receiving));
         }
     }
 
@@ -2008,7 +2008,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         lock (_gate)
         {
-            if (link.IsEnded || link.IsStopping || receiving.IsEnded)
+            if (link.IsEnded || receiving.IsEnded)
             {
                 return;
             }
@@ -2018,7 +2018,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             receiving.Unsettled = 0;
             receiving.Settled.TrySetResult();
 
-            if (receiving.IsLetGo || receiving.IsDeleting)
+            if (link.IsStopping || receiving.IsLetGo || receiving.IsDeleting)
             {
                 return;
             }
@@ -2095,12 +2095,19 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     }
 
     // a receiver let go: what it held unsettled counted no more
-    private void Forget(Receiving receiving)
+    private void Forget((Incarnation Link, Receiving Receiving) forgotten)
     {
+        var (link, receiving) = forgotten;
+
         lock (_gate)
         {
             receiving.IsEnded = true;
-            Interlocked.Add(ref _unsettled, -receiving.Unsettled);
+
+            if (!link.IsEnded)
+            {
+                Interlocked.Add(ref _unsettled, -receiving.Unsettled);
+            }
+
             receiving.Unsettled = 0;
         }
 

@@ -286,6 +286,8 @@ interface IIncarnation {
   readonly sending: { inboxes: ISending | undefined; names: ISending | undefined };
   /** Its stop under way, which a later stop shares. */
   stopping: Promise<void> | undefined;
+  /** Its deliveries handed on and still unsettled, undefined once its connection ends. */
+  unsettled: number | undefined;
   /** What waits for a channel, first in, first out: a held name attached again, a sending session, a name asked. */
   readonly waiting: Record<'again' | 'asked' | 'sending', IWaiting[]>;
 }
@@ -701,6 +703,13 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     });
   };
 
+  const forgetUnsettled = (incarnation: IIncarnation): void => {
+    if (incarnation.unsettled !== undefined) {
+      unsettled -= incarnation.unsettled;
+      incarnation.unsettled = undefined;
+    }
+  };
+
   // * its stop, once, within one bounded shutdown: no down told, a stop is no loss, and no
   // publication taken from it; what it was handed sent first, then what is left failed, each
   // receiver detached, each session ended and its CLOSE sent
@@ -721,12 +730,13 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     const bounded = Promise.withResolvers<void>();
     const timer = afterConnectTimeout(bounded.resolve);
     const gone = new Promise<void>((resolve) => {
-      connection.once('connection_close', () => {
+      const ended = (): void => {
+        forgetUnsettled(incarnation);
         resolve();
-      });
-      connection.once('disconnected', () => {
-        resolve();
-      });
+      };
+
+      connection.once('connection_close', ended);
+      connection.once('disconnected', ended);
     });
 
     // ! before what waits is failed below: what it was handed goes first, its outcome awaited
@@ -736,7 +746,6 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
     if (current === incarnation) {
       current = undefined;
-      unsettled = 0;
     }
 
     const stopped = new GenericError(`the link of ${id} stopped`);
@@ -821,6 +830,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     }
 
     platform.clearTimeout(timer);
+    forgetUnsettled(incarnation);
     abandon(connection);
   };
 
@@ -849,11 +859,11 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       }
     }
 
+    forgetUnsettled(incarnation);
     abandon(incarnation.connection);
 
     if (current === incarnation) {
       current = undefined;
-      unsettled = 0;
     }
 
     if (wasUp) {
@@ -1109,6 +1119,10 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     incarnation: IIncarnation,
     { context, receiving }: { context: EventContext; receiving: IReceiving }
   ): void => {
+    if (incarnation.unsettled === undefined) {
+      return;
+    }
+
     const { delivery: received, message, receiver } = context;
     const payload = payloadOf(message);
     const isTaken =
@@ -1118,6 +1132,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
     if (!isSettledAlready) {
       unsettled += 1;
+      incarnation.unsettled += 1;
       receiving.handedOn += 1;
     }
 
@@ -1133,8 +1148,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         // * a message of a lost receiver is never settled on its successor, nor on it once it
         // ended, what it handed on counted no more
         if (
-          current !== incarnation ||
-          incarnation.isRetired ||
+          incarnation.unsettled === undefined ||
           receiving.receiver !== receiver ||
           receiver === undefined ||
           !receiver.is_open()
@@ -1144,11 +1158,12 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
         if (!isSettledAlready) {
           unsettled -= 1;
+          incarnation.unsettled -= 1;
           receiving.handedOn -= 1;
           received?.accept();
         }
 
-        if (!receiving.isLeaving) {
+        if (!receiving.isLeaving && !incarnation.isRetired) {
           receiver.add_credit(1);
         } else if (receiving.handedOn === 0) {
           receiving.drained?.();
@@ -1187,8 +1202,9 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
         // * what it handed on is settled on it no more, nor counted
         if (receiving.receiver === receiver) {
-          if (current === incarnation && !incarnation.isRetired) {
+          if (incarnation.unsettled !== undefined) {
             unsettled -= receiving.handedOn;
+            incarnation.unsettled -= receiving.handedOn;
           }
 
           receiving.handedOn = 0;
@@ -1771,6 +1787,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       reattached: new Set(),
       sending: { inboxes: undefined, names: undefined },
       stopping: undefined,
+      unsettled: 0,
       waiting: { again: [], asked: [], sending: [] },
     };
 
