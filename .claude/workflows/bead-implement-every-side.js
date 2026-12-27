@@ -81,7 +81,7 @@ const readsOf = (key) => {
 };
 
 const COMMON = `
-You work on Bead, at ${REPO}, on the branch \`${BRANCH}\`, checked out. You implement ${DESIGN}, the settled design: where it is silent, keep to the spec and the records, and say what you chose. CLAUDE.md's rules are injected; these are the ones a stage most often misses:
+You work on Bead, at ${REPO}, on the branch \`${BRANCH}\`, checked out. You implement ${DESIGN}, the settled design: where it is silent, keep to the spec and the records, and say what you chose. A section that names a patch starts from it: apply it with \`git apply --3way\`, read it as your own work, and finish what the section says it leaves. CLAUDE.md's rules are injected; these are the ones a stage most often misses:
 - **Do not stage, commit, branch or push.**
 - ! A hook's refusal ends that command: say so in your answer, and never run it again from a script file or reshape it to get past the hook.
 - Temporary files go under ${OUT}/ and nowhere else; run builds and tests with \`${TMP}\`: cargo never empties \`target/*/incremental\`, and each feature set a Rust gate builds piles up there. \`${VENV}\` runs \`spec/check.py\` and the generators; the toolchain: ${TOOLCHAIN}.

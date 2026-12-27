@@ -42,18 +42,20 @@ websocket	TRY_AGAIN_LATER	IANA WebSocket Close Code Number Registry	1013	impleme
 websocket	@reads	RFC 6455	-	implementations/typescript/src/websocket/frame-meter.ts, implementations/typescript/src/broker/parcel.ts, implementations/typescript/src/websocket/websocket-transport-server.ts, implementations/typescript/src/websocket/websocket-transport-client.ts	implementations/dotnet/src/Bead.Transport.WebSockets/FrameMeter.cs, implementations/dotnet/src/Bead.Core/Broker/BrokerConnection.cs, implementations/dotnet/src/Bead.Core/Broker/BrokerSequence.cs	implementations/rust/crates/bead/src/websocket/frame_meter.rs, implementations/rust/crates/bead/src/websocket/connection.rs, implementations/rust/crates/bead/src/broker/parcel.rs, implementations/rust/crates/bead/src/mqtt/websocket.rs
 mqtt	PACKET_TYPE_SHIFT	MQTT 5.0 §2.1.2	4	implementations/typescript/src/mqtt/packets.ts	implementations/dotnet/src/Bead.Transport.Mqtt/MqttPackets.cs	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	CONNECT	MQTT 5.0 §2.1.2, Table 2-1	1	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
-mqtt	CONNACK	MQTT 5.0 §2.1.2, Table 2-1	2	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
+mqtt	CONNACK	MQTT 5.0 §2.1.2, Table 2-1	2	implementations/typescript/src/mqtt/packets.ts	implementations/dotnet/src/Bead.Transport.Mqtt/MqttPackets.cs#ConnAck	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	PUBLISH	MQTT 5.0 §2.1.2, Table 2-1	3	-: MQTT.js writes it	implementations/dotnet/src/Bead.Transport.Mqtt/MqttPackets.cs	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	PUBACK	MQTT 5.0 §2.1.2, Table 2-1	4	implementations/typescript/src/mqtt/packets.ts#ACKNOWLEDGEMENT_TYPES.PUBACK	implementations/dotnet/src/Bead.Transport.Mqtt/MqttPackets.cs#PubAck	implementations/rust/crates/bead/src/mqtt/packets.rs
+mqtt	PUBREC	MQTT 5.0 §2.1.2, Table 2-1	5	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
+mqtt	PUBREL	MQTT 5.0 §2.1.2, Table 2-1	6	-: MQTT.js reads it	-: MQTTnet reads it	implementations/rust/crates/bead/src/mqtt/packets.rs
+mqtt	PUBCOMP	MQTT 5.0 §2.1.2, Table 2-1	7	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	SUBSCRIBE	MQTT 5.0 §2.1.2, Table 2-1	8	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	SUBACK	MQTT 5.0 §2.1.2, Table 2-1	9	implementations/typescript/src/mqtt/packets.ts#ACKNOWLEDGEMENT_TYPES.SUBACK	implementations/dotnet/src/Bead.Transport.Mqtt/MqttPackets.cs#SubAck	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	UNSUBSCRIBE	MQTT 5.0 §2.1.2, Table 2-1	10	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	UNSUBACK	MQTT 5.0 §2.1.2, Table 2-1	11	implementations/typescript/src/mqtt/packets.ts#ACKNOWLEDGEMENT_TYPES.UNSUBACK	implementations/dotnet/src/Bead.Transport.Mqtt/MqttPackets.cs#UnsubAck	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	PINGREQ	MQTT 5.0 §2.1.2, Table 2-1	12	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	PINGRESP	MQTT 5.0 §2.1.2, Table 2-1	13	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
-mqtt	DISCONNECT	MQTT 5.0 §2.1.2, Table 2-1	14	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
-mqtt	AUTH	MQTT 5.0 §2.1.2, Table 2-1	15	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
-mqtt	FLAGS_MASK	MQTT 5.0 §2.1.3	0x0F	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
+mqtt	DISCONNECT	MQTT 5.0 §2.1.2, Table 2-1	14	implementations/typescript/src/mqtt/packets.ts	implementations/dotnet/src/Bead.Transport.Mqtt/MqttPackets.cs	implementations/rust/crates/bead/src/mqtt/packets.rs
+mqtt	FLAGS_MASK	MQTT 5.0 §2.1.3	0x0F	implementations/typescript/src/mqtt/packets.ts	implementations/dotnet/src/Bead.Transport.Mqtt/MqttPackets.cs	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	DUP_FLAG	MQTT 5.0 §3.3.1.1	0x08	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	QOS_MASK	MQTT 5.0 §3.3.1.2	0x06	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	QOS_SHIFT	MQTT 5.0 §3.3.1.2	1	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
@@ -68,7 +70,7 @@ mqtt	WILL_FLAG	MQTT 5.0 §3.1.2.5	0x04	-: MQTT.js writes it	-: MQTTnet writes it
 mqtt	CLEAN_START_BIT	MQTT 5.0 §3.1.2.4	0x02	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	PROTOCOL_VERSION	MQTT 5.0 §3.1.2.2	5	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	SESSION_PRESENT_FLAG	MQTT 5.0 §3.2.2.1.1	0x01	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
-mqtt	CONNACK_RESERVED_MASK	MQTT 5.0 §3.2.2.1	0xFE	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
+mqtt	CONNACK_RESERVED_MASK	MQTT 5.0 §3.2.2.1	0xFE	implementations/typescript/src/mqtt/packets.ts	implementations/dotnet/src/Bead.Transport.Mqtt/MqttPackets.cs#ConnAckReservedMask	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	CONTINUATION_BIT	MQTT 5.0 §1.5.5	0x80	implementations/typescript/src/mqtt/packets.ts	implementations/dotnet/src/Bead.Transport.Mqtt/MqttPackets.cs	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	DIGIT_MASK	MQTT 5.0 §1.5.5	0x7F	implementations/typescript/src/mqtt/packets.ts	implementations/dotnet/src/Bead.Transport.Mqtt/MqttPackets.cs	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	DIGIT_RADIX	MQTT 5.0 §1.5.5	128	implementations/typescript/src/mqtt/packets.ts	-: it places each digit by a shift of seven bits, not by its radix	implementations/rust/crates/bead/src/mqtt/packets.rs
@@ -79,7 +81,8 @@ mqtt	SUCCESS	MQTT 5.0 §2.4, Table 2-6	0x00	implementations/typescript/src/mqtt/
 mqtt	GRANTED_QOS_1	MQTT 5.0 §2.4, Table 2-6	0x01	-: MQTT.js reads a SUBACK's granted QoS	-: MQTTnet's enums name it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	NO_MATCHING_SUBSCRIBERS	MQTT 5.0 §2.4, Table 2-6	0x10	implementations/typescript/src/mqtt/packets.ts#REASON.NO_MATCHING_SUBSCRIBERS	-: MQTTnet's enums name it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	NO_SUBSCRIPTION_EXISTED	MQTT 5.0 §2.4, Table 2-6	0x11	implementations/typescript/src/mqtt/packets.ts#REASON.NO_SUBSCRIPTION_EXISTED	-: MQTTnet's enums name it	implementations/rust/crates/bead/src/mqtt/packets.rs
-mqtt	SESSION_TAKEN_OVER	MQTT 5.0 §2.4, Table 2-6	0x8E	implementations/typescript/src/mqtt/packets.ts#REASON.SESSION_TAKEN_OVER	-: MQTTnet's enums name it	implementations/rust/crates/bead/src/mqtt/packets.rs
+mqtt	PROTOCOL_ERROR	MQTT 5.0 §2.4, Table 2-6	0x82	implementations/typescript/src/mqtt/packets.ts#REASON.PROTOCOL_ERROR	-: MQTTnet's enums name it	implementations/rust/crates/bead/src/mqtt/packets.rs
+mqtt	SESSION_TAKEN_OVER	MQTT 5.0 §2.4, Table 2-6	0x8E	implementations/typescript/src/mqtt/packets.ts#REASON.SESSION_TAKEN_OVER	implementations/dotnet/src/Bead.Transport.Mqtt/MqttPackets.cs	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	SHARED_SUBSCRIPTIONS_NOT_SUPPORTED	MQTT 5.0 §2.4, Table 2-6	0x9E	implementations/typescript/src/mqtt/packets.ts#REASON.SHARED_SUBSCRIPTIONS_NOT_SUPPORTED	-: MQTTnet's enums name it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	PAYLOAD_FORMAT_INDICATOR	MQTT 5.0 §2.2.2.2, Table 2-4	0x01	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs
 mqtt	MESSAGE_EXPIRY_INTERVAL	MQTT 5.0 §2.2.2.2, Table 2-4	0x02	-: MQTT.js writes it	-: MQTTnet writes it	implementations/rust/crates/bead/src/mqtt/packets.rs

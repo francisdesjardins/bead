@@ -13,8 +13,8 @@
     "moduleResolution": "bundler",
     // beadc's imports name their `.ts`, as the example's own do
     "allowImportingTsExtensions": true,
-    // iterator helpers on `Map` and `Set`, `await using`, and `JsonWebKey`, `BodyInit` and the
-    // platform's timers
+    // iterator helpers on `Map` and `Set`, `await using`, and the DOM's timers and `MessagePort`,
+    // which the sources name and a release's declarations do not
     "lib": ["ES2024", "ESNext.Disposable", "ESNext.Iterator", "DOM"],
     // the example's own: it runs on Node, and the compiler writes nothing, esbuild bundling
     "types": ["node"],

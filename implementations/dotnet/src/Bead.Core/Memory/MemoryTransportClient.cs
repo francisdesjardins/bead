@@ -68,7 +68,7 @@ public sealed record MemoryTransportClientConnectOptions
 /// once resumed (spec 15.12). It goes from <see cref="ReadyState.Uninitialized"/> through Connecting and Open to
 /// Closed, and connects again once Closed — or reconnects, with the options of its last connect.
 /// </summary>
-public sealed class MemoryTransportClient : IClientTransport
+public sealed class MemoryTransportClient : IClientTransport<MemoryTransportClientConnectOptions>
 {
     private readonly TimeProvider _clock;
     // where what comes to it is told, one turn at a time, in order
@@ -517,7 +517,7 @@ public sealed class MemoryTransportClient : IClientTransport
         AssertClient(given);
 
         var (token, isAttempt) = call;
-        var connecting = new ConnectEnd(token);
+        var connecting = new ConnectEnd(static (words) => { return new ConnectException(words); }, token);
 
         lock (_gate)
         {
@@ -598,7 +598,7 @@ public sealed class MemoryTransportClient : IClientTransport
             }
             catch (OperationCanceledException) when (connecting.HasCome)
             {
-                throw connecting.Failure(static (words) => { return new ConnectException(words); });
+                throw connecting.Failure;
             }
 
             // * an end holds until the connect settles: one met as its server drew the connection
@@ -607,7 +607,7 @@ public sealed class MemoryTransportClient : IClientTransport
             {
                 Release(connection);
 
-                throw connecting.Failure(static (words) => { return new ConnectException(words); });
+                throw connecting.Failure;
             }
 
             var isClosedEarly = false;
@@ -677,7 +677,7 @@ public sealed class MemoryTransportClient : IClientTransport
 
             throw isClosedEarly
                 ? new ConnectException("the in-memory transport server closed the connection as it opened")
-                : connecting.Failure(static (words) => { return new ConnectException(words); });
+                : connecting.Failure;
         }
         catch
         {

@@ -10,10 +10,18 @@ import { once } from 'node:events';
 import { type AddressInfo, connect, createServer, type Socket } from 'node:net';
 import { expect, test } from '@playwright/test';
 import { VECTORS } from '../../envelope/__tests__/vectors';
-import { guardPackets, type IAcknowledgementRefusal, type IGuardedStream } from '../packet-guard';
+import {
+  guardPackets,
+  type IAcknowledgementRefusal,
+  type IGuardedStream,
+  type IPacketGuard,
+  type IPacketEnd,
+} from '../packet-guard';
 
 // constants
 
+// a CONNACK of 0x00, Session Present 0 and no property
+const CONNACK = Object.freeze([0x20, 0x03, 0x00, 0x00, 0x00]);
 const PINGRESP = Object.freeze([0xd0, 0x00]);
 // a PUBLISH's fixed header announcing 997 bytes: 1,000 in all
 const ANNOUNCING_1000 = Object.freeze([0x32, 0xe5, 0x07]);
@@ -25,32 +33,37 @@ const pastOf = (size: number, bound: number): string => {
   return `a packet of ${String(size)} bytes, past its Maximum Packet Size, ${String(bound)} bytes`;
 };
 
-/** A stream whose `push` records each chunk as it is handed, and what its guard told: why it tripped, and each refusal. */
+/**
+ * A stream whose `push` records each chunk as it is handed, its CONNACK read already unless told, and
+ * what its guard told: why it tripped, each refusal, and the packet that ended it.
+ */
 const guardedOf = (
   maximumPacketSize: number,
-  options?: { isDropping?: (() => boolean) | undefined }
+  options?: { isDropping?: (() => boolean) | undefined; isOpened?: boolean | undefined }
 ): IGuardedStream & {
+  ended: IPacketEnd[];
+  guard: IPacketGuard;
   pushed: (Uint8Array | null)[];
   refusals: IAcknowledgementRefusal[];
   tripped: string[];
 } => {
+  const ended: IPacketEnd[] = [];
   const pushed: (Uint8Array | null)[] = [];
   const refusals: IAcknowledgementRefusal[] = [];
   const tripped: string[] = [];
-  const stream = {
-    pushed,
-    refusals,
-    tripped,
-    push: (chunk: Uint8Array | null) => {
+  const stream: IGuardedStream = {
+    push: (chunk) => {
       pushed.push(chunk);
 
       return true;
     },
   };
-
-  guardPackets(stream, {
+  const guard = guardPackets(stream, {
     isDropping: options?.isDropping,
     maximumPacketSize,
+    onEnded: (end) => {
+      ended.push(end);
+    },
     onRefusal: (refusal) => {
       refusals.push(refusal);
     },
@@ -59,7 +72,12 @@ const guardedOf = (
     },
   });
 
-  return stream;
+  if (options?.isOpened !== false) {
+    stream.push(Uint8Array.from(CONNACK));
+    pushed.length = 0;
+  }
+
+  return Object.assign(stream, { ended, guard, pushed, refusals, tripped });
 };
 
 const isDropping = (): boolean => {
@@ -167,6 +185,9 @@ test.describe('guardPackets', () => {
 
       guardPackets(socket, {
         maximumPacketSize: 999,
+        onEnded: () => {
+          // no packet of this read ends its link
+        },
         onTripped: (reason) => {
           sizes.push(reason);
           socket.destroy();
@@ -181,10 +202,10 @@ test.describe('guardPackets', () => {
       peer.on('error', () => {
         // the guarded end destroyed it
       });
-      peer.write(Uint8Array.from([...PINGRESP, ...ANNOUNCING_1000]));
+      peer.write(Uint8Array.from([...CONNACK, ...PINGRESP, ...ANNOUNCING_1000]));
       peer.write(new Uint8Array(997));
       await once(socket, 'close');
-      expect(received).toEqual([...PINGRESP]);
+      expect(received).toEqual([...CONNACK, ...PINGRESP]);
       expect(sizes).toEqual([pastOf(1_000, 999)]);
       peer.destroy();
     } finally {
@@ -193,25 +214,124 @@ test.describe('guardPackets', () => {
   });
 
   test('refuses a packet past its bound whatever its kind', () => {
-    // a first byte of type 0, which MQTT 5 reserves, refused as past its bound, never as malformed
-    const reserved = guardedOf(1_100);
-
-    reserved.push(Uint8Array.of(0x00, 0x80, 0x80, 0x80, 0x08));
-    expect(reserved.pushed).toEqual([]);
-    expect(reserved.tripped).toEqual([pastOf(16_777_221, 1_100)]);
-
-    // and so is a CONNACK, a PINGRESP or an AUTH, the length alone judged
-    for (const first of [0x20, 0xd0, 0xf0]) {
+    // a CONNACK, a PUBLISH, a PINGRESP or a DISCONNECT, the length alone judged
+    for (const first of [0x20, 0x34, 0xd0, 0xe0]) {
       const guarded = guardedOf(1_100);
 
       guarded.push(packetOf(first, 1_098));
       expect(guarded.pushed).toEqual([]);
       expect(guarded.tripped).toEqual([pastOf(1_101, 1_100)]);
+      expect(guarded.ended).toEqual([]);
+    }
+  });
+
+  test("plays mqttFirstBytes: each first byte a client reads or refuses, by its packet's type and flags", () => {
+    expect(VECTORS.mqttFirstBytes).toHaveLength(16);
+
+    for (const { flags, packet, type } of VECTORS.mqttFirstBytes) {
+      for (let flag = 0; flag < 16; flag += 1) {
+        const first = (type << 4) | flag;
+        const guarded = guardedOf(1_100);
+
+        guarded.push(Uint8Array.of(...PINGRESP, first));
+
+        if (flags.includes(flag)) {
+          // * a DISCONNECT's bytes are withheld, its end told once it came whole
+          expect(joinedOf(guarded.pushed), hexOf(first)).toEqual(
+            type === 14 ? [...PINGRESP] : [...PINGRESP, first]
+          );
+          expect(guarded.tripped, hexOf(first)).toEqual([]);
+        } else {
+          // * at that byte, its Remaining Length unread, what came before it handed on
+          expect(joinedOf(guarded.pushed), hexOf(first)).toEqual([...PINGRESP]);
+          expect(guarded.tripped).toEqual([
+            `${packet} (first byte ${hexOf(first)}), which its client does not read`,
+          ]);
+          expect(guarded.push(Uint8Array.from(PINGRESP))).toBe(false);
+          expect(guarded.pushed).toHaveLength(1);
+        }
+      }
+    }
+  });
+
+  test('refuses a CONNACK of a reserved flag set, whatever its Session Present and its code, at its flags', () => {
+    for (const bytes of [
+      [0x20, 0x03, 0x02, 0x00, 0x00],
+      [0x20, 0x03, 0x81, 0x00, 0x00],
+      [0x20, 0x03, 0x02, 0x87, 0x00],
+    ]) {
+      const guarded = guardedOf(1_100, { isOpened: false });
+
+      for (const byte of bytes) {
+        guarded.push(Uint8Array.of(byte));
+      }
+
+      expect(joinedOf(guarded.pushed)).toEqual([0x20, 0x03]);
+      expect(guarded.tripped).toEqual(["a malformed packet: a CONNACK's reserved flags set"]);
+    }
+  });
+
+  test('tells a DISCONNECT, or a first packet that is no CONNACK, once whole, by its Reason Code alone, handing on what came before it and nothing after', () => {
+    const cases = [
+      { bytes: [0xe0, 0x00], code: 0x00 },
+      { bytes: [0xe0, 0x01, 0x8e], code: 0x8e },
+      { bytes: [0xe0, 0x02, 0x8b, 0x00], code: 0x8b },
+      // * its body past its code, whatever it holds: a Property Length past it, a property no
+      // DISCONNECT has, one twice, a Reason String of no UTF-8
+      { bytes: [0xe0, 0x02, 0x8e, 0x05], code: 0x8e },
+      { bytes: [0xe0, 0x05, 0x8e, 0x03, 0x24, 0x01, 0x00], code: 0x8e },
+      { bytes: [0xe0, 0x0c, 0x8e, 0x0a, 0x11, 0, 0, 0, 0, 0x11, 0, 0, 0, 0], code: 0x8e },
+      { bytes: [0xe0, 0x07, 0x8e, 0x05, 0x1f, 0x00, 0x02, 0xc3, 0x28], code: 0x8e },
+      // its Remaining Length over two bytes
+      { bytes: [...packetOf(0xe0, 200)], code: 0x00 },
+    ];
+
+    for (const { bytes, code } of cases) {
+      const whole = guardedOf(1_100);
+
+      expect(whole.push(Uint8Array.from([...PINGRESP, ...bytes, ...PINGRESP]))).toBe(true);
+      expect(whole.ended).toEqual([{ code, isFirst: false }]);
+      expect(joinedOf(whole.pushed)).toEqual([...PINGRESP]);
+      expect(whole.guard.handed).toBe(2);
+      expect(whole.push(Uint8Array.from([0x36, 0x00]))).toBe(true);
+      expect(whole.tripped).toEqual([]);
+      expect(joinedOf(whole.pushed)).toEqual([...PINGRESP]);
+
+      // a byte a read, nothing of it handed on, and as its stream's first packet
+      for (const isOpened of [true, false]) {
+        const split = guardedOf(1_100, { isOpened });
+
+        for (const [index, byte] of bytes.entries()) {
+          expect(split.ended, String(index)).toEqual([]);
+          split.push(Uint8Array.of(byte));
+        }
+
+        expect(split.ended).toEqual([{ code, isFirst: !isOpened }]);
+        expect(split.pushed).toEqual([]);
+        expect(split.guard.handed).toBe(isOpened ? 1 : 0);
+      }
+    }
+
+    // another packet than a CONNACK, first: whatever it is, once whole
+    for (const bytes of [
+      [...PINGRESP],
+      [0x40, 0x03, 0x00, 0x01, 0x95],
+      // * its code one its table does not name, unread
+      [0x40, 0x03, 0x00, 0x01, 0x01],
+      [0x90, 0x04, 0x00, 0x01, 0x00, 0x01],
+      [...packetOf(0x30, 9)],
+    ]) {
+      const first = guardedOf(1_100, { isOpened: false });
+
+      first.push(Uint8Array.from([...bytes, ...CONNACK]));
+      expect(first.ended).toEqual([{ code: undefined, isFirst: true }]);
+      expect(first.pushed).toEqual([]);
+      expect(first.tripped).toEqual([]);
     }
   });
 
   test('reads a packet at its bound, and the next in the same read, as they came', () => {
-    // 1,100 bytes in all, then a PINGRESP, in one read: the same chunk, the same bytes
+    // 1,100 bytes in all, then a PINGRESP, in one read
     const guarded = guardedOf(1_100);
     const atBound = packetOf(0x30, 1_097);
     const read = new Uint8Array(atBound.length + PINGRESP.length);
@@ -221,8 +341,8 @@ test.describe('guardPackets', () => {
     expect(atBound.length).toBe(1_100);
     guarded.push(read);
     guarded.push(null);
-    expect(guarded.pushed).toEqual([read, null]);
-    expect(guarded.pushed[0]).toBe(read);
+    expect(guarded.pushed).toEqual([atBound, Uint8Array.from(PINGRESP), null]);
+    expect(guarded.guard.handed).toBe(3);
     expect(guarded.tripped).toEqual([]);
 
     // * a Remaining Length still continuing at its fourth byte, malformed: handed on, and nothing
@@ -258,7 +378,7 @@ test.describe('guardPackets', () => {
       const read = Uint8Array.from([...bytes, ...PINGRESP]);
 
       whole.push(read);
-      expect(whole.pushed).toEqual([read]);
+      expect(whole.pushed).toHaveLength(2);
       expect(joinedOf(whole.pushed)).toEqual([...expected, ...PINGRESP]);
       expect(whole.refusals).toEqual([{ code, identifier, type }]);
       expect(whole.tripped).toEqual([]);
@@ -280,7 +400,7 @@ test.describe('guardPackets', () => {
     const read = Uint8Array.of(0x40, 0x03, 0x00, 0x01, 0x87, 0x90, 0x04, 0x00, 0x02, 0x00, 0x01);
 
     named.push(read);
-    expect(named.pushed).toEqual([read]);
+    expect(named.pushed).toHaveLength(2);
     expect(joinedOf(named.pushed)).toEqual([
       0x40, 0x03, 0x00, 0x01, 0x87, 0x90, 0x04, 0x00, 0x02, 0x00, 0x01,
     ]);
@@ -292,8 +412,6 @@ test.describe('guardPackets', () => {
     const unnamed = 'a Reason Code its table does not name';
     const cases = [
       { bytes: [0x40, 0x03, 0x00, 0x01, 0x01], reason: `a PUBACK of 0x01, ${unnamed}` },
-      // its reserved flags set: judged by its type alone
-      { bytes: [0x42, 0x03, 0x00, 0x01, 0x01], reason: `a PUBACK of 0x01, ${unnamed}` },
       { bytes: [0x90, 0x04, 0x00, 0x01, 0x00, 0x03], reason: `a SUBACK of 0x03, ${unnamed}` },
       // a property MQTT 5 does not define passed over, its code judged all the same
       {

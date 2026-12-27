@@ -22,6 +22,7 @@ import {
   notOpenOf,
   ProgrammerError,
   ReadyStateError,
+  toCancelError,
   toError,
 } from '../transport/errors';
 import { isFieldValue } from '../transport/field-value';
@@ -62,14 +63,12 @@ interface IAttempt {
   connection?: IBrokerConnection | undefined;
   /** What its connection handed on before its connect opened, heard once it has. */
   readonly early: ITransportMessage[];
-  /** What ended its connection while its connect was under way: that connect's failure, built. */
-  endedBy?: ConnectError | undefined;
-  /** What gave its connect up, a dispose or its participant's stop: that connect's failure. */
-  givenUpBy?: Error | undefined;
+  /** The first end of its connect to come, which that connect fails by (spec 15.15). */
+  endedBy?: Error | undefined;
   isEnded: boolean;
-  isEndedEarly: boolean;
   isOpen: boolean;
   release: () => void;
+  readonly signal: AbortSignal | undefined;
 }
 
 // constants
@@ -118,9 +117,11 @@ const refusedOf = (refusal: BrokerRefusedError): ConnectError => {
   return new ConnectError(refusal.message, { cause: refusal });
 };
 
-// a connect whose connection may still end it: neither open, nor given up, nor ended already
-const isUnderWay = ({ isEnded, isEndedEarly, isOpen }: IAttempt): boolean => {
-  return !isOpen && !isEnded && !isEndedEarly;
+// * an end of its connect's come: the first is kept, its signal's cancel read as any other comes
+const endBy = (attempt: IAttempt, end: Error): Error => {
+  attempt.endedBy ??= firstEndOf(attempt.signal, end);
+
+  return attempt.endedBy;
 };
 
 /**
@@ -136,8 +137,9 @@ const isUnderWay = ({ isEnded, isEndedEarly, isOpen }: IAttempt): boolean => {
  * through the same name, possibly to another participant. Paused by its router, whole, a pause that
  * outlasts its connection, its participant holds what comes on it, in order, to
  * `maximumHeldEnvelopeBytes`, and never pauses its link (spec 15.12, 15.23). As its participant
- * stops, a connect under way fails at once, stopped as it connected, and a reconnection under way
- * ends, cancelled, the stop its cause; once that stop settled, a connect or a reconnect links it
+ * stops, a connect under way fails at once, stopped as it connected unless another of its ends
+ * came first. A reconnection under way ends cancelled, the stop its cause where it came first.
+ * Once that stop settled, a connect or a reconnect links it
  * anew. Once its participant is disposed, a connect or a reconnect is a {@link ProgrammerError}, its
  * state and its target kept (spec 15.21).
  *
@@ -162,9 +164,7 @@ export const createBrokerTransportClient = (
       // the attempt its connect returned open last, whose connection a refusal is told of
       let lastOpened: IAttempt | undefined;
       // the connect in flight, given up on so that a dispose under it cannot leave it pending
-      let connecting:
-        | { giveUp: (reason: Error) => void; signal: AbortSignal | undefined }
-        | undefined;
+      let connecting: { giveUp: (reason: Error) => void } | undefined;
       let isPeerSecure = false;
       // * paused whole by its router, a pause outlasting its connection: its participant holds what
       // comes on the connection, never its link; what came before its connect returned is held here
@@ -217,11 +217,12 @@ export const createBrokerTransportClient = (
               // its connect is under way, that connect fails with what ended it, where it was told
               end: (wasClean, why) => {
                 if (current !== attempt) {
-                  if (isUnderWay(attempt)) {
-                    attempt.endedBy ??= why;
+                  if (!attempt.isOpen) {
+                    endBy(
+                      attempt,
+                      why ?? new ConnectError('the server closed the connection as it opened')
+                    );
                   }
-
-                  attempt.isEndedEarly = true;
 
                   return;
                 }
@@ -244,8 +245,8 @@ export const createBrokerTransportClient = (
                   return true;
                 }
 
-                if (isUnderWay(attempt)) {
-                  attempt.endedBy ??= new ConnectError(error.message, { cause: error });
+                if (!attempt.isOpen) {
+                  endBy(attempt, new ConnectError(error.message, { cause: error }));
                 }
 
                 return false;
@@ -288,9 +289,9 @@ export const createBrokerTransportClient = (
           const attempt: IAttempt = {
             early: [],
             isEnded: false,
-            isEndedEarly: false,
             isOpen: false,
             release: noop,
+            signal,
           };
 
           if (!client.isReconnecting()) {
@@ -315,16 +316,14 @@ export const createBrokerTransportClient = (
           };
 
           try {
-            await createPromise(
+            const connection = await createPromise<IBrokerConnection>(
               (resolve, reject) => {
                 // ! ended at once: a link that comes up after it sends no OPEN
                 connecting = {
                   giveUp: (reason) => {
                     attempt.isEnded = true;
-                    attempt.givenUpBy ??= reason;
-                    reject(reason);
+                    reject(endBy(attempt, reason));
                   },
-                  signal,
                 };
 
                 stopped.addEventListener('abort', overtaken, { once: true });
@@ -344,13 +343,15 @@ export const createBrokerTransportClient = (
                   attempt.release = port.awaitAnswers(opener, {
                     accept: (accepted) => {
                       attempt.release();
-                      attempt.connection = connectionOf(attempt, { accepted, opener });
+                      const drawn = connectionOf(attempt, { accepted, opener });
+
+                      attempt.connection = drawn;
 
                       if (hold.isPaused) {
-                        attempt.connection.pause();
+                        drawn.pause();
                       }
 
-                      resolve();
+                      resolve(drawn);
                     },
                     fail: (error) => {
                       attempt.release();
@@ -392,24 +393,18 @@ export const createBrokerTransportClient = (
               { clock: port.clock, signal, timeout }
             );
 
-            // ! given up on after its ACCEPT and before this continuation ran: it fails all the same,
-            // and never opens past its dispose or its participant's stop (spec 15.15, 15.21)
-            if (attempt.givenUpBy !== undefined) {
-              throw attempt.givenUpBy;
+            // ! ended after its ACCEPT and before this continuation ran: it fails all the same, by the
+            // first end to come, and never opens past one (spec 15.15, 15.21)
+            if (signal?.aborted === true) {
+              endBy(attempt, toCancelError(signal));
             }
 
-            // * what ended it as it opened names the connect's failure: its participant's stop; a
-            // refusal or a loss of its own, its cause; its link's loss or takeover; or else its
-            // server's CLOSE or RESET, its peer's GONE, or a parcel no subscriber took (spec 15.21)
-            if (attempt.isEndedEarly || attempt.connection === undefined) {
-              if (stopped.aborted) {
-                throw new ConnectError(`the participant ${port.id} stopped as it connected`);
-              }
-
-              throw (
-                attempt.endedBy ?? new ConnectError('the server closed the connection as it opened')
-              );
+            if (attempt.endedBy !== undefined) {
+              throw attempt.endedBy;
             }
+
+            isPeerSecure = connection.peer.isSecure;
+            client.socket = connection.peer;
           } catch (reason) {
             // ! what the connect drew as it ended is let go: a later ACCEPT is reset, one taken is
             attempt.isEnded = true;
@@ -429,8 +424,6 @@ export const createBrokerTransportClient = (
           current = attempt;
           lastOpened = attempt;
           attempt.isOpen = true;
-          isPeerSecure = attempt.connection.peer.isSecure;
-          client.socket = attempt.connection.peer;
           setReadyStateOpen(client);
 
           for (const message of attempt.early.splice(0)) {
@@ -501,12 +494,7 @@ export const createBrokerTransportClient = (
         },
 
         [dispose]: () => {
-          connecting?.giveUp(
-            firstEndOf(
-              connecting.signal,
-              new ConnectError('the transport client was disposed as it connected')
-            )
-          );
+          connecting?.giveUp(new ConnectError('the transport client was disposed as it connected'));
           drop()?.connection?.reset();
         },
       };

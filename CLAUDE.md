@@ -93,7 +93,8 @@ One behaviour, a few files on each side, no new record: the workflow with `small
 answered in the record's table, then the change made directly. A change that adds a record, touches
 the wire's identity or spans many files: the whole workflow, then `bead-implement-every-side`, its
 whole suites run locally or left to CI on the pushed feature branch (`suites: 'ci'`). A revision
-that changes the proposal's behaviour or contract meets a second round, with `earlier`.
+that accepted a grave objection (a wrong result, a loss, a security flaw, a change of the public
+contract) meets another round, with `earlier`, whose dissenter attacks the revision's code.
 
 ## Design
 

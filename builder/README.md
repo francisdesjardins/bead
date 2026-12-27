@@ -7,10 +7,11 @@ and its procedures, with no default left to interpret
 From it, beadc generates a typed server, where you write only the resolvers, and a typed client, in
 TypeScript, C# and Rust. It also compares a contract with its last release.
 
-[Getting started](../docs/guides/getting-started.md) builds a first project with beadc, from the image to
-a server and a client that talk. [How Bead fits together](../docs/guides/architecture-overview.md) shows
-where beadc stands among the parts, and [Installing Bead](../docs/guides/installing.md) covers the
-libraries the generated code runs on. This README is beadc's reference.
+[Your first service](../docs/guides/first-service.md) runs what `beadc init` writes and adds a call to it.
+[Getting started](../docs/guides/getting-started.md) then builds a complete project, a C# server and a
+TypeScript client. [How Bead fits together](../docs/guides/architecture-overview.md) shows where beadc
+stands among the parts, and [Installing Bead](../docs/guides/installing.md) covers the libraries the
+generated code runs on. This README is beadc's reference.
 
 A project runs beadc from its image, through one of two [wrappers](#the-image-and-its-wrappers). In this
 repository it runs on Node 24.9 or later, from its sources: `node builder/src/cli.ts`.

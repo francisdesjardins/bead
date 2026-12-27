@@ -168,7 +168,7 @@ pub use server::{
 #[cfg(feature = "gateway")]
 pub use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_5;
 pub use service::generated_code::{
-    GENERATED_CODE_SUPPORTS_VERSION_8, GENERATED_CODE_SUPPORTS_VERSION_11,
+    GENERATED_CODE_SUPPORTS_VERSION_8, GENERATED_CODE_SUPPORTS_VERSION_12,
 };
 pub use service::identity::{DeclarationWay, Deprecation, IdentityRefusal, Procedure};
 pub use service::manager::{

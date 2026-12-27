@@ -1,8 +1,9 @@
 // ── MQTT packets ──────────────────────────────────────────────────────────────
 
 // A PUBLISH counted to its every byte (spec 15.30), a topic and a shared subscription written (spec
-// 15.25), and an acknowledgement's code judged (spec 15.29): no library's, so that
-// `mqttPublishBounds` and `mqttAcknowledgementCodes` hold every side to them with no broker.
+// 15.25), and a packet's first byte and an acknowledgement's code judged (spec 15.29): no library's,
+// so that `mqttPublishBounds`, `mqttFirstBytes` and `mqttAcknowledgementCodes` hold every side to
+// them with no broker.
 
 // dependencies
 
@@ -36,6 +37,7 @@ export const REASON = Object.freeze({
   MALFORMED_PACKET: 0x81,
   NO_MATCHING_SUBSCRIBERS: 0x10,
   NO_SUBSCRIPTION_EXISTED: 0x11,
+  PROTOCOL_ERROR: 0x82,
   SESSION_TAKEN_OVER: 0x8e,
   SHARED_SUBSCRIPTIONS_NOT_SUPPORTED: 0x9e,
   SUCCESS: 0x00,
@@ -51,7 +53,13 @@ export const LARGEST_PACKET_SIZE = 1 + LONGEST_VARIABLE_BYTE_INTEGER + LARGEST_R
 export const MAXIMUM_PACKET_SIZE = 16_777_216;
 
 /** MQTT 5.0 §2.1.2: CONNACK's packet type. */
-export const CONNACK_TYPE = 2;
+export const CONNACK = 2;
+
+/** MQTT 5.0 §2.1.2: DISCONNECT's packet type. */
+export const DISCONNECT = 14;
+
+/** MQTT 5.0 §3.2.2.1: the bits of a CONNACK's acknowledge flags that are reserved, 7 to 1. */
+export const CONNACK_RESERVED_MASK = 0xfe;
 
 /** The packet types an acknowledgement of a request is: PUBACK, SUBACK and UNSUBACK (MQTT 5.0 §2.1.2). */
 export const ACKNOWLEDGEMENT_TYPES = Object.freeze({ PUBACK: 4, SUBACK: 9, UNSUBACK: 11 });
@@ -83,6 +91,34 @@ const NAMED_CODES: Readonly<Record<AcknowledgementType, ReadonlySet<number>>> = 
   // §3.11.3, Table 3-9
   [ACKNOWLEDGEMENT_TYPES.UNSUBACK]: new Set([0x00, 0x11, 0x80, 0x83, 0x87, 0x8f, 0x91]),
 });
+
+// MQTT 5.0 §2.1.3: the flags, the low four bits of a fixed header's first byte
+const FLAGS_MASK = 0x0f;
+
+const NO_FLAGS = Object.freeze([0]);
+
+// each packet type of MQTT 5.0 Table 2-1 as a refusal names it, and the flags its client reads it
+// under: a PUBLISH's DUP at QoS 1 and 2 alone ([MQTT-3.3.1-2]), a PUBREL's 2 ([MQTT-3.6.1-1]), any
+// other packet's 0
+const PACKETS: readonly { readonly flags: readonly number[]; readonly name: string }[] =
+  Object.freeze([
+    { flags: [], name: 'a packet of the reserved type 0' },
+    { flags: [], name: 'a CONNECT' },
+    { flags: NO_FLAGS, name: 'a CONNACK' },
+    { flags: [0, 1, 2, 3, 4, 5, 10, 11, 12, 13], name: 'a PUBLISH' },
+    { flags: NO_FLAGS, name: 'a PUBACK' },
+    { flags: [], name: 'a PUBREC' },
+    { flags: [2], name: 'a PUBREL' },
+    { flags: [], name: 'a PUBCOMP' },
+    { flags: [], name: 'a SUBSCRIBE' },
+    { flags: NO_FLAGS, name: 'a SUBACK' },
+    { flags: [], name: 'an UNSUBSCRIBE' },
+    { flags: NO_FLAGS, name: 'an UNSUBACK' },
+    { flags: [], name: 'a PINGREQ' },
+    { flags: NO_FLAGS, name: 'a PINGRESP' },
+    { flags: NO_FLAGS, name: 'a DISCONNECT' },
+    { flags: [], name: 'an AUTH' },
+  ]);
 
 // a Message Expiry Interval: its identifier and its Four Byte Integer (MQTT 5.0 §3.3.2.3.3)
 const EXPIRY_BYTES = 5;
@@ -137,6 +173,20 @@ export const acknowledgementVerdictOf = (
   return code >= FIRST_FAILURE
     ? ACKNOWLEDGEMENT_VERDICTS.REFUSAL
     : ACKNOWLEDGEMENT_VERDICTS.UNREADABLE;
+};
+
+/**
+ * What a packet whose fixed header opens with `first` is where its client does not read it, `a
+ * PUBLISH (first byte 0x36), which its client does not read`; `undefined` where it does (spec 15.29).
+ */
+export const firstByteRefusalOf = (first: number): string | undefined => {
+  const packet = PACKETS[first >> PACKET_TYPE_SHIFT];
+
+  if (packet === undefined || packet.flags.includes(first & FLAGS_MASK)) {
+    return undefined;
+  }
+
+  return `${packet.name} (first byte 0x${first.toString(16).padStart(2, '0').toUpperCase()}), which its client does not read`;
 };
 
 /** A topic's tokens joined by `/`, as MQTT names it (spec 15.25): `['bead', 'i', 'ada']`, `bead/i/ada`. */

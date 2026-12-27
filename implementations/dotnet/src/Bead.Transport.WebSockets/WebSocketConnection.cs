@@ -1,6 +1,8 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Net.WebSockets;
+using System.Security.Cryptography;
 using System.Threading.Channels;
 
 namespace Bead.Transport.WebSockets;
@@ -29,6 +31,10 @@ internal sealed class WebSocketConnection
     private readonly (int MaximumMessageBytes, TimeSpan CloseTimeout) _bounds;
     // * the platform's clock its stack holds, which its close timeout and its pace run on
     private readonly TimeProvider _platform;
+    private readonly WebSocketHeartbeat? _heartbeat;
+    private readonly bool _isServer;
+    // ! Socket.State stays Open until a queued close reaches the write pump.
+    private volatile bool _isClosing;
 
     // what holds what waits for a server's socket: its bounds, and the pace that judges it; none
     // for a client
@@ -68,7 +74,20 @@ internal sealed class WebSocketConnection
         Socket = socket;
         _bounds = (bounds.MaximumMessageBytes, bounds.CloseTimeout);
         _platform = bounds.Platform;
+        _isServer = bounds.IsServer;
         _read = bounds.Gate ?? new ReadGate();
+        if (bounds.Heartbeat != Timeout.InfiniteTimeSpan && _read.Meter is { } meter)
+        {
+            _heartbeat = new WebSocketHeartbeat(bounds.Heartbeat, new WebSocketHeartbeat.Hooks
+            {
+                Clock = _platform,
+                IsOpen = IsOpen,
+                Ping = (count) => { _ = Ping(count); },
+                Drop = DropSilent,
+            });
+            _read.Heartbeat = _heartbeat;
+            meter.Echoed = _heartbeat.Answer;
+        }
 
         // * a verdict of its meter fails it, from whatever thread draws it: its own read, the rate's
         // timer, or another connection's charge that casts it off
@@ -141,6 +160,7 @@ internal sealed class WebSocketConnection
             }
 
             _verdict = verdict;
+            _isClosing = true;
         }
 
         _ = Close(verdict.Code);
@@ -420,16 +440,21 @@ internal sealed class WebSocketConnection
         }
     }
 
-    // sends a close behind what was sent before it, and drops the socket should the peer not
-    // answer it within its timeout: on its platform's clock, since it bounds the platform's own
-    // close against a peer that does not answer, never what Bead times
+    // sends a close behind what was sent before it and bounds the handshake from this call
     public async Task Close(WebSocketCloseStatus status)
     {
+        _isClosing = true;
         // ! a connection this side closes reads on to its peer's Close, whatever its router paused:
         // its close handshake never waits on its own pause
         OpenGate(true);
-        await Answer(status);
+        var bounded = Within();
+        _ = Answer(status);
+        await bounded;
+    }
 
+    // what bounds a close, begun here or its peer's answered, from its beginning, its frame gone or not
+    private async Task Within()
+    {
         // the wait is cancelled once the connection's end wins it: nothing lingers until the
         // timeout fires, and an endless timeout lingers nowhere
         using var elapsed = new CancellationTokenSource();
@@ -440,7 +465,7 @@ internal sealed class WebSocketConnection
             // marked before the abort the pending read meets: this side's own, no error
             lock (_gate)
             {
-                _isAbandoned = true;
+                _isAbandoned |= Socket.CloseStatus is null;
             }
 
             Abort();
@@ -475,8 +500,6 @@ internal sealed class WebSocketConnection
     {
         try
         {
-            // ! 16 KiB, by which .NET's keep-alive counts a read: a single frame slower than that a
-            // heartbeat is dropped (docs/support.md)
             var buffer = new byte[16 * 1024];
             var isClosing = false;
 
@@ -497,9 +520,13 @@ internal sealed class WebSocketConnection
 
                 if (received.MessageType == WebSocketMessageType.Close)
                 {
+                    _isClosing = true;
                     if (Socket.State == WebSocketState.CloseReceived)
                     {
-                        await Answer(Socket.CloseStatus ?? WebSocketCloseStatus.NormalClosure);
+                        var bounded = Within();
+                        var answering = Answer(Socket.CloseStatus ?? WebSocketCloseStatus.NormalClosure);
+                        // ! a throwing abort may leave the write pending, but the connection still ends
+                        await Task.WhenAny(answering, bounded);
                     }
 
                     return;
@@ -607,6 +634,8 @@ internal sealed class WebSocketConnection
     // pump ends, and a close waiting on the peer's answer waits no timeout
     public void End()
     {
+        _isClosing = true;
+        _heartbeat?.Stop();
         lock (_gate)
         {
             _isEnded = true;
@@ -626,6 +655,60 @@ internal sealed class WebSocketConnection
         get
         {
             return _message?.Length ?? 0;
+        }
+    }
+
+    private bool IsOpen()
+    {
+        return !_isClosing && Socket.State == WebSocketState.Open;
+    }
+
+    private void DropSilent()
+    {
+        lock (_gate)
+        {
+            if (_isEnded || _isClosing)
+            {
+                return;
+            }
+
+            _isAbandoned = true;
+            _isClosing = true;
+        }
+
+        OpenGate(true);
+        Abort();
+    }
+
+    private async Task Ping(ulong count)
+    {
+        if (!IsOpen())
+        {
+            return;
+        }
+
+        var head = _isServer ? 2 : 2 + WebSocketFrame.MaskingKeyBytes;
+        var frame = new byte[head + sizeof(ulong)];
+        frame[0] = WebSocketFrame.FinBit | WebSocketFrame.Ping;
+        frame[1] = (byte)(sizeof(ulong) | (_isServer ? 0 : WebSocketFrame.MaskBit));
+        BinaryPrimitives.WriteUInt64BigEndian(frame.AsSpan(head), count);
+
+        if (!_isServer)
+        {
+            RandomNumberGenerator.Fill(frame.AsSpan(2, WebSocketFrame.MaskingKeyBytes));
+            for (var at = 0; at < sizeof(ulong); at += 1)
+            {
+                frame[head + at] ^= frame[2 + at % WebSocketFrame.MaskingKeyBytes];
+            }
+        }
+
+        try
+        {
+            await _read.WritePing(frame, _reading.Token);
+        }
+        catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException)
+        {
+            // A broken stream is reported from the read side.
         }
     }
 
@@ -683,6 +766,10 @@ internal sealed class WebSocketConnection
         public required TimeSpan CloseTimeout { get; init; }
 
         public required TimeProvider Platform { get; init; }
+
+        public TimeSpan Heartbeat { get; init; } = Timeout.InfiniteTimeSpan;
+
+        public bool IsServer { get; init; }
 
         public Pacing? Pace { get; init; }
 

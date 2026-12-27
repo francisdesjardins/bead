@@ -305,6 +305,7 @@ Bead.Client<TTransport>.Reconnect(Bead.TransportClientReconnectOptions? options 
 Bead.Client<TTransport>.Router.get -> Bead.RouterClient!
 Bead.Client<TTransport>.Services.get -> Bead.IServiceManagerClient!
 Bead.Client<TTransport>.Transport.get -> TTransport
+Bead.ClientExtensions
 Bead.ClientOptions
 Bead.ClientOptions.<Clone>$() -> Bead.ClientOptions!
 Bead.ClientOptions.ClientOptions() -> void
@@ -692,8 +693,13 @@ Bead.IClient.Disconnect(Bead.TransportClientDisconnectOptions? options = null) -
 Bead.IClient.Reconnect(Bead.TransportClientReconnectOptions? options = null) -> System.Threading.Tasks.Task!
 Bead.IClient.Router.get -> Bead.RouterClient!
 Bead.IClient.Services.get -> Bead.IServiceManagerClient!
+Bead.IClient<TTransport>
+Bead.IClient<TTransport>.Transport.get -> TTransport
 Bead.IClientTransport
+Bead.IClientTransport.ReadyState.get -> Bead.ReadyState
 Bead.IClientTransport.Reconnect(Bead.TransportClientReconnectOptions? options = null) -> System.Threading.Tasks.Task!
+Bead.IClientTransport<TConnectOptions>
+Bead.IClientTransport<TConnectOptions>.Connect(TConnectOptions options) -> System.Threading.Tasks.Task!
 Bead.IEnvelopeHeader
 Bead.IEnvelopeHeader.CallId.get -> uint
 Bead.IEnvelopeHeader.Kind.get -> Bead.EnvelopeKind
@@ -1975,6 +1981,7 @@ Bead.Violation.Violation() -> void
 Bead.Violations
 const Bead.BrokerRefusal.NoSubscriber = "no-subscriber" -> string!
 const Bead.GeneratedCode.SupportsVersion11 = true -> bool
+const Bead.GeneratedCode.SupportsVersion12 = true -> bool
 const Bead.GeneratedCode.SupportsVersion5 = true -> bool
 const Bead.GeneratedCode.SupportsVersion8 = true -> bool
 const Bead.Health.WarningRatio = 0.8 -> double
@@ -2346,6 +2353,7 @@ static Bead.CancelHeader.operator !=(Bead.CancelHeader? left, Bead.CancelHeader?
 static Bead.CancelHeader.operator ==(Bead.CancelHeader? left, Bead.CancelHeader? right) -> bool
 static Bead.ChunkHeader.operator !=(Bead.ChunkHeader? left, Bead.ChunkHeader? right) -> bool
 static Bead.ChunkHeader.operator ==(Bead.ChunkHeader? left, Bead.ChunkHeader? right) -> bool
+static Bead.ClientExtensions.Connect<TConnectOptions>(this Bead.IClient<Bead.IClientTransport<TConnectOptions>!>! client, TConnectOptions options) -> System.Threading.Tasks.Task!
 static Bead.ClientOptions.operator !=(Bead.ClientOptions? left, Bead.ClientOptions? right) -> bool
 static Bead.ClientOptions.operator ==(Bead.ClientOptions? left, Bead.ClientOptions? right) -> bool
 static Bead.CommandOptions.operator !=(Bead.CommandOptions? left, Bead.CommandOptions? right) -> bool

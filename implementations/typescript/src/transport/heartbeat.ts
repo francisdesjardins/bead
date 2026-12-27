@@ -13,8 +13,8 @@ import { assertHeld, type IClock, type TimeoutId } from '../runtime/clock';
 export interface IHeartbeat {
   /** A pong came: it answers the ping out when it echoes that ping's data, and nothing otherwise. */
   answer(data: Uint8Array): void;
-  /** Something of the connection was read: its silence starts again, a ping out left unanswered. */
-  heard(): void;
+  /** A read starts the silence again. A message read also starts the wait for a pending echo again. */
+  heard(hasMessage?: boolean): void;
   stop(): void;
 }
 
@@ -86,14 +86,18 @@ const isEcho = (data: Uint8Array, pinged: Uint8Array): boolean => {
  */
 export const createHeartbeat = (
   heartbeat: number,
-  { drop, ping }: { drop: () => void; ping: (data: Uint8Array) => void },
+  {
+    drop,
+    isOpen,
+    ping,
+  }: { drop: () => void; isOpen: () => boolean; ping: (data: Uint8Array) => void },
   { clock }: { clock: IClock }
 ): IHeartbeat => {
   const now = (): number => {
     return clock.performance.now();
   };
   let lastHeard = now();
-  // the ping out, its data and when it went
+  // the ping out, its data and the start of the wait for its echo
   let pinged: { at: number; data: Uint8Array } | undefined;
   let count = 0n;
   let timer: TimeoutId | undefined;
@@ -108,6 +112,11 @@ export const createHeartbeat = (
   // `heartbeat`; either armed again for what is left
   const check = (): void => {
     if (isStopped) {
+      return;
+    }
+
+    if (!isOpen()) {
+      stop();
       return;
     }
 
@@ -162,8 +171,12 @@ export const createHeartbeat = (
         pinged = undefined;
       }
     },
-    heard: () => {
+    heard: (hasMessage = false) => {
       lastHeard = now();
+
+      if (hasMessage && pinged !== undefined) {
+        pinged.at = lastHeard;
+      }
     },
     stop,
   };

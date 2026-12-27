@@ -16,6 +16,20 @@ const PATIENCE: core::time::Duration = core::time::Duration::from_secs(10);
 
 const MASKING_KEY: [u8; 4] = [0x37, 0xfa, 0x21, 0x3d];
 
+#[test]
+fn tells_whether_a_read_brought_any_of_a_message_a_head_s_first_byte_included_and_never_for_control_frames_alone()
+ {
+    let mut meter = server_meter();
+    let message = masked(BINARY, (&[1, 2], true));
+    let ping = masked(PING, (&[3, 4], true));
+    drop(handed_of(&mut meter, &[&message[..1]]));
+    assert!(meter.take_brought());
+    drop(handed_of(&mut meter, &[&message[1..]]));
+    assert!(meter.take_brought());
+    drop(handed_of(&mut meter, &[&ping]));
+    assert!(!meter.take_brought());
+}
+
 #[cfg(feature = "testing")]
 #[test]
 fn stands_between_frames_only_after_the_whole_head_and_payload_including_between_fragments() {

@@ -153,6 +153,7 @@ interface IHeardExpectation {
   end?: true;
   envelope?: IExpected | string;
   ping?: true;
+  pong?: string;
 }
 
 /** A request of HTTP/1.1, an opening handshake among them. */
@@ -205,6 +206,7 @@ interface ITiming {
 }
 
 interface ICase {
+  answersCloses?: false;
   answersPings?: false;
   differs?: { language: string; row: string }[];
   limits?: RouterLimitsOptions;
@@ -360,6 +362,7 @@ const PLACED_GRACE = 250;
 // unplayed
 // the keys of a case, as the schema defines them: one this harness does not know fails its case
 const CASE_KEYS: ReadonlySet<string> = new Set([
+  'answersCloses',
   'answersPings',
   'clauses',
   'differs',
@@ -663,13 +666,12 @@ const seenOf = (
 };
 
 /**
- * What the server sent on a WebSocket, in the terms `expectation` names it by: a pong, which no
- * case expects, as itself, so that it fails the step it comes in.
+ * What the server sent on a WebSocket, in the terms `expectation` names it by.
  */
 const heardOf = (
   heard: Heard,
   expectation: IHeardExpectation
-): IHeardExpectation | { pong: true } | { text: string } => {
+): IHeardExpectation | { text: string } => {
   if ('binary' in heard) {
     return expectation.envelope === undefined
       ? { binary: hexadecimalOf(heard.binary) }
@@ -680,7 +682,7 @@ const heardOf = (
     return { ping: true };
   }
 
-  return 'pong' in heard ? { pong: true } : heard;
+  return 'pong' in heard ? { pong: hexadecimalOf(heard.pong) } : heard;
 };
 
 /** Settles as `promise` does, or rejects once `milliseconds` are over. */
@@ -1042,6 +1044,7 @@ const expectHeard = async (
   expect(await heardWithin({ exchange, timing }, expectation), at).toEqual({
     ...expectation,
     ...(expectation.binary === undefined ? {} : { binary: canonicalOf(expectation.binary) }),
+    ...(expectation.pong === undefined ? {} : { pong: canonicalOf(expectation.pong) }),
   });
 };
 
@@ -2071,7 +2074,7 @@ test.describe('the transports', () => {
   }
 
   for (const testCase of TRANSPORTS.cases) {
-    const { answersPings, name, steps, transport } = testCase;
+    const { answersCloses, answersPings, name, steps, transport } = testCase;
 
     if (!PLAYED_TRANSPORTS.has(transport) || isExcused(testCase)) {
       continue;
@@ -2107,7 +2110,7 @@ test.describe('the transports', () => {
       const { errors, peerPorts, port, refusals, reports } = await serve(server);
       const exchanges = new Map<string, IExchange>();
       const values = new Map([['host', `${HOST}:${String(port)}`]]);
-      let isStopped = false;
+      let stopping: PromiseLike<void> | undefined;
       const exchangeOf = (on: string | undefined, at: string): IExchange => {
         const exchange = exchanges.get(on ?? '');
 
@@ -2205,7 +2208,10 @@ test.describe('the transports', () => {
             exchanges.get(step.on ?? '')?.destroy();
             exchanges.set(
               step.on ?? '',
-              openExchange({ answersPings, host: HOST, port }, requestOf(step.send, values))
+              openExchange(
+                { answersCloses, answersPings, host: HOST, port },
+                requestOf(step.send, values)
+              )
             );
           } else if (step.send !== undefined && 'body' in step.send) {
             // * the rest of a body its head declared, over HTTP: awaited, a refused write failing it
@@ -2314,8 +2320,10 @@ test.describe('the transports', () => {
           }
 
           if (step.stop === true) {
-            isStopped = true;
-            await server[Symbol.asyncDispose]();
+            stopping = server[Symbol.asyncDispose]();
+            if (answersCloses !== false) {
+              await stopping;
+            }
           }
         }
 
@@ -2325,9 +2333,7 @@ test.describe('the transports', () => {
           exchange.destroy();
         }
 
-        if (!isStopped) {
-          await server[Symbol.asyncDispose]();
-        }
+        await (stopping ?? server[Symbol.asyncDispose]());
       }
     });
   }

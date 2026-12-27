@@ -327,14 +327,19 @@ that reaches across the languages, and for every change to what every language's
 the spec, its conformance files, their tooling and the shared gates. When the others agree, one
 reviewer is bound to disagree.
 
-The workflow drafts the change and has one dissenter argue against it. A verifier then reads each
-objection's proof and runs its probe again, and the revision answers each objection: accepted,
-accepted in part, refused with the passage its reason rests on, or not checked. It writes a design,
-a shared part then one section per stage (`spec`, `typescript`, `csharp`, `rust`), and its reasons
-with the table of objections. A small round, one behaviour with a few files on each side and no new
-record, has no separate draft: the proposal is written whole once. `split` gives a dimension a
-dissenter of its own, and `earlier` makes a repeat round, which checks the earlier answers first. A
-dissenter that returns nothing is launched once more.
+The workflow drafts the change and has one dissenter argue against it. An objection is grave when it
+shows a wrong result, a loss, a security flaw or a change of the public contract. A verifier reads
+the proof of each grave one and runs its probe again; the revision checks the others as it answers
+them. Each is accepted, accepted in part, refused with the passage its reason rests on, or not
+checked. The revision is code: one patch per stage (`spec`, `typescript`, `csharp`, `rust`), built
+and tested, beside a design, a shared part then one section per stage, and its reasons with the table
+of objections. A small round, one behaviour with a few files on each side and no new record, has no
+separate draft: the proposal is written whole once. `split` gives a dimension a dissenter of its own.
+A dissenter that returns nothing is launched once more.
+
+A revision that accepted a grave objection, or left one not checked, meets another round, with
+`earlier`: its dissenter checks the earlier answers, then attacks the patches. Any other revision is
+implemented.
 
 By hand:
 
@@ -347,7 +352,8 @@ By hand:
    name, an order, a cost left out, a simpler design passed over. Each objection states its claim,
    its evidence and its remedy.
 3. Answer each objection, after checking its claim: accepted, and the design changes; accepted in
-   part; or refused, with its reason.
+   part; or refused, with its reason. Have a third person check a grave one. Write the change as code
+   that passes its tests, and give that code to a dissenter again where a grave objection was accepted.
 4. Write the table, Objection and Answer, under the record's `## The Tenth Man`. Decision 0009
    says which record keeps it; [Writing one](decisions/README.md#writing-one) says how a record is
    written.

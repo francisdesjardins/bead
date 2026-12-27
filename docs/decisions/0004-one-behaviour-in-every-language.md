@@ -265,17 +265,18 @@ scripted refusal stands in for what the wire can show.
 
 **A WebSocket's ping and a broker's heartbeat play on the real clock.** Every side pings a peer
 once nothing of it has been read for its `heartbeat`, and drops it once the echo of that ping has
-not come within another (section 15.3); the C# side's platform library times it, and the
-TypeScript and Rust sides' own heartbeat on their platform's clock, which no clock given reaches
-and their own tests may step
+not come within another, timed from the ping or the last read of a message after it (section 15.3).
+Each side's heartbeat runs on its platform's clock, which no clock given reaches and its own tests
+may step
 ([0011](0011-every-side-takes-its-time-from-a-clock-it-is-given.md)). Over a broker, each side
 pings a connection silent for its `heartbeat`, and closes with 4001 one whose peer answers
 nothing, on its platform's clock (section 15.21). A few cases are marked as played in real time,
 on the platform's clock unreplaced, on every side. Over a WebSocket, at a heartbeat of
 200 ms: a silent peer pinged, again after each echo; and a peer dropped that leaves a ping
 unanswered, whose pong carries other data or none, or that, once pinged, sends a message but no
-echo. At a heartbeat of 400 ms, a peer is never pinged that sends an unsolicited pong within each
-heartbeat, or whose message comes in fragments over several heartbeats. Over each broker, at a
+echo. At a heartbeat of 400 ms, a peer that once pinged keeps sending whole messages within each
+heartbeat is kept. A peer that sends an unsolicited pong within each heartbeat or whose message
+comes in fragments over several heartbeats is never pinged. Over each broker, at a
 heartbeat of 500 ms, a silent connection pinged, none whose peer sends, and one whose peer answers
 nothing closed.
 
@@ -478,7 +479,8 @@ every other part a row ahead, its interop among them.
 a decision that brings it to all of them; what a platform cannot do at all stays a row of the
 matrix, never a silent fork. Where every side keeps to what one platform can do and a standard
 allows more, that leveling is a row of the matrix's ["Leveled down"](../support.md#leveled-down),
-to lift when the platform can.
+to lift when the platform can. A limit Bead keeps by choice, which no platform forces, is a row of its
+["Bead's own choices"](../support.md#beads-own-choices), with its reason.
 
 ## The Tenth Man
 

@@ -3,7 +3,7 @@
 
 use super::{
     GENERATED_CODE_SUPPORTS_VERSION_5, GENERATED_CODE_SUPPORTS_VERSION_8,
-    GENERATED_CODE_SUPPORTS_VERSION_11,
+    GENERATED_CODE_SUPPORTS_VERSION_12,
 };
 
 // the module's own text, whose constants are the contracts it declares
@@ -12,15 +12,15 @@ const SOURCE: &str = include_str!("../generated_code.rs");
 const PREFIX: &str = "pub const GENERATED_CODE_SUPPORTS_VERSION_";
 
 #[test]
-fn holds_the_constants_of_the_contracts_this_runtime_supports_5_8_and_11_and_no_other() {
+fn holds_the_constants_of_the_contracts_this_runtime_supports_5_8_and_12_and_no_other() {
     assert_eq!(
         [
             GENERATED_CODE_SUPPORTS_VERSION_5,
             GENERATED_CODE_SUPPORTS_VERSION_8,
-            GENERATED_CODE_SUPPORTS_VERSION_11
+            GENERATED_CODE_SUPPORTS_VERSION_12
         ],
         [true, true, true],
-        "5, 8 and 11 held"
+        "5, 8 and 12 held"
     );
 
     // * no other: the module declares those three, and the crate's root offers what it declares
@@ -30,5 +30,5 @@ fn holds_the_constants_of_the_contracts_this_runtime_supports_5_8_and_11_and_no_
         .filter_map(|rest| rest.split(':').next())
         .collect();
 
-    assert_eq!(declared, ["5", "8", "11"], "the contracts declared");
+    assert_eq!(declared, ["5", "8", "12"], "the contracts declared");
 }

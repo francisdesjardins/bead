@@ -22,7 +22,14 @@ import {
 import type { IClock } from '../../runtime/clock';
 import { noop } from '../../runtime/noop';
 import { ReadyState } from '../../transport/ready-state';
-import type { BrokerTopic, IBrokerAdapter, IBrokerPeer } from '../../transport/types';
+import type {
+  BrokerPublished,
+  BrokerTopic,
+  IBrokerAdapter,
+  IBrokerDown,
+  IBrokerMessage,
+  IBrokerPeer,
+} from '../../transport/types';
 import { createTestClock, sendRefusalOf } from '../../transport/__tests__/fixtures';
 import { heldStartOf } from './held-adapter';
 import {
@@ -1502,79 +1509,351 @@ test.describe('createBrokerTransportClient', () => {
     await relinking[Symbol.asyncDispose]();
   });
 
-  // spec 15.21
-  test("names one of two ends, its own and its participant's stop, for a connect or a reconnection (spec 15.15)", async () => {
-    const outcomeOf = (asked: Promise<void>): Promise<unknown> => {
-      return asked.then(noop, (reason: unknown) => {
-        return reason;
-      });
-    };
+  test("fails a connect by the first end to come, its participant's stop and what its server answered among them, whatever it awaits", async () => {
+    type End =
+      | 'cancel'
+      | 'dispose'
+      | 'timeout'
+      | 'stop'
+      | 'reset'
+      | 'refuse'
+      | 'no subscriber'
+      | 'broker refusal';
+    type Wait = 'link' | 'answer' | 'opening' | 'publication';
+    const pairs: [Wait, End, End?][] = [];
 
-    // a connect awaiting its participant's link, ended twice in one turn: by the first
-    for (const isStopFirst of [false, true]) {
-      const { held, holding, releases } = heldOf(createMemoryBroker().adapter({ id: 'ada' }));
+    for (const wait of ['link', 'answer', 'opening'] as const) {
+      // A timer cannot fire in the microtasks between the ACCEPT and the opening.
+      const ends =
+        wait === 'opening'
+          ? (['cancel', 'dispose'] as const)
+          : (['cancel', 'dispose', 'timeout'] as const);
 
-      holding.isHolding = true;
-
-      const ada = createBrokerParticipant({ adapter: held });
-      const client = ada.client();
-      const connecting = outcomeOf(client.connect({ server: 'interop' }));
-
-      await until(() => {
-        return releases.length === 1;
-      }, "its link's start held");
-
-      const ends = [
-        () => {
-          return client[Symbol.asyncDispose]();
-        },
-        () => {
-          return ada.stop();
-        },
-      ];
-      const ending = (isStopFirst ? ends.toReversed() : ends).map((end) => {
-        return end();
-      });
-
-      expect(await connecting, `the stop first: ${isStopFirst}`).toMatchObject({
-        message: isStopFirst
-          ? 'the participant ada stopped as it connected'
-          : 'the transport client was disposed as it connected',
-      });
-      releases[0]?.();
-      await Promise.all(ending);
+      for (const end of ends) {
+        pairs.push([wait, end, 'stop'], [wait, 'stop', end]);
+      }
+    }
+    pairs.push(['opening', 'cancel']);
+    for (const end of ['cancel', 'dispose', 'stop'] as const) {
+      pairs.push(['opening', 'reset', end], ['opening', end, 'reset']);
+    }
+    for (const end of ['cancel', 'dispose', 'timeout', 'stop'] as const) {
+      pairs.push(['answer', 'refuse', end]);
+      for (const broker of ['no subscriber', 'broker refusal'] as const) {
+        pairs.push(['publication', broker, end], ['publication', end, broker]);
+      }
     }
 
-    // a reconnection in its wait, cancelled, then its participant stopped: its signal's reason
-    const clock = createTestClock();
-    const broker = createMemoryBroker({ clock });
-    const serving = await servingOf(broker);
-    const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }), clock });
-    const client = ada.client();
+    for (const [wait, first, second] of pairs) {
+      const clock = createTestClock();
+      const broker = createMemoryBroker({ clock });
+      const peer = await peerOf(broker);
+      const inner = broker.adapter({ id: 'ada' });
+      const held = heldOf(inner);
+      const opened = Promise.withResolvers<BrokerPublished>();
+      const asked = Promise.withResolvers<void>();
+      let take: ((message: IBrokerMessage) => void) | undefined;
+      let atPing = (): void => {};
+      const adapter = Object.assign(held.held, {
+        on: (
+          event: 'down' | 'message',
+          listener: ((down: IBrokerDown) => void) | ((message: IBrokerMessage) => void)
+        ) => {
+          if (event === 'message') {
+            take = listener as (message: IBrokerMessage) => void;
+            return inner.on(event, take);
+          }
 
-    await client.connect({ server: 'interop' });
-    await serving.server.stop();
-    await until(() => {
-      return client.isClosed();
-    }, 'closed as its server stops');
+          return inner.on(event, listener as (down: IBrokerDown) => void);
+        },
+        publish: (publication: Parameters<IBrokerAdapter['publish']>[0]) => {
+          const read = readParcel(publication.payload);
 
-    const { options, tapped } = tapping();
-    const giving = new AbortController();
-    const reconnecting = outcomeOf(client.reconnect({ ...options, signal: giving.signal }));
+          if ('parcel' in read) {
+            if (wait === 'publication' && read.parcel.kind === ParcelKind.OPEN) {
+              asked.resolve();
+              return opened.promise;
+            }
+            if (read.parcel.kind === ParcelKind.PING) {
+              atPing();
+            }
+          }
 
-    await until(() => {
-      return tapped.length === 1;
-    }, 'its wait told');
-    giving.abort(new Error('let go'));
+          return inner.publish(publication);
+        },
+      });
+      const ada = createBrokerParticipant({ adapter, clock });
+      const client = ada.client();
+      const giving = new AbortController();
+      const cause = new Error('let go');
+      const ending: PromiseLike<unknown>[] = [];
+      let closes = 0;
 
-    const stopping = ada.stop();
+      held.holding.isHolding = wait === 'link';
+      client.on('close', () => {
+        closes += 1;
+      });
 
-    expect(await reconnecting, 'by its cancel').toMatchObject({
-      cause: { message: 'let go' },
-      message: 'the reconnection was cancelled',
-    });
-    await stopping;
-    await serving.participant.stop();
+      const connecting = client
+        .connect({ server: 'interop', signal: giving.signal, timeout: 1000 })
+        .catch((reason: unknown) => {
+          return reason;
+        });
+      const end = (kind: End | undefined) => {
+        if (kind === 'cancel') {
+          giving.abort(cause);
+        } else if (kind === 'dispose') {
+          ending.push(client[Symbol.asyncDispose]());
+        } else if (kind === 'timeout') {
+          clock.tick(1000);
+        } else if (kind === 'stop') {
+          ending.push(ada.stop());
+        } else if (kind === 'no subscriber') {
+          opened.resolve('no-subscriber');
+        } else if (kind === 'broker refusal') {
+          opened.reject(new Error('the broker refused'));
+        } else if (kind !== undefined) {
+          const opener =
+            peer.heard.find((parcel) => {
+              return parcel.kind === ParcelKind.OPEN;
+            })?.opener ?? new Uint8Array();
+          const payload =
+            kind === 'reset'
+              ? writeParcel({ acceptor: HALF, kind: ParcelKind.RESET, opener, sequence: 0 })
+              : writeParcel({
+                  acceptor: new Uint8Array(8),
+                  kind: ParcelKind.REFUSE,
+                  opener,
+                  sequence: 1,
+                  status: 503,
+                });
+
+          take?.({ isRetained: false, payload, settle: noop, topic: INBOX });
+        }
+      };
+      const finish = () => {
+        end(first);
+        end(second);
+      };
+
+      try {
+        if (wait === 'link') {
+          await until(() => {
+            return held.releases.length === 1;
+          }, "its link's start held");
+          finish();
+          held.releases.shift()?.();
+        } else if (wait === 'publication') {
+          await asked.promise;
+          finish();
+        } else {
+          await until(() => {
+            return peer.heard.some((parcel) => {
+              return parcel.kind === ParcelKind.OPEN;
+            });
+          }, 'the OPEN came');
+
+          if (wait === 'answer') {
+            finish();
+          } else {
+            atPing = () => {
+              queueMicrotask(finish);
+            };
+            await peer.adapter.publish({
+              payload: acceptOf(peer.heard[0]?.opener ?? new Uint8Array()),
+              topic: INBOX,
+            });
+          }
+        }
+
+        const failure = await connecting;
+        const expected = first === 'no subscriber' || first === 'broker refusal' ? second : first;
+
+        if (expected === 'cancel') {
+          expect(failure).toBeInstanceOf(CancelError);
+          expect(failure).toMatchObject({ cause, message: 'the connect was cancelled' });
+        } else if (expected === 'timeout') {
+          expect(failure).toBeInstanceOf(TimeoutError);
+          expect(failure).toMatchObject({ message: 'timed out after 1000ms' });
+        } else {
+          expect(failure).toBeInstanceOf(ConnectError);
+          if (expected === 'refuse') {
+            expect((failure as Error).cause).toBeInstanceOf(BrokerRefusedError);
+          } else {
+            const words = {
+              dispose: 'the transport client was disposed as it connected',
+              reset: 'the server closed the connection as it opened',
+              stop: 'the participant ada stopped as it connected',
+            };
+
+            if (expected === 'dispose' || expected === 'reset' || expected === 'stop') {
+              expect(failure).toMatchObject({ message: words[expected] });
+              expect((failure as Error).cause).toBeUndefined();
+            }
+          }
+        }
+        expect(client.isClosed()).toBe(true);
+        await Promise.all(ending);
+        await ada.stop();
+        await twoTurns();
+        expect(closes).toBe(0);
+      } finally {
+        held.releases.shift()?.();
+        await ada.stop();
+        await peer.adapter.stop();
+      }
+    }
+  });
+
+  test("ends a reconnection by the first to come of its signal and its participant's stop, the stop its cause only where it came first", async () => {
+    for (const isStopFirst of [false, true]) {
+      for (const isCancelled of [false, true]) {
+        const clock = createTestClock();
+        const broker = createMemoryBroker({ clock });
+        const serving = await servingOf(broker);
+        const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }), clock });
+        const client = ada.client();
+        const giving = new AbortController();
+        const cause = new Error('let go');
+
+        await client.connect({ server: 'interop' });
+        await serving.server.stop();
+        await until(() => {
+          return client.isClosed();
+        }, 'closed as its server stops');
+
+        const { options, tapped } = tapping();
+        const reconnecting = client
+          .reconnect({ ...options, signal: giving.signal })
+          .catch((reason: unknown) => {
+            return reason;
+          });
+
+        await until(() => {
+          return tapped.length === 1;
+        }, 'its wait told');
+
+        const end = () => {
+          if (isCancelled) {
+            giving.abort(cause);
+            return Promise.resolve();
+          }
+
+          return client[Symbol.asyncDispose]();
+        };
+        const ending = isStopFirst ? [ada.stop(), end()] : [end(), ada.stop()];
+        const failure = await reconnecting;
+
+        expect(failure).toBeInstanceOf(CancelError);
+        expect(failure).toMatchObject({ message: 'the reconnection was cancelled' });
+        if (isStopFirst) {
+          expect((failure as Error).cause).toMatchObject({
+            message: 'the participant ada stopped',
+          });
+        } else if (isCancelled) {
+          expect((failure as Error).cause).toBe(cause);
+        } else {
+          expect((failure as Error).cause).toMatchObject({
+            message: 'the transport client was disposed',
+          });
+        }
+        await Promise.all(ending);
+        await serving.participant.stop();
+      }
+    }
+  });
+
+  test("opens a connect made as the one before it is given up on, that one's ACCEPT waiting its turn", async () => {
+    let discarded = 0;
+
+    for (let hops = 0; hops <= 5; hops += 1) {
+      const broker = createMemoryBroker();
+      const peer = await peerOf(broker);
+      const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
+      const client = ada.client();
+      const giving = new AbortController();
+      let closes = 0;
+
+      client.on('close', () => {
+        closes += 1;
+      });
+      await ada.start();
+      const first = client
+        .connect({ server: 'interop', signal: giving.signal })
+        .catch((reason: unknown) => {
+          return reason;
+        });
+
+      try {
+        await until(() => {
+          return peer.heard.length === 1;
+        }, 'the first OPEN came');
+        const accepting = peer.adapter.publish({
+          payload: acceptOf(peer.heard[0]?.opener ?? new Uint8Array()),
+          topic: INBOX,
+        });
+
+        for (let hop = 0; hop < hops; hop += 1) {
+          await Promise.resolve();
+        }
+
+        giving.abort();
+        const failure = await first;
+
+        if (failure === undefined) {
+          await accepting;
+          continue;
+        }
+        expect(failure).toBeInstanceOf(CancelError);
+        discarded += 1;
+        const second = client.connect({ server: 'interop' });
+
+        await accepting;
+
+        await until(() => {
+          return (
+            peer.heard.filter((parcel) => {
+              return parcel.kind === ParcelKind.OPEN;
+            }).length === 2
+          );
+        }, 'the second OPEN came');
+
+        const opener =
+          peer.heard.findLast((parcel) => {
+            return parcel.kind === ParcelKind.OPEN;
+          })?.opener ?? new Uint8Array();
+        const read = readParcel(acceptOf(opener));
+
+        if ('parcel' in read) {
+          await peer.adapter.publish({
+            payload: writeParcel({
+              ...read.parcel,
+              acceptor: Uint8Array.of(0xa2, 0, 0, 0, 0, 0, 0, 1),
+            }),
+            topic: INBOX,
+          });
+        }
+
+        await second;
+        await twoTurns();
+        expect(client.isOpen()).toBe(true);
+        expect(closes).toBe(0);
+        expect(
+          peer.heard
+            .filter((parcel) => {
+              return parcel.kind === ParcelKind.RESET;
+            })
+            .map((parcel) => {
+              return parcel.opener;
+            })
+        ).toEqual([peer.heard[0]?.opener]);
+      } finally {
+        await ada.stop();
+        await peer.adapter.stop();
+      }
+    }
+
+    expect(discarded).toBeGreaterThan(0);
   });
 
   test('ends a reconnection called while its participant stops, and links its participant anew by one called once that stop settled (spec 15.21)', async () => {

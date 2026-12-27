@@ -7,7 +7,8 @@ namespace Bead.Transport.WebSockets;
 /// <summary>
 /// One connection's frame meter (spec 15.3, 15.12, decision 0056): fed every raw read of its upgraded
 /// socket before .NET's reader sees it, it parses each frame's head (RFC 6455 §5.2), its bytes as
-/// they come across reads, and never unmasks a payload. It judges each frame at its head: past
+/// they come across reads. It unmasks only the eight bytes of a heartbeat's pong. It judges each
+/// frame at its head: past
 /// <c>maximumMessageBytes</c>, 1009; past <c>maximumMessageFrames</c>, 1008; a head RFC 6455 forbids,
 /// 1002. A server's charges a message partway to its budget as it comes, each byte of payload as it
 /// is read and each head once whole, its bytes and 128 more, and holds the message to its rate, 1008
@@ -56,6 +57,14 @@ internal sealed class FrameMeter
     // the payload of the frame under way, once its head is whole
     private long _payloadLeft;
     private bool _isInPayload;
+    private ulong _pong;
+
+    /// <summary>Whether the last socket read brought part of a message, its frame's head included.</summary>
+    public bool HasMessage { get; private set; }
+
+    /// <summary>Where the eight bytes of a pong are reported as a heartbeat count.</summary>
+    public Action<ulong>? Echoed { get; set; }
+
     // the message under way: its announced total and its frames
     private bool _isUnderWay;
     private long _announced;
@@ -116,6 +125,7 @@ internal sealed class FrameMeter
     /// </summary>
     public int Read(ReadOnlySpan<byte> bytes)
     {
+        HasMessage = false;
         lock (_gate)
         {
             if (_verdict is not null || _isEnded)
@@ -139,6 +149,7 @@ internal sealed class FrameMeter
                 }
 
                 var drawn = Head(bytes[at]);
+                HasMessage |= !IsControl(_opcode);
 
                 // * a head that draws a verdict is never whole, so nothing of it is charged; what the
                 // read brought before it is, first, and a cast-off there wins over the verdict
@@ -177,8 +188,14 @@ internal sealed class FrameMeter
                     charge += taken;
                 }
 
+                if (_opcode == WebSocketFrame.Pong && _length == sizeof(ulong))
+                {
+                    ReadPong(bytes.Slice(at, taken));
+                }
+
                 if (!IsControl(_opcode))
                 {
+                    HasMessage = true;
                     isMoved = true;
 
                     lock (_gate)
@@ -193,6 +210,11 @@ internal sealed class FrameMeter
 
             if (_isInPayload && _payloadLeft == 0)
             {
+                if (_opcode == WebSocketFrame.Pong && _length == sizeof(ulong))
+                {
+                    Echoed?.Invoke(_pong);
+                }
+
                 // * each frame charged as it ends, what came of it in this read; a message whole,
                 // its charge taken, then released at once (spec 15.12)
                 var isWhole = FrameEnded();
@@ -449,9 +471,21 @@ internal sealed class FrameMeter
             _headCount = 0;
             _payloadLeft = _length;
             _isInPayload = true;
+            _pong = 0;
         }
 
         return null;
+    }
+
+    private void ReadPong(ReadOnlySpan<byte> bytes)
+    {
+        var offset = (int)(_length - _payloadLeft);
+        foreach (var octet in bytes)
+        {
+            var mask = _options.IsServer ? _head[_lengthEnd + offset % WebSocketFrame.MaskingKeyBytes] : 0;
+            _pong = (_pong << 8) | (byte)(octet ^ mask);
+            offset += 1;
+        }
     }
 
     // the head's first byte: a rule of RFC 6455 §5.2, §5.4 or §5.5 it breaks, or a frame past

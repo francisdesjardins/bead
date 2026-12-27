@@ -107,8 +107,6 @@ public sealed class MqttPacketsTests
         [
             ([0x40, 0x03, 0x00, 0x01, 0x01], $"a PUBACK of 0x01, {Unnamed}"),
 
-            // its reserved flags set: judged by its type alone
-            ([0x42, 0x03, 0x00, 0x01, 0x01], $"a PUBACK of 0x01, {Unnamed}"),
             ([0x90, 0x04, 0x00, 0x01, 0x00, 0x03], $"a SUBACK of 0x03, {Unnamed}"),
 
             // a property MQTT 5 does not define passed over, its code judged all the same

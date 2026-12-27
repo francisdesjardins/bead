@@ -436,18 +436,53 @@ const overMqtt =
         return loaded.clientOverMqtt(reach, { limits, metricsRegistry });
       })()
     : undefined;
-const client: IClient =
-  workerClient ??
-  overMqtt?.client ??
-  (transport === 'http'
-    ? createHTTPClient({ limits, metricsRegistry })
-    : createWebSocketClient({ limits, metricsRegistry }));
-const { services } = client;
 // the page's own port: the server relays the upgrade to the Bead server behind it
 const port = Number(
   location.port === '' ? (location.protocol === 'https:' ? 443 : 80) : location.port
 );
 const pathname = document.body.dataset['beadPathname'] ?? '/';
+const selectClient = (): { client: IClient; connect: () => Promise<void> } => {
+  if (workerClient !== undefined) {
+    return {
+      client: workerClient,
+      connect: () => {
+        return workerClient.connect({});
+      },
+    };
+  }
+
+  if (transport === 'mqtt') {
+    return {
+      client: overMqtt?.client ?? createWebSocketClient({ limits, metricsRegistry }),
+      connect: () => {
+        return (
+          overMqtt?.connect() ??
+          Promise.reject(
+            new Error('the demo runs beside no broker: node tools/mqtt-broker.mjs run -- yarn demo')
+          )
+        );
+      },
+    };
+  }
+
+  const client =
+    transport === 'http'
+      ? createHTTPClient({ limits, metricsRegistry })
+      : createWebSocketClient({ limits, metricsRegistry });
+  return {
+    client,
+    connect: () => {
+      return client.connect({
+        host: location.hostname,
+        pathname,
+        port,
+        secured: location.protocol === 'https:',
+      });
+    },
+  };
+};
+const { client, connect } = selectClient();
+const { services } = client;
 const shown = {
   answered: elementOf('answered'),
   burst: elementOf('burst'),
@@ -1031,20 +1066,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-a
 
 // a worker is reached where it runs; a broker's server, through its name; a server, at the page's
 // own address
-(workerClient !== undefined
-  ? workerClient.connect({})
-  : transport === 'mqtt'
-    ? (overMqtt?.connect() ??
-      Promise.reject(
-        new Error('the demo runs beside no broker: node tools/mqtt-broker.mjs run -- yarn demo')
-      ))
-    : client.connect({
-        host: location.hostname,
-        pathname,
-        port,
-        secured: location.protocol === 'https:',
-      })
-).then(
+connect().then(
   () => {
     // the server's statistics and both registries, each second the page is seen
     refreshStats();

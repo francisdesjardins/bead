@@ -46,7 +46,7 @@ public sealed class SurfaceTests
     // (decisions 0006 and 0007), as bead-house holds the Rust side's crates
     private static readonly Dictionary<string, int> WideTuples = new()
     {
-        ["Bead.Core"] = 34,
+        ["Bead.Core"] = 33,
         ["Bead.Protobuf"] = 2,
         ["Bead.Transcoding"] = 14,
         ["Bead.Transcoding.Http"] = 9,
@@ -160,6 +160,14 @@ public sealed class SurfaceTests
     private static string? Judged(MethodBase method, ParameterInfo parameter)
     {
         var type = Nullable.GetUnderlyingType(parameter.ParameterType) ?? parameter.ParameterType;
+        // * the two connect declarations forward the transport's type argument. Its concrete
+        // options are checked on each transport method, where their required members are known.
+        if (type.IsGenericParameter && method.Name == nameof(ClientExtensions.Connect) &&
+            (method.DeclaringType == typeof(ClientExtensions) || method.DeclaringType == typeof(IClientTransport<>)))
+        {
+            return parameter.HasDefaultValue ? "The transport's connect options must be given." : null;
+        }
+
         var required = RequiredOf(type).Any();
         var name = $"{method.DeclaringType!.FullName}.{method.Name}({parameter.Name}: {type.Name})";
 

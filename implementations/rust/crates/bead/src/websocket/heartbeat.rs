@@ -41,6 +41,8 @@ pub(crate) struct Reads {
     clock: SharedClock,
     // the clock's monotonic reading at the last read, in nanoseconds
     last: AtomicU64,
+    // the same, of the last read that brought a part of a frame of a message
+    message: AtomicU64,
 }
 
 impl fmt::Debug for Reads {
@@ -58,13 +60,23 @@ impl Reads {
     pub(crate) fn new(clock: SharedClock) -> Arc<Self> {
         let last = AtomicU64::new(nanoseconds_of(clock.monotonic()));
 
-        Arc::new(Self { clock, last })
+        Arc::new(Self {
+            clock,
+            last,
+            message: AtomicU64::new(0),
+        })
     }
 
     /// Something of the connection was read: its silence starts again.
     pub(crate) fn stamp(&self) {
         self.last
             .store(nanoseconds_of(self.clock.monotonic()), Ordering::SeqCst);
+    }
+
+    /// The last read brought part of a message, which an echo may wait behind.
+    pub(crate) fn stamp_message(&self) {
+        self.message
+            .store(self.last.load(Ordering::SeqCst), Ordering::SeqCst);
     }
 
     fn last(&self) -> Duration {
@@ -74,6 +86,8 @@ impl Reads {
 
 /// What a heartbeat does of its connection: ping it, and drop it once a ping's echo did not come.
 pub(crate) struct HeartbeatHooks {
+    /// Whether its connection is open: closing, its close timeout alone bounds it.
+    pub(crate) is_open: Box<dyn Fn() -> bool + Send + Sync>,
     /// Pings the connection with its data, ahead of what the connection holds unsent.
     pub(crate) ping: Box<dyn Fn(Bytes) + Send + Sync>,
     /// Drops the connection: the echo of its ping did not come within a heartbeat.
@@ -195,11 +209,19 @@ fn beat(inner: &Arc<Inner>) {
     let act = {
         let mut state = locked(&inner.state);
 
+        if !(inner.hooks.is_open)() {
+            state.is_stopped = true;
+        }
+
         if state.is_stopped {
             return;
         }
 
         let now = inner.reads.clock.monotonic();
+        let message = Duration::from_nanos(inner.reads.message.load(Ordering::SeqCst));
+
+        state.pinged = state.pinged.map(|(at, data)| (at.max(message), data));
+
         let (act, next) = match state.pinged {
             Some((at, _)) if now.saturating_sub(at) >= inner.heartbeat => {
                 state.is_stopped = true;

@@ -7,6 +7,7 @@ import { createPromise } from '../runtime/create-promise';
 import {
   ConnectError,
   firstEndOf,
+  toCancelError,
   GenericError,
   notOpenOf,
   ProgrammerError,
@@ -193,6 +194,10 @@ export const createWorkerTransportClient = ({
 
             // ! disposed after its bead-open and before this continuation ran: it fails all the
             // same, and never opens past its dispose (spec 15.15)
+            if (signal?.aborted === true) {
+              attempt.endedBy ??= toCancelError(signal);
+            }
+
             if (attempt.endedBy !== undefined) {
               throw attempt.endedBy;
             }

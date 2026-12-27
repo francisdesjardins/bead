@@ -4339,6 +4339,80 @@ async fn drops_a_server_that_never_answers_its_disconnect_once_its_close_timeout
     assert!(is_state(&client, ReadyState::Closed), "closed");
 }
 
+#[tokio::test]
+async fn waits_for_its_server_to_end_tcp_once_both_closes_went_to_its_close_timeout_or_for_a_second_on_net()
+ {
+    for by_server in [false, true] {
+        let mut server = raw().await;
+        let client = client_of(&WebSocketTransportClientOptions {
+            close_timeout: Some(Duration::from_secs(3)),
+            ..WebSocketTransportClientOptions::default()
+        });
+        let recorder = recorded(&client);
+        settled(client.connect(&to(server.port))).await.unwrap();
+        let mut socket = server.next().await;
+        let began = Instant::now();
+        if by_server {
+            socket.write_all(&close_frame(1000)).await.unwrap();
+            assert_eq!(close_code_from(&mut socket).await, Some(1000));
+            let _closed = closes_within(&recorder, 1).await;
+        } else {
+            let disconnecting = client
+                .disconnect(&TransportClientDisconnectOptions::default())
+                .unwrap();
+            assert_eq!(close_code_from(&mut socket).await, Some(1000));
+            socket.write_all(&close_frame(1000)).await.unwrap();
+            patience(PATIENCE, disconnecting).await.unwrap();
+        }
+
+        assert!(began.elapsed() >= Duration::from_millis(2_900));
+        assert!(began.elapsed() < Duration::from_secs(8));
+        assert!(is_state(&client, ReadyState::Closed));
+    }
+}
+
+#[tokio::test]
+async fn drops_a_peer_that_does_not_answer_its_close_at_its_close_timeout_not_at_its_heartbeat() {
+    for sends_pong in [false, true] {
+        let mut server = raw().await;
+        let client = client_of(&WebSocketTransportClientOptions {
+            heartbeat: Some(Duration::from_millis(300)),
+            close_timeout: Some(Duration::from_secs(3)),
+            ..WebSocketTransportClientOptions::default()
+        });
+        let recorder = recorded(&client);
+        settled(client.connect(&to(server.port))).await.unwrap();
+        let mut socket = server.next().await;
+        assert_eq!(
+            patience(PATIENCE, frame_from(&mut socket))
+                .await
+                .unwrap()
+                .unwrap()
+                .0,
+            0x9
+        );
+        let began = Instant::now();
+        let closing = client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .unwrap();
+        assert_eq!(close_code_from(&mut socket).await, Some(1000));
+        if sends_pong {
+            crate::testing::rest(Duration::from_millis(450)).await;
+            socket.write_all(b"\x8a\x01\x01").await.unwrap();
+        }
+
+        patience(PATIENCE, closing).await.unwrap();
+        let elapsed = began.elapsed();
+        assert!(elapsed >= Duration::from_millis(2_900));
+        assert!(elapsed < Duration::from_secs(8));
+        assert_eq!(recorder.closes(), [(true, false)]);
+        assert_eq!(
+            patience(PATIENCE, frame_from(&mut socket)).await.unwrap(),
+            None
+        );
+    }
+}
+
 // spec 15.3
 #[tokio::test]
 async fn waits_on_its_server_without_end_for_a_close_timeout_of_infinity_closing_once_it_answers() {
@@ -4513,7 +4587,7 @@ async fn stops_beating_once_disconnected_dropped_or_closed_by_its_server_and_pin
     drop(upgraded);
     patience(PATIENCE, disconnecting).await.unwrap();
 
-    // the server started its close handshake: no ping goes on it, and it is dropped all the same
+    // The server's close ends the heartbeat. The client waits for the server's TCP end.
     let mut raw = raw().await;
     let closing = on_platform(&platform, &options);
     let recorder = recorded(&closing);
@@ -4529,17 +4603,12 @@ async fn stops_beating_once_disconnected_dropped_or_closed_by_its_server_and_pin
     platform.advance(Duration::from_millis(20)).await;
     platform.advance(Duration::from_millis(20)).await;
 
-    assert_eq!(
-        closes_within(&recorder, 1).await,
-        [(false, false)],
-        "dropped"
-    );
-    // nothing went after its answer, no ping among it
-    assert_eq!(
-        patience(PATIENCE, frame_from(&mut socket)).await.unwrap(),
-        None,
-        "no ping"
-    );
+    assert!(platform.dues().is_empty(), "no heartbeat timer");
+    patience(Duration::from_millis(50), frame_from(&mut socket))
+        .await
+        .unwrap_err();
+    socket.shutdown().await.unwrap();
+    assert_eq!(closes_within(&recorder, 1).await, [(false, false)]);
 }
 
 #[tokio::test]

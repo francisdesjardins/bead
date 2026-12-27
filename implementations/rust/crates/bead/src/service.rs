@@ -24,6 +24,7 @@ use crate::service::manager::{
     RequestDependencies, RequestResolverDependencies, ResolverCallback, ServiceManagerClient,
     Validate,
 };
+use crate::transport::ClientTransport;
 
 pub(crate) mod generated_code;
 pub(crate) mod identity;
@@ -1191,9 +1192,9 @@ impl ServiceClient {
     /// that is no procedure of the service that notifies; then for a window of 0, or a procedure its
     /// client's services hold already at another window, a second client side over one client; then
     /// for a procedure its router refuses to declare.
-    pub fn new(
+    pub fn new<T: ClientTransport + ?Sized>(
         procedures: Vec<ServiceProcedure>,
-        client: &Client,
+        client: &Client<T>,
         options: &ServiceClientOptions,
     ) -> Result<Self, ProgrammerError> {
         check_addresses(&procedures)?;

@@ -7,6 +7,136 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-27
+
+### Added
+
+- A first guide, `docs/guides/first-service.md`: what `beadc init` writes for a TypeScript server and
+  client, run as it is, then a call of the reader's own. The READMEs and the page link it first, then the
+  getting-started guide.
+- A client connects by itself on every side: `client.Connect(options)` in C# and
+  `client.connect(&options)` in Rust, as `client.connect(options)` in TypeScript. Each transport
+  supplies the type of its own connect options.
+
+### Changed
+
+- The spec moves to 0.24.0 (`spec-v0.24.0`), the debugging companion, `spec/debugging.md`, to 0.15.0
+  (`debugging-v0.15.0`), and the transcoding companion, `spec/transcoding.md`, to 0.13.0
+  (`transcoding-v0.13.0`).
+- **Breaking:** on the Rust side, `Client<T>` names its transport. `Client` alone holds any
+  transport, by `client.into()`. `ClientTransport` gains `ConnectOptions` and `connect`, so a
+  transport's `connect` needs the trait in scope. `Client::transport()` gives `&T`.
+- **Breaking:** a transport an application writes gives its state through `isOpen()` and
+  `isClosing()` in TypeScript and `ReadyState` in C#.
+- **Breaking:** a TypeScript `IClient` that names no transport no longer connects. It took any
+  options.
+- **Breaking:** a wiring's broker client has no `transport` of its own: it is `client.transport`.
+- **Breaking:** the contract of the generated code is 12. Generate again with this beadc. The Rust
+  runtime no longer holds `GENERATED_CODE_SUPPORTS_VERSION_11`, so Rust code an earlier beadc wrote
+  fails its build on that name.
+- **Breaking:** on the C# side, `MqttBrokerAdapter` and `AmqpBrokerAdapter` are no longer
+  `IAsyncDisposable`, as on the other sides. Dispose of the participant. Stop an adapter you start
+  yourself.
+- A connect or reconnect made after its client's dispose is refused with `the client is disposed`.
+- On the C# and Rust sides, a call made while its client connects, just before the client's dispose,
+  mostly fails unsent, as on the TypeScript side. On the C# side, one made on a client that never
+  connected mostly fails as a disconnection and counts `closed`.
+- `beadc init` writes a TypeScript project without `skipLibCheck`: its compiler checks the
+  declarations of the packages the project installs.
+- A broker server transport's dispose gives its names back to its participant as it settles. Another
+  server transport of that participant may take them. A stop keeps them.
+- An OPEN to a name its broker did not let go is dropped if the server transport is disposed,
+  stopped or unstarted. It asks the let-go again. The client waits for another participant's answer
+  or for its connect timeout.
+- Over MQTT 5, a start lets a name go before it serves it alone where its broker holds it in its
+  group, or the reverse. The start fails where the broker refuses the let-go. The participant's
+  stop frees such a name.
+- On the C# side, a broker client's connect cancelled or timed out before its participant stops
+  throws the `OperationCanceledException` or `TimeoutException` of that end.
+- On the C# and Rust sides, a broker client's connect whose broker refused its OPEN or said that
+  no participant serves the name can fail by an end that arrives before the connect reads that
+  answer, as on the TypeScript side.
+- A WebSocket waits for the echo of its ping from the last read of a message. The heartbeat ends
+  when the closing handshake begins, and the close timeout bounds the connection from then on. On the
+  C# side, a peer that has not read what waited by then loses it, as on the other sides.
+- The OpenAPI document beadc writes refuses a day its month does not have, such as `2026-02-30`.
+  The schema and the gateway apply the same calendar rule.
+- Over MQTT 5, every side ends its link on the same packets: one whose first byte no broker sends a
+  client, an AUTH among them, its broker's DISCONNECT as it is read, and a WebSocket message of text.
+  It fails its start on a packet before the CONNACK, on a CONNACK whose reserved flags are set, and on
+  an upgrade that does not name the subprotocol `mqtt`, each named by the same words.
+- Over MQTT 5, every side drops a message of QoS 2, completes its exchange and keeps its link. The
+  TypeScript and C# sides handed it on, and the Rust side lost its link and linked again without end.
+- Over MQTT 5, a start that fails on a CONNACK of Session Present 1 sends a DISCONNECT of 0x82.
+- The documents are brought to 0.21.0: the records and their index state what 0.21.0 carries as what
+  holds, the contract of the generated code among it, and the index keeps ahead what this release leaves.
+- The guides use 0.21.0's image, tarball and packages. The getting-started project checks its types
+  without `skipLibCheck`, and its page takes Node's types beside the browser's. The recipes' C# and Rust
+  tests connect by the client.
+
+### Fixed
+
+- An AMQP 1.0 adapter reports its link down from the stop's call. Deliveries it handed on still
+  count as unsettled until they settle or their link ends.
+- On the C# and Rust sides, an in-memory connect under way no longer opens once its client's dispose
+  was called. Disposing a client with no open or closing connection ends its transport within the
+  call.
+- The TypeScript package's declarations compile in a project whose `lib` leaves out `DOM`. Three of
+  them named its types, `JsonWebKey`, `TextDecoder` and `BodyInit`, so such a project had to set
+  `skipLibCheck`.
+- On the Rust side, a name taken again after its transport was dropped is served in the group the
+  new transport asks for.
+- On the C# and Rust sides, a server's start made while its participant connects anew settles, and
+  that link serves its names, as on the TypeScript side.
+- Over a broker, a connect ended twice before it settles fails by the first end, as it does over the
+  other transports: its participant's stop, its server's refusal and its server's close count among
+  those ends (spec 15.15, 15.21).
+- On the TypeScript side, a connect cancelled as it opens fails cancelled over every transport.
+- A reconnection over a broker names its participant's stop as its cause when the stop comes first.
+- A WebSocket and an MQTT 5 WebSocket answer a ping read between their own close and their peer's
+  close, as RFC 6455 asks.
+- The Rust WebSocket sends its own close when its peer closes with messages waiting. The close follows
+  the messages its socket took.
+- Over MQTT 5, on the TypeScript side, an adapter's link taken over while its application holds a
+  message unsettled is told taken over, where it was told lost.
+- On the C# side, an MQTT 5 link whose broker has stopped reading ends at once on a DISCONNECT behind
+  a PUBREL, told taken over on a 0x8E. It stayed up until its connection closed or its Keep Alive ran
+  out, then was told lost.
+- On the C# side, an MQTT 5 link over TCP or TLS begins no packet once it is lost. A PUBCOMP, a PINGREQ
+  or a stop's DISCONNECT could follow the PUBLISH that loss had cut, and the broker could then deliver
+  that message with their bytes at the end of its payload.
+- On the C# side, an empty binary WebSocket message no longer ends an MQTT 5 link.
+- Over MQTT 5, a stop answers no PUBREL read once its DISCONNECT is asked. The C# side wrote a PUBCOMP
+  behind that DISCONNECT, and the TypeScript side could end its stop with no DISCONNECT, its will
+  published.
+- Over MQTT 5, a publication at most once is told taken once it is written, or failed where its link
+  ends first, on every side. The TypeScript side told some failed that its broker then read, and over
+  TCP it took a burst asked in one turn while its broker read nothing. In a page it took some that its
+  WebSocket was never given, or that its browser dropped once its broker's close had come. Over TCP
+  and TLS it now writes one packet at a time, which halves the rate of a burst of small publications,
+  or worse on Windows.
+- Over MQTT 5, a link that ends on a packet its client cannot read first hands on every message read
+  before it. The TypeScript and C# sides could drop some of them. The TypeScript side could
+  also drop messages that its broker's end of the connection came right behind, a WebSocket's close
+  in Node or in a page among them.
+- On the C# and Rust sides, an MQTT 5 link's first Keep Alive runs from its CONNECT. It ran from its
+  CONNACK, so a late CONNACK could put its first PINGREQ past what its broker allows.
+- On the C# side, an MQTT 5 link whose broker reads nothing is lost within one and a half Keep Alives,
+  whatever its application goes on publishing. It stayed up and held each publication.
+- On the Rust side, no end of an MQTT 5 link resets its connection, which lost publications already
+  taken. An MQTT 5 stop goes to its end once asked, though its future and every handle on its adapter
+  are dropped: it sends its DISCONNECT, and no will is published.
+- On the C# side, a broker's adapter given a client certificate lets go of its private key at each
+  link's end. On Windows, disposing of its participant left that key in a file of the user's profile.
+- An AMQP adapter's stop asked again while the first runs settles with it, and a start is refused until
+  then. The C# side asked its broker to delete its inbox a second time. The TypeScript side settled the
+  second stop, and opened a new link, while its broker still deleted that inbox.
+- On the C# side, the connection of an AMQP 1.0 link ends with its start when its broker never answers,
+  and 5 seconds after its link at most when its CLOSE is unanswered. The first stayed open for good, the
+  second for twice the `IdleTimeout`.
+- On the C# side, a broker adapter whose `Down` listener throws lets go of its link's private key and
+  client all the same.
+
 ## [0.20.0] - 2026-12-26
 
 ### Changed
@@ -5126,7 +5256,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.20.0...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.21.0...develop
+[0.21.0]: https://github.com/francisdesjardins/bead/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/francisdesjardins/bead/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/francisdesjardins/bead/compare/v0.18.3...v0.19.0
 [0.18.3]: https://github.com/francisdesjardins/bead/compare/v0.18.2...v0.18.3

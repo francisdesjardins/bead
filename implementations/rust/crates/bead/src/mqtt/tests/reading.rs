@@ -4,108 +4,6 @@
 use super::*;
 
 #[tokio::test]
-#[cfg_attr(
-    windows,
-    ignore = "fixture: a small receive window blocks no writer on Windows, so the stop settles before its deadline; Linux runs it"
-)]
-async fn resets_its_socket_once_its_disconnect_cannot_leave_within_its_connect_timeout() {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::sync::oneshot;
-
-    use crate::testing::SteppingClock;
-
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let (reading, read) = oneshot::channel::<()>();
-    let peer = spawn(async move {
-        let (mut socket, _) = listener.accept().await.unwrap();
-
-        // the peer keeps a small receive window and reads no publication until the stop settles
-        socket2::SockRef::from(&socket)
-            .set_recv_buffer_size(1_024)
-            .unwrap();
-
-        let mut header = [0; 2];
-
-        socket.read_exact(&mut header).await.unwrap();
-        assert_eq!(header[0], 0x10, "its first packet is a CONNECT");
-        assert!(
-            header[1] < 128,
-            "the short CONNECT has one Remaining Length byte"
-        );
-
-        let mut connect = vec![0; usize::from(header[1])];
-
-        socket.read_exact(&mut connect).await.unwrap();
-        socket
-            .write_all(&connack(&Connack::default()))
-            .await
-            .unwrap();
-        read.await.unwrap();
-
-        let failed = socket.read_to_end(&mut Vec::new()).await.unwrap_err();
-
-        assert_eq!(
-            failed.kind(),
-            std::io::ErrorKind::ConnectionReset,
-            "the timed-out stop resets its blocked socket"
-        );
-    });
-    let clock = SteppingClock::new(crate::testing::instants::new_year());
-    let timeout = Duration::from_millis(100);
-    let mut options = MqttBrokerAdapterOptions::new(format!("mqtt://127.0.0.1:{port}"), ID);
-
-    options.password = Some(PASSWORD.to_owned());
-    options.clock = Some(Arc::<SteppingClock>::clone(&clock));
-    options.delivery = Some(BrokerDelivery::AtMostOnce);
-    options.connect_timeout = Some(timeout);
-
-    let adapter = adapter_of(&options);
-    let heard = heard_of(&adapter);
-
-    adapter.start(BrokerStart::default()).await.unwrap();
-
-    // * handed to its writer as it is made, and taken only once written, which it never is
-    let publishing = spawn(adapter.publish(BrokerPublication::new(
-        inbox(),
-        Bytes::from(vec![0; 8_388_608]),
-    )));
-    let stopping = spawn(adapter.stop());
-
-    until(|| clock.dues().contains(&timeout)).await;
-    assert!(
-        !stopping.is_finished(),
-        "the blocked DISCONNECT waits within its own timeout"
-    );
-    clock.advance(timeout).await;
-    crate::testing::patience(PATIENCE, stopping)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(!adapter.is_linked(), "its stop settles after the deadline");
-    assert_eq!(
-        message_of(
-            &crate::testing::patience(PATIENCE, publishing)
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap_err()
-        ),
-        "the link of ada stopped",
-        "the QoS 0 publication never written fails with its stop"
-    );
-    assert!(
-        heard.downs().is_empty(),
-        "its own stop reports no link loss"
-    );
-    reading.send(()).unwrap();
-    crate::testing::patience(PATIENCE, peer)
-        .await
-        .unwrap()
-        .unwrap();
-}
-
-#[tokio::test]
 async fn prints_its_url_without_its_user_information_query_or_fragment() {
     let mut options = MqttBrokerAdapterOptions::new(
         "mqtt://broker.example:1883/mqtt?token=sentinel#sentinel",
@@ -166,9 +64,17 @@ async fn prints_no_password_nor_its_provider() {
 
 #[tokio::test]
 async fn fails_its_start_on_a_disconnect_or_another_packet_before_its_connack() {
+    // * each with a CONNACK and a PUBLISH to its inbox right behind it, which put no link up
     for (packet, reason) in [
         (disconnect(0x87), "DISCONNECT 0x87, Not authorized"),
+        // * a Property Length past its body, unread
+        (
+            vec![0xE0, 0x02, 0x8E, 0x05],
+            "DISCONNECT 0x8E, Session taken over",
+        ),
+        (vec![0xE0, 0x00], "DISCONNECT 0x00, Normal disconnection"),
         (pingresp(), "its broker sent another packet first"),
+        (inbox_publish(9), "its broker sent another packet first"),
     ] {
         let script = script().await;
         let adapter = adapter_of(&options_of(&script));
@@ -176,7 +82,7 @@ async fn fails_its_start_on_a_disconnect_or_another_packet_before_its_connack() 
         let starting = adapter.start(BrokerStart::default());
         let link = script.link(PATIENCE).await.unwrap();
 
-        link.send(packet);
+        link.send([packet, connack(&Connack::default()), inbox_publish(9)].concat());
 
         let failure = crate::testing::patience(PATIENCE, starting)
             .await
@@ -189,7 +95,11 @@ async fn fails_its_start_on_a_disconnect_or_another_packet_before_its_connack() 
             "the packet refuses its start"
         );
         assert!(!adapter.is_linked(), "it never links");
+        assert!(link.closed(PATIENCE).await, "its connection ends");
+        assert_eq!(link.kinds(), vec![Kind::Connect], "no DISCONNECT");
+        rest(Duration::from_millis(100)).await;
         assert!(heard.downs().is_empty(), "an unopened link reports no loss");
+        assert!(heard.messages().is_empty(), "nothing handed on");
         adapter.stop().await;
         script.dispose();
     }

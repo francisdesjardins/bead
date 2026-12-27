@@ -53,6 +53,46 @@ public sealed partial class ConsumerTests
     // definition
 
     [Fact]
+    public void Takes_its_own_transport_s_connect_options_alone()
+    {
+        var source = """
+            using Bead;
+            public static class Consumer
+            {
+                public static void Check(Client<MemoryTransportClient> memory, IClient erased)
+                {
+                    _ = memory.Connect(new MemoryTransportClientConnectOptions { Server = null! });
+                    _ = memory.Connect(new BrokerTransportClientConnectOptions { Server = "echo" });
+                    _ = erased.Connect(new MemoryTransportClientConnectOptions { Server = null! });
+                }
+            }
+            """;
+        var tree = CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken);
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+            .Split(Path.PathSeparator)
+            .Select((path) =>
+            {
+                return MetadataReference.CreateFromFile(path);
+            });
+        var compilation = CSharpCompilation.Create(
+            "ConnectConsumer",
+            [tree],
+            references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where((diagnostic) =>
+            {
+                return diagnostic.Severity == DiagnosticSeverity.Error;
+            })
+            .Select((diagnostic) =>
+            {
+                return diagnostic.Location.GetLineSpan().StartLinePosition.Line;
+            });
+
+        Assert.Equal([6, 7], errors.Order());
+    }
+
+    [Fact]
     public void A_consumers_every_use_of_a_marked_declaration_is_reported_and_the_files_own_uses_are_not()
     {
         var consumer = Path.Combine(AppContext.BaseDirectory, "Consumer", Consumer);

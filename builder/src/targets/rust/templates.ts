@@ -1213,7 +1213,7 @@ export const printService = (model: IServiceModel, options: IRustTemplateOptions
         },
         INDENT
       ),
-      `${INDENT}pub fn new(client: &::bead::Client, options: &${name}ClientOptions) -> Result<Self, ${ERROR}> {`,
+      `${INDENT}pub fn new<T: ::bead::ClientTransport + ?Sized>(client: &::bead::Client<T>, options: &${name}ClientOptions) -> Result<Self, ${ERROR}> {`,
       `${INDENT}${INDENT}let procedures = ${procedures}::get()?;`,
       `${INDENT}${INDENT}let mut layer = ::bead::ServiceClientOptions::default();`,
       '',

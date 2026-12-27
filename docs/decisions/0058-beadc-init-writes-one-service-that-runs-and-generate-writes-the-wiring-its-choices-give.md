@@ -566,14 +566,14 @@ order, it:
    and connects to `client.<key>.connect`, whose `server` is the name it calls.
 
 Two broker keys given one name are refused by the runtime: a broker's server transport refuses a
-name its names give twice, as it refuses one another server transport of its participant serves
+name its names give twice, as it refuses one another server transport of its participant has
 (spec 15.16). The wiring passes every key's name, so the refusal reaches `createWiring`,
 `new BeadWiring` and `Wiring::new` with no check of its own.
 
 **`start`** starts each socket server transport in key order; each broker kind's one server
 transport in kind order, `mqtt` then `amqp`, whose start links its participant; the in-memory
 transport, then the gateway over it; then each client in key order, a broker client's connect
-linking its kind's client participant. It gives the addresses, nested as the options are:
+linking its kind's client participant. Every client is connected by its own `connect`. It gives the addresses, nested as the options are:
 `server`, each `websocket` or `http` server key's, where the output has one, and `gateway`, where
 the wiring holds one. A wiring with neither gives nothing: TypeScript's `Promise<void>`, C#'s
 `Task`, Rust's `Result<(), WiringStartError>`. A start that fails leaves what it started as it is,
@@ -641,7 +641,7 @@ on the Rust side.
 | A kind's client link, `brokers.<kind>.client`      | `IWiring<Kind>Client { adapter; participant?: Omit<IBrokerParticipantOptions, 'adapter'> }`                                                                                                                              | `BeadWiring<Kind>Client { Adapter; Participant? }`                                                                                                         | `Wiring<Kind>Client { adapter, participant }`                                                                                                                          |
 | The gateway, `gateway`                             | `IWiringGateway { gateway: Omit<IHTTPGatewayOptions, 'document' \| 'problemTypes' \| 'routes' \| 'transport'>; start: IHTTPGatewayStartOptions }`                                                                        | `BeadWiringGateway { Gateway?: Func<HttpGatewayOptions, HttpGatewayOptions>; Start }`                                                                      | `WiringGateway { gateway: Option<WiringShape<HttpGatewayOptions>>, start }`                                                                                            |
 | The addresses `start` gives                        | `IWiringAddresses { server: { <key>: ITransportServerAddress }; gateway: ITransportServerAddress }`                                                                                                                      | `BeadWiringAddresses { Server: BeadWiringServerAddresses { <Key> }; Gateway }`                                                                             | `WiringAddresses { server: WiringServerAddresses { <key> }, gateway }`                                                                                                 |
-| A broker key's client, `clients.<key>`             | `{ transport: BrokerTransportClient; client: IClient<BrokerTransportClient>; <service>: <Name>Client }`, inline, one per key                                                                                             | `BeadWiring<Key>Services { Transport: BrokerTransportClient; Client: Client<BrokerTransportClient>; <Service> }`                                           | `Wiring<Key>Services { transport: BrokerTransportClient, client: Client, <service> }`                                                                                  |
+| A broker key's client, `clients.<key>`             | `{ client: IClient<BrokerTransportClient>; <service>: <Name>Client }`, inline, one per key                                                                                                                               | `BeadWiring<Key>Services { Client: Client<BrokerTransportClient>; <Service> }`                                                                             | `Wiring<Key>Services { client: Client<BrokerTransportClient>, <service> }`                                                                                             |
 | The participants                                   | `participants: { <kind>: { server: IBrokerParticipant; client: IBrokerParticipant } }`                                                                                                                                   | `Participants: BeadWiringParticipants { <Kind>: BeadWiring<Kind>Participants { Server; Client } }`                                                         | `participants(): &WiringParticipants { <kind>: Wiring<Kind>Participants { server, client } }`                                                                          |
 | The gateway, made                                  | `gateway: IHTTPGateway`                                                                                                                                                                                                  | `Gateway: HttpGateway`                                                                                                                                     | `gateway(): &HttpGateway`                                                                                                                                              |
 
@@ -671,11 +671,12 @@ takes none of them, and the wiring spreads main's options before its own.
 **A transport added to `beadc.yaml` adds a required member**, so `main` stops compiling until it is
 given (TS2741, CS9035, E0063).
 
-**The contract.** The wiring names `GENERATED_CODE_SUPPORTS_VERSION_11`,
-`GeneratedCode.SupportsVersion11` or `bead::GENERATED_CODE_SUPPORTS_VERSION_11`, as a service's file
-does ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
-It calls the transports' factories and option types, the TypeScript one with neither `createServer`
-nor `WebSocketServer`, a participant's `client` and `server` and, on the C# and Rust sides,
+**The contract.** The TypeScript wiring names `GENERATED_CODE_SUPPORTS_VERSION_11`, as its service's
+file does. The C# one names `GeneratedCode.SupportsVersion12` and the Rust one
+`bead::GENERATED_CODE_SUPPORTS_VERSION_12`, since a broker key's client, typed by its transport,
+connects through itself ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
+The wiring calls the transports' factories and option types, the TypeScript one with neither
+`createServer` nor `WebSocketServer`, a participant's `client` and `server` and, on the C# and Rust sides,
 `JoinedTransportServer`; the Rust one's stop gathers each client's failure
 ([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)).
 
@@ -826,7 +827,7 @@ which is the case of several bases, ahead.
   `<Name>Resolvers` or `<Name>CommandResolvers`, or starting with `BeadWiring` in the wiring's
   namespace, is refused by `check` (`NAME_TARGET`), whether a project names `wiring` or not.
 - **Generated TypeScript that prints a command record needs contract 9 or a later one**: a runtime
-  that lacks the constant fails on the counter (TS2724). A service's file names 11.
+  that lacks the constant fails on the counter (TS2724). A TypeScript service's file names 11.
 - **A procedure added to a contract stops `main` compiling** until its resolver is written, in
   either layout: the cost of the compile-time refusal of a forgotten handler.
 - **An init project over a contract not its own crosses no `proto` result**, since each of its

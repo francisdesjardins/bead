@@ -383,6 +383,64 @@ internal static class ClientContract
         Assert.Equal([true], bench.Ended);
     }
 
+    /// <summary>A cancel heard as the opening turn runs fails the connect before its callback.</summary>
+    public static async Task CancelledAsItOpens(IClientBenches benches, int before)
+    {
+        await using var bench = await benches.Live(TimeProvider.System);
+        using var source = new CancellationTokenSource();
+        using var released = new ManualResetEventSlim();
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var continuations = new HeldContinuations((ClientBench.Patience, Cancelled));
+        CancellationTokenRegistration registered = default;
+        var connecting = continuations.Begin(() =>
+        {
+            var begun = bench.Connect(source.Token);
+
+            // ! registered last on the connect's thread, so cancellation runs this callback first
+            registered = source.Token.UnsafeRegister((_) =>
+            {
+                held.TrySetResult();
+                released.Wait(ClientBench.Patience);
+            }, null);
+
+            return begun;
+        });
+
+        for (var turn = 0; turn < before; turn += 1)
+        {
+            await continuations.RunOne();
+        }
+
+        var opens = await continuations.Next();
+        Assert.Equal(ReadyState.Connecting, bench.State);
+        var cancelling = source.CancelAsync();
+
+        try
+        {
+            await held.Task.WaitAsync(ClientBench.Patience, Cancelled);
+            opens();
+        }
+        finally
+        {
+            released.Set();
+            await cancelling;
+            await registered.DisposeAsync();
+        }
+
+        var failed = await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            await continuations.Until(connecting);
+            await connecting;
+        });
+
+        Assert.Equal(source.Token, failed.CancellationToken);
+        Assert.Equal("the connect was cancelled", failed.Message);
+        await bench.Quiet();
+        Assert.Equal(ReadyState.Closed, bench.State);
+        Assert.Empty(bench.Closes);
+        Assert.Single(bench.Ended);
+    }
+
     /// <summary>
     /// A dispose waits for no callback a handler registered on its connect's token, one that throws or
     /// one that blocks: it settles, and the connect says it was disposed.

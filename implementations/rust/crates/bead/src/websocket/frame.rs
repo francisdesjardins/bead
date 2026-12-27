@@ -3,6 +3,42 @@
 //! a WebSocket, a connection's close and a broker parcel's CLOSE read. Each is compiled where the
 //! code that reads it is: a parcel's codes everywhere, the rest under the features of their readers.
 
+#[cfg(any(feature = "websocket", feature = "mqtt"))]
+use bytes::Bytes;
+#[cfg(any(feature = "websocket", feature = "mqtt"))]
+use std::io;
+#[cfg(any(feature = "websocket", feature = "mqtt"))]
+use tungstenite::protocol::frame::{Frame, FrameHeader, coding::OpCode};
+
+/// One final frame, masked with a fresh key where its writer is a client (RFC 6455 §5.3).
+#[cfg(any(feature = "websocket", feature = "mqtt"))]
+pub(crate) fn frame_of(opcode: OpCode, (payload, masked): (Bytes, bool)) -> io::Result<Vec<u8>> {
+    let mask = if masked {
+        let mut mask = [0; 4];
+        getrandom::fill(&mut mask).map_err(io::Error::other)?;
+        Some(mask)
+    } else {
+        None
+    };
+
+    let header = FrameHeader {
+        is_final: true,
+        rsv1: false,
+        rsv2: false,
+        rsv3: false,
+        opcode,
+        mask,
+    };
+    let length = u64::try_from(payload.len()).unwrap_or(u64::MAX);
+    let mut written = Vec::with_capacity(header.len(length).saturating_add(payload.len()));
+
+    Frame::from_payload(header, payload)
+        .format(&mut written)
+        .map_err(io::Error::other)?;
+
+    Ok(written)
+}
+
 // ── Its opcodes ──────────────────────────────────────────────────────────────────────────────
 
 /// RFC 6455 §5.2: the opcode of a continuation frame.

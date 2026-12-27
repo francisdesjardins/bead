@@ -1349,6 +1349,31 @@ mqtt_publish_bounds.append(('no payload fits: ' + publish_bound(SERVER_INBOX, 24
 assert mqtt_publish_bounds[-1][6] is None and publish_bytes(len(SERVER_INBOX), 0, qos=1, expiry=True) == 25
 
 
+# ── An MQTT 5 packet's first byte (section 15.29) ───────────────────────────────────────────────
+
+# each packet type of MQTT 5.0 Table 2-1, as a refusal names it, and the flags, its first byte's low
+# four bits, a client reads it under: none for a type no broker sends one; a PUBLISH's QoS 0, 1 or 2,
+# RETAIN either and DUP at QoS 1 and 2 alone ([MQTT-3.3.1-2], [MQTT-3.3.1-4]); 0 for every other
+# ([MQTT-2.1.3-1]), a PUBREL's 2 ([MQTT-3.6.1-1]). ! A PUBLISH of QoS 2 and its PUBREL are read: its
+# client drops that message, its exchange completed and its link kept
+MQTT_NO_FLAGS = [0]
+MQTT_PUBLISH_FLAGS = [dup << 3 | qos << 1 | retain
+                      for dup, qos, retain in ((0, 0, 0), (0, 0, 1), (0, 1, 0), (0, 1, 1), (0, 2, 0), (0, 2, 1),
+                                               (1, 1, 0), (1, 1, 1), (1, 2, 0), (1, 2, 1))]
+MQTT_PACKETS = [('a packet of the reserved type 0', []), ('a CONNECT', []), ('a CONNACK', MQTT_NO_FLAGS),
+                ('a PUBLISH', MQTT_PUBLISH_FLAGS), ('a PUBACK', MQTT_NO_FLAGS), ('a PUBREC', []), ('a PUBREL', [2]),
+                ('a PUBCOMP', []), ('a SUBSCRIBE', []), ('a SUBACK', MQTT_NO_FLAGS), ('an UNSUBSCRIBE', []),
+                ('an UNSUBACK', MQTT_NO_FLAGS), ('a PINGREQ', []), ('a PINGRESP', MQTT_NO_FLAGS),
+                ('a DISCONNECT', MQTT_NO_FLAGS), ('an AUTH', [])]
+mqtt_first_bytes = [(f'{packet}, type {kind}: ' + ('read under no flags' if not flags
+                                                   else f'read under {", ".join(f"{kind << 4 | each:02X}" for each in flags)}'),
+                     ['15.29'], packet, kind, flags)
+                    for kind, (packet, flags) in enumerate(MQTT_PACKETS)]
+assert len(mqtt_first_bytes) == 16
+assert bytes(kind << 4 | each for *_, kind, flags in mqtt_first_bytes for each in flags) == bytes.fromhex(
+    '20 30 31 32 33 34 35 3A 3B 3C 3D 40 62 90 B0 D0 E0')
+
+
 # ── An MQTT 5 acknowledgement's Reason Codes (sections 15.27 to 15.29) ──────────────────────────
 
 # each acknowledgement a participant reads, by its fixed header's packet type, and the Reason Codes its
@@ -1556,6 +1581,8 @@ document = {
     'mqttPublishBounds': [{'name': name, 'clauses': clauses, 'topic': topic, 'maximumPacketSize': maximum, 'qos': qos,
                            'expiry': expiry, 'largestPayload': largest, 'packetBytes': packet}
                           for name, clauses, topic, maximum, qos, expiry, largest, packet in mqtt_publish_bounds],
+    'mqttFirstBytes': [{'name': name, 'clauses': clauses, 'packet': packet, 'type': kind, 'flags': flags}
+                       for name, clauses, packet, kind, flags in mqtt_first_bytes],
     'mqttAcknowledgementCodes': [{'name': name, 'clauses': clauses, 'packet': packet, 'type': kind, 'named': named}
                                  for name, clauses, packet, kind, named in mqtt_acknowledgement_codes],
     'mqttConnect': mqtt_connect,

@@ -1144,19 +1144,372 @@ public sealed class BrokerTransportServerTests
 
     // spec 15.16
     [Fact]
-    public async Task Refuses_a_name_again_while_the_disposed_server_transport_that_served_it_is_held()
+    public async Task Gives_its_names_back_as_its_dispose_settles_and_none_at_its_stop()
     {
-        await using var participant = new BrokerParticipant(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
-        var transport = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
-        var server = new Server<string>(transport);
+        var broker = new MemoryBroker();
+        var adapter = new CallingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        await using var participant = new BrokerParticipant(adapter);
+        await using var peer = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "client" }));
+        var names = new BrokerTransportServerOptions { Names = ["a"] };
+        var unused = participant.Server(names);
 
-        await transport.Start();
-        await server.DisposeAsync();
-        Assert.Equal(ReadyState.Closed, transport.ReadyState);
-        Assert.Contains("the name interop is served already by a server transport of this participant", Assert.Throws<ArgumentException>(() =>
+        await unused.DisposeAsync();
+        var server = participant.Server(names);
+
+        void AssertReserved()
         {
-            return participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
-        }).Message, StringComparison.Ordinal);
+            var refused = Assert.Throws<ArgumentException>(() =>
+            {
+                return participant.Server(names);
+            });
+            Assert.Contains("the name a is served already by a server transport of this participant", refused.Message, StringComparison.Ordinal);
+        }
+
+        try
+        {
+            await server.Start();
+            await server.Stop();
+            AssertReserved();
+
+            adapter.HoldsNames = true;
+            var failing = server.Start();
+            await BrokerPair.Until(() =>
+            {
+                return adapter.Naming == 1;
+            }, "its name asked");
+            Assert.True(adapter.RefuseName(new IOException("the broker refuses")));
+            var failed = await Record.ExceptionAsync(async () =>
+            {
+                await failing.WaitAsync(BrokerPair.Patience, Cancelled);
+            });
+            Assert.Contains("the broker refuses", failed?.ToString(), StringComparison.Ordinal);
+            AssertReserved();
+
+            adapter.HoldsNames = false;
+            await server.Start();
+            adapter.HoldsUnsubscribes = true;
+            var disposing = server.DisposeAsync();
+            await BrokerPair.Until(() =>
+            {
+                return adapter.Unsubscribing == 1;
+            }, "its let-go held");
+            AssertReserved();
+
+            adapter.HoldsUnsubscribes = false;
+            Assert.True(adapter.SettleUnsubscribe());
+            await disposing;
+            var replacement = participant.Server(names);
+
+            await replacement.Start();
+            await using var client = peer.Client();
+            await client.Connect(new BrokerTransportClientConnectOptions { Server = "a" });
+            Assert.Equal(ReadyState.Open, client.ReadyState);
+
+            await server.DisposeAsync();
+            AssertReserved();
+
+            var mark = adapter.Calls.Count;
+            await peer.Stop();
+            await participant.DisposeAsync();
+            await replacement.DisposeAsync();
+            Assert.Single(adapter.Calls.Skip(mark), (call) =>
+            {
+                return call == "unsubscribe bead/s/a";
+            });
+            var late = participant.Server(names);
+            await Assert.ThrowsAsync<ObjectDisposedException>(async () =>
+            {
+                await late.Start();
+            });
+            await late.DisposeAsync();
+        }
+        finally
+        {
+            adapter.Unhold();
+        }
+    }
+
+    // spec 15.21
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Asks_a_name_again_once_what_a_disposed_transport_left_under_way_on_it_was_answered_the_let_go_of_a_failed_start_or_a_subscription_its_dispose_met(bool isFailedStart)
+    {
+        var broker = new MemoryBroker();
+        var adapter = new CallingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }))
+        {
+            HoldsNames = true,
+            HoldsUnsubscribes = isFailedStart,
+        };
+        await using var participant = new BrokerParticipant(adapter);
+        await using var peer = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "client" }));
+        await participant.Start();
+        var server = participant.Server(new BrokerTransportServerOptions { Names = isFailedStart ? ["a", "b"] : ["a"] });
+        var opening = server.Start();
+        try
+        {
+            await BrokerPair.Until(() =>
+            {
+                return adapter.Naming == (isFailedStart ? 2 : 1);
+            }, "its subscriptions held");
+            if (isFailedStart)
+            {
+                Assert.True(adapter.GrantName());
+                await BrokerPair.Delivered(adapter.NameAnswers.First(), participant.Scheduler);
+                Assert.True(adapter.RefuseName(new IOException("the broker refuses")));
+                var failure = await Record.ExceptionAsync(async () =>
+                {
+                    await opening.WaitAsync(BrokerPair.Patience, Cancelled);
+                });
+                Assert.Contains("the broker refuses", failure?.ToString(), StringComparison.Ordinal);
+                await BrokerPair.Until(() =>
+                {
+                    return adapter.Unsubscribing > 0;
+                }, "the failed start's let-go held");
+            }
+            await server.DisposeAsync().AsTask().WaitAsync(BrokerPair.Patience, Cancelled);
+            if (!isFailedStart)
+            {
+                await AssertOvertaken(opening);
+            }
+
+            adapter.HoldsNames = false;
+            var mark = adapter.Calls.Count;
+            var replacement = participant.Server(new BrokerTransportServerOptions { Names = ["a"] });
+            var starting = replacement.Start();
+
+            await Task.Delay(TimeSpan.FromMilliseconds(2500), Cancelled);
+            Assert.False(starting.IsCompleted);
+            Assert.Empty(adapter.Calls.Skip(mark));
+
+            if (isFailedStart)
+            {
+                while (adapter.SettleUnsubscribe())
+                {
+                }
+            }
+            else
+            {
+                Assert.True(adapter.GrantName());
+            }
+            adapter.HoldsUnsubscribes = false;
+            await starting.WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal(ReadyState.Open, replacement.ReadyState);
+            Assert.Equal(["subscribe bead/s/a"], adapter.Calls.Skip(mark));
+            Assert.Single(adapter.Calls, (call) =>
+            {
+                return call == "unsubscribe bead/s/a";
+            });
+
+            await using var client = peer.Client();
+            await client.Connect(new BrokerTransportClientConnectOptions { Server = "a" });
+            Assert.Equal(ReadyState.Open, client.ReadyState);
+        }
+        finally
+        {
+            adapter.Unhold();
+        }
+    }
+
+    // spec 15.16
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Serves_a_name_taken_again_as_its_new_transport_says_alone_or_in_its_group_and_leaves_the_disposed_one_nothing_of_it(bool startsInGroup)
+    {
+        var broker = new MemoryBroker();
+        var adapter = new CallingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        await using var participant = new BrokerParticipant(adapter);
+        var reports = new ConcurrentQueue<int>();
+
+        for (var round = 0; round < 6; round += 1)
+        {
+            var ordinal = round;
+            var server = participant.Server(new BrokerTransportServerOptions { Names = ["a"], IsInGroup = round % 2 == 0 ? startsInGroup : !startsInGroup });
+            server.Error += (_, _) =>
+            {
+                reports.Enqueue(ordinal);
+            };
+            await server.Start();
+            Assert.Equal(1, server.Gauges().Counts["names"]);
+            if (round < 5)
+            {
+                await server.DisposeAsync();
+                Assert.Equal(0, server.Gauges().Counts["names"]);
+            }
+        }
+
+        Assert.Equal(startsInGroup ? new string?[] { "a", null } : new string?[] { null, "a" }, adapter.NameSubscriptions.Take(2).Select((subscription) =>
+        {
+            return subscription.Group;
+        }));
+        var raw = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "raw" });
+        await raw.Start();
+        try
+        {
+            await raw.Publish(new BrokerPublication { Topic = ["bead", "s", "a"], Payload = new byte[] { 0 } });
+            await BrokerPair.Until(() =>
+            {
+                return !reports.IsEmpty;
+            }, "the report came");
+            Assert.Equal([5], reports);
+        }
+        finally
+        {
+            await raw.Stop();
+        }
+    }
+
+    // spec 15.21
+    [Theory]
+    [InlineData("disposed")]
+    [InlineData("stopped")]
+    [InlineData("unstarted")]
+    public async Task Drops_an_OPEN_to_a_name_its_broker_did_not_let_go_once_its_transport_is_disposed_or_stopped_or_another_was_built_and_never_started_and_asks_that_let_go_again(string state)
+    {
+        var broker = new MemoryBroker();
+        var adapter = new CallingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var receiving = new CallingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "other" })) { AcceptGate = gate.Task };
+        await using var participant = new BrokerParticipant(adapter);
+        await using var other = new BrokerParticipant(receiving);
+        await using var peer = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "client" }));
+        var options = new BrokerTransportServerOptions { Names = ["a"] };
+        var first = participant.Server(options);
+        var second = other.Server(options);
+        var reports = new ConcurrentQueue<string>();
+        var offTopic = new ConcurrentQueue<string>();
+        var refused = new ConcurrentQueue<int>();
+
+        participant.Error += (error) =>
+        {
+            reports.Enqueue(error.Message);
+        };
+        participant.Debug += (trace) =>
+        {
+            if (trace.Verdict == ParcelVerdict.OffTopic && trace.Topic is { } topic)
+            {
+                offTopic.Enqueue(string.Join('/', topic));
+            }
+        };
+        first.Refusal += (refusal) =>
+        {
+            refused.Enqueue(refusal.Status);
+        };
+        int Asked()
+        {
+            return adapter.Calls.Count((call) =>
+            {
+                return call == "unsubscribe bead/s/a";
+            });
+        }
+
+        try
+        {
+            await first.Start();
+            adapter.NameLetGoFailure = new IOException("the broker refuses");
+            if (state == "stopped")
+            {
+                await first.Stop();
+            }
+            else
+            {
+                await first.DisposeAsync();
+            }
+            if (state == "unstarted")
+            {
+                var unstarted = participant.Server(options);
+                unstarted.Refusal += (refusal) =>
+                {
+                    refused.Enqueue(refusal.Status);
+                };
+            }
+
+            await second.Start();
+            await using var client = peer.Client();
+            var connecting = client.Connect(new BrokerTransportClientConnectOptions { Server = "a", Timeout = TimeSpan.FromMilliseconds(2500) });
+
+            await BrokerPair.Until(() =>
+            {
+                return Asked() == 2;
+            }, "the name was let go of again");
+            gate.TrySetResult();
+            await connecting.WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal(ReadyState.Open, client.ReadyState);
+            await other.DisposeAsync();
+
+            await using var lonely = peer.Client();
+            var timedOut = await Assert.ThrowsAsync<TimeoutException>(() =>
+            {
+                return lonely.Connect(new BrokerTransportClientConnectOptions { Server = "a", Timeout = TimeSpan.FromMilliseconds(2500) });
+            });
+
+            Assert.Equal("timed out after 2500ms", timedOut.Message);
+            Assert.Equal(3, Asked());
+            Assert.Equal(["the broker refuses"], reports);
+            Assert.Empty(refused);
+            if (state == "disposed")
+            {
+                Assert.Equal(["bead/s/a", "bead/s/a"], offTopic);
+            }
+            else
+            {
+                Assert.Empty(offTopic);
+            }
+
+            await participant.Stop();
+            Assert.Equal(4, Asked());
+        }
+        finally
+        {
+            gate.TrySetResult();
+        }
+    }
+
+    // spec 15.21
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task Lets_go_again_of_a_name_its_broker_holds_otherwise_before_it_asks_it_alone_or_in_its_group_and_fails_its_start_where_its_broker_does_not(bool startsInGroup, bool isAgainRefused)
+    {
+        var broker = new MemoryBroker();
+        var adapter = new CallingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        await using var participant = new BrokerParticipant(adapter);
+        var first = participant.Server(new BrokerTransportServerOptions { Names = ["a"], IsInGroup = startsInGroup });
+
+        await first.Start();
+        var refusal = new IOException("the broker refuses");
+        adapter.NameLetGoFailure = refusal;
+        await first.DisposeAsync();
+        var replacement = participant.Server(new BrokerTransportServerOptions { Names = ["a"], IsInGroup = !startsInGroup });
+
+        if (isAgainRefused)
+        {
+            var held = startsInGroup ? "in its group" : "alone";
+            var failed = await Record.ExceptionAsync(async () =>
+            {
+                await replacement.Start();
+            });
+            Assert.Contains($"the name a is still held {held}, its let-go having failed", failed?.ToString(), StringComparison.Ordinal);
+            Assert.Single(adapter.NameSubscriptions);
+            await participant.Stop();
+            await participant.Start();
+        }
+        else
+        {
+            adapter.NameLetGoFailure = null;
+        }
+
+        await replacement.Start();
+        Assert.Equal(ReadyState.Open, replacement.ReadyState);
+        Assert.Equal(startsInGroup ? null : "a", adapter.NameSubscriptions.Last().Group);
+        Assert.Equal(["unsubscribe bead/s/a", "subscribe bead/s/a"], adapter.Calls.Where((call) =>
+        {
+            return call.EndsWith("bead/s/a", StringComparison.Ordinal);
+        }).TakeLast(2));
+        adapter.NameLetGoFailure = null;
     }
 
     // a start its server's stop or dispose met

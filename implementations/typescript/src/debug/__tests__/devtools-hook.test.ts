@@ -60,6 +60,12 @@ const createEchoTransport = ({
 
   return {
     clock,
+    isClosing: () => {
+      return false;
+    },
+    isOpen: () => {
+      return true;
+    },
     off: emitter.off,
     on: emitter.on,
     connect: () => {

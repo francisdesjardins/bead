@@ -8,8 +8,8 @@ use super::super::adapter::count_of;
 use super::{
     Connect, LARGEST_PACKET_SIZE, MqttAcknowledgement, MqttConnack, MqttDisconnect, MqttPacket,
     MqttPublish, MqttPublishShapeOptions, MqttReading, MqttRefusal, Will, group_filter_of,
-    largest_payload, publish_bytes, read_packet, reason_name_of, topic_of, write_connect,
-    write_disconnect, write_pingreq, write_puback, write_publish, write_subscribe,
+    largest_payload, named_reason_of, opens_with_another, publish_bytes, read_packet, topic_of,
+    write_connect, write_disconnect, write_pingreq, write_puback, write_publish, write_subscribe,
     write_unsubscribe,
 };
 
@@ -30,7 +30,9 @@ fn packet(bytes: &[u8]) -> MqttPacket {
 
 fn refusal(bytes: &[u8]) -> String {
     match read(bytes) {
-        Err(MqttRefusal::Malformed(why)) => why,
+        Err(refusal @ (MqttRefusal::Malformed(_) | MqttRefusal::Unread { .. })) => {
+            refusal.to_string()
+        }
         other => panic!("read as {other:?}"),
     }
 }
@@ -71,8 +73,8 @@ fn reads_a_refusing_connack_and_names_its_reason() {
         "its Reason Code"
     );
     assert_eq!(
-        reason_name_of(0x86),
-        "Bad User Name or Password",
+        named_reason_of(0x86),
+        Some("Bad User Name or Password"),
         "its name"
     );
 }
@@ -220,23 +222,8 @@ fn reads_each_acknowledgement_its_reason_code_left_out_or_given() {
     );
     assert_eq!(
         packet(&[0xE0, 0x01, 0x8E]),
-        MqttPacket::Disconnect(MqttDisconnect {
-            reason_code: 0x8E,
-            reason_string: None,
-        }),
+        MqttPacket::Disconnect(MqttDisconnect { reason_code: 0x8E }),
         "a DISCONNECT of 0x8E"
-    );
-    // * read by its Reason Code whatever it carries, a Session Expiry Interval among it, which a
-    // broker never sends ([MQTT-3.14.2-2]): its link ends either way ([MQTT-3.14.4-2])
-    assert_eq!(
-        packet(&[
-            0xE0, 0x0B, 0x8E, 0x09, 0x11, 0x00, 0x00, 0x00, 0x00, 0x1F, 0x00, 0x01, b'n',
-        ]),
-        MqttPacket::Disconnect(MqttDisconnect {
-            reason_code: 0x8E,
-            reason_string: Some("n".to_owned()),
-        }),
-        "a DISCONNECT of 0x8E, its Session Expiry Interval and its Reason String"
     );
 }
 
@@ -322,28 +309,18 @@ fn refuses_a_packet_past_its_bound_as_its_remaining_length_is_read() {
 
 #[test]
 fn refuses_a_packet_past_its_bound_whatever_its_kind() {
-    // a first byte of the reserved type 0, its length 16,777,221 bytes in all
-    assert_eq!(
-        read_packet(&[0x00, 0x80, 0x80, 0x80, 0x08], 1_100),
-        Err(MqttRefusal::PastMaximum {
-            size: 16_777_221,
-            maximum: 1_100,
-        }),
-        "past its bound, not malformed"
-    );
-
-    // within the bound, its kind refused as before
-    assert!(
-        matches!(
-            read_packet(&[0x00, 0x00], 1_100),
-            Err(MqttRefusal::Malformed(_))
-        ),
-        "malformed within it"
-    );
-    assert!(
-        matches!(read_packet(&[0x00], 1_100), Err(MqttRefusal::Malformed(_))),
-        "malformed alone, its length not yet read"
-    );
+    // a CONNACK, a PUBLISH, a PINGRESP or a DISCONNECT, 16,777,221 bytes in all, its length alone
+    // judged
+    for first in [0x20, 0x34, 0xD0, 0xE0] {
+        assert_eq!(
+            read_packet(&[first, 0x80, 0x80, 0x80, 0x08], 1_100),
+            Err(MqttRefusal::PastMaximum {
+                size: 16_777_221,
+                maximum: 1_100,
+            }),
+            "{first:02X}"
+        );
+    }
 }
 
 #[test]
@@ -392,13 +369,11 @@ fn trips_on_an_acknowledgement_of_a_code_under_0x80_its_table_does_not_name_or_o
  {
     let unnamed = "a Reason Code its table does not name";
     // * what its reader refuses, in its words where its table's check finds it first
-    let refused: [(&[u8], Option<String>); 10] = [
+    let refused: [(&[u8], Option<String>); 9] = [
         (
             &[0x40, 0x03, 0x00, 0x01, 0x01],
             Some(format!("a PUBACK of 0x01, {unnamed}")),
         ),
-        // its reserved flags set: refused for them, ahead of its code
-        (&[0x42, 0x03, 0x00, 0x01, 0x01], None),
         (
             &[0x90, 0x04, 0x00, 0x01, 0x00, 0x03],
             Some(format!("a SUBACK of 0x03, {unnamed}")),
@@ -451,10 +426,10 @@ fn trips_on_an_acknowledgement_of_a_code_under_0x80_its_table_does_not_name_or_o
         let why = refusal(&read_whole[2..]);
 
         if let Some(said) = said {
-            assert_eq!(why, said, "{bytes:02X?}");
+            assert_eq!(why, format!("a malformed packet: {said}"), "{bytes:02X?}");
         }
 
-        // a byte a read: nothing of it read, each first bytes awaited or, its flags, refused
+        // a byte a read: nothing of it read, its first bytes awaited
         for end in 1..bytes.len() {
             assert!(
                 !matches!(read(&bytes[..end]), Ok(MqttReading::Packet { .. })),
@@ -500,18 +475,9 @@ fn leaves_to_the_library_an_acknowledgement_whose_property_length_it_cannot_foll
 
 #[test]
 fn refuses_what_is_malformed_and_what_no_client_reads() {
-    let cases: [(&[u8], &str); 19] = [
-        (&[0xF0, 0x00], "an AUTH"),
-        (&[0x10, 0x00], "a CONNECT"),
-        (&[0x82, 0x00], "a SUBSCRIBE"),
-        (&[0x00, 0x00], "reserved type 0"),
-        (&[0x60, 0x00], "a QoS 2 acknowledgement"),
-        (&[0x41, 0x02, 0x00, 0x01], "reserved flags"),
+    let cases: [(&[u8], &str); 10] = [
         (&[0x40, 0x80, 0x00], "more bytes than its value needs"),
         (&[0x40, 0xFF, 0xFF, 0xFF, 0xFF], "past four bytes"),
-        (&[0x34, 0x05, 0x00, 0x01, b'x', 0x00, 0x01], "QoS 2"),
-        (&[0x36, 0x05, 0x00, 0x01, b'x', 0x00, 0x01], "QoS 3"),
-        (&[0x38, 0x04, 0x00, 0x01, b'x', 0x00], "QoS 0 marked DUP"),
         (&[0x30, 0x04, 0x00, 0x01, b'#', 0x00], "a wildcard"),
         (
             &[0x30, 0x06, 0x00, 0x01, b'x', 0x03, 0x23, 0x00],
@@ -721,5 +687,96 @@ fn finds_the_largest_payload_within_a_bound_or_none() {
         ),
         "$share/interop/bead/s/interop",
         "a group's shared subscription"
+    );
+}
+
+// spec 15.26; MQTT-3.2.2-1
+#[test]
+fn refuses_a_connack_of_a_reserved_flag_set_whatever_its_session_present_and_its_code_at_its_flags()
+{
+    for bytes in [
+        [0x20, 0x03, 0x02, 0x00, 0x00],
+        [0x20, 0x03, 0x81, 0x00, 0x00],
+        [0x20, 0x03, 0x02, 0x87, 0x00],
+    ] {
+        assert_eq!(read(&bytes[..2]), Ok(MqttReading::Partial), "{bytes:02X?}");
+        assert_eq!(
+            refusal(&bytes[..3]),
+            "a malformed packet: a CONNACK's reserved flags set",
+            "{bytes:02X?}"
+        );
+    }
+}
+
+// spec 15.26
+#[test]
+fn tells_a_disconnect_or_a_first_packet_that_is_no_connack_once_whole_by_its_reason_code_alone_handing_on_what_came_before_it_and_nothing_after()
+ {
+    let mut long = vec![0xE0, 0xC6, 0x01];
+
+    long.resize(201, 0);
+
+    let cases: [(&[u8], u8); 8] = [
+        (&[0xE0, 0x00], 0x00),
+        (&[0xE0, 0x01, 0x8E], 0x8E),
+        (&[0xE0, 0x02, 0x8B, 0x00], 0x8B),
+        // * its body past its code, whatever it holds: a Property Length past it, a property no
+        // DISCONNECT has, one twice, a Reason String of no UTF-8
+        (&[0xE0, 0x02, 0x8E, 0x05], 0x8E),
+        (&[0xE0, 0x05, 0x8E, 0x03, 0x24, 0x01, 0x00], 0x8E),
+        (
+            &[0xE0, 0x0C, 0x8E, 0x0A, 0x11, 0, 0, 0, 0, 0x11, 0, 0, 0, 0],
+            0x8E,
+        ),
+        (
+            &[0xE0, 0x07, 0x8E, 0x05, 0x1F, 0x00, 0x02, 0xC3, 0x28],
+            0x8E,
+        ),
+        // its Remaining Length over two bytes
+        (&long, 0x00),
+    ];
+
+    for (bytes, reason_code) in cases {
+        for end in 1..bytes.len() {
+            assert_eq!(
+                read(&bytes[..end]),
+                Ok(MqttReading::Partial),
+                "{bytes:02X?}: its first {end}"
+            );
+        }
+
+        assert_eq!(
+            packet(bytes),
+            MqttPacket::Disconnect(MqttDisconnect { reason_code }),
+            "{bytes:02X?}"
+        );
+        assert!(
+            !opens_with_another(bytes, LARGEST_PACKET_SIZE),
+            "told by its code"
+        );
+    }
+
+    // another packet than a CONNACK, first: whatever it is, once whole
+    for bytes in [
+        &[0xD0, 0x00][..],
+        &[0x40, 0x03, 0x00, 0x01, 0x95],
+        // * its code one its table does not name, unread
+        &[0x40, 0x03, 0x00, 0x01, 0x01],
+        &[0x90, 0x04, 0x00, 0x01, 0x00, 0x01],
+        &[0x30, 0x02, 0x00, 0x00],
+    ] {
+        assert!(
+            opens_with_another(bytes, LARGEST_PACKET_SIZE),
+            "{bytes:02X?}"
+        );
+        assert!(
+            !opens_with_another(&bytes[..bytes.len() - 1], LARGEST_PACKET_SIZE),
+            "{bytes:02X?}: not whole"
+        );
+    }
+
+    assert!(
+        !opens_with_another(&[0x20, 0x03, 0x00, 0x00, 0x00], LARGEST_PACKET_SIZE),
+        "a CONNACK"
     );
 }

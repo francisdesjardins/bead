@@ -185,8 +185,7 @@ Here, each half takes Bead's libraries from this checkout: a `portal:` in `types
 - In TypeScript, a release's package holds JavaScript with its type declarations. Here the `portal:` reads
   the package's sources, whose imports name no extension, so esbuild makes the program that runs, and
   [`typescript/tsconfig.consumer.json`](typescript/tsconfig.consumer.json) has what the compiler needs to read
-  them. In your project, if your `lib` leaves out `DOM`, set `skipLibCheck`, because three of the package's
-  declarations name its types.
+  them.
 - In Rust, [`rust/Cargo.toml`](rust/Cargo.toml) has the exact versions of `buffa` and `buffa-descriptor` that
   the generated messages need. Its lints are the Rust side's own, and they are why `main.rs` mounts the
   generated code as `pub mod generated`. Under Rust's default lints, `mod generated;` does.
