@@ -32,7 +32,7 @@ that hold what of them a test can. The why of each rule is in the decisions:
 - [0048](../docs/decisions/0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md):
   a call its connection's transport does not take, counted under its procedure (7.6, 7.7, 8.3).
 
-**Version: 0.14.0**. Each of its conformance files repeats it as its `debuggingVersion`, and follows
+**Version: 0.15.0**. Each of its conformance files repeats it as its `debuggingVersion`, and follows
 its schema in [`schemas/`](schemas/). It moves by `spec.md`'s rule, under a version of its own
 ([0008](../docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)): the minor
 when an implementation that conforms to its last version must change to conform to this one, the
@@ -632,10 +632,10 @@ alone: a client's envelope trace knows no participant ordinal, and the join is b
 
 13.4. An `rx` event gives its `verdict`: `taken`; `copy`, below the sequence awaited (`spec.md`
 15.19); `loss`, with `awaited` and `came` (`spec.md` 15.19); `pair-not-held` (`spec.md` 15.21);
-`retained` (`spec.md` 15.23); `off-topic`, of no inbox or departure held, nor of a name a server's transport of the
-participant has; `no-parcel`;
-`does-not-read` (`spec.md` 15.17); or `advisory`, skipped (`spec.md` 15.17). A `retained`,
-`off-topic` or `no-parcel` event gives no prefix fields: its judgment precedes a prefix's reading.
+`retained` (`spec.md` 15.23); `off-topic`, of no inbox or departure held, nor of a name a server's
+transport of the participant has; `no-parcel`; `does-not-read` (`spec.md` 15.17); or `advisory`,
+skipped (`spec.md` 15.17). A `retained`, `off-topic` or `no-parcel` event gives no prefix fields: its
+judgment precedes a prefix's reading.
 An incoming message is told once, with its judgment, never as a preliminary reading and another
 event after it.
 

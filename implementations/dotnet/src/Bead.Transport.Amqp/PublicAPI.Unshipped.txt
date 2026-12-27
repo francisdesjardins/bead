@@ -1,2 +1,1 @@
 #nullable enable
-*REMOVED*Bead.Transport.Amqp.AmqpBrokerAdapter.DisposeAsync() -> System.Threading.Tasks.ValueTask

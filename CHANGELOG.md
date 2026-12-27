@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-27
+
 ### Added
 
 - A first guide, `docs/guides/first-service.md`: what `beadc init` writes for a TypeScript server and
@@ -18,6 +20,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The spec moves to 0.24.0 (`spec-v0.24.0`), the debugging companion, `spec/debugging.md`, to 0.15.0
+  (`debugging-v0.15.0`), and the transcoding companion, `spec/transcoding.md`, to 0.13.0
+  (`transcoding-v0.13.0`).
 - **Breaking:** on the Rust side, `Client<T>` names its transport. `Client` alone holds any
   transport, by `client.into()`. `ClientTransport` gains `ConnectOptions` and `connect`, so a
   transport's `connect` needs the trait in scope. `Client::transport()` gives `&T`.
@@ -5244,7 +5249,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.20.0...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.21.0...develop
+[0.21.0]: https://github.com/francisdesjardins/bead/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/francisdesjardins/bead/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/francisdesjardins/bead/compare/v0.18.3...v0.19.0
 [0.18.3]: https://github.com/francisdesjardins/bead/compare/v0.18.2...v0.18.3
