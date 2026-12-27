@@ -3289,17 +3289,19 @@ test.describe('createMqttBrokerAdapter', () => {
       };
 
       try {
-        const starting = server.start();
+        const linking = participant.start();
         const first = await script.link();
 
         first.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
         await granted(first);
-        await first.next('subscribe');
+        await linking;
 
-        // * an OPEN to a name it may not reach, as its own name awaits its SUBACK
+        // * an OPEN to a name it may not reach, ahead of its own name's SUBSCRIBE
         const connecting = failureOf(participant.client().connect({ server: 'forbidden' }));
         const { messageId = 0 } = await first.next('publish');
+        const starting = server.start();
 
+        await first.next('subscribe');
         first.write(
           Uint8Array.of(
             ...(how === 'refused by its PUBACK'
@@ -3332,6 +3334,96 @@ test.describe('createMqttBrokerAdapter', () => {
       } finally {
         await participant.stop();
       }
+    }
+  });
+
+  test('refuses a name by a DISCONNECT of 0x87 whatever its participant published behind its SUBSCRIBE (spec 15.21, 15.27)', async () => {
+    for (const delivery of [BROKER_DELIVERIES.AT_LEAST_ONCE, BROKER_DELIVERIES.AT_MOST_ONCE]) {
+      const participant = createBrokerParticipant({
+        adapter: adapterOf(script, { delivery }),
+        heartbeat: Infinity,
+        reconnect: { delay: 50 },
+      });
+      const granted = async (link: IScriptedLink): Promise<void> => {
+        const { messageId } = await link.next('subscribe');
+
+        link.send({ cmd: 'suback', granted: [1], messageId: messageId ?? 0 });
+      };
+
+      try {
+        const failing = failureOf(participant.server({ names: ['admin'] }).start());
+        const first = await script.link();
+
+        first.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+        await granted(first);
+        await first.next('subscribe');
+
+        const connecting = failureOf(participant.client().connect({ server: 'elsewhere' }));
+
+        await first.next('publish');
+        first.write(Uint8Array.of(0xe0, 2, 0x87, 0));
+        first.end();
+        expect(await failing, delivery).toMatchObject({
+          message:
+            'the broker of ada refused the subscription to bead/s/admin: DISCONNECT 0x87, Not authorized',
+        });
+        await connecting;
+
+        const second = await script.link();
+
+        second.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+        await granted(second);
+        await until(() => {
+          return participant.isLinked;
+        });
+        expect([participant.isLinked, [...participant.names]], delivery).toEqual([true, []]);
+        second.cut();
+      } finally {
+        await participant.stop();
+      }
+    }
+  });
+
+  test('tells its down to each of its listeners though one throws, its participant linked again (spec 15.24)', async () => {
+    const adapter = adapterOf(script);
+
+    adapter.on('down', () => {
+      throw new Error('a listener that throws');
+    });
+
+    const participant = createBrokerParticipant({
+      adapter,
+      heartbeat: Infinity,
+      reconnect: { delay: 50 },
+    });
+    const linking = async (): Promise<IScriptedLink> => {
+      const link = await script.link();
+
+      link.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+
+      const { messageId = 0 } = await link.next('subscribe');
+
+      link.send({ cmd: 'suback', granted: [1], messageId });
+
+      return link;
+    };
+
+    try {
+      const starting = participant.start();
+      const first = await linking();
+
+      await starting;
+      first.cut();
+
+      const second = await linking();
+
+      await until(() => {
+        return participant.isLinked;
+      });
+      expect([participant.isLinked, adapter.isLinked]).toEqual([true, true]);
+      second.cut();
+    } finally {
+      await participant.stop();
     }
   });
 

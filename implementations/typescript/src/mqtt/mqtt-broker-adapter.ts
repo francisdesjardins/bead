@@ -237,10 +237,10 @@ interface IIncarnation {
   /** Up, its CONNACK read, and not ended. */
   isLinked: boolean;
   /**
-   * It sent a publication of QoS 0, which nothing answers and its broker may refuse at any time: a
-   * DISCONNECT of 0x87 is no word on its subscriptions.
+   * The place of its first publication of QoS 0 among its requests, which nothing answers and its
+   * broker may refuse at any time: a DISCONNECT of 0x87 is no word on a subscription asked behind it.
    */
-  isRefusalDoubtful: boolean;
+  firstUnanswerable: number;
   /**
    * The last acknowledgement read was of 0x87, so a DISCONNECT of 0x87 behind it says again what that
    * one refused.
@@ -260,8 +260,8 @@ interface IIncarnation {
   isTakenOver: boolean;
   /** Its CONNACK's Maximum Packet Size, the bound of what it publishes. */
   maximumPacketSize: number;
-  /** The Packet Identifier of each publication sent whose PUBACK was not read. */
-  readonly publishing: Set<number>;
+  /** The place of each publication sent whose PUBACK was not read, by its Packet Identifier. */
+  readonly publishing: Map<number, number>;
   /** Each PUBACK's Reason Code, by its packet identifier, until its publication settles. */
   readonly reasons: Map<number, number>;
   /**
@@ -286,8 +286,10 @@ interface IIncarnation {
   settled: (() => void) | undefined;
   /** Its start under way, failed as its WebSocket's close goes before its CONNACK. */
   unlinked: (() => void) | undefined;
-  /** What judges each SUBSCRIBE's answer as it is read, by its Packet Identifier. */
-  readonly subscribing: Map<number, Judge>;
+  /** The SUBSCRIBE and PUBLISH packets it sent, whose count places each in their order. */
+  requests: number;
+  /** What judges each SUBSCRIBE's answer as it is read, and its place, by its Packet Identifier. */
+  readonly subscribing: Map<number, { judge: Judge; place: number }>;
   /** Its messages handed on at least once and not settled. */
   unsettled: number;
   /** What each publication at most once not yet written is failed with as its link ends. */
@@ -1047,7 +1049,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     forget(incarnation);
 
     if (wasLinked) {
-      emitter.emit('down', { isTakenOver: incarnation.isTakenOver });
+      // ! each within a guard: its participant hears its loss though a listener ahead of it throws
+      emitter.emitEach('down', {
+        onError: noop,
+        params: [{ isTakenOver: incarnation.isTakenOver }],
+      });
     }
   };
 
@@ -1715,11 +1721,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       held: new Set(),
       guard: undefined,
       hold: undefined,
+      firstUnanswerable: Infinity,
       identifiers,
       inFlight: 0,
       isDisconnecting: false,
       isLinked: false,
-      isRefusalDoubtful: false,
       isRefusalTold: false,
       isRefused: false,
       isRetired: false,
@@ -1728,12 +1734,13 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       isTakenOver: false,
       maximumPacketSize: LARGEST_PACKET_SIZE,
       over: undefined,
-      publishing: new Set(),
+      publishing: new Map(),
       reasons: new Map(),
       received: 0,
       refusals: new Map(),
       refuse: undefined,
       receiveMaximum: RECEIVE_MAXIMUM,
+      requests: 0,
       settled: undefined,
       subscribing: new Map(),
       unlinked: undefined,
@@ -1819,11 +1826,13 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     // DISCONNECT of 0x81, before a byte of it goes and before MQTT.js fails what that link awaits
     client.on('packetsend', (packet: Packet) => {
       if (packet.cmd === 'publish') {
+        held.requests += 1;
+
         // * one of QoS 0 is never answered: its refusal may come at any time after it
         if (packet.qos === 0 || packet.messageId === undefined) {
-          held.isRefusalDoubtful = true;
+          held.firstUnanswerable = Math.min(held.firstUnanswerable, held.requests);
         } else {
-          held.publishing.add(packet.messageId);
+          held.publishing.set(packet.messageId, held.requests);
         }
       }
 
@@ -2085,18 +2094,26 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
                 : `the link of ${id} was lost: ${disconnectOf(code ?? 0)}`
             );
 
-            // * a request not authorized: its broker's answer to each SUBSCRIBE it leaves without a
-            // SUBACK, before its link is told lost, unless another request may be what it refuses (MQTT 5.0
-            // §3.14.2.1, spec 15.27)
+            // * a request not authorized: its broker's answer to each SUBSCRIBE left without a SUBACK, told
+            // before its link's loss, unless the last answer, or a publication sent before the first of
+            // them, may be what it says again or refuses (MQTT 5.0 §3.14.2.1, spec 15.27)
+            const unanswered = [...held.subscribing.values()];
+            const first = Math.min(
+              ...unanswered.map(({ place }) => {
+                return place;
+              })
+            );
+
             if (
               code === REASON.NOT_AUTHORIZED &&
-              !held.isRefusalDoubtful &&
               !held.isRefusalTold &&
-              held.publishing.size === 0
+              [held.firstUnanswerable, ...held.publishing.values()].every((place) => {
+                return place > first;
+              })
             ) {
               const { size } = held.subscribing;
 
-              for (const judge of held.subscribing.values()) {
+              for (const { judge } of unanswered) {
                 judge({ code, end: { error, unanswered: size } });
               }
             }
@@ -2115,10 +2132,10 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
             if (type === ACKNOWLEDGEMENT_TYPES.PUBACK) {
               held.publishing.delete(identifier);
             } else if (type === ACKNOWLEDGEMENT_TYPES.SUBACK) {
-              const judge = held.subscribing.get(identifier);
+              const asked = held.subscribing.get(identifier);
 
               held.subscribing.delete(identifier);
-              judge?.({ code });
+              asked?.judge({ code });
             }
           },
           onRefusal: ({ code, identifier, type }) => {
@@ -2480,7 +2497,8 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           // ! MQTT.js writes it within this call, or not at all: its Packet Identifier told as it does
           const identified = (packet: Packet): void => {
             if (packet.cmd === 'subscribe' && packet.messageId !== undefined) {
-              incarnation.subscribing.set(packet.messageId, judge);
+              incarnation.requests += 1;
+              incarnation.subscribing.set(packet.messageId, { judge, place: incarnation.requests });
             }
           };
 
