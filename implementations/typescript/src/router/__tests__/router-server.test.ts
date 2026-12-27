@@ -23,6 +23,7 @@ import type { ITransportMessage } from '../../transport/types';
 import { bytesOf, readEnvelope } from '../../envelope/envelope';
 import { headerBytesOf } from '../../envelope/header';
 import { createPayloadPlacement } from '../payload-placement';
+import { inOrder } from '../../credentials/admission';
 import { connectionSessionOf } from '../../credentials/call-session';
 import { toSessionToken } from '../../envelope/identifiers';
 import { createServiceManager, filterDebug } from '../../service/service-manager';
@@ -5453,6 +5454,56 @@ test.describe('createRouterServer, relaying', () => {
     expect(errors).toEqual([]);
     expect(router.destinations()).toEqual([
       { destinationId: 7, isClosed: false, label: 'the device' },
+    ]);
+  });
+
+  test("a relay returns the first refusal of a destination's ordered admission with its detail", async () => {
+    using relayed = createRelayed();
+    const { deliver, deviceRouter, sent } = relayed;
+    const procedure = { ...echo, procedureId: 4, procedureName: 'edit' };
+    const services = createServiceManager(deviceRouter);
+    let admitWriter = false;
+    const writer = Object.assign(
+      () => {
+        return admitWriter;
+      },
+      { refusal: { ...SERVER_FAILURES.accessDenied, detail: 'writers alone' } }
+    );
+
+    services.getRequestResolver(procedure, {
+      beforeRequest: inOrder([writer, requireSession]),
+      serializer: answering,
+    })(() => {
+      throw new Error('a refused call reached its resolver');
+    });
+
+    deliver(first, requestOf(1, { destinationId: 7, procedure }));
+    await expect
+      .poll(() => {
+        return sent.length;
+      })
+      .toBe(1);
+    admitWriter = true;
+    deliver(first, requestOf(3, { destinationId: 7, procedure }));
+    await expect
+      .poll(() => {
+        return sent.length;
+      })
+      .toBe(2);
+
+    expect(answersOf(sent)).toEqual([
+      [first, 'failure', 1, ProtocolCode.ACCESS_DENIED],
+      [first, 'failure', 3, ProtocolCode.SESSION_REQUIRED],
+    ]);
+    expect(
+      sent.map(({ envelope }) => {
+        return envelope?.kind === EnvelopeKind.FAILURE
+          ? [envelope.failure.detail, envelope.failure.relays]
+          : undefined;
+      })
+    ).toEqual([
+      ['writers alone', 1],
+      ['the call runs in no session', 1],
     ]);
   });
 
