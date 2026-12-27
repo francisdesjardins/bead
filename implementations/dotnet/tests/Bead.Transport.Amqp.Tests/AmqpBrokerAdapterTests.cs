@@ -6480,9 +6480,9 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         {
             await Until(() =>
             {
-                return certificate.Handle == IntPtr.Zero;
+                return LetGoCertificate.Is(certificate);
             });
-            Assert.Equal(IntPtr.Zero, certificate.Handle);
+            Assert.True(LetGoCertificate.Is(certificate));
         }
 
         for (var link = 0; link < 3; link += 1)

@@ -9228,9 +9228,9 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         await Until(() =>
         {
-            return certificate.Handle == IntPtr.Zero;
+            return LetGoCertificate.Is(certificate);
         });
-        Assert.Equal(IntPtr.Zero, certificate.Handle);
+        Assert.True(LetGoCertificate.Is(certificate));
     }
 
     private static SemaphoreSlim WriterOf(RacingWebSocketChannel channel)
