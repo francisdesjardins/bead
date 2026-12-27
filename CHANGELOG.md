@@ -70,6 +70,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Over MQTT 5, a start that fails on a CONNACK of Session Present 1 sends a DISCONNECT of 0x82.
 - The documents are brought to 0.21.0: the records and their index state what 0.21.0 carries as what
   holds, the contract of the generated code among it, and the index keeps ahead what this release leaves.
+- The guides use 0.21.0's image, tarball and packages. The getting-started project checks its types
+  without `skipLibCheck`, and its page takes Node's types beside the browser's. The recipes' C# and Rust
+  tests connect by the client.
 
 ### Fixed
 
