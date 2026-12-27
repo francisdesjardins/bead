@@ -774,13 +774,10 @@ impl ServiceServer {
                 )));
             }
 
-            let kept = if inner.offered.is_none() {
-                binder.take()
-            } else {
-                None
-            };
-
-            inner.binders.push((address, kept));
+            // ! once offered, kept behind its registration: one its server refuses is kept by neither
+            if inner.offered.is_none() {
+                inner.binders.push((address, binder.take()));
+            }
 
             (inner.offered.clone(), inner.bound.clone())
         };
@@ -789,8 +786,12 @@ impl ServiceServer {
             && let Some(binder) = binder
         {
             let registered = binder(&server, &bound).map(|notifier| {
+                let mut inner = locked(&self.inner);
+
+                inner.binders.push((address, None));
+
                 if let Some(notifier) = notifier {
-                    locked(&self.inner).notifiers.insert(address, notifier);
+                    inner.notifiers.insert(address, notifier);
                 }
             });
 

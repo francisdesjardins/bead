@@ -186,6 +186,10 @@ pub(crate) struct ServerState {
     // its transport is asked of each request that names no destination then, never otherwise
     names_procedures: bool,
     pub(crate) listener: Option<Weak<dyn ServerListener>>,
+    // the router's own under a server, which its own dispose takes off
+    own: Option<Weak<dyn ServerListener>>,
+    // the connections told closed as the server's listener is taken off
+    leaving: Leaving,
     // what each connection's transport handed it that no turn took yet, its bridge's count, which
     // its end resumes (decision 0046)
     intake: Arc<Intake>,
@@ -483,10 +487,12 @@ impl Side for ServerState {
         resume(self);
 
         // * tried a last time where a dispose met a panic, which that dispose gives
-        if let Err(panicked) = unlisten(self)
-            && self.core.disposal.outcome().is_ok()
-        {
-            self.listeners.report(&panicked.into(), None);
+        for unlistened in [unlisten(self), unlisten_own(self)] {
+            if let Err(panicked) = unlistened
+                && self.core.disposal.outcome().is_ok()
+            {
+                self.listeners.report(&panicked.into(), None);
+            }
         }
 
         crate::router::core::end(self, panicked);
@@ -1665,6 +1671,8 @@ pub(crate) fn dispose(state: &mut ServerState) {
     // * under a server, the listener is that server's, which its own dispose takes off
     if state.facade.is_none() {
         let_go(state);
+    } else {
+        let_go_of_own(state);
     }
 
     state.connections.clear();
@@ -1738,12 +1746,67 @@ fn unlisten(state: &mut ServerState) -> Result<(), Panicked> {
 // handle to the owner, so a router lives as long as its transport holds it (decision 0044); its
 // state holds the bridge and its transport weakly, so neither keeps it of its own
 struct Bridge {
+    leaving: Leaving,
     owner: Owner<ServerState>,
     disposal: Disposal,
     // what each connection handed and no turn took yet; its transport, held weakly as its state
     // holds it, paused and resumed by it (decision 0046)
     intake: Arc<Intake>,
     transport: Weak<dyn ServerTransport>,
+}
+
+// what a bridge keeps of the closes told while its server takes it off; none otherwise
+type Leaving = Arc<Mutex<Option<Vec<ConnectionHandle>>>>;
+
+// what a server's router hears by itself, its messages and its closes handed to it with its
+// server's part: the connections its transport opens
+struct OwnBridge {
+    owner: Owner<ServerState>,
+}
+
+impl ServerListener for OwnBridge {
+    fn on_connection(&self, connection_handle: &ConnectionHandle) {
+        let handle = Arc::clone(connection_handle);
+
+        self.owner.offer(Box::new(move |state: &mut ServerState| {
+            on_connection(state, &handle);
+        }));
+    }
+}
+
+/// As [`let_go`], for a server, whose dispose hears the closes told meanwhile: their connections.
+pub(crate) fn let_go_of_server(state: &mut ServerState) -> Vec<ConnectionHandle> {
+    let leaving = Arc::clone(&state.leaving);
+
+    *locked(&leaving) = Some(Vec::new());
+    let_go_of_own(state);
+    let_go(state);
+
+    locked(&leaving).take().unwrap_or_default()
+}
+
+// the router's own listener under a server, taken off by the router's own dispose
+fn let_go_of_own(state: &mut ServerState) {
+    let own = state.own.clone();
+    let unlistened = unlisten_own(state);
+
+    if unlistened.is_err() {
+        state.own = own;
+    }
+
+    state.core.disposal.keep(unlistened);
+}
+
+fn unlisten_own(state: &mut ServerState) -> Result<(), Panicked> {
+    match (
+        state.own.take().and_then(|own| own.upgrade()),
+        state.transport(),
+    ) {
+        (Some(listener), Some(transport)) => {
+            caught(("a transport", || transport.unlisten(&listener)))
+        }
+        _ => Ok(()),
+    }
 }
 
 // the transport paused or resumed on a connection, what it panicked with given back to be reported
@@ -1773,7 +1836,10 @@ impl ServerListener for Bridge {
         // each part reads its own mark in the job
         self.owner.offer(Box::new(move |state: &mut ServerState| {
             crate::server::on_connection(state, &handle);
-            on_connection(state, &handle);
+
+            if state.facade.is_none() {
+                on_connection(state, &handle);
+            }
         }));
     }
 
@@ -1840,6 +1906,14 @@ impl ServerListener for Bridge {
 
     fn on_close(&self, _was_clean: bool, connection_handle: &ConnectionHandle) {
         let handle = Arc::clone(connection_handle);
+
+        // ! told within the dispose that takes this bridge off: that dispose ends its session
+        if let Some(closed) = locked(&self.leaving).as_mut() {
+            closed.push(handle);
+
+            return;
+        }
+
         let is_routed = !self.disposal.is_set();
         self.owner.offer(Box::new(move |state: &mut ServerState| {
             crate::server::on_close(state, &handle);
@@ -1954,6 +2028,10 @@ impl RouterServer {
         Self::build(transport, (options, None))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a router put together: its options held, its owner made, its transport listened to"
+    )]
     pub(crate) fn build(
         transport: Arc<dyn ServerTransport>,
         (options, facade): (&RouterServerOptions, Option<crate::server::Facade>),
@@ -1995,6 +2073,8 @@ impl RouterServer {
         let resolvers = Resolvers::default();
         let disposal = Disposal::default();
         let names_procedures = transport.names_procedures();
+        let leaving = Leaving::default();
+        let is_served = facade.is_some();
         let owner = Owner::spawn((&runtime, &clock), |weak: WeakOwner<ServerState>| {
             ServerState {
                 #[cfg(test)]
@@ -2016,6 +2096,8 @@ impl RouterServer {
                 transport: Arc::downgrade(&transport),
                 names_procedures,
                 listener: None,
+                own: None,
+                leaving: Arc::clone(&leaving),
                 intake: Arc::clone(&intake),
                 connections: Ordered::new(),
                 credentials,
@@ -2033,6 +2115,7 @@ impl RouterServer {
             }
         });
         let listener: Arc<dyn ServerListener> = Arc::new(Bridge {
+            leaving,
             owner: owner.clone(),
             disposal: disposal.clone(),
             intake,
@@ -2043,8 +2126,21 @@ impl RouterServer {
 
         transport.listen(listener);
 
+        // * the server's first, so its part of a connection comes before its router's
+        let own = is_served.then(|| {
+            let listener: Arc<dyn ServerListener> = Arc::new(OwnBridge {
+                owner: owner.clone(),
+            });
+            let own = Arc::downgrade(&listener);
+
+            transport.listen(listener);
+
+            own
+        });
+
         owner.offer(Box::new(move |state: &mut ServerState| {
             state.listener = Some(held);
+            state.own = own;
         }));
 
         Ok(Self {
@@ -2386,11 +2482,6 @@ impl RouterServer {
 
         let disposed = self.shared.owner.run(|state: &mut ServerState| {
             dispose(state);
-
-            // * the listener it shares with its server, which that one's dispose tried once and left on
-            if state.facade.is_some() && state.core.disposal.outcome().is_err() {
-                let_go(state);
-            }
         });
         let disposal = self.shared.disposal.clone();
 
