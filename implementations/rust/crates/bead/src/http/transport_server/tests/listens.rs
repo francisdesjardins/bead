@@ -1,24 +1,28 @@
 //! A listen, the outbox it brings back and the bounds on it (spec 15.9), the twin of the listening
 //! tests of `http-transport-server.test.ts` and `HttpTransportServerTests`.
 
+use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
-use std::sync::Arc;
+use std::sync::{Arc, Barrier};
+use std::thread;
 use std::time::SystemTime;
 
 use bytes::Bytes;
 
 use super::super::{
-    HttpTransportServer, HttpTransportServerOptions, MAXIMUM_BODY_BYTES, MAXIMUM_OUTBOX_BYTES,
-    MAXIMUM_WAIT,
+    Drawn, HttpTransportServer, HttpTransportServerOptions, MAXIMUM_BODY_BYTES,
+    MAXIMUM_OUTBOX_BYTES, MAXIMUM_WAIT,
 };
 use crate::envelope::constants::EnvelopeKind;
 use crate::http::peer::*;
 use crate::http::server_fields::{
     BEAD_BATCH_MEDIA_TYPE, CONNECTION_TOKEN_HEADER, HTTP_REFUSALS, LISTEN_HEADER, SEQUENCE_HEADER,
 };
-use crate::router::types::{RouterError, TransportMessage};
+use crate::router::types::{ConnectionHandle, RouterError, TransportMessage};
+use crate::runtime::lock::locked;
 use crate::testing::SteppingClock;
 use crate::transport::ServerTransport;
+use crate::transport::server_bounds::{SendPace, SendPaceHooks, Writing};
 use crate::{BODY_BYTES_BUDGET, MAXIMUM_CONNECTIONS, MAXIMUM_CONNECTIONS_PER_ADDRESS, NEVER};
 
 // a notification of `extra` bytes past its prefix
@@ -326,8 +330,7 @@ async fn keeps_for_a_listen_an_answer_whose_exchange_ended_and_anything_else_the
         "both kept"
     );
 
-    let nobody: crate::router::types::ConnectionHandle =
-        Arc::from("type=HTTP;ip=127.0.0.1;ordinal=99");
+    let nobody: ConnectionHandle = Arc::from("type=HTTP;ip=127.0.0.1;ordinal=99");
 
     assert_eq!(
         [
@@ -978,6 +981,208 @@ async fn refuses_a_listen_on_a_connection_gone_404_as_any_exchange_on_it() {
     started.stop().await;
 }
 
+// spec 15.7, 15.12
+#[tokio::test]
+async fn loses_with_an_answer_past_its_deadline_the_batch_its_connection_s_listen_still_writes_over_a_socket_of_its_own()
+ {
+    let started = started(&HttpTransportServerOptions {
+        maximum_outbox_bytes: Some(1 << 30),
+        minimum_send_bytes_per_second: Some(16_777_216),
+        send_grace_period: Some(Duration::from_millis(200)),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let port = started.port;
+    let (handle, token) = connect_listening(&started).await;
+    // * its client takes nothing of either, each larger than what a loopback's buffers hold: a second
+    // for the answer, 8 for the batch
+    let mut listening = RawSocket::reading_little(port).await;
+    let mut asking = RawSocket::reading_little(port).await;
+
+    listening
+        .write(
+            head_of(
+                ("GET", "/bead"),
+                (
+                    port,
+                    &[
+                        &format!("{CONNECTION_TOKEN_HEADER}: {token}"),
+                        "bead-after: 0",
+                        "bead-wait: 20000",
+                    ],
+                ),
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    until(|| gauge(&started.server, "listens") == 1).await;
+    asking
+        .write(
+            &Post {
+                token: Some(&token),
+                body: envelope_of(EnvelopeKind::Request.byte(), (1, 0)),
+                ..Post::default()
+            }
+            .request(port),
+        )
+        .await
+        .unwrap();
+    started.recorder.messages(1).await;
+    started
+        .send(&notification((2, 134_217_728)), &handle)
+        .await
+        .unwrap();
+    assert!(
+        started
+            .send(
+                &envelope_of(EnvelopeKind::Result.byte(), (1, 16_777_216)),
+                &handle
+            )
+            .await
+            .is_err(),
+        "its answer lost"
+    );
+
+    assert_eq!(
+        started.recorder.closes(1).await,
+        vec![(false, Arc::clone(&handle))],
+        "its connection dropped"
+    );
+    // kept, it would go whole to a client that reads again, its socket open
+    assert!(listening.ended(PATIENCE).await, "its batch cut");
+    assert_eq!(started.recorder.told().errors.len(), 1, "reported once");
+    drop(asking);
+    started.stop().await;
+}
+
+// spec 15.7, 15.12
+#[tokio::test]
+async fn loses_with_an_answer_past_its_deadline_each_other_of_a_connection_closed_before_told_by_its_close_alone()
+ {
+    let started = started(&HttpTransportServerOptions {
+        minimum_send_bytes_per_second: Some(16_777_216),
+        send_grace_period: Some(Duration::from_millis(200)),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let (handle, token) = connect(&started).await;
+    let mut sockets = Vec::new();
+
+    // * its client takes nothing of either, each larger than what a loopback's buffers hold: a second
+    // for the first, 8 for the other
+    for call_id in [1, 3] {
+        let mut socket = RawSocket::reading_little(started.port).await;
+
+        socket
+            .write(
+                &Post {
+                    token: Some(&token),
+                    body: envelope_of(EnvelopeKind::Request.byte(), (call_id, 0)),
+                    ..Post::default()
+                }
+                .request(started.port),
+            )
+            .await
+            .unwrap();
+        sockets.push(socket);
+    }
+
+    started.recorder.messages(2).await;
+
+    let begun = crate::testing::Instant::now();
+    let mut answers = Vec::new();
+
+    for (call_id, extra) in [(1, 16_777_216), (3, 134_217_728)] {
+        answers.push(
+            started
+                .server
+                .send(
+                    TransportMessage {
+                        data: envelope_of(EnvelopeKind::Result.byte(), (call_id, extra)).into(),
+                        ..TransportMessage::default()
+                    },
+                    &handle,
+                )
+                .unwrap(),
+        );
+    }
+
+    assert!(started.server.close(&handle).await, "closed first");
+
+    for answer in answers {
+        let crate::transport::Sent::Later(outcome) = answer else {
+            panic!("an answer on its way");
+        };
+
+        assert!(outcome.await.is_err(), "lost");
+    }
+
+    assert!(
+        begun.elapsed() < Duration::from_secs(4),
+        "the other with the first: {:?}",
+        begun.elapsed()
+    );
+    assert_eq!(
+        (
+            started.recorder.told().closes,
+            started.recorder.told().errors.len()
+        ),
+        (vec![(true, handle)], 0),
+        "told by its close alone"
+    );
+    drop(sockets);
+    started.stop().await;
+}
+
+// spec 15.7: each on a thread of its own, as a runtime's timers run
+#[tokio::test]
+async fn loses_each_other_answer_of_a_connection_two_of_whose_answers_are_late_at_once() {
+    let started = started(&HttpTransportServerOptions::default()).await;
+    let inner = &started.server.inner;
+    let lost = Arc::new(AtomicUsize::new(0));
+
+    for ordinal in 0..500 {
+        let handle: ConnectionHandle = Arc::from(format!("type=http;ordinal={ordinal}"));
+        let writing = Arc::new(Writing::default());
+        let telling = Arc::clone(&lost);
+        let other = SendPace::new(
+            SendPaceHooks {
+                queue: None,
+                unsent: Box::new(|| 1),
+                late: Box::new(move || {
+                    telling.fetch_add(1, Ordering::SeqCst);
+                }),
+            },
+            (inner.settings.pace, Arc::clone(&inner.platform)),
+        );
+
+        other.hand(1);
+        writing.enter(&other);
+        locked(&inner.state).drawn.insert(
+            Arc::clone(&handle),
+            Drawn {
+                writing: Arc::clone(&writing),
+                ..Drawn::default()
+            },
+        );
+
+        let both = Barrier::new(2);
+
+        thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    both.wait();
+                    inner.drop_late((&handle, &writing), "late");
+                });
+            }
+        });
+    }
+
+    assert_eq!(lost.load(Ordering::SeqCst), 500, "each with its connection");
+    started.stop().await;
+}
+
 #[tokio::test]
 async fn drops_a_connection_whose_client_reads_its_listen_s_batch_slower_than_minimum_send_bytes_per_second_and_reports_it()
  {
@@ -1114,11 +1319,7 @@ async fn drops_behind_maximum_outbox_bytes_a_connection_whose_error_listener_thr
     struct Throwing;
 
     impl crate::transport::ServerListener for Throwing {
-        fn on_error(
-            &self,
-            _error: &RouterError,
-            _connection_handle: Option<&crate::router::types::ConnectionHandle>,
-        ) {
+        fn on_error(&self, _error: &RouterError, _connection_handle: Option<&ConnectionHandle>) {
             panic!("an error listener that throws");
         }
     }
