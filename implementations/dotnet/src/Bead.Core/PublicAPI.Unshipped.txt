@@ -39,3 +39,19 @@ override Bead.AccessTokenAsk.GetHashCode() -> int
 override Bead.AccessTokenAsk.ToString() -> string!
 static Bead.AccessTokenAsk.operator !=(Bead.AccessTokenAsk? left, Bead.AccessTokenAsk? right) -> bool
 static Bead.AccessTokenAsk.operator ==(Bead.AccessTokenAsk? left, Bead.AccessTokenAsk? right) -> bool
+Bead.AccessRefusal.Hook.get -> string?
+Bead.AccessRefusal.Hook.init -> void
+Bead.AdmissionRule.Rules.get -> System.Collections.Generic.IReadOnlyList<Bead.ListedAdmissionRule!>!
+Bead.ListedAdmissionRule
+Bead.ListedAdmissionRule.<Clone>$() -> Bead.ListedAdmissionRule!
+Bead.ListedAdmissionRule.Equals(Bead.ListedAdmissionRule? other) -> bool
+Bead.ListedAdmissionRule.HookName.get -> string?
+const Bead.GeneratedCode.SupportsVersion13 = true -> bool
+override Bead.ListedAdmissionRule.Equals(object? obj) -> bool
+override Bead.ListedAdmissionRule.GetHashCode() -> int
+override Bead.ListedAdmissionRule.ToString() -> string!
+static Bead.AdmissionRule.AllOf(System.Collections.Generic.IReadOnlyList<Bead.ListedAdmissionRule!>! rules) -> Bead.AdmissionRule!
+static Bead.ListedAdmissionRule.Hook(string! name) -> Bead.ListedAdmissionRule!
+static Bead.ListedAdmissionRule.Session.get -> Bead.ListedAdmissionRule!
+static Bead.ListedAdmissionRule.operator !=(Bead.ListedAdmissionRule? left, Bead.ListedAdmissionRule? right) -> bool
+static Bead.ListedAdmissionRule.operator ==(Bead.ListedAdmissionRule? left, Bead.ListedAdmissionRule? right) -> bool

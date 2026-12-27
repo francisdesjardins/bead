@@ -1188,7 +1188,7 @@ internal sealed partial class RouterCore : IDisposable
 
     // * an access refused, told as its refusal is answered, its record built only while someone
     // listens (spec 13.12): never the credential, nor a claim, nor an admission's detail
-    private void TellRefused((AccessRefusalStage Stage, ProtocolCode Code, string? Reason) refused, Arrival arrival)
+    private void TellRefused((AccessRefusalStage Stage, ProtocolCode Code, string? Reason, string? Hook) refused, Arrival arrival)
     {
         if (!_port.TellsAccessRefusals)
         {
@@ -1202,6 +1202,7 @@ internal sealed partial class RouterCore : IDisposable
             Stage = refused.Stage,
             Code = refused.Code,
             Reason = refused.Reason,
+            Hook = refused.Hook,
             CredentialScheme = header.Credential?.Scheme,
             ServiceId = header.ServiceId,
             ProcedureId = header.ProcedureId,
@@ -1468,7 +1469,7 @@ internal sealed partial class RouterCore : IDisposable
             () =>
             {
                 Refuse(refused.Failure, (arrival.Target, arrival.Answering));
-                TellRefused((AccessRefusalStage.Credential, (ProtocolCode)refused.Failure.Code, refused.Reason), arrival);
+                TellRefused((AccessRefusalStage.Credential, (ProtocolCode)refused.Failure.Code, refused.Reason, null), arrival);
             });
     }
 
@@ -1517,7 +1518,7 @@ internal sealed partial class RouterCore : IDisposable
             // an admission's refusal, not a route's, nor an admission that failed
             if (mark is not null)
             {
-                TellRefused((AccessRefusalStage.Admission, (ProtocolCode)refusal.Code, mark.Name), arrival);
+                TellRefused((AccessRefusalStage.Admission, (ProtocolCode)refusal.Code, mark.Name, mark.Hook), arrival);
             }
 
             return;
@@ -2022,7 +2023,7 @@ internal sealed partial class RouterCore : IDisposable
         var answered = AnswerInPlace(refused.Failure, target);
 
         TellRefused(
-            (AccessRefusalStage.Credential, (ProtocolCode)refused.Failure.Code, refused.Reason),
+            (AccessRefusalStage.Credential, (ProtocolCode)refused.Failure.Code, refused.Reason, null),
             new Arrival(target, answering, ReadOnlyMemory<byte>.Empty) { Arrived = target.Header, From = answering.From });
         await answered;
     }

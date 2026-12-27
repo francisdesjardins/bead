@@ -44,4 +44,11 @@ public static class GeneratedCode
 
     /// <summary>The contract for code that connects a client through its own transport.</summary>
     public const bool SupportsVersion12 = true;
+
+    /// <summary>
+    /// The runtime carries what a generated service file needs where a procedure it writes holds an
+    /// admission of several rules: all of <see cref="SupportsVersion11"/>, and
+    /// <see cref="AdmissionRule.AllOf"/> with its <see cref="ListedAdmissionRule"/>.
+    /// </summary>
+    public const bool SupportsVersion13 = true;
 }

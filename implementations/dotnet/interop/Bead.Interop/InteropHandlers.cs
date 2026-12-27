@@ -293,6 +293,19 @@ public static class InteropHandlers
         {
             Admissions = new InteropAdmissions
             {
+                Known = new AdmissionHook
+                {
+                    Admits = (request) =>
+                    {
+                        return NameOf(request.Session) switch
+                        {
+                            "ada" or "grace" => true,
+                            "breaks" => throw new InvalidOperationException("this admission breaks, on purpose"),
+                            _ => false,
+                        };
+                    },
+                    Detail = "this procedure knows nobody of that name",
+                },
                 Nobody = new AdmissionHook
                 {
                     Admits = (_) =>
@@ -300,6 +313,14 @@ public static class InteropHandlers
                         return false;
                     },
                     Detail = "this procedure admits nobody",
+                },
+                Writer = new AdmissionHook
+                {
+                    Admits = (request) =>
+                    {
+                        return NameOf(request.Session) == "ada";
+                    },
+                    Detail = "this procedure lets writers alone in",
                 },
             },
         });
@@ -383,6 +404,17 @@ public static class InteropHandlers
         interop.On(InteropProcedures.Broken, (_, _) =>
         {
             throw new InvalidOperationException("this procedure breaks, on purpose");
+        });
+
+        interop.On(InteropProcedures.Guarded, (request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+
+        // its first rule admits nobody: the resolver is never reached
+        interop.On(InteropProcedures.Barred, (_, response) =>
+        {
+            return response.Answer(Null);
         });
 
         // its length checked before it builds its answer: its router hands the payload in its
