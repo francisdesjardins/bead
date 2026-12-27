@@ -479,7 +479,8 @@ every other part a row ahead, its interop among them.
 a decision that brings it to all of them; what a platform cannot do at all stays a row of the
 matrix, never a silent fork. Where every side keeps to what one platform can do and a standard
 allows more, that leveling is a row of the matrix's ["Leveled down"](../support.md#leveled-down),
-to lift when the platform can.
+to lift when the platform can. A limit Bead keeps by choice, which no platform forces, is a row of its
+["Bead's own choices"](../support.md#beads-own-choices), with its reason.
 
 ## The Tenth Man
 
