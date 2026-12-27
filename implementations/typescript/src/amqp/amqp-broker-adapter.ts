@@ -744,10 +744,6 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     incarnation.drained = undefined;
     incarnation.isRetired = true;
 
-    if (current === incarnation) {
-      current = undefined;
-    }
-
     const stopped = new GenericError(`the link of ${id} stopped`);
 
     for (const fail of incarnation.failures) {
@@ -862,7 +858,9 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     forgetUnsettled(incarnation);
     abandon(incarnation.connection);
 
-    if (current === incarnation) {
+    // ! one its stop still ends is let go of by that stop, so that a stop asked again settles with
+    // it and a start is refused until then
+    if (current === incarnation && incarnation.stopping === undefined) {
       current = undefined;
     }
 
@@ -2103,7 +2101,13 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         return;
       }
 
-      incarnation.stopping ??= endOf(incarnation);
+      // ! its link held until then, so that a stop asked again settles with this one and a start is
+      // refused meanwhile
+      incarnation.stopping ??= endOf(incarnation).finally(() => {
+        if (current === incarnation) {
+          current = undefined;
+        }
+      });
       await incarnation.stopping;
     },
     subscribe: (topic, subscription?: IBrokerSubscription) => {
