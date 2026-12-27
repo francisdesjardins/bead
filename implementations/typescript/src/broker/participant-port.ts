@@ -159,6 +159,12 @@ export interface IBrokerParticipantPort {
 
   /** Whether the broker holds this name and no server wants it. */
   isLeft(name: string): boolean;
+  /**
+   * Hears each of its reports after its own `error` listeners, what a server transport repeats, until
+   * what it returns is called. What a debug listener throws is told by its `error` alone (debugging
+   * 13.6).
+   */
+  relay(listener: (error: Error) => void): () => void;
   report(error: Error): void;
   /**
    * A RESET of `connection`'s pair to its peer's inbox, once it was forgotten: held to no

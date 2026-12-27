@@ -2677,6 +2677,52 @@ public sealed class BrokerParticipantTests
         Assert.Equal(["a message to the inbox of client is no parcel: 1 byte, under a parcel's 28"], heard);
     }
 
+    // debugging 13.6
+    [Fact]
+    public async Task Tells_what_a_debug_listener_throws_by_its_own_error_alone_and_what_it_reports_by_its_servers_transport_after_it()
+    {
+        await using var pair = await BrokerPair.Of();
+        var tester = pair.Broker.Adapter(new MemoryBrokerAdapterOptions { Id = "tester" });
+        var heard = new ConcurrentQueue<string>();
+        var thrown = 0;
+
+        pair.Server.Error += (reason, _) =>
+        {
+            heard.Enqueue($"server: {reason.Message}");
+        };
+        pair.ServerParticipant.Error += (reason) =>
+        {
+            heard.Enqueue($"participant: {reason.Message}");
+        };
+        pair.ServerParticipant.Debug += (_) =>
+        {
+            if (Interlocked.Exchange(ref thrown, 1) == 0)
+            {
+                throw new InvalidOperationException("a debug listener that throws");
+            }
+        };
+        await tester.Start();
+        await tester.Publish(new BrokerPublication { Topic = ["bead", "i", "server"], Payload = (byte[])[0xB1] });
+        await BrokerPair.Until(
+            () =>
+            {
+                return heard.Any((line) =>
+                {
+                    return line.StartsWith("server: a message", StringComparison.Ordinal);
+                });
+            },
+            "its report, by its server's transport");
+        await pair.Scheduler.WhenIdle();
+
+        Assert.Equal(
+            [
+                "participant: a debug listener that throws",
+                "participant: a message to the inbox of server is no parcel: 1 byte, under a parcel's 28",
+                "server: a message to the inbox of server is no parcel: 1 byte, under a parcel's 28",
+            ],
+            heard);
+    }
+
     // spec 15.12.17, 15.23.5
     [Fact]
     public async Task Holds_what_comes_for_a_paused_connection_in_order_and_loses_it_alone_past_maximumHeldEnvelopeBytes()
