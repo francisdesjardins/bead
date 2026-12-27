@@ -1,0 +1,35 @@
+{
+  "earlier": [
+    {
+      "op": "replace",
+      "path": "/services/0/procedures/0/admission",
+      "value": {
+        "allOf": [
+          {
+            "hook": "nobody"
+          },
+          "session"
+        ]
+      }
+    }
+  ],
+  "current": [
+    {
+      "op": "replace",
+      "path": "/services/0/procedures/0/admission",
+      "value": "session"
+    },
+    {
+      "op": "replace",
+      "path": "/services/0/serviceRevision",
+      "value": 4
+    }
+  ],
+  "findings": [
+    {
+      "rule": "PROCEDURE_SAME_ADMISSION_ORDER",
+      "pointer": "/services/0/procedures/0/admission",
+      "subject": "service:1/procedure:1"
+    }
+  ]
+}

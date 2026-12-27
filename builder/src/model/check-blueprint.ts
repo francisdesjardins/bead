@@ -22,6 +22,7 @@ import {
   upperFirst,
   xmlExcludedOf,
 } from '../targets/names.ts';
+import { hooksIn, repeatedRulesOf, rulesOf } from './admission.ts';
 import type { IBinding, IBlueprint, IRange, IServiceEntry } from './blueprint.ts';
 import { httpFindingsOf } from './check-http.ts';
 import { foldOf } from './identity.ts';
@@ -348,16 +349,30 @@ export const checkBlueprint = (
         });
       }
 
-      if (typeof procedure.admission === 'object') {
-        const hook = procedure.admission.hook;
+      const rules = rulesOf(procedure.admission);
+      const [asked] = hooksIn(procedure.admission);
 
-        if (procedure.procedureKind === 'command') {
-          report('ADMISSION_HOOK_COMMAND', {
-            at: `${procedurePlace}/admission`,
-            message: `${procedure.procedureName} is a command, which a client answers, and its admission asks the hook ${hook}: a client is given no hook. State session or none on the command`,
-          });
+      for (const { text, first, again } of repeatedRulesOf(rules)) {
+        report('ADMISSION_UNIQUE', {
+          at: `${procedurePlace}/admission/allOf/${String(again)}`,
+          message: `${text} stands twice in its allOf, at ${String(first + 1)} and ${String(again + 1)}`,
+        });
+      }
+
+      if (procedure.procedureKind === 'command' && asked !== undefined) {
+        report('ADMISSION_HOOK_COMMAND', {
+          at: `${procedurePlace}/admission`,
+          message: `${procedure.procedureName} is a command, which a client answers, and its admission asks the hook ${asked}: a client is given no hook. State session or none on the command`,
+        });
+      }
+
+      rules.forEach((rule, rank) => {
+        if (typeof rule === 'string') {
+          return;
         }
 
+        const { hook } = rule;
+        const hookPlace = `${procedurePlace}/admission/${rules.length > 1 ? `allOf/${String(rank)}/` : ''}hook`;
         const foldedHook = foldOf(hook);
         const firstHook = hooks.get(foldedHook);
 
@@ -365,23 +380,23 @@ export const checkBlueprint = (
           hooks.set(foldedHook, hook);
         } else if (firstHook !== hook) {
           report('NAME_UNIQUE', {
-            at: `${procedurePlace}/admission/hook`,
+            at: hookPlace,
             message: `${hook} and ${firstHook} are one hook name (spec 16.6)`,
           });
         }
 
         if (C_SHARP_OBJECT_MEMBERS.has(upperFirst(hook))) {
           report('NAME_TARGET', {
-            at: `${procedurePlace}/admission/hook`,
+            at: hookPlace,
             message: `${upperFirst(hook)}, its C# name, is a member every C# object holds already`,
           });
         } else if (classNames.has(upperFirst(hook))) {
           report('NAME_TARGET', {
-            at: `${procedurePlace}/admission/hook`,
+            at: hookPlace,
             message: `${upperFirst(hook)}, its C# name, is a class of its service, which its hooks' class would hold as its member`,
           });
         }
-      }
+      });
 
       procedure.failures.forEach((name, listed) => {
         if (csharpNameOfFailure(name) === rpcName) {

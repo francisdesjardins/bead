@@ -13,12 +13,13 @@
 // request's schema less what its path binds, or its `body` field's; its 200 its result's, or its
 // `response_body` field's, and for a procedure that notifies `text/event-stream` beside it, its
 // events' schemas in `x-bead-events`; `default` a `Problem`, 422 a `ValidationProblem` where its
-// request holds rules, 401 with its `WWW-Authenticate` where its admission is not `none`. One
+// request holds rules, 401 with its `WWW-Authenticate`, 403 where its admission holds a hook. One
 // security scheme, `{type: http, scheme: bearer}` unless `beadc.yaml` gives one, which an operation
-// whose admission is `none` takes optionally.
+// whose admission holds no `session` takes optionally.
 
 // dependencies
 
+import { hooksIn, rulesOf } from '../model/admission.ts';
 import type {
   IBlueprint,
   IFieldEntry,
@@ -517,7 +518,7 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
         : {}),
     };
     const requestBody = body();
-    const open = procedure.admission === 'none';
+    const needsCredential = rulesOf(procedure.admission).includes('session');
     const description = procedure.description;
     const [summary] = (description ?? '').split(/\n[ \t]*\n/u);
 
@@ -564,6 +565,15 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
             },
             content: { [PROBLEM]: { schema: refOf('Problem') } },
           },
+          ...(hooksIn(procedure.admission).length > 0
+            ? {
+                '403': {
+                  description:
+                    "ACCESS_DENIED: a call that is refused; or the gateway's own refusal, named by bead-refusal.",
+                  content: { [PROBLEM]: { schema: refOf('Problem') } },
+                },
+              }
+            : {}),
           ...(procedure.request.message !== undefined && judged.has(procedure.request.message)
             ? {
                 '422': {
@@ -577,7 +587,7 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
             content: { [PROBLEM]: { schema: refOf('Problem') } },
           },
         },
-        security: open ? [{}, { [SECURITY_SCHEME]: [] }] : [{ [SECURITY_SCHEME]: [] }],
+        security: [...(needsCredential ? [] : [{}]), { [SECURITY_SCHEME]: [] }],
       },
     };
   };

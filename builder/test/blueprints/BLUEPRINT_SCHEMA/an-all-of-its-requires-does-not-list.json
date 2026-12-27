@@ -1,0 +1,15 @@
+{
+  "patch": [
+    {
+      "op": "replace",
+      "path": "/requires",
+      "value": []
+    }
+  ],
+  "findings": [
+    {
+      "rule": "BLUEPRINT_SCHEMA",
+      "pointer": "/requires"
+    }
+  ]
+}

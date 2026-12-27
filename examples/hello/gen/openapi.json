@@ -254,6 +254,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "ACCESS_DENIED: a call that is refused; or the gateway's own refusal, named by bead-refusal."
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -276,6 +286,7 @@
           }
         },
         "security": [
+          {},
           {
             "credential": []
           }

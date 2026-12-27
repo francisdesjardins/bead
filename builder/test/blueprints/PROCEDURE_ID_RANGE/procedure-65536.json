@@ -2,14 +2,14 @@
   "patch": [
     {
       "op": "replace",
-      "path": "/services/0/procedures/18/procedureId",
+      "path": "/services/0/procedures/20/procedureId",
       "value": 65536
     }
   ],
   "findings": [
     {
       "rule": "PROCEDURE_ID_RANGE",
-      "pointer": "/services/0/procedures/18/procedureId"
+      "pointer": "/services/0/procedures/20/procedureId"
     }
   ]
 }

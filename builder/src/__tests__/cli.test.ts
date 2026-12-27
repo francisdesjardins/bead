@@ -102,7 +102,7 @@ test('node runs src/cli.ts version as written, as a child process', () => {
 test("blueprint --check exits 1 on a blueprint off its form and 0 on the interop's", () => {
   const off = test.info().outputPath('off-form.json');
 
-  writeFileSync(off, readFileSync(INTEROP, 'utf8').replace('"requires": []', '"requires":  []'));
+  writeFileSync(off, readFileSync(INTEROP, 'utf8').replace('"requires": [', '"requires":  ['));
 
   expect(beadc(['blueprint', '--check', INTEROP]).status).toBe(0);
   expect(beadc(['check', INTEROP]).status).toBe(0);
@@ -289,7 +289,7 @@ test('breaking exits 0 against itself, 1 on a finding, 0 once a scoped --except 
     limited,
     readFileSync(INTEROP, 'utf8')
       .replace('"procedureId": 1,', '"maximumPayloadBytes": 1024,\n          "procedureId": 1,')
-      .replace('"serviceRevision": 2', '"serviceRevision": 3')
+      .replace('"serviceRevision": 3', '"serviceRevision": 4')
   );
 
   expect(beadc(['breaking', INTEROP, '--against', INTEROP]).status).toBe(0);

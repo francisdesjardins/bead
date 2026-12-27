@@ -18,8 +18,13 @@
 
 // dependencies
 
+import {
+  type AdmissionRule,
+  holdsSeveral,
+  type ListedAdmissionRule,
+  rulesOf,
+} from '../../model/admission.ts';
 import type {
-  AdmissionRule,
   IBinding,
   IDeprecation,
   IProcedureEntry,
@@ -204,11 +209,22 @@ const admitsOf = (admission: AdmissionRule): string => {
     return 'Admits every call.';
   }
 
-  if (admission === 'session') {
-    return 'Admits a call in a session.';
-  }
+  return `Admits ${rulesOf(admission)
+    .map((rule, index) => {
+      const call = index === 0 ? 'a call' : 'one';
 
-  return `Admits a call its hook <c>${xmlOf(admission.hook)}</c> admits.`;
+      return rule === 'session'
+        ? `${call} in a session`
+        : `${call} its hook <c>${xmlOf(rule.hook)}</c> admits`;
+    })
+    .join(', then ')}.`;
+};
+
+// a rule of `type`, `AdmissionRule` or `ListedAdmissionRule`, whose members bear the same names
+const ruleOf = (rule: ListedAdmissionRule, type: string): string => {
+  return rule === 'session'
+    ? `global::Bead.${type}.Session`
+    : `global::Bead.${type}.Hook(${literalOf(rule.hook)})`;
 };
 
 const admissionOf = (admission: AdmissionRule): string => {
@@ -216,11 +232,14 @@ const admissionOf = (admission: AdmissionRule): string => {
     return 'global::Bead.AdmissionRule.None';
   }
 
-  if (admission === 'session') {
-    return 'global::Bead.AdmissionRule.Session';
-  }
+  const several = holdsSeveral(admission);
+  const rules = rulesOf(admission)
+    .map((rule) => {
+      return ruleOf(rule, several ? 'ListedAdmissionRule' : 'AdmissionRule');
+    })
+    .join(', ');
 
-  return `global::Bead.AdmissionRule.Hook(${literalOf(admission.hook)})`;
+  return several ? `global::Bead.AdmissionRule.AllOf([${rules}])` : rules;
 };
 
 // the procedure as the runtime takes it, its members in the record's order

@@ -13,6 +13,8 @@ import type { DescFile, DescMessage } from '@bufbuild/protobuf';
 import type { DescriptorProto, FieldDescriptorProto } from '@bufbuild/protobuf/wkt';
 
 import { diagnosticOf, type IDiagnostic } from '../diagnostics.ts';
+import type { Admission } from '../generated/bead/options_pb.ts';
+import { type ListedAdmissionRule, rulesOf, ruleTextOf } from '../model/admission.ts';
 import type { RuleName } from '../rules.ts';
 import { NAMESPACE } from '../targets/csharp/options.ts';
 import { C_SHARP_WIRING_PREFIX, classNamesOf, csharpNamespaceOf } from '../targets/names.ts';
@@ -20,6 +22,7 @@ import { enumNamed, messageNamed, PAYLOAD_TYPES } from './blueprint-of.ts';
 import { pathOf, positionOf } from './comments.ts';
 import type { IProtoFile, IProtoInput } from './input.ts';
 import {
+  admissionFaultsOf,
   admissionOf,
   FIELD,
   fileOptionsOf,
@@ -47,6 +50,32 @@ const MESSAGE_EXTENSION = 6;
 const MAP_VALUE = 2;
 
 // helpers
+
+/**
+ * The rules an admission leaves out of the one it replaces, by their names, where its author may
+ * have meant to add to it: it states a rule the other lacks. One that keeps some of the rules and
+ * adds none takes away on purpose, as `none` does.
+ */
+const leftOutOf = (own: Admission, replaced: Admission): readonly ListedAdmissionRule[] => {
+  const one = admissionOf(own);
+  const other = admissionOf(replaced);
+
+  if (one === 'empty' || other === 'empty') {
+    return [];
+  }
+
+  const written = rulesOf(one).map(ruleTextOf);
+  const inherited = rulesOf(other);
+  const adds = written.some((text) => {
+    return !inherited.map(ruleTextOf).includes(text);
+  });
+
+  return adds
+    ? inherited.filter((rule) => {
+        return !written.includes(ruleTextOf(rule));
+      })
+    : [];
+};
 
 // a field of the set, as a finding names it: its type, its name, its source info path
 interface IField {
@@ -204,13 +233,46 @@ export const checkProto = (
       }
     }
 
-    if (fileOptions?.admission !== undefined && admissionOf(fileOptions.admission) === 'empty') {
-      report('ADMISSION_EMPTY', {
-        file,
-        path: optionPathOf([], { options: OPTIONS_FIELD.FILE, fields: [FIELD.FILE_ADMISSION] }),
-        message: 'an admission that states no rule: none, session or a hook',
-      });
-    }
+    const checkAdmission = (
+      admission: Admission | undefined,
+      written: {
+        readonly path: readonly number[];
+        readonly named: string;
+        readonly replaced?: Admission | undefined;
+        // * a client is given no hook, so where commands alone would be asked one, a hook left out is
+        // what ADMISSION_HOOK_COMMAND asks for
+        readonly forCommands?: boolean;
+      }
+    ): void => {
+      if (admission === undefined) {
+        return;
+      }
+
+      for (const fault of admissionFaultsOf(admission)) {
+        report(fault.rule, {
+          file,
+          path: [...written.path, ...fault.fields],
+          message: fault.message,
+        });
+      }
+
+      const missing = written.replaced === undefined ? [] : leftOutOf(admission, written.replaced);
+
+      for (const rule of missing) {
+        if (rule === 'session' || written.forCommands !== true) {
+          report('ADMISSION_RULE_LEFT_OUT', {
+            file,
+            path: written.path,
+            message: `${written.named}'s admission replaces the one it inherits and leaves out ${ruleTextOf(rule)}: write it too, in an all_of, or leave this warning out by its name`,
+          });
+        }
+      }
+    };
+
+    checkAdmission(fileOptions?.admission, {
+      path: optionPathOf([], { options: OPTIONS_FIELD.FILE, fields: [FIELD.FILE_ADMISSION] }),
+      named: file.path,
+    });
 
     for (const service of desc.services) {
       const options = serviceOptionsOf(service);
@@ -255,13 +317,14 @@ export const checkProto = (
         });
       }
 
-      if (options.admission !== undefined && admissionOf(options.admission) === 'empty') {
-        report('ADMISSION_EMPTY', {
-          file,
-          path: serviceField(FIELD.SERVICE_ADMISSION),
-          message: 'an admission that states no rule: none, session or a hook',
-        });
-      }
+      checkAdmission(options.admission, {
+        path: serviceField(FIELD.SERVICE_ADMISSION),
+        named: service.name,
+        replaced: fileOptions?.admission,
+        forCommands: service.methods.every((method) => {
+          return procedureOptionsOf(method)?.procedureKind.case === 'command';
+        }),
+      });
 
       if (options.admission === undefined && fileOptions?.admission === undefined) {
         report('ADMISSION_DEFAULT', {
@@ -324,13 +387,12 @@ export const checkProto = (
           continue;
         }
 
-        if (procedure.admission !== undefined && admissionOf(procedure.admission) === 'empty') {
-          report('ADMISSION_EMPTY', {
-            file,
-            path: procedureField(FIELD.PROCEDURE_ADMISSION),
-            message: 'an admission that states no rule: none, session or a hook',
-          });
-        }
+        checkAdmission(procedure.admission, {
+          path: procedureField(FIELD.PROCEDURE_ADMISSION),
+          named: method.proto.name,
+          replaced: options.admission ?? fileOptions?.admission,
+          forCommands: procedure.procedureKind.case === 'command',
+        });
 
         if (procedure.deprecationMessage !== '' && method.proto.options?.deprecated !== true) {
           report('DEPRECATION_MESSAGE', {

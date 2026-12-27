@@ -8,6 +8,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import { checkRoots } from '../../check.ts';
 import { editionRoot } from '../../front-end/__tests__/derive.ts';
 import { hasError } from '../../diagnostics.ts';
+import type { AdmissionRule } from '../../model/admission.ts';
 import type { IBlueprint } from '../../model/blueprint.ts';
 import {
   comparePrecedence,
@@ -378,7 +379,7 @@ test("one blueprint gives one sequence of bytes: members sorted, two spaces, a f
     'paths',
     'tags',
   ]);
-  expect(value.info).toEqual({ title: 'Interop', version: 'Interop.2' });
+  expect(value.info).toEqual({ title: 'Interop', version: 'Interop.3' });
   expect(value.components.securitySchemes).toEqual({
     credential: { type: 'apiKey', in: 'header', name: 'x-key' },
   });
@@ -548,4 +549,51 @@ test('keeps the rules of a body a variable binds into', () => {
     additionalProperties: false,
     description: "x.v1.UpdateBookRequest. Bead's mapping reads each field by its proto name too.",
   });
+});
+
+// transcoding 11.5 and 11.6: what an admission's rules give an operation
+test('lists a 401 on every operation, a 403 where the admission holds a hook, and requires a credential where it holds session', () => {
+  const UNAUTHORIZED =
+    'SESSION_REQUIRED: a call that needs a session and has none, or a credential that does not hold.';
+  const FORBIDDEN =
+    "ACCESS_DENIED: a call that is refused; or the gateway's own refusal, named by bead-refusal.";
+  const admissions: readonly (readonly [AdmissionRule, boolean, boolean])[] = [
+    ['none', false, false],
+    ['session', false, true],
+    [{ hook: 'staff' }, true, false],
+    [{ allOf: ['session', { hook: 'staff' }] }, true, true],
+    [{ allOf: [{ hook: 'staff' }, 'session'] }, true, true],
+    [{ allOf: [{ hook: 'staff' }, { hook: 'clerk' }] }, true, false],
+  ];
+  const blueprint = transcodingBlueprint();
+  const [service] = blueprint.services;
+  const echo = service?.procedures.find((procedure) => {
+    return procedure.procedureName === 'echo';
+  });
+
+  if (service === undefined || echo === undefined) {
+    throw new Error('spec/transcoding.proto declares echo');
+  }
+
+  for (const [admission, forbids, requires] of admissions) {
+    const document = documentValueOf({
+      ...blueprint,
+      services: [{ ...service, procedures: [{ ...echo, admission }] }],
+    }) as {
+      paths: Record<
+        string,
+        Record<string, { responses: Record<string, { description: string }>; security: unknown }>
+      >;
+    };
+    const [path] = Object.values(document.paths);
+    const operation = path?.['post'];
+    const named = JSON.stringify(admission);
+
+    expect(operation?.responses['401'], named).toMatchObject({
+      description: UNAUTHORIZED,
+      headers: { 'WWW-Authenticate': {} },
+    });
+    expect(operation?.responses['403']?.description, named).toBe(forbids ? FORBIDDEN : undefined);
+    expect(operation?.security, named).toEqual([...(requires ? [] : [{}]), { credential: [] }]);
+  }
 });
