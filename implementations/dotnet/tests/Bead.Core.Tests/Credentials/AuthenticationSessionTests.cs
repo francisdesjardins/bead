@@ -31,6 +31,7 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
     private ConcurrentQueue<string>? _checked;
     private TaskCompletionSource? _settledSlow;
     private bool _waits;
+    private int _refusesFirst;
 
     public AuthenticationSessionTests()
     {
@@ -318,6 +319,10 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         }
 
         _checked?.Enqueue(token);
+        if (Interlocked.Exchange(ref _refusesFirst, 0) == 1)
+        {
+            return null;
+        }
 
         if (token.StartsWith("round-", StringComparison.Ordinal))
         {
@@ -784,6 +789,37 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         clock.Advance(TimeSpan.FromMilliseconds(1));
         await renewed.Task.WaitAsync(Patience, Cancelled);
         Assert.Equal([false, true], asked.ToArray());
+    }
+
+    // spec 13.14.6
+    [Fact]
+    public async Task Tells_its_function_whether_a_token_it_kept_will_do_and_sends_again_one_its_server_refused()
+    {
+        var clock = new FakeTimeProvider();
+        _clock.At = clock.GetUtcNow();
+        _refusesFirst = 1;
+        _checked = new ConcurrentQueue<string>();
+        var told = new ConcurrentQueue<bool>();
+        var renewed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var client = await Connected((request) =>
+        {
+            told.Enqueue(request.Refresh);
+            if (told.Count == 3)
+            {
+                renewed.TrySetResult();
+            }
+
+            return "short";
+        }, clock);
+
+        Assert.Equal("32", await Ask(client));
+        Assert.Equal("short", await Ask(client));
+        Assert.Equal(["short", "short"], _checked.ToArray());
+        Assert.Equal([false, true], told.ToArray());
+
+        clock.Advance(TimeSpan.FromMinutes(2));
+        await renewed.Task.WaitAsync(Patience, Cancelled);
+        Assert.Equal([false, true, true], told.ToArray());
     }
 
     // spec 13.14.6
