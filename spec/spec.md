@@ -115,7 +115,7 @@ to one meaning of `advance`. The why of each rule is in the decisions:
 - [0062](../docs/decisions/0062-a-server-takes-several-transports-through-one.md): the joined
   transport, and a list's refusals judged rule by rule, section 15.14.
 
-**Version: 0.23.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
+**Version: 0.24.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
 conformance files repeats it as its `specVersion`, and follows its schema in
 [`schemas/`](schemas/). It moves by [Semantic Versioning](https://semver.org/spec/v2.0.0.html) at
 0.x, without pre-releases
@@ -2945,7 +2945,9 @@ at once while its adapter attaches it again, nothing of it handed on yet (sectio
 message it receives, with the topic it came to, and its acknowledgement; its link lost, and whether
 another link of its identity took it over, told before its participant hears of the failure of any
 call that loss fails; the largest payload a message to a topic carries, its inbox among them; the
-delivery it gives, at least once or at most once; whether its leg is secure.
+delivery it gives, at least once or at most once; whether its leg is secure. An adapter has no
+dispose: the end of its link, by its stop or by any other cause, releases every resource that link
+held, but a connection that still closes within its bound (sections 15.26, 15.33).
 A publication or a subscription to a topic that is not of tokens (section 15.16) is its caller's
 misuse: every adapter, the in-memory one among them, refuses it as it is asked, naming no topic, and
 sends nothing of it.
@@ -3057,9 +3059,12 @@ of its CONNECT's Keep Alive and its CONNACK's Server Keep Alive, its CONNECT's w
 names none or 0: a client may send a PINGREQ at any time, and one that sends within the shorter
 never passes the Server Keep Alive it uses ([MQTT-3.1.2-21], [MQTT-3.2.2-21], [MQTT 5.0
 §3.1.2.10](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). It sends a packet
-within each Keep Alive in force, a PINGREQ once nothing else went for that long, and a PINGREQ whose
-PINGRESP has not come within half the Keep Alive in force loses its link, no DISCONNECT, its will
-going. Its broker counts its link lost silent for half again as long as the Server Keep Alive its
+within each Keep Alive in force, a PINGREQ once nothing else went for that long, counted from the
+last packet it wrote whole to its network connection, its CONNECT first, whatever it reads
+([MQTT-3.1.2-20]), so that packets waiting behind a write its broker does not read keep no link. A PINGRESP alone answers a
+PINGREQ, and one whose PINGRESP has not come within half the Keep Alive in force loses its link, no
+DISCONNECT, its will going. One side's library dates both from some of what it reads
+([`docs/support.md`](../docs/support.md), "Differences"). Its broker counts its link lost silent for half again as long as the Server Keep Alive its
 CONNACK names, or as its CONNECT's Keep Alive where it names none, and counts nothing under a Server
 Keep Alive of 0 ([MQTT-3.1.2-22], [MQTT-3.2.2-22]): its will then goes on no silence, and its peers
 find it gone by their heartbeat (section 15.21). A participant's stop takes no new publication; once
@@ -3135,7 +3140,8 @@ from the moment its DISCONNECT is written, as over a WebSocket; past it, its con
 same. Its stop settles when that wait ends, or once its DISCONNECT's `connectTimeout` runs out, its
 connection then ended at once, no down told. A start that fails at a Session Present of 1 ends its
 connection the same way behind its DISCONNECT, at most 5 seconds from its failure, which a stop
-asked meanwhile neither awaits nor shortens. Every other end closes its connection at once and
+asked meanwhile neither awaits nor shortens. Every other end closes its connection at once, asking
+for no reset, so that its broker can still read what was written, and
 writes nothing it had not begun to write, no `close_notify` among it: a lost link's down is told as
 it is lost, but at its stop, and a start's failure as it fails. A link whose TLS sends no
 `close_notify` at its end of writing ends it without one ([`docs/support.md`](../docs/support.md),
@@ -3207,7 +3213,10 @@ subscribers, says no subscriber takes it; any code of 0x80 or more refuses it, w
 PUBACK's table names it
 ([MQTT 5.0 §2.4, §3.4.2.1, §4.13.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html));
 any other PUBACK is section 15.29's. A PUBLISH of QoS 0 is taken once it is written to its network
-connection, whatever its broker then reads of it. A publication whose packet, counted as section
+connection, whatever its broker then reads of it, and stays unsettled until its fate is known, at
+its stop too: taken as it is written, failed where its link ends first. One that fails was never
+written whole, but the one its link was writing as it ended, which its broker may still read. A
+publication whose packet, counted as section
 15.30 counts it, would pass its CONNACK's Maximum Packet Size is refused as it is asked, and never
 sent.
 
@@ -3231,7 +3240,9 @@ Error ([MQTT-2.1.3-1], [MQTT-3.3.1-2], [MQTT-3.3.1-4], [MQTT-4.12.0-6], [MQTT 5.
 read. Any other packet its client cannot read is a Malformed Packet or a Protocol Error that
 client finds
 ([MQTT 5.0 §4.13.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)).
-On each it closes its network connection, reading nothing more of it, one past its bound as it reads
+On each it first handles every packet it read whole before that one, in their order, a message among
+them handed on, whatever read brought them. It then closes its network connection, reading nothing
+more of it, one past its bound as it reads
 that length, over a WebSocket as the bytes that hold it come, or once its message is whole on a
 platform that hands one on only so (section 15.25), before the packet's body comes: its link lost
 where it was established, its participant's stop letting its names go among it (section 15.21), what
@@ -3384,9 +3395,13 @@ broker's management, as its inbox is let go (section 15.34), so that a message t
 subscriber, then detaches its receivers and closes its connection with no error; each publication
 of its own without an outcome, sent or waiting for credit or for its session, and each subscription
 awaiting its ATTACH fail with its stop, none of them a no subscriber, which `released` alone tells
-(section 15.35). No link of an id takes another over. Nothing of a link reaches
-another: no library reconnects it, recovers it, or holds what it publishes while it is down, and
-what is asked of a link that is down is refused at once.
+(section 15.35). A stop asked again while it is under way settles with it, and a start asked until
+then is refused. Once its link ended, its connection ends at its broker's CLOSE, 5 seconds later at
+most, and at once where its broker never sent its OPEN
+([AMQP 1.0 §2.4.3](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-connections)).
+No link of an id takes another over. Nothing of a link reaches another: no library reconnects it,
+recovers it, or holds what it publishes while it is down, and what is asked of a link that is down is
+refused at once.
 
 15.34. A participant subscribes a topic by a receiver of its queue, on the session 15.33 gives it,
 its sender settle mode unsettled where its adapter delivers at least once and settled where at most

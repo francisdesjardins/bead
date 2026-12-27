@@ -1863,7 +1863,7 @@ test.describe('the panel', () => {
   }) => {
     const expositionOf = (count: number): string => {
       return Array.from({ length: 300 }, (_, at) => {
-        return `bead_client_call_started_total{service="1",procedure="p${String(at)}",type="request"} ${String(count)}`;
+        return `bead_client_call_started_total{rpc_method="1/p${String(at)}"} ${String(count)}`;
       }).join('\n');
     };
     const placeOf = () => {

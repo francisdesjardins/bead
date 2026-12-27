@@ -2,12 +2,12 @@
 
 - **Status**: accepted
 - **Scope**: the protocol, and the transport clients of every implementation: what sections 15.1,
-  15.12 and 15.15 of [`spec/spec.md`](../../spec/spec.md) say of a client's reconnection, of the end
-  its connect fails by, of a clock that refuses it a timer, of a dispose that crosses its connect or
-  its reconnection, of the text and the bytes given to a send, of an empty credential, and of a
-  close that fails. With them, the text a server's send refuses, and the floor of
-  `minimumBodyBytesPerSecond` for a gateway and a policy. A client's dispose, its order and its
-  outcome are
+  15.12, 15.15 and 15.21 of [`spec/spec.md`](../../spec/spec.md) say of a client's reconnection, of
+  the ends a connect fails by, a participant's stop among them, of a clock that refuses it a timer,
+  of a dispose that crosses its connect or its reconnection, of the text and the bytes given to a
+  send, of an empty credential, and of a close that fails. With them, the text a server's send
+  refuses, and the floor of `minimumBodyBytesPerSecond` for a gateway and a policy. A client's
+  dispose, its order and its outcome are
   [0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)'s, the
   bounds a peer is held to [0033](0033-a-side-bounds-what-a-peer-holds-of-it.md)'s, the clock
   [0011](0011-every-side-takes-its-time-from-a-clock-it-is-given.md)'s, and the in-memory connection
@@ -231,7 +231,12 @@ named first is not stated (spec 15.12).
   - `a dispose as its connect opens leaves no connection open behind it`, which over a broker on the TypeScript side is `a dispose between the open and the end of connect is not undone`;
   - `reads closed as its server hears its close, never closing`, in memory;
   - `refuses a text message before it goes, its connection kept (spec 15.2)`, by the clients and the servers over HTTP and a WebSocket;
-  - `writes Authorization only with a credential, and refuses one no field carries before it goes, its connection kept`, over HTTP.
+  - `writes Authorization only with a credential, and refuses one no field carries before it goes, its connection kept`, over HTTP;
+  - `fails a connect by the first end to come, its participant's stop and what its server answered among them, whatever it awaits`, over a broker;
+  - `ends a reconnection by the first to come of its signal and its participant's stop, the stop its cause only where it came first`, over a broker;
+  - `ends its reconnection by the first to come of its signal and its stop, the stop its cause only where it came first`, of a broker's participant;
+  - `opens a connect made as the one before it is given up on, that one's ACCEPT waiting its turn`, over a broker;
+  - `fails a connect cancelled as it opens, its client closed, and never opens past its cancel`, over every client but the broker's.
 - **Some have no twin on a side whose platform has no such seam**, each a `native` row of
   `tools/twins.tsv`: a buffer refilled behind a full socket, which Rust's `Bytes` rules out; a
   callback on a connect's token, which Rust's `CancellationToken` does not run; a connect made by a
@@ -240,12 +245,6 @@ named first is not stated (spec 15.12).
 - **Meeting a dispose that crosses a connect is a matter of chance where nothing holds the lock.**
   The Rust tests in memory, over a broker and over a WebSocket run 5,000 free rounds each. A correct
   client never fails them, and a faulty one may pass a run.
-
-- `fails a connect by the first end to come, its participant's stop and what its server answered among them, whatever it awaits`.
-- `ends a reconnection by the first to come of its signal and its participant's stop, the stop its cause only where it came first`.
-- `ends its reconnection by the first to come of its signal and its stop, the stop its cause only where it came first`.
-- `opens a connect made as the one before it is given up on, that one's ACCEPT waiting its turn`.
-- `fails a connect cancelled as it opens, its client closed, and never opens past its cancel` over every client but the broker's.
 
 ## The Tenth Man
 

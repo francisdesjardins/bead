@@ -44,6 +44,7 @@ export const sayHello = helloDefiners<IDependencies>().sayHello((_dependencies, 
 const hello = new HelloServer({ admissions: { greeted } });
 
 hello.on('sayHello', sayHello(dependencies, hello));
+hello.on('countDown', countDown(dependencies, hello)); // its resolver, in a file of its own
 hello.offer(server);
 
 // the client: answers the server's command, calls, and follows a subscription at its own pace
