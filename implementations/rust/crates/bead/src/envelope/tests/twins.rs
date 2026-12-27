@@ -411,6 +411,7 @@ fn refuses_a_field_out_of_its_range_naming_it_before_writing_anything() {
         (
             EnvelopeHeader::Request(RequestHeader {
                 service_id: 0,
+                procedure_id: 2,
                 ..request(None)
             }),
             "serviceId is an integer from 1 to 65535, got 0",

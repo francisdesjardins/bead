@@ -10,7 +10,8 @@ use super::server::{Served, first, header_of, request_of, second};
 use super::{locked, token};
 use crate::credentials::admissions::{BeforeRequest, require_session};
 use crate::credentials::jwt_verifier::{JwtAlgorithm, JwtKey};
-use crate::credentials::{Credentials, ElsewhereSession};
+use crate::credentials::{AccessTokenVerifier, Credentials, ElsewhereSession};
+use crate::envelope::authenticate::{authenticate_procedure, authentication_of};
 use crate::envelope::constants::{CredentialScheme, ProtocolCode};
 use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Credential, Envelope, RequestHeader};
@@ -253,7 +254,7 @@ async fn tells_each_access_it_refuses_its_stage_its_code_its_reason_and_what_was
         (shared, clock),
         &RouterServerOptions {
             credentials: Some(Credentials {
-                audience: Some(audience),
+                audiences: vec![audience],
                 keys: vector
                     .keys
                     .into_iter()
@@ -481,7 +482,7 @@ async fn tells_a_jwt_refused_by_the_step_of_section_13_8_that_refused_it_for_eve
             (shared, clock),
             &RouterServerOptions {
                 credentials: Some(Credentials {
-                    audience: Some(audience),
+                    audiences: vec![audience],
                     keys: vector
                         .keys
                         .into_iter()
@@ -603,6 +604,11 @@ async fn tells_each_credential_refused_by_the_reason_spec_vectors_jsons_credenti
         vectors::of("credentialRefusals").expect("the credential refusals");
     let count = entries.len();
     for vector in entries {
+        if vector.situation.starts_with("authentication-") {
+            refused_authentication(vector).await;
+            continue;
+        }
+
         let clock = SteppingClock::new(instants::new_year());
         let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
         let transport = ScriptedServer::new(shared);
@@ -682,7 +688,7 @@ async fn tells_each_credential_refused_by_the_reason_spec_vectors_jsons_credenti
         assert_eq!(locked(&reports).len(), 0, "{}", vector.name);
         server.dispose().await.expect("the server disposed");
     }
-    assert_eq!(count, 8, "every credential refusal");
+    assert_eq!(count, 13, "every credential refusal");
 }
 
 #[tokio::test]
@@ -773,4 +779,102 @@ async fn refuses_as_it_would_though_an_access_refused_listener_throws_the_throw_
         }
         served.router.dispose().await.expect("disposed");
     }
+}
+
+async fn refused_authentication(vector: CredentialVector) {
+    let clock = SteppingClock::new(instants::new_year());
+    let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
+    let transport = ScriptedServer::new(shared);
+    let situation = vector.situation.clone();
+    let exp = i64::try_from(
+        instants::new_year()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    let credentials = Credentials {
+        audiences: vec!["api".to_owned()],
+        verify_access_token: Some(AccessTokenVerifier::new(move |token, _| {
+            let situation = situation.clone();
+
+            async move {
+                Ok((situation != "authentication-makes-none").then(|| {
+                    serde_json::json!({
+                        "iss": "https://issuer.example",
+                        "sub": token,
+                        "aud": if situation == "authentication-other-audience" { "other" } else { "api" },
+                        "exp": if situation == "authentication-end-come" { exp } else { exp.saturating_add(60) }
+                    })
+                }))
+            }
+        })),
+        ..Credentials::default()
+    };
+    let carried: Arc<dyn crate::transport::ServerTransport> =
+        Arc::<ScriptedServer>::clone(&transport);
+    let server = Server::new(
+        carried,
+        &ServerOptions {
+            credentials: Some(credentials),
+            ..ServerOptions::default()
+        },
+    )
+    .unwrap();
+    let handle = first();
+    transport.open(&handle, true);
+    clock.settle().await;
+    if vector.situation == "authentication-application-session" {
+        server
+            .sessions()
+            .set(server.sessions().create(Arc::clone(&handle)))
+            .unwrap()
+            .await
+            .unwrap();
+    }
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let telling = Arc::clone(&told);
+    server.router().on_access_refused(Arc::new(move |refusal| {
+        locked(&telling).push(refusal.clone());
+    }));
+    let send = |call_id, token: &str| {
+        transport.deliver_message(
+            &message(
+                &Envelope::Request {
+                    header: header_of((call_id, &authenticate_procedure())),
+                    payload: authentication_of(token),
+                },
+                None,
+            ),
+            &handle,
+        );
+    };
+
+    if vector.situation == "authentication-as-another" {
+        send(3, "grace");
+        clock.settle().await;
+        assert!(
+            matches!(transport.take().as_slice(), [(_, Envelope::Result { header, .. })] if header.call_id == 3)
+        );
+    }
+
+    send(1, "ada");
+    clock.settle().await;
+    assert!(
+        matches!(transport.take().as_slice(), [(at, Envelope::Failure { header, failure })]
+        if at == &handle && header.call_id == 1 && failure.code.get() == vector.code),
+        "{}",
+        vector.name
+    );
+    assert_eq!(
+        *locked(&told),
+        [AccessRefusal {
+            credential_scheme: None,
+            service_id: 0,
+            ..expected((vector.code, CredentialScheme::NONE, &vector.reason))
+        }],
+        "{}",
+        vector.name
+    );
+    server.dispose().await.unwrap();
 }

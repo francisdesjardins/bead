@@ -123,7 +123,7 @@ impl Refusing {
             (shared, Arc::clone(&clock.clock)),
             &RouterServerOptions {
                 credentials: Some(Credentials {
-                    audience: Some(AUDIENCE.to_owned()),
+                    audiences: vec![AUDIENCE.to_owned()],
                     keys: vec![JwtKey {
                         algorithm: JwtAlgorithm::Hs256,
                         issuer: ISSUER.to_owned(),
@@ -434,7 +434,7 @@ async fn a_credential_s_session_no_timer_bounds_as_it_is_first_kept_ends_behind_
             refusing
                 .served
                 .router
-                .end_session(SessionIdentifier::Elsewhere {
+                .end_session(SessionIdentifier::Id {
                     id: "ada".to_owned(),
                 })
                 .await;

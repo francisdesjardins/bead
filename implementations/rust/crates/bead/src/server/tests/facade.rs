@@ -352,7 +352,7 @@ async fn the_end_of_a_session_is_announced_on_the_next_answer_and_a_session_repl
                 Arc::new(move |request, response| {
                     let deleted = sessions.delete(request.connection_handle);
                     Box::pin(async move {
-                        assert!(deleted.await);
+                        assert!(deleted.await.expect("an own session"));
                         response.answer("bye".to_owned()).await
                     })
                 }),

@@ -51,7 +51,7 @@ async fn answers_an_admission_s_session_required_to_a_call_that_presented_a_cred
         Arc::<crate::testing::scripted::ScriptedServer>::clone(&transport),
         &crate::server::ServerOptions {
             credentials: Some(Credentials {
-                audience: Some(AUDIENCE.to_owned()),
+                audiences: vec![AUDIENCE.to_owned()],
                 keys: vec![JwtKey {
                     algorithm: JwtAlgorithm::Hs256,
                     issuer: ISSUER.to_owned(),
@@ -272,7 +272,7 @@ async fn answers_a_jwt_call_past_the_calls_its_key_set_lets_wait_for_an_issuers_
         &PairOptions {
             server: Some(crate::server::ServerOptions {
                 credentials: Some(Credentials {
-                    audience: Some(AUDIENCE.to_owned()),
+                    audiences: vec![AUDIENCE.to_owned()],
                     key_set: Some(key_set),
                     ..Credentials::default()
                 }),
@@ -403,7 +403,7 @@ fn handler(ran: &Arc<AtomicUsize>) -> Handler {
 fn serving(key_set: JwtKeySet, ran: &Arc<AtomicUsize>) -> Served {
     let served = Served::new(&RouterServerOptions {
         credentials: Some(Credentials {
-            audience: Some(AUDIENCE.to_owned()),
+            audiences: vec![AUDIENCE.to_owned()],
             key_set: Some(key_set),
             ..Credentials::default()
         }),
@@ -450,7 +450,7 @@ async fn answers_a_subscribing_call_whose_jwts_end_passes_before_its_answer_with
             &PairOptions {
                 server: Some(crate::server::ServerOptions {
                     credentials: Some(Credentials {
-                        audience: Some(AUDIENCE.to_owned()),
+                        audiences: vec![AUDIENCE.to_owned()],
                         keys: vec![JwtKey {
                             algorithm: JwtAlgorithm::Hs256,
                             issuer: ISSUER.to_owned(),
@@ -596,7 +596,7 @@ async fn tells_nothing_of_a_verifier_or_an_admission_that_fails_or_of_a_call_pas
         key_set.maximum_waiting_calls = Some(1);
         let served = Served::new(&RouterServerOptions {
             credentials: Some(Credentials {
-                audience: Some(AUDIENCE.to_owned()),
+                audiences: vec![AUDIENCE.to_owned()],
                 key_set: Some(key_set),
                 verify: Some(Arc::new(|_, _| {
                     Box::pin(async { Err(std::io::Error::other("the verifier fails").into()) })
@@ -771,7 +771,7 @@ async fn answers_session_required_from_the_admission_of_a_resolver_registered_on
         &PairOptions {
             server: Some(crate::server::ServerOptions {
                 credentials: Some(Credentials {
-                    audience: Some(AUDIENCE.to_owned()),
+                    audiences: vec![AUDIENCE.to_owned()],
                     keys: vec![JwtKey {
                         algorithm: JwtAlgorithm::Hs256,
                         issuer: ISSUER.to_owned(),
@@ -858,7 +858,7 @@ async fn ends_every_credentials_session_of_an_issuer_by_that_issuer_on_every_con
     let other = "https://other.example";
     let served = Served::new(&RouterServerOptions {
         credentials: Some(Credentials {
-            audience: Some(AUDIENCE.to_owned()),
+            audiences: vec![AUDIENCE.to_owned()],
             keys: [ISSUER, other]
                 .into_iter()
                 .map(|issuer| JwtKey {
@@ -981,7 +981,7 @@ async fn ends_every_credentials_session_of_an_issuer_by_that_issuer_on_every_con
                     (
                         first(),
                         5,
-                        Some(SessionIdentifier::JwtSub {
+                        Some(SessionIdentifier::Sub {
                             issuer: other.to_owned(),
                             sub: "grace".to_owned()
                         })
@@ -989,7 +989,7 @@ async fn ends_every_credentials_session_of_an_issuer_by_that_issuer_on_every_con
                     (
                         first(),
                         7,
-                        Some(SessionIdentifier::Elsewhere {
+                        Some(SessionIdentifier::Id {
                             id: ISSUER.to_owned()
                         })
                     ),
@@ -1041,7 +1041,7 @@ async fn answers_a_call_under_an_es256_key_off_its_curve_procedure_failed_and_re
     });
     let served = Served::new(&RouterServerOptions {
         credentials: Some(Credentials {
-            audience: Some(AUDIENCE.to_owned()),
+            audiences: vec![AUDIENCE.to_owned()],
             keys: vec![JwtKey {
                 algorithm: JwtAlgorithm::Es256,
                 issuer: ISSUER.to_owned(),

@@ -360,7 +360,7 @@ async fn answers_a_jwt_past_the_calls_its_key_set_lets_wait_capacity_exceeded_at
             },
             server: RouterServerOptions {
                 credentials: Some(Credentials {
-                    audience: Some(keys.audience.to_owned()),
+                    audiences: vec![keys.audience.to_owned()],
                     key_set: Some(keys.key_set()),
                     ..Credentials::default()
                 }),

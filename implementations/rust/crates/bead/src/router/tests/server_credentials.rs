@@ -55,7 +55,7 @@ async fn refuses_as_it_is_built_limits_that_hold_no_header_of_1020_bytes_once_it
         ..RouterLimitsOptions::default()
     };
     for mut credentials in jwt_sources() {
-        credentials.audience = Some("https://bead.example".to_owned());
+        credentials.audiences = vec!["https://bead.example".to_owned()];
         let error = RouterServer::new(
             Arc::<ScriptedServer>::clone(&transport),
             &RouterServerOptions {
@@ -71,7 +71,7 @@ async fn refuses_as_it_is_built_limits_that_hold_no_header_of_1020_bytes_once_it
         Arc::<ScriptedServer>::clone(&transport),
         &RouterServerOptions {
             credentials: Some(Credentials {
-                audience: Some("https://bead.example".to_owned()),
+                audiences: vec!["https://bead.example".to_owned()],
                 keys: vec![key(42)],
                 ..Credentials::default()
             }),
@@ -120,7 +120,7 @@ async fn refuses_as_it_is_built_keys_or_a_key_set_without_an_audience_whatever_i
         Arc::<ScriptedServer>::clone(&transport),
         &RouterServerOptions {
             credentials: Some(Credentials {
-                audience: Some("https://bead.example".to_owned()),
+                audiences: vec!["https://bead.example".to_owned()],
                 key_set: Some(key_set(Vec::new())),
                 ..Credentials::default()
             }),

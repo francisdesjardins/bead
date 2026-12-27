@@ -23,7 +23,7 @@ use crate::failures::errors::{CallError, ProgrammerError};
 use crate::failures::failure::Failure;
 use crate::router::client::{NotificationLike, UnregisterNotificationOptions};
 use crate::router::core::DISPOSED;
-use crate::router::types::{BoxFuture, RouterError};
+use crate::router::types::{BoxFuture, RequestCredential, RouterError};
 use crate::runtime::lock::locked;
 use crate::service::identity::Procedure;
 use crate::transport::{caught, caught_future};
@@ -555,6 +555,18 @@ where
         callback: NotificationCallback<Not::Value>,
         options: &RegistrationOptions,
     ) -> BoxFuture<Result<NotificationRegistration, CallError>> {
+        if options
+            .credential
+            .as_ref()
+            .is_some_and(|credential| *credential != RequestCredential::None)
+        {
+            return Box::pin(async {
+                Err(CallError::Refused(ProgrammerError::new(
+                    "a registration gives no credential, or none in writing",
+                )))
+            });
+        }
+
         let shared = Arc::clone(&self.shared);
         let liked = shared.liked();
         // * decided as it is made: the first registration made is the one whose payload subscribes

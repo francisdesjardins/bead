@@ -44,9 +44,9 @@ use bead::testing::link_relay::{LinkRelay, LinkRelayOptions};
 use bead::testing::parcels::{self, ParcelReading};
 use bead::testing::{patience, rest, wall_now};
 use bead::{
-    BoxFuture, BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerDown, BrokerError,
-    BrokerListener, BrokerMessage, BrokerParticipant, BrokerParticipantOptions, BrokerPublication,
-    BrokerPublished, BrokerStart, BrokerSubscription, BrokerTransportClient,
+    AccessTokenProvider, BoxFuture, BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerDown,
+    BrokerError, BrokerListener, BrokerMessage, BrokerParticipant, BrokerParticipantOptions,
+    BrokerPublication, BrokerPublished, BrokerStart, BrokerSubscription, BrokerTransportClient,
     BrokerTransportClientConnectOptions, BrokerTransportClientOptions, CallError, Client,
     ClientListener, ClientOptions, ClientTransport, CodecRefusal, Connect, Failure, FailureOrigin,
     FailureScope, HttpCallOptions, HttpCallerOptions, HttpEvent, HttpSubscription,
@@ -56,7 +56,8 @@ use bead::{
     RequestCredential, RequestDependencies, RequestOptions, RouterClientTransport, RouterError,
     RouterSide, Sent, SharedClock, TransportClientDisconnectOptions,
     TransportClientReconnectOptions, TransportError, TransportMessage, WebSocketClient,
-    WebSocketClientOptions, WebSocketTransportClientConnectOptions,
+    WebSocketClientOptions, WebSocketTransportClient, WebSocketTransportClientConnectOptions,
+    WebSocketTransportClientOptions,
 };
 use bead_interop::transcoding::generated::bead_http::TranscodingHttpClient;
 use bead_interop::transcoding::generated::messages::bead::transcoding::v1::{
@@ -621,13 +622,19 @@ fn stop_the_broker_link() {
 
 // a client of Bead over the broker's client transport, connected to the name `server`
 async fn brokered(server: &str) -> Result<Client<BrokerTransportClient>, String> {
+    brokered_with(server, &ClientOptions::default()).await
+}
+
+async fn brokered_with(
+    server: &str,
+    options: &ClientOptions,
+) -> Result<Client<BrokerTransportClient>, String> {
     let link = link_of_broker().await?;
     let transport = link
         .participant
         .client(&BrokerTransportClientOptions::default())
         .map_err(|error| error.to_string())?;
-    let client = Client::new(Arc::new(transport), &ClientOptions::default())
-        .map_err(|error| error.to_string())?;
+    let client = Client::new(Arc::new(transport), options).map_err(|error| error.to_string())?;
     let connected = patience(
         PATIENCE,
         client.connect(&BrokerTransportClientConnectOptions::new(server)),
@@ -754,6 +761,7 @@ impl ClientTransport for InOrder {
 // a client connected over one transport or another, over HTTP its envelopes in order
 enum Connected {
     WebSocket(WebSocketClient),
+    TokenWebSocket(Client<WebSocketTransportClient>),
     Http(Client<InOrder>),
     Broker(Client<BrokerTransportClient>),
 }
@@ -765,9 +773,32 @@ impl Connected {
         (over, side): (Over, Side),
         (ports, credential): (Ports, Option<&str>),
     ) -> Result<Self, String> {
+        Self::with_options((over, side), (ports, credential), &ClientOptions::default()).await
+    }
+
+    async fn with_options(
+        (over, side): (Over, Side),
+        (ports, credential): (Ports, Option<&str>),
+        client_options: &ClientOptions,
+    ) -> Result<Self, String> {
         let connected = match over {
             Over::Mqtt => {
-                return brokered(side.served()).await.map(Self::Broker);
+                return brokered_with(side.served(), client_options)
+                    .await
+                    .map(Self::Broker);
+            }
+            Over::WebSocket if client_options.access_token.is_some() => {
+                let transport = Arc::new(
+                    WebSocketTransportClient::new(&WebSocketTransportClientOptions::default())
+                        .map_err(|error| error.to_string())?,
+                );
+                let client =
+                    Client::new(transport, client_options).map_err(|error| error.to_string())?;
+                let connect = client.connect(&WebSocketTransportClientConnectOptions::new(
+                    HOST, ports.port,
+                ));
+
+                (Self::TokenWebSocket(client), connect)
             }
             Over::WebSocket => {
                 let client = WebSocketClient::new(&WebSocketClientOptions::default())
@@ -789,7 +820,7 @@ impl Connected {
                     inner: transport,
                     last: Mutex::new(None),
                 };
-                let client = Client::new(Arc::new(in_order), &ClientOptions::default())
+                let client = Client::new(Arc::new(in_order), client_options)
                     .map_err(|error| error.to_string())?;
                 let connect = client.connect(&HttpTransportClientConnectOptions::new(
                     HOST,
@@ -819,6 +850,7 @@ impl Connected {
     fn client(&self) -> Client {
         match self {
             Self::WebSocket(client) => client.client().clone().into(),
+            Self::TokenWebSocket(client) => client.clone().into(),
             Self::Http(client) => client.clone().into(),
             Self::Broker(client) => client.clone().into(),
         }
@@ -828,6 +860,7 @@ impl Connected {
     async fn dispose(&self) -> Result<(), String> {
         let disposed = match self {
             Self::WebSocket(client) => client.dispose().await,
+            Self::TokenWebSocket(client) => client.dispose().await,
             Self::Http(client) => client.dispose().await,
             Self::Broker(client) => client.dispose().await,
         };
@@ -1114,6 +1147,7 @@ enum Which {
     Unpaced,
     Paced,
     Session,
+    TokenSession,
     Presented,
     Jwt,
     Elsewhere,
@@ -1128,7 +1162,7 @@ enum Which {
 }
 
 impl Which {
-    const ALL: [Self; 25] = [
+    const ALL: [Self; 26] = [
         Self::Echo,
         Self::OutsideAscii,
         Self::Bytes,
@@ -1143,6 +1177,7 @@ impl Which {
         Self::Unpaced,
         Self::Paced,
         Self::Session,
+        Self::TokenSession,
         Self::Presented,
         Self::Jwt,
         Self::Elsewhere,
@@ -1183,6 +1218,9 @@ impl Which {
                 "a_paced_subscription_waits_for_its_callback_to_settle_before_the_next_comes"
             }
             Self::Session => "learns_a_session_opened_from_its_answer_and_its_end_too",
+            Self::TokenSession => {
+                "authenticates_by_an_access_token_renews_it_before_its_end_with_its_subscription_kept_and_authenticates_again_on_a_reconnection"
+            }
             Self::Presented => {
                 "a_call_presenting_the_session_it_learned_runs_in_it_the_session_opened_anew_presented_anew_and_none_presented_once_it_ended"
             }
@@ -1239,6 +1277,7 @@ impl Which {
             | Self::Unpaced
             | Self::Paced
             | Self::Session
+            | Self::TokenSession
             | Self::Presented
             | Self::Jwt
             | Self::Elsewhere
@@ -1263,6 +1302,9 @@ impl Which {
             Self::Unpaced => unpaced(case).await,
             Self::Paced => paced(case).await,
             Self::Session => session(case).await,
+            Self::TokenSession => {
+                authenticates_by_an_access_token_renews_it_before_its_end_with_its_subscription_kept_and_authenticates_again_on_a_reconnection(case).await
+            }
             Self::Presented => presented(case).await,
             Self::Jwt => jwt(case).await,
             Self::Elsewhere => elsewhere(case).await,
@@ -1606,6 +1648,103 @@ async fn paced(case: &Case) -> Result<(), String> {
     released.cancel();
     heard_reaching(&heard, &[json!(1), json!(2)]).await?;
     unregistered(&registration).await
+}
+
+async fn authenticates_by_an_access_token_renews_it_before_its_end_with_its_subscription_kept_and_authenticates_again_on_a_reconnection(
+    case: &Case,
+) -> Result<(), String> {
+    let person: String = format!("rust{}{}", case.side.name(), case.over.name())
+        .to_ascii_lowercase()
+        .chars()
+        .filter(char::is_ascii_lowercase)
+        .collect();
+    let requested = Arc::new(AtomicU64::new(0));
+    let asking = Arc::clone(&requested);
+    let given = person.clone();
+    let provider = AccessTokenProvider::new(move |_| {
+        let given = given.clone();
+        let serial = asking.fetch_add(1, Ordering::Relaxed);
+        let sid = char::from(b'a'.saturating_add(u8::try_from(serial % 26).unwrap_or(0)));
+
+        async move {
+            let exp = wall_now()
+                .duration_since(UNIX_EPOCH)?
+                .as_secs()
+                .saturating_add(6);
+
+            Ok(format!("{given}.exp-{exp}.sid-{sid}"))
+        }
+    });
+    let mut options = ClientOptions::default();
+    options.access_token = Some(provider);
+    let connected =
+        Connected::with_options((case.over, case.side), (case.ports, None), &options).await?;
+    let authenticated = Case { connected, ..*case };
+    let client = authenticated.client();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let lost = Arc::new(Mutex::new(Vec::new()));
+    let losing = Arc::clone(&lost);
+    client.services().on_dropped(Arc::new(move |_, failure| {
+        locked(&losing).push(failure.map_or(Value::Null, |failure| json!(failure.code().get())));
+    }));
+
+    let ran = async {
+        let options = RequestOptions::default();
+        let who = (&authenticated.procedures.whoami, Value::Null);
+        equal(
+            &authenticated.answer(who.clone(), &options).await?,
+            &json!(person),
+        )?;
+        let registration = subscribed(&authenticated, (&heard, None)).await?;
+        authenticated
+            .answer(
+                (&authenticated.procedures.tick, json!({"value": 1})),
+                &options,
+            )
+            .await?;
+        heard_reaching(&heard, &[json!(1)]).await?;
+
+        rest(Duration::from_millis(10_500)).await;
+        hold(requested.load(Ordering::Relaxed) > 1, || {
+            "the client renews its session".to_owned()
+        })?;
+        authenticated
+            .answer(
+                (&authenticated.procedures.tick, json!({"value": 2})),
+                &options,
+            )
+            .await?;
+        heard_reaching(&heard, &[json!(1), json!(2)]).await?;
+        authenticated
+            .answer(
+                (
+                    &authenticated.procedures.end_session,
+                    json!({
+                        "issuer": "https://access.interop.bead.example",
+                        "sub": person,
+                    }),
+                ),
+                &options,
+            )
+            .await?;
+        heard_reaching(&lost, &[json!(ProtocolCode::SESSION_REQUIRED.get().get())]).await?;
+        drop(registration);
+
+        let asks = requested.load(Ordering::Relaxed);
+        client
+            .reconnect(&TransportClientReconnectOptions::default())
+            .map_err(|error| error.to_string())?
+            .await
+            .map_err(|error| error.to_string())?;
+        equal(&authenticated.answer(who, &options).await?, &json!(person))?;
+        hold(requested.load(Ordering::Relaxed) > asks, || {
+            "the client authenticates again".to_owned()
+        })
+    }
+    .await;
+    let disposed = authenticated.connected.dispose().await;
+
+    ran.and(disposed)
 }
 
 async fn session(case: &Case) -> Result<(), String> {

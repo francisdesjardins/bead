@@ -1,0 +1,957 @@
+//! The session a connection authenticated: what its end takes with it, when its function is told that
+//! a kept token will not do, and what its gauges count (spec 13.6, 13.13, 13.14).
+
+use core::sync::atomic::{AtomicUsize, Ordering};
+use core::time::Duration;
+use std::sync::{Arc, Mutex};
+
+use bytes::Bytes;
+
+use tokio::sync::Notify;
+
+use crate::client::ClientOptions;
+use crate::credentials::authenticating::AccessTokenProvider;
+use crate::credentials::{AccessTokenVerifier, Credentials};
+use crate::envelope::constants::{ProcedureKind, ProtocolCode};
+use crate::envelope::payloads::TextCodec;
+use crate::failures::errors::CallError;
+use crate::failures::failure::Failure;
+use crate::router::client::{RouterClient, RouterClientOptions};
+use crate::router::types::{
+    RequestCredential, ResolvedRequestOptions, RouterRequest, SessionIdentifier, Subscriber,
+};
+use crate::runtime::clock::SharedClock;
+use crate::server::ServerOptions;
+use crate::service::identity::Procedure;
+use crate::service::manager::{
+    NotificationDependencies, NotificationResolverDependencies, Notifier, NotifyOptions,
+    RegistrationOptions, RequestDependencies, RequestOptions, RequestResolverDependencies,
+    Response,
+};
+use crate::testing::SteppingClock;
+use crate::testing::instants::new_year;
+use crate::testing::pair::{Pair, PairOptions, echo};
+use crate::testing::scripted::ScriptedClient;
+use crate::transport::{
+    RouterClientTransport, TransportClientDisconnectOptions, TransportClientReconnectOptions,
+};
+
+const ISSUER: &str = "https://issuer.example";
+
+type Told = Arc<Mutex<Vec<String>>>;
+
+struct Feed {
+    pair: Pair,
+    notifier: Notifier<TextCodec>,
+    released: Arc<Notify>,
+    heard: Told,
+}
+
+fn feed() -> Procedure {
+    Procedure {
+        service_id: 1,
+        procedure_id: 7,
+        procedure_name: "feed".to_owned(),
+        procedure_kind: Some(ProcedureKind::Notifies),
+        ..echo()
+    }
+}
+
+fn whoami() -> Procedure {
+    Procedure {
+        service_id: 1,
+        procedure_id: 2,
+        procedure_name: "whoami".to_owned(),
+        ..echo()
+    }
+}
+
+fn sub_of(session: Option<&Arc<crate::router::types::CallSession>>) -> String {
+    session.map_or_else(
+        || "nobody".to_owned(),
+        |session| {
+            session.data.as_ref().map_or_else(
+                || "no data".to_owned(),
+                |data| data["sub"].as_str().unwrap_or("?").to_owned(),
+            )
+        },
+    )
+}
+
+// what the verifier of the token `slow` waits for
+static SLOW: Notify = Notify::const_new();
+
+// a pair whose verifier takes a token for its `sub`, ten minutes from `new_year`'s wall reading
+async fn fed(provider: impl Into<Option<AccessTokenProvider>>, waits: bool) -> Feed {
+    let mut client = ClientOptions::default();
+    let mut credentials = Credentials::default();
+    let mut server = ServerOptions::default();
+    let mut options = PairOptions::default();
+    let start = crate::runtime::clock::milliseconds_since_epoch(new_year()) / 1000;
+
+    client.access_token = provider.into();
+    credentials.audiences = vec!["api".to_owned()];
+    credentials.verify_access_token = Some(AccessTokenVerifier::new(move |token, _signal| {
+        let (sub, end) = token.split_once('.').map_or_else(
+            || (token.clone(), 600),
+            |(sub, end)| (sub.to_owned(), end.parse::<i64>().unwrap()),
+        );
+
+        async move {
+            if sub == "slow" {
+                SLOW.notified().await;
+            }
+            if sub == "fault-secret-opaque" {
+                return Err("the verifier failed".into());
+            }
+            let sub = if sub == "slow" || sub == "ada-secret-opaque" {
+                "ada".to_owned()
+            } else {
+                sub
+            };
+            Ok((!sub.starts_with("refused")).then(|| {
+                serde_json::json!({ "aud": "api", "exp": start.saturating_add(end), "iss": ISSUER, "sub": sub })
+            }))
+        }
+    }));
+    server.credentials = Some(credentials);
+    options.client = Some(client);
+    options.server = Some(server);
+
+    let pair = Pair::connected(new_year(), &options).await.expect("a pair");
+    let released = Arc::new(Notify::new());
+    let releasing = Arc::clone(&released);
+    let heard: Told = Arc::default();
+    let hearing = Arc::clone(&heard);
+
+    pair.client
+        .services()
+        .on_dropped(Arc::new(move |_: &Procedure, failure: Option<&Failure>| {
+            hearing.lock().unwrap().push(format!(
+                "ended {}",
+                failure.map_or(0, |failure| failure.code().get())
+            ));
+        }));
+    pair.server
+        .services()
+        .get_request_resolver(
+            &whoami(),
+            RequestResolverDependencies::new(TextCodec, TextCodec),
+        )
+        .expect("made")
+        .on(Arc::new(|request, response: Response<TextCodec>| {
+            response.answer(sub_of(request.session.as_ref()))
+        }))
+        .expect("registered");
+
+    let notifier = pair
+        .server
+        .services()
+        .get_notification_resolver(
+            &feed(),
+            NotificationResolverDependencies::new(
+                RequestResolverDependencies::new(TextCodec, TextCodec),
+                TextCodec,
+            ),
+        )
+        .expect("made")
+        .on(Arc::new(move |_request, response: Response<TextCodec>| {
+            let releasing = Arc::clone(&releasing);
+
+            Box::pin(async move {
+                if waits {
+                    releasing.notified().await;
+                }
+
+                response.answer(String::new()).await
+            })
+        }))
+        .expect("registered");
+
+    Feed {
+        pair,
+        notifier,
+        released,
+        heard,
+    }
+}
+
+async fn settled(feed: &Feed) {
+    for _ in 0..8 {
+        feed.pair.clock.settle().await;
+    }
+}
+
+async fn ask(feed: &Feed) -> String {
+    let call = feed
+        .pair
+        .client
+        .services()
+        .get_request(&whoami(), RequestDependencies::new(TextCodec, TextCodec))
+        .expect("asked")
+        .call(String::new(), &RequestOptions::default())
+        .expect("a call");
+    let waiting = crate::testing::spawn(async move {
+        match call.await {
+            Ok(answer) => answer,
+            Err(CallError::Failure(failure)) => failure.code().to_string(),
+            Err(other) => other.to_string(),
+        }
+    });
+
+    settled(feed).await;
+
+    assert!(waiting.is_finished(), "a call that never settled");
+    waiting.await.expect("joined")
+}
+
+// registers the feed, its registration driven to its end apart
+fn register(feed_: &Feed) {
+    let heard = Arc::clone(&feed_.heard);
+    let registering = feed_
+        .pair
+        .client
+        .services()
+        .get_notification(
+            &feed(),
+            NotificationDependencies::new(
+                RequestDependencies::new(TextCodec, TextCodec),
+                TextCodec,
+            ),
+        )
+        .expect("made")
+        .register(
+            String::new(),
+            Arc::new(move |_| {
+                heard.lock().unwrap().push("heard".to_owned());
+                Box::pin(async { Ok(()) })
+            }),
+            &RegistrationOptions::default(),
+        );
+
+    drop(crate::testing::spawn(async move {
+        drop(registering.await);
+    }));
+}
+
+async fn tell(feed: &Feed) -> Vec<String> {
+    let read: Told = Arc::default();
+    let reading = Arc::clone(&read);
+    let options = NotifyOptions {
+        filter: Some(Arc::new(move |subscriber: &Subscriber| {
+            reading
+                .lock()
+                .unwrap()
+                .push(sub_of(subscriber.session.as_ref()));
+            true
+        })),
+        ..NotifyOptions::default()
+    };
+
+    feed.notifier.notify("one".to_owned(), &options).await;
+    settled(feed).await;
+
+    read.lock().unwrap().clone()
+}
+
+fn kept(token: &str) -> AccessTokenProvider {
+    let token = token.to_owned();
+
+    AccessTokenProvider::new(move |_| {
+        let token = token.clone();
+
+        async move { Ok(token) }
+    })
+}
+
+// writes what an ask was told, and gives how many asks there were
+fn counted((told, refresh): (&Mutex<Vec<bool>>, bool)) -> usize {
+    let mut told = told.lock().unwrap();
+
+    told.push(refresh);
+    told.len()
+}
+
+fn ada() -> SessionIdentifier {
+    SessionIdentifier::Sub {
+        issuer: ISSUER.to_owned(),
+        sub: "ada".to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn ends_behind_its_answer_what_a_call_subscribed_in_a_session_ended_since_another_opened_or_not()
+ {
+    for is_opened_anew in [false, true] {
+        let feed = fed(kept("ada"), true).await;
+
+        assert_eq!(ask(&feed).await, "ada");
+        register(&feed);
+        settled(&feed).await;
+
+        let ending = feed.pair.server.router().end_session(ada());
+
+        settled(&feed).await;
+        ending.await;
+
+        if is_opened_anew {
+            assert_eq!(ask(&feed).await, "32");
+            assert_eq!(ask(&feed).await, "ada");
+        }
+
+        feed.released.notify_one();
+        settled(&feed).await;
+
+        let read = tell(&feed).await;
+
+        assert_eq!(
+            (read, feed.heard.lock().unwrap().clone()),
+            (Vec::new(), vec!["ended 32".to_owned()]),
+            "another opened: {is_opened_anew}"
+        );
+    }
+}
+
+// spec 13.14.6
+#[tokio::test]
+async fn tells_its_function_again_that_a_kept_token_will_not_do_after_an_ask_that_gave_nothing() {
+    let (kept, is_away) = (
+        Arc::new(Mutex::new("refused".to_owned())),
+        Arc::new(Mutex::new(true)),
+    );
+    let feed = fed(
+        AccessTokenProvider::new(move |ask| {
+            let given = if !ask.refresh {
+                Ok(kept.lock().unwrap().clone())
+            } else if core::mem::take(&mut *is_away.lock().unwrap()) {
+                Err("the network blinked".into())
+            } else {
+                "ada".clone_into(&mut kept.lock().unwrap());
+                Ok("ada".to_owned())
+            };
+
+            async move { given }
+        }),
+        false,
+    )
+    .await;
+
+    let said = [ask(&feed).await, ask(&feed).await, ask(&feed).await];
+
+    assert_eq!(
+        (said[0].as_str(), said[2].as_str()),
+        ("32", "ada"),
+        "{said:?}"
+    );
+}
+
+#[tokio::test]
+async fn counts_the_timer_of_a_credentials_session_alone_as_timed() {
+    let feed = fed(kept("ada"), false).await;
+
+    assert_eq!(ask(&feed).await, "ada");
+
+    let gauges = feed.pair.server.gauges().await.expect("gauges");
+    let counts = &gauges.router.counts;
+
+    assert_eq!(
+        (
+            counts["authenticatedSessions"],
+            counts["credentialSessions"],
+            counts["timedCredentialSessions"]
+        ),
+        (1, 0, 0)
+    );
+}
+
+#[tokio::test]
+async fn ends_what_a_session_past_its_end_held_before_another_opens_its_timer_not_come() {
+    let given = Arc::new(Mutex::new("ada.600".to_owned()));
+    let giving = Arc::clone(&given);
+    let feed = fed(
+        AccessTokenProvider::new(move |_| {
+            let given = giving.lock().unwrap().clone();
+
+            async move { Ok(given) }
+        }),
+        false,
+    )
+    .await;
+
+    assert_eq!(ask(&feed).await, "ada");
+    register(&feed);
+    settled(&feed).await;
+    "ada.1300".clone_into(&mut given.lock().unwrap());
+    feed.pair.clock.wall_by(700_000);
+
+    assert_eq!(ask(&feed).await, "32");
+    assert_eq!(ask(&feed).await, "ada");
+
+    let read = tell(&feed).await;
+
+    assert_eq!(
+        (read, feed.heard.lock().unwrap().clone()),
+        (Vec::new(), vec!["ended 32".to_owned()])
+    );
+}
+
+fn authenticate_procedure() -> Procedure {
+    Procedure {
+        service_id: 0,
+        procedure_id: 1,
+        service_revision: 1,
+        procedure_name: "authenticate".to_owned(),
+        maximum_payload_bytes: Some(65_535),
+        ..echo()
+    }
+}
+
+fn authenticates(feed: &Feed, token: &str) -> tokio::task::JoinHandle<u32> {
+    let mut options = ResolvedRequestOptions::new(Duration::from_secs(5));
+    options.credential = Some(RequestCredential::None);
+    let call = feed
+        .pair
+        .client
+        .router()
+        .request(
+            Bytes::from(format!("Bearer {token}")),
+            RouterRequest::new(authenticate_procedure(), &options),
+        )
+        .expect("a call");
+
+    crate::testing::spawn(async move {
+        let answer = call.await.expect("answered");
+        u32::from_be_bytes(answer.payload[..].try_into().expect("four bytes"))
+    })
+}
+
+#[tokio::test]
+async fn opens_no_session_for_an_authentication_overtaken_whose_connection_s_session_ended_since() {
+    let feed = fed(None, false).await;
+    let slow = authenticates(&feed, "slow");
+    settled(&feed).await;
+    let fast = authenticates(&feed, "ada");
+    settled(&feed).await;
+    assert!(fast.await.unwrap() > 0);
+    feed.pair.server.router().end_session(ada()).await;
+    settled(&feed).await;
+    SLOW.notify_one();
+    settled(&feed).await;
+    assert_eq!(slow.await.unwrap(), 0);
+    let gauges = feed.pair.server.gauges().await.expect("gauges");
+    assert_eq!(gauges.router.counts["authenticatedSessions"], 0);
+    register(&feed);
+    settled(&feed).await;
+    assert_eq!(tell(&feed).await, vec!["nobody".to_owned()]);
+}
+
+#[tokio::test]
+async fn tells_its_function_again_that_a_kept_token_will_not_do_after_an_ask_that_outlasted_its_time()
+ {
+    let told: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let telling = Arc::clone(&told);
+    let release = Arc::new(Notify::new());
+    let releasing = Arc::clone(&release);
+    // ! it reads no signal, and settles long after its ten seconds
+    let feed = fed(
+        AccessTokenProvider::new(move |ask| {
+            let waits = counted((&telling, ask.refresh)) == 2;
+            let releasing = Arc::clone(&releasing);
+            async move {
+                if waits {
+                    releasing.notified().await;
+                }
+                Ok(if ask.refresh && !waits {
+                    "ada"
+                } else {
+                    "refused"
+                }
+                .to_owned())
+            }
+        }),
+        false,
+    )
+    .await;
+
+    ask(&feed).await;
+
+    let call = feed
+        .pair
+        .client
+        .services()
+        .get_request(&whoami(), RequestDependencies::new(TextCodec, TextCodec))
+        .expect("asked")
+        .call(String::new(), &RequestOptions::default())
+        .expect("a call");
+    let under = crate::testing::spawn(call);
+
+    settled(&feed).await;
+    feed.pair.clock.advance(Duration::from_secs(10)).await;
+    settled(&feed).await;
+    assert!(matches!(under.await.unwrap(), Err(CallError::TimedOut(_))));
+    release.notify_one();
+    settled(&feed).await;
+
+    assert_eq!(ask(&feed).await, "ada");
+    assert_eq!(*told.lock().unwrap(), [false, true, true]);
+}
+
+#[tokio::test]
+async fn tells_no_ask_so_within_the_minute_for_one_not_told_so_that_throws() {
+    let told: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let telling = Arc::clone(&told);
+    let feed = fed(
+        AccessTokenProvider::new(move |ask| {
+            let throws = counted((&telling, ask.refresh)) == 3;
+            async move {
+                if throws {
+                    Err("blink".into())
+                } else {
+                    Ok("refused".to_owned())
+                }
+            }
+        }),
+        false,
+    )
+    .await;
+    let mut said = Vec::new();
+    for _ in 0..5 {
+        said.push(ask(&feed).await);
+    }
+    assert_eq!(
+        *told.lock().unwrap(),
+        [false, true, false, false, false],
+        "{said:?}"
+    );
+}
+
+#[tokio::test]
+async fn tells_no_ask_so_within_the_minute_of_one_its_connection_closed_under() {
+    let told: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let telling = Arc::clone(&told);
+    let release = Arc::new(Notify::new());
+    let releasing = Arc::clone(&release);
+    let feed = fed(
+        AccessTokenProvider::new(move |ask| {
+            let waits = counted((&telling, ask.refresh)) == 2;
+            let releasing = Arc::clone(&releasing);
+            async move {
+                if waits {
+                    releasing.notified().await;
+                }
+                Ok("refused".to_owned())
+            }
+        }),
+        false,
+    )
+    .await;
+    ask(&feed).await;
+    let call = feed
+        .pair
+        .client
+        .services()
+        .get_request(&whoami(), RequestDependencies::new(TextCodec, TextCodec))
+        .expect("asked")
+        .call(String::new(), &RequestOptions::default())
+        .expect("a call");
+    let under = crate::testing::spawn(async move {
+        drop(call.await);
+    });
+    settled(&feed).await;
+    let again = crate::testing::spawn({
+        let transport = feed
+            .pair
+            .client
+            .reconnect(&TransportClientReconnectOptions::default());
+        async move {
+            drop(transport.unwrap().await);
+        }
+    });
+    settled(&feed).await;
+    release.notify_one();
+    settled(&feed).await;
+    again.await.unwrap();
+    under.await.unwrap();
+    ask(&feed).await;
+    ask(&feed).await;
+    assert_eq!(*told.lock().unwrap(), [false, true, false, false]);
+}
+
+fn counted_provider(count: &Arc<AtomicUsize>, token: Option<&str>) -> AccessTokenProvider {
+    let count = Arc::clone(count);
+    let token = token.map(str::to_owned);
+
+    AccessTokenProvider::new(move |_| {
+        count.fetch_add(1, Ordering::Relaxed);
+        let token = token.clone();
+
+        async move { Ok(token) }
+    })
+}
+
+async fn reconnect(feed: &Feed) {
+    let reconnecting = feed
+        .pair
+        .client
+        .reconnect(&TransportClientReconnectOptions::default())
+        .unwrap();
+    let reconnecting = crate::testing::spawn(reconnecting);
+    settled(feed).await;
+    reconnecting.await.unwrap().unwrap();
+}
+
+fn sent_request(feed: &Feed, options: &ResolvedRequestOptions) -> crate::router::server::Call {
+    feed.pair
+        .client
+        .router()
+        .request(Bytes::new(), RouterRequest::new(whoami(), options))
+        .unwrap()
+}
+
+async fn publicly(feed: &Feed) -> String {
+    let mut options = ResolvedRequestOptions::new(Duration::from_secs(5));
+    options.credential = Some(RequestCredential::None);
+    let result = crate::testing::spawn(sent_request(feed, &options));
+    settled(feed).await;
+
+    String::from_utf8(result.await.unwrap().unwrap().payload.to_vec()).unwrap()
+}
+
+// spec 13.14
+#[tokio::test]
+async fn carries_its_token_in_no_event_no_trace_and_no_report() {
+    let tokens = Arc::new(Mutex::new(std::collections::VecDeque::from([
+        "refused-secret-opaque",
+        "fault-secret-opaque",
+        "ada-secret-opaque",
+    ])));
+    let feed = fed(
+        AccessTokenProvider::new(move |_| {
+            let token = tokens.lock().unwrap().pop_front().unwrap().to_owned();
+
+            async move { Ok(token) }
+        }),
+        false,
+    )
+    .await;
+    let observed: Told = Arc::default();
+
+    let hearing = Arc::clone(&observed);
+    feed.pair
+        .client
+        .router()
+        .on_debug(Arc::new(move |_, value| {
+            hearing.lock().unwrap().push(format!("{value:?}"));
+        }));
+    let hearing = Arc::clone(&observed);
+    feed.pair.client.router().on_error(Arc::new(move |error| {
+        hearing.lock().unwrap().push(error.to_string());
+    }));
+    let hearing = Arc::clone(&observed);
+    feed.pair
+        .server
+        .router()
+        .on_debug(Arc::new(move |_, value| {
+            hearing.lock().unwrap().push(format!("{value:?}"));
+        }));
+    let hearing = Arc::clone(&observed);
+    feed.pair
+        .server
+        .router()
+        .on_error(Arc::new(move |error, _| {
+            hearing.lock().unwrap().push(error.to_string());
+        }));
+    let hearing = Arc::clone(&observed);
+    feed.pair
+        .server
+        .router()
+        .on_access_refused(Arc::new(move |refusal| {
+            hearing.lock().unwrap().push(format!("{refusal:?}"));
+        }));
+
+    assert_eq!(ask(&feed).await, "32");
+    assert_eq!(
+        ask(&feed).await,
+        ProtocolCode::PROCEDURE_FAILED.get().to_string()
+    );
+    assert_eq!(ask(&feed).await, "ada");
+    let observed = observed.lock().unwrap().clone();
+    assert_ne!(observed, Vec::<String>::new());
+    assert!(
+        observed
+            .iter()
+            .all(|entry| !entry.contains("-secret-opaque"))
+    );
+}
+
+// spec 13.14.1
+#[tokio::test]
+async fn presents_its_connections_session_for_a_call_that_gives_no_credential_and_what_it_gives_for_any_other()
+ {
+    let supplied = Arc::new(Notify::new());
+    let supplying = Arc::clone(&supplied);
+    let feed = fed(
+        AccessTokenProvider::new(move |_| {
+            let supplying = Arc::clone(&supplying);
+
+            async move {
+                supplying.notified().await;
+                Ok("ada".to_owned())
+            }
+        }),
+        false,
+    )
+    .await;
+    let waiting = crate::testing::spawn(sent_request(
+        &feed,
+        &ResolvedRequestOptions::new(Duration::from_secs(5)),
+    ));
+    settled(&feed).await;
+
+    assert_eq!(publicly(&feed).await, "nobody");
+    supplied.notify_one();
+    settled(&feed).await;
+    assert_eq!(
+        waiting.await.unwrap().unwrap().payload,
+        Bytes::from_static(b"ada")
+    );
+    assert_eq!(publicly(&feed).await, "ada");
+}
+
+// spec 13.14.2
+#[tokio::test]
+async fn holds_a_call_until_its_connection_authenticated_within_its_own_timeout_and_its_own_signal_then_sends_it_once()
+ {
+    let supplied = Arc::new(Notify::new());
+    let supplying = Arc::clone(&supplied);
+    let asks = Arc::new(AtomicUsize::new(0));
+    let asking = Arc::clone(&asks);
+    let feed = fed(
+        AccessTokenProvider::new(move |_| {
+            asking.fetch_add(1, Ordering::Relaxed);
+            let supplying = Arc::clone(&supplying);
+
+            async move {
+                supplying.notified().await;
+                Ok("ada".to_owned())
+            }
+        }),
+        false,
+    )
+    .await;
+    let waiting = crate::testing::spawn(sent_request(
+        &feed,
+        &ResolvedRequestOptions::new(Duration::from_secs(5)),
+    ));
+    let timing_out = crate::testing::spawn(sent_request(
+        &feed,
+        &ResolvedRequestOptions::new(Duration::from_millis(200)),
+    ));
+    let signal = tokio_util::sync::CancellationToken::new();
+    let mut options = ResolvedRequestOptions::new(Duration::from_secs(5));
+    options.signal = Some(signal.clone());
+    let cancelling = crate::testing::spawn(sent_request(&feed, &options));
+    settled(&feed).await;
+
+    feed.pair.clock.advance(Duration::from_millis(199)).await;
+    assert!(!timing_out.is_finished());
+    signal.cancel();
+    settled(&feed).await;
+    assert!(matches!(
+        cancelling.await.unwrap(),
+        Err(CallError::Cancelled(_))
+    ));
+    feed.pair.clock.advance(Duration::from_millis(1)).await;
+    settled(&feed).await;
+    assert!(matches!(
+        timing_out.await.unwrap(),
+        Err(CallError::TimedOut(_))
+    ));
+    supplied.notify_one();
+    settled(&feed).await;
+
+    assert_eq!(
+        waiting.await.unwrap().unwrap().payload,
+        Bytes::from_static(b"ada")
+    );
+    assert_eq!(asks.load(Ordering::Relaxed), 1);
+    feed.pair.clock.advance(Duration::from_secs(14)).await;
+}
+
+// spec 13.14.3
+#[tokio::test]
+async fn asks_its_function_at_the_first_call_alone_at_no_connect_no_reconnection_and_on_no_connection_that_is_not_open()
+ {
+    let asks = Arc::new(AtomicUsize::new(0));
+    let feed = fed(counted_provider(&asks, Some("ada")), false).await;
+
+    feed.pair.clock.advance(Duration::from_secs(64)).await;
+    reconnect(&feed).await;
+    feed.pair.clock.advance(Duration::from_secs(64)).await;
+    assert_eq!(asks.load(Ordering::Relaxed), 0);
+    assert_eq!(ask(&feed).await, "ada");
+
+    let disconnect = feed
+        .pair
+        .transport
+        .disconnect(&TransportClientDisconnectOptions::default())
+        .unwrap();
+    let disconnect = crate::testing::spawn(disconnect);
+    settled(&feed).await;
+    disconnect.await.unwrap();
+    let closed = crate::testing::spawn(sent_request(
+        &feed,
+        &ResolvedRequestOptions::new(Duration::from_secs(5)),
+    ));
+    settled(&feed).await;
+    let refused = closed.await.unwrap().unwrap_err();
+    assert!(matches!(
+        refused,
+        CallError::Disconnected(_) | CallError::ReadyState(_)
+    ));
+    feed.pair.clock.advance(Duration::from_secs(64)).await;
+    assert_eq!(asks.load(Ordering::Relaxed), 1);
+}
+
+// spec 13.14.4
+#[tokio::test]
+async fn sends_no_call_again_that_its_server_refused_as_its_session_ended_and_authenticates_before_the_next()
+ {
+    let asks = Arc::new(AtomicUsize::new(0));
+    let asking = Arc::clone(&asks);
+    let feed = fed(
+        AccessTokenProvider::new(move |_| {
+            let first = asking.fetch_add(1, Ordering::Relaxed) == 0;
+
+            async move { Ok(if first { "ada.600" } else { "ada.1300" }.to_owned()) }
+        }),
+        false,
+    )
+    .await;
+
+    assert_eq!(ask(&feed).await, "ada");
+    feed.pair.clock.wall_by(700_000);
+    assert_eq!(ask(&feed).await, "32");
+    assert_eq!(asks.load(Ordering::Relaxed), 1);
+    assert_eq!(ask(&feed).await, "ada");
+    assert_eq!(asks.load(Ordering::Relaxed), 2);
+}
+
+// spec 13.14.5
+#[tokio::test]
+async fn asks_again_five_minutes_before_the_end_or_halfway_to_it_where_that_is_later() {
+    for (token, renew) in [("ada.3600", 3_300_000_u64), ("ada.240", 120_000)] {
+        let asks = Arc::new(AtomicUsize::new(0));
+        let feed = fed(counted_provider(&asks, Some(token)), false).await;
+
+        assert_eq!(ask(&feed).await, "ada");
+        feed.pair
+            .clock
+            .advance(Duration::from_millis(renew.saturating_sub(1)))
+            .await;
+        settled(&feed).await;
+        assert_eq!(asks.load(Ordering::Relaxed), 1);
+        feed.pair.clock.advance(Duration::from_millis(1)).await;
+        settled(&feed).await;
+        assert_eq!(asks.load(Ordering::Relaxed), 2);
+    }
+}
+
+// spec 13.14.7
+#[tokio::test]
+async fn leaves_its_connection_anonymous_when_its_function_gives_none_and_asks_again_on_the_next_connection()
+ {
+    let asks = Arc::new(AtomicUsize::new(0));
+    let feed = fed(counted_provider(&asks, None), false).await;
+
+    assert_eq!(ask(&feed).await, "nobody");
+    feed.pair.clock.advance(Duration::from_secs(64)).await;
+    assert_eq!(ask(&feed).await, "nobody");
+    assert_eq!(asks.load(Ordering::Relaxed), 1);
+    reconnect(&feed).await;
+    assert_eq!(ask(&feed).await, "nobody");
+    assert_eq!(asks.load(Ordering::Relaxed), 2);
+}
+
+// spec 13.14.8
+#[tokio::test]
+async fn lets_its_connection_go_as_lost_for_anothers_token_and_for_a_function_that_gives_none_any_more()
+ {
+    for substitute in [Some("grace"), None] {
+        let token = Arc::new(Mutex::new(Some("ada")));
+        let given = Arc::clone(&token);
+        let feed = fed(
+            AccessTokenProvider::new(move |_| {
+                let given = *given.lock().unwrap();
+
+                async move { Ok(given.map(str::to_owned)) }
+            }),
+            false,
+        )
+        .await;
+
+        assert_eq!(ask(&feed).await, "ada");
+        *token.lock().unwrap() = substitute;
+        feed.pair.server.router().end_session(ada()).await;
+        assert_eq!(ask(&feed).await, "32");
+        ask(&feed).await;
+        settled(&feed).await;
+        assert!(!feed.pair.transport.is_open());
+
+        reconnect(&feed).await;
+        assert_eq!(ask(&feed).await, substitute.unwrap_or("nobody"));
+    }
+}
+
+// spec 13.14.9
+#[tokio::test]
+async fn asks_for_no_token_over_a_transport_that_leaves_the_machine_in_the_clear() {
+    let clock = SteppingClock::new(new_year());
+    let timing: SharedClock = Arc::<SteppingClock>::clone(&clock);
+    let transport = ScriptedClient::new(timing);
+    transport.secure(false);
+    let connected: Arc<dyn RouterClientTransport> = Arc::<ScriptedClient>::clone(&transport);
+    let asks = Arc::new(AtomicUsize::new(0));
+    let options = RouterClientOptions {
+        access_token: Some(counted_provider(&asks, Some("ada"))),
+        ..RouterClientOptions::default()
+    };
+    let client = RouterClient::new(connected, &options).unwrap();
+
+    let request = client
+        .request(
+            Bytes::new(),
+            RouterRequest::new(
+                whoami(),
+                &ResolvedRequestOptions::new(Duration::from_secs(5)),
+            ),
+        )
+        .unwrap();
+    let result = crate::testing::spawn(request);
+    clock.settle().await;
+    assert!(
+        matches!(result.await.unwrap(), Err(CallError::Failure(failure)) if failure.code() == ProtocolCode::DESTINATION_UNREACHABLE.get())
+    );
+    clock.advance(Duration::from_secs(14)).await;
+    assert_eq!(asks.load(Ordering::Relaxed), 0);
+    let none: [crate::router::types::TransportMessage; 0] = [];
+    assert_eq!(transport.sent(), none);
+}
+
+#[tokio::test]
+async fn refuses_an_access_tokens_function_beside_a_default_credential() {
+    let clock = SteppingClock::new(new_year());
+    let timing: SharedClock = clock;
+    let transport = ScriptedClient::new(timing);
+    let options = RouterClientOptions {
+        access_token: Some(kept("ada")),
+        credential: Some(RequestCredential::Jwt("a.b.c".to_owned())),
+        ..RouterClientOptions::default()
+    };
+
+    let refused = RouterClient::new(transport, &options).err().unwrap();
+    assert_eq!(
+        refused.to_string(),
+        "a client is given an access_token or a default credential, never both"
+    );
+}

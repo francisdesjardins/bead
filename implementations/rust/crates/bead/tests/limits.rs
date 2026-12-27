@@ -108,7 +108,7 @@ fn given_of(entry: &Value) -> RouterLimitsOptions {
 #[expect(clippy::expect_used, reason = "the literal JWK is an object")]
 fn jwt() -> Credentials {
     let mut credentials = Credentials::default();
-    credentials.audience = Some("bead".to_owned());
+    credentials.audiences = vec!["bead".to_owned()];
     credentials.keys = vec![JwtKey {
         algorithm: JwtAlgorithm::Hs256,
         issuer: "https://issuer.example".to_owned(),

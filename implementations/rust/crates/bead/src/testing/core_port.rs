@@ -510,6 +510,7 @@ pub(crate) fn request_of(handle: &str) -> CoreRequest<State> {
         series: None,
         signal: None,
         transport_credential: None,
+        waits: None,
     }
 }
 

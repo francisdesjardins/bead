@@ -1549,6 +1549,8 @@ impl AnsweringCalls {
 #[derive(Debug, Default)]
 pub(crate) struct Announcements {
     announced: HashMap<ConnectionHandle, Option<SessionToken>>,
+    // the connection whose next answer announces, changed or not
+    again: Option<ConnectionHandle>,
 }
 
 /// What an announcement recorded, to undo should its answer not go out.
@@ -1583,7 +1585,7 @@ impl Announcements {
             Previous::Untold => current.is_none(),
         };
 
-        if is_unchanged {
+        if self.again.take().as_ref() != Some(handle) && is_unchanged {
             return None;
         }
 
@@ -1602,6 +1604,12 @@ impl Announcements {
                 previous,
             },
         ))
+    }
+
+    /// Has the answer about to go to `handle`, an authentication's, announce its session, changed or
+    /// not: over HTTP an older answer's NONE may come after it (spec 13.3, 15.5).
+    pub(crate) fn again(&mut self, handle: &ConnectionHandle) {
+        self.again = Some(Arc::clone(handle));
     }
 
     /// Undoes what an announcement recorded, unless something since recorded over it or forgot it.

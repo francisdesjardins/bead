@@ -67,12 +67,13 @@ pub use client::{Client, ClientOptions};
 pub use credentials::admissions::{
     BeforeRequest, require_credential, require_session, share_leg_b_session,
 };
+pub use credentials::authenticating::{AccessTokenAsk, AccessTokenProvider};
 pub use credentials::jwt_verifier::{JwtAlgorithm, JwtKey};
 pub use credentials::session_manager::{Session, SessionEvent, SessionManagerOptions};
 pub use credentials::session_token::{SessionToken, SessionTokenDrawError};
 pub use credentials::{
-    Credentials, ElsewhereSession, ElsewhereVerdict, ElsewhereVerifier, JwtKeySet, JwtSetKey,
-    KeySetAnswer, KeySetAsk,
+    AccessTokenVerifier, Credentials, ElsewhereSession, ElsewhereVerdict, ElsewhereVerifier,
+    JwtKeySet, JwtSetKey, KeySetAnswer, KeySetAsk,
 };
 pub use debug::metrics::{
     METRICS_CONTENT_TYPE, METRICS_REGISTRY_DEFAULTS, MetricsExposition, MetricsRegistry,
