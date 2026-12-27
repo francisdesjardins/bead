@@ -1113,34 +1113,162 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
 
     // spec 13.14.5
     [Fact]
-    public async Task Reports_a_timer_its_clock_refuses_and_authenticates_at_the_first_call_past_the_end()
+    public Task Reports_a_timer_its_clock_refuses_and_authenticates_at_the_first_call_past_the_end()
+    {
+        return CallAfterRefusedRenewal(0);
+    }
+
+    // spec 13.14.4
+    [Fact]
+    public Task Counts_its_sessions_end_from_the_moment_its_request_left()
+    {
+        return CallAfterRefusedRenewal(300);
+    }
+
+    private async Task CallAfterRefusedRenewal(int answerDelay)
     {
         const string reason = "the clock refuses this renewal";
         var clock = new FakeTimeProvider();
         _clock.Source = clock;
-        var timing = new ShiftedClock { Source = clock, RefusedDelay = TimeSpan.FromSeconds(300) };
+        var timing = new ShiftedClock { Source = clock, RefusedDelay = TimeSpan.FromMilliseconds((600_000 - answerDelay) / 2) };
         var reports = new ConcurrentQueue<string>();
         _checked = new ConcurrentQueue<string>();
         var asks = 0;
+        var firstToken = answerDelay > 0 ? "slow" : "ada";
         await using var client = await Connected((_) =>
         {
-            Interlocked.Increment(ref asks);
-
-            return "ada";
+            return Interlocked.Increment(ref asks) == 1 ? firstToken : "ada";
         }, timing);
         client.Router.Error += (error) => { reports.Enqueue(error.Message); };
 
-        Assert.Equal("ada", await Ask(client));
+        var first = Ask(client);
+        if (answerDelay > 0)
+        {
+            await _subscribing.Task.WaitAsync(Patience, Cancelled);
+            clock.Advance(TimeSpan.FromMilliseconds(answerDelay));
+            _slow.SetResult();
+        }
+
+        Assert.Equal("ada", await first.WaitAsync(Patience, Cancelled));
         Assert.Equal([reason], reports.ToArray());
-        clock.Advance(TimeSpan.FromMilliseconds(599_999));
+        clock.Advance(TimeSpan.FromMilliseconds(599_999 - (answerDelay * 2)));
         Assert.Equal("ada", await Ask(client));
         Assert.Equal(1, asks);
-        Assert.Equal(["ada"], _checked.ToArray());
+        Assert.Equal([firstToken], _checked.ToArray());
         clock.Advance(TimeSpan.FromMilliseconds(2));
+        if (answerDelay > 0)
+        {
+            Assert.Equal(1, (await _server.Gauges()).Router.Counts["authenticatedSessions"]);
+        }
         Assert.Equal("ada", await Ask(client));
         Assert.Equal(2, asks);
-        Assert.Equal(["ada", "ada"], _checked.ToArray());
+        Assert.Equal([firstToken, "ada"], _checked.ToArray());
         Assert.True(client.Transport.IsOpen);
+    }
+
+    // debugging 9.6
+    [Theory]
+    [InlineData("throws", "error")]
+    [InlineData("refused", "SESSION_REQUIRED")]
+    [InlineData("fault.ignored", "PROCEDURE_FAILED")]
+    [InlineData("waits", "timeout")]
+    public async Task Counts_a_call_that_waited_by_how_its_wait_ended_debugging_9_6(string token, string status)
+    {
+        var clock = new FakeTimeProvider();
+        var registry = new MetricsRegistry();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var client = await Connected(clock, new ClientOptions
+        {
+            MetricsRegistry = registry,
+            AccessToken = (_) =>
+            {
+                if (token == "throws")
+                {
+                    throw new IOException("the issuer did not answer");
+                }
+
+                started.TrySetResult();
+
+                return token == "waits" ? new ValueTask<string?>(release.Task) : ValueTask.FromResult<string?>(token);
+            },
+        });
+        var request = client.Services.GetRequest(WhoAmI, new RequestDependencies<string, string> { Serializer = Utf8 });
+        var call = request("", new RequestOptions { Timeout = TimeSpan.FromSeconds(20) });
+
+        try
+        {
+            if (token == "waits")
+            {
+                await started.Task.WaitAsync(Patience, Cancelled);
+                clock.Advance(TimeSpan.FromSeconds(10));
+            }
+
+            Assert.Same(call, await Task.WhenAny(call, Task.Delay(Patience, Cancelled)));
+            await Assert.ThrowsAnyAsync<Exception>(() => { return call; });
+            var labels = $"rpc_method=\"1/whoami\",error_type=\"{status}\",rpc_status_code=\"{status}\"";
+            var samples = MetricsTests.CountsOf(registry);
+            Assert.Contains($"bead_client_call_handled_total{{{labels}}} 1", samples);
+            Assert.Contains($"rpc_client_call_duration_seconds_count{{rpc_system_name=\"bead\",{labels}}} 1", samples);
+            Assert.True(client.Transport.IsOpen);
+        }
+        finally
+        {
+            release.TrySetResult("ada");
+        }
+    }
+
+    // spec 13.14.6
+    [Fact]
+    public async Task Asks_one_at_a_time_outside_its_applications_call()
+    {
+        var clock = new FakeTimeProvider();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var seen = new ConcurrentQueue<bool>();
+        var callingThread = 0;
+        var calls = 0;
+        var firstSettled = false;
+        await using var client = await Connected(clock, new ClientOptions
+        {
+            AccessToken = async (_) =>
+            {
+                seen.Enqueue(Environment.CurrentManagedThreadId == Volatile.Read(ref callingThread));
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    started.SetResult();
+                    await released.Task;
+                    Volatile.Write(ref firstSettled, true);
+                }
+                else
+                {
+                    Assert.True(Volatile.Read(ref firstSettled));
+                }
+
+                return "ada";
+            },
+        });
+        var request = client.Services.GetRequest(WhoAmI, new RequestDependencies<string, string> { Serializer = Utf8 });
+
+        Volatile.Write(ref callingThread, Environment.CurrentManagedThreadId);
+        var first = request("", null);
+        Volatile.Write(ref callingThread, 0);
+        try
+        {
+            await started.Task.WaitAsync(Patience, Cancelled);
+            Assert.Equal([false], seen.ToArray());
+            await client.Transport.Reconnect();
+            await Assert.ThrowsAsync<DisconnectException>(() => { return first.WaitAsync(Patience, Cancelled); });
+            var next = request("", null);
+            Assert.Equal([false], seen.ToArray());
+            released.SetResult();
+            Assert.Equal("ada", await next.WaitAsync(Patience, Cancelled));
+            Assert.Equal([false, false], seen.ToArray());
+        }
+        finally
+        {
+            released.TrySetResult();
+        }
     }
 
     // spec 13.14.7

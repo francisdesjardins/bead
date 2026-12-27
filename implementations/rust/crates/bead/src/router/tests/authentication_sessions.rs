@@ -1740,7 +1740,7 @@ async fn asks_again_after_an_ask_that_failed_or_gave_the_token_in_force_and_time
 const REFUSED_RENEWAL: &str = "the clock refuses this renewal";
 
 #[derive(Debug)]
-struct RefusingRenewalClock(Arc<SteppingClock>);
+struct RefusingRenewalClock(Arc<SteppingClock>, Duration);
 
 impl Clock for RefusingRenewalClock {
     fn monotonic(&self) -> Duration {
@@ -1756,7 +1756,7 @@ impl Clock for RefusingRenewalClock {
         schedule: Schedule,
         callback: TimerCallback,
     ) -> Result<Arc<dyn Timer>, ProgrammerError> {
-        if schedule == Schedule::Once(Duration::from_secs(300)) {
+        if schedule == Schedule::Once(self.1) {
             return Err(ProgrammerError::new(REFUSED_RENEWAL));
         }
 
@@ -1771,24 +1771,47 @@ impl Clock for RefusingRenewalClock {
 // spec 13.14.5
 #[tokio::test]
 async fn reports_a_timer_its_clock_refuses_and_authenticates_at_the_first_call_past_the_end() {
+    call_after_refused_renewal(Duration::ZERO).await;
+}
+
+// spec 13.14.4
+#[tokio::test]
+async fn counts_its_sessions_end_from_the_moment_its_request_left() {
+    call_after_refused_renewal(Duration::from_millis(300)).await;
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the two deadline cases share one scripted clock and its assertions"
+)]
+async fn call_after_refused_renewal(answer_delay: Duration) {
     use crate::client::Client;
     use crate::memory::{
         MemoryTransportClient, MemoryTransportClientConnectOptions, MemoryTransportClientOptions,
     };
 
     let checked: Told = Arc::default();
+    let gate = (!answer_delay.is_zero()).then(|| Arc::new(VerifierGate::default()));
+    let renewal = Duration::from_secs(600)
+        .saturating_sub(answer_delay)
+        .checked_div(2)
+        .unwrap();
     let feed = fed_with_options(
         None,
         false,
         &FeedOptions {
             checked: Some(Arc::clone(&checked)),
+            verifier_gate: gate.clone(),
             ..FeedOptions::default()
         },
     )
     .await;
     let transport = Arc::new(
         MemoryTransportClient::new(&MemoryTransportClientOptions {
-            clock: Some(Arc::new(RefusingRenewalClock(Arc::clone(&feed.pair.clock)))),
+            clock: Some(Arc::new(RefusingRenewalClock(
+                Arc::clone(&feed.pair.clock),
+                renewal,
+            ))),
         })
         .unwrap(),
     );
@@ -1823,9 +1846,19 @@ async fn reports_a_timer_its_clock_refuses_and_authenticates_at_the_first_call_p
         .unwrap();
     let ask = || who.call(String::new(), &RequestOptions::default()).unwrap();
 
-    assert_eq!(
-        crate::testing::patience(Duration::from_secs(1), ask())
+    let first = crate::testing::spawn(ask());
+    if let Some(gate) = &gate {
+        settled(&feed).await;
+        crate::testing::patience(Duration::from_secs(1), gate.entered.notified())
             .await
+            .unwrap();
+        feed.pair.clock.advance(answer_delay).await;
+        gate.release.notify_one();
+    }
+    assert_eq!(
+        crate::testing::patience(Duration::from_secs(1), first)
+            .await
+            .unwrap()
             .unwrap()
             .unwrap(),
         "ada"
@@ -1841,7 +1874,7 @@ async fn reports_a_timer_its_clock_refuses_and_authenticates_at_the_first_call_p
     assert_eq!(reports.lock().unwrap().len(), 1);
     feed.pair
         .clock
-        .advance(Duration::from_millis(599_999))
+        .advance(Duration::from_millis(599_999).saturating_sub(answer_delay.saturating_mul(2)))
         .await;
     assert_eq!(
         crate::testing::patience(Duration::from_secs(1), ask())
@@ -1853,6 +1886,13 @@ async fn reports_a_timer_its_clock_refuses_and_authenticates_at_the_first_call_p
     assert_eq!(asks.load(Ordering::Relaxed), 1);
     assert_eq!(*checked.lock().unwrap(), ["ada.600"]);
     feed.pair.clock.advance(Duration::from_millis(2)).await;
+    if let Some(gate) = &gate {
+        assert_eq!(
+            feed.pair.server.gauges().await.unwrap().router.counts["authenticatedSessions"],
+            1
+        );
+        gate.release.notify_one();
+    }
     assert_eq!(
         crate::testing::patience(Duration::from_secs(1), ask())
             .await
@@ -1864,6 +1904,141 @@ async fn reports_a_timer_its_clock_refuses_and_authenticates_at_the_first_call_p
     assert_eq!(*checked.lock().unwrap(), ["ada.600", "ada.1200"]);
     assert!(transport.is_open());
     client.dispose().await.unwrap();
+}
+
+// debugging 9.6
+#[tokio::test]
+async fn counts_a_call_that_waited_by_how_its_wait_ended_debugging_9_6() {
+    for (token, status) in [
+        ("throws", "error"),
+        ("refused", "SESSION_REQUIRED"),
+        ("fault-secret-opaque", "PROCEDURE_FAILED"),
+        ("waits", "timeout"),
+    ] {
+        let registry = MetricsRegistry::new(&MetricsRegistryOptions::default()).unwrap();
+        let release = Arc::new(Notify::new());
+        let releasing = Arc::clone(&release);
+        let feed = fed_with_options(
+            AccessTokenProvider::new(move |_| {
+                let releasing = Arc::clone(&releasing);
+
+                async move {
+                    if token == "throws" {
+                        return Err("the issuer did not answer".into());
+                    }
+                    if token == "waits" {
+                        releasing.notified().await;
+                        return Ok("ada".to_owned());
+                    }
+
+                    Ok(token.to_owned())
+                }
+            }),
+            false,
+            &FeedOptions {
+                registry: Some(registry.clone()),
+                ..FeedOptions::default()
+            },
+        )
+        .await;
+        let request = feed
+            .pair
+            .client
+            .services()
+            .get_request(&whoami(), RequestDependencies::new(TextCodec, TextCodec))
+            .unwrap();
+        let call = crate::testing::spawn(
+            request
+                .call(
+                    String::new(),
+                    &RequestOptions {
+                        timeout: Some(Duration::from_secs(20)),
+                        ..RequestOptions::default()
+                    },
+                )
+                .unwrap(),
+        );
+        settled(&feed).await;
+        if token == "waits" {
+            feed.pair.clock.advance(Duration::from_secs(10)).await;
+            settled(&feed).await;
+        }
+
+        assert!(call.is_finished());
+        call.await.unwrap().expect_err("the call is refused");
+        let labels =
+            format!("rpc_method=\"1/whoami\",error_type=\"{status}\",rpc_status_code=\"{status}\"");
+        let exposition = registry.exposition().text;
+        assert!(exposition.contains(&format!("bead_client_call_handled_total{{{labels}}} 1\n")));
+        assert!(exposition.contains(&format!(
+            "rpc_client_call_duration_seconds_count{{rpc_system_name=\"bead\",{labels}}} 1\n"
+        )));
+        assert!(feed.pair.transport.is_open());
+        release.notify_one();
+        settled(&feed).await;
+    }
+}
+
+// spec 13.14.6
+#[tokio::test]
+async fn asks_one_at_a_time_outside_its_applications_call() {
+    use core::sync::atomic::AtomicBool;
+
+    let calling = Arc::new(AtomicBool::new(false));
+    let inside = Arc::clone(&calling);
+    let first_settled = Arc::new(AtomicBool::new(false));
+    let settling = Arc::clone(&first_settled);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let asking = Arc::clone(&calls);
+    let released = Arc::new(Notify::new());
+    let releasing = Arc::clone(&released);
+    let feed = fed(
+        AccessTokenProvider::new(move |_| {
+            assert!(!inside.load(Ordering::Relaxed));
+            let first = asking.fetch_add(1, Ordering::Relaxed) == 0;
+            let releasing = Arc::clone(&releasing);
+            let settling = Arc::clone(&settling);
+
+            async move {
+                if first {
+                    releasing.notified().await;
+                    settling.store(true, Ordering::Relaxed);
+                } else {
+                    assert!(settling.load(Ordering::Relaxed));
+                }
+
+                Ok("ada".to_owned())
+            }
+        }),
+        false,
+    )
+    .await;
+    let options = ResolvedRequestOptions::new(Duration::from_secs(5));
+
+    calling.store(true, Ordering::Relaxed);
+    let first = sent_request(&feed, &options);
+    calling.store(false, Ordering::Relaxed);
+    let first = crate::testing::spawn(first);
+    settled(&feed).await;
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    reconnect(&feed).await;
+    assert!(matches!(
+        first.await.unwrap(),
+        Err(CallError::Disconnected(_))
+    ));
+
+    let next = crate::testing::spawn(sent_request(&feed, &options));
+    settled(&feed).await;
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    released.notify_one();
+    settled(&feed).await;
+
+    assert!(next.is_finished());
+    assert_eq!(
+        next.await.unwrap().unwrap().payload,
+        Bytes::from_static(b"ada")
+    );
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
 }
 
 // spec 13.14.7
@@ -1921,7 +2096,9 @@ async fn asks_for_no_token_over_a_transport_that_leaves_the_machine_in_the_clear
     transport.secure(false);
     let connected: Arc<dyn RouterClientTransport> = Arc::<ScriptedClient>::clone(&transport);
     let asks = Arc::new(AtomicUsize::new(0));
+    let registry = MetricsRegistry::new(&MetricsRegistryOptions::default()).unwrap();
     let options = RouterClientOptions {
+        metrics_registry: Some(registry.clone()),
         access_token: Some(counted_provider(&asks, Some("ada"))),
         ..RouterClientOptions::default()
     };
@@ -1930,10 +2107,13 @@ async fn asks_for_no_token_over_a_transport_that_leaves_the_machine_in_the_clear
     let request = client
         .request(
             Bytes::new(),
-            RouterRequest::new(
-                whoami(),
-                &ResolvedRequestOptions::new(Duration::from_secs(5)),
-            ),
+            RouterRequest {
+                series: client.declare_requester(&whoami()).unwrap(),
+                ..RouterRequest::new(
+                    whoami(),
+                    &ResolvedRequestOptions::new(Duration::from_secs(5)),
+                )
+            },
         )
         .unwrap();
     let result = crate::testing::spawn(request);
@@ -1945,6 +2125,10 @@ async fn asks_for_no_token_over_a_transport_that_leaves_the_machine_in_the_clear
     assert_eq!(asks.load(Ordering::Relaxed), 0);
     let none: [crate::router::types::TransportMessage; 0] = [];
     assert_eq!(transport.sent(), none);
+    assert!(registry.exposition().text.lines().any(|line| {
+        line.starts_with("bead_client_call_handled_total{")
+            && line.ends_with("error_type=\"DESTINATION_UNREACHABLE\",rpc_status_code=\"DESTINATION_UNREACHABLE\"} 1")
+    }));
 }
 
 // spec 13.13.4
@@ -2005,6 +2189,178 @@ async fn fails_an_authentication_answered_what_is_no_time_left() {
             if reason.to_string() == "an authentication was answered what is no time left"));
         assert_eq!(transport.sent().len(), 1, "{}", vector["name"]);
     }
+}
+
+struct ScriptedAuthentication {
+    clock: Arc<SteppingClock>,
+    transport: Arc<ScriptedClient>,
+    client: RouterClient,
+    asks: Arc<AtomicUsize>,
+    read: usize,
+}
+
+impl ScriptedAuthentication {
+    fn new() -> Self {
+        let clock = SteppingClock::new(new_year());
+        let transport = ScriptedClient::new(Arc::<SteppingClock>::clone(&clock));
+        let asks = Arc::new(AtomicUsize::new(0));
+        let asking = Arc::clone(&asks);
+        let client = RouterClient::new(
+            Arc::<ScriptedClient>::clone(&transport),
+            &RouterClientOptions {
+                access_token: Some(AccessTokenProvider::new(move |_| {
+                    let index = asking.fetch_add(1, Ordering::Relaxed);
+
+                    async move { Ok(format!("person-{index}")) }
+                })),
+                ..RouterClientOptions::default()
+            },
+        )
+        .unwrap();
+
+        Self {
+            clock,
+            transport,
+            client,
+            asks,
+            read: 0,
+        }
+    }
+
+    fn request(&self, credential: Option<RequestCredential>) -> crate::router::server::Call {
+        let mut options = ResolvedRequestOptions::new(Duration::from_secs(20));
+        options.credential = credential;
+        self.client
+            .request(Bytes::new(), RouterRequest::new(whoami(), &options))
+            .unwrap()
+    }
+
+    async fn next(&mut self) -> crate::envelope::RequestHeader {
+        self.clock.settle().await;
+        let sent = self.transport.envelopes();
+        let crate::envelope::Envelope::Request { header, .. } = &sent[self.read] else {
+            panic!("a request");
+        };
+        self.read = self.read.saturating_add(1);
+
+        header.clone()
+    }
+
+    async fn authenticate_with(&mut self, (credential, left): (crate::envelope::Credential, u32)) {
+        use crate::envelope::{Envelope, ResultHeader};
+
+        let header = self.next().await;
+        assert_eq!((header.service_id, header.procedure_id), (0, 1));
+        self.transport.deliver(&Envelope::Result {
+            header: ResultHeader {
+                call_id: header.call_id,
+                total: None,
+                credential: Some(credential),
+            },
+            payload: Bytes::copy_from_slice(&left.to_be_bytes()),
+        });
+    }
+
+    async fn answered(
+        call: crate::router::server::Call,
+    ) -> Result<crate::router::types::RouterResult, CallError> {
+        crate::testing::patience(Duration::from_secs(1), call)
+            .await
+            .expect("answered")
+    }
+}
+
+// spec 13.3
+#[tokio::test]
+async fn takes_its_session_again_from_an_authentication_answered_after_an_older_none() {
+    use crate::envelope::Credential;
+
+    let mut scripted = ScriptedAuthentication::new();
+    let older = scripted.request(Some(RequestCredential::None));
+    let earlier = scripted.next().await;
+    let first = scripted.request(None);
+    let session = Credential::Opaque(super::token());
+    scripted.authenticate_with((session.clone(), 60_000)).await;
+    let first_call = scripted.next().await;
+    assert_eq!(first_call.credential, Some(session.clone()));
+    scripted
+        .transport
+        .deliver(&super::result_of(first_call.call_id, None));
+    ScriptedAuthentication::answered(first).await.unwrap();
+    scripted
+        .transport
+        .deliver(&super::result_of(earlier.call_id, Some(Credential::None)));
+    ScriptedAuthentication::answered(older).await.unwrap();
+
+    let renewed = scripted.request(None);
+    scripted.authenticate_with((session.clone(), 60_000)).await;
+    let mut calls = core::iter::once(renewed);
+    for _ in 0..3 {
+        let call = calls.next().unwrap_or_else(|| scripted.request(None));
+        let header = scripted.next().await;
+        assert_eq!(header.credential, Some(session.clone()));
+        scripted
+            .transport
+            .deliver(&super::result_of(header.call_id, None));
+        ScriptedAuthentication::answered(call).await.unwrap();
+    }
+    assert_eq!(scripted.asks.load(Ordering::Relaxed), 2);
+}
+
+// spec 13.14.4
+#[tokio::test]
+async fn ends_its_session_at_the_refusal_of_a_call_that_presented_it_and_at_none_of_an_older_one() {
+    use crate::credentials::session_token::SessionToken;
+    use crate::envelope::Credential;
+
+    let mut scripted = ScriptedAuthentication::new();
+    let old = scripted.request(None);
+    let session = Credential::Opaque(super::token());
+    let renewed = Credential::Opaque(SessionToken::new([2; 16]).unwrap());
+    scripted.authenticate_with((session.clone(), 10_000)).await;
+    let earlier = scripted.next().await;
+    assert_eq!(earlier.credential, Some(session));
+    scripted.clock.advance(Duration::from_secs(5)).await;
+    scripted.authenticate_with((renewed.clone(), 60_000)).await;
+    scripted.transport.deliver(&super::failure_of(
+        earlier.call_id,
+        (ProtocolCode::SESSION_REQUIRED, None),
+    ));
+    assert!(
+        matches!(ScriptedAuthentication::answered(old).await, Err(CallError::Failure(failure))
+        if failure.code() == ProtocolCode::SESSION_REQUIRED.get())
+    );
+
+    let next = scripted.request(None);
+    let header = scripted.next().await;
+    assert_eq!(header.credential, Some(renewed.clone()));
+    scripted
+        .transport
+        .deliver(&super::result_of(header.call_id, None));
+    ScriptedAuthentication::answered(next).await.unwrap();
+    scripted.clock.advance(Duration::from_secs(14)).await;
+    assert_eq!(scripted.asks.load(Ordering::Relaxed), 2);
+
+    let current = scripted.request(None);
+    let current_header = scripted.next().await;
+    assert_eq!(current_header.credential, Some(renewed.clone()));
+    scripted.transport.deliver(&super::failure_of(
+        current_header.call_id,
+        (ProtocolCode::SESSION_REQUIRED, None),
+    ));
+    assert!(
+        matches!(ScriptedAuthentication::answered(current).await, Err(CallError::Failure(failure))
+        if failure.code() == ProtocolCode::SESSION_REQUIRED.get())
+    );
+    let resumed = scripted.request(None);
+    scripted.authenticate_with((renewed.clone(), 60_000)).await;
+    let resumed_header = scripted.next().await;
+    assert_eq!(resumed_header.credential, Some(renewed));
+    scripted
+        .transport
+        .deliver(&super::result_of(resumed_header.call_id, None));
+    ScriptedAuthentication::answered(resumed).await.unwrap();
+    assert_eq!(scripted.asks.load(Ordering::Relaxed), 3);
 }
 
 #[tokio::test]

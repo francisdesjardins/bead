@@ -1111,8 +1111,10 @@ test('asks again after an ask that failed or gave the token in force, and times 
   expect(client.transport.isOpen()).toBe(true);
 });
 
-test('reports a timer its clock refuses, and authenticates at the first call past the end (spec 13.14.5)', async () => {
-  const clock = createTestClock();
+const callAfterRefusedRenewal = async (answerDelay: number): Promise<void> => {
+  const clock = createTestClock(0);
+  const verifying = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
   const set = clock.setTimeout;
   const reason = new Error('the clock refuses this renewal');
   const reported: unknown[] = [];
@@ -1133,6 +1135,12 @@ test('reports a timer its clock refuses, and authenticates at the first call pas
     },
     clock,
     {
+      beforeVerified: async () => {
+        if (checked === 1 && answerDelay > 0) {
+          verifying.resolve();
+          await release.promise;
+        }
+      },
       onVerify: () => {
         checked += 1;
       },
@@ -1145,17 +1153,127 @@ test('reports a timer its clock refuses, and authenticates at the first call pas
     reported.push(error);
   });
 
-  expect(await pair.ask()).toBe('ada');
+  const first = pair.ask();
+  if (answerDelay > 0) {
+    await verifying.promise;
+    await clock.tickAsync(answerDelay);
+    release.resolve();
+  }
+  expect(await first).toBe('ada');
   expect(reported).toEqual([reason]);
-  await clock.tickAsync(599_999);
+  await clock.tickAsync(599_999 - answerDelay);
   expect(await pair.ask()).toBe('ada');
   expect(asks).toBe(1);
   expect(checked).toBe(1);
   await clock.tickAsync(2);
+  if (answerDelay > 0) {
+    expect(pair.server.gauges().router.counts['authenticatedSessions']).toBe(1);
+  }
   expect(await pair.ask()).toBe('ada');
   expect(asks).toBe(2);
   expect(checked).toBe(2);
   expect(client.transport.isOpen()).toBe(true);
+};
+
+test('reports a timer its clock refuses, and authenticates at the first call past the end (spec 13.14.5)', async () => {
+  await callAfterRefusedRenewal(0);
+});
+
+test("counts its session's end from the moment its request left (spec 13.14.4)", async () => {
+  await callAfterRefusedRenewal(300);
+});
+
+test('counts a call that waited by how its wait ended (debugging 9.6)', async () => {
+  for (const [token, status] of [
+    ['throws', 'error'],
+    ['refused', 'SESSION_REQUIRED'],
+    ['fault.ignored', 'PROCEDURE_FAILED'],
+    ['waits', 'timeout'],
+  ] as const) {
+    const clock = createTestClock();
+    const registry = createMetricsRegistry();
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<string>();
+    const pair = await fed(
+      () => {
+        if (token === 'throws') {
+          throw new Error('the issuer did not answer');
+        }
+
+        started.resolve();
+
+        return token === 'waits' ? release.promise : token;
+      },
+      clock,
+      { metricsRegistry: registry }
+    );
+    await using client = pair.client;
+    await using _server = pair.server;
+    const request = client.services.getRequest(WHOAMI, { serializer: text });
+    const refused = expect(request('', { timeout: 20_000 })).rejects.toThrow();
+
+    try {
+      if (token === 'waits') {
+        await started.promise;
+        await clock.tickAsync(10_000);
+      }
+
+      await refused;
+      const labels =
+        'rpc_method="1/whoami",error_type="' + status + '",rpc_status_code="' + status + '"';
+      const exposition = registry.exposition().text;
+      expect(exposition).toContain('bead_client_call_handled_total{' + labels + '} 1\n');
+      expect(exposition).toContain(
+        'rpc_client_call_duration_seconds_count{rpc_system_name="bead",' + labels + '} 1\n'
+      );
+      expect(client.transport.isOpen()).toBe(true);
+    } finally {
+      release.resolve('ada');
+    }
+  }
+});
+
+test("asks one at a time, outside its application's call (spec 13.14.6)", async () => {
+  const clock = createTestClock();
+  const started = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  const seen: boolean[] = [];
+  let calling = false;
+  let firstSettled = false;
+  const pair = await fed(async () => {
+    seen.push(calling);
+    if (seen.length === 1) {
+      started.resolve();
+      await released.promise;
+      firstSettled = true;
+    } else {
+      expect(firstSettled).toBe(true);
+    }
+
+    return 'ada';
+  }, clock);
+  await using client = pair.client;
+  await using _server = pair.server;
+  const request = client.services.getRequest(WHOAMI, { serializer: text });
+
+  calling = true;
+  const first = request('');
+  calling = false;
+  const closed = expect(first).rejects.toThrow();
+  try {
+    await started.promise;
+    expect(seen).toEqual([false]);
+    await client.reconnect();
+    await closed;
+    const next = request('');
+    await clock.tickAsync(0);
+    expect(seen).toEqual([false]);
+    released.resolve();
+    expect(await next).toBe('ada');
+    expect(seen).toEqual([false, false]);
+  } finally {
+    released.resolve();
+  }
 });
 
 test('leaves its connection anonymous when its function gives none, and asks again on the next connection (spec 13.14.7)', async () => {

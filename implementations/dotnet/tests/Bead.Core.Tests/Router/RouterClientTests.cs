@@ -2962,8 +2962,10 @@ public sealed partial class RouterClientTests
         var clock = new FakeTimeProvider();
         var transport = new ScriptedTransport { IsSecure = false, Clock = clock };
         var asks = 0;
+        var registry = new MetricsRegistry();
         using var client = new RouterClient(transport, new RouterClientOptions
         {
+            MetricsRegistry = registry,
             AccessToken = (_) =>
             {
                 Interlocked.Increment(ref asks);
@@ -2972,14 +2974,20 @@ public sealed partial class RouterClientTests
             },
         });
 
+        var series = client.DeclareRequester(Service);
         var refusal = await Assert.ThrowsAsync<FailureException>(async () =>
         {
-            await client.Request(ReadOnlyMemory<byte>.Empty, new RouterRequest(Service, new ResolvedRequestOptions { Timeout = TimeSpan.FromSeconds(5) }));
+            await client.Request(ReadOnlyMemory<byte>.Empty, new RouterRequest(Service, new ResolvedRequestOptions { Timeout = TimeSpan.FromSeconds(5) }) { Series = series });
         });
         Assert.Equal((ushort)ProtocolCode.DestinationUnreachable, refusal.Code);
         clock.Advance(TimeSpan.FromSeconds(14));
         Assert.Equal(0, asks);
         Assert.Empty(transport.Sent);
+        Assert.Contains(MetricsTests.CountsOf(registry), (line) =>
+        {
+            return line.StartsWith("bead_client_call_handled_total{", StringComparison.Ordinal)
+                && line.EndsWith("error_type=\"DESTINATION_UNREACHABLE\",rpc_status_code=\"DESTINATION_UNREACHABLE\"} 1", StringComparison.Ordinal);
+        });
     }
 
     // spec 13.13.4
@@ -3023,6 +3031,160 @@ public sealed partial class RouterClientTests
             });
             Assert.Equal("an authentication was answered what is no time left", refused.Message);
             Assert.Single(scripted.Transport.Sent);
+        }
+    }
+
+    // spec 13.3
+    [Fact]
+    public async Task Takes_its_session_again_from_an_authentication_answered_after_an_older_NONE()
+    {
+        using var scripted = new ScriptedAuthentication();
+        var older = scripted.Request(Credential.None);
+        var earlier = await scripted.Next();
+        var first = scripted.Request();
+        await scripted.AuthenticateWith(Token);
+        var firstCall = await scripted.Next();
+        Assert.Equal(Credential.Opaque(Token), firstCall.Credential);
+        scripted.Transport.Deliver(ResultOf(firstCall.CallId));
+        await first.WaitAsync(Patience, Cancelled);
+        scripted.Transport.Deliver(ResultOf(earlier.CallId, Credential.None));
+        await older.WaitAsync(Patience, Cancelled);
+
+        var renewed = scripted.Request();
+        await scripted.AuthenticateWith(Token);
+        for (var index = 0; index < 3; index++)
+        {
+            var call = index == 0 ? renewed : scripted.Request();
+            var header = await scripted.Next();
+            Assert.Equal(Credential.Opaque(Token), header.Credential);
+            scripted.Transport.Deliver(ResultOf(header.CallId));
+            await call.WaitAsync(Patience, Cancelled);
+        }
+
+        Assert.Equal(2, scripted.Asks);
+    }
+
+    // spec 13.14.4
+    [Fact]
+    public async Task Ends_its_session_at_the_refusal_of_a_call_that_presented_it_and_at_none_of_an_older_one()
+    {
+        using var scripted = new ScriptedAuthentication();
+        var old = scripted.Request();
+        await scripted.AuthenticateWith(Token, 10_000);
+        var earlier = await scripted.Next();
+        Assert.Equal(Credential.Opaque(Token), earlier.Credential);
+        scripted.Clock.Advance(TimeSpan.FromSeconds(5));
+        await scripted.AuthenticateWith(OtherToken);
+        scripted.Transport.Deliver(FailureOf(earlier.CallId, ProtocolCode.SessionRequired));
+        await Refused(old);
+
+        var next = scripted.Request();
+        var header = await scripted.Next();
+        Assert.Equal(Credential.Opaque(OtherToken), header.Credential);
+        scripted.Transport.Deliver(ResultOf(header.CallId));
+        await next.WaitAsync(Patience, Cancelled);
+        scripted.Clock.Advance(TimeSpan.FromSeconds(14));
+        await scripted.Settle();
+        Assert.Equal(2, scripted.Asks);
+
+        var current = scripted.Request();
+        var currentHeader = await scripted.Next();
+        Assert.Equal(Credential.Opaque(OtherToken), currentHeader.Credential);
+        scripted.Transport.Deliver(FailureOf(currentHeader.CallId, ProtocolCode.SessionRequired));
+        await Refused(current);
+        var resumed = scripted.Request();
+        await scripted.AuthenticateWith(OtherToken);
+        var resumedHeader = await scripted.Next();
+        Assert.Equal(Credential.Opaque(OtherToken), resumedHeader.Credential);
+        scripted.Transport.Deliver(ResultOf(resumedHeader.CallId));
+        await resumed.WaitAsync(Patience, Cancelled);
+        Assert.Equal(3, scripted.Asks);
+
+        static async Task Refused(Task<RouterResult> call)
+        {
+            var refusal = await Assert.ThrowsAsync<FailureException>(() => { return call.WaitAsync(Patience, Cancelled); });
+            Assert.Equal((ushort)ProtocolCode.SessionRequired, refusal.Code);
+        }
+    }
+
+    private sealed class ScriptedAuthentication : IDisposable
+    {
+        private readonly System.Threading.Channels.Channel<RequestHeader> _requests =
+            System.Threading.Channels.Channel.CreateUnbounded<RequestHeader>();
+        private readonly ScriptedRouter _scripted;
+        private int _asks;
+
+        public ScriptedAuthentication()
+        {
+            _scripted = new ScriptedRouter(new RouterClientOptions
+            {
+                AccessToken = (_) =>
+                {
+                    return ValueTask.FromResult<string?>($"person-{Interlocked.Increment(ref _asks)}");
+                },
+                Clock = Clock,
+            });
+            _scripted.Router.Debug += (direction, envelope) =>
+            {
+                if (direction == DebugDirection.Tx && envelope.Header is RequestHeader header)
+                {
+                    _requests.Writer.TryWrite(header);
+                }
+            };
+        }
+
+        public int Asks
+        {
+            get
+            {
+                return Volatile.Read(ref _asks);
+            }
+        }
+
+        public FakeTimeProvider Clock { get; } = new();
+
+        public ScriptedTransport Transport
+        {
+            get
+            {
+                return _scripted.Transport;
+            }
+        }
+
+        public Task<RouterResult> Request(Credential? credential = null)
+        {
+            return _scripted.Router.Request(
+                ReadOnlyMemory<byte>.Empty,
+                new RouterRequest(Service, new ResolvedRequestOptions { Credential = credential, Timeout = TimeSpan.FromSeconds(20) }));
+        }
+
+        public async Task<RequestHeader> Next()
+        {
+            var traced = await _requests.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled);
+            await _scripted.Settle();
+
+            return Transport.Envelopes.Select((envelope) => { return envelope.Header; })
+                .OfType<RequestHeader>()
+                .Single((header) => { return header.CallId == traced.CallId; });
+        }
+
+        public Task Settle()
+        {
+            return _scripted.Settle();
+        }
+
+        public async Task AuthenticateWith(SessionToken announcement, uint left = 60_000)
+        {
+            var request = await Next();
+            Assert.Equal((0u, (ushort)1), (request.ServiceId, request.ProcedureId));
+            var payload = new byte[4];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(payload, left);
+            Transport.Deliver(new Envelope { Header = new ResultHeader { CallId = request.CallId, Credential = announcement }, Payload = payload });
+        }
+
+        public void Dispose()
+        {
+            _scripted.Dispose();
         }
     }
 

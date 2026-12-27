@@ -4906,7 +4906,9 @@ test('asks for no token over a transport that leaves the machine in the clear (s
   const clock = createTestClock();
   const { sent, transport } = createScriptedTransport({ clock, isSecure: false });
   let asks = 0;
+  const metricsRegistry = createMetricsRegistry();
   using client = createRouterClient(transport, {
+    metricsRegistry,
     accessToken: () => {
       asks += 1;
 
@@ -4914,14 +4916,18 @@ test('asks for no token over a transport that leaves the machine in the clear (s
     },
   });
 
+  const series = client.declareRequester(ECHO);
   await expect(
-    client.request(new Uint8Array(), { options: { timeout: 5_000 }, procedure: ECHO })
+    client.request(new Uint8Array(), { options: { timeout: 5_000 }, procedure: ECHO, series })
   ).rejects.toMatchObject({
     code: ProtocolCode.DESTINATION_UNREACHABLE,
   });
   await clock.tickAsync(14_000);
   expect(asks).toBe(0);
   expect(sent).toEqual([]);
+  expect(metricsRegistry.exposition().text).toContain(
+    'bead_client_call_handled_total{rpc_method="1/echo",error_type="DESTINATION_UNREACHABLE",rpc_status_code="DESTINATION_UNREACHABLE"} 1\n'
+  );
 });
 
 test('fails an authentication answered what is no time left (spec 13.13.4)', async () => {
@@ -4949,6 +4955,122 @@ test('fails an authentication answered what is no time left (spec 13.13.4)', asy
     await outcome;
     expect(sent, name).toHaveLength(1);
   }
+});
+
+const scriptAuthentication = () => {
+  const clock = createTestClock();
+  const { deliver, sent, transport } = createScriptedTransport({ clock });
+  let asks = 0;
+  let read = 0;
+  const client = createRouterClient(transport, {
+    accessToken: () => {
+      asks += 1;
+
+      return 'person-' + String(asks);
+    },
+  });
+
+  const next = async (): Promise<IRequestHeader> => {
+    await expect
+      .poll(() => {
+        return sent[read]?.kind;
+      })
+      .toBe(EnvelopeKind.REQUEST);
+    const envelope = sent[read];
+    read += 1;
+    if (envelope?.kind !== EnvelopeKind.REQUEST) {
+      throw new Error('no request was sent');
+    }
+
+    return envelope.header;
+  };
+
+  return {
+    authenticateWith: async (credential: Announcement, left = 60_000) => {
+      const header = await next();
+      expect(header).toMatchObject({ procedureId: 1, serviceId: 0 });
+      const payload = new Uint8Array(4);
+      new DataView(payload.buffer).setUint32(0, left);
+      deliver(resultOf(header.callId, { credential, payload }));
+    },
+    asks: () => {
+      return asks;
+    },
+    client,
+    clock,
+    deliver,
+    next,
+    request: (credential?: typeof ENDED) => {
+      return client.request(new Uint8Array(), {
+        options: { credential, timeout: 20_000 },
+        procedure: ECHO,
+      });
+    },
+  };
+};
+
+test('takes its session again from an authentication answered after an older NONE (spec 13.3)', async () => {
+  const scripted = scriptAuthentication();
+  using _client = scripted.client;
+  const older = scripted.request(ENDED);
+  const earlier = await scripted.next();
+  const first = scripted.request();
+  await scripted.authenticateWith(OPAQUE);
+  const firstCall = await scripted.next();
+  expect(firstCall.credential).toEqual(OPAQUE);
+  scripted.deliver(resultOf(firstCall.callId));
+  await first;
+  scripted.deliver(resultOf(earlier.callId, { credential: ENDED }));
+  await older;
+
+  const renewed = scripted.request();
+  await scripted.authenticateWith(OPAQUE);
+  for (const index of [0, 1, 2]) {
+    const call = index === 0 ? renewed : scripted.request();
+    const header = await scripted.next();
+    expect(header.credential).toEqual(OPAQUE);
+    scripted.deliver(resultOf(header.callId));
+    await call;
+  }
+  expect(scripted.asks()).toBe(2);
+});
+
+test('ends its session at the refusal of a call that presented it, and at none of an older one (spec 13.14.4)', async () => {
+  const scripted = scriptAuthentication();
+  using _client = scripted.client;
+  const old = expect(scripted.request()).rejects.toMatchObject({
+    code: ProtocolCode.SESSION_REQUIRED,
+  });
+  await scripted.authenticateWith(OPAQUE, 10_000);
+  const earlier = await scripted.next();
+  expect(earlier.credential).toEqual(OPAQUE);
+  await scripted.clock.tickAsync(5_000);
+  await scripted.authenticateWith(OTHER_OPAQUE);
+  scripted.deliver(sessionRequiredOf(earlier.callId));
+  await old;
+
+  const next = scripted.request();
+  const header = await scripted.next();
+  expect(header.credential).toEqual(OTHER_OPAQUE);
+  scripted.deliver(resultOf(header.callId));
+  await next;
+  await scripted.clock.tickAsync(14_000);
+  expect(scripted.asks()).toBe(2);
+
+  const current = expect(scripted.request()).rejects.toMatchObject({
+    code: ProtocolCode.SESSION_REQUIRED,
+  });
+  const currentHeader = await scripted.next();
+  expect(currentHeader.credential).toEqual(OTHER_OPAQUE);
+  scripted.deliver(sessionRequiredOf(currentHeader.callId));
+  await current;
+  const resumed = scripted.request();
+  await scripted.authenticateWith(OTHER_OPAQUE);
+  const resumedHeader = await scripted.next();
+  expect(resumedHeader.credential).toEqual(OTHER_OPAQUE);
+  scripted.deliver(resultOf(resumedHeader.callId));
+  await resumed;
+  expect(scripted.asks()).toBe(3);
 });
 
 test("refuses an access token's function beside a default credential", () => {
