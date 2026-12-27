@@ -553,20 +553,17 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
               : 'The result.',
             content,
           },
-          ...(open
-            ? {}
-            : {
-                '401': {
-                  description: 'SESSION_REQUIRED: a call its admission needs a credential for.',
-                  headers: {
-                    'WWW-Authenticate': {
-                      description: "The gateway's challenge (RFC 6750 §3).",
-                      schema: { type: 'string' },
-                    },
-                  },
-                  content: { [PROBLEM]: { schema: refOf('Problem') } },
-                },
-              }),
+          '401': {
+            description:
+              'SESSION_REQUIRED: a call that needs a session and has none, or a credential that does not hold.',
+            headers: {
+              'WWW-Authenticate': {
+                description: "The gateway's challenge (RFC 6750 §3).",
+                schema: { type: 'string' },
+              },
+            },
+            content: { [PROBLEM]: { schema: refOf('Problem') } },
+          },
           ...(procedure.request.message !== undefined && judged.has(procedure.request.message)
             ? {
                 '422': {

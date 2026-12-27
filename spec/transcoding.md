@@ -792,7 +792,8 @@ field of `LEGACY_REQUIRED` presence of its message is left to the body — or it
 its encoding's media type; its 200 is its result's schema, or its `response_body`
 field's, and, for a procedure that notifies, `text/event-stream` beside it, its events' schemas in
 `x-bead-events`; its `default` is a `Problem`, its 422 a `ValidationProblem` where its request holds
-rules, and its 401 carries `WWW-Authenticate` where its admission is not `none`.
+rules; its 401 carries `WWW-Authenticate`, since a credential that does not hold is refused whatever
+its admission (section 9.2, step 6, of `spec.md`).
 
 11.6. The document's one security scheme is its definitions', `{type: http, scheme: bearer}` where
 they give none; an operation whose admission is `none` takes it optionally, `[{}, <scheme>]`, since

@@ -7677,6 +7677,38 @@
       ]
     },
     {
+      "name": "a credential that does not hold, to a procedure that needs none: 401, invalid_token",
+      "clauses": [
+        "2.4",
+        "7.6.8",
+        "spec:9.2.6"
+      ],
+      "steps": [
+        {
+          "send": {
+            "head": "POST /api/Transcoding/echo HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/json\r\nauthorization: Bearer bad\r\ncontent-length: 2\r\nconnection: close\r\n\r\n",
+            "body": "7B 7D"
+          },
+          "on": "a"
+        },
+        {
+          "expect": {
+            "status": 401,
+            "fields": {
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff",
+              "vary": "Origin",
+              "content-type": "application/problem+json",
+              "bead-refusal": null,
+              "www-authenticate": "Bearer error=\"invalid_token\""
+            },
+            "body": "{\"code\":32,\"detail\":\"the credential does not hold\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+          },
+          "on": "a"
+        }
+      ]
+    },
+    {
       "name": "under bearer-jwt, a Bearer token is presented as a JWT, which a server without a verifier refuses",
       "clauses": [
         "2.4",
