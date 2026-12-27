@@ -468,10 +468,10 @@ has from 4.1.8 and 4.2.3, and EMQX and NanoMQ where their `deny_action` is `disc
 `ignore`. A link so closed takes every connection of its participant with it. A broker left so is
 still served: a start whose name it refuses fails by that word, and a started server's participant
 waits its reconnection's delay, a second at the least, before it links again (spec 15.21). One case
-is not: on a link that had published at QoS 0, or whose publication awaits its PUBACK, a DISCONNECT
-of 0x87 may refuse that publication, so the refused start settles started and the whole participant
-stays down, reporting the refusal at each link, until its application stops that server (spec
-15.27).
+is not: where the link had published at QoS 0 before that name's SUBSCRIBE, or a publication sent
+before it awaits its PUBACK, a DISCONNECT of 0x87 may refuse that publication. The refused start then
+settles started and the whole participant stays down, reporting the refusal at each link, until its
+application stops that server (spec 15.27).
 
 **Ahead**: an Authentication Method, MQTT 5's enhanced authentication (§4.12), and EMQX played
 beside Mosquitto by a weekly job, never by a push; Mosquitto under TLS played, a client certificate

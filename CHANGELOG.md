@@ -16,7 +16,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A server's start whose name its broker refuses fails on every side when that broker ends the link
   as well, as RabbitMQ does over MQTT 5 unless it is set to keep it. It could settle started,
   serving nobody. Over MQTT 5, a DISCONNECT of 0x87 refuses each name whose SUBACK has not come,
-  unless a publication, or the request the last answer refused, may be what it refuses.
+  unless a publication sent before its SUBSCRIBE, or the request the last answer refused, may be what
+  it refuses. It asks of the broker that it answer a SUBSCRIBE before it ends the link for a packet
+  sent behind it.
 - A broker participant whose reconnection brought a link that is lost before its `up`, or within a
   second of it, waits before it links again: a second, or its fixed delay where that is longer. A
   broker that ended each link was linked again without a wait. A participant's `tap` is told that
@@ -39,6 +41,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   longer fails. Its names are asked at the next link.
 - On the C# side, a stop called once an MQTT 5 broker's CONNACK is read sends its DISCONNECT, so that
   broker publishes no will.
+- On the C# side, over MQTT 5 and AMQP 1.0, a broker participant stopped and started again while its
+  adapter still tells the loss of its last link stays linked. It could stay down with nothing
+  reported, or fail that start. Its stop waits until that loss was told, `ConnectTimeout` at the most.
+- On the TypeScript and C# sides, a listener of an adapter's down that throws no longer keeps it from
+  the listeners behind it, a broker participant among them, which believed itself linked. What it
+  throws is dropped, as on the Rust side.
 - On the TypeScript side, a name refused as its group returns under `maximumConnections` is told as a
   `report` on the participant's trace.
 
