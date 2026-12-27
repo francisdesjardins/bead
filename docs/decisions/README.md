@@ -142,11 +142,6 @@ that meets the Tenth Man:
 - **a counted call's cost, measured**: a call counted against one not counted, on each side, a
   measure beside those the benches take
   ([0013](0013-every-language-debugs-alike-at-no-cost-when-off.md));
-- the registry's families under OpenTelemetry's own names and attributes for RPC, weighed by a
-  round of its own against Bead's text appended to an application's 0.0.4 scrape, where a name
-  the application also writes would split a family
-  ([0004](0004-one-behaviour-in-every-language.md)'s round on five clauses' words,
-  [0013](0013-every-language-debugs-alike-at-no-cost-when-off.md));
 - the form of a parcel event's `kind` for every byte spec 15.17 names no kind for, the advisory
   kinds included, in one notation, by a round of its own
   ([0013](0013-every-language-debugs-alike-at-no-cost-when-off.md),

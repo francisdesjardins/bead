@@ -1217,13 +1217,13 @@ Most series are at 0. These are the ones that counted something, and the notific
 to run:
 
 ```text
-bead_client_call_handled_total{service="1",procedure="promptOperator",type="command",outcome="result"} 2
-bead_notifications_sent_total{service="1",procedure="watchTelemetry",outcome="sent"} 25
-bead_server_call_handled_total{service="1",procedure="getStationStatus",type="request",outcome="result"} 2
-bead_server_call_handled_total{service="1",procedure="getStationStatus",type="request",outcome="failure",code="PAYLOAD_INVALID"} 2
-bead_server_call_handled_total{service="1",procedure="getStationStatus",type="request",outcome="failure",code="application"} 1
-bead_server_call_handled_total{service="1",procedure="watchTelemetry",type="request",outcome="result"} 2
-bead_server_call_handled_total{service="1",procedure="watchTelemetry",type="request",outcome="failure",code="PAYLOAD_INVALID"} 1
+bead_client_call_handled_total{rpc_method="1/promptOperator",rpc_status_code="OK"} 2
+bead_notifications_sent_total{rpc_method="1/watchTelemetry"} 25
+bead_server_call_handled_total{rpc_method="1/getStationStatus",rpc_status_code="OK"} 2
+bead_server_call_handled_total{rpc_method="1/getStationStatus",rpc_status_code="PAYLOAD_INVALID"} 2
+bead_server_call_handled_total{rpc_method="1/getStationStatus",rpc_status_code="application"} 1
+bead_server_call_handled_total{rpc_method="1/watchTelemetry",rpc_status_code="OK"} 2
+bead_server_call_handled_total{rpc_method="1/watchTelemetry",rpc_status_code="PAYLOAD_INVALID"} 1
 ```
 
 The commands the server made are under `bead_client_*`, since it was the caller. A sample that was replaced
