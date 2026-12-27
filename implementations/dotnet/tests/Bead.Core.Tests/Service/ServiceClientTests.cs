@@ -567,12 +567,12 @@ public sealed class ServiceClientTests
         })).Code);
         await loop.WhenIdle().WaitAsync(Patience, Cancelled);
 
-        Assert.Contains("bead_client_call_started_total{service=\"8\",procedure=\"echo\",type=\"request\"} 1\n", inItsTurn, StringComparison.Ordinal);
+        Assert.Contains("bead_client_call_started_total{rpc_method=\"8/echo\"} 1\n", inItsTurn, StringComparison.Ordinal);
         Assert.Contains(
-            "bead_client_call_handled_total{service=\"8\",procedure=\"echo\",type=\"request\",outcome=\"failure\",code=\"PAYLOAD_INVALID\"} 1\n",
+            "bead_client_call_handled_total{rpc_method=\"8/echo\",error_type=\"PAYLOAD_INVALID\",rpc_status_code=\"PAYLOAD_INVALID\"} 1\n",
             inItsTurn,
             StringComparison.Ordinal);
-        Assert.Contains("bead_client_call_duration_seconds_count{service=\"8\",procedure=\"echo\",type=\"request\"} 1\n", inItsTurn, StringComparison.Ordinal);
+        Assert.Contains("rpc_client_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"8/echo\",error_type=\"PAYLOAD_INVALID\",rpc_status_code=\"PAYLOAD_INVALID\"} 1\n", inItsTurn, StringComparison.Ordinal);
 
         // * its tx step told as it was refused, naming no call, then its failure
         Assert.Equal(2, steps.Count);

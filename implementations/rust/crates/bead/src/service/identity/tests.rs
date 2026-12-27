@@ -290,8 +290,13 @@ async fn a_refused_declaration_declares_nothing_its_registry_holding_no_series_o
     router
         .declare_requester(&echo())
         .expect("the address is free");
-    assert!(registry.exposition().text.lines().any(|line| line
-        == "bead_client_call_started_total{service=\"2\",procedure=\"echo\",type=\"request\"} 0"));
+    assert!(
+        registry
+            .exposition()
+            .text
+            .lines()
+            .any(|line| line == "bead_client_call_started_total{rpc_method=\"2/echo\"} 0")
+    );
     pair.client.dispose().await.expect("disposed");
     pair.server.dispose().await.expect("disposed");
 }

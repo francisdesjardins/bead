@@ -97,7 +97,7 @@ async fn subscribed_of_and_drop_give_each_subscription_answered_with_the_series_
             &crate::debug::metrics::MetricsRegistryOptions::default(),
         )
         .expect("a registry");
-        let role = registry.attach(crate::envelope::constants::RouterSide::Server);
+        let role = registry.attach();
         let mut series = Vec::new();
         for (id, name) in [(5, "held"), (6, "waiting"), (7, "established")] {
             let procedure = crate::service::identity::Procedure {

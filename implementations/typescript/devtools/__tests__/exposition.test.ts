@@ -4,7 +4,14 @@ import {
   createMetricsRegistry,
   type IMetricsRegistryInternal,
 } from '../../src/debug/metrics-registry';
-import { answeredOf, metricsOf, quantileOf, samplesOf } from '../exposition';
+import {
+  answeredOf,
+  isOfAnotherRelease,
+  methodOf,
+  metricsOf,
+  quantileOf,
+  samplesOf,
+} from '../exposition';
 
 // helpers
 
@@ -30,7 +37,7 @@ const STATS = Object.freeze({
 /** A server's registry that answered `read` three times, one of them refused, and notified. */
 const answeredExposition = (): string => {
   const registry = createMetricsRegistry() as IMetricsRegistryInternal;
-  const server = registry.attach('server');
+  const server = registry.attach();
   const read = server.declareResolver(READ, { notifies: false });
   const counter = server.declareResolver(COUNTER, { notifies: true });
   const stats = server.declareResolver(STATS, { notifies: false });
@@ -108,7 +115,7 @@ test.describe('metricsOf', () => {
         return procedure;
       })
     ).not.toContain('stats');
-    expect(read).toMatchObject({ count: 3, role: 'answered', started: 3, type: 'request' });
+    expect(read).toMatchObject({ count: 3, role: 'answered', started: 3 });
     expect(read?.outcomes.get('result')).toBe(2);
     expect(read?.outcomes.get('application')).toBe(1);
     expect(read?.sum).toBeCloseTo(0.003);
@@ -121,7 +128,7 @@ test.describe('metricsOf', () => {
     });
   });
 
-  test('sorts by procedure and by type, made before answered', () => {
+  test('sorts by procedure, made before answered', () => {
     const registry = createMetricsRegistry() as IMetricsRegistryInternal;
     const clock = Object.freeze({
       procedureId: 11,
@@ -130,17 +137,17 @@ test.describe('metricsOf', () => {
       serviceRevision: 1,
     });
 
-    const server = registry.attach('server');
+    const server = registry.attach();
 
-    registry.attach('client').declareRequester(READ);
+    registry.attach().declareRequester(READ);
     server.declareResolver(READ, { notifies: false });
     server.declareRequester(clock);
 
     expect(
-      metricsOf(registry.exposition().text, ['_OTHER']).map(({ procedure, role, type }) => {
-        return `${procedure} ${type} ${role}`;
+      metricsOf(registry.exposition().text, ['_OTHER']).map(({ procedure, role }) => {
+        return `${procedure} ${role}`;
       })
-    ).toEqual(['clock command made', 'read request made', 'read request answered']);
+    ).toEqual(['clock made', 'read made', 'read answered']);
   });
 });
 
@@ -153,4 +160,29 @@ test.describe('answeredOf', () => {
     expect(answered.median).toBeGreaterThan(0);
     expect(answeredOf([])).toEqual({ count: 0, mean: undefined, median: undefined });
   });
+});
+
+test("adds up the buckets of a procedure's calls however they ended, and names each end by its status", () => {
+  const row = metricsOf(answeredExposition(), []).find(({ procedure, role }) => {
+    return procedure === 'read' && role === 'answered';
+  });
+
+  expect(row?.buckets).toContainEqual([0.0005, 1]);
+  expect(row?.buckets).toContainEqual([0.001, 2]);
+  expect(row?.buckets).toContainEqual([0.0025, 3]);
+  expect(row?.outcomes.get('result')).toBe(2);
+  expect(row?.outcomes.get('application')).toBe(1);
+});
+
+test('reads a service and a procedure from a method at its first slash, and _OTHER whole', () => {
+  expect(methodOf('1/echo/again')).toEqual({ procedure: 'echo/again', service: '1' });
+  expect(methodOf('_OTHER')).toEqual({ procedure: '_OTHER', service: '_OTHER' });
+});
+
+test('tells the text of a registry of another release, whose series carry no rpc_method, and never an empty one', () => {
+  expect(isOfAnotherRelease('bead_server_call_started_total{service="1",procedure="read"} 1')).toBe(
+    true
+  );
+  expect(isOfAnotherRelease(answeredExposition())).toBe(false);
+  expect(isOfAnotherRelease('')).toBe(false);
 });

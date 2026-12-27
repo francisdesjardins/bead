@@ -10,7 +10,6 @@ use serde_json::json;
 
 use super::{MetricsRegistry, MetricsRegistryOptions};
 use crate::client::ClientOptions;
-use crate::envelope::constants::RouterSide;
 use crate::envelope::payloads::JsonCodec;
 use crate::server::ServerOptions;
 use crate::service::identity::Procedure;
@@ -66,7 +65,7 @@ async fn counts_during_the_writing_of_a_copied_exposition() {
 
     let registry = registry_of(None);
     let series = registry
-        .attach(RouterSide::Client)
+        .attach()
         .declare_requester(&echo_of_1())
         .expect("a procedure");
     let snapshot = registry.snapshot();
@@ -98,25 +97,26 @@ async fn counts_during_the_writing_of_a_copied_exposition() {
 
     count.await.expect("the counter settles");
     assert!(completed.is_ok(), "a count settles while the writer waits");
-    assert!(text.contains(
-        "bead_client_call_started_total{service=\"1\",procedure=\"echo\",type=\"request\"} 0\n"
-    ));
-    assert!(registry.exposition().text.contains(
-        "bead_client_call_started_total{service=\"1\",procedure=\"echo\",type=\"request\"} 1\n"
-    ));
+    assert!(text.contains("bead_client_call_started_total{rpc_method=\"1/echo\"} 0\n"));
+    assert!(
+        registry
+            .exposition()
+            .text
+            .contains("bead_client_call_started_total{rpc_method=\"1/echo\"} 1\n")
+    );
 }
 
 #[test]
 fn shares_notification_counts_across_repeated_declarations_and_keeps_another_procedure_separate() {
     let registry = registry_of(None);
     let first = registry
-        .attach(RouterSide::Server)
+        .attach()
         .declare_resolver(&echo_of_1(), true)
         .expect("a resolver")
         .notifying
         .expect("a notifying series");
     let second = registry
-        .attach(RouterSide::Server)
+        .attach()
         .declare_resolver(
             &Procedure {
                 service_revision: 2,
@@ -128,7 +128,7 @@ fn shares_notification_counts_across_repeated_declarations_and_keeps_another_pro
         .notifying
         .expect("a notifying series");
     let other = registry
-        .attach(RouterSide::Server)
+        .attach()
         .declare_resolver(&named((2, "other")), true)
         .expect("another resolver")
         .notifying
@@ -148,40 +148,57 @@ fn shares_notification_counts_across_repeated_declarations_and_keeps_another_pro
             .filter(|line| line.starts_with("bead_notifications_sent_total{"))
             .collect::<Vec<_>>(),
         [
-            "bead_notifications_sent_total{service=\"1\",procedure=\"echo\",outcome=\"sent\"} 2",
-            "bead_notifications_sent_total{service=\"1\",procedure=\"echo\",outcome=\"failed\"} 1",
-            "bead_notifications_sent_total{service=\"1\",procedure=\"other\",outcome=\"sent\"} 0",
-            "bead_notifications_sent_total{service=\"1\",procedure=\"other\",outcome=\"failed\"} 1",
+            "bead_notifications_sent_total{rpc_method=\"1/echo\"} 2",
+            "bead_notifications_sent_total{rpc_method=\"1/echo\",error_type=\"error\"} 1",
+            "bead_notifications_sent_total{rpc_method=\"1/other\"} 0",
+            "bead_notifications_sent_total{rpc_method=\"1/other\",error_type=\"error\"} 1",
         ]
     );
 }
 
-// One series in an exposition: its starts, sum of outcomes, histogram count and rising buckets.
+// One series in an exposition: its started count and each end's histogram and handled count.
 fn one_reading(text: &str, family_and_labels: (&str, &str)) -> (u64, u64) {
     let (family, labels) = family_and_labels;
-    let selected = |suffix: &str| -> Vec<u64> {
-        let prefix = format!("bead_{family}_call_{suffix}{{{labels}");
-        text.lines()
-            .filter(|line| line.starts_with(&prefix))
-            .map(|line| {
-                line.rsplit_once(' ')
-                    .expect("a sample")
-                    .1
-                    .parse()
-                    .expect("a count")
-            })
-            .collect()
-    };
-    let started = selected("started_total");
-    let handled = selected("handled_total").iter().sum();
-    let count = selected("duration_seconds_count");
-    let buckets = selected("duration_seconds_bucket");
-    assert_eq!(started.len(), 1);
-    assert_eq!(count, [handled]);
-    assert!(started[0] >= handled);
-    assert_eq!(buckets.last(), Some(&handled));
-    assert!(buckets.windows(2).all(|pair| pair[0] <= pair[1]));
-    (started[0], handled)
+    let count_of = |sample: &str| -> u64 { sample.parse().expect("a count") };
+    let started_prefix = format!("bead_{family}_call_started_total{{{labels}}} ");
+    let started = text
+        .lines()
+        .find_map(|line| line.strip_prefix(&started_prefix).map(count_of))
+        .expect("one started count");
+    let handled_prefix = format!("bead_{family}_call_handled_total{{{labels}");
+    let mut handled = 0_u64;
+    for sample in text
+        .lines()
+        .filter_map(|line| line.strip_prefix(&handled_prefix))
+    {
+        let (end, value) = sample.rsplit_once("} ").expect("a handled sample");
+        let count = count_of(value);
+        let duration = format!("{{rpc_system_name=\"bead\",{labels}{end}");
+        let selected = |sample: &str| -> Vec<u64> {
+            let prefix = format!("rpc_{family}_call_duration_seconds_{sample}{duration}");
+            text.lines()
+                .filter(|line| line.starts_with(&prefix))
+                .map(|line| count_of(line.rsplit_once(' ').expect("a duration sample").1))
+                .collect()
+        };
+        let buckets = selected("bucket");
+        let histogram = selected("count");
+        if count == 0 && !end.ends_with("rpc_status_code=\"OK\"") {
+            let empty: [u64; 0] = [];
+            assert_eq!(buckets, empty);
+            assert_eq!(histogram, empty);
+        } else {
+            assert_eq!(histogram, [count]);
+            assert_eq!(buckets.len(), 19);
+            assert_eq!(buckets.last(), Some(&count));
+            assert!(buckets.windows(2).all(|pair| pair[0] <= pair[1]));
+        }
+
+        handled = handled.saturating_add(count);
+    }
+
+    assert!(started >= handled);
+    (started, handled)
 }
 
 #[test]
@@ -190,7 +207,7 @@ fn writes_each_series_from_one_reading_of_its_counts() {
     use core::sync::atomic::{AtomicBool, Ordering};
 
     let registry = registry_of(None);
-    let metrics = registry.attach(RouterSide::Server);
+    let metrics = registry.attach();
     let echoing = metrics
         .declare_resolver(&echo(), false)
         .expect("echo")
@@ -220,12 +237,9 @@ fn writes_each_series_from_one_reading_of_its_counts() {
     failing.end(CallEnding::Timeout, 30);
     let text = registry.exposition().text;
     for (labels, in_flight) in [
-        ("service=\"2\",procedure=\"echo\",type=\"request\"", 1),
-        ("service=\"2\",procedure=\"fail\",type=\"request\"", 0),
-        (
-            "service=\"_OTHER\",procedure=\"_OTHER\",type=\"request\"",
-            1,
-        ),
+        ("rpc_method=\"2/echo\"", 1),
+        ("rpc_method=\"2/fail\"", 0),
+        ("rpc_method=\"_OTHER\"", 1),
     ] {
         let (started, handled) = one_reading(&text, ("server", labels));
         assert_eq!(started.saturating_sub(handled), in_flight);
@@ -238,12 +252,12 @@ fn writes_each_series_from_one_reading_of_its_counts() {
     // The C# twin counts on four threads while reading 200 snapshots.
     let registry = registry_of(None);
     let calls = registry
-        .attach(RouterSide::Client)
+        .attach()
         .declare_requester(&echo_of_1())
         .expect("echo");
     let running = AtomicBool::new(true);
     let ready = std::sync::Barrier::new(5);
-    let labels = "service=\"1\",procedure=\"echo\",type=\"request\"";
+    let labels = "rpc_method=\"1/echo\"";
     let snapshots = std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
@@ -259,7 +273,11 @@ fn writes_each_series_from_one_reading_of_its_counts() {
                         } else {
                             CallEnding::Application
                         },
-                        call % 1_000,
+                        if call.is_multiple_of(2) {
+                            call % 1_000
+                        } else {
+                            0
+                        },
                     );
                     call = call.saturating_add(1);
                 }
@@ -323,7 +341,7 @@ fn refuses_a_ceiling_that_is_not_a_whole_number_above_0_and_names_1_000_procedur
 fn refuses_a_declaration_as_it_is_made_in_sentences_that_name_its_address_its_names_and_its_reason_declaring_nothing()
  {
     let registry = registry_of(Some(2));
-    let server = registry.attach(RouterSide::Server);
+    let server = registry.attach();
 
     server
         .declare_resolver(&echo_of_1(), false)
@@ -367,7 +385,7 @@ fn refuses_a_declaration_as_it_is_made_in_sentences_that_name_its_address_its_na
             .exposition()
             .text
             .split('\n')
-            .any(|line| line == "bead_client_call_started_total{service=\"1\",procedure=\"slow\",type=\"command\"} 0"),
+            .any(|line| line == "bead_client_call_started_total{rpc_method=\"1/slow\"} 0"),
         "slow among the calls the server makes"
     );
 }
@@ -376,7 +394,7 @@ fn refuses_a_declaration_as_it_is_made_in_sentences_that_name_its_address_its_na
 #[test]
 fn refuses_a_name_its_service_holds_at_another_address_in_another_case_declaring_nothing() {
     let registry = registry_of(None);
-    let server = registry.attach(RouterSide::Server);
+    let server = registry.attach();
 
     server
         .declare_resolver(&named((1, "getHTTPStatus")), false)
@@ -410,7 +428,7 @@ fn refuses_a_name_its_service_holds_at_another_address_in_another_case_declaring
     let started: Vec<&str> = text
         .split('\n')
         .filter(|line| {
-            line.starts_with("bead_server_call_started_total{service=\"")
+            line.starts_with("bead_server_call_started_total{rpc_method=\"")
                 && !line.contains("_OTHER")
         })
         .collect();
@@ -418,9 +436,9 @@ fn refuses_a_name_its_service_holds_at_another_address_in_another_case_declaring
     assert_eq!(
         started,
         [
-            "bead_server_call_started_total{service=\"1\",procedure=\"getHTTPStatus\",type=\"request\"} 0",
-            "bead_server_call_started_total{service=\"1\",procedure=\"fail\",type=\"request\"} 0",
-            "bead_server_call_started_total{service=\"2\",procedure=\"getHttpStatus\",type=\"request\"} 0",
+            "bead_server_call_started_total{rpc_method=\"1/getHTTPStatus\"} 0",
+            "bead_server_call_started_total{rpc_method=\"1/fail\"} 0",
+            "bead_server_call_started_total{rpc_method=\"2/getHttpStatus\"} 0",
         ],
         "each declared once"
     );
@@ -430,7 +448,7 @@ fn refuses_a_name_its_service_holds_at_another_address_in_another_case_declaring
 #[test]
 fn folds_ascii_letters_alone_as_it_compares_names_a_name_outside_ascii_its_own_and_takes_a_name_at_its_address_exactly()
  {
-    let server = registry_of(None).attach(RouterSide::Server);
+    let server = registry_of(None).attach();
 
     for (id, name) in [
         (1, "caf\u{e9}"),
@@ -469,11 +487,7 @@ fn folds_ascii_letters_alone_as_it_compares_names_a_name_outside_ascii_its_own_a
 #[test]
 fn counts_a_service_declared_at_a_second_revision_into_its_series() {
     let registry = registry_of(None);
-    let (first, second, client) = (
-        registry.attach(RouterSide::Server),
-        registry.attach(RouterSide::Server),
-        registry.attach(RouterSide::Client),
-    );
+    let (first, second, client) = (registry.attach(), registry.attach(), registry.attach());
 
     // an address the registry holds, at another revision on another router, takes its series; a
     // third revision of the service, at an address of its own, a series of its own
@@ -503,14 +517,14 @@ fn counts_a_service_declared_at_a_second_revision_into_its_series() {
     let text = registry.exposition().text;
     let started: Vec<&str> = text
         .split('\n')
-        .filter(|line| line.contains("_call_started_total{service=\"1\""))
+        .filter(|line| line.contains("_call_started_total{rpc_method=\"1/"))
         .collect();
 
     assert_eq!(
         started,
         [
-            "bead_client_call_started_total{service=\"1\",procedure=\"fail\",type=\"request\"} 1",
-            "bead_server_call_started_total{service=\"1\",procedure=\"echo\",type=\"request\"} 2",
+            "bead_client_call_started_total{rpc_method=\"1/fail\"} 1",
+            "bead_server_call_started_total{rpc_method=\"1/echo\"} 2",
         ],
         "both revisions in one series"
     );
@@ -523,7 +537,7 @@ fn counts_a_service_declared_at_a_second_revision_into_its_series() {
 fn holds_a_duration_in_whole_microseconds_its_fraction_dropped_a_duration_s_nanoseconds_over_1_000()
 {
     let registry = registry_of(None);
-    let client = registry.attach(RouterSide::Client);
+    let client = registry.attach();
     let series = client
         .declare_requester(&echo_of_1())
         .expect("echo declared");
@@ -541,7 +555,7 @@ fn holds_a_duration_in_whole_microseconds_its_fraction_dropped_a_duration_s_nano
     // 1 µs and 99 µs: 100 µs, 0.0001 s, in all
     assert!(
         text.split('\n')
-            .any(|line| line == "bead_client_call_duration_seconds_sum{service=\"1\",procedure=\"echo\",type=\"request\"} 0.0001"),
+            .any(|line| line == "rpc_client_call_duration_seconds_sum{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\"} 0.0001"),
         "each held in whole microseconds: {text}"
     );
 }
@@ -608,13 +622,13 @@ async fn counts_exactly_under_calls_made_at_once_from_many_threads() {
     pair.settle().await;
 
     let each = THREADS * CALLS;
-    let labels = "service=\"2\",procedure=\"echo\",type=\"request\"";
+    let labels = "rpc_method=\"2/echo\"";
     let mut counted: Vec<String> = registry
         .exposition()
         .text
         .split('\n')
         .filter(|line| {
-            line.contains("procedure=\"echo\"")
+            line.contains("rpc_method=\"2/echo\"")
                 && (line.contains("_call_duration_seconds_count{")
                     || line.contains("_call_handled_total{")
                     || line.contains("_call_started_total{"))
@@ -628,12 +642,16 @@ async fn counts_exactly_under_calls_made_at_once_from_many_threads() {
     assert_eq!(
         counted,
         [
-            format!("bead_client_call_duration_seconds_count{{{labels}}} {each}"),
-            format!("bead_client_call_handled_total{{{labels},outcome=\"result\"}} {each}"),
+            format!("bead_client_call_handled_total{{{labels},rpc_status_code=\"OK\"}} {each}"),
             format!("bead_client_call_started_total{{{labels}}} {each}"),
-            format!("bead_server_call_duration_seconds_count{{{labels}}} {each}"),
-            format!("bead_server_call_handled_total{{{labels},outcome=\"result\"}} {each}"),
+            format!("bead_server_call_handled_total{{{labels},rpc_status_code=\"OK\"}} {each}"),
             format!("bead_server_call_started_total{{{labels}}} {each}"),
+            format!(
+                "rpc_client_call_duration_seconds_count{{rpc_system_name=\"bead\",{labels},rpc_status_code=\"OK\"}} {each}"
+            ),
+            format!(
+                "rpc_server_call_duration_seconds_count{{rpc_system_name=\"bead\",{labels},rpc_status_code=\"OK\"}} {each}"
+            ),
         ],
         "every call counted at both ends"
     );
@@ -661,7 +679,7 @@ fn refuses_a_ceiling_that_is_not_a_whole_number_above_0_and_names_1000_procedure
 fn metrics_diagnostics_name_series_positions_without_their_counts() {
     let registry = registry_of(None);
     let series = registry
-        .attach(RouterSide::Client)
+        .attach()
         .declare_requester(&echo_of_1())
         .expect("a procedure");
     assert_eq!(format!("{registry:?}"), "MetricsRegistry { .. }");
@@ -674,12 +692,86 @@ fn counts_a_protocol_failure_outside_a_resolvers_family_as_procedure_failed() {
     use crate::envelope::constants::ProtocolCode;
     let registry = registry_of(None);
     let series = registry
-        .attach(RouterSide::Server)
+        .attach()
         .declare_resolver(&echo_of_1(), false)
         .expect("a resolver")
         .calls;
     series.start();
     series.end(CallEnding::Failure(ProtocolCode::ENVELOPE_MALFORMED), 7);
     let text = registry.exposition().text;
-    assert!(text.lines().any(|line| line == "bead_server_call_handled_total{service=\"1\",procedure=\"echo\",type=\"request\",outcome=\"failure\",code=\"PROCEDURE_FAILED\"} 1"), "{text}");
+    assert!(text.lines().any(|line| line == "bead_server_call_handled_total{rpc_method=\"1/echo\",error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 1"), "{text}");
+}
+
+#[test]
+fn copies_the_buckets_of_the_results_and_of_the_ends_that_counted_alone() {
+    use super::{CallEnding, Layout};
+
+    let registry = registry_of(None);
+    let series = registry
+        .attach()
+        .declare_resolver(&echo_of_1(), false)
+        .expect("a procedure")
+        .calls;
+    let slots = || {
+        registry.snapshot().calls[series.at]
+            .buckets
+            .iter()
+            .map(|(slot, _)| *slot)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(slots(), [0]);
+    series.start();
+    series.end(CallEnding::Cancelled, 0);
+    assert_eq!(
+        slots(),
+        [0, Layout::Answered.slot_of(CallEnding::Cancelled)]
+    );
+}
+
+#[test]
+fn writes_every_line_at_the_default_ceiling_each_of_its_1_000_procedures_ended_in_every_way() {
+    use super::{ANSWERED_CODES, CallEnding};
+
+    let registry = registry_of(None);
+    let router = registry.attach();
+    let endings = ANSWERED_CODES
+        .iter()
+        .copied()
+        .map(CallEnding::Failure)
+        .chain([
+            CallEnding::Result,
+            CallEnding::Application,
+            CallEnding::Cancelled,
+            CallEnding::Closed,
+            CallEnding::Error,
+        ]);
+
+    for id in 1..=1_000 {
+        let calls = router
+            .declare_resolver(&named((id, &format!("echo{id}"))), false)
+            .expect("a procedure")
+            .calls;
+
+        for ending in endings.clone() {
+            calls.start();
+            calls.end(ending, 0);
+        }
+    }
+
+    let exposition = registry.exposition();
+    assert_eq!(
+        exposition
+            .text
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .count(),
+        419_103
+    );
+    assert_eq!(
+        exposition.text.lines().last(),
+        Some(
+            "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\"} 0"
+        )
+    );
 }

@@ -32,32 +32,34 @@ use crate::testing::pair::echo;
 use crate::testing::scripted::Sending;
 use crate::{RouterRequest, UnregisterNotificationOptions};
 
-// echo's labels among the calls a client makes, requests
-const LABELS: &str = "service=\"2\",procedure=\"echo\",type=\"request\"";
+// The method shared by every sample for echo.
+const LABELS: &str = "rpc_method=\"2/echo\"";
 
-// a line of echo's series among the calls a client makes, by the rest of its name, its labels and
-// its value
+// A metric sample for the requester's echo procedure, with its status when it has one.
 fn made_of(rest: &str) -> String {
-    format!(
-        "bead_client_call_{}",
-        rest.replace("{}", &format!("{{{LABELS}}}"))
-            .replace("{outcome", &format!("{{{LABELS},outcome"))
-    )
+    let (family, tail) = rest.split_once('{').expect("a sample");
+    let duration = family.starts_with("duration");
+    let prefix = if duration { "rpc" } else { "bead" };
+    let labels = if duration {
+        format!("rpc_system_name=\"bead\",{LABELS}")
+    } else {
+        LABELS.to_owned()
+    };
+    let comma = if tail.starts_with('}') { "" } else { "," };
+    format!("{prefix}_client_call_{family}{{{labels}{comma}{tail}")
 }
 
-/// The lines of a registry's exposition that count something: no comment, no zero, no sum, and of
-/// the buckets only the first.
+/// Nonzero samples, in exposition order. The absence of a sum records only zero durations.
 pub(super) fn counts_of(registry: &MetricsRegistry) -> Vec<String> {
     registry
         .exposition()
         .text
-        .split('\n')
+        .lines()
         .filter(|line| {
             !line.is_empty()
                 && !line.starts_with('#')
                 && !line.ends_with(" 0")
-                && !line.contains("_sum{")
-                && (!line.contains("_bucket{") || line.contains("le=\"0.0\""))
+                && !line.contains("_bucket{")
         })
         .map(str::to_owned)
         .collect()
@@ -67,7 +69,7 @@ pub(super) fn counts_of(registry: &MetricsRegistry) -> Vec<String> {
 fn echo_counts_of(registry: &MetricsRegistry) -> Vec<String> {
     let mut lines: Vec<String> = counts_of(registry)
         .into_iter()
-        .filter(|line| line.contains("procedure=\"echo\"") && !line.contains("_bucket{"))
+        .filter(|line| line.contains(LABELS) && !line.contains("_sum{"))
         .collect();
 
     lines.sort();
@@ -339,10 +341,19 @@ async fn counts_a_call_refused_before_it_goes_session_required_or_destination_un
     assert_eq!(
         in_their_turns,
         [
-            made_of("duration_seconds_count{} 2"),
-            made_of("handled_total{outcome=\"failure\",code=\"DESTINATION_UNREACHABLE\"} 1"),
-            made_of("handled_total{outcome=\"failure\",code=\"SESSION_REQUIRED\"} 1"),
+            made_of(
+                "handled_total{error_type=\"DESTINATION_UNREACHABLE\",rpc_status_code=\"DESTINATION_UNREACHABLE\"} 1"
+            ),
+            made_of(
+                "handled_total{error_type=\"SESSION_REQUIRED\",rpc_status_code=\"SESSION_REQUIRED\"} 1"
+            ),
             made_of("started_total{} 2"),
+            made_of(
+                "duration_seconds_count{error_type=\"DESTINATION_UNREACHABLE\",rpc_status_code=\"DESTINATION_UNREACHABLE\"} 1"
+            ),
+            made_of(
+                "duration_seconds_count{error_type=\"SESSION_REQUIRED\",rpc_status_code=\"SESSION_REQUIRED\"} 1"
+            ),
         ],
         "started and ended in the turn each started"
     );
@@ -453,9 +464,13 @@ async fn counts_a_call_that_would_present_a_withdrawn_default_as_started_and_end
     assert_eq!(
         echo_counts_of(&registry),
         [
-            made_of("duration_seconds_count{} 2"),
-            made_of("handled_total{outcome=\"failure\",code=\"SESSION_REQUIRED\"} 2"),
+            made_of(
+                "handled_total{error_type=\"SESSION_REQUIRED\",rpc_status_code=\"SESSION_REQUIRED\"} 2"
+            ),
             made_of("started_total{} 2"),
+            made_of(
+                "duration_seconds_count{error_type=\"SESSION_REQUIRED\",rpc_status_code=\"SESSION_REQUIRED\"} 2"
+            ),
         ],
         "both counted"
     );
@@ -501,10 +516,13 @@ async fn counts_a_call_its_caller_cancels_as_cancelled_and_one_its_transport_ref
     assert_eq!(
         echo_counts_of(&registry),
         [
-            made_of("duration_seconds_count{} 2"),
-            made_of("handled_total{outcome=\"cancelled\"} 1"),
-            made_of("handled_total{outcome=\"error\"} 1"),
+            made_of("handled_total{error_type=\"cancelled\",rpc_status_code=\"cancelled\"} 1"),
+            made_of("handled_total{error_type=\"error\",rpc_status_code=\"error\"} 1"),
             made_of("started_total{} 2"),
+            made_of(
+                "duration_seconds_count{error_type=\"cancelled\",rpc_status_code=\"cancelled\"} 1"
+            ),
+            made_of("duration_seconds_count{error_type=\"error\",rpc_status_code=\"error\"} 1"),
         ],
         "one cancelled, one an error"
     );
@@ -545,17 +563,21 @@ async fn counts_a_call_whose_signal_ends_after_the_dispose_as_closed_failed_as_d
         let counts = match (&ended, is_signal_first, is_settled) {
             (CallError::Cancelled(_), true, false) => Vec::new(),
             (CallError::Cancelled(_), true, true) => vec![
-                made_of("duration_seconds_count{} 1"),
-                made_of("handled_total{outcome=\"cancelled\"} 1"),
+                made_of("handled_total{error_type=\"cancelled\",rpc_status_code=\"cancelled\"} 1"),
                 made_of("started_total{} 1"),
+                made_of(
+                    "duration_seconds_count{error_type=\"cancelled\",rpc_status_code=\"cancelled\"} 1",
+                ),
             ],
             (CallError::Disconnected(reason), false, _)
                 if reason == "the router was disposed before the answer" =>
             {
                 vec![
-                    made_of("duration_seconds_count{} 1"),
-                    made_of("handled_total{outcome=\"closed\"} 1"),
+                    made_of("handled_total{error_type=\"closed\",rpc_status_code=\"closed\"} 1"),
                     made_of("started_total{} 1"),
+                    made_of(
+                        "duration_seconds_count{error_type=\"closed\",rpc_status_code=\"closed\"} 1",
+                    ),
                 ]
             }
             _ => panic!("signal first {is_signal_first}, settled {is_settled}: {ended:?}"),
@@ -611,7 +633,7 @@ async fn a_call_whose_signal_ends_after_its_router_s_dispose_and_before_its_turn
             assert!(
                 echo_counts_of(&registry)
                     .iter()
-                    .any(|line| line.contains("outcome=\"closed\"")),
+                    .any(|line| line.contains("rpc_status_code=\"closed\"")),
                 "closed"
             );
             assert_eq!(went, 1, "it went");
@@ -743,10 +765,11 @@ async fn counts_a_call_to_a_client_not_open_by_its_transport_state_error_before_
     assert_eq!(
         echo_counts_of(&registry),
         [
-            made_of("duration_seconds_count{} 6"),
-            made_of("handled_total{outcome=\"closed\"} 4"),
-            made_of("handled_total{outcome=\"error\"} 2"),
+            made_of("handled_total{error_type=\"closed\",rpc_status_code=\"closed\"} 4"),
+            made_of("handled_total{error_type=\"error\",rpc_status_code=\"error\"} 2"),
             made_of("started_total{} 6"),
+            made_of("duration_seconds_count{error_type=\"closed\",rpc_status_code=\"closed\"} 4"),
+            made_of("duration_seconds_count{error_type=\"error\",rpc_status_code=\"error\"} 2"),
         ],
         "error before the open, closed after it"
     );
@@ -804,7 +827,7 @@ async fn counts_a_notification_heard_under_a_subscription_it_holds_and_a_subscri
         )
         .await;
 
-    // and again, a close drops it with no code; a subscription not yet answered, none
+    // and again, a close drops it as closed; a subscription not yet answered, none
     let last = scripted
         .subscribe((&notification.like(), super::TIMEOUT))
         .await;
@@ -828,12 +851,12 @@ async fn counts_a_notification_heard_under_a_subscription_it_holds_and_a_subscri
         counts_of(&registry)
             .into_iter()
             .filter(|line| line.starts_with("bead_notifications_")
-                || line.starts_with("bead_subscriptions_"))
+                || line.starts_with("bead_client_subscriptions_"))
             .collect::<Vec<_>>(),
         [
-            "bead_notifications_heard_total{service=\"2\",procedure=\"echo\"} 1",
-            "bead_subscriptions_dropped_total{service=\"2\",procedure=\"echo\"} 1",
-            "bead_subscriptions_dropped_total{service=\"2\",procedure=\"echo\",code=\"CAPACITY_EXCEEDED\"} 1",
+            "bead_client_subscriptions_dropped_total{rpc_method=\"2/echo\",error_type=\"CAPACITY_EXCEEDED\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 1",
+            "bead_client_subscriptions_dropped_total{rpc_method=\"2/echo\",error_type=\"closed\",rpc_status_code=\"closed\"} 1",
+            "bead_notifications_heard_total{rpc_method=\"2/echo\"} 1",
         ],
         "one heard, two dropped"
     );
@@ -920,41 +943,44 @@ async fn observes_a_call_on_a_clock_whose_monotonic_reading_moves_by_100_us_as_a
     assert_eq!(
         lines
             .iter()
-            .filter(|line| line.starts_with("bead_client_call_")
-                && line.contains("procedure=\"echo\"")
+            .filter(|line| (line.starts_with("bead_client_call_")
+                || line.starts_with("rpc_client_call_"))
+                && line.contains(LABELS)
                 && !line.contains("_bucket{")
                 && !line.ends_with(" 0"))
             .copied()
             .collect::<Vec<_>>(),
         [
-            made_of("duration_seconds_sum{} 0.0001"),
-            made_of("duration_seconds_count{} 2"),
-            made_of("handled_total{outcome=\"result\"} 2"),
+            made_of("handled_total{rpc_status_code=\"OK\"} 2"),
             made_of("started_total{} 2"),
+            made_of("duration_seconds_sum{rpc_status_code=\"OK\"} 0.0001"),
+            made_of("duration_seconds_count{rpc_status_code=\"OK\"} 2"),
         ],
         "one of 0 µs and one of 100 µs"
     );
 
-    // the bucket of 0 holds the first, and the bucket of 100 µs, 0.0001, both
+    // both calls fall in the 100 µs bucket
     let bucket_of = |le: &str, count: u32| {
-        format!("bead_client_call_duration_seconds_bucket{{{LABELS},le=\"{le}\"}} {count}")
+        made_of(&format!(
+            "duration_seconds_bucket{{rpc_status_code=\"OK\",le=\"{le}\"}} {count}"
+        ))
     };
 
     assert_eq!(
         lines
             .iter()
             .filter(
-                |line| line.starts_with("bead_client_call_duration_seconds_bucket{service=\"2\"")
+                |line| line.starts_with("rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"2/echo\"")
             )
             .take(5)
             .map(|line| (*line).to_owned())
             .collect::<Vec<_>>(),
         [
-            bucket_of("0.0", 1),
-            bucket_of("1e-05", 1),
-            bucket_of("5e-05", 1),
             bucket_of("0.0001", 2),
-            bucket_of("0.0003", 2)
+            bucket_of("0.00025", 2),
+            bucket_of("0.0005", 2),
+            bucket_of("0.001", 2),
+            bucket_of("0.0025", 2)
         ],
         "its buckets"
     );

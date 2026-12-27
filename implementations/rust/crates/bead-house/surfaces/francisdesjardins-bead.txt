@@ -857,7 +857,7 @@ crate::debug::metrics
     fn declare_resolver(&self, procedure: &Procedure, notifies: bool) -> Result<ResolverSeries, ProgrammerError>
     fn declare_notification(&self, procedure: &Procedure) -> Result<NotificationSeries, ProgrammerError>
     derives Clone, Debug
-  fn router_metrics_of(registry: &MetricsRegistry, side: RouterSide) -> RouterMetrics
+  fn router_metrics_of(registry: &MetricsRegistry) -> RouterMetrics
 crate::debug::participant
   enum ParcelVerdict #[non_exhaustive]
     Advisory

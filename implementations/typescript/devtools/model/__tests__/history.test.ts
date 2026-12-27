@@ -15,7 +15,6 @@ const row = (started: number): IProcedureMetrics => {
     service: '1',
     started,
     sum: 0,
-    type: 'request',
   };
 };
 
@@ -31,7 +30,7 @@ test.describe('ratesOf', () => {
     ];
 
     expect(ratesOf(readings, lineKeyOf(row(0)))).toEqual([3, 2, 1]);
-    expect(ratesOf(readings, 'made/1/write/request')).toEqual([0, 0, 0]);
+    expect(ratesOf(readings, 'made/1/write')).toEqual([0, 0, 0]);
   });
 });
 

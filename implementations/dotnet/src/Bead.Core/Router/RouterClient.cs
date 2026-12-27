@@ -245,7 +245,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
         Transport = transport;
         _intake = new RouterIntake(options?.Intake ?? IntakeLimits.Default);
         _callbacks = options?.ResolverScheduler ?? new SerialScheduler();
-        _metrics = options?.MetricsRegistry?.Give(RouterSide.Client);
+        _metrics = options?.MetricsRegistry?.Give();
         _listeners = new ListenerGuard((reason, _) =>
         {
             ListenerGuard.TellError(Error, reason);

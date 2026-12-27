@@ -2400,7 +2400,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
     <summary>The conformance files, in figures</summary>
     <ul>
       <li><strong>The units</strong>: 417 for the specification,
-        185 for debugging and 193 for
+        197 for debugging and 193 for
         transcoding, each held by the sha256 fingerprint of its text.</li>
       <li><strong>The vectors</strong>: 663, in 24
         groups. They hold the bytes of headers, envelopes and failures, and what a reader refuses
@@ -2703,10 +2703,11 @@ router.on(<span class="tok-string">'debug'</span>, filterEnvelopeDebug(({ direct
   <p>
     A metrics registry, <code>createMetricsRegistry()</code>, is given to a router. The router
     counts at its gates, by service and by procedure: the calls that start and those that end, by
-    outcome, on the client's side and on the server's. Its durations follow OpenTelemetry's
-    conventions for RPC, under names that begin with <code>bead_</code>, and go into gRPC A66's
-    buckets, from 0 to 100 s. Its counts of the calls that start follow A66 too, and those of the
-    calls that end take go-grpc-middleware's shape. <code>exposition()</code> writes the registry in
+    status, on the client's side and on the server's. Its durations are OpenTelemetry's two RPC
+    metrics under their own names and attributes, in the buckets its conventions recommend, from
+    100 µs to 60 s. Its other counts have names that begin with <code>bead_</code>. The calls that
+    start follow gRPC's A66, and those that end take go-grpc-middleware's shape.
+    <code>exposition()</code> writes the registry in
     Prometheus's text format. The application serves it at <code>/metrics</code>: Bead opens no
     port.
   </p>
@@ -2719,41 +2720,39 @@ router.on(<span class="tok-string">'debug'</span>, filterEnvelopeDebug(({ direct
   <details class="more" id="debogage-durci">
     <summary>An excerpt of an exposition, and what the filter and the metrics guarantee</summary>
     <p>
-      Nine calls to <code>echo</code>, answered from 0 µs to 100 s plus 1 µs, as
+      Eight calls to <code>echo</code>, answered from 0 µs to 60 s plus 1 µs, as
       <code>spec/metrics.json</code> pins them byte for byte.
     </p>
-    <pre class="snippet" tabindex="0"><code class="language-plaintext"># HELP bead_server_call_duration_seconds How long each call this side answered took, from its arrival to its end, in seconds.
-# TYPE bead_server_call_duration_seconds histogram
-bead_server_call_duration_seconds_bucket{service="1",procedure="echo",type="request",le="0.0"} 1
-bead_server_call_duration_seconds_bucket{service="1",procedure="echo",type="request",le="1e-05"} 3
-bead_server_call_duration_seconds_bucket{service="1",procedure="echo",type="request",le="5e-05"} 4
-…
-bead_server_call_duration_seconds_bucket{service="1",procedure="echo",type="request",le="0.8"} 4
-bead_server_call_duration_seconds_bucket{service="1",procedure="echo",type="request",le="1.0"} 6
-bead_server_call_duration_seconds_bucket{service="1",procedure="echo",type="request",le="2.0"} 7
-…
-bead_server_call_duration_seconds_bucket{service="1",procedure="echo",type="request",le="100.0"} 8
-bead_server_call_duration_seconds_bucket{service="1",procedure="echo",type="request",le="+Inf"} 9
-bead_server_call_duration_seconds_sum{service="1",procedure="echo",type="request"} 203.000023
-bead_server_call_duration_seconds_count{service="1",procedure="echo",type="request"} 9
-# HELP bead_server_call_handled_total Each call this side answered, as it ended, by its outcome.
+    <pre class="snippet" tabindex="0"><code class="language-plaintext"># HELP bead_server_call_handled_total Each call this side answered, as it ended, by its outcome.
 # TYPE bead_server_call_handled_total counter
-bead_server_call_handled_total{service="1",procedure="echo",type="request",outcome="result"} 9
+bead_server_call_handled_total{rpc_method="1/echo",rpc_status_code="OK"} 8
 …
-bead_server_call_handled_total{service="1",procedure="echo",type="request",outcome="failure",code="SESSION_REQUIRED"} 0
+bead_server_call_handled_total{rpc_method="1/echo",rpc_status_code="SESSION_REQUIRED"} 0
 …
 # HELP bead_server_call_started_total Each call this side answered, as its request opened it.
 # TYPE bead_server_call_started_total counter
-bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</code></pre>
+bead_server_call_started_total{rpc_method="1/echo"} 8
+# HELP rpc_server_call_duration_seconds Measures the duration of an incoming Remote Procedure Call (RPC).
+# TYPE rpc_server_call_duration_seconds histogram
+rpc_server_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="1/echo",rpc_status_code="OK",le="0.0001"} 2
+rpc_server_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="1/echo",rpc_status_code="OK",le="0.00025"} 3
+…
+rpc_server_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="1/echo",rpc_status_code="OK",le="0.5"} 3
+rpc_server_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="1/echo",rpc_status_code="OK",le="1.0"} 5
+…
+rpc_server_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="1/echo",rpc_status_code="OK",le="60.0"} 7
+rpc_server_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="1/echo",rpc_status_code="OK",le="+Inf"} 8
+rpc_server_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="1/echo",rpc_status_code="OK"} 123.000202
+rpc_server_call_duration_seconds_count{rpc_system_name="bead",rpc_method="1/echo",rpc_status_code="OK"} 8</code></pre>
     <ul class="space">
       <li>A filter never fails the call it traces. One that names a direction, a type or a kind that
         does not exist is refused as its listener is made. A filter given as a function is asked
         again at each event: if what it gives no longer holds, the last filter that held stays, and
         nothing reports it.</li>
-      <li>Each series exists at 0 as soon as its procedure is declared, so an alert reads it from its
-        start.</li>
-      <li>No label is a connection, a session, a callId or a credential: a peer does not grow the
-        registry.</li>
+      <li>Counters and result histograms are written from 0. Each other histogram appears when
+        its outcome first counts.</li>
+      <li>A peer can make a histogram appear by ending a call in a way the registry has yet to
+        count. The contract and the companion bound the label values.</li>
       <li>What is under way never reads below 0, and a <code>_sum</code> is written exactly.</li>
     </ul>
   </details>
@@ -4850,7 +4849,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
     <summary>Les fichiers de conformance, en chiffres</summary>
     <ul>
       <li><strong>Les unités</strong> : 417 pour la spécification,
-        185 pour le débogage et 193 pour le
+        197 pour le débogage et 193 pour le
         transcodage, chacune tenue par l'empreinte sha256 de son texte.</li>
       <li><strong>Les vecteurs</strong> : 663, en 24
         groupes. Ils tiennent les octets des en-têtes, des enveloppes et des échecs, et ce qu'un
@@ -5171,10 +5170,11 @@ router.on(<span class="tok-string">'debug'</span>, filterEnvelopeDebug(({ direct
   <p>
     Un registre de métriques, <code>createMetricsRegistry()</code>, se donne à un routeur. Le
     routeur compte à ses portes, par service et par procédure : les appels qui commencent et ceux
-    qui finissent, par issue, côté client et côté serveur. Ses durées suivent les conventions RPC
-    d'OpenTelemetry, sous des noms qui commencent par <code>bead_</code>, et vont dans les seaux de
-    l'A66 de gRPC, de 0 à 100 s. Ses comptes des appels qui commencent suivent aussi l'A66, et ceux
-    des appels qui finissent prennent la forme de go-grpc-middleware.
+    qui finissent, par statut, côté client et côté serveur. Ses durées sont les deux métriques RPC
+    d'OpenTelemetry, sous leurs propres noms et attributs, dans les seaux que ses conventions
+    recommandent, de 100 µs à 60 s. Les noms de ses autres comptes commencent par
+    <code>bead_</code>. Les appels qui commencent suivent l'A66 de gRPC et ceux qui finissent
+    prennent la forme de go-grpc-middleware.
     <code>exposition()</code> écrit le registre au format texte de Prometheus. L'application le
     sert à <code>/metrics</code> : Bead n'ouvre aucun port.
   </p>
@@ -5187,41 +5187,39 @@ router.on(<span class="tok-string">'debug'</span>, filterEnvelopeDebug(({ direct
   <details class="more" id="debogage-durci">
     <summary>Un extrait d'exposition, et ce que le filtre et les métriques garantissent</summary>
     <p>
-      Neuf appels à <code>echo</code>, dont la réponse vient de 0 µs à 100 s plus 1 µs, tels que
+      Huit appels à <code>echo</code>, dont la réponse vient de 0 µs à 60 s plus 1 µs, tels que
       <code>spec/metrics.json</code> les fixe octet pour octet.
     </p>
-    <pre class="snippet" tabindex="0"><code class="language-plaintext"># HELP bead_server_call_duration_seconds How long each call this side answered took, from its arrival to its end, in seconds.
-# TYPE bead_server_call_duration_seconds histogram
-bead_server_call_duration_seconds_bucket{service="1",procedure="echo",type="request",le="0.0"} 1
-bead_server_call_duration_seconds_bucket{service="1",procedure="echo",type="request",le="1e-05"} 3
-bead_server_call_duration_seconds_bucket{service="1",procedure="echo",type="request",le="5e-05"} 4
-…
-bead_server_call_duration_seconds_bucket{service="1",procedure="echo",type="request",le="0.8"} 4
-bead_server_call_duration_seconds_bucket{service="1",procedure="echo",type="request",le="1.0"} 6
-bead_server_call_duration_seconds_bucket{service="1",procedure="echo",type="request",le="2.0"} 7
-…
-bead_server_call_duration_seconds_bucket{service="1",procedure="echo",type="request",le="100.0"} 8
-bead_server_call_duration_seconds_bucket{service="1",procedure="echo",type="request",le="+Inf"} 9
-bead_server_call_duration_seconds_sum{service="1",procedure="echo",type="request"} 203.000023
-bead_server_call_duration_seconds_count{service="1",procedure="echo",type="request"} 9
-# HELP bead_server_call_handled_total Each call this side answered, as it ended, by its outcome.
+    <pre class="snippet" tabindex="0"><code class="language-plaintext"># HELP bead_server_call_handled_total Each call this side answered, as it ended, by its outcome.
 # TYPE bead_server_call_handled_total counter
-bead_server_call_handled_total{service="1",procedure="echo",type="request",outcome="result"} 9
+bead_server_call_handled_total{rpc_method="1/echo",rpc_status_code="OK"} 8
 …
-bead_server_call_handled_total{service="1",procedure="echo",type="request",outcome="failure",code="SESSION_REQUIRED"} 0
+bead_server_call_handled_total{rpc_method="1/echo",rpc_status_code="SESSION_REQUIRED"} 0
 …
 # HELP bead_server_call_started_total Each call this side answered, as its request opened it.
 # TYPE bead_server_call_started_total counter
-bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</code></pre>
+bead_server_call_started_total{rpc_method="1/echo"} 8
+# HELP rpc_server_call_duration_seconds Measures the duration of an incoming Remote Procedure Call (RPC).
+# TYPE rpc_server_call_duration_seconds histogram
+rpc_server_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="1/echo",rpc_status_code="OK",le="0.0001"} 2
+rpc_server_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="1/echo",rpc_status_code="OK",le="0.00025"} 3
+…
+rpc_server_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="1/echo",rpc_status_code="OK",le="0.5"} 3
+rpc_server_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="1/echo",rpc_status_code="OK",le="1.0"} 5
+…
+rpc_server_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="1/echo",rpc_status_code="OK",le="60.0"} 7
+rpc_server_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="1/echo",rpc_status_code="OK",le="+Inf"} 8
+rpc_server_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="1/echo",rpc_status_code="OK"} 123.000202
+rpc_server_call_duration_seconds_count{rpc_system_name="bead",rpc_method="1/echo",rpc_status_code="OK"} 8</code></pre>
     <ul class="space">
       <li>Un filtre ne fait jamais échouer l'appel qu'il trace. Celui qui nomme un sens, un type ou un
         genre qui n'existe pas est refusé quand son écouteur est construit. Un filtre donné comme
         fonction est interrogé de nouveau à chaque évènement : si ce qu'elle donne ne tient plus, le
         dernier filtre qui tenait reste, et rien ne le signale.</li>
-      <li>Chaque série existe à 0 dès que sa procédure est déclarée, si bien qu'une alerte la lit
-        depuis son début.</li>
-      <li>Aucune étiquette n'est une connexion, une session, un callId ni un justificatif : un pair
-        ne fait pas grossir le registre.</li>
+      <li>Les compteurs et les histogrammes des résultats s'écrivent dès 0. Chaque autre
+        histogramme paraît au premier compte de son issue.</li>
+      <li>Un pair peut faire paraître un histogramme si l'issue de son appel est comptée pour la
+        première fois. Le contrat et le compagnon bornent les valeurs des étiquettes.</li>
       <li>Ce qui est en cours ne se lit jamais sous 0, et un <code>_sum</code> s'écrit
         exactement.</li>
     </ul>

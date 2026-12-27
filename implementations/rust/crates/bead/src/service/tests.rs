@@ -188,9 +188,9 @@ async fn counts_a_call_its_rules_refuse_before_it_goes_as_payload_invalid_starte
     );
 
     for line in [
-        "bead_client_call_started_total{service=\"2\",procedure=\"echo\",type=\"request\"} 1\n",
-        "bead_client_call_handled_total{service=\"2\",procedure=\"echo\",type=\"request\",outcome=\"failure\",code=\"PAYLOAD_INVALID\"} 1\n",
-        "bead_client_call_duration_seconds_count{service=\"2\",procedure=\"echo\",type=\"request\"} 1\n",
+        "bead_client_call_started_total{rpc_method=\"2/echo\"} 1\n",
+        "bead_client_call_handled_total{rpc_method=\"2/echo\",error_type=\"PAYLOAD_INVALID\",rpc_status_code=\"PAYLOAD_INVALID\"} 1\n",
+        "rpc_client_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"2/echo\",error_type=\"PAYLOAD_INVALID\",rpc_status_code=\"PAYLOAD_INVALID\"} 1\n",
     ] {
         assert!(in_its_turn.contains(line), "counted in its turn: {line}");
     }

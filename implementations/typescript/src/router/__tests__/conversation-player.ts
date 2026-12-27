@@ -781,7 +781,7 @@ const seriesOf = (text: string): Map<string, string> => {
  * Plays `conversation` against a server of the interop service, on a test clock only its steps
  * move, given `metricsRegistry` when there is one: each `counted` step reads its exposition once
  * the step before settled, and expects the lines of the series that moved since the case began, or
- * the last counted, every other series unmoved, none made or gone.
+ * the last counted. No series goes. A non-OK histogram appears when its end first counts.
  */
 export const playConversation = async (
   conversation: IConversation,
@@ -1028,9 +1028,23 @@ export const playConversation = async (
 
         const now = seriesOf(metricsRegistry?.exposition().text ?? '');
 
-        expect([...now.keys()], `${at}: the series, none made or gone`).toEqual([
-          ...exposed.keys(),
-        ]);
+        const before = exposed;
+
+        expect(
+          [...before.keys()].filter((series) => {
+            return !now.has(series);
+          }),
+          `${at}: no series gone`
+        ).toEqual([]);
+        expect(
+          [...now.keys()].filter((series) => {
+            return (
+              !before.has(series) &&
+              (!series.startsWith('rpc_') || series.includes('rpc_status_code="OK"'))
+            );
+          }),
+          `${at}: a series made is a histogram's, of an end but a result`
+        ).toEqual([]);
         expect(
           [...now].flatMap(([series, line]) => {
             return exposed.get(series) === line ? [] : [line];

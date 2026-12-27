@@ -555,10 +555,11 @@ async fn count_a_call_answered_whose_answer_its_transport_throws_on_as_an_error_
             .filter(|line| !line.contains("_bucket{"))
             .collect::<Vec<_>>(),
         [
-            "bead_server_call_duration_seconds_count{service=\"2\",procedure=\"echo\",type=\"request\"} 2",
-            "bead_server_call_handled_total{service=\"2\",procedure=\"echo\",type=\"request\",outcome=\"result\"} 1",
-            "bead_server_call_handled_total{service=\"2\",procedure=\"echo\",type=\"request\",outcome=\"error\"} 1",
-            "bead_server_call_started_total{service=\"2\",procedure=\"echo\",type=\"request\"} 2",
+            "bead_server_call_handled_total{rpc_method=\"2/echo\",rpc_status_code=\"OK\"} 1",
+            "bead_server_call_handled_total{rpc_method=\"2/echo\",error_type=\"error\",rpc_status_code=\"error\"} 1",
+            "bead_server_call_started_total{rpc_method=\"2/echo\"} 2",
+            "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"2/echo\",rpc_status_code=\"OK\"} 1",
+            "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"2/echo\",error_type=\"error\",rpc_status_code=\"error\"} 1",
         ],
         "one an error, one answered"
     );
@@ -724,13 +725,13 @@ async fn counts_a_call_made_refused_before_it_goes_no_call_id_free_or_payload_to
     );
     scripted.settle().await;
 
-    let made_of = |rest: &str| format!("bead_client_call_{rest}");
     let counts = |registry: &MetricsRegistry| -> Vec<String> {
         let mut lines: Vec<String> = super::metrics::counts_of(registry)
             .into_iter()
             .map(|line| {
-                line.replace("service=\"2\",procedure=\"echo\",type=\"request\"", "")
-                    .replace("{,", "{")
+                line.replace("rpc_system_name=\"bead\",", "")
+                    .replace("rpc_method=\"2/echo\",", "")
+                    .replace("rpc_method=\"2/echo\"", "")
             })
             .collect();
 
@@ -738,15 +739,15 @@ async fn counts_a_call_made_refused_before_it_goes_no_call_id_free_or_payload_to
         lines
     };
 
-    // each refusal ended in the turn it started, the clock unmoved: in the bucket of 0
+    // Each refusal ends in its starting turn, on a clock that has not moved.
     assert_eq!(
         counts(&registry),
         [
-            made_of("duration_seconds_bucket{le=\"0.0\"} 2"),
-            made_of("duration_seconds_count{} 2"),
-            made_of("handled_total{outcome=\"failure\",code=\"CAPACITY_EXCEEDED\"} 1"),
-            made_of("handled_total{outcome=\"failure\",code=\"PAYLOAD_TOO_LARGE\"} 1"),
-            made_of("started_total{} 4"),
+            "bead_client_call_handled_total{error_type=\"CAPACITY_EXCEEDED\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 1",
+            "bead_client_call_handled_total{error_type=\"PAYLOAD_TOO_LARGE\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 1",
+            "bead_client_call_started_total{} 4",
+            "rpc_client_call_duration_seconds_count{error_type=\"CAPACITY_EXCEEDED\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 1",
+            "rpc_client_call_duration_seconds_count{error_type=\"PAYLOAD_TOO_LARGE\",rpc_status_code=\"PAYLOAD_TOO_LARGE\"} 1",
         ],
         "each refusal counted"
     );
@@ -782,7 +783,7 @@ async fn counts_a_call_made_refused_before_it_goes_no_call_id_free_or_payload_to
     scripted.settle().await;
 
     assert!(
-        counts(&registry).contains(&made_of("started_total{} 4")),
+        counts(&registry).contains(&"bead_client_call_started_total{} 4".to_owned()),
         "nothing more started: {:?}",
         counts(&registry)
     );
@@ -942,7 +943,7 @@ async fn detaches_calls_before_settling_an_incoming_resolver_awaiting_an_outgoin
         .split('\n')
         .filter(|line| {
             line.starts_with("bead_server_call_handled_total{")
-                && line.contains("outcome=\"closed\"")
+                && line.contains("rpc_status_code=\"closed\"")
                 && !line.ends_with(" 0")
         })
         .map(str::to_owned)
@@ -950,9 +951,7 @@ async fn detaches_calls_before_settling_an_incoming_resolver_awaiting_an_outgoin
 
     assert_eq!(
         closed,
-        [
-            "bead_server_call_handled_total{service=\"2\",procedure=\"echo\",type=\"request\",outcome=\"closed\"} 1",
-        ],
+        ["bead_server_call_handled_total{rpc_method=\"2/echo\",rpc_status_code=\"closed\"} 1",],
         "its incoming call counted closed once"
     );
 }

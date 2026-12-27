@@ -11,7 +11,7 @@ A request names its procedure by two ids, its service's and its own, each on 2 b
 Nothing else of a procedure travels. Yet a procedure has a name on every side, and the name reaches
 further than the ids:
 
-- it labels the metrics, `procedure="whoami"`, its service's id beside it (debugging 8.3), and
+- it labels the metrics, `rpc_method="1/whoami"` (debugging 8.3), and
   `spec/metrics.json` pins 15 of the interop's 18 names as label values;
 - a debug filter keeps or leaves out a call by it, across every service, an ASCII letter matching in
   either case (debugging 6.4 and 6.5);
@@ -61,7 +61,7 @@ would let a line feed by. Probed on 2026-10-05:
 So a side that checks a name by its platform's regular expression takes one another refuses, and a
 side that lowers a name before it compares reads `Kelvin` as `kelvin`.
 
-**What a name must survive.** A metrics label value, beside its service's id (debugging 8.3); a
+**What a name must survive.** A metrics label value qualified by its service's id (debugging 8.3); a
 filter word, which reaches the procedures of that name in every service, where a comma and ASCII
 white space part words, `-` leaves out, `*` stands for any run and a parenthesis is refused, and
 where an ASCII letter matches in either case (debugging 6.1, 6.4); a TypeScript key and a C# member;
@@ -97,7 +97,7 @@ routing; 4.10 never writes one, and no side's writer does (`header.ts`, with `FI
   keeps ports 0 to 1023 as System Ports ([RFC 6335
   §6](https://www.rfc-editor.org/rfc/rfc6335#section-6)). It moves service 1: the interop's
   (`spec/interop-blueprint.json`), with the bytes of the conversations that call it and every
-  `service="1"` label of `spec/metrics.json`, and the demo's
+  `rpc_method="1/whoami"` label of `spec/metrics.json`, and the demo's
   (`implementations/typescript/demo/procedures.ts`); and every test that declares a service below
   256, on every side. [0008](0008-three-version-axes-and-names-qualified-by-their-owner.md) lets the
   wire be revised in place until it is published.

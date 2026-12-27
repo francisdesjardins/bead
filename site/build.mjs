@@ -763,18 +763,18 @@ const excerptOf = (path, ranges) => {
 // echo's buckets at the edges, its sum, its count, its result and its start kept, a gap marked
 const EXPOSITION = 'a duration falls in every bucket whose bound is it or more';
 const FAMILIES = [
-  'bead_server_call_duration_seconds',
   'bead_server_call_handled_total',
   'bead_server_call_started_total',
+  'rpc_server_call_duration_seconds',
 ];
-const BOUNDS = ['0.0', '1e-05', '5e-05', '0.8', '1.0', '2.0', '100.0', '+Inf'];
+const BOUNDS = ['0.0001', '0.00025', '0.5', '1.0', '60.0', '+Inf'];
 
 const expositionOf = () => {
   const kept = (line) => {
     if (line.startsWith('#')) {
       return FAMILIES.includes(line.split(' ')[2]);
     }
-    if (!line.includes('procedure="echo"')) {
+    if (!line.includes('rpc_method="1/echo"')) {
       return false;
     }
     if (line.includes('_bucket{')) {
@@ -785,8 +785,8 @@ const expositionOf = () => {
     return (
       line.includes('_sum{') ||
       line.includes('_count{') ||
-      line.includes('outcome="result"') ||
-      line.includes('code="SESSION_REQUIRED"') ||
+      line.includes('rpc_status_code="OK"') ||
+      line.includes('rpc_status_code="SESSION_REQUIRED"') ||
       line.startsWith('bead_server_call_started_total')
     );
   };
@@ -797,7 +797,11 @@ const expositionOf = () => {
   for (const line of lines) {
     if (kept(line)) {
       excerpt.push(line);
-    } else if (excerpt.length > 0 && excerpt.at(-1) !== '…' && line.includes('procedure="echo"')) {
+    } else if (
+      excerpt.length > 0 &&
+      excerpt.at(-1) !== '…' &&
+      line.includes('rpc_method="1/echo"')
+    ) {
       excerpt.push('…');
     }
   }

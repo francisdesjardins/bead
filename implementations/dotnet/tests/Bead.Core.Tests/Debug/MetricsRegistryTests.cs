@@ -11,10 +11,10 @@ public sealed class MetricsRegistryTests
     public void Counts_a_protocol_failure_outside_a_resolvers_family_as_procedure_failed()
     {
         var registry = new MetricsRegistry();
-        var series = registry.Give(RouterSide.Server).DeclareResolver(Echo, false).Calls;
+        var series = registry.Give().DeclareResolver(Echo, false).Calls;
         series.Start();
         series.End((CallOutcome.Failure, Failure.OfProtocol(ProtocolCode.EnvelopeMalformed)), 7);
-        Assert.Contains("bead_server_call_handled_total{service=\"1\",procedure=\"echo\",type=\"request\",outcome=\"failure\",code=\"PROCEDURE_FAILED\"} 1", registry.Exposition().Text.Split('\n'));
+        Assert.Contains("bead_server_call_handled_total{rpc_method=\"1/echo\",error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 1", registry.Exposition().Text.Split('\n'));
     }
 
     // constants
@@ -31,12 +31,36 @@ public sealed class MetricsRegistryTests
     // definition
 
     [Fact]
+    public void Copies_the_buckets_of_the_results_and_of_the_ends_that_counted_alone()
+    {
+        var series = new MetricsRegistry().Give().DeclareResolver(Echo, false).Calls;
+
+        int[] Copied()
+        {
+            return [.. series.Read().Ends.Index().Where((end) =>
+            {
+                return end.Item.Buckets is not null;
+            }).Select((end) =>
+            {
+                return end.Index;
+            })];
+        }
+
+        Assert.Equal([0], Copied());
+
+        series.Start();
+        series.End((CallOutcome.Cancelled, null), 0);
+
+        Assert.Equal([0, series.Table.ColumnOf((CallOutcome.Cancelled, null))], Copied());
+    }
+
+    [Fact]
     public void Shares_notification_counts_across_repeated_declarations_and_keeps_another_procedure_separate()
     {
         var registry = new MetricsRegistry();
-        var first = registry.Give(RouterSide.Server).DeclareResolver(Echo, true).Notifying;
-        var second = registry.Give(RouterSide.Server).DeclareResolver(Echo with { ServiceRevision = 2 }, true).Notifying;
-        var other = registry.Give(RouterSide.Server).DeclareResolver(Echo with { ProcedureId = 2, ProcedureName = "other" }, true).Notifying;
+        var first = registry.Give().DeclareResolver(Echo, true).Notifying;
+        var second = registry.Give().DeclareResolver(Echo with { ServiceRevision = 2 }, true).Notifying;
+        var other = registry.Give().DeclareResolver(Echo with { ProcedureId = 2, ProcedureName = "other" }, true).Notifying;
 
         Assert.NotNull(first);
         Assert.NotNull(second);
@@ -51,10 +75,10 @@ public sealed class MetricsRegistryTests
 
         Assert.Equal(
             [
-                "bead_notifications_sent_total{service=\"1\",procedure=\"echo\",outcome=\"sent\"} 2",
-                "bead_notifications_sent_total{service=\"1\",procedure=\"echo\",outcome=\"failed\"} 1",
-                "bead_notifications_sent_total{service=\"1\",procedure=\"other\",outcome=\"sent\"} 0",
-                "bead_notifications_sent_total{service=\"1\",procedure=\"other\",outcome=\"failed\"} 1",
+                "bead_notifications_sent_total{rpc_method=\"1/echo\"} 2",
+                "bead_notifications_sent_total{rpc_method=\"1/echo\",error_type=\"error\"} 1",
+                "bead_notifications_sent_total{rpc_method=\"1/other\"} 0",
+                "bead_notifications_sent_total{rpc_method=\"1/other\",error_type=\"error\"} 1",
             ],
             registry.Exposition().Text.Split('\n').Where((line) =>
             {
@@ -67,7 +91,7 @@ public sealed class MetricsRegistryTests
     public void Refuses_a_declaration_as_it_is_made_in_sentences_that_name_its_address_its_names_and_its_reason_declaring_nothing()
     {
         var registry = new MetricsRegistry(new MetricsRegistryOptions { MaximumProcedures = 2 });
-        var server = registry.Give(RouterSide.Server);
+        var server = registry.Give();
 
         string RefusalOf(Action declare)
         {
@@ -109,7 +133,7 @@ public sealed class MetricsRegistryTests
         // refused, it declared nothing: its address is free for its own name, in other families
         server.DeclareRequester(Echo with { ProcedureId = 3, ProcedureName = "slow" });
         Assert.Contains(
-            "bead_client_call_started_total{service=\"1\",procedure=\"slow\",type=\"command\"} 0",
+            "bead_client_call_started_total{rpc_method=\"1/slow\"} 0",
             registry.Exposition().Text.Split('\n'));
     }
 
@@ -118,7 +142,7 @@ public sealed class MetricsRegistryTests
     public void Refuses_a_name_its_service_holds_at_another_address_in_another_case_declaring_nothing()
     {
         var registry = new MetricsRegistry();
-        var server = registry.Give(RouterSide.Server);
+        var server = registry.Give();
 
         server.DeclareResolver(Echo with { ProcedureName = "getHTTPStatus" }, false);
 
@@ -135,13 +159,13 @@ public sealed class MetricsRegistryTests
         server.DeclareResolver(Echo with { ServiceId = 2, ProcedureName = "getHttpStatus" }, false);
         Assert.Equal(
             [
-                "bead_server_call_started_total{service=\"1\",procedure=\"getHTTPStatus\",type=\"request\"} 0",
-                "bead_server_call_started_total{service=\"1\",procedure=\"fail\",type=\"request\"} 0",
-                "bead_server_call_started_total{service=\"2\",procedure=\"getHttpStatus\",type=\"request\"} 0",
+                "bead_server_call_started_total{rpc_method=\"1/getHTTPStatus\"} 0",
+                "bead_server_call_started_total{rpc_method=\"1/fail\"} 0",
+                "bead_server_call_started_total{rpc_method=\"2/getHttpStatus\"} 0",
             ],
             registry.Exposition().Text.Split('\n').Where((line) =>
             {
-                return line.StartsWith("bead_server_call_started_total{service=\"", StringComparison.Ordinal) && !line.Contains("_OTHER", StringComparison.Ordinal);
+                return line.StartsWith("bead_server_call_started_total{rpc_method=\"", StringComparison.Ordinal) && !line.Contains("_OTHER", StringComparison.Ordinal);
             }));
     }
 
@@ -149,7 +173,7 @@ public sealed class MetricsRegistryTests
     [Fact]
     public void Folds_ASCII_letters_alone_as_it_compares_names_a_name_outside_ASCII_its_own_and_takes_a_name_at_its_address_exactly()
     {
-        var server = new MetricsRegistry().Give(RouterSide.Server);
+        var server = new MetricsRegistry().Give();
 
         void Resolve(ushort procedureId, string procedureName)
         {
@@ -181,9 +205,9 @@ public sealed class MetricsRegistryTests
     public void Counts_a_service_declared_at_a_second_revision_into_its_series()
     {
         var registry = new MetricsRegistry();
-        var first = registry.Give(RouterSide.Server);
-        var second = registry.Give(RouterSide.Server);
-        var client = registry.Give(RouterSide.Client);
+        var first = registry.Give();
+        var second = registry.Give();
+        var client = registry.Give();
 
         // an address the registry holds, at another revision on another router, takes its series; a
         // third revision of the service, at an address of its own, a series of its own
@@ -199,12 +223,12 @@ public sealed class MetricsRegistryTests
 
         Assert.Equal(
             [
-                "bead_client_call_started_total{service=\"1\",procedure=\"fail\",type=\"request\"} 1",
-                "bead_server_call_started_total{service=\"1\",procedure=\"echo\",type=\"request\"} 2",
+                "bead_client_call_started_total{rpc_method=\"1/fail\"} 1",
+                "bead_server_call_started_total{rpc_method=\"1/echo\"} 2",
             ],
             registry.Exposition().Text.Split('\n').Where((line) =>
             {
-                return line.Contains("_call_started_total{service=\"1\"", StringComparison.Ordinal);
+                return line.Contains("_call_started_total{rpc_method=\"1/", StringComparison.Ordinal);
             }));
     }
 
@@ -216,7 +240,7 @@ public sealed class MetricsRegistryTests
         const int Readings = 200;
 
         var registry = new MetricsRegistry();
-        var calls = registry.Give(RouterSide.Client).DeclareRequester(Echo);
+        var calls = registry.Give().DeclareRequester(Echo);
         var failed = (CallOutcome.Failure, (Failure?)Failure.OfApplication(1));
         using var running = new CountdownEvent(Threads);
         using var read = new CancellationTokenSource();
@@ -233,7 +257,7 @@ public sealed class MetricsRegistryTests
                     for (var call = 0; !read.IsCancellationRequested; call += 1)
                     {
                         calls.Start();
-                        calls.End(call % 2 == 0 ? (CallOutcome.Result, null) : failed, call % 1_000);
+                        calls.End(call % 2 == 0 ? (CallOutcome.Result, null) : failed, call % 2 == 0 ? call % 1_000 : 0);
                     }
                 },
                 CancellationToken.None,
@@ -258,12 +282,10 @@ public sealed class MetricsRegistryTests
         Assert.Equal(started, handled);
     }
 
-    // what one reading of the echo series holds, its started count and the sum of its handled
-    // counts: its started count never below its handled counts, its _count and its +Inf bucket their
-    // sum, and its buckets rising to it
+    // Each present histogram agrees with the handled count and has all its buckets.
     private static (long Started, long Handled) HoldsOneReading(string text)
     {
-        const string Labels = "{service=\"1\",procedure=\"echo\",type=\"request\"";
+        const string Labels = "rpc_method=\"1/echo\"";
 
         long CountOf(string line)
         {
@@ -273,34 +295,114 @@ public sealed class MetricsRegistryTests
         var lines = text.Split('\n');
         var started = lines.Where((line) =>
         {
-            return line.StartsWith($"bead_client_call_started_total{Labels}", StringComparison.Ordinal);
+            return line.StartsWith($"bead_client_call_started_total{{{Labels}}}", StringComparison.Ordinal);
         }).Select(CountOf).Single();
-        var handled = lines.Where((line) =>
+        var handled = 0L;
+
+        foreach (var (status, error) in new[] { ("OK", ""), ("application", ",error_type=\"application\"") })
         {
-            return line.StartsWith($"bead_client_call_handled_total{Labels}", StringComparison.Ordinal);
-        }).Sum(CountOf);
-        var buckets = lines.Where((line) =>
-        {
-            return line.StartsWith($"bead_client_call_duration_seconds_bucket{Labels}", StringComparison.Ordinal);
-        }).Select(CountOf).ToList();
-        var count = lines.Where((line) =>
-        {
-            return line.StartsWith($"bead_client_call_duration_seconds_count{Labels}", StringComparison.Ordinal);
-        }).Select(CountOf).Single();
+            var end = $"{Labels}{error},rpc_status_code=\"{status}\"";
+            var total = CountOf(Assert.Single(lines, (line) =>
+            {
+                return line.StartsWith($"bead_client_call_handled_total{{{end}}}", StringComparison.Ordinal);
+            }));
+            var durationLabels = $"rpc_system_name=\"bead\",{end}";
+            var histogram = lines.Where((line) =>
+            {
+                return line.StartsWith("rpc_client_call_duration_seconds_", StringComparison.Ordinal)
+                    && line.Contains(durationLabels, StringComparison.Ordinal);
+            }).ToList();
+
+            handled += total;
+
+            if (status != "OK" && total == 0)
+            {
+                Assert.Empty(histogram);
+                continue;
+            }
+
+            Assert.Equal(21, histogram.Count);
+            var buckets = histogram.Take(19).Select(CountOf).ToList();
+            Assert.Equal(total, CountOf(histogram[^1]));
+            Assert.Equal(total, buckets[^1]);
+            Assert.Equal(buckets.Order(), buckets);
+        }
 
         Assert.True(started >= handled, $"started {started}, below its handled counts' {handled}");
-        Assert.Equal(handled, count);
-        Assert.Equal(handled, buckets[^1]);
-        Assert.Equal(buckets.Order(), buckets);
 
         return (started, handled);
+    }
+
+    [Fact]
+    public void Counts_the_first_failure_of_a_procedure_allocating_nothing()
+    {
+        var registry = new MetricsRegistry();
+        var router = registry.Give();
+        var warm = router.DeclareResolver(Echo, false).Calls;
+        var measured = router.DeclareResolver(Echo with { ProcedureId = 2, ProcedureName = "measured" }, false).Calls;
+        var ending = (CallOutcome.Failure, (Failure?)Failure.OfProtocol(ProtocolCode.ProcedureFailed));
+
+        warm.Start();
+        warm.End(ending, 0);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        measured.Start();
+        measured.End(ending, 0);
+        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+    }
+
+    [Fact]
+    public void Writes_every_line_at_the_default_ceiling_each_of_its_1_000_procedures_ended_in_every_way()
+    {
+        var registry = new MetricsRegistry();
+        var router = registry.Give();
+        (CallOutcome Outcome, Failure? Failure)[] endings =
+        [
+            (CallOutcome.Result, null),
+            (CallOutcome.Failure, Failure.OfProtocol(ProtocolCode.ServiceUnknown)),
+            (CallOutcome.Failure, Failure.OfProtocol(ProtocolCode.ProcedureUnknown)),
+            (CallOutcome.Failure, Failure.OfProtocol(ProtocolCode.SubscriptionUnsupported)),
+            (CallOutcome.Failure, Failure.OfProtocol(ProtocolCode.SessionRequired)),
+            (CallOutcome.Failure, Failure.OfProtocol(ProtocolCode.AccessDenied)),
+            (CallOutcome.Failure, Failure.OfProtocol(ProtocolCode.PayloadTooLarge)),
+            (CallOutcome.Failure, Failure.OfProtocol(ProtocolCode.CapacityExceeded)),
+            (CallOutcome.Failure, Failure.OfProtocol(ProtocolCode.CredentialUnsupported)),
+            (CallOutcome.Failure, Failure.OfProtocol(ProtocolCode.ChunkInvalid)),
+            (CallOutcome.Failure, Failure.OfProtocol(ProtocolCode.CreditExceeded)),
+            (CallOutcome.Failure, Failure.OfProtocol(ProtocolCode.PayloadUndecodable)),
+            (CallOutcome.Failure, Failure.OfProtocol(ProtocolCode.TransferStalled)),
+            (CallOutcome.Failure, Failure.OfProtocol(ProtocolCode.PayloadInvalid)),
+            (CallOutcome.Failure, Failure.OfProtocol(ProtocolCode.ProcedureFailed)),
+            (CallOutcome.Failure, Failure.OfApplication(1)),
+            (CallOutcome.Cancelled, null),
+            (CallOutcome.Closed, null),
+            (CallOutcome.Error, null),
+        ];
+
+        for (ushort id = 1; id <= 1_000; id++)
+        {
+            var name = "echo" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var calls = router.DeclareResolver(Echo with { ProcedureId = id, ProcedureName = name }, false).Calls;
+
+            foreach (var ending in endings)
+            {
+                calls.Start();
+                calls.End(ending, 0);
+            }
+        }
+
+        var lines = registry.Exposition().Text.Split('\n');
+        Assert.Equal(419_103, lines.Count((line) =>
+        {
+            return line.Length > 0 && line[0] != '#';
+        }));
+        Assert.Equal("rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"OK\"} 0", lines[^2]);
     }
 
     [Fact]
     public void Writes_a_lone_surrogate_in_a_name_as_U_FFFD_as_spec_7_4_writes_a_detail()
     {
         var registry = new MetricsRegistry();
-        var client = registry.Give(RouterSide.Client);
+        var client = registry.Give();
 
         client.DeclareNotification(Echo with { ProcedureName = "a\ud800b" });
         client.DeclareNotification(Echo with { ProcedureId = 2, ProcedureName = "c\udc00" });
@@ -308,9 +410,9 @@ public sealed class MetricsRegistryTests
 
         Assert.Equal(
             [
-                "bead_notifications_heard_total{service=\"1\",procedure=\"a�b\"} 0",
-                "bead_notifications_heard_total{service=\"1\",procedure=\"c�\"} 0",
-                "bead_notifications_heard_total{service=\"1\",procedure=\"😀\"} 0",
+                "bead_notifications_heard_total{rpc_method=\"1/a�b\"} 0",
+                "bead_notifications_heard_total{rpc_method=\"1/c�\"} 0",
+                "bead_notifications_heard_total{rpc_method=\"1/😀\"} 0",
             ],
             registry.Exposition().Text.Split('\n').Where((line) =>
             {

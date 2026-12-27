@@ -3621,7 +3621,7 @@ public sealed partial class RouterServerTests : IDisposable
             Assert.Equal("the router was disposed before the answer", Assert.IsType<DisconnectException>(ended).Message);
             Assert.Contains(CountedOf((registry, "echo")), (line) =>
             {
-                return line.Contains("outcome=\"closed\"} 1", StringComparison.Ordinal);
+                return line.Contains("rpc_status_code=\"closed\"} 1", StringComparison.Ordinal);
             });
 
             return;

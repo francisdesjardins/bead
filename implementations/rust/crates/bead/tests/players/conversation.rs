@@ -1566,13 +1566,17 @@ async fn play_steps(
                     .collect::<Vec<_>>()
             };
 
-            hold(names(&now) == names(&exposed), || {
-                format!(
-                    "{at}: the series, none made or gone: {:?}, not {:?}",
-                    names(&now),
-                    names(&exposed)
-                )
-            })?;
+            let (held, held_now) = (names(&exposed), names(&now));
+
+            hold(
+                held.iter().all(|name| held_now.contains(name))
+                    && held_now.iter().all(|name| {
+                        held.contains(name)
+                            || (name.starts_with("rpc_")
+                                && !name.contains("rpc_status_code=\"OK\""))
+                    }),
+                || format!("{at}: a series gone, or made other than an end's histogram"),
+            )?;
 
             let moved: Vec<Value> = now
                 .iter()

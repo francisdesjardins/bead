@@ -260,7 +260,7 @@ test.describe('announceToDevtools', () => {
     await counted.services.getRequest(ECHO, { serializer })('hello');
 
     expect(sources[0]?.exposition()?.text).toContain(
-      'bead_client_call_started_total{service="2",procedure="echo",type="request"} 1'
+      'bead_client_call_started_total{rpc_method="2/echo"} 1'
     );
     expect(sources[1]?.exposition()).toBeUndefined();
     await counted[Symbol.asyncDispose]();

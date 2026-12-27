@@ -30,7 +30,7 @@ public sealed class NotificationManagerTests
     public void Forwards_a_subscriptions_metrics_series_until_it_is_removed()
     {
         var registry = new MetricsRegistry();
-        var metrics = registry.Give(RouterSide.Server);
+        var metrics = registry.Give();
         var procedure = new Procedure { ProcedureId = 1, ProcedureName = "news", ServiceId = 10, ServiceRevision = 1 };
         var one = metrics.DeclareResolver(procedure, true).Notifying;
         var other = metrics.DeclareResolver(procedure with { ProcedureId = 2, ProcedureName = "other" }, true).Notifying;

@@ -19,7 +19,7 @@ const NOBODY: TransportServerConnectionHandle = 'type=WS;ip=127.0.0.1;port=50009
 test.describe('createNotificationManager', () => {
   test("forgets a removed subscription's metrics series and keeps another connection's series", () => {
     const registry = createMetricsRegistry() as IMetricsRegistryInternal;
-    const metrics = registry.attach('server');
+    const metrics = registry.attach();
     const procedure = { procedureId: 1, procedureName: 'news', serviceId: 10, serviceRevision: 1 };
     const one = metrics.declareResolver(procedure, { notifies: true }).notifying;
     const other = metrics.declareResolver(

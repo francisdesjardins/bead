@@ -192,7 +192,7 @@ test.describe('checkDeclaration', () => {
     router.declareRequester(echo);
 
     expect(registry.exposition().text.split(String.fromCharCode(0x0a))).toContain(
-      'bead_client_call_started_total{service="2",procedure="echo",type="request"} 0'
+      'bead_client_call_started_total{rpc_method="2/echo"} 0'
     );
   });
 

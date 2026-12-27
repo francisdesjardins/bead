@@ -233,8 +233,8 @@ test.describe('the expositions', () => {
   } of EXPOSITIONS) {
     test(name, () => {
       const registry = createMetricsRegistry({ maximumProcedures }) as IMetricsRegistryInternal;
-      const routers = sides.map((side) => {
-        return registry.attach(side);
+      const routers = sides.map(() => {
+        return registry.attach();
       });
       const declared = sides.map((): IDeclared => {
         return { answered: new Map(), hearing: new Map(), made: new Map(), notifying: new Map() };
