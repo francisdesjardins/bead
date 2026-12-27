@@ -778,6 +778,223 @@ async fn holds_a_call_until_its_connection_authenticated_within_its_own_timeout_
     feed.pair.clock.advance(Duration::from_secs(14)).await;
 }
 
+// spec 13.14.1
+#[tokio::test]
+async fn subscribes_with_none_in_writing_while_its_function_fails_and_refuses_any_other_credential_on_a_registration()
+ {
+    let asks = Arc::new(AtomicUsize::new(0));
+    let asking = Arc::clone(&asks);
+    let rig = fed(
+        AccessTokenProvider::new(move |_| {
+            asking.fetch_add(1, Ordering::Relaxed);
+
+            async { Err::<String, _>("the issuer is away".into()) }
+        }),
+        false,
+    )
+    .await;
+    let notification = rig
+        .pair
+        .client
+        .services()
+        .get_notification(
+            &feed(),
+            NotificationDependencies::new(
+                RequestDependencies::new(TextCodec, TextCodec),
+                TextCodec,
+            ),
+        )
+        .expect("the notification");
+    let mut options = RegistrationOptions {
+        credential: Some(RequestCredential::Opaque),
+        ..RegistrationOptions::default()
+    };
+    let rejected = notification
+        .register(
+            String::new(),
+            Arc::new(|_| Box::pin(async { Ok(()) })),
+            &options,
+        )
+        .await;
+    assert!(matches!(rejected, Err(CallError::Refused(reason))
+        if reason.to_string().contains("a registration gives no credential, or none in writing")));
+
+    options.credential = Some(RequestCredential::None);
+    let subscribing = crate::testing::spawn(notification.register(
+        String::new(),
+        Arc::new(|_| Box::pin(async { Ok(()) })),
+        &options,
+    ));
+    settled(&rig).await;
+    let _registration = subscribing.await.expect("joined").expect("registered");
+
+    assert_eq!(tell(&rig).await, ["nobody"]);
+    rig.pair.clock.advance(Duration::from_secs(14)).await;
+    settled(&rig).await;
+    assert_eq!(asks.load(Ordering::Relaxed), 0);
+
+    assert!(ask(&rig).await.contains("the issuer is away"));
+    assert_eq!(asks.load(Ordering::Relaxed), 1);
+}
+
+// spec 13.14.2
+#[tokio::test]
+async fn fails_the_calls_that_wait_for_an_authentication_that_fails_and_the_next_call_starts_another()
+ {
+    for (token, refusal) in [
+        (None, None),
+        (Some("refused"), Some(ProtocolCode::SESSION_REQUIRED)),
+        (
+            Some("fault-secret-opaque"),
+            Some(ProtocolCode::PROCEDURE_FAILED),
+        ),
+    ] {
+        let asks = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new(Notify::new());
+        let asking = Arc::clone(&asks);
+        let releasing = Arc::clone(&release);
+        let feed = fed(
+            AccessTokenProvider::new(move |_| {
+                let first = asking.fetch_add(1, Ordering::Relaxed) == 0;
+                let releasing = Arc::clone(&releasing);
+
+                async move {
+                    if first {
+                        releasing.notified().await;
+                        return token
+                            .map(str::to_owned)
+                            .ok_or_else(|| "the issuer is away".into());
+                    }
+
+                    Ok("ada".to_owned())
+                }
+            }),
+            false,
+        )
+        .await;
+        let options = ResolvedRequestOptions::new(Duration::from_secs(5));
+        let waiting = [
+            sent_request(&feed, &options),
+            sent_request(&feed, &options),
+            sent_request(&feed, &options),
+        ];
+        settled(&feed).await;
+        assert_eq!(asks.load(Ordering::Relaxed), 1);
+        release.notify_one();
+        settled(&feed).await;
+
+        for call in waiting {
+            let failed = call.await.expect_err("the authentication failed");
+            if let Some(code) = refusal {
+                let CallError::Failure(failed) = failed else {
+                    panic!("expected the peer's refusal, got {failed}");
+                };
+                assert_eq!(failed.code(), code.get());
+            } else {
+                assert!(
+                    failed.to_string().contains("the issuer is away"),
+                    "{failed}"
+                );
+            }
+        }
+        assert_eq!(asks.load(Ordering::Relaxed), 1);
+        assert_eq!(ask(&feed).await, "ada");
+        assert_eq!(asks.load(Ordering::Relaxed), 2);
+    }
+}
+
+// spec 13.14.2
+#[tokio::test]
+async fn fails_every_call_that_would_wait_once_its_server_said_it_takes_no_access_token_and_asks_no_more()
+ {
+    let asks = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new(Notify::new());
+    let asking = Arc::clone(&asks);
+    let releasing = Arc::clone(&release);
+    let provider = AccessTokenProvider::new(move |_| {
+        let first = asking.fetch_add(1, Ordering::Relaxed) == 0;
+        let releasing = Arc::clone(&releasing);
+
+        async move {
+            if first {
+                releasing.notified().await;
+            }
+
+            Ok("ada".to_owned())
+        }
+    });
+    let pair = Pair::connected(
+        new_year(),
+        &PairOptions {
+            client: Some(ClientOptions {
+                access_token: Some(provider),
+                ..ClientOptions::default()
+            }),
+            ..PairOptions::default()
+        },
+    )
+    .await
+    .expect("connected");
+    let procedure = whoami();
+    pair.server
+        .services()
+        .get_request_resolver(
+            &procedure,
+            RequestResolverDependencies::new(TextCodec, TextCodec),
+        )
+        .expect("the resolver")
+        .on(Arc::new(|_, response| response.answer("public".to_owned())))
+        .expect("registered");
+
+    let sent = |credential| {
+        let mut options = ResolvedRequestOptions::new(Duration::from_secs(5));
+
+        options.credential = credential;
+        pair.client
+            .router()
+            .request(
+                Bytes::new(),
+                RouterRequest::new(procedure.clone(), &options),
+            )
+            .expect("sent")
+    };
+    let refused = |error| {
+        let CallError::Failure(failure) = error else {
+            panic!("expected the unsupported server refusal");
+        };
+
+        assert_eq!(failure.code(), ProtocolCode::SERVICE_UNKNOWN.get());
+        assert_eq!(failure.detail(), "its server takes no access token");
+    };
+    let waiting = core::array::from_fn::<_, 5, _>(|_| sent(None));
+    pair.settle().await;
+    assert_eq!(asks.load(Ordering::Relaxed), 1);
+    release.notify_one();
+    pair.settle().await;
+    for call in waiting {
+        refused(call.await.expect_err("the authentication failed"));
+    }
+    pair.clock.advance(Duration::from_secs(64)).await;
+
+    refused(sent(None).await.expect_err("the server stayed unsupported"));
+    let public = sent(Some(RequestCredential::None)).await.expect("answered");
+    assert_eq!(public.payload, Bytes::from_static(b"public"));
+    assert_eq!(asks.load(Ordering::Relaxed), 1);
+    assert_eq!(pair.client_reports.lock().unwrap().len(), 1);
+
+    pair.client
+        .reconnect(&TransportClientReconnectOptions::default())
+        .expect("reconnecting")
+        .await
+        .expect("reconnected");
+    refused(
+        sent(None)
+            .await
+            .expect_err("the new connection asked again"),
+    );
+    assert_eq!(asks.load(Ordering::Relaxed), 2);
+}
+
 // spec 13.14.3
 #[tokio::test]
 async fn asks_its_function_at_the_first_call_alone_at_no_connect_no_reconnection_and_on_no_connection_that_is_not_open()

@@ -457,6 +457,135 @@ test('holds a call until its connection authenticated, within its own timeout an
   await clock.tickAsync(14_000);
 });
 
+test('subscribes with none in writing while its function fails, and refuses any other credential on a registration (spec 13.14.1)', async () => {
+  const clock = createTestClock();
+  let asks = 0;
+  const pair = await fed(() => {
+    asks += 1;
+    throw new Error('the issuer is away');
+  }, clock);
+  await using client = pair.client;
+  await using _server = pair.server;
+
+  const register = client.services.getNotification(FEED, {
+    serializer: { ...text, decodeNotification: text.decode },
+  });
+  await expect(
+    register(
+      '',
+      () => {
+        return undefined;
+      },
+      // @ts-expect-error: NONE is the only credential a registration may give.
+      { credential: { scheme: CredentialScheme.OPAQUE } }
+    )
+  ).rejects.toThrow('a registration gives no credential, or none in writing');
+
+  await expect(pair.register({ credential: NONE })).resolves.toBeDefined();
+  expect(await pair.notified()).toEqual(['nobody']);
+  await clock.tickAsync(14_000);
+  expect(asks).toBe(0);
+
+  expect(await pair.ask()).toBe('the issuer is away');
+  expect(asks).toBe(1);
+});
+
+test('fails the calls that wait for an authentication that fails, and the next call starts another (spec 13.14.2)', async () => {
+  for (const [token, expected] of [
+    [undefined, 'the issuer is away'],
+    ['refused', String(ProtocolCode.SESSION_REQUIRED)],
+    ['fault.private', String(ProtocolCode.PROCEDURE_FAILED)],
+  ] as const) {
+    const first = Promise.withResolvers<string>();
+    const entered = Promise.withResolvers<undefined>();
+    let asks = 0;
+    const pair = await fed(() => {
+      asks += 1;
+      if (asks === 1) {
+        entered.resolve(undefined);
+
+        return first.promise;
+      }
+
+      return 'ada';
+    });
+    await using client = pair.client;
+    await using _server = pair.server;
+
+    const waiting = [pair.ask(), pair.ask(), pair.ask()];
+    await entered.promise;
+    if (token === undefined) {
+      first.reject(new Error(expected));
+    } else {
+      first.resolve(token);
+    }
+
+    expect(await Promise.all(waiting)).toEqual([expected, expected, expected]);
+    expect(asks).toBe(1);
+    expect(client.transport.isOpen()).toBe(true);
+
+    expect(await pair.ask()).toBe('ada');
+    expect(asks).toBe(2);
+  }
+});
+
+test('fails every call that would wait once its server said it takes no access token, and asks no more (spec 13.14.2)', async () => {
+  const clock = createTestClock();
+  const transport = createMemoryTransportServer({ clock });
+  await using server = createServer({ transport });
+  const entered = Promise.withResolvers<undefined>();
+  const first = Promise.withResolvers<string>();
+  let asks = 0;
+  let reports = 0;
+  await using client = createClient(
+    { transport: createMemoryTransportClient({ clock }) },
+    {
+      accessToken: () => {
+        asks += 1;
+        if (asks === 1) {
+          entered.resolve(undefined);
+
+          return first.promise;
+        }
+
+        return 'ada';
+      },
+    }
+  );
+  client.router.on('error', () => {
+    reports += 1;
+  });
+  server.services.getRequestResolver(WHOAMI, { serializer: text })((_, response) => {
+    return response('public');
+  });
+  await transport.start();
+  await client.connect({ server: transport });
+  const request = client.services.getRequest(WHOAMI, { serializer: text });
+  const refusal = {
+    code: ProtocolCode.SERVICE_UNKNOWN,
+    detail: 'its server takes no access token',
+  };
+
+  const waiting = Promise.all(
+    Array.from({ length: 5 }, () => {
+      return expect(request('')).rejects.toMatchObject(refusal);
+    })
+  );
+  await entered.promise;
+  first.resolve('ada');
+  await waiting;
+  await clock.tickAsync(64_000);
+
+  await expect(request('')).rejects.toMatchObject(refusal);
+  await expect(request('', { credential: NONE })).resolves.toBe('public');
+  expect(asks).toBe(1);
+  expect(reports).toBe(1);
+
+  await client.reconnect();
+  await expect(request('')).rejects.toMatchObject(refusal);
+  expect(asks).toBe(2);
+});
+
 test('asks its function at the first call alone, at no connect, no reconnection and on no connection that is not open (spec 13.14.3)', async () => {
   const clock = createTestClock();
   let asks = 0;

@@ -443,6 +443,144 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         clock.Advance(TimeSpan.FromSeconds(14));
     }
 
+    // spec 13.14.1
+    [Fact]
+    public async Task Subscribes_with_none_in_writing_while_its_function_fails_and_refuses_any_other_credential_on_a_registration()
+    {
+        var clock = new FakeTimeProvider();
+        var asks = 0;
+        await using var client = new Client<MemoryTransportClient>(
+            new MemoryTransportClient(new MemoryTransportClientOptions { Clock = clock }),
+            new ClientOptions
+            {
+                AccessToken = (_) =>
+                {
+                    Interlocked.Increment(ref asks);
+                    throw new IOException("the issuer is away");
+                },
+            });
+        await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = _transport });
+
+        var rejected = await Assert.ThrowsAsync<ArgumentException>(() =>
+        {
+            return Register(client, new RegistrationOptions { Credential = Credential.Opaque() });
+        });
+        Assert.Contains("a registration gives no credential, or none in writing", rejected.Message, StringComparison.Ordinal);
+
+        await Register(client, new RegistrationOptions { Credential = Credential.None }).WaitAsync(Patience, Cancelled);
+        Assert.Equal(["nobody"], await Subscribers());
+        clock.Advance(TimeSpan.FromSeconds(14));
+        Assert.Equal(0, Volatile.Read(ref asks));
+
+        Assert.Equal("the issuer is away", await Ask(client));
+        Assert.Equal(1, Volatile.Read(ref asks));
+    }
+
+    // spec 13.14.2
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("refused", ProtocolCode.SessionRequired)]
+    [InlineData("fault.private", ProtocolCode.ProcedureFailed)]
+    public async Task Fails_the_calls_that_wait_for_an_authentication_that_fails_and_the_next_call_starts_another(string? token, ProtocolCode? refusal)
+    {
+        var first = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asks = 0;
+        await using var client = new Client<MemoryTransportClient>(new MemoryTransportClient(), new ClientOptions
+        {
+            AccessToken = (_) =>
+            {
+                if (Interlocked.Increment(ref asks) == 1)
+                {
+                    entered.SetResult();
+                    return new ValueTask<string?>(first.Task);
+                }
+
+                return ValueTask.FromResult<string?>("ada");
+            },
+        });
+        await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = _transport });
+
+        var waiting = Task.WhenAll(Ask(client), Ask(client), Ask(client));
+        await entered.Task.WaitAsync(Patience, Cancelled);
+        var expected = refusal is { } code
+            ? ((int)code).ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : "the issuer is away";
+        if (token is null)
+        {
+            first.SetException(new IOException(expected));
+        }
+        else
+        {
+            first.SetResult(token);
+        }
+
+        Assert.Equal([expected, expected, expected], await waiting.WaitAsync(Patience, Cancelled));
+        Assert.Equal(1, Volatile.Read(ref asks));
+        Assert.True(client.Transport.IsOpen);
+
+        Assert.Equal("ada", await Ask(client));
+        Assert.Equal(2, Volatile.Read(ref asks));
+    }
+
+    // spec 13.14.2
+    [Fact]
+    public async Task Fails_every_call_that_would_wait_once_its_server_said_it_takes_no_access_token_and_asks_no_more()
+    {
+        var clock = new FakeTimeProvider();
+        await using var transport = new MemoryTransportServer(new MemoryTransportServerOptions { Clock = clock });
+        await using var server = new Server<string>(transport);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asks = 0;
+        var reports = 0;
+        await using var client = new Client<MemoryTransportClient>(
+            new MemoryTransportClient(new MemoryTransportClientOptions { Clock = clock }),
+            new ClientOptions
+            {
+                AccessToken = (_) =>
+                {
+                    if (Interlocked.Increment(ref asks) == 1)
+                    {
+                        entered.SetResult();
+                        return new ValueTask<string?>(first.Task);
+                    }
+
+                    return ValueTask.FromResult<string?>("ada");
+                },
+            });
+        client.Router.Error += (_) => { Interlocked.Increment(ref reports); };
+        server.Services.GetRequestResolver(WhoAmI, new RequestResolverDependencies<string, string> { Serializer = Utf8 })((_, response) =>
+        {
+            return response.Answer("public");
+        });
+        await transport.Start();
+        await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = transport });
+        var request = client.Services.GetRequest(WhoAmI, new RequestDependencies<string, string> { Serializer = Utf8 });
+
+        var waiting = Task.WhenAll(Enumerable.Range(0, 5).Select((_) => { return Refused(request("", null)); }));
+        await entered.Task.WaitAsync(Patience, Cancelled);
+        first.SetResult("ada");
+        await waiting.WaitAsync(Patience, Cancelled);
+        clock.Advance(TimeSpan.FromSeconds(64));
+
+        await Refused(request("", null));
+        Assert.Equal("public", await request("", new RequestOptions { Credential = Credential.None }));
+        Assert.Equal(1, Volatile.Read(ref asks));
+        Assert.Equal(1, Volatile.Read(ref reports));
+
+        await client.Transport.Reconnect();
+        await Refused(request("", null));
+        Assert.Equal(2, Volatile.Read(ref asks));
+
+        static async Task Refused(Task<string> call)
+        {
+            var error = await Assert.ThrowsAsync<FailureException>(() => { return call; });
+            Assert.Equal((ushort)ProtocolCode.ServiceUnknown, error.Code);
+            Assert.Equal("its server takes no access token", error.Detail);
+        }
+    }
+
     // spec 13.14.3
     [Fact]
     public async Task Asks_its_function_at_the_first_call_alone_at_no_connect_no_reconnection_and_on_no_connection_that_is_not_open()
