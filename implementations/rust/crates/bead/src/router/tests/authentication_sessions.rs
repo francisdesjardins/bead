@@ -1,7 +1,7 @@
 //! The session a connection authenticated: what its end takes with it, when its function is told that
 //! a kept token will not do, and what its gauges count (spec 13.6, 13.13, 13.14).
 
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
@@ -101,6 +101,7 @@ struct FeedOptions {
     maximum_answering_calls: Option<u64>,
     registry: Option<MetricsRegistry>,
     verifier_gate: Option<Arc<VerifierGate>>,
+    refuse_first: bool,
 }
 
 #[derive(Default)]
@@ -115,18 +116,23 @@ fn verifier_of(feed_options: &FeedOptions) -> AccessTokenVerifier {
     let first_in_round = feed_options.first_in_round.clone();
     let checked = feed_options.checked.clone();
     let verifier_gate = feed_options.verifier_gate.clone();
+    let refuse_first = AtomicBool::new(feed_options.refuse_first);
     AccessTokenVerifier::new(move |token, _signal| {
         let first_in_round = first_in_round.clone();
         let verifier_gate = verifier_gate.clone();
         if let Some(checked) = &checked {
             checked.lock().unwrap().push(token.clone());
         }
+        let refused = refuse_first.swap(false, Ordering::Relaxed);
         let (sub, end) = token.split_once('.').map_or_else(
             || (token.clone(), 600),
             |(sub, end)| (sub.to_owned(), end.parse::<i64>().unwrap()),
         );
 
         async move {
+            if refused {
+                return Ok(None);
+            }
             if let Some(gate) = verifier_gate {
                 gate.entered.notify_one();
                 gate.release.notified().await;
@@ -1289,6 +1295,48 @@ async fn asks_again_five_minutes_before_the_end_or_halfway_to_it_where_that_is_l
         settled(&feed).await;
         assert_eq!(asks.load(Ordering::Relaxed), 2);
     }
+}
+
+// spec 13.14.6
+#[tokio::test]
+async fn tells_its_function_whether_a_token_it_kept_will_do_and_sends_again_one_its_server_refused()
+{
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let telling = Arc::clone(&told);
+    let checked: Told = Arc::default();
+    let renewal = Arc::new(Semaphore::new(0));
+    let renewing = Arc::clone(&renewal);
+    let feed = fed_with_options(
+        AccessTokenProvider::new(move |ask| {
+            let mut told = telling.lock().unwrap();
+            told.push(ask.refresh);
+            if told.len() == 3 {
+                renewing.add_permits(1);
+            }
+
+            async { Ok(Some("ada.240".to_owned())) }
+        }),
+        false,
+        &FeedOptions {
+            checked: Some(Arc::clone(&checked)),
+            refuse_first: true,
+            ..FeedOptions::default()
+        },
+    )
+    .await;
+
+    assert_eq!(ask(&feed).await, "32");
+    assert_eq!(ask(&feed).await, "ada");
+    assert_eq!(*checked.lock().unwrap(), ["ada.240", "ada.240"]);
+    assert_eq!(*told.lock().unwrap(), [false, true]);
+
+    feed.pair.clock.advance(Duration::from_secs(120)).await;
+    tokio::time::timeout(Duration::from_secs(2), renewal.acquire())
+        .await
+        .expect("renewal requested")
+        .expect("renewal signal open")
+        .forget();
+    assert_eq!(*told.lock().unwrap(), [false, true, true]);
 }
 
 // spec 13.14.6

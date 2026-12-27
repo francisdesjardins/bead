@@ -50,6 +50,7 @@ const fed = async (
   clock?: IClock,
   options?: {
     beforeVerified?: (token: string) => Promise<void>;
+    refuseFirst?: boolean;
     maximumAnsweringCalls?: number;
     metricsRegistry?: IMetricsRegistry;
     onVerify?: (token: string) => void;
@@ -64,6 +65,7 @@ const fed = async (
     return (clock?.Date.now() ?? Date.now()) + shift;
   };
   let isHeld = false;
+  let isFirst = true;
   const transport = createMemoryTransportServer({
     clock: options?.serverClock ?? {
       Date: {
@@ -93,6 +95,13 @@ const fed = async (
         audiences: ['api'],
         verifyAccessToken: async (token) => {
           options?.onVerify?.(token);
+
+          if (isFirst) {
+            isFirst = false;
+            if (options?.refuseFirst === true) {
+              return undefined;
+            }
+          }
 
           if (options?.beforeVerified !== undefined) {
             await options.beforeVerified(token);
@@ -791,6 +800,41 @@ test('asks again five minutes before the end, or halfway to it where that is lat
     await asked.promise;
     expect(seen).toEqual([false, true]);
   }
+});
+
+test('tells its function whether a token it kept will do, and sends again one its server refused (spec 13.14.6)', async () => {
+  const clock = createTestClock();
+  const renewal = Promise.withResolvers<undefined>();
+  const told: boolean[] = [];
+  const checked: string[] = [];
+  const pair = await fed(
+    ({ refresh }) => {
+      told.push(refresh);
+      if (told.length === 3) {
+        renewal.resolve(undefined);
+      }
+
+      return 'short';
+    },
+    clock,
+    {
+      onVerify: (token) => {
+        checked.push(token);
+      },
+      refuseFirst: true,
+    }
+  );
+  await using _client = pair.client;
+  await using _server = pair.server;
+
+  expect(await pair.ask()).toBe('32');
+  expect(await pair.ask()).toBe('short');
+  expect(checked).toEqual(['short', 'short']);
+  expect(told).toEqual([false, true]);
+
+  await clock.tickAsync(120_000);
+  await renewal.promise;
+  expect(told).toEqual([false, true, true]);
 });
 
 test('tells its function for a call that a kept token will not do once a minute at most (spec 13.14.6)', async () => {
