@@ -9,7 +9,9 @@ import {
   DELETED_EVENT,
   DISPOSE_FAILURE,
   FILTERED_DATA_OF,
+  IS_ACTIVITY_HEARD,
   REPORT_TO,
+  SESSION_CAME_IN,
   SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   TELLING,
   UPDATED_EVENT,
@@ -21,7 +23,8 @@ import {
   shareLegBSession,
 } from './router/router-server';
 import { createSessionManager } from './credentials/session-manager';
-import type { ISession } from './router/server-types';
+import type { SESSION_MANAGER_EVENTS } from './router/server-types';
+import type { SessionCameIn } from './router/types';
 import { connectionSessionOf } from './credentials/call-session';
 import { createServiceManager } from './service/service-manager';
 import { createTelling } from './router/telling';
@@ -103,6 +106,13 @@ export type { IGauges } from './transport/types';
 export type { IServer, IServerLayers, IServerOptions, IServerTransportLike } from './server-types';
 export { WARNING_RATIO } from './health';
 export type { HealthStatus, IHealth, IHealthCheck, ILayerGauges, ServerGauges } from './health';
+
+// interfaces
+
+// what the server reads of the session an event tells: its connection
+interface ITold {
+  connectionHandle: TransportServerConnectionHandle;
+}
 
 // constants
 
@@ -302,6 +312,36 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
     wait(connectionHandle);
   };
 
+  // the session the message being heard came in, which the router, told of it next, takes with it
+  let sessionCameIn: SessionCameIn | undefined;
+
+  const cameInOf = (
+    connectionHandle: TransportServerConnectionHandle
+  ): SessionCameIn | undefined => {
+    // * nothing comes between a message and its calls but a listener of its activity, or the
+    // telling it is handed within: otherwise its router reads the session itself
+    if (!telling.isTelling() && sessions[IS_ACTIVITY_HEARD]?.() === false) {
+      return undefined;
+    }
+
+    const token = sessions.sessionTokenOf(connectionHandle);
+
+    if (token === undefined) {
+      return undefined;
+    }
+
+    const data = sessions.get(connectionHandle)?.data;
+
+    return (credential) => {
+      return connectionSessionOf(credential, {
+        dataOf: () => {
+          return data;
+        },
+        token,
+      });
+    };
+  };
+
   // each message is activity, whatever it is and whatever the router makes of it; a connection that
   // speaks is open, even one opened before the server was built
   const onMessage = (
@@ -314,6 +354,8 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
 
     connections.add(connectionHandle);
 
+    // * read ahead of its activity's listeners, which may end it: its calls run in it (spec 9.0)
+    const cameIn = cameInOf(connectionHandle);
     let isTouched = true;
 
     // refused, the session's timers before it run on: the connection stays, its session with it
@@ -324,6 +366,9 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
     } catch (reason) {
       router.report(toError(reason), connectionHandle);
     }
+
+    // ! set once they returned: a message one of them handed the side took its own
+    sessionCameIn = cameIn;
 
     if (!isTouched) {
       wait(connectionHandle);
@@ -433,15 +478,20 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
           token: sessions.sessionTokenOf(connectionHandle),
         });
       },
+      [SESSION_CAME_IN]: () => {
+        return sessionCameIn;
+      },
       [CONNECTION_SESSION_OF]: (connectionHandle) => {
-        return connectionSessionOf(undefined, {
-          dataOf: () => {
-            return sessions[FILTERED_DATA_OF] === undefined
-              ? sessions.get(connectionHandle)?.data
-              : sessions[FILTERED_DATA_OF](connectionHandle);
-          },
-          token: sessions.sessionTokenOf(connectionHandle),
-        });
+        const token = sessions.sessionTokenOf(connectionHandle);
+        const dataOf =
+          sessions[FILTERED_DATA_OF]?.(connectionHandle) ??
+          (() => {
+            return sessions.get(connectionHandle)?.data;
+          });
+
+        return () => {
+          return connectionSessionOf(undefined, { dataOf, token });
+        };
       },
       sessionTokenOf: (connectionHandle) => {
         return sessions.sessionTokenOf(connectionHandle);
@@ -472,7 +522,7 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
   });
 
   // a session stored anew restarts its connection timer, which a listen held keeps stopped
-  const onSessionStored = ({ connectionHandle }: ISession<Data>): void => {
+  const onSessionStored = ({ connectionHandle }: ITold): void => {
     if (listens.has(connectionHandle)) {
       holdSession(connectionHandle);
     }
@@ -480,21 +530,19 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
 
   // a session stored once its connection was gone would outlive it, for a later connection of the
   // same handle to take over; the session's own timers take over from the idle one
-  const onSessionCreated = (session: ISession<Data>): void => {
-    const { connectionHandle } = session;
-
+  const onSessionCreated = ({ connectionHandle }: ITold): void => {
     if (!connections.has(connectionHandle)) {
       return (sessions.delete(connectionHandle), undefined);
     }
 
     stopWaiting(connectionHandle);
-    onSessionStored(session);
+    onSessionStored({ connectionHandle });
   };
 
   // a session that ended takes with it what its connection subscribed to, which the session let it
   // have — each subscription ends with SESSION_REQUIRED, which a client that only listens hears —
   // and leaves the connection the server's own timeout, counted from the end
-  const onSessionDeleted = ({ connectionHandle }: ISession<Data>): void => {
+  const onSessionDeleted = ({ connectionHandle }: ITold): void => {
     if (connections.has(connectionHandle)) {
       void router.dropSubscriptions(connectionHandle, {
         ...router.failures.sessionRequired,
@@ -506,14 +554,14 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
 
   // a connection silent for too long is gone: closing it ends its session too. ! One whose listen
   // is held is not silent, whatever armed its timer meanwhile — the listen's end arms it afresh
-  const onConnectionInactive = ({ connectionHandle }: ISession<Data>): void => {
+  const onConnectionInactive = ({ connectionHandle }: ITold): void => {
     if (!listens.has(connectionHandle)) {
       close(connectionHandle);
     }
   };
 
   // a session unused for too long ends; its connection stays, to open another
-  const onSessionInactive = ({ connectionHandle }: ISession<Data>): void => {
+  const onSessionInactive = ({ connectionHandle }: ITold): void => {
     sessions.delete(connectionHandle);
   };
 
@@ -541,19 +589,53 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
     });
   };
 
-  // what a listener of a session's event throws is the router's to report; a manager without the port
-  // reports nowhere
-  sessions[REPORT_TO]?.((error, connectionHandle) => {
-    router.report(error, connectionHandle);
+  // what the server does of its sessions' events, each as it happens
+  const reactions = Object.freeze({
+    [CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT]: onConnectionInactive,
+    [CREATED_EVENT]: onSessionCreated,
+    [DELETED_EVENT]: onSessionDeleted,
+    [SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT]: onSessionInactive,
+    [UPDATED_EVENT]: onSessionStored,
   });
-  sessions.on(CREATED_EVENT, onSessionCreated);
-  sessions.on(UPDATED_EVENT, onSessionStored);
-  sessions.on(DELETED_EVENT, onSessionDeleted);
-  sessions.on(CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT, onConnectionInactive);
-  sessions.on(SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT, onSessionInactive);
+
+  const isReacted = (event: SESSION_MANAGER_EVENTS): event is keyof typeof reactions => {
+    return event in reactions;
+  };
+
+  let isFollowing = true;
+
+  const react = (
+    event: SESSION_MANAGER_EVENTS,
+    connectionHandle: TransportServerConnectionHandle
+  ): void => {
+    if (!isFollowing || !isReacted(event)) {
+      return;
+    }
+
+    try {
+      reactions[event]({ connectionHandle });
+    } catch (reason) {
+      router.report(toError(reason), connectionHandle);
+    }
+  };
+
+  // what a listener of a session's event throws is the router's to report; a manager without the port
+  // reports nowhere, and tells the server as any listener
+  if (sessions[REPORT_TO] === undefined) {
+    sessions.on(CREATED_EVENT, onSessionCreated);
+    sessions.on(UPDATED_EVENT, onSessionStored);
+    sessions.on(DELETED_EVENT, onSessionDeleted);
+    sessions.on(CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT, onConnectionInactive);
+    sessions.on(SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT, onSessionInactive);
+  } else {
+    sessions[REPORT_TO]((error, connectionHandle) => {
+      router.report(error, connectionHandle);
+    }, react);
+  }
 
   // what it hears of its sessions, let go of as it comes apart
   const releaseSessions = (): void => {
+    isFollowing = false;
     sessions.off(CREATED_EVENT, onSessionCreated);
     sessions.off(UPDATED_EVENT, onSessionStored);
     sessions.off(DELETED_EVENT, onSessionDeleted);

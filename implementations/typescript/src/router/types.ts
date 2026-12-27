@@ -652,10 +652,14 @@ export interface IRouterCore<Handle extends string> {
    * comes with the credential its transport carried beside it, which a request presenting
    * `ELSEWHERE` stands for (spec 15.1); given alone, it came with none. Given from within a
    * listener this core called, it is taken in a later turn, behind what came before it (spec 9.0).
-   * Each is counted as it is given, against its `intake`, its connection paused past a bound within
+   * Its server's `sessionCameIn` goes with it, up to `sessionOf`. Each is counted as it is given, against its `intake`, its connection paused past a bound within
    * one task and resumed in the next (spec 15.12).
    */
-  receive(message: Data | ITransportMessage, connectionHandle: Handle): void;
+  receive(
+    message: Data | ITransportMessage,
+    connectionHandle: Handle,
+    options?: { sessionCameIn?: SessionCameIn | undefined }
+  ): void;
   /**
    * Registers a resolver; a procedure off spec section 16 — its ids or its revision out of their
    * range, its name off its form, refused first — a second one for its procedure, or a payload's
@@ -1107,7 +1111,15 @@ export interface ISessionRequest<Handle extends string = ConnectionHandle> {
 }
 
 /**
- * What a request came with that a procedure is never handed (spec 13.1): its header as it came — a
+ * The connection's session a message came in, as its server read it as that message came: what a
+ * request presenting `credential` — none or an `OPAQUE` — resolves to (spec 9.0). Internal: no
+ * entry point exports it.
+ */
+export type SessionCameIn = (credential: Credential | undefined) => ICallSession | undefined;
+
+/**
+ * What a request came with that a procedure is never handed (spec 13.1): its connection's session as
+ * its message came, for a server's; its header as it came — a
  * `JWT`'s token in it — and what its transport carried beside it, which an `ELSEWHERE` stands for
  * (spec 15.1): over HTTP, its `POST`'s `Authorization`, over a WebSocket, its upgrade's, as it came;
  * none when nothing was carried, and none for any other scheme. Its router hands them to its
@@ -1116,6 +1128,7 @@ export interface ISessionRequest<Handle extends string = ConnectionHandle> {
  */
 export interface ITransportCarried {
   header: Readonly<IRequestHeader>;
+  sessionCameIn?: SessionCameIn | undefined;
   transportCredential?: string | undefined;
 }
 

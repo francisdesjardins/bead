@@ -35,6 +35,22 @@ export const REPORT_TO: unique symbol = Symbol('bead.report-to');
 export const FILTERED_DATA_OF: unique symbol = Symbol('bead.filtered-data-of');
 
 /**
+ * The key of the function by which a session manager tells its server whether a listener hears its
+ * sessions' activity. No entry of the package exports it.
+ *
+ * @internal
+ */
+export const IS_ACTIVITY_HEARD: unique symbol = Symbol('bead.is-activity-heard');
+
+/**
+ * The key of the option by which a server gives its router the session the message being taken came
+ * in. No entry of the package exports it.
+ *
+ * @internal
+ */
+export const SESSION_CAME_IN: unique symbol = Symbol('bead.session-came-in');
+
+/**
  * The key of the option by which a server gives its router the telling they share, so what its
  * sessions tell of a message and of a close runs within it. No entry of the package exports it.
  *

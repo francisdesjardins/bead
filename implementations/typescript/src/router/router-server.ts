@@ -28,6 +28,7 @@ import { createProcedureMap } from './procedure-map';
 import { createRouterCore } from './core';
 import { limitsOf } from './limits';
 import { DISPOSED } from './writer';
+import { createCallSignals } from './call-signals';
 import { createTelling, toldOf } from './telling';
 import type {
   ICallAddress,
@@ -39,7 +40,12 @@ import type {
   RouterActivity,
   SessionOf,
 } from './types';
-import { CONNECTION_SESSION_OF, DISPOSE_FAILURE, TELLING } from './server-constants';
+import {
+  CONNECTION_SESSION_OF,
+  DISPOSE_FAILURE,
+  SESSION_CAME_IN,
+  TELLING,
+} from './server-constants';
 import { createCredentialSessions } from '../credentials/credential-sessions';
 import { createNotificationManager } from '../notifications/manager';
 import { createRelay } from './relay';
@@ -342,14 +348,17 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     request: ISessionRequest<TransportServerConnectionHandle> & ITransportCarried,
     signal: AbortSignal
   ): ReturnType<SessionOf<TransportServerConnectionHandle>> => {
-    const { connectionHandle, header, transportCredential } = request;
+    const { connectionHandle, header, sessionCameIn, transportCredential } = request;
     const { credential, destinationId } = header;
 
     if (
       credential?.scheme !== CredentialScheme.JWT &&
       credential?.scheme !== CredentialScheme.ELSEWHERE
     ) {
-      const session = options?.sessionOf?.({ connectionHandle, header }, signal);
+      const session =
+        sessionCameIn === undefined
+          ? options?.sessionOf?.({ connectionHandle, header }, signal)
+          : sessionCameIn(credential);
 
       // an OPAQUE no session holds on its connection is refused for its session (spec 13.12)
       return session === undefined && credential?.scheme === CredentialScheme.OPAQUE
@@ -524,6 +533,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
 
   // the handle's mark, set at once by its dispose: a call or an answer made after it fails unsent
   let isDisposeMarked = false;
+  const callSignals = createCallSignals();
   let isFirstEnded = false;
 
   // one notification to one subscription, counted into its subscription's series; a connection
@@ -622,7 +632,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
 
     // a connection that speaks is open, even one opened before the router was built
     connections.set(connectionHandle, connectionHandle);
-    core.receive(message, connectionHandle);
+    core.receive(message, connectionHandle, { sessionCameIn: options?.[SESSION_CAME_IN]?.() });
   };
 
   const onConnection = (
@@ -782,10 +792,20 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     payload,
     { filter, key, procedure: { procedureId, serviceId }, recipients }
   ) => {
-    // who gets it is settled before any is sent: a filter that throws sends it to none
+    // who gets it is settled before any is sent: a filter that throws sends it to none. ! Each
+    // connection's session is found before the first filter runs, which may end one (spec 9.0)
     const targets = notifications
       .candidates({ procedureId, serviceId }, recipients)
-      .filter((subscription) => {
+      .map((subscription) => {
+        return {
+          sessionOf:
+            filter === undefined || subscription.identifier !== undefined
+              ? undefined
+              : options?.[CONNECTION_SESSION_OF]?.(subscription.connectionHandle),
+          subscription,
+        };
+      })
+      .filter(({ sessionOf: sessionFound, subscription }) => {
         const { connectionHandle, identifier } = subscription;
 
         // * its subscriber alone, as the filter's type has it: the subscription's call stays here
@@ -798,12 +818,15 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
               // read as the filter asks it: one that never does copies nothing
               get session() {
                 return identifier === undefined
-                  ? options?.[CONNECTION_SESSION_OF]?.(connectionHandle)
+                  ? sessionFound?.()
                   : credentialSessions.readBy(subscription);
               },
             });
           })
         );
+      })
+      .map(({ subscription }) => {
+        return subscription;
       });
 
     // a value that does not write goes to none, never queued: each subscription it was for counts
@@ -962,8 +985,17 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
         return Promise.reject(new DisconnectError(DISPOSED));
       }
 
-      return telling.later(() => {
+      if (!telling.isTelling()) {
         return request(payload, requested);
+      }
+
+      const signalLeft = callSignals.follow(requested.options.signal);
+
+      return telling.later(() => {
+        return request(payload, {
+          ...requested,
+          options: { ...requested.options, signal: signalLeft() },
+        });
       });
     },
     respond: (response, answered) => {
@@ -1041,6 +1073,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
       // what it holds let go then, or — disposed within a telling — in a later turn, behind what
       // that turn sends and what was made before it
       isDisposeMarked = true;
+      callSignals.disposed();
 
       // ! while the first one runs, each removal is its own to ask for; once it ended, a later one
       // takes off a listener whose removal threw
