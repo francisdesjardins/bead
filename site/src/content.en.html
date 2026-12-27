@@ -656,10 +656,11 @@
   <p>
     A metrics registry, <code>createMetricsRegistry()</code>, is given to a router. The router
     counts at its gates, by service and by procedure: the calls that start and those that end, by
-    outcome, on the client's side and on the server's. Its durations follow OpenTelemetry's
-    conventions for RPC, under names that begin with <code>bead_</code>, and go into gRPC A66's
-    buckets, from 0 to 100 s. Its counts of the calls that start follow A66 too, and those of the
-    calls that end take go-grpc-middleware's shape. <code>exposition()</code> writes the registry in
+    status, on the client's side and on the server's. Its durations are OpenTelemetry's two RPC
+    metrics under their own names and attributes, in the buckets its conventions recommend, from
+    100 µs to 60 s. Its other counts have names that begin with <code>bead_</code>. The calls that
+    start follow gRPC's A66, and those that end take go-grpc-middleware's shape.
+    <code>exposition()</code> writes the registry in
     Prometheus's text format. The application serves it at <code>/metrics</code>: Bead opens no
     port.
   </p>
@@ -667,7 +668,7 @@
   <details class="more" id="debogage-durci">
     <summary>An excerpt of an exposition, and what the filter and the metrics guarantee</summary>
     <p>
-      Nine calls to <code>echo</code>, answered from 0 µs to 100 s plus 1 µs, as
+      Eight calls to <code>echo</code>, answered from 0 µs to 60 s plus 1 µs, as
       <code>spec/metrics.json</code> pins them byte for byte.
     </p>
     {{exposition}}
@@ -676,10 +677,10 @@
         does not exist is refused as its listener is made. A filter given as a function is asked
         again at each event: if what it gives no longer holds, the last filter that held stays, and
         nothing reports it.</li>
-      <li>Each series exists at 0 as soon as its procedure is declared, so an alert reads it from its
-        start.</li>
-      <li>No label is a connection, a session, a callId or a credential: a peer does not grow the
-        registry.</li>
+      <li>Counters and result histograms are written from 0. Each other histogram appears when
+        its outcome first counts.</li>
+      <li>A peer can make a histogram appear by ending a call in a way the registry has yet to
+        count. The contract and the companion bound the label values.</li>
       <li>What is under way never reads below 0, and a <code>_sum</code> is written exactly.</li>
     </ul>
   </details>
