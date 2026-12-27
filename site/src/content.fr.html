@@ -226,11 +226,13 @@
     <code>localhost</code> par défaut, ou se monte dans le serveur web de l'application.
   </p>
   <p>
-    Par une passerelle, la session d'une connexion finit avec son échange, et aucune commande
-    n'atteint l'appelant. L'appelant ne nomme pas non plus de fenêtre : la passerelle crédite un
-    flux dans une fenêtre à elle, 16 par défaut. Chacun de ces trois points est une ligne du
-    registre <a href="{{blob path="docs/support.md"}}#leveled-down">« Leveled down »</a> de la
-    matrice de support (§2.5, §2.6 et §8.8 du compagnon). La reprise d'un flux y a aussi sa ligne
+    Par une passerelle, la session d'une connexion finit avec son échange, donc la session d'un
+    appelant n'est jamais prêtée à un autre : c'est
+    <a href="{{blob path="docs/support.md"}}#beads-own-choices">un choix de Bead</a> (§2.5 du
+    compagnon). Aucune commande n'atteint l'appelant, et l'appelant ne nomme pas de fenêtre : la
+    passerelle crédite un flux dans une fenêtre à elle, 16 par défaut. Ces deux points sont des lignes
+    du registre <a href="{{blob path="docs/support.md"}}#leveled-down">« Leveled down »</a> de la
+    matrice de support (§2.6 et §8.8). La reprise d'un flux y a aussi sa ligne
     (§8.3) : les Server-Sent Events l'offrent, et un abonnement Bead ne garde aucune notification
     après sa fin.
   </p>
@@ -451,10 +453,10 @@
   <p class="space">
     La parité tient jusqu'au champ. Là où une plateforme ne peut pas ce qu'une autre peut, l'écart
     reste entre les côtés ou il est nivelé : tous les côtés s'en tiennent alors à ce que cette
-    plateforme peut. Un champ de 64 bits, la position d'un morceau par exemple, est nivelé : il s'arrête
-    partout à 2<sup>53</sup> − 1, ce qu'un nombre de JavaScript tient exactement.
-    <a href="{{blob path="docs/support.md"}}">La matrice de support</a> garde chacune de ces limites
-    dans son registre « Leveled down ».
+    plateforme peut. <a href="{{blob path="docs/support.md"}}">La matrice de support</a> garde chacune
+    de ces limites dans son registre « Leveled down ». Bead en fixe d'autres par choix : un champ de
+    64 bits, la position d'un morceau par exemple, s'arrête partout à 2<sup>53</sup> − 1, ce qu'un
+    nombre de JavaScript tient exactement.
   </p>
   <p>
     Les côtés se mesurent aussi. TypeScript et C# mesurent les mêmes couches dans les mêmes

@@ -2112,11 +2112,13 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     <code>localhost</code> by default, or mounts into the application's web server.
   </p>
   <p>
-    Through a gateway, a connection's session ends with its exchange, and no command reaches the
-    caller. The caller names no window either: the gateway credits a stream within a window of its
-    own, 16 by default. Each of the three is a row of the support matrix's
-    <a href="https://github.com/francisdesjardins/bead/blob/main/docs/support.md#leveled-down">“Leveled down”</a> register (the
-    companion's §2.5, §2.6 and §8.8). A stream's resumption has its row there too (§8.3):
+    Through a gateway, a connection's session ends with its exchange, so no caller's session is lent
+    to another: that is
+    <a href="https://github.com/francisdesjardins/bead/blob/main/docs/support.md#beads-own-choices">Bead's own choice</a> (the
+    companion's §2.5). No command reaches the caller, and the caller names no window: the gateway
+    credits a stream within a window of its own, 16 by default. Both are rows of the support matrix's
+    <a href="https://github.com/francisdesjardins/bead/blob/main/docs/support.md#leveled-down">“Leveled down”</a> register (§2.6 and
+    §8.8). A stream's resumption has its row there too (§8.3):
     Server-Sent Events offer it, and a Bead subscription keeps no notification past its end.
   </p>
   <figure class="figure">
@@ -2366,11 +2368,10 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   <div class="table-wrap" tabindex="0"><table class="compare"><thead><tr><th scope="col"><span class="visually-hidden">Part</span></th><th scope="col">TypeScript</th><th scope="col">C#, on .NET 10</th><th scope="col">Rust</th></tr></thead><tbody><tr><th scope="row">The wire</th><td>The envelope, the headers, the failures</td><td>The same, byte for byte</td><td>The same, byte for byte, but AMQP 1.0's messages, ahead with its binding</td></tr><tr><th scope="row">Above the wire</th><td colspan="2">The routers, the services, sessions and JWTs, a payload's rules, subscriptions, transfers, relays, debugging and metrics</td><td>The same, but a service manager over a router of the application's own, ahead</td></tr><tr><th scope="row">The transports</th><td>WebSocket, HTTP, Web Worker, in memory, a broker over MQTT 5 or AMQP 1.0, and joined</td><td>WebSocket, HTTP on Kestrel, in memory, a broker over MQTT 5 or AMQP 1.0, and joined; a Web Worker ahead, with its core in a page</td><td>WebSocket on tungstenite, HTTP on hyper, in memory, a broker over MQTT 5, and joined; AMQP 1.0 ahead, and a Web Worker ahead, with its core in a page</td></tr><tr><th scope="row">The HTTP/JSON gateway</th><td>On <code>node:http</code> or <code>node:http2</code>, or mounted into a server</td><td>On Kestrel, or mounted by its <code>HttpContext</code></td><td>On hyper, or mounted by its <code>answer</code></td></tr></tbody></table></div>
   <p class="space">
     Parity holds down to the field. Where one platform cannot do what another can, the difference
-    either stays between the sides or is leveled: every side then keeps to what that platform can. A
-    64-bit field, a chunk's offset for instance, is leveled: it stops everywhere at
-    2<sup>53</sup> − 1, which a JavaScript number holds exactly.
+    either stays between the sides or is leveled: every side then keeps to what that platform can.
     <a href="https://github.com/francisdesjardins/bead/blob/main/docs/support.md">The support matrix</a> keeps each such limit in its
-    “Leveled down” register.
+    “Leveled down” register. Bead sets other limits by choice: a 64-bit field, a chunk's offset for
+    instance, stops everywhere at 2<sup>53</sup> − 1, which a JavaScript number holds exactly.
   </p>
   <p>
     The sides also measure themselves. TypeScript and C# measure the same layers in the same
@@ -4535,11 +4536,13 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     <code>localhost</code> par défaut, ou se monte dans le serveur web de l'application.
   </p>
   <p>
-    Par une passerelle, la session d'une connexion finit avec son échange, et aucune commande
-    n'atteint l'appelant. L'appelant ne nomme pas non plus de fenêtre : la passerelle crédite un
-    flux dans une fenêtre à elle, 16 par défaut. Chacun de ces trois points est une ligne du
-    registre <a href="https://github.com/francisdesjardins/bead/blob/main/docs/support.md#leveled-down">« Leveled down »</a> de la
-    matrice de support (§2.5, §2.6 et §8.8 du compagnon). La reprise d'un flux y a aussi sa ligne
+    Par une passerelle, la session d'une connexion finit avec son échange, donc la session d'un
+    appelant n'est jamais prêtée à un autre : c'est
+    <a href="https://github.com/francisdesjardins/bead/blob/main/docs/support.md#beads-own-choices">un choix de Bead</a> (§2.5 du
+    compagnon). Aucune commande n'atteint l'appelant, et l'appelant ne nomme pas de fenêtre : la
+    passerelle crédite un flux dans une fenêtre à elle, 16 par défaut. Ces deux points sont des lignes
+    du registre <a href="https://github.com/francisdesjardins/bead/blob/main/docs/support.md#leveled-down">« Leveled down »</a> de la
+    matrice de support (§2.6 et §8.8). La reprise d'un flux y a aussi sa ligne
     (§8.3) : les Server-Sent Events l'offrent, et un abonnement Bead ne garde aucune notification
     après sa fin.
   </p>
@@ -4800,10 +4803,10 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   <p class="space">
     La parité tient jusqu'au champ. Là où une plateforme ne peut pas ce qu'une autre peut, l'écart
     reste entre les côtés ou il est nivelé : tous les côtés s'en tiennent alors à ce que cette
-    plateforme peut. Un champ de 64 bits, la position d'un morceau par exemple, est nivelé : il s'arrête
-    partout à 2<sup>53</sup> − 1, ce qu'un nombre de JavaScript tient exactement.
-    <a href="https://github.com/francisdesjardins/bead/blob/main/docs/support.md">La matrice de support</a> garde chacune de ces limites
-    dans son registre « Leveled down ».
+    plateforme peut. <a href="https://github.com/francisdesjardins/bead/blob/main/docs/support.md">La matrice de support</a> garde chacune
+    de ces limites dans son registre « Leveled down ». Bead en fixe d'autres par choix : un champ de
+    64 bits, la position d'un morceau par exemple, s'arrête partout à 2<sup>53</sup> − 1, ce qu'un
+    nombre de JavaScript tient exactement.
   </p>
   <p>
     Les côtés se mesurent aussi. TypeScript et C# mesurent les mêmes couches dans les mêmes
