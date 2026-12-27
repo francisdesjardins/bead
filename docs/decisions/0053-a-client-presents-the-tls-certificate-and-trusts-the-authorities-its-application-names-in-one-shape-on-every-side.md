@@ -233,9 +233,11 @@ decision of its own.
   since Windows' TLS presents no key held in memory alone, into an `SslStreamCertificateContext`
   with its intermediates, and its server judged by a `CertificateChainPolicy` of `CustomRootTrust`, its
   revocation mode `NoCheck`. The broker adapters take the same `TlsOptions`, and build the
-  collection MQTTnet and AMQP.Net Lite take from it. Under the authorities given, each judges its
-  broker by one check of `TlsCredentials`, its library's validation callback: the platform's name
-  check, then a chain to the authorities alone through the intermediates its broker presents, no
+  collection MQTTnet and AMQP.Net Lite take from it. Each reads them for one link and lets go of
+  them at its end, since Windows writes the key they hold to the user's profile until then, and an
+  adapter has no dispose ([0003](0003-one-word-one-meaning.md)). Under the authorities given, each
+  judges its broker by one check of `TlsCredentials`, its library's validation callback: the
+  platform's name check, then a chain to the authorities alone through the intermediates its broker presents, no
   revocation checked. MQTTnet calls it over TCP and over a WebSocket, whose channel reads no trust
   chain.
 - **Rust**: Bead builds a client's `ClientConfig` from `tls`, on the platform's verifier where no

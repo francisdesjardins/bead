@@ -195,6 +195,33 @@ eOg1Q62YKE2ryVG1aE6CEx/i7ts=
         Assert.Null(Tls.Assert(null, "options"));
     }
 
+    // a leaf without its key stands for a certificate the platform refuses to present
+    [Fact]
+    public void Lets_go_of_the_certificates_it_was_given_where_the_platform_refuses_to_present_them()
+    {
+        using var client = Tls.CredentialsOf(Pki.Client());
+        var leaf = X509CertificateLoader.LoadCertificate(client.Certificates![0].RawData);
+        var authority = X509CertificateLoader.LoadCertificate(leaf.RawData);
+
+        Assert.ThrowsAny<Exception>(() => { return new TlsCredentials((leaf, null), [authority]); });
+        Assert.Equal([IntPtr.Zero, IntPtr.Zero], new[] { leaf.Handle, authority.Handle });
+    }
+
+    // a leaf let go of already stands for a certificate the platform refuses to export or to import
+    [Fact]
+    public void Lets_go_of_the_intermediates_it_was_given_where_the_platform_refuses_its_certificate_again()
+    {
+        using var client = Tls.CredentialsOf(Pki.Client());
+        var leaf = X509CertificateLoader.LoadCertificate(client.Certificates![0].RawData);
+        var first = X509CertificateLoader.LoadCertificate(leaf.RawData);
+        var intermediate = X509CertificateLoader.LoadCertificate(leaf.RawData);
+
+        leaf.Dispose();
+
+        Assert.ThrowsAny<CryptographicException>(() => { return Tls.ImportedOf((leaf, [first, intermediate])); });
+        Assert.Equal([IntPtr.Zero, IntPtr.Zero], new[] { first.Handle, intermediate.Handle });
+    }
+
     [Fact]
     public void Writes_its_key_as_redacted_where_it_is_printed()
     {

@@ -323,7 +323,8 @@ export interface IBrokerAdapter {
    * Ends its link cleanly, so no will goes: what it was handed to publish before it sent first,
    * within a bound of its own, and what has not gone by then failed; settled once its broker let go
    * of each subscription of its link, as its unsubscription lets one go, so that its broker then
-   * hands it nothing; a later start a new link (spec 15.24).
+   * hands it nothing; a later start a new link (spec 15.24). An adapter has no dispose: its stop
+   * lets go of what it holds (decision 0003).
    */
   stop(): Promise<void>;
   /** Holds a subscription, settling once its broker holds it. */

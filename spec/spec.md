@@ -2933,7 +2933,9 @@ at once while its adapter attaches it again, nothing of it handed on yet (sectio
 message it receives, with the topic it came to, and its acknowledgement; its link lost, and whether
 another link of its identity took it over, told before its participant hears of the failure of any
 call that loss fails; the largest payload a message to a topic carries, its inbox among them; the
-delivery it gives, at least once or at most once; whether its leg is secure.
+delivery it gives, at least once or at most once; whether its leg is secure. An adapter has no
+dispose: the end of its link, by its stop or by any other cause, releases every resource that link
+held, but a connection that still closes within its bound (sections 15.26, 15.33).
 A publication or a subscription to a topic that is not of tokens (section 15.16) is its caller's
 misuse: every adapter, the in-memory one among them, refuses it as it is asked, naming no topic, and
 sends nothing of it.
@@ -3381,9 +3383,13 @@ broker's management, as its inbox is let go (section 15.34), so that a message t
 subscriber, then detaches its receivers and closes its connection with no error; each publication
 of its own without an outcome, sent or waiting for credit or for its session, and each subscription
 awaiting its ATTACH fail with its stop, none of them a no subscriber, which `released` alone tells
-(section 15.35). No link of an id takes another over. Nothing of a link reaches
-another: no library reconnects it, recovers it, or holds what it publishes while it is down, and
-what is asked of a link that is down is refused at once.
+(section 15.35). A stop asked again while it is under way settles with it, and a start asked until
+then is refused. Once its link ended, its connection ends at its broker's CLOSE, 5 seconds later at
+most, and at once where its broker never sent its OPEN
+([AMQP 1.0 §2.4.3](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-connections)).
+No link of an id takes another over. Nothing of a link reaches another: no library reconnects it,
+recovers it, or holds what it publishes while it is down, and what is asked of a link that is down is
+refused at once.
 
 15.34. A participant subscribes a topic by a receiver of its queue, on the session 15.33 gives it,
 its sender settle mode unsettled where its adapter delivers at least once and settled where at most
