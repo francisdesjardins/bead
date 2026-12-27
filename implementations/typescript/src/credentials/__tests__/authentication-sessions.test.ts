@@ -5,6 +5,7 @@
 import { expect, test } from '@playwright/test';
 
 import { createClient } from '../../client';
+import { createMetricsRegistry, type IMetricsRegistry } from '../../debug/metrics-registry';
 import { CredentialScheme, ProtocolCode } from '../../envelope/constants';
 import { createMemoryTransportClient } from '../../memory/memory-transport-client';
 import { createMemoryTransportServer } from '../../memory/memory-transport-server';
@@ -49,6 +50,8 @@ const fed = async (
   clock?: IClock,
   options?: {
     beforeVerified?: (token: string) => Promise<void>;
+    maximumAnsweringCalls?: number;
+    metricsRegistry?: IMetricsRegistry;
     onVerify?: (token: string) => void;
   }
 ) => {
@@ -147,7 +150,14 @@ const fed = async (
   });
   const client = createClient(
     { transport: createMemoryTransportClient({ clock }) },
-    { accessToken }
+    {
+      accessToken,
+      limits:
+        options?.maximumAnsweringCalls === undefined
+          ? undefined
+          : { maximumAnsweringCalls: options.maximumAnsweringCalls },
+      metricsRegistry: options?.metricsRegistry,
+    }
   );
 
   client.router.on('error', () => {
@@ -825,6 +835,124 @@ test('tells its function for a call that a kept token will not do once a minute 
     'refused',
     'refused',
   ]);
+});
+
+test('counts a call and its duration from the turn it is made, its wait in it (spec 13.14.2)', async () => {
+  const clock = createTestClock();
+  const registry = createMetricsRegistry();
+  let supplied = Promise.withResolvers<string>();
+  const pair = await fed(
+    () => {
+      return supplied.promise;
+    },
+    clock,
+    { metricsRegistry: registry }
+  );
+  await using client = pair.client;
+  await using _server = pair.server;
+  const request = client.services.getRequest(WHOAMI, { serializer: text });
+
+  const waiting = request('');
+  expect(registry.exposition().text).toContain(
+    'bead_client_call_started_total{rpc_method="1/whoami"} 1\n'
+  );
+  await clock.tickAsync(300);
+  supplied.resolve('ada');
+  expect(await waiting).toBe('ada');
+  expect(registry.exposition().text).toContain(
+    'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="1/whoami",rpc_status_code="OK"} 0.3\n'
+  );
+
+  await client.reconnect();
+  supplied = Promise.withResolvers<string>();
+  const expired = expect(request('', { timeout: 200 })).rejects.toThrow(/200 milliseconds/u);
+  await clock.tickAsync(200);
+  await expired;
+  expect(registry.exposition().text).toContain(
+    'bead_client_call_handled_total{rpc_method="1/whoami",error_type="timeout",rpc_status_code="timeout"} 1\n'
+  );
+  supplied.resolve('ada');
+});
+
+test('counts the calls that wait against those made after them, and never against the authentication (spec 13.14.2)', async () => {
+  for (const publicCalls of [0, 1, 2]) {
+    const limit = publicCalls === 0 ? 4 : 2;
+    const clock = createTestClock();
+    const supplied = Promise.withResolvers<string>();
+    const asked = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    let asks = 0;
+    let reached = 0;
+    const pair = await fed(
+      () => {
+        asks += 1;
+        asked.resolve();
+
+        return supplied.promise;
+      },
+      clock,
+      { maximumAnsweringCalls: limit }
+    );
+    await using client = pair.client;
+    await using server = pair.server;
+    const publicProcedure = { ...WHOAMI, procedureId: 3, procedureName: 'public' };
+    server.services.getRequestResolver(publicProcedure, { serializer: text })(
+      async (_request, response) => {
+        reached += 1;
+        if (reached === publicCalls) {
+          held.resolve();
+        }
+
+        await released.promise;
+        return response('public');
+      }
+    );
+    const publicly = client.services.getRequest(publicProcedure, { serializer: text });
+    const underway = Array.from({ length: publicCalls }, () => {
+      return publicly('', { credential: NONE });
+    });
+    const publicAnswers = Promise.all(underway);
+    const request = client.services.getRequest(WHOAMI, { serializer: text });
+    const room = limit - publicCalls;
+
+    try {
+      if (publicCalls > 0) {
+        await held.promise;
+      }
+
+      const pending = Array.from({ length: room }, () => {
+        return request('');
+      });
+      const answers = Promise.all(pending);
+      const excess = Array.from({ length: publicCalls === 0 ? 3 : 1 }, () => {
+        return expect(request('')).rejects.toMatchObject({ code: ProtocolCode.CAPACITY_EXCEEDED });
+      });
+      await Promise.all(excess);
+
+      if (room > 0) {
+        await asked.promise;
+        supplied.resolve('ada');
+      }
+
+      expect(await answers).toEqual(
+        Array.from({ length: room }, () => {
+          return 'ada';
+        })
+      );
+      released.resolve();
+      expect(await publicAnswers).toEqual(
+        Array.from({ length: publicCalls }, () => {
+          return 'public';
+        })
+      );
+      await clock.tickAsync(14_000);
+      expect(asks).toBe(room === 0 ? 0 : 1);
+    } finally {
+      supplied.resolve('ada');
+      released.resolve();
+    }
+  }
 });
 
 test('leaves its connection anonymous when its function gives none, and asks again on the next connection (spec 13.14.7)', async () => {
