@@ -611,3 +611,104 @@ async fn gives_a_bearer_credential_to_verify_access_token_and_any_other_to_verif
         );
     }
 }
+
+#[tokio::test]
+async fn answers_access_denied_where_a_resolver_gives_session_required_to_a_call_that_presented_a_credential()
+ {
+    use super::server::{Served, first, header_of};
+    use crate::envelope::constants::{ProtocolCode, RouterSide};
+    use crate::envelope::payloads::TextCodec;
+    use crate::envelope::{Credential, Envelope, RequestHeader};
+    use crate::failures::errors::ResolverError;
+    use crate::failures::failure::Failure;
+    use crate::router::core::Handler;
+    use crate::router::types::{CallSession, RouterAnswer};
+    use crate::service::manager::{RequestResolverDependencies, Response};
+    use crate::testing::pair::echo;
+
+    let server = Served::new(&RouterServerOptions {
+        session_of: Some(Arc::new(|_, _| {
+            Ok(Some(CallSession {
+                data: Some(serde_json::json!("leg A")),
+                end: None,
+                identifier: None,
+            }))
+        })),
+        ..RouterServerOptions::default()
+    });
+    let raw = crate::service::identity::Procedure {
+        procedure_id: 6,
+        procedure_name: "raw".to_owned(),
+        ..echo()
+    };
+    let refusal = Failure::protocol(ProtocolCode::SESSION_REQUIRED, RouterSide::Server)
+        .saying("sign in first");
+    let for_service = refusal.clone();
+    server
+        .services
+        .get_request_resolver(
+            &echo(),
+            RequestResolverDependencies::new(TextCodec, TextCodec),
+        )
+        .unwrap()
+        .on(Arc::new(move |_, response: Response<TextCodec>| {
+            response.fail(&for_service)
+        }))
+        .unwrap();
+    server
+        .router
+        .register_resolver((
+            &raw,
+            Handler {
+                resolve: Arc::new(move |request| {
+                    let returned = request
+                        .answerer
+                        .respond(RouterAnswer::Failure(refusal.record()));
+                    Box::pin(async move { returned.await.map_err(ResolverError::other) })
+                }),
+                admit: None,
+                maximum_payload_bytes: None,
+                forwards_credentials: false,
+                notifies: false,
+            },
+        ))
+        .unwrap();
+
+    let connection = first();
+    server.transport.open(&connection, true);
+    for (call_id, procedure, credential, code) in [
+        (1, &echo(), None, ProtocolCode::SESSION_REQUIRED),
+        (
+            3,
+            &echo(),
+            Some(Credential::Opaque(super::token())),
+            ProtocolCode::ACCESS_DENIED,
+        ),
+        (
+            5,
+            &raw,
+            Some(Credential::Opaque(super::token())),
+            ProtocolCode::ACCESS_DENIED,
+        ),
+    ] {
+        server.transport.deliver(
+            &Envelope::Request {
+                header: RequestHeader {
+                    credential,
+                    ..header_of((call_id, procedure))
+                },
+                payload: bytes::Bytes::new(),
+            },
+            &connection,
+        );
+        server.settle().await;
+        let sent = server.transport.take();
+        let [(_, Envelope::Failure { header, failure })] = sent.as_slice() else {
+            panic!("expected one refusal, got {sent:?}");
+        };
+        assert_eq!(
+            (header.call_id, failure.code, failure.detail.as_str()),
+            (call_id, code.get(), "sign in first")
+        );
+    }
+}

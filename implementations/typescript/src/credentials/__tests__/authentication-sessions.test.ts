@@ -633,6 +633,44 @@ test('holds a call until its connection authenticated, within its own timeout an
   expect(sent).toBe(1);
 });
 
+test('fails a call disposed while it waits for authentication without sending it (spec 13.14.2)', async () => {
+  const clock = createTestClock();
+  const asked = Promise.withResolvers<void>();
+  const supplied = Promise.withResolvers<string>();
+  const pair = await fed(() => {
+    asked.resolve();
+
+    return supplied.promise;
+  }, clock);
+  await using client = pair.client;
+  await using _server = pair.server;
+  let sent = 0;
+  client.router.on('debug', ({ direction, header }) => {
+    if (
+      direction === 'tx' &&
+      header.kind === EnvelopeKind.REQUEST &&
+      header.serviceId === WHOAMI.serviceId
+    ) {
+      sent += 1;
+    }
+  });
+
+  const waiting = client.router.request(new Uint8Array(), {
+    options: { timeout: 5_000 },
+    procedure: WHOAMI,
+  });
+  try {
+    await asked.promise;
+    client.router[Symbol.dispose]();
+
+    await expect(waiting).rejects.toThrow('the router was disposed before the answer');
+  } finally {
+    supplied.resolve('ada');
+  }
+  await clock.tickAsync(14_000);
+  expect(sent).toBe(0);
+});
+
 test('subscribes with none in writing while its function fails, and refuses any other credential on a registration (spec 13.14.1)', async () => {
   const clock = createTestClock();
   let asks = 0;

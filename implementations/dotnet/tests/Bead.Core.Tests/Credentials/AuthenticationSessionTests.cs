@@ -586,6 +586,55 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         Assert.Equal(1, Volatile.Read(ref sent));
     }
 
+    // spec 13.14.2
+    [Fact]
+    public async Task Fails_a_call_disposed_while_it_waits_for_authentication_without_sending_it()
+    {
+        var clock = new FakeTimeProvider();
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var supplied = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = 0;
+        await using var client = new Client<MemoryTransportClient>(
+            new MemoryTransportClient(new MemoryTransportClientOptions { Clock = clock }),
+            new ClientOptions
+            {
+                AccessToken = (_) =>
+                {
+                    asked.TrySetResult();
+
+                    return new ValueTask<string?>(supplied.Task);
+                },
+            });
+        await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = _transport });
+        client.Router.Debug += (direction, envelope) =>
+        {
+            if (direction == DebugDirection.Tx && envelope.Header is RequestHeader { ServiceId: 1 })
+            {
+                Interlocked.Increment(ref sent);
+            }
+        };
+
+        var waiting = client.Router.Request(ReadOnlyMemory<byte>.Empty, new RouterRequest(WhoAmI, new ResolvedRequestOptions { Timeout = Patience }));
+        try
+        {
+            await asked.Task.WaitAsync(Patience, Cancelled);
+            await client.Router.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+            var ended = await Assert.ThrowsAsync<DisconnectException>(() =>
+            {
+                return waiting.WaitAsync(Patience, Cancelled);
+            });
+            Assert.Equal("the router was disposed", ended.Message);
+        }
+        finally
+        {
+            supplied.TrySetResult("ada");
+        }
+        clock.Advance(TimeSpan.FromSeconds(14));
+        await _server.Gauges();
+        Assert.Equal(0, Volatile.Read(ref sent));
+    }
+
+
     // spec 13.14.1
     [Fact]
     public async Task Subscribes_with_none_in_writing_while_its_function_fails_and_refuses_any_other_credential_on_a_registration()
