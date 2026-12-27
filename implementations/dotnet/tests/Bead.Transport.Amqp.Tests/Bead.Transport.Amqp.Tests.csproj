@@ -43,6 +43,8 @@
     <Compile Include="../Shared/LinkRelay.cs" Link="LinkRelay.cs" />
     <!-- what stops an adapter a test starts itself -->
     <Compile Include="../Shared/AdapterEnd.cs" Link="AdapterEnd.cs" />
+    <!-- whether a link let go of its certificate -->
+    <Compile Include="../Shared/LetGoCertificate.cs" Link="LetGoCertificate.cs" />
   </ItemGroup>
 
   <ItemGroup>
