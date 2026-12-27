@@ -154,6 +154,8 @@ every change that reaches across the languages goes through an adversarial revie
 tests and those reviews have checked the C# and Rust idioms and the readings of the standards. Nobody
 with the knowledge to judge them has. If you have it, corrections are welcome.
 
+[Authenticate a connection with your identity provider's token](docs/guides/cookbook-realtime.md#authenticate-with-your-identity-providers-token).
+
 ## Contributing
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) and branches

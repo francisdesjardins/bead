@@ -70,6 +70,11 @@ called. A promise a listener returns is yours to catch: Node ends the process on
 
 ### Credentials
 
+Set `accessToken` on a client to authenticate its connection with an access token from your
+identity provider. The first call that uses the connection's session waits for authentication.
+The client renews it before it ends. A call or notification registration can explicitly give
+none to go without waiting. See [the access-token example](../../docs/guides/cookbook-realtime.md#authenticate-with-your-identity-providers-token).
+
 A client can present a credential with each call. Give a `JWT` as the client's default, and renew it when
 the router withdraws it:
 
@@ -152,7 +157,7 @@ proxy that sends it elsewhere gets your credential, in the clear
 ```ts
 const server = createWebSocketServer({
   credentials: {
-    audience: 'https://api.example.com',
+    audiences: ['https://api.example.com'],
     keys: [{ algorithm: 'ES256', issuer: 'https://id.example.com', jwk }],
   },
 });
@@ -234,7 +239,11 @@ Those strings come from the client, so quote them in a log. A page's WebSocket s
 
 ### Credentials and sessions
 
-`credentials` says what the server verifies. A `JWT` needs an `audience`, and `keys`, a `keySet` that
+Set `verifyAccessToken` and `audiences` on the server's credentials to accept a connection's access
+token. The verifier gives the token's claims. The server uses them to open the connection's
+session and count the time it has left (spec 13.11, 13.13).
+
+`credentials` says what the server verifies. A `JWT` needs `audiences`, and `keys`, a `keySet` that
 fetches the keys of the issuers it names, or both. It must be an access token as RFC 9068 defines it, signed
 with `ES256` or `HS256`. An `ELSEWHERE` needs `verify(carried, signal)`, which gives `{ id, data, end }`,
 or nothing when the credential does not hold. A scheme you gave nothing for is refused
