@@ -77,6 +77,9 @@ internal sealed class GuardedAdapterFactory(MqttPacketGuardOptions guarded, WebS
     /// <summary>The channel over a WebSocket it made last, which its link's stop marks; none over TCP.</summary>
     public RacingWebSocketChannel? WebSocket { get; private set; }
 
+    /// <summary>What its link's TLS presents and trusts under <c>wss</c>, set before it connects; none without it.</summary>
+    public TlsCredentials? Tls { get; set; }
+
     /// <summary>
     /// A channel over TCP or a WebSocket, as its options say, guarded, under MQTTnet's own reader: a
     /// WebSocket's a channel of Bead's, which connects through a handler of its own.
@@ -89,7 +92,7 @@ internal sealed class GuardedAdapterFactory(MqttPacketGuardOptions guarded, WebS
         IMqttChannel channel = options.ChannelOptions switch
         {
             MqttClientTcpOptions => new MqttTcpChannel(options),
-            MqttClientWebSocketOptions upgraded => WebSocket = new RacingWebSocketChannel(upgraded, webSocket) { Refused = guarded.Refused },
+            MqttClientWebSocketOptions upgraded => WebSocket = new RacingWebSocketChannel(upgraded, webSocket with { Tls = Tls }) { Refused = guarded.Refused },
             _ => throw new NotSupportedException(string.Create(CultureInfo.InvariantCulture, $"MQTTnet carries no channel of {options.ChannelOptions?.GetType().Name}")),
         };
         var formatter = new MqttPacketFormatterAdapter(options.ProtocolVersion, new MqttBufferWriter(options.WriterBufferSize, options.WriterBufferSizeMax));

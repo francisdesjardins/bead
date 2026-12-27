@@ -89,7 +89,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 
         foreach (var id in new[] { "ada", new string('a', 64), "A-_0" })
         {
-            await using var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = id, Uri = new Uri("amqp://127.0.0.1"), Password = Password });
+            var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = id, Uri = new Uri("amqp://127.0.0.1"), Password = Password });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
 
             Assert.Equal(id, adapter.Id);
         }
@@ -179,7 +180,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         foreach (var url in new[] { "amqp://127.0.0.1:05672", "amqp://127.0.0.1:" })
         {
             var uri = new Uri(url);
-            await using var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Uri = uri, Password = Password });
+            var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Uri = uri, Password = Password });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
 
             Assert.True(adapter.IsSecure);
             Assert.True(uri.Port is 5672 or -1);
@@ -188,12 +190,13 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         // * amqps that names no port dials 5671 (spec 15.33; AMQP 1.0 §5.2.1)
         using var certificate = Pki.Serving("addressed-server");
         await using var securedScript = AmqpScript.Start(certificate, port: 5671);
-        await using var secured = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions
+        var secured = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions
         {
             Id = Id,
             Tls = CertifiedOf(false) with { Authorities = Pki.Read("root.pem") },
             Uri = new Uri("amqps://127.0.0.1:"),
         });
+        await using var securedEnd = AdapterEnd.Of(secured);
         var securedConnection = await Started((secured, securedScript));
 
         Assert.Equal(Id, securedConnection.Open.ContainerId);
@@ -251,7 +254,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             }
         }
 
-        await using var adapter = new AmqpBrokerAdapter(options with { SecuredElsewhere = true });
+        var adapter = new AmqpBrokerAdapter(options with { SecuredElsewhere = true });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
 
         Assert.Equal(0, asked);
     }
@@ -275,7 +279,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task A_fixture_subscription_binds_its_own_exclusive_queue_and_reports_its_messages_under_the_requested_topic()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, _) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         const string queueName = "bead.i.fixture";
@@ -319,16 +324,18 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     {
         foreach (var delivery in new[] { BrokerDelivery.AtLeastOnce, BrokerDelivery.AtMostOnce })
         {
-            await using var adapter = AdapterOf((options) =>
+            var adapter = AdapterOf((options) =>
             {
                 return options with { Delivery = delivery };
             });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
 
             Assert.Equal(delivery, ((IBrokerAdapter)adapter).Delivery);
             Assert.False(adapter.IsLinked);
         }
 
-        await using var defaults = AdapterOf();
+        var defaults = AdapterOf();
+        await using var defaultsEnd = AdapterEnd.Of(defaults);
 
         Assert.Equal(BrokerDelivery.AtLeastOnce, ((IBrokerAdapter)defaults).Delivery);
     }
@@ -411,8 +418,10 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             });
         }
 
-        await using var servingAdapter = await AdapterFor("ada");
-        await using var callingAdapter = await AdapterFor("bob");
+        var servingAdapter = await AdapterFor("ada");
+        await using var servingAdapterEnd = AdapterEnd.Of(servingAdapter);
+        var callingAdapter = await AdapterFor("bob");
+        await using var callingAdapterEnd = AdapterEnd.Of(callingAdapter);
         await using var serving = new BrokerParticipant(servingAdapter, new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan });
         await using var calling = new BrokerParticipant(callingAdapter, new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan });
         await using var server = serving.Server(new BrokerTransportServerOptions { Names = ["interop"] });
@@ -697,10 +706,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     {
         using var resolver = new StandInResolver();
         await using var listener = new HeadListener();
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromSeconds(1), Uri = new Uri($"amqp://bead-probe.localhost:{listener.Port}") };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
 
         // * its protocol header reaches the listener, which answers nothing
         await FailureOf(() =>
@@ -724,10 +734,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         foreach (var host in new[] { "127.0.0.1.", "127.1" })
         {
             await using var listener = new HeadListener();
-            await using var adapter = AdapterOf((options) =>
+            var adapter = AdapterOf((options) =>
             {
                 return options with { ConnectTimeout = TimeSpan.FromSeconds(1), Uri = new Uri($"amqp://{host}:{listener.Port}") };
             });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
 
             // * its protocol header reaches the listener on 127.0.0.1, which answers nothing; judged on
             // the loopback, as it is named
@@ -766,7 +777,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         // * under TLS, the leaf naming localhost alone, which the handshake checked: EXTERNAL
         await using (var front = TlsFront.Start(_script.Uri.Port, serving))
         {
-            await using var adapter = AdapterTo("localhost.", front.Port);
+            var adapter = AdapterTo("localhost.", front.Port);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var connection = await Started((adapter, _script));
 
             await adapter.Stop();
@@ -779,7 +791,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         // * a name the leaf does not hold refused on it, no SASL reaching the peer
         await using (var front = TlsFront.Start(_script.Uri.Port, serving))
         {
-            await using var adapter = AdapterTo("other.localhost.", front.Port);
+            var adapter = AdapterTo("other.localhost.", front.Port);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var refused = await FailureOf(() =>
             {
                 return adapter.Start();
@@ -792,11 +805,12 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         }
 
         // * in the clear, PLAIN over a leg its application says is secured elsewhere
-        await using (var adapter = AdapterOf((options) =>
+        await using (var adapterEnd = AdapterEnd.Of(AdapterOf((options) =>
         {
             return options with { SecuredElsewhere = true, Uri = new Uri($"amqp://localhost.:{_script.Uri.Port}") };
-        }))
+        })))
         {
+            var adapter = adapterEnd.Adapter;
             var connection = await Started((adapter, _script));
 
             await adapter.Stop();
@@ -833,7 +847,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 
         foreach (var certificate in new[] { false, true })
         {
-            await using var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions
+            var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions
             {
                 ConnectTimeout = TimeSpan.FromSeconds(1),
                 Id = Id,
@@ -841,6 +855,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                 Tls = certificate ? CertifiedOf(false) : null,
                 Uri = secured.Uri,
             });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var (_, downs) = HeardOf(adapter);
             var failure = await FailureOf(() =>
             {
@@ -867,13 +882,15 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         {
             using var certificate = Pki.Serving(serving);
             await using var secured = AmqpScript.Start(certificate);
-            await using var taken = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Tls = tls, Uri = new Uri($"amqps://{named}:{secured.Uri.Port}") });
+            var taken = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Tls = tls, Uri = new Uri($"amqps://{named}:{secured.Uri.Port}") });
+            await using var takenEnd = AdapterEnd.Of(taken);
 
             await Started((taken, secured));
             Assert.True(taken.IsSecure);
             await taken.Stop();
 
-            await using var refused = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Tls = tls, Uri = new Uri($"amqps://{other}:{secured.Uri.Port}") });
+            var refused = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Tls = tls, Uri = new Uri($"amqps://{other}:{secured.Uri.Port}") });
+            await using var refusedEnd = AdapterEnd.Of(refused);
             var failure = await FailureOf(() =>
             {
                 return refused.Start();
@@ -900,11 +917,12 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             return IsAttachOf(frame, NameQueue);
         };
 
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             // * its stop's drain bounded short: what has not gone by then fails (spec 15.24)
             return options with { ConnectTimeout = TimeSpan.FromMilliseconds(300) };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         Assert.Equal(BrokerPublished.Taken, await adapter.Publish(new BrokerPublication { Payload = (byte[])[1], Topic = Inbox }));
@@ -963,11 +981,12 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             return (frame.Performative is AmqpTransfer && !IsRequestOf(frame, "PUT") && !IsRequestOf(frame, "POST")) || IsAttachOf(frame, NameQueue);
         };
 
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             // * its stop's drain bounded short: what has not gone by then fails (spec 15.24)
             return options with { ConnectTimeout = TimeSpan.FromMilliseconds(300) };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         var sent = adapter.Publish(new BrokerPublication { Payload = (byte[])[1], Topic = Inbox });
@@ -1009,7 +1028,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Fails_an_inbox_subscription_awaiting_its_ATTACH_with_its_stop_and_tells_no_loss_spec_15_33()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var connection = await Started((adapter, _script));
 
@@ -1048,7 +1068,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 
         _script.Holding = isSending;
 
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var starting = adapter.Start();
         var first = await _script.Connection();
@@ -1112,7 +1133,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Refuses_a_publication_and_a_subscription_whose_signal_is_aborted_without_sending_either_or_losing_its_link()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         var begun = connection.Frames.Count((frame) =>
@@ -1155,10 +1177,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             return frame.Performative is Attach attach && !attach.Role;
         };
 
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromSeconds(1) };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var starting = adapter.Start();
         var connection = await _script.Connection();
@@ -1193,7 +1216,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             return frame.Performative is Attach { Role: false };
         };
 
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var starting = adapter.Start();
         var connection = await _script.Connection();
@@ -1225,7 +1249,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Ends_a_start_stopped_before_its_socket_opens_and_starts_a_fresh_link_afterwards()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var starting = adapter.Start();
 
@@ -1248,7 +1273,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     {
         _script.MaxMessageSize = 1;
 
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         var declared = connection.Transfers.Count;
@@ -1272,10 +1298,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Fails_an_inbox_declaration_left_unanswered_within_connectTimeout_and_closes_its_connection_without_telling_a_loss()
     {
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromSeconds(1) };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var connection = await Started((adapter, _script));
 
@@ -1306,7 +1333,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     {
         foreach (var isReceiver in new[] { false, true })
         {
-            await using var adapter = AdapterOf();
+            var adapter = AdapterOf();
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var (_, downs) = HeardOf(adapter);
             var connection = await Started((adapter, _script));
 
@@ -1343,7 +1371,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     public async Task Opens_a_fresh_connection_each_start_its_container_id_its_id_SASL_PLAIN_as_its_id_or_EXTERNAL_under_a_certificate_its_idle_time_out_its_own_and_leaves_no_library_to_reconnect_or_recover_it_spec_15_33()
     {
         var asked = 0;
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with
             {
@@ -1355,6 +1383,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var first = await LinkUp((adapter, _script));
 
@@ -1388,10 +1417,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         await adapter.Stop();
 
         // its virtual host its OPEN's hostname
-        await using var hosted = AdapterOf((options) =>
+        var hosted = AdapterOf((options) =>
         {
             return options with { VirtualHost = "bead" };
         });
+        await using var hostedEnd = AdapterEnd.Of(hosted);
 
         Assert.Equal("vhost:bead", (await Started((hosted, _script))).Open.HostName);
         await hosted.Stop();
@@ -1399,12 +1429,13 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         // under a client certificate its broker maps to its id, over TLS: SASL EXTERNAL
         await using (var secured = AmqpScript.Start(Certificate.Value))
         {
-            await using var certified = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions
+            var certified = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions
             {
                 Id = Id,
                 Tls = CertifiedOf(true),
                 Uri = secured.Uri,
             });
+            await using var certifiedEnd = AdapterEnd.Of(certified);
             var external = await Started((certified, secured));
 
             Assert.Equal(("EXTERNAL", Id, true, true), (external.SaslInit!.Mechanism.ToString(), external.Open.ContainerId, external.ClientCertificate is not null, certified.IsSecure));
@@ -1425,7 +1456,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Declares_its_inbox_exclusive_classic_and_not_durable_through_management_on_its_own_connection_binds_it_to_its_root_s_exchange_and_is_up_once_its_receiver_attached_spec_15_33()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var connection = await Started((adapter, _script));
 
         // * its inbox's receiver held: its link is not up before its ATTACH is answered
@@ -1485,7 +1517,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             return;
         }
 
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
 
         _script.Management = (request) =>
@@ -1559,8 +1592,9 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         Assert.False(adapter.IsLinked);
 
         // * meanwhile, another link of its id is refused: the dead connection holds the inbox
-        await using (var other = BrokerAdapterOf((Id, null)))
+        await using (var otherEnd = AdapterEnd.Of(BrokerAdapterOf((Id, null))))
         {
+            var other = otherEnd.Adapter;
             await other.Start().WaitAsync(Patience, Cancelled);
             Assert.Contains("400", (await FailureOf(() =>
             {
@@ -1588,7 +1622,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         if (against == Fixture)
         {
             await using var relay = LinkRelay.To(AmqpFixture.Url);
-            await using var linked = BrokerAdapterOf((Id, relay));
+            var linked = BrokerAdapterOf((Id, relay));
+            await using var linkedEnd = AdapterEnd.Of(linked);
 
             // * cut as its declaration was answered, before its binding goes
             linked.InboxDeclared = async (token) =>
@@ -1636,7 +1671,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 
         foreach (var (name, end, isClosed) in ends)
         {
-            await using var adapter = AdapterOf();
+            var adapter = AdapterOf();
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var (_, downs) = HeardOf(adapter);
             var connection = await Started((adapter, _script));
             var subscribing = adapter.Subscribe(Inbox);
@@ -1663,8 +1699,9 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         // ! a publication in flight as its connection is cut, which its library fails before it
         // tells the connection's end: its down told first, so that its participant reads the failure
         // as its link's loss, never as a refusal (spec 15.21)
-        await using (var cut = AdapterOf())
+        await using (var cutEnd = AdapterEnd.Of(AdapterOf()))
         {
+            var cut = cutEnd.Adapter;
             var (_, lost) = HeardOf(cut);
             var linked = await LinkUp((cut, _script));
 
@@ -1702,7 +1739,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             };
         }
 
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var ends = new (string Name, Func<ScriptedConnection, Task> End, bool IsClosed)[]
         {
@@ -1777,7 +1815,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         }
 
         // a listener let go hears no loss after, nor a message
-        await using var unheard = AdapterOf();
+        var unheard = AdapterOf();
+        await using var unheardEnd = AdapterEnd.Of(unheard);
         var later = new ConcurrentQueue<BrokerDown>();
         var heard = new ConcurrentQueue<BrokerMessage>();
         void Lost(BrokerDown down)
@@ -1810,7 +1849,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Attaches_a_held_name_s_receiver_again_once_on_a_fresh_session_when_its_broker_ends_it_telling_no_loss_and_tells_its_link_lost_when_that_is_refused_or_the_name_is_lost_again_never_attaching_a_name_it_lets_go_spec_15_33()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
 
@@ -1993,7 +2033,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Holds_one_receiver_of_a_name_subscribed_again_after_an_unsubscription_met_it_as_it_attached_again_the_one_let_go_given_no_credit_whether_its_ATTACH_is_answered_before_that_subscription_after_it_or_never_spec_15_33()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
 
         foreach (var answered in new[] { Before, After, Never })
@@ -2096,7 +2137,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Holds_a_name_its_broker_ended_as_it_first_attached_by_its_reattachment_alone_so_that_an_unsubscription_as_it_attaches_again_ends_that_session_and_a_later_subscription_attaches_anew_spec_15_33()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2190,7 +2232,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Lets_a_name_attached_again_go_once_what_it_handed_on_was_settled_its_DETACH_after_its_DISPOSITION_held_from_before_its_credit_went_spec_15_33_15_34()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2247,7 +2290,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Stops_while_a_name_attaches_again_by_ending_that_session_at_once_its_receiver_given_no_credit_and_attaches_no_name_its_broker_ends_during_its_stop_spec_15_33()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         ushort? ending = null;
@@ -2339,10 +2383,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Attaches_a_name_again_within_one_connectTimeout_past_which_its_link_is_lost_spec_15_33_15_37()
     {
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromMilliseconds(400) };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
 
         // * its ATTACH answered within it: held and credited, its link kept
@@ -2417,7 +2462,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         // * its broker a round trip of 300 ms away, so that both publications go before the END that
         // the first brings: one asked after that END goes on the next session
         await using var relay = LinkRelay.To(AmqpFixture.Url, TimeSpan.FromMilliseconds(150));
-        await using var linked = BrokerAdapterOf((Id, relay));
+        var linked = BrokerAdapterOf((Id, relay));
+        await using var linkedEnd = AdapterEnd.Of(linked);
         var (_, lost) = HeardOf(linked);
 
         await linked.Start().WaitAsync(RelayedPatience, Cancelled);
@@ -2444,7 +2490,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Reports_its_sending_session_ended_by_its_broker_as_the_refusal_of_each_publication_it_held_naming_its_condition()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
 
@@ -2510,7 +2557,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Refuses_as_it_is_asked_a_message_or_a_receiver_to_a_topic_that_is_not_of_tokens_and_sends_or_attaches_neither()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
 
         // the receivers it attached, its management's reply link aside
         List<string?> ReceiversOf(ScriptedConnection connection)
@@ -2572,7 +2620,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Subscribes_a_name_on_a_session_of_its_own_unsettled_first_no_max_message_size_held_once_its_ATTACH_named_its_source_spec_15_34()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var connection = await LinkUp((adapter, _script));
 
         _script.Holding = (frame) =>
@@ -2621,10 +2670,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             return false;
         };
 
-        await using var quick = AdapterOf((options) =>
+        var quick = AdapterOf((options) =>
         {
             return options with { Delivery = BrokerDelivery.AtMostOnce };
         });
+        await using var quickEnd = AdapterEnd.Of(quick);
         var quickConnection = await LinkUp((quick, _script));
 
         await quick.Subscribe(Name).WaitAsync(Patience, Cancelled);
@@ -2639,7 +2689,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     {
         if (against == Fixture)
         {
-            await using var linked = BrokerAdapterOf((Id, null));
+            var linked = BrokerAdapterOf((Id, null));
+            await using var linkedEnd = AdapterEnd.Of(linked);
             var (_, lost) = HeardOf(linked);
 
             await linked.Start().WaitAsync(Patience, Cancelled);
@@ -2673,7 +2724,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 
         _script.ChannelMax = 6;
 
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
 
@@ -2749,10 +2801,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         // §2.7.1)
         _script.ChannelMax = 5;
 
-        await using var bounded = AdapterOf((options) =>
+        var bounded = AdapterOf((options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromSeconds(1) };
         });
+        await using var boundedEnd = AdapterEnd.Of(bounded);
         var (_, boundedDowns) = HeardOf(bounded);
         var bounding = await LinkUp((bounded, _script));
 
@@ -3218,7 +3271,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         {
             var clock = new AskingClock();
             await using var script = AmqpScript.Start();
-            await using var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, Platform = clock });
+            var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, Platform = clock });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var connection = await LinkUp((adapter, script));
             var ended = connection.Links.First((link) =>
             {
@@ -3260,7 +3314,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         // * under two, no link, and no session begun
         _script.ChannelMax = 2;
 
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var starting = adapter.Start();
         var connection = await _script.Connection();
 
@@ -3279,10 +3334,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             return frame.Performative is AmqpEnd;
         };
 
-        await using var bounded = AdapterOf((options) =>
+        var bounded = AdapterOf((options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromSeconds(1) };
         });
+        await using var boundedEnd = AdapterEnd.Of(bounded);
         var bounding = await Started((bounded, _script));
 
         Assert.IsType<TimeoutException>(await FailureOf(() =>
@@ -3485,7 +3541,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         {
             _isWithholding = false;
             await Script.DisposeAsync();
-            await Adapter.DisposeAsync();
+            await Adapter.Stop();
         }
     }
 
@@ -3524,7 +3580,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         {
             // the adapter alone: its down told before the subscription fails, in the loss's words
             {
-                await using var adapter = AdapterOf();
+                var adapter = AdapterOf();
+                await using var adapterEnd = AdapterEnd.Of(adapter);
                 var (_, downs) = HeardOf(adapter);
                 var connection = await LinkUp((adapter, _script));
 
@@ -3652,7 +3709,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         // * its ATTACH withheld: past its bound, its session's END, then the late ATTACH, given no
         // credit, and that END answered; its let-go settles at once, and its link takes another name
         {
-            await using var adapter = AdapterOf(OneSecond);
+            var adapter = AdapterOf(OneSecond);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var (_, downs) = HeardOf(adapter);
             var connection = await LinkUp((adapter, _script));
 
@@ -3710,7 +3768,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 
         // * its BEGIN withheld: past its bound, no ATTACH, and its END once its BEGIN came
         {
-            await using var adapter = AdapterOf(OneSecond);
+            var adapter = AdapterOf(OneSecond);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var (_, downs) = HeardOf(adapter);
             var connection = await LinkUp((adapter, _script));
 
@@ -3810,10 +3869,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Replenishes_credit_for_an_AMQP_transfer_that_arrives_settled()
     {
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { Delivery = BrokerDelivery.AtMostOnce, LinkCredit = 1 };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, _) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         var inbox = connection.LinkOf(InboxQueue);
@@ -3838,7 +3898,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Deletes_its_inbox_by_name_when_it_has_no_local_receiving_link()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var connection = await Started((adapter, _script));
 
         await adapter.Unsubscribe(Inbox).WaitAsync(Patience, Cancelled);
@@ -3854,10 +3915,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Grants_its_inbox_s_receiver_linkCredit_as_it_attaches_and_one_more_as_each_message_is_settled_never_as_it_arrives_spec_15_34()
     {
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { LinkCredit = 3 };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, _) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         var inbox = connection.LinkOf(InboxQueue);
@@ -3907,7 +3969,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Grants_a_name_s_receiver_a_credit_of_1_so_that_of_the_OPENs_its_broker_holds_for_a_member_with_room_for_one_it_hands_on_one_the_others_left_in_the_name_s_queue_none_refused_spec_15_34()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         await using var participant = new BrokerParticipant(adapter);
         await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"], IsInGroup = true, MaximumConnections = 1 });
         var starting = server.Start();
@@ -3959,7 +4022,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Lets_a_name_go_once_its_DETACH_came_and_its_inbox_once_management_deleted_it_telling_no_loss_spec_15_34()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
 
@@ -4081,10 +4145,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     {
         const string LostWithin = "the link of ada was lost: it let the name bead.s.interop go within no 300 ms, its connectTimeout";
 
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromMilliseconds(300) };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var told = new ConcurrentQueue<string>();
 
@@ -4181,7 +4246,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Waits_subscribing_a_name_under_way_for_its_ATTACH_to_name_its_source_and_fails_a_subscription_an_unsubscription_met_once_it_attached_given_no_credit_and_never_held_spec_15_34()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         var held = new ConcurrentQueue<string>();
@@ -4371,7 +4437,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Fails_the_let_go_of_a_name_whose_subscription_is_under_way_once_its_link_is_lost()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
 
@@ -4410,10 +4477,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Hands_on_and_credits_what_comes_to_its_inbox_while_its_deletion_is_under_way_and_keeps_its_inbox_where_its_deletion_is_refused_or_not_answered_within_connectTimeout_spec_15_34_15_37()
     {
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromMilliseconds(300), LinkCredit = 2 };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         var inbox = connection.LinkOf(InboxQueue);
@@ -4477,7 +4545,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Publishes_each_parcel_as_one_message_of_format_0_to_the_anonymous_terminus_unsettled_its_to_the_topic_s_exchange_address_a_life_its_header_s_ttl_in_milliseconds_rounded_up_where_one_is_asked_and_nothing_else_spec_15_35()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var connection = await LinkUp((adapter, _script));
         byte[] payload = [0xB0, 0x0B];
 
@@ -4513,10 +4582,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         await adapter.Stop();
 
         // at most once, each settled as it goes, with no outcome to read
-        await using var quick = AdapterOf((options) =>
+        var quick = AdapterOf((options) =>
         {
             return options with { Delivery = BrokerDelivery.AtMostOnce };
         });
+        await using var quickEnd = AdapterEnd.Of(quick);
         var quickConnection = await LinkUp((quick, _script));
 
         Assert.Equal(BrokerPublished.Taken, await quick.Publish(new BrokerPublication { Topic = PeerInbox, Payload = payload }).WaitAsync(Patience, Cancelled));
@@ -4533,7 +4603,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     {
         _script.SenderCredit = 1;
 
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, _) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         var published = Enumerable.Range(1, 3).Select((each) =>
@@ -4586,7 +4657,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             };
         };
 
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
 
         await LinkUp((adapter, _script));
@@ -4620,7 +4692,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     {
         _script.MaxMessageSize = 100;
 
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var connection = await LinkUp((adapter, _script));
         var largest = adapter.MaximumPayloadBytes(PeerInbox);
 
@@ -4642,7 +4715,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         {
             _script.MaxMessageSize = 4_096;
 
-            await using var adapter = AdapterOf();
+            var adapter = AdapterOf();
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var (_, downs) = HeardOf(adapter);
             var connection = await LinkUp((adapter, _script));
             var room = adapter.MaximumPayloadBytes(topic);
@@ -4713,7 +4787,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     {
         foreach (var topic in new[] { Inbox, Name })
         {
-            await using var adapter = AdapterOf();
+            var adapter = AdapterOf();
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var (_, downs) = HeardOf(adapter);
             var connection = await LinkUp((adapter, _script));
 
@@ -4770,7 +4845,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Hands_each_message_on_before_its_accepted_which_goes_once_it_is_settled_on_the_receiver_it_came_on_and_once_never_released_or_modified_spec_15_36()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, _) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         var inbox = connection.LinkOf(InboxQueue);
@@ -4830,10 +4906,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 
         // * at most once: a message its broker settled is handed on, no accepted to go, and one more
         // credit granted as it is settled
-        await using var quick = AdapterOf((options) =>
+        var quick = AdapterOf((options) =>
         {
             return options with { Delivery = BrokerDelivery.AtMostOnce, LinkCredit = 1 };
         });
+        await using var quickEnd = AdapterEnd.Of(quick);
         var (quickly, _) = HeardOf(quick);
         var quickConnection = await LinkUp((quick, _script));
         var quickInbox = quickConnection.LinkOf(InboxQueue);
@@ -4875,11 +4952,13 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     {
         if (against == Fixture)
         {
-            await using var bounded = BrokerAdapterOf((Id, null), (options) =>
+            var bounded = BrokerAdapterOf((Id, null), (options) =>
             {
                 return options with { MaximumMessageSize = 1_024 };
             });
-            await using var publisher = BrokerAdapterOf(("bob", null));
+            await using var boundedEnd = AdapterEnd.Of(bounded);
+            var publisher = BrokerAdapterOf(("bob", null));
+            await using var publisherEnd = AdapterEnd.Of(publisher);
             var (heard, lost) = HeardOf(bounded);
 
             await bounded.Start().WaitAsync(Patience, Cancelled);
@@ -4912,10 +4991,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             return;
         }
 
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { MaximumMessageSize = 200 };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         var inbox = connection.LinkOf(InboxQueue);
@@ -5022,8 +5102,9 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             return frame.Performative is Begin;
         };
 
-        await using (var adapter = AdapterOf())
+        await using (var adapterEnd = AdapterEnd.Of(AdapterOf()))
         {
+            var adapter = adapterEnd.Adapter;
             using var leaving = new CancellationTokenSource();
             var starting = adapter.Start(new BrokerStart { CancellationToken = leaving.Token });
             var connection = await _script.Connection();
@@ -5055,7 +5136,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 
         var asking = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        await using (var asked = AdapterOf((options) =>
+        await using (var askedEnd = AdapterEnd.Of(AdapterOf((options) =>
         {
             return options with
             {
@@ -5065,8 +5146,9 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                     return new ValueTask<string>(asking.Task);
                 },
             };
-        }))
+        })))
         {
+            var asked = askedEnd.Adapter;
             var askedStart = asked.Start();
 
             await asked.Stop();
@@ -5084,8 +5166,9 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             return IsRequestOf(frame, "PUT");
         };
 
-        await using (var adapter = AdapterOf())
+        await using (var adapterEnd = AdapterEnd.Of(AdapterOf()))
         {
+            var adapter = adapterEnd.Adapter;
             var (_, downs) = HeardOf(adapter);
             var connection = await Started((adapter, _script));
 
@@ -5109,8 +5192,9 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         };
         _script.SenderCredit = 0;
 
-        await using (var adapter = AdapterOf())
+        await using (var adapterEnd = AdapterEnd.Of(AdapterOf()))
         {
+            var adapter = adapterEnd.Adapter;
             var connection = await LinkUp((adapter, _script));
 
             using (var leaving = new CancellationTokenSource())
@@ -5193,7 +5277,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Reads_its_link_down_from_its_AMQP_1_0_stop_s_call()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
 
         await LinkUp((adapter, _script));
         Assert.True(adapter.IsLinked);
@@ -5208,7 +5293,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Keeps_AMQP_1_0_deliveries_counted_during_its_stop_until_they_settle_or_their_link_ends()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (messages, _) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
         var inbox = connection.LinkOf(InboxQueue);
@@ -5260,7 +5346,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     {
         if (against == Fixture)
         {
-            await using var linked = BrokerAdapterOf((Id, null));
+            var linked = BrokerAdapterOf((Id, null));
+            await using var linkedEnd = AdapterEnd.Of(linked);
 
             await linked.Start().WaitAsync(Patience, Cancelled);
             await linked.Subscribe(Inbox).WaitAsync(Patience, Cancelled);
@@ -5272,7 +5359,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             return;
         }
 
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
 
@@ -5309,7 +5397,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         // thread
         using var isCalling = new ThreadLocal<bool>();
         var asked = new ConcurrentQueue<bool>();
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with
             {
@@ -5322,6 +5410,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         Task starting;
 
         isCalling.Value = true;
@@ -5350,7 +5439,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     {
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
         var late = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with
             {
@@ -5363,6 +5452,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
 
         var failing = FailureOf(() =>
@@ -5390,7 +5480,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             return frame.Performative is Attach { Role: false } attach && (attach.Target as Target)?.Address is null;
         };
 
-        await using var slow = AdapterOf((options) =>
+        var slow = AdapterOf((options) =>
         {
             return options with
             {
@@ -5405,6 +5495,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var slowEnd = AdapterEnd.Of(slow);
         var began = clock.GetTimestamp();
         var continuations = new HeldContinuations();
         var caller = SynchronizationContext.Current;
@@ -5473,7 +5564,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     public async Task Ends_its_start_once_stopped_as_its_password_is_asked_and_links_at_the_next_start_asked_anew()
     {
         var asked = 0;
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with
             {
@@ -5487,6 +5578,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var starting = adapter.Start();
 
         await Until(() =>
@@ -5514,7 +5606,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     public async Task Ends_its_start_at_its_own_cancellation_as_its_password_is_asked()
     {
         var tokens = new ConcurrentQueue<CancellationToken>();
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with
             {
@@ -5528,6 +5620,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         using var given = new CancellationTokenSource();
         var starting = adapter.Start(new BrokerStart { CancellationToken = given.Token });
 
@@ -5580,10 +5673,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 
         foreach (var provider in providers)
         {
-            await using var adapter = AdapterOf((options) =>
+            var adapter = AdapterOf((options) =>
             {
                 return options with { Password = null, PasswordProvider = provider };
             });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
             var error = Assert.IsType<IOException>(await FailureOf(() =>
             {
                 return adapter.Start();
@@ -5613,7 +5707,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 
             Assert.Equal((Refusal, "options"), (built.Message.Split(" (Parameter", 2)[0], built.ParamName));
 
-            await using var answering = AdapterOf((options) =>
+            var answering = AdapterOf((options) =>
             {
                 return options with
                 {
@@ -5624,6 +5718,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                     },
                 };
             });
+            await using var answeringEnd = AdapterEnd.Of(answering);
             var answered = Assert.IsType<ArgumentException>(await FailureOf(() =>
             {
                 return answering.Start();
@@ -5635,7 +5730,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         }
 
         // * and an answer that is none: none is never taken for no password, so never ANONYMOUS
-        await using var unanswered = AdapterOf((options) =>
+        var unanswered = AdapterOf((options) =>
         {
             return options with
             {
@@ -5646,6 +5741,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var unansweredEnd = AdapterEnd.Of(unanswered);
 
         Assert.StartsWith(Refusal, Assert.IsType<ArgumentException>(await FailureOf(() =>
         {
@@ -5664,7 +5760,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 
         // whether its token was live as it answered
         var live = new ConcurrentQueue<bool>();
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with
             {
@@ -5680,6 +5776,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                 },
             };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
 
         await LinkUp((adapter, _script));
         await Until(() =>
@@ -5734,7 +5831,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             new AmqpBrokerAdapterOptions { Id = Id, PasswordProvider = provider, Tls = authorities, Uri = new Uri("amqps://127.0.0.1:5671") },
         })
         {
-            await using var adapter = new AmqpBrokerAdapter(options);
+            var adapter = new AmqpBrokerAdapter(options);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
 
             Assert.True(adapter.IsSecure);
         }
@@ -5824,7 +5922,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         // under TLS, or to a host on the loopback, judged as a client's URL is (spec 13.4)
         foreach (var uri in new[] { "amqps://broker.example", "amqp://127.0.0.1" })
         {
-            await using var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = new Uri(uri) });
+            var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = new Uri(uri) });
+            await using var adapterEnd = AdapterEnd.Of(adapter);
 
             Assert.True(adapter.IsSecure);
         }
@@ -5856,7 +5955,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             new AmqpBrokerAdapterOptions { Id = Id, PasswordProvider = provider, SecuredElsewhere = true, Uri = new Uri("amqp://broker.example") },
         })
         {
-            await using var adapter = new AmqpBrokerAdapter(options);
+            var adapter = new AmqpBrokerAdapter(options);
+            await using var adapterEnd = AdapterEnd.Of(adapter);
 
             // ! its word adds no TLS: its leg stays in the clear, as its URL says
             Assert.False(adapter.IsSecure);
@@ -5947,7 +6047,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Refuses_a_departure_offering_no_will_spec_15_32()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
 
         Assert.Equal(BrokerCapabilities.Groups | BrokerCapabilities.NoSubscriber | BrokerCapabilities.Expiry, adapter.Capabilities);
         Assert.StartsWith("the adapter of ada offers no will", (await Assert.ThrowsAsync<ArgumentException>(() =>
@@ -6029,9 +6130,12 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     public async Task Carries_a_link_through_RabbitMQ_s_topic_exchange_a_name_s_queue_consumed_by_two_in_turn_spec_15_32()
     {
         await AmqpFixture.Purge("bead.s.interop");
-        await using var first = BrokerAdapterOf((Id, null));
-        await using var second = BrokerAdapterOf(("bob", null));
-        await using var caller = BrokerAdapterOf(("other", null));
+        var first = BrokerAdapterOf((Id, null));
+        await using var firstEnd = AdapterEnd.Of(first);
+        var second = BrokerAdapterOf(("bob", null));
+        await using var secondEnd = AdapterEnd.Of(second);
+        var caller = BrokerAdapterOf(("other", null));
+        await using var callerEnd = AdapterEnd.Of(caller);
         var (firstHeard, _) = HeardOf(first);
         var (secondHeard, _) = HeardOf(second);
         var (callerHeard, _) = HeardOf(caller);
@@ -6076,7 +6180,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Deletes_its_inbox_through_its_broker_s_management_at_its_stop_once_what_it_was_handed_has_its_outcome_and_before_it_detaches_its_receivers_and_closes_its_connection_spec_15_33()
     {
-        await using var adapter = AdapterOf();
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
         var connection = await LinkUp((adapter, _script));
 
@@ -6143,11 +6248,293 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         Assert.Empty(downs);
     }
 
+    // spec 15.33
+    [Fact]
+    public async Task Settles_a_stop_of_its_AMQP_link_asked_again_with_the_one_under_way_its_start_refused_meanwhile()
+    {
+        var adapter = AdapterOf();
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var (_, downs) = HeardOf(adapter);
+        var connection = await LinkUp((adapter, _script));
+
+        // * its publication's outcome and its broker's answer to a deletion held
+        _script.Holding = (frame) =>
+        {
+            return frame.Performative is AmqpTransfer && !IsRequestOf(frame, "PUT") && !IsRequestOf(frame, "POST");
+        };
+
+        async Task Refused()
+        {
+            Assert.Equal("the link of ada is up already", Assert.IsType<InvalidOperationException>(await FailureOf(() =>
+            {
+                return adapter.Start();
+            })).Message);
+        }
+
+        var publishing = adapter.Publish(new BrokerPublication { Topic = PeerInbox, Payload = (byte[])[1] });
+
+        await Until(() =>
+        {
+            return TransfersTo((connection, "/exchanges/bead/bead.i.peer")).Count == 1;
+        });
+
+        // * asked again as it drains, then as it awaits its inbox's deletion
+        var stopping = adapter.Stop();
+        var draining = adapter.Stop();
+
+        await Refused();
+        await connection.Settle(TransfersTo((connection, "/exchanges/bead/bead.i.peer"))[0], new Accepted());
+        Assert.Equal(BrokerPublished.Taken, await publishing.WaitAsync(Patience, Cancelled));
+        var (_, transfer) = await connection.NextRequest(2);
+        var deleting = adapter.Stop();
+
+        await Refused();
+        await Task.Delay(100, Cancelled);
+        Assert.Equal((false, false, false), (stopping.IsCompleted, draining.IsCompleted, deleting.IsCompleted));
+
+        await connection.Answer(transfer, ("200", new Map { ["message_count"] = 0UL }));
+        await Task.WhenAll(stopping, draining, deleting).WaitAsync(Patience, Cancelled);
+        await connection.Closed.WaitAsync(Patience, Cancelled);
+
+        // * one deletion and one CLOSE for the three
+        Assert.Single(connection.Frames, (frame) =>
+        {
+            return IsRequestOf(frame, "DELETE");
+        });
+        Assert.Null(Assert.Single(connection.Of<AmqpClose>()).Error);
+        Assert.Empty(downs);
+
+        _script.Holding = (_) =>
+        {
+            return false;
+        };
+        await LinkUp((adapter, _script));
+        Assert.True(adapter.IsLinked);
+    }
+
+    // spec 15.33
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Settles_a_stop_of_its_AMQP_link_asked_again_with_the_one_under_way_though_its_start_or_its_inbox_is_given_up_meanwhile(bool isLinked)
+    {
+        var adapter = AdapterOf((options) =>
+        {
+            return options with { ConnectTimeout = TimeSpan.FromSeconds(2) };
+        });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var (_, downs) = HeardOf(adapter);
+        using var giving = new CancellationTokenSource();
+
+        // * what its link asks, what it was handed and its CLOSE held, each END answered: what is given
+        // up fails well before its stop's bound
+        _script.Holding = (frame) =>
+        {
+            return frame.Performative is AmqpClose || (isLinked ? frame.Performative is AmqpTransfer : frame.Performative is Attach);
+        };
+
+        Task asked;
+
+        if (isLinked)
+        {
+            var connection = await Started((adapter, _script));
+            var publishing = FailureOf(() =>
+            {
+                return adapter.Publish(new BrokerPublication { Topic = PeerInbox, Payload = (byte[])[1] });
+            });
+
+            LateFailures.Observe(publishing);
+            asked = adapter.Subscribe(Inbox, new BrokerSubscription { CancellationToken = giving.Token });
+            await connection.NextRequest();
+        }
+        else
+        {
+            asked = adapter.Start(new BrokerStart { CancellationToken = giving.Token });
+            await (await _script.Connection()).Next((frame) =>
+            {
+                return frame.Performative is Attach;
+            });
+        }
+
+        var first = adapter.Stop();
+
+        await giving.CancelAsync();
+        // * whichever is told, its token or its stop
+        Assert.NotNull(await FailureOf(() =>
+        {
+            return asked;
+        }));
+
+        var second = adapter.Stop();
+        var refused = await Record.ExceptionAsync(() =>
+        {
+            return adapter.Start().WaitAsync(Patience, Cancelled);
+        });
+
+        // ! read once: a start given up leaves the first stop its CLOSE to wait for, while an inbox given
+        // up ends a connection that may read closed as that stop wakes, which then settles at once and
+        // leaves the start free to succeed
+        var isUnderWay = !first.IsCompleted;
+
+        if (!isLinked)
+        {
+            Assert.Equal((true, false), (isUnderWay, second.IsCompleted));
+        }
+
+        if (isUnderWay)
+        {
+            Assert.Equal("the link of ada is up already", Assert.IsType<InvalidOperationException>(refused).Message);
+        }
+
+        await Task.WhenAll(first, second).WaitAsync(Patience, Cancelled);
+        Assert.Empty(downs);
+    }
+
+    // spec 15.33
+    [Fact]
+    public async Task Ends_the_connection_of_its_AMQP_link_once_its_broker_leaves_its_start_or_its_CLOSE_unanswered_5_seconds_later_at_most()
+    {
+        // ! past the 5 seconds, and far under its idle-time-out
+        var within = TimeSpan.FromSeconds(8);
+
+        static async Task Ended(System.Net.Sockets.TcpClient peer)
+        {
+            try
+            {
+                while (await peer.GetStream().ReadAsync(new byte[1_024], Cancelled) > 0)
+                {
+                }
+            }
+            catch (IOException)
+            {
+                // * reset, an end all the same
+            }
+        }
+
+        // * its broker takes each connection and says nothing
+        using var silent = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+
+        silent.Start();
+
+        var unanswered = AdapterOf((options) =>
+        {
+            return options with { ConnectTimeout = TimeSpan.FromMilliseconds(500), Uri = new Uri($"amqp://127.0.0.1:{((IPEndPoint)silent.LocalEndpoint).Port}") };
+        });
+        var peers = new List<System.Net.Sockets.TcpClient>();
+
+        try
+        {
+            for (var start = 0; start < 3; start += 1)
+            {
+                var failing = FailureOf(() =>
+                {
+                    return unanswered.Start();
+                });
+
+                peers.Add(await silent.AcceptTcpClientAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled));
+                Assert.Equal("the link of ada had no OPEN and no sessions within 500 ms, its connectTimeout", Assert.IsType<TimeoutException>(await failing).Message);
+            }
+
+            await Task.WhenAll(peers.Select(Ended)).WaitAsync(within, Cancelled);
+        }
+        finally
+        {
+            foreach (var peer in peers)
+            {
+                peer.Dispose();
+            }
+        }
+
+        // * its CLOSE unanswered at its stop
+        var adapter = AdapterOf((options) =>
+        {
+            return options with { ConnectTimeout = TimeSpan.FromMilliseconds(500) };
+        });
+        var connection = await LinkUp((adapter, _script));
+
+        _script.Holding = (frame) =>
+        {
+            return frame.Performative is AmqpClose;
+        };
+        await adapter.Stop().WaitAsync(Patience, Cancelled);
+        await connection.Closed.WaitAsync(within, Cancelled);
+    }
+
+    // spec 15.39; decision 0003
+    [Fact]
+    public async Task Presents_its_client_certificate_at_each_AMQP_1_0_link_and_holds_its_key_until_that_link_s_end_alone()
+    {
+        // * the script takes no link without a certificate
+        await using var secured = AmqpScript.Start(Certificate.Value);
+        var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Tls = CertifiedOf(true), Uri = secured.Uri });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+
+        X509Certificate2 KeyOf(AmqpBrokerAdapter linked)
+        {
+            var link = typeof(AmqpBrokerAdapter).GetField("_link", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(linked)!;
+
+            return ((TlsCredentials)link.GetType().GetProperty("Tls")!.GetValue(link)!).Certificates![0];
+        }
+
+        async Task LetGoOf(X509Certificate2 certificate)
+        {
+            await Until(() =>
+            {
+                return certificate.Handle == IntPtr.Zero;
+            });
+            Assert.Equal(IntPtr.Zero, certificate.Handle);
+        }
+
+        for (var link = 0; link < 3; link += 1)
+        {
+            var connection = await Started((adapter, secured));
+            var key = KeyOf(adapter);
+
+            Assert.NotNull(connection.ClientCertificate);
+            Assert.NotEqual(IntPtr.Zero, key.Handle);
+            await adapter.Stop().WaitAsync(Patience, Cancelled);
+            await LetGoOf(key);
+        }
+
+        // * and at its loss, whatever a listener of that loss throws
+        adapter.Down += (_) =>
+        {
+            throw new InvalidOperationException("a listener's own");
+        };
+
+        var lost = await LinkUp((adapter, secured));
+        var lostKey = KeyOf(adapter);
+
+        lost.Cut();
+        await LetGoOf(lostKey);
+
+        // * and at the end of a start stopped within its handshake, which its broker never answers
+        using var silent = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+
+        silent.Start();
+        var stopped = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Tls = CertifiedOf(true), Uri = new Uri($"amqps://127.0.0.1:{((IPEndPoint)silent.LocalEndpoint).Port}") });
+        await using var stoppedEnd = AdapterEnd.Of(stopped);
+        var starting = FailureOf(() =>
+        {
+            return stopped.Start();
+        });
+        using var peer = await silent.AcceptTcpClientAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled);
+
+        Assert.NotEqual(0, await peer.GetStream().ReadAsync(new byte[1], Cancelled).AsTask().WaitAsync(Patience, Cancelled));
+        var held = KeyOf(stopped);
+
+        await stopped.Stop().WaitAsync(Patience, Cancelled);
+        Assert.IsType<IOException>(await starting);
+        await LetGoOf(held);
+    }
+
     [Fact(Skip = AmqpFixture.Reason, SkipUnless = nameof(IsBroker))]
     public async Task Finds_no_subscriber_for_a_parcel_to_its_inbox_once_its_stop_settled_its_broker_having_deleted_it_spec_15_21_15_33()
     {
-        await using var adapter = BrokerAdapterOf(("other", null));
-        await using var caller = BrokerAdapterOf(("coming", null));
+        var adapter = BrokerAdapterOf(("other", null));
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var caller = BrokerAdapterOf(("coming", null));
+        await using var callerEnd = AdapterEnd.Of(caller);
         string[] inbox = ["bead", "i", "other"];
 
         await caller.Start().WaitAsync(Patience, Cancelled);
@@ -6171,10 +6558,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         _script.SenderCredit = 1;
 
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
-        await using var adapter = AdapterOf((options) =>
+        var adapter = AdapterOf((options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromMilliseconds(1_000), Platform = clock };
         });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
         var connection = await LinkUp((adapter, _script));
         var published = Enumerable.Range(1, 3).Select((each) =>
         {
@@ -6226,10 +6614,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 
         // * past its connectTimeout, what has not gone fails, and its link ends with no error all the
         // same
-        await using var bounded = AdapterOf((options) =>
+        var bounded = AdapterOf((options) =>
         {
             return options with { ConnectTimeout = TimeSpan.FromMilliseconds(1_000), Platform = clock };
         });
+        await using var boundedEnd = AdapterEnd.Of(bounded);
         var held = await LinkUp((bounded, _script));
         var sent = bounded.Publish(new BrokerPublication { Topic = PeerInbox, Payload = (byte[])[4] });
 
@@ -6252,27 +6641,6 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         await held.Closed.WaitAsync(Patience, Cancelled);
         Assert.Null(Assert.Single(held.Of<AmqpClose>()).Error);
         Assert.Single(TransfersTo((held, "/exchanges/bead/bead.i.peer")));
-    }
-
-    // decision 0003
-    [Fact]
-    public async Task Refuses_a_start_once_disposed_its_state_kept_and_disposes_once_stopping_it_first()
-    {
-        var adapter = AdapterOf();
-        var connection = await LinkUp((adapter, _script));
-
-        // * two disposes: one stop, one CLOSE
-        await Task.WhenAll(adapter.DisposeAsync().AsTask(), adapter.DisposeAsync().AsTask()).WaitAsync(Patience, Cancelled);
-        await connection.Closed.WaitAsync(Patience, Cancelled);
-        Assert.Single(connection.Of<AmqpClose>());
-        Assert.False(adapter.IsLinked);
-
-        // * a start after it: its application's misuse, refused before anything goes
-        Assert.Equal("the adapter of ada is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
-        {
-            return adapter.Start();
-        })).Message);
-        Assert.False(adapter.IsLinked);
     }
 
     [Fact(Skip = AmqpFixture.Reason, SkipUnless = nameof(IsBroker))]
