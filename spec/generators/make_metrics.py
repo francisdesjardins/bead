@@ -22,18 +22,15 @@ SERVER_CODES = ['SERVICE_UNKNOWN', 'PROCEDURE_UNKNOWN', 'SESSION_REQUIRED', 'ACC
                 'PAYLOAD_INVALID', 'PROCEDURE_FAILED', APPLICATION]
 assert len(EVERY_CODE) == 25 and len(SERVER_CODES) == 15
 
-# 11.3: A66's bounds, in microseconds, each with its le, OpenMetrics' canonical number for it
+# 11.3: the conventions' bounds, in microseconds, each with its le, OpenMetrics' canonical number for it
 BOUNDS = [
-    (0, '0.0'), (10, '1e-05'), (50, '5e-05'), (100, '0.0001'), (300, '0.0003'), (600, '0.0006'), (800, '0.0008'),
-    (1_000, '0.001'), (2_000, '0.002'), (3_000, '0.003'), (4_000, '0.004'), (5_000, '0.005'), (6_000, '0.006'),
-    (8_000, '0.008'), (10_000, '0.01'), (13_000, '0.013'), (16_000, '0.016'), (20_000, '0.02'), (25_000, '0.025'),
-    (30_000, '0.03'), (40_000, '0.04'), (50_000, '0.05'), (65_000, '0.065'), (80_000, '0.08'), (100_000, '0.1'),
-    (130_000, '0.13'), (160_000, '0.16'), (200_000, '0.2'), (250_000, '0.25'), (300_000, '0.3'), (400_000, '0.4'),
-    (500_000, '0.5'), (650_000, '0.65'), (800_000, '0.8'), (1_000_000, '1.0'), (2_000_000, '2.0'),
-    (5_000_000, '5.0'), (10_000_000, '10.0'), (20_000_000, '20.0'), (50_000_000, '50.0'), (100_000_000, '100.0'),
+    (100, '0.0001'), (250, '0.00025'), (500, '0.0005'), (1_000, '0.001'), (2_500, '0.0025'), (5_000, '0.005'),
+    (10_000, '0.01'), (25_000, '0.025'), (50_000, '0.05'), (100_000, '0.1'), (250_000, '0.25'), (500_000, '0.5'),
+    (1_000_000, '1.0'), (2_500_000, '2.5'), (5_000_000, '5.0'), (10_000_000, '10.0'), (30_000_000, '30.0'),
+    (60_000_000, '60.0'),
 ]
 INFINITY = '+Inf'
-assert len(BOUNDS) == 41
+assert len(BOUNDS) == 18
 
 # 8.4 and 12.3: each role's outcomes, in their order
 OUTCOMES = {
@@ -41,26 +38,41 @@ OUTCOMES = {
     'client': ['result', 'failure', 'timeout', 'cancelled', 'closed', 'error'],
 }
 OUTCOME_ORDER = {name: index for index, name in enumerate(['result', 'failure', 'timeout', 'cancelled', 'closed',
-                                                           'error', 'sent', 'failed'])}
+                                                           'error'])}
+
+
+# 8.4: the codes that are an error of the side that answers with them under _OTHER, where it may lack what
+# is asked; on a procedure's own series, PROCEDURE_FAILED alone
+SERVER_ERRORS = {'LAYOUT_UNSUPPORTED', 'KIND_UNSUPPORTED', 'DESTINATION_UNKNOWN', 'DESTINATION_UNREACHABLE', 'SERVICE_UNKNOWN',
+                 'PROCEDURE_UNKNOWN', 'SUBSCRIPTION_UNSUPPORTED', 'PROCEDURE_FAILED', 'DESTINATION_LOST', OTHER}
+assert SERVER_ERRORS <= set(EVERY_CODE) and len(SERVER_ERRORS) == 10
+
+
+def ending(role, address, outcome, code):
+    """The labels that say how a call, or a subscription, ended (8.4): its status, OK for a result, a
+    failure's code, or the outcome's own name; and before it an error_type, the same, on every end of the
+    client's role but a result, and in the server's where its side is at fault."""
+    status = {'result': 'OK', 'failure': code}.get(outcome, outcome)
+    faults = {'error', *(SERVER_ERRORS if address is None else ('PROCEDURE_FAILED',))}
+    is_error = status != 'OK' if role == 'client' else status in faults
+    return {**({'error_type': status} if is_error else {}), 'rpc_status_code': status}
+
 
 # 8.1: the families, by name, each with its type and its help
 FAMILIES = {
-    'bead_client_call_duration_seconds': ('histogram', 'How long each call this side made took, from its start to its end, in seconds.'),
     'bead_client_call_handled_total': ('counter', 'Each call this side made, as it ended, by its outcome.'),
     'bead_client_call_started_total': ('counter', 'Each call this side made, as its router took it.'),
+    'bead_client_subscriptions_dropped_total': ('counter', 'Each subscription this side opened, ended other than by its own cancel.'),
     'bead_notifications_heard_total': ('counter', 'Each notification heard under a subscription this side holds.'),
     'bead_notifications_sent_total': ('counter', 'Each notification for one subscription, handed to its transport or not.'),
-    'bead_server_call_duration_seconds': ('histogram', 'How long each call this side answered took, from its arrival to its end, in seconds.'),
     'bead_server_call_handled_total': ('counter', 'Each call this side answered, as it ended, by its outcome.'),
     'bead_server_call_started_total': ('counter', 'Each call this side answered, as its request opened it.'),
-    'bead_subscriptions_dropped_total': ('counter', 'Each subscription ended other than by its client\'s cancel, at this end.'),
+    'bead_server_subscriptions_dropped_total': ('counter', 'Each subscription this side answered, ended other than by its client\'s cancel.'),
+    'rpc_client_call_duration_seconds': ('histogram', 'Measures the duration of an outgoing Remote Procedure Call (RPC).'),
+    'rpc_server_call_duration_seconds': ('histogram', 'Measures the duration of an incoming Remote Procedure Call (RPC).'),
 }
 
 MEDIA_TYPE = 'text/plain; version=0.0.4; charset=utf-8'
-
-# 8.2: the type of a call, by its role and its router's side
-TYPES = {('server', 'server'): 'request', ('client', 'client'): 'request',
-         ('server', 'client'): 'command', ('client', 'server'): 'command'}
 
 # ── The registry ────────────────────────────────────────────────────────────────────────────────
 
@@ -92,25 +104,25 @@ class Registry:
         self.names = {}
         # the addresses each group of families names, for its ceiling (7.4)
         self.declared = {'client': set(), 'server': set(), 'notification': set()}
-        # (role, address, type) -> {'started', 'handled': {(outcome, code): n}, 'buckets', 'sum', 'count'}
+        # (role, address) -> {'started', 'ended': {(outcome, code): {'buckets', 'sum'}}}
         self.calls = {}
-        self.sent, self.heard, self.dropped = {}, {}, {}
+        # the drops, by the role of their end: the side that hears is the client of a subscription's request
+        self.sent, self.heard, self.dropped = {}, {}, {'client': {}, 'server': {}}
 
-    def call_series(self, role, address, kind, codes):
-        series = self.calls.setdefault((role, address, kind), {
-            'started': 0, 'handled': {}, 'buckets': [0] * (len(BOUNDS) + 1), 'sum': 0, 'count': 0})
+    def call_series(self, role, address, codes):
+        series = self.calls.setdefault((role, address), {'started': 0, 'ended': {}})
 
         for outcome in OUTCOMES[role]:
             for code in codes if outcome == 'failure' else [None]:
-                series['handled'].setdefault((outcome, code), 0)
+                series['ended'].setdefault((outcome, code), {'buckets': [0] * (len(BOUNDS) + 1), 'sum': 0})
 
-    def give(self, router):
-        """The registry given to a router of that side: its _OTHER series, in its call families (7.5)."""
+    def give(self):
+        """The registry given to a router: its _OTHER series, in its call families (7.5)."""
         for role in ('client', 'server'):
-            self.call_series(role, None, TYPES[(role, router)], EVERY_CODE)
+            self.call_series(role, None, EVERY_CODE)
 
-    def declare(self, router, way, address, name, notifies=False):
-        """A procedure declared on a router of that side (7.2), or Refused with its reason (7.3): its name
+    def declare(self, way, address, name, notifies=False):
+        """A procedure declared on a router (7.2), or Refused with its reason (7.3): its name
         at its address compared exactly, at another address of its service as spec 16.6 makes two names
         one. Its service's revision keys no series, so one declared at another revision takes the same."""
         if address in self.names and self.names[address] != name:
@@ -132,31 +144,28 @@ class Registry:
             self.declared[group].add(address)
 
         if way == 'resolver':
-            self.call_series('server', address, TYPES[('server', router)], SERVER_CODES)
+            self.call_series('server', address, SERVER_CODES)
         if way == 'requester':
-            self.call_series('client', address, TYPES[('client', router)], EVERY_CODE)
+            self.call_series('client', address, EVERY_CODE)
         if way == 'resolver' and notifies:
             self.sent.setdefault(address, {'sent': 0, 'failed': 0})
-            self.dropped_series(address, EVERY_CODE)
+            self.dropped_series('server', address)
         if way == 'notification':
             self.heard.setdefault(address, 0)
-            self.dropped_series(address, EVERY_CODE)
+            self.dropped_series('client', address)
 
-    def dropped_series(self, address, codes):
-        dropped = self.dropped.setdefault(address, {})
+    def dropped_series(self, role, address):
+        dropped = self.dropped[role].setdefault(address, {})
 
-        for code in [None, *codes]:
+        for code in [*EVERY_CODE, None]:
             dropped.setdefault(code, 0)
 
-    def started(self, router, role, address):
-        self.calls[(role, address, TYPES[(role, router)])]['started'] += 1
+    def started(self, role, address):
+        self.calls[(role, address)]['started'] += 1
 
-    def ended(self, router, role, address, outcome, code, microseconds):
-        series = self.calls[(role, address, TYPES[(role, router)])]
-        # a count never makes a series (7.5)
-        assert (outcome, code) in series['handled'], (role, address, outcome, code)
-        series['handled'][(outcome, code)] += 1
-        series['count'] += 1
+    def ended(self, role, address, outcome, code, microseconds):
+        # a count never makes a series' counts (7.5): this finds them
+        series = self.calls[(role, address)]['ended'][(outcome, code)]
         series['sum'] += microseconds
 
         for index, (bound, _) in enumerate(BOUNDS):
@@ -171,17 +180,18 @@ class Registry:
     def notification_heard(self, address):
         self.heard[address] += 1
 
-    def subscription_dropped(self, address, code):
-        assert code in self.dropped[address], (address, code)
-        self.dropped[address][code] += 1
+    def subscription_dropped(self, role, address, code):
+        assert code in self.dropped[role][address], (role, address, code)
+        self.dropped[role][address][code] += 1
 
     # the exposition
 
-    def labels(self, address, **more):
-        service, procedure = (OTHER, OTHER) if address is None else (str(address[0]), self.names[address])
-        pairs = [('service', service), ('procedure', procedure), *((key, value) for key, value in more.items()
-                                                                    if value is not None)]
-        return '{' + ','.join(f'{key}="{escaped(value)}"' for key, value in pairs) + '}'
+    def method(self, address):
+        return OTHER if address is None else f'{address[0]}/{self.names[address]}'
+
+    @staticmethod
+    def labels(pairs):
+        return '{' + ','.join(f'{key}="{escaped(value)}"' for key, value in pairs.items()) + '}'
 
     @staticmethod
     def address_order(address):
@@ -189,40 +199,48 @@ class Registry:
 
     def families(self):
         """Each family's series, in their order (12.3), as (name, value) pairs."""
-        calls = sorted(self.calls.items(), key=lambda item: (item[0][0], self.address_order(item[0][1]),
-                                                             item[0][2] != 'request'))
         families = {name: [] for name in FAMILIES}
 
-        for (role, address, kind), series in calls:
-            histogram = families[f'bead_{role}_call_duration_seconds']
-
-            for (_, le), value in zip([*BOUNDS, (None, INFINITY)], series['buckets']):
-                histogram.append((f'bead_{role}_call_duration_seconds_bucket' + self.labels(address, type=kind, le=le), value))
-
-            histogram.append((f'bead_{role}_call_duration_seconds_sum' + self.labels(address, type=kind), series['sum']))
-            histogram.append((f'bead_{role}_call_duration_seconds_count' + self.labels(address, type=kind), series['count']))
-
-            for (outcome, code), value in sorted(series['handled'].items(),
-                                                 key=lambda item: (OUTCOME_ORDER[item[0][0]], CODE_ORDER[item[0][1]])):
-                families[f'bead_{role}_call_handled_total'].append(
-                    (f'bead_{role}_call_handled_total' + self.labels(address, type=kind, outcome=outcome, code=code), value))
-
+        for (role, address), series in sorted(self.calls.items(), key=lambda item: (item[0][0], self.address_order(item[0][1]))):
+            method, histogram = {'rpc_method': self.method(address)}, f'rpc_{role}_call_duration_seconds'
             families[f'bead_{role}_call_started_total'].append(
-                (f'bead_{role}_call_started_total' + self.labels(address, type=kind), series['started']))
+                (f'bead_{role}_call_started_total' + self.labels(method), series['started']))
+
+            for (outcome, code), ended in sorted(series['ended'].items(),
+                                                 key=lambda item: (OUTCOME_ORDER[item[0][0]], CODE_ORDER[item[0][1]])):
+                how = ending(role, address, outcome, code)
+                families[f'bead_{role}_call_handled_total'].append(
+                    (f'bead_{role}_call_handled_total' + self.labels({**method, **how}), ended['buckets'][-1]))
+
+                # 7.5: a result's histogram is written from 0, any other's from its first count
+                if outcome != 'result' and ended['buckets'][-1] == 0:
+                    continue
+
+                labels = {'rpc_system_name': 'bead', **method, **how}
+                families[histogram] += [
+                    *((f'{histogram}_bucket' + self.labels({**labels, 'le': le}), value)
+                      for (_, le), value in zip([*BOUNDS, (None, INFINITY)], ended['buckets'])),
+                    (f'{histogram}_sum' + self.labels(labels), ended['sum']),
+                    (f'{histogram}_count' + self.labels(labels), ended['buckets'][-1])]
 
         for address in sorted(self.heard, key=self.address_order):
             families['bead_notifications_heard_total'].append(
-                ('bead_notifications_heard_total' + self.labels(address), self.heard[address]))
+                ('bead_notifications_heard_total' + self.labels({'rpc_method': self.method(address)}), self.heard[address]))
 
         for address in sorted(self.sent, key=self.address_order):
-            for outcome in ('sent', 'failed'):
+            for outcome, more in (('sent', {}), ('failed', {'error_type': 'error'})):
                 families['bead_notifications_sent_total'].append(
-                    ('bead_notifications_sent_total' + self.labels(address, outcome=outcome), self.sent[address][outcome]))
+                    ('bead_notifications_sent_total' + self.labels({'rpc_method': self.method(address), **more}),
+                     self.sent[address][outcome]))
 
-        for address in sorted(self.dropped, key=self.address_order):
-            for code in sorted(self.dropped[address], key=CODE_ORDER.get):
-                families['bead_subscriptions_dropped_total'].append(
-                    ('bead_subscriptions_dropped_total' + self.labels(address, code=code), self.dropped[address][code]))
+        for role, dropped in self.dropped.items():
+            for address in sorted(dropped, key=self.address_order):
+                # a drop with no code is a connection's close, last
+                for code in sorted(dropped[address], key=lambda code: (code is None, CODE_ORDER[code])):
+                    how = ending(role, address, 'closed' if code is None else 'failure', code)
+                    families[f'bead_{role}_subscriptions_dropped_total'].append(
+                        (f'bead_{role}_subscriptions_dropped_total' + self.labels({'rpc_method': self.method(address), **how}),
+                         dropped[address][code]))
 
         return families
 
@@ -249,18 +267,34 @@ def series_count(registry):
     return sum(len(series) for series in registry.families().values())
 
 
-# the record's counts (7.7): 64, 75, 28, 27, and _OTHER's 74 and 75
-for way, router, notifies, expected in (('resolver', 'server', False, 64), ('requester', 'client', False, 75),
-                                        ('resolver', 'server', True, 64 + 28), ('notification', 'client', False, 27)):
+# 7.7's counts: 41 for a procedure answered and 52 for one made, 28 more as the side that notifies, 27 as the
+# side that hears, and 51 and 52 for _OTHER, before any call; then 21 for each way its calls end with no result
+for way, notifies, role, expected, most in (('resolver', False, 'server', 41, 419), ('requester', False, 'client', 52, 661),
+                                            ('resolver', True, 'server', 41 + 28, 419 + 28), ('notification', False, None, 27, 27)):
     counted = Registry()
-    counted.declare(router, way, (1, 1), 'p', notifies)
+    counted.declare(way, (1, 1), 'p', notifies)
     assert series_count(counted) == expected, (way, series_count(counted))
 
+    for outcome, code in counted.calls[(role, (1, 1))]['ended'] if role else ():
+        counted.ended(role, (1, 1), outcome, code, 0)
+
+    assert series_count(counted) == most, (way, series_count(counted))
+
+# one registry given to both ends of a subscription holds each end's own
 counted = Registry()
-counted.give('server')
-assert len(counted.families()['bead_server_call_duration_seconds']) + len(counted.families()['bead_server_call_handled_total']) \
-    + len(counted.families()['bead_server_call_started_total']) == 74
-assert series_count(counted) == 74 + 75
+counted.declare('resolver', (1, 1), 'p', True)
+counted.declare('notification', (1, 1), 'p')
+assert series_count(counted) == 41 + 28 + 27
+
+counted = Registry()
+counted.give()
+assert series_count(counted) == 51 + 52
+
+for role, most in (('server', 639), ('client', 639 + 661)):
+    for outcome, code in counted.calls[(role, None)]['ended']:
+        counted.ended(role, None, outcome, code, 0)
+
+    assert series_count(counted) == most + (52 if role == 'server' else 0), (role, series_count(counted))
 
 # ── The expositions ─────────────────────────────────────────────────────────────────────────────
 
@@ -272,12 +306,13 @@ NOTIFIER_DROPS = '10.3.5'
 FAMILY_TABLE, ROLES, LABELED, OUTCOME, UNDER_WAY = '8.1', '8.2', '8.3', '8.4', '8.5'
 DURATION, OBSERVED, BUCKETS = '11.1', '11.2', '11.3'
 # the rows of a table an exposition writes whole: 7.2's items, a declaration's families by its role; 7.6's,
-# the codes of a procedure's families; 8.1's, the nine families, their help and their type; 11.3's, the
-# buckets' bounds, each its le
+# the codes of a procedure's families; 8.1's, the ten families, their help and their type; 8.4's, the
+# labels of each outcome; 11.3's, the buckets' bounds, each its le
 AS_RESOLVER, AS_REQUESTER, AS_HEARER = '7.2.1', '7.2.2', '7.2.3'
 CODES_SERVER, CODES_CLIENT, CODES_NOTIFIER, CODES_HEARER = '7.6.1', '7.6.2', '7.6.3', '7.6.4'
-FAMILY_ROWS = [f'{FAMILY_TABLE}.{row}' for row in range(1, 10)]
-BUCKET_ROWS = [f'{BUCKETS}.{row}' for row in range(1, 15)]
+FAMILY_ROWS = [f'{FAMILY_TABLE}.{row}' for row in range(1, 11)]
+BUCKET_ROWS = [f'{BUCKETS}.{row}' for row in range(1, 20)]
+ENDING_ROWS = [f'{OUTCOME}.{row}' for row in range(1, 7)]
 EXPOSED, GROUPED, ORDERED, LABELS, NUMBERS, LINES = '12.1', '12.2', '12.3', '12.4', '12.5', '12.6'
 
 
@@ -329,13 +364,12 @@ def dropped(router, end, service, procedure, code=None):
 def play(routers, declarations, counts, maximum=None):
     registry = Registry(maximum or 1000)
 
-    for router in routers:
-        registry.give(router)
+    for _ in routers:
+        registry.give()
 
     for declaration in declarations:
         try:
-            registry.declare(routers[declaration['router']], declaration['as'],
-                             (declaration['serviceId'], declaration['procedureId']), declaration['procedureName'],
+            registry.declare(declaration['as'], (declaration['serviceId'], declaration['procedureId']), declaration['procedureName'],
                              declaration.get('notifies', False))
         except Refused as refused:
             assert declaration.get('refused') == str(refused), (declaration, refused)
@@ -343,21 +377,20 @@ def play(routers, declarations, counts, maximum=None):
             assert 'refused' not in declaration, declaration
 
     for count in counts:
-        router = routers[count['router']]
         address = (count['serviceId'], count['procedureId']) if 'serviceId' in count else None
 
         if 'call' in count:
             role = 'server' if count['call'] == 'answered' else 'client'
-            registry.started(router, role, address)
+            registry.started(role, address)
 
             if 'outcome' in count:
-                registry.ended(router, role, address, count['outcome'], count.get('code'), count['microseconds'])
+                registry.ended(role, address, count['outcome'], count.get('code'), count['microseconds'])
         elif 'notification' in count and count['notification'] == 'heard':
             registry.notification_heard(address)
         elif 'notification' in count:
             registry.notified(address, count['notification'])
         else:
-            registry.subscription_dropped(address, count.get('code'))
+            registry.subscription_dropped('client' if count['dropped'] == 'hears' else 'server', address, count.get('code'))
 
     return registry
 
@@ -366,15 +399,15 @@ SERVER, CLIENT = 0, 1
 
 EXPOSITIONS = [
     ('a registry given to no router, and declared nothing, writes nothing', [REGISTRY, GROUPED], None, [], [], []),
-    ('a registry given to a server\'s router makes its _OTHER series at 0: command among its client families, request among its server families',
+    ('a registry given to a server\'s router writes its _OTHER series at 0, a result\'s alone in its histograms',
      [MADE_AHEAD, CODES_OF, SERIES_COUNTS, ROLES, LABELED, BUCKETS, EXPOSED, GROUPED, ORDERED, LABELS, NUMBERS, LINES],
      None, ['server'], [], []),
-    ('a registry given to a client\'s router makes its _OTHER series at 0: request among its client families, command among its server families',
+    ('a registry given to a client\'s router writes the series one given to a server\'s writes',
      [MADE_AHEAD, ROLES, LABELED, ORDERED], None, ['client'], [], []),
-    ('a resolver declared makes its 64 series at 0, and one whose procedure notifies 28 more, as the side that notifies',
+    ('a resolver declared writes its 41 series at 0, and one whose procedure notifies 28 more, as the side that notifies',
      [DECLARED, AS_RESOLVER, MADE_AHEAD, CODES_OF, CODES_SERVER, CODES_NOTIFIER, SERIES_COUNTS, GROUPED, ORDERED], None,
      ['server'], [resolver(SERVER, 1, 1, 'echo'), resolver(SERVER, 1, 10, 'ticks', notifies=True)], []),
-    ('a requester declared makes its 75 series at 0, and a notification registered 27, as the side that hears',
+    ('a requester declared writes its 52 series at 0, and a notification registered 27, as the side that hears',
      [DECLARED, AS_REQUESTER, AS_HEARER, MADE_AHEAD, CODES_OF, CODES_CLIENT, CODES_HEARER, SERIES_COUNTS, ORDERED], None,
      ['client'], [requester(SERVER, 1, 1, 'echo'), notification(SERVER, 1, 10, 'ticks')], []),
     ('a resolver declared on a client\'s router counts its commands, and a requester on a server\'s router the commands it makes',
@@ -390,24 +423,25 @@ EXPOSITIONS = [
      [notification(SERVER, 1, 1, 'a\\b'), notification(SERVER, 1, 2, 'say "hi"'), notification(SERVER, 1, 3, 'two\nlines'),
       notification(SERVER, 1, 4, 'caf\u00e9')],
      [notified(SERVER, 'heard', 1, 1), notified(SERVER, 'heard', 1, 3), dropped(SERVER, 'hears', 1, 4, 'application')]),
-    ('a call answered counts by its outcome and its code, written in their order whatever the order counted, and one under way started alone',
-     [OUTCOME, OBSERVED, UNDER_WAY, ORDERED, NUMBERS], None, ['server'], [resolver(SERVER, 1, 1, 'echo')],
+    ('a call answered counts by its outcome and its code, an error_type on its side\'s own errors alone, each histogram but a result\'s written from its first count, in their order whatever the order counted, and one under way started alone',
+     [MADE_AHEAD, OUTCOME, *ENDING_ROWS[:2], *ENDING_ROWS[3:], OBSERVED, UNDER_WAY, ORDERED, NUMBERS], None, ['server'], [resolver(SERVER, 1, 1, 'echo')],
      [answered(SERVER, 'error', service=1, procedure=1), answered(SERVER, 'failure', 'application', service=1, procedure=1),
       answered(SERVER, 'closed', service=1, procedure=1), answered(SERVER, 'failure', 'SESSION_REQUIRED', service=1, procedure=1),
       answered(SERVER, 'cancelled', service=1, procedure=1), answered(SERVER, 'result', service=1, procedure=1),
       answered(SERVER, 'failure', 'PROCEDURE_FAILED', service=1, procedure=1), answered(SERVER, 'result', service=1, procedure=1),
       answered(SERVER, 'failure', 'SERVICE_UNKNOWN'), answered(SERVER, 'failure', 'ENVELOPE_MALFORMED'),
       answered(SERVER, service=1, procedure=1), answered(SERVER)]),
-    ('a call made counts by its outcome and its code: timeout a call made\'s alone, a code section 8 names none of _OTHER',
-     [OUTCOME, CODES_OF, ORDERED], None, ['client'], [requester(SERVER, 1, 1, 'echo')],
-     [made(SERVER, 'timeout', service=1, procedure=1), made(SERVER, 'failure', OTHER, service=1, procedure=1),
+    ('a call made counts by its outcome and its code, an error_type on every end but OK, a result\'s: timeout a call made\'s alone, a code section 8 names none of _OTHER',
+     [OUTCOME, *ENDING_ROWS, CODES_OF, ORDERED], None, ['client'], [requester(SERVER, 1, 1, 'echo')],
+     [made(SERVER, 'error', service=1, procedure=1), made(SERVER, 'closed', service=1, procedure=1), made(SERVER, 'cancelled', service=1, procedure=1),
+      made(SERVER, 'timeout', service=1, procedure=1), made(SERVER, 'failure', OTHER, service=1, procedure=1),
       made(SERVER, 'failure', 'DESTINATION_LOST', service=1, procedure=1), made(SERVER, 'failure', 'ENVELOPE_MALFORMED', service=1, procedure=1),
       made(SERVER, 'failure', APPLICATION, service=1, procedure=1), made(SERVER, 'result', service=1, procedure=1),
       made(SERVER, 'failure', OTHER)]),
-    ('a duration falls in every bucket whose bound is it or more: 0 in every one, and each edge in its own',
+    ('a duration falls in every bucket whose bound is it or more: 0 in every one, each edge in its own, and one past the last in +Inf alone',
      [DURATION, OBSERVED, BUCKETS, *BUCKET_ROWS], None, ['server'], [resolver(SERVER, 1, 1, 'echo')],
      [answered(SERVER, 'result', microseconds=microseconds, service=1, procedure=1)
-      for microseconds in (0, 1, 10, 11, 999_999, 1_000_000, 1_000_001, 100_000_000, 100_000_001)]),
+      for microseconds in (0, 100, 101, 999_999, 1_000_000, 1_000_001, 60_000_000, 60_000_001)]),
     ('a _sum is whole seconds and the microseconds under one, their trailing zeros dropped, never an exponent, held exactly past 2^53',
      [NUMBERS], None, ['server'],
      [resolver(SERVER, 1, 1, 'tens'), resolver(SERVER, 1, 2, 'halves'), requester(SERVER, 1, 3, 'threes'),
@@ -417,7 +451,7 @@ EXPOSITIONS = [
       answered(SERVER, 'result', microseconds=1_250_000, service=1, procedure=2),
       made(SERVER, 'result', microseconds=3_000_000, service=1, procedure=3),
       *[answered(SERVER, 'result', microseconds=(1 << 52) + 1, service=1, procedure=4)] * 3]),
-    ('notifications count by role: sent and failed at the side that notifies, heard at the side that hears, dropped at each end by its code',
+    ('notifications count by role: sent and failed at the side that notifies, heard at the side that hears, dropped in the family of its end\'s role, by its code, closed where a connection\'s close ends one',
      [DECLARED, MADE_AHEAD, CODES_OF, FAMILY_TABLE, *FAMILY_ROWS, ORDERED], None, ['client', 'server'],
      [resolver(1, 1, 10, 'ticks', notifies=True), notification(0, 1, 10, 'ticks')],
      [notified(1, 'sent', 1, 10), notified(1, 'sent', 1, 10), notified(1, 'failed', 1, 10), notified(0, 'heard', 1, 10),
@@ -493,15 +527,15 @@ def interop_registry():
     the server offers declared as a resolver, ticks as one that notifies, and clock, the command it
     calls, as a requester."""
     registry = Registry()
-    registry.give('server')
+    registry.give()
 
     for procedure in talk.API['procedures']:
         address = (SERVICE, procedure['procedureId'])
 
         if procedure['procedureKind'] == 'command':
-            registry.declare('server', 'requester', address, procedure['procedureName'])
+            registry.declare('requester', address, procedure['procedureName'])
         else:
-            registry.declare('server', 'resolver', address, procedure['procedureName'],
+            registry.declare('resolver', address, procedure['procedureName'],
                              procedure['procedureKind'] == 'notifies')
 
     return registry
@@ -513,12 +547,12 @@ def at(name):
 
 def opened(name=None):
     """A call the server answers opened, as its request opens it (9.1, its first gate)."""
-    return lambda registry: registry.started('server', 'server', at(name))
+    return lambda registry: registry.started('server', at(name))
 
 
 def ended(name, outcome, code=None, microseconds=0):
     """A call the server answers ended, at its second gate, that long after its request's arrival."""
-    return lambda registry: registry.ended('server', 'server', at(name), outcome, code, microseconds)
+    return lambda registry: registry.ended('server', at(name), outcome, code, microseconds)
 
 
 def answered_whole(name, outcome, code=None, microseconds=0):
@@ -527,12 +561,12 @@ def answered_whole(name, outcome, code=None, microseconds=0):
 
 def commanded(name=None):
     """A call the server makes, as its router's request takes it (9.1, its third gate)."""
-    return lambda registry: registry.started('server', 'client', at(name))
+    return lambda registry: registry.started('client', at(name))
 
 
 def settled(name, outcome, code=None, microseconds=0):
     """A call the server makes settled, at its fourth gate."""
-    return lambda registry: registry.ended('server', 'client', at(name), outcome, code, microseconds)
+    return lambda registry: registry.ended('client', at(name), outcome, code, microseconds)
 
 
 def sent(name):
@@ -540,7 +574,7 @@ def sent(name):
 
 
 def subscription_dropped(name, code=None):
-    return lambda registry: registry.subscription_dropped(at(name), code)
+    return lambda registry: registry.subscription_dropped('server', at(name), code)
 
 
 def flat(events):
@@ -593,9 +627,11 @@ def exit_entry(name, clauses, conversation, counted, extra=(), last=None):
                 event(registry)
 
             after = registry.samples()
-            # every series is made before it counts: a count moves the series it finds, and makes none
-            assert after.keys() == before.keys(), name
-            played.append({'counted': [line for series, line in after.items() if before[series] != line]})
+            # no series goes, and one a count writes for the first time is a histogram's of an end with no result (7.5)
+            assert before.keys() <= after.keys() and all(
+                series.startswith('rpc_') and 'rpc_status_code="OK"' not in series
+                for series in after.keys() - before.keys()), name
+            played.append({'counted': [line for series, line in after.items() if before.get(series) != line]})
             before = after
 
     return {'name': name, 'clauses': clauses,
@@ -751,7 +787,7 @@ EXITS = [
      'the server asks its client a command, and answers with what the client answered',
      {2: [opened('ask'), commanded('clock')], 3: [ended('ask', 'closed'), settled('clock', 'closed')]}, [close()], 2),
     # the commands the server makes
-    ('a command answered counts among the client families, type command, beside the call that made it', [CLIENT_STARTS, CLIENT_ENDS, MADE_RESULT, ROLES],
+    ('a command answered counts among the client families, beside the call that made it', [CLIENT_STARTS, CLIENT_ENDS, MADE_RESULT, ROLES],
      'the server asks its client a command, and answers with what the client answered',
      {2: [opened('ask'), commanded('clock')], 4: [settled('clock', 'result'), ended('ask', 'result')]}),
     ('a command its client fails counts the failure\'s code', [MADE_FAILURE],
@@ -776,7 +812,7 @@ EXITS = [
      {4: [opened('ask'), commanded('clock')],
       12: [settled('clock', 'timeout', microseconds=30 * SECOND), ended('ask', 'failure', 'PROCEDURE_FAILED', 30 * SECOND)], 18: []}),
     # a relayed call, at both of the relay's gates
-    ('a relayed call counts under _OTHER in the server families, and its leg B under _OTHER in the client families, type command',
+    ('a relayed call counts under _OTHER in the server families, and its leg B under _OTHER in the client families',
      [LABELED, RELAYED, MADE_RESULT],
      'a destination registered on the wire takes a request relayed, and its result crosses back',
      {4: answered_whole('login', 'result'), 6: answered_whole('register', 'result'), 8: [opened(), commanded()],
@@ -828,7 +864,7 @@ EXITS = [
      'a session that ends ends its connection\'s subscriptions, the first answer to go out announcing it',
      {2: answered_whole('login', 'result'), 4: answered_whole('ticks', 'result'),
       7: [subscription_dropped('ticks', 'SESSION_REQUIRED'), *answered_whole('logout', 'result')], 9: answered_whole('tick', 'result')}),
-    ('a connection that closes drops its subscriptions, with no code', [DROPPED, CLOSE_DROPPED],
+    ('a connection that closes drops its subscriptions, each counted closed', [DROPPED, CLOSE_DROPPED],
      'a request that opens a subscription to ticks is answered, and each tick notifies it on its call id',
      {2: answered_whole('ticks', 'result'), 3: subscription_dropped('ticks')}, [close()], 2),
 ]
@@ -860,10 +896,10 @@ document = {
         'mediaType is the media type an exposition is given with (12.1).',
         'An exposition is a registry played on its own. maximumProcedures, where given, is its ceiling (7.4), else its default. routers are the routers it is given, each by its side, client or server, in their order; a declaration or a count names its router by its index among them.',
         'declarations are made in their order (7.2): as is how the procedure is declared, resolver, its resolver registered, notifies true when its procedure notifies; requester, a requester made; notification, a notification registered, on the side that hears. refused, where given, is the reason the declaration is refused (7.3), which declares nothing. serviceRevision, where given, is its service\'s revision; left out, it is 1.',
-        'counts are counted in their order, each on its router. A call, answered or made, is counted whole, from its start to its end, by its outcome, its code when it has one, and its microseconds; one with no outcome started, and is under way. A notification sent or failed counts at the side that notifies, heard at the side that hears; dropped is a subscription dropped at that end, by its code when it has one. A count with no serviceId and procedureId is _OTHER\'s.',
+        'counts are counted in their order, each on its router. A call, answered or made, is counted whole, from its start to its end, by its outcome, its code when it has one, which 8.4 writes as its rpc_status_code, and as its error_type where its role makes it an error, and its microseconds; one with no outcome started, and is under way. A notification sent or failed counts at the side that notifies, heard at the side that hears; dropped is a subscription dropped at that end, notifies or hears, in the family of its role, by its code when it has one. A count with no serviceId and procedureId is _OTHER\'s.',
         'exposition is the text the registry writes then: these lines, each ended by a line feed.',
         'An exit is a conversation of the interop service\'s server (conversations.json), played as it is, its steps, its limits, its pacing and its relay those of conversations.json, its server given a registry of its own, with its default ceiling, through the option its router takes, metricsRegistry, MetricsRegistry. The server declares to it as it is built: each procedure it offers as a resolver, ticks as one that notifies, and clock, the command it calls, as a requester.',
-        'counted is the series that moved since the case began, or since the last counted: each by the line the exposition writes for it, with its value, in the exposition\'s order; every other series is unmoved, and none is made or gone. It follows a step the server takes, an expect, a report, an advance or a close, and a player reads the exposition on its core\'s scheduler once the step before it settled. As the case begins, once the server is built, every series is at 0.',
+        'counted is the series that moved since the case began, or since the last counted, and those a histogram\'s first count writes: each by the line the exposition writes for it, with its value, in the exposition\'s order; every other series is unmoved, and none is gone. It follows a step the server takes, an expect, a report, an advance or a close, and a player reads the exposition on its core\'s scheduler once the step before it settled. As the case begins, once the server is built, every series written is at 0.',
         'A duration is timed on the clock the server is given, which only an advance moves: a call that starts and ends between two advances takes 0 microseconds.',
         'clauses are the units of spec/debugging.md an entry checks: a clause, 7.3; a row of its table, counted from 1, 9.4.2.',
         'maximumProcedures are the ceilings a registry is made with (7.4): value is given as it is, and outcome says whether the registry takes it or refuses it, naming maximumProcedures, its range and the value.',

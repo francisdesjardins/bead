@@ -47,7 +47,7 @@ fn detached(gauges: &Gauges) {
 async fn close_awaiting((forward, incoming): (bool, u32)) -> usize {
     let peer = Peer::new(RouterSide::Server, &limits());
     let registry = MetricsRegistry::new(&MetricsRegistryOptions::default()).expect("a registry");
-    let metrics = registry.attach(RouterSide::Server);
+    let metrics = registry.attach();
     let heard = Arc::new(Mutex::new(Heard::default()));
     let hearing = Arc::clone(&heard);
     let owner = peer.owner.clone();
@@ -229,25 +229,26 @@ async fn close_awaiting((forward, incoming): (bool, u32)) -> usize {
         "no answer, cancel or credit after closing"
     );
     let text = registry.exposition().text;
-    for (family, kind) in [("server", "request"), ("client", "command")] {
-        for suffix in [
+    for family in ["server", "client"] {
+        let error = if family == "client" {
+            ",error_type=\"closed\""
+        } else {
+            ""
+        };
+        let labels = format!("rpc_method=\"2/echo\"{error},rpc_status_code=\"closed\"");
+        for expected in [
+            format!("bead_{family}_call_handled_total{{{labels}}} {incoming}\n"),
             format!(
-                "handled_total{{service=\"2\",procedure=\"echo\",type=\"{kind}\",outcome=\"closed\"}} {incoming}\n"
-            ),
-            format!(
-                "duration_seconds_count{{service=\"2\",procedure=\"echo\",type=\"{kind}\"}} {incoming}\n"
+                "rpc_{family}_call_duration_seconds_count{{rpc_system_name=\"bead\",{labels}}} {incoming}\n"
             ),
         ] {
-            assert!(
-                text.contains(&format!("bead_{family}_call_{suffix}")),
-                "{text}"
-            );
+            assert!(text.contains(&expected), "{text}");
         }
     }
     assert!(
         !text
             .lines()
-            .any(|line| line.contains("outcome=\"cancelled\"") && !line.ends_with(" 0")),
+            .any(|line| line.contains("rpc_status_code=\"cancelled\"") && !line.ends_with(" 0")),
         "{text}"
     );
     assert_eq!(peer.clock.dues(), Vec::<Duration>::new());

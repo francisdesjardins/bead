@@ -11,7 +11,6 @@ use super::{
     PacingLimitsOptions, PacingOutcome, SubscribingCall, Subscription, pacing_limits_of,
 };
 use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions, NotificationSeries};
-use crate::envelope::constants::RouterSide;
 use crate::failures::failure::ProcedureAddress;
 use crate::router::types::{ConnectionHandle, Recipients, SessionIdentifier};
 use crate::service::identity::Procedure;
@@ -141,7 +140,7 @@ fn notifying_of(series: Option<NotificationSeries>) -> NotificationSeries {
 #[test]
 fn forgets_a_removed_subscription_s_metrics_series_and_keeps_another_connection_s_series() {
     let registry = MetricsRegistry::new(&MetricsRegistryOptions::default()).expect("a registry");
-    let metrics = registry.attach(RouterSide::Server);
+    let metrics = registry.attach();
     let one = notifying_of(
         metrics
             .declare_resolver(&news(1), true)

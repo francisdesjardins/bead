@@ -3771,7 +3771,7 @@ public sealed partial class RouterClientTests
             Assert.Equal("the router was disposed before the answer", Assert.IsType<DisconnectException>(ended).Message);
             Assert.Contains(CallCountsOf(registry), (line) =>
             {
-                return line.Contains("outcome=\"closed\"} 1", StringComparison.Ordinal);
+                return line.Contains("rpc_status_code=\"closed\"} 1", StringComparison.Ordinal);
             });
 
             return;
@@ -3781,7 +3781,7 @@ public sealed partial class RouterClientTests
         Assert.Empty(transport.Envelopes);
         Assert.DoesNotContain(CallCountsOf(registry), (line) =>
         {
-            return line.Contains("started_total{} 1", StringComparison.Ordinal);
+            return line.Contains("started_total{rpc_method=\"2/echo\"} 1", StringComparison.Ordinal);
         });
     }
 
@@ -3815,7 +3815,7 @@ public sealed partial class RouterClientTests
         Assert.Empty(transport.Envelopes);
         Assert.DoesNotContain(CallCountsOf(registry), (line) =>
         {
-            return line.Contains("started_total{} 1", StringComparison.Ordinal);
+            return line.Contains("started_total{rpc_method=\"2/echo\"} 1", StringComparison.Ordinal);
         });
     }
 

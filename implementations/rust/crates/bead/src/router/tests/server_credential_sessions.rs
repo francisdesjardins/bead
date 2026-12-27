@@ -29,7 +29,7 @@ async fn forwards_a_subscriptions_metrics_series_until_it_is_removed() {
                 &crate::debug::metrics::MetricsRegistryOptions::default(),
             )
             .expect("a registry");
-            let role = registry.attach(crate::envelope::constants::RouterSide::Server);
+            let role = registry.attach();
             let procedure = crate::service::identity::Procedure {
                 procedure_id: 5,
                 procedure_name: "news".to_owned(),

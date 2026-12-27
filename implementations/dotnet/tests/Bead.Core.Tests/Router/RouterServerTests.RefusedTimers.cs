@@ -948,11 +948,11 @@ public sealed partial class RouterServerTests
     [InlineData(CredentialScheme.None, nameof(ScriptedTransport.CarriesCredential), null)]
     [InlineData(CredentialScheme.None, nameof(ScriptedTransport.IsSecure), null)]
     [InlineData(CredentialScheme.Jwt, nameof(ScriptedTransport.CarriesCredential), null)]
-    [InlineData(CredentialScheme.Jwt, nameof(ScriptedTransport.IsSecure), "outcome=\"error\"")]
-    [InlineData(CredentialScheme.Elsewhere, nameof(ScriptedTransport.CarriesCredential), "outcome=\"error\"")]
-    [InlineData(CredentialScheme.Elsewhere, nameof(ScriptedTransport.IsSecure), "outcome=\"error\"")]
+    [InlineData(CredentialScheme.Jwt, nameof(ScriptedTransport.IsSecure), "error_type=\"error\",rpc_status_code=\"error\"")]
+    [InlineData(CredentialScheme.Elsewhere, nameof(ScriptedTransport.CarriesCredential), "error_type=\"error\",rpc_status_code=\"error\"")]
+    [InlineData(CredentialScheme.Elsewhere, nameof(ScriptedTransport.IsSecure), "error_type=\"error\",rpc_status_code=\"error\"")]
     // refused already, so asked no more
-    [InlineData(CredentialScheme.Elsewhere, nameof(ScriptedTransport.IsSecure), "outcome=\"failure\",code=\"DESTINATION_UNREACHABLE\"", false)]
+    [InlineData(CredentialScheme.Elsewhere, nameof(ScriptedTransport.IsSecure), "error_type=\"DESTINATION_UNREACHABLE\",rpc_status_code=\"DESTINATION_UNREACHABLE\"", false)]
     public async Task A_server_s_own_call_whose_transport_throws_as_it_is_asked_what_the_call_needs_fails_with_that_throw_counted_an_error_and_reported_nowhere(
         CredentialScheme scheme,
         string member,
@@ -982,7 +982,7 @@ public sealed partial class RouterServerTests
         Assert.Equal(counted is null ? ["first request 2 x"] : [], SentSince());
         Assert.Empty(Reported());
         Assert.Equal(
-            counted is null ? [] : [$"bead_client_call_handled_total{{type=\"command\",{counted}}} 1"],
+            counted is null ? [] : [$"bead_client_call_handled_total{{{counted}}} 1"],
             CountedOf((registry, "echo")).Where((line) =>
             {
                 return line.StartsWith("bead_client_call_handled", StringComparison.Ordinal);

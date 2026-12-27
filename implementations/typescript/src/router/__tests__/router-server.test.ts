@@ -1,3 +1,4 @@
+import { lineOf } from './core-fixtures';
 import { createHmac } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
@@ -6672,14 +6673,6 @@ test.describe('createRouterServer, its paced subscriptions', () => {
 });
 
 test.describe('createRouterServer, its metrics', () => {
-  // a line of a series of `procedure`'s, as the exposition writes it: by the rest of its name, its
-  // labels and its value
-  const lineOf = (family: string, labels: string) => {
-    return (rest: string): string => {
-      return `${family}${rest.replace('{}', `{${labels}}`).replace('{outcome', `{${labels},outcome`)}`;
-    };
-  };
-
   // debugging 2.1
   test('sends the same bytes for an answer and a notification whether they are traced, filtered and counted or nobody listens', async () => {
     // the bytes a router hands its transport for an answer, a subscription's and a notification
@@ -6734,9 +6727,7 @@ test.describe('createRouterServer, its metrics', () => {
 
     expect(watched.heard).toEqual(['rx', 'tx', 'rx', 'tx', 'tx']);
     expect(watched.steps).toEqual(['rx echo', 'tx echo', 'rx news', 'tx news', 'tx news']);
-    expect(watched.counted).toContain(
-      'bead_notifications_sent_total{service="2",procedure="news",outcome="sent"} 1'
-    );
+    expect(watched.counted).toContain('bead_notifications_sent_total{rpc_method="2/news"} 1');
     expect(plain.raw).toHaveLength(3);
     expect(watched.raw).toEqual(plain.raw);
   });
@@ -6829,15 +6820,15 @@ test.describe('createRouterServer, its metrics', () => {
         procedure: echo,
         series,
       });
-      const made = lineOf('bead_client_call_', 'service="2",procedure="echo",type="command"');
+      const made = lineOf('client', '2/echo');
 
       expect(countedOf(metricsRegistry)).toEqual([
-        made('duration_seconds_count{} 1'),
-        made('handled_total{outcome="closed"} 1'),
+        made('handled_total{error_type="closed",rpc_status_code="closed"} 1'),
         made('started_total{} 1'),
+        made('duration_seconds_count{error_type="closed",rpc_status_code="closed"} 1'),
       ]);
       expect(metricsRegistry.exposition().text).toContain(
-        'bead_client_call_duration_seconds_bucket{service="2",procedure="echo",type="command",le="0.0"} 1\n'
+        'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/echo",error_type="closed",rpc_status_code="closed"} 0\n'
       );
       await expect(asking).rejects.toBeInstanceOf(DisconnectError);
     }
@@ -6846,7 +6837,7 @@ test.describe('createRouterServer, its metrics', () => {
   // spec 9.1; debugging 9.6: what comes first ends the command, though the dispose lets go of it in a
   // later turn
   test('counts a command whose signal ends after the dispose as closed, failed as disposed, and one whose signal ended before it as cancelled', async () => {
-    const made = lineOf('bead_client_call_', 'service="2",procedure="echo",type="command"');
+    const made = lineOf('client', '2/echo');
 
     for (const isSignalFirst of [true, false]) {
       const metricsRegistry = createMetricsRegistry();
@@ -6875,17 +6866,19 @@ test.describe('createRouterServer, its metrics', () => {
         );
       }
 
+      const status = isSignalFirst ? 'cancelled' : 'closed';
+
       expect(countedOf(metricsRegistry)).toEqual([
-        made('duration_seconds_count{} 1'),
-        made(`handled_total{outcome="${isSignalFirst ? 'cancelled' : 'closed'}"} 1`),
+        made(`handled_total{error_type="${status}",rpc_status_code="${status}"} 1`),
         made('started_total{} 1'),
+        made(`duration_seconds_count{error_type="${status}",rpc_status_code="${status}"} 1`),
       ]);
     }
   });
 
   // spec 9.1; debugging 9.1 and 9.3: made within a telling, so each step comes before the call's turn
   test("a call whose signal ends after its router's dispose and before its turn fails as disposed, and one whose signal ended before that dispose as cancelled", async () => {
-    const made = lineOf('bead_client_call_', 'service="2",procedure="echo",type="command"');
+    const made = lineOf('client', '2/echo');
 
     for (const [steps, isDisposed] of [
       ['dispose abort', true],
@@ -6926,7 +6919,7 @@ test.describe('createRouterServer, its metrics', () => {
           new DisconnectError('the router was disposed before the answer')
         );
         expect(countedOf(metricsRegistry), steps).toContain(
-          made('handled_total{outcome="closed"} 1')
+          made('handled_total{error_type="closed",rpc_status_code="closed"} 1')
         );
       } else {
         await expect(waiting, steps).rejects.toBeInstanceOf(CancelError);
@@ -7043,8 +7036,8 @@ test.describe('createRouterServer, its metrics', () => {
         return line.startsWith('bead_notifications');
       })
     ).toEqual([
-      'bead_notifications_sent_total{service="2",procedure="news",outcome="sent"} 1',
-      'bead_notifications_sent_total{service="2",procedure="news",outcome="failed"} 1',
+      'bead_notifications_sent_total{rpc_method="2/news"} 1',
+      'bead_notifications_sent_total{rpc_method="2/news",error_type="error"} 1',
     ]);
   });
 
@@ -7092,7 +7085,7 @@ test.describe('createRouterServer, its metrics', () => {
       countedOf(metricsRegistry).filter((line) => {
         return line.startsWith('bead_notifications');
       })
-    ).toEqual(['bead_notifications_sent_total{service="2",procedure="news",outcome="failed"} 2']);
+    ).toEqual(['bead_notifications_sent_total{rpc_method="2/news",error_type="error"} 2']);
   });
 
   // debugging 9.4.6
@@ -7138,13 +7131,13 @@ test.describe('createRouterServer, its metrics', () => {
         return line.startsWith('bead_server_call_handled_total');
       })
     ).toEqual([
-      'bead_server_call_handled_total{service="2",procedure="echo",type="request",outcome="failure",code="PROCEDURE_FAILED"} 1',
-      'bead_server_call_handled_total{service="2",procedure="news",type="request",outcome="failure",code="SUBSCRIPTION_UNSUPPORTED"} 1',
+      'bead_server_call_handled_total{rpc_method="2/echo",error_type="PROCEDURE_FAILED",rpc_status_code="PROCEDURE_FAILED"} 1',
+      'bead_server_call_handled_total{rpc_method="2/news",rpc_status_code="SUBSCRIPTION_UNSUPPORTED"} 1',
     ]);
     // a subscription refused in its own answer is its call's failure: none dropped
     expect(
       countedOf(metricsRegistry).filter((line) => {
-        return line.startsWith('bead_subscriptions_dropped_total');
+        return line.startsWith('bead_server_subscriptions_dropped_total');
       })
     ).toEqual([]);
   });
@@ -7180,7 +7173,7 @@ test.describe('createRouterServer, its metrics', () => {
     return {
       answers: answersOf(sent),
       counted: countedOf(metricsRegistry).filter((line) => {
-        return line.startsWith('bead_server_call_');
+        return line.startsWith('bead_server_call_') || line.startsWith('rpc_server_call_');
       }),
       errors,
     };
@@ -7188,11 +7181,13 @@ test.describe('createRouterServer, its metrics', () => {
 
   // a request's call counted once, a failure under PROCEDURE_FAILED: never as its codec's refusal,
   // PAYLOAD_UNDECODABLE, nor as an error
-  const echoed = lineOf('bead_server_call_', 'service="2",procedure="echo",type="request"');
+  const echoed = lineOf('server', '2/echo');
   const countedProcedureFailed = [
-    echoed('duration_seconds_count{} 1'),
-    echoed('handled_total{outcome="failure",code="PROCEDURE_FAILED"} 1'),
+    echoed('handled_total{error_type="PROCEDURE_FAILED",rpc_status_code="PROCEDURE_FAILED"} 1'),
     echoed('started_total{} 1'),
+    echoed(
+      'duration_seconds_count{error_type="PROCEDURE_FAILED",rpc_status_code="PROCEDURE_FAILED"} 1'
+    ),
   ];
 
   // debugging 9.4.14, spec 9.0, 17.2
@@ -7236,11 +7231,11 @@ test.describe('createRouterServer, its metrics', () => {
     using client = createRouterClient(pipe.client, { clock, metricsRegistry });
     const ask: IProcedure = { ...echo, procedureId: 2, procedureName: 'ask' };
     const clockOf: IProcedure = { ...echo, procedureId: 3, procedureName: 'clock' };
-    const made = (procedure: string, type = 'request') => {
-      return lineOf('bead_client_call_', `service="2",procedure="${procedure}",type="${type}"`);
+    const made = (procedure: string) => {
+      return lineOf('client', `2/${procedure}`);
     };
-    const answered = (procedure: string, type = 'request') => {
-      return lineOf('bead_server_call_', `service="2",procedure="${procedure}",type="${type}"`);
+    const answered = (procedure: string) => {
+      return lineOf('server', `2/${procedure}`);
     };
     const serverServices = createServiceManager(server);
     const asked = serverServices.getCommand(clockOf, { serializer: asking });
@@ -7271,24 +7266,24 @@ test.describe('createRouterServer, its metrics', () => {
     // its server families
     expect(countedOf(metricsRegistry).toSorted()).toEqual(
       [
-        made('echo')('duration_seconds_count{} 1'),
-        made('echo')('handled_total{outcome="result"} 1'),
+        made('echo')('handled_total{rpc_status_code="OK"} 1'),
+        answered('echo')('handled_total{rpc_status_code="OK"} 1'),
+        made('ask')('handled_total{rpc_status_code="OK"} 1'),
+        answered('ask')('handled_total{rpc_status_code="OK"} 1'),
+        made('clock')('handled_total{rpc_status_code="OK"} 1'),
+        answered('clock')('handled_total{rpc_status_code="OK"} 1'),
         made('echo')('started_total{} 1'),
-        answered('echo')('duration_seconds_count{} 1'),
-        answered('echo')('handled_total{outcome="result"} 1'),
         answered('echo')('started_total{} 1'),
-        made('ask')('duration_seconds_count{} 1'),
-        made('ask')('handled_total{outcome="result"} 1'),
         made('ask')('started_total{} 1'),
-        answered('ask')('duration_seconds_count{} 1'),
-        answered('ask')('handled_total{outcome="result"} 1'),
         answered('ask')('started_total{} 1'),
-        made('clock', 'command')('duration_seconds_count{} 1'),
-        made('clock', 'command')('handled_total{outcome="result"} 1'),
-        made('clock', 'command')('started_total{} 1'),
-        answered('clock', 'command')('duration_seconds_count{} 1'),
-        answered('clock', 'command')('handled_total{outcome="result"} 1'),
-        answered('clock', 'command')('started_total{} 1'),
+        made('clock')('started_total{} 1'),
+        answered('clock')('started_total{} 1'),
+        made('echo')('duration_seconds_count{rpc_status_code="OK"} 1'),
+        answered('echo')('duration_seconds_count{rpc_status_code="OK"} 1'),
+        made('ask')('duration_seconds_count{rpc_status_code="OK"} 1'),
+        answered('ask')('duration_seconds_count{rpc_status_code="OK"} 1'),
+        made('clock')('duration_seconds_count{rpc_status_code="OK"} 1'),
+        answered('clock')('duration_seconds_count{rpc_status_code="OK"} 1'),
       ].toSorted()
     );
   });
@@ -7300,7 +7295,7 @@ test.describe('createRouterServer, its metrics', () => {
     using router = createRouterServer(transport, { clock, metricsRegistry });
     const errors = recordErrors(router);
     const other: IProcedure = { ...echo, procedureId: 7, procedureName: 'other' };
-    const answered = lineOf('bead_server_call_', 'service="2",procedure="other",type="request"');
+    const answered = lineOf('server', '2/other');
 
     // a resolver of its own whose handler fails before it answers: its router answers it
     router.registerResolver(
@@ -7315,16 +7310,18 @@ test.describe('createRouterServer, its metrics', () => {
     expect(answersOf(sent)).toEqual([[first, 'failure', 1, ProtocolCode.PROCEDURE_FAILED]]);
     expect(reportedOf(errors)).toEqual([['this handler breaks, on purpose', first]]);
     expect(metricsRegistry.exposition().text).toContain(
-      'bead_server_call_duration_seconds_bucket{service="2",procedure="other",type="request",le="0.0"} 1\n'
+      'rpc_server_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/other",error_type="PROCEDURE_FAILED",rpc_status_code="PROCEDURE_FAILED"} 0\n'
     );
     expect(countedOf(metricsRegistry)).toEqual([
-      answered('duration_seconds_count{} 1'),
-      answered('handled_total{outcome="failure",code="PROCEDURE_FAILED"} 1'),
+      answered('handled_total{error_type="PROCEDURE_FAILED",rpc_status_code="PROCEDURE_FAILED"} 1'),
       answered('started_total{} 1'),
+      answered(
+        'duration_seconds_count{error_type="PROCEDURE_FAILED",rpc_status_code="PROCEDURE_FAILED"} 1'
+      ),
     ]);
   });
 
-  test('drops each subscription a close or its disposal ends with no code, and none its client cancels', async () => {
+  test('drops each subscription a close or its disposal ends as closed, and none its client cancels', async () => {
     const metricsRegistry = createMetricsRegistry();
     const clock = createTestClock();
     const { close, deliver, open, transport } = createScriptedTransport({ clock });
@@ -7332,7 +7329,7 @@ test.describe('createRouterServer, its metrics', () => {
     const third: Handle = 'type=WS;ip=127.0.0.1;port=50003;ordinal=1';
     const droppedOf = () => {
       return countedOf(metricsRegistry).filter((line) => {
-        return line.startsWith('bead_subscriptions_dropped_total');
+        return line.startsWith('bead_server_subscriptions_dropped_total');
       });
     };
 
@@ -7362,14 +7359,14 @@ test.describe('createRouterServer, its metrics', () => {
     await sleep(0);
 
     expect(droppedOf()).toEqual([
-      'bead_subscriptions_dropped_total{service="2",procedure="news"} 1',
+      'bead_server_subscriptions_dropped_total{rpc_method="2/news",rpc_status_code="closed"} 1',
     ]);
 
     router[Symbol.dispose]();
     await sleep(0);
 
     expect(droppedOf()).toEqual([
-      'bead_subscriptions_dropped_total{service="2",procedure="news"} 2',
+      'bead_server_subscriptions_dropped_total{rpc_method="2/news",rpc_status_code="closed"} 2',
     ]);
   });
 
@@ -7411,12 +7408,12 @@ test.describe('createRouterServer, its metrics', () => {
     ]);
     expect(
       countedOf(metricsRegistry).filter((line) => {
-        return line.startsWith('bead_subscriptions_dropped_total');
+        return line.startsWith('bead_server_subscriptions_dropped_total');
       })
     ).toEqual([
-      'bead_subscriptions_dropped_total{service="2",procedure="news",code="ACCESS_DENIED"} 1',
-      'bead_subscriptions_dropped_total{service="2",procedure="news",code="application"} 1',
-      'bead_subscriptions_dropped_total{service="2",procedure="news",code="_OTHER"} 1',
+      'bead_server_subscriptions_dropped_total{rpc_method="2/news",rpc_status_code="ACCESS_DENIED"} 1',
+      'bead_server_subscriptions_dropped_total{rpc_method="2/news",rpc_status_code="application"} 1',
+      'bead_server_subscriptions_dropped_total{rpc_method="2/news",rpc_status_code="_OTHER"} 1',
     ]);
     // nothing under none, and every code a series, made at 0 as its procedure was declared
     expect(
@@ -7424,7 +7421,7 @@ test.describe('createRouterServer, its metrics', () => {
         .exposition()
         .text.split('\n')
         .filter((line) => {
-          return line.startsWith('bead_subscriptions_dropped_total{service="2",procedure="news"');
+          return line.startsWith('bead_server_subscriptions_dropped_total{rpc_method="2/news"');
         })
     ).toHaveLength(26);
   });
@@ -9231,6 +9228,7 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
         .catch((reason: unknown) => {
           return reason;
         });
+      const status = ending === 'failure' ? 'DESTINATION_UNREACHABLE' : 'error';
       const label = `${member}, scheme ${String(credential.scheme)}`;
 
       await settle();
@@ -9245,7 +9243,7 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
         ending === undefined
           ? []
           : [
-              `bead_client_call_handled_total{service="2",procedure="echo",type="command",outcome="${ending}"${ending === 'failure' ? ',code="DESTINATION_UNREACHABLE"' : ''}} 1`,
+              `bead_client_call_handled_total{rpc_method="2/echo",error_type="${status}",rpc_status_code="${status}"} 1`,
             ]
       );
 

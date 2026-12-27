@@ -198,7 +198,7 @@ test('a wired server given a verifier answers an ELSEWHERE call and counts it in
     reportOf({ at: 1 }, await optionsOf({ server, credential: CARRIED }))
   ).resolves.toEqual({ length: 8 });
   expect(registry.exposition().text).toContain(
-    'bead_server_call_started_total{service="4",procedure="report",type="request"} 1'
+    'bead_server_call_started_total{rpc_method="4/report"} 1'
   );
 });
 

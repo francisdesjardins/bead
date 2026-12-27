@@ -271,7 +271,7 @@ public sealed class IdentityTests
         // its address is free, at its service's first revision
         server.RegisterResolver(new Resolver(Echo));
         Assert.Contains(
-            "bead_server_call_started_total{service=\"1\",procedure=\"echo\",type=\"request\"} 0",
+            "bead_server_call_started_total{rpc_method=\"1/echo\"} 0",
             registry.Exposition().Text.Split('\n'));
     }
 

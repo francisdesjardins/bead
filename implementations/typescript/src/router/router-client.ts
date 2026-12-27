@@ -243,7 +243,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
   const telling = createTelling();
   const emitter = toldOf(createEmitter<RouterClientEventMap>(), telling);
   // what it counts its calls and notifications through, attached to the registry it was given
-  const metrics = attachedTo(options?.metricsRegistry, 'client');
+  const metrics = attachedTo(options?.metricsRegistry);
   // the notification registered for each procedure, until it is unregistered or dropped
   const notifications = createProcedureMap<INotificationLike>();
   // the series each notification registered counts into, declared as it was registered
@@ -517,7 +517,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
   };
 
   // the server forgets a connection's subscriptions with it: so does the client, and tells each,
-  // counting each answered dropped with no code
+  // counting each answered dropped as closed
   const dropNotifications = (): void => {
     const dropped = [...notifications.values()];
 

@@ -359,7 +359,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
         _connectionSessionOf = options?.ConnectionSessionOf;
         _eventsToldOf = options?.EventsToldOf;
         _sessionOf = options?.SessionOf;
-        _metrics = options?.MetricsRegistry?.Give(RouterSide.Server);
+        _metrics = options?.MetricsRegistry?.Give();
         _listeners = new ListenerGuard((reason, connectionHandle) =>
         {
             ListenerGuard.TellError(Error, (reason, connectionHandle));
@@ -1246,7 +1246,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
         }
     }
 
-    // the subscriptions a close ends — a connection's, or every one — each dropped with no code, at
+    // the subscriptions a close ends — a connection's, or every one — each dropped as closed, at
     // the side that notifies (spec/debugging.md 10.3)
     private void DropEstablished(string? connectionHandle)
     {

@@ -638,10 +638,9 @@ const showAnswered = ({ count, mean, median }: IAnswered): void => {
  */
 const showMetrics = (list: HTMLElement, rows: readonly IProcedureMetrics[]): void => {
   const lines = rows
-    .map(({ buckets, count, notifications, outcomes, procedure, role, started, type }) => {
+    .map(({ buckets, count, notifications, outcomes, procedure, role, started }) => {
       const chips = [
         ...(started === 0 ? [] : [chipOf(`${numbers.format(count)} ${role}`)]),
-        ...(type === 'request' || started === 0 ? [] : [chipOf(type, 'quiet')]),
         ...(started > count ? [chipOf(`${numbers.format(started - count)} in flight`)] : []),
         ...(count === 0
           ? []

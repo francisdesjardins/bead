@@ -1828,12 +1828,15 @@ test.describe('the panel', () => {
         {
           source: 1,
           text: [
-            'bead_client_call_started_total{service="1",procedure="read",type="request"} 2',
-            'bead_client_call_handled_total{service="1",procedure="read",type="request",outcome="result"} 1',
-            'bead_client_call_handled_total{service="1",procedure="read",type="request",outcome="failure",code="SESSION_REQUIRED"} 1',
-            'bead_client_call_duration_seconds_bucket{service="1",procedure="read",type="request",le="0.001"} 2',
-            'bead_client_call_duration_seconds_bucket{service="1",procedure="read",type="request",le="+Inf"} 2',
-            'bead_client_call_duration_seconds_count{service="1",procedure="read",type="request"} 2',
+            'bead_client_call_started_total{rpc_method="1/read"} 2',
+            'bead_client_call_handled_total{rpc_method="1/read",rpc_status_code="OK"} 1',
+            'bead_client_call_handled_total{rpc_method="1/read",error_type="SESSION_REQUIRED",rpc_status_code="SESSION_REQUIRED"} 1',
+            'rpc_client_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="1/read",rpc_status_code="OK",le="0.001"} 1',
+            'rpc_client_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="1/read",rpc_status_code="OK",le="+Inf"} 1',
+            'rpc_client_call_duration_seconds_count{rpc_system_name="bead",rpc_method="1/read",rpc_status_code="OK"} 1',
+            'rpc_client_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="1/read",error_type="SESSION_REQUIRED",rpc_status_code="SESSION_REQUIRED",le="0.001"} 1',
+            'rpc_client_call_duration_seconds_bucket{rpc_system_name="bead",rpc_method="1/read",error_type="SESSION_REQUIRED",rpc_status_code="SESSION_REQUIRED",le="+Inf"} 1',
+            'rpc_client_call_duration_seconds_count{rpc_system_name="bead",rpc_method="1/read",error_type="SESSION_REQUIRED",rpc_status_code="SESSION_REQUIRED"} 1',
             '',
           ].join('\n'),
         },
@@ -2263,9 +2266,9 @@ test('filters State and Metrics by procedure and tells their hidden counts while
       {
         source: 1,
         text: [
-          'bead_client_call_started_total{service="1",procedure="metrics",type="request"} 2',
-          'bead_client_call_started_total{service="1",procedure="reader",type="request"} 1',
-          'bead_connections 3',
+          'bead_client_call_started_total{rpc_method="1/metrics"} 2',
+          'bead_client_call_started_total{rpc_method="1/reader"} 1',
+          'hello_connections 3',
         ].join('\n'),
       },
     ],
@@ -2285,7 +2288,7 @@ test('filters State and Metrics by procedure and tells their hidden counts while
     await expect(page.locator('#metrics .filter-count')).toHaveText(
       `${String(2 - visible.length)} hidden by the filter`
     );
-    await expect(page.locator('#metrics pre')).toContainText('bead_connections 3');
+    await expect(page.locator('#metrics pre')).toContainText('hello_connections 3');
   }
   await page.click('[data-tab="state"]');
   await page.fill('#filter', '-counter');
@@ -2425,7 +2428,7 @@ for (const [tab, selector] of [
       expositions: [
         {
           source: 1,
-          text: 'bead_client_call_started_total{service="1",procedure="reader",type="request"} 1',
+          text: 'bead_client_call_started_total{rpc_method="1/reader"} 1',
         },
       ],
     });
@@ -2475,7 +2478,7 @@ for (const [tab, selector] of [
         expositions: [
           {
             source: 1,
-            text: 'bead_client_call_started_total{service="1",procedure="reader",type="request"} 2',
+            text: 'bead_client_call_started_total{rpc_method="1/reader"} 2',
           },
         ],
       });

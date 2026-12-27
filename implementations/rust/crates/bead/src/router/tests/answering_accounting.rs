@@ -18,7 +18,7 @@ use crate::testing::core_port::{Peer, scripted_header};
 async fn counted() -> (Peer, MetricsRegistry) {
     let peer = Peer::new(RouterSide::Server, &RouterLimitsOptions::default());
     let registry = MetricsRegistry::new(&MetricsRegistryOptions::default()).expect("a registry");
-    let metrics = registry.attach(RouterSide::Server);
+    let metrics = registry.attach();
     peer.owner
         .run(move |state| {
             register_resolver(
@@ -89,7 +89,7 @@ async fn open(peer: &Peer, (call_id, name): (u32, &str)) -> Arc<Dispatch> {
 struct Counts<'a> {
     started: u64,
     endings: &'a [(&'a str, u64)],
-    seconds: &'a str,
+    seconds_per_call: &'a str,
 }
 
 fn assert_counts(
@@ -97,7 +97,7 @@ fn assert_counts(
     &Counts {
         started,
         endings,
-        seconds,
+        seconds_per_call,
     }: &Counts<'_>,
 ) {
     let mut actual = registry
@@ -105,34 +105,34 @@ fn assert_counts(
         .text
         .lines()
         .filter(|line| {
-            line.starts_with("bead_server_call_")
+            (line.starts_with("bead_server_call_") || line.starts_with("rpc_server_call_"))
                 && !line.contains("_bucket")
                 && !line.ends_with(" 0")
         })
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    let labels = "service=\"_OTHER\",procedure=\"_OTHER\",type=\"request\"";
-    let ended: u64 = endings.iter().map(|(_, count)| count).sum();
+    let labels = "rpc_method=\"_OTHER\"";
     let mut expected = Vec::new();
     if started > 0 {
         expected.push(format!(
             "bead_server_call_started_total{{{labels}}} {started}"
         ));
     }
-    if ended > 0 {
-        expected.push(format!(
-            "bead_server_call_duration_seconds_count{{{labels}}} {ended}"
-        ));
-    }
-    if seconds != "0" {
-        expected.push(format!(
-            "bead_server_call_duration_seconds_sum{{{labels}}} {seconds}"
-        ));
-    }
     for (ending, count) in endings {
+        let status = if *ending == "result" { "OK" } else { ending };
+        let error = if status == "error" {
+            ",error_type=\"error\""
+        } else {
+            ""
+        };
+        let end = format!("{labels}{error},rpc_status_code=\"{status}\"");
+        expected.push(format!("bead_server_call_handled_total{{{end}}} {count}"));
         expected.push(format!(
-            "bead_server_call_handled_total{{{labels},outcome=\"{ending}\"}} {count}"
+            "rpc_server_call_duration_seconds_count{{rpc_system_name=\"bead\",{end}}} {count}"
         ));
+        if seconds_per_call != "0" {
+            expected.push(format!("rpc_server_call_duration_seconds_sum{{rpc_system_name=\"bead\",{end}}} {seconds_per_call}"));
+        }
     }
     actual.sort();
     expected.sort();
@@ -151,7 +151,7 @@ async fn counts_no_ending_for_an_absent_call_or_a_stale_header_on_a_replacement_
         &Counts {
             started: 0,
             endings: &[],
-            seconds: "0",
+            seconds_per_call: "0",
         },
     );
     let first = open(&peer, (1, "a")).await;
@@ -168,7 +168,7 @@ async fn counts_no_ending_for_an_absent_call_or_a_stale_header_on_a_replacement_
         &Counts {
             started: 1,
             endings: &[],
-            seconds: "0",
+            seconds_per_call: "0",
         },
     );
     peer.owner
@@ -215,7 +215,7 @@ async fn counts_no_ending_for_an_absent_call_or_a_stale_header_on_a_replacement_
         &Counts {
             started: 2,
             endings: &[("cancelled", 1)],
-            seconds: "0",
+            seconds_per_call: "0",
         },
     );
     peer.owner
@@ -232,7 +232,7 @@ async fn counts_no_ending_for_an_absent_call_or_a_stale_header_on_a_replacement_
         &Counts {
             started: 2,
             endings: &[("cancelled", 1), ("result", 1)],
-            seconds: "0",
+            seconds_per_call: "0",
         },
     );
     peer.owner.run(super::dispose).await.expect("disposed");
@@ -251,7 +251,7 @@ async fn count_a_call_opened_with_a_series_once_as_its_end_says_else_cancelled_a
         &Counts {
             started: 4,
             endings: &[],
-            seconds: "0",
+            seconds_per_call: "0",
         },
     );
     peer.clock.advance(Duration::from_millis(2)).await;
@@ -268,7 +268,7 @@ async fn count_a_call_opened_with_a_series_once_as_its_end_says_else_cancelled_a
         &Counts {
             started: 4,
             endings: &[("result", 1)],
-            seconds: "0.002",
+            seconds_per_call: "0.002",
         },
     );
     peer.owner
@@ -289,7 +289,7 @@ async fn count_a_call_opened_with_a_series_once_as_its_end_says_else_cancelled_a
         &Counts {
             started: 4,
             endings: &[("result", 1), ("cancelled", 1)],
-            seconds: "0.004",
+            seconds_per_call: "0.002",
         },
     );
     peer.owner
@@ -303,7 +303,7 @@ async fn count_a_call_opened_with_a_series_once_as_its_end_says_else_cancelled_a
         &Counts {
             started: 4,
             endings: &[("result", 1), ("cancelled", 1), ("closed", 1)],
-            seconds: "0.006",
+            seconds_per_call: "0.002",
         },
     );
     peer.owner
@@ -318,7 +318,7 @@ async fn count_a_call_opened_with_a_series_once_as_its_end_says_else_cancelled_a
         &Counts {
             started: 4,
             endings: &[("result", 1), ("cancelled", 1), ("closed", 1), ("error", 1)],
-            seconds: "0.008",
+            seconds_per_call: "0.002",
         },
     );
     peer.owner.run(super::dispose).await.expect("disposed");

@@ -234,7 +234,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
   const telling = options?.[TELLING] ?? createTelling();
   const emitter = toldOf(createEmitter<RouterServerEventMap>(), telling);
   // what it counts its calls and notifications through, attached to the registry it was given
-  const metrics = attachedTo(options?.metricsRegistry, 'server');
+  const metrics = attachedTo(options?.metricsRegistry);
   // the series of each notification's resolver, which its subscriptions count into
   const notifyings = createProcedureMap<INotifyingSeries>();
   // ! each of its timers is armed and cleared on this one, never on `clock`: one armed there would
@@ -662,7 +662,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     connections.set(connectionHandle, connectionHandle);
   };
 
-  // the subscriptions a connection held, answered, dropped with it at this end, with no code
+  // the subscriptions a connection held, answered, dropped with it at this end, as closed
   const dropWith = (connectionHandle: TransportServerConnectionHandle): void => {
     if (metrics !== undefined) {
       for (const { series } of places.subscribedOf(connectionHandle)) {

@@ -8,7 +8,14 @@
 
 // dependencies
 
-import { type IProcedureMetrics, metricsOf, quantileOf, samplesOf } from '../exposition';
+import {
+  type IProcedureMetrics,
+  isOfAnotherRelease,
+  methodOf,
+  metricsOf,
+  quantileOf,
+  samplesOf,
+} from '../exposition';
 import { type IReading, lineKeyOf, ratesOf } from '../model/history';
 import { KEEP_ALL, type IKeeper } from '../model/filter';
 import { numberOf, spanOf } from '../model/words';
@@ -67,7 +74,7 @@ const rowOf = (
     readings,
   }: { onProcedure: (procedure: string) => void; readings: readonly IReading[] }
 ): HTMLElement | undefined => {
-  const { buckets, count, notifications, outcomes, procedure, role, started, type } = row;
+  const { buckets, count, notifications, outcomes, procedure, role, started } = row;
   const failed = [...outcomes].filter(([outcome]) => {
     return outcome !== 'result';
   });
@@ -100,12 +107,12 @@ const rowOf = (
 
   return make('tr', {
     attributes: {
-      'data-row': `${role}/${type}/${row.service}/${procedure}`,
+      'data-row': `${role}/${row.service}/${procedure}`,
       'data-procedure': procedure,
     },
     children: [
       make('td', { children: [name] }),
-      make('td', { text: `${role}${type === 'request' ? '' : `, ${type}`}` }),
+      make('td', { text: role }),
       make('td', { className: 'num', text: numberOf(count) }),
       make('td', { className: 'num', text: failedCount === 0 ? '' : numberOf(failedCount) }),
       make('td', { className: 'num', text: started > count ? numberOf(started - count) : '' }),
@@ -173,6 +180,28 @@ export const metricsViewOf = (view: IMetricsView): Node[] => {
       return section;
     }
 
+    const raw = (value: string): HTMLElement => {
+      return make('details', {
+        children: [
+          make('summary', { text: 'Its exposition, as a scrape reads it' }),
+          make('pre', { text: value }),
+        ],
+        className: 'raw',
+      });
+    };
+
+    if (isOfAnotherRelease(text)) {
+      section.append(
+        make('p', {
+          className: 'note',
+          text: 'This page runs another release of Bead, whose metrics this extension does not read.',
+        }),
+        raw(text)
+      );
+
+      return section;
+    }
+
     const keeper = view.keeper ?? KEEP_ALL;
     const readings = view.history.get(source) ?? [];
     const all = metricsOf(text, []);
@@ -184,7 +213,8 @@ export const metricsViewOf = (view: IMetricsView): Node[] => {
       .split('\n')
       .filter((line) => {
         const sample = samplesOf(line)[0];
-        return keeper.keepsProcedure(sample?.labels['procedure']);
+        const method = sample?.labels['rpc_method'];
+        return keeper.keepsProcedure(method === undefined ? undefined : methodOf(method).procedure);
       })
       .join('\n');
     const rows = kept.flatMap((row) => {
@@ -225,13 +255,7 @@ export const metricsViewOf = (view: IMetricsView): Node[] => {
         className: 'note',
         text: "A median and a p95 are estimated within their bucket, as Prometheus's histogram_quantile does.",
       }),
-      make('details', {
-        children: [
-          make('summary', { text: 'Its exposition, as a scrape reads it' }),
-          make('pre', { text: filteredText }),
-        ],
-        className: 'raw',
-      })
+      raw(filteredText)
     );
 
     return section;

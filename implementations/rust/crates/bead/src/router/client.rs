@@ -321,7 +321,7 @@ impl ClientState {
     }
 
     // the server forgets a connection's subscriptions with it: so does the client, and tells each,
-    // counting each answered dropped with no code
+    // counting each answered dropped as closed
     fn drop_notifications(&mut self) {
         let dropped: Vec<Arc<dyn NotificationLike>> = {
             let mut notifications = locked(&self.notifications);
@@ -858,7 +858,7 @@ impl RouterClient {
         let metrics = options
             .metrics_registry
             .as_ref()
-            .map(|registry| registry.attach(RouterSide::Client));
+            .map(MetricsRegistry::attach);
         let listeners = Arc::new(ClientListeners::default());
         let resolvers = Resolvers::default();
         let notifications = Arc::new(Mutex::new(BTreeMap::new()));

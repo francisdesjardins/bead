@@ -705,7 +705,10 @@ internal static class ConversationPlayer
                 {
                     var now = await Exposed();
 
-                    Assert.Equal(exposed.Keys, now.Keys);
+                    var before = exposed;
+
+                    Assert.All(before.Keys, (key) => { Assert.True(now.ContainsKey(key), $"gone: {key}"); });
+                    Assert.All(now.Keys.Where((key) => { return !before.ContainsKey(key); }), (key) => { Assert.True(key.StartsWith("rpc_", StringComparison.Ordinal) && !key.Contains("rpc_status_code=\"OK\"", StringComparison.Ordinal), $"made: {key}"); });
                     Assert.Equal(
                         counted.EnumerateArray().Select((line) =>
                         {
@@ -713,7 +716,7 @@ internal static class ConversationPlayer
                         }),
                         now.Where((series) =>
                         {
-                            return exposed[series.Key] != series.Value;
+                            return !before.TryGetValue(series.Key, out var was) || was != series.Value;
                         }).Select((series) =>
                         {
                             return series.Value;

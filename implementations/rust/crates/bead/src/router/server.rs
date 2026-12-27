@@ -1680,7 +1680,7 @@ pub(crate) fn notify(
 
 // ── Transport events ─────────────────────────────────────────────────────────────────────────
 
-// the subscriptions a connection held, answered, dropped with it at this end, with no code
+// the subscriptions a connection held, answered, dropped with it at this end as closed
 fn drop_with(state: &ServerState, handle: &ConnectionHandle) {
     if state.core.metrics.is_some() {
         for (_, series) in subscribed_of(state, handle) {
@@ -2145,7 +2145,7 @@ impl RouterServer {
         let metrics = options
             .metrics_registry
             .as_ref()
-            .map(|registry| registry.attach(RouterSide::Server));
+            .map(MetricsRegistry::attach);
         let listeners = Arc::new(ServerListeners::default());
         let notifyings = Arc::new(Mutex::new(BTreeMap::new()));
         let resolvers = Resolvers::default();

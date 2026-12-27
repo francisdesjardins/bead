@@ -116,10 +116,9 @@ async fn allocates_not_a_byte_more_for_a_call_it_counts_than_for_one_it_does_not
         "a counted call allocates as much as an uncounted one, not a byte more"
     );
     assert!(
-        registry
-            .exposition()
-            .text
-            .contains("bead_server_call_handled_total{service=\"2\",procedure=\"echo\",type=\"request\",outcome=\"result\"} 9"),
+        registry.exposition().text.contains(
+            "bead_server_call_handled_total{rpc_method=\"2/echo\",rpc_status_code=\"OK\"} 9"
+        ),
         "every call counted"
     );
 }

@@ -6,7 +6,7 @@ import { ProgrammerError } from '../transport/errors';
 import { writtenOf } from '../runtime/written-of';
 import { FailureScope, ProtocolCode } from '../envelope/constants';
 import { areOneName } from '../service/identity';
-import type { IFailure, IProcedure, ProcedureId, RouterSide, ServiceId } from '../router/types';
+import type { IFailure, IProcedure, ProcedureId, ServiceId } from '../router/types';
 
 // brands
 
@@ -97,10 +97,10 @@ export interface IMetricsRegistry {
 /** A registry as a router given it reaches it. */
 export interface IMetricsRegistryInternal extends IMetricsRegistry {
   /**
-   * What a router of `side` given the registry counts through, its `_OTHER` series made at 0 as it
+   * What a router given the registry counts through, its `_OTHER` series made at 0 as it
    * is given it; a router calls it as it is built, and an application never.
    */
-  attach(side: RouterSide): IRouterMetrics;
+  attach(): IRouterMetrics;
 }
 
 /** A registry's exposition: its media type, and its text. */
@@ -121,38 +121,34 @@ export interface IMetricsRegistryOptions {
   maximumProcedures?: number | undefined;
 }
 
-/** One series of the call families: its counts, its buckets, its sum, under its layout. */
+/** One procedure's calls in one role: its started count, and a histogram for each way they end. */
 interface ICallData {
+  /** Every histogram's buckets, one after the other, in its layout's order. */
   readonly buckets: Float64Array;
-  /** How many calls it observed: its `_count`, and its `+Inf` bucket. */
-  count: number;
-  readonly handled: Float64Array;
   readonly layout: ILayout;
   readonly series: IProcedureSeriesInternal;
   started: number;
-  /** Its `_sum`, held exactly: whole microseconds under one second, and whole seconds. */
-  sumMicroseconds: number;
-  sumSeconds: number;
+  /** Each histogram's `_sum`, held exactly: whole microseconds under one second, and whole seconds. */
+  readonly sumMicroseconds: Float64Array;
+  readonly sumSeconds: Float64Array;
 }
 
-/** The handled series a call family's series holds, in exposition order, and where each ending goes. */
+/** The ways the calls of a role end, in exposition order, each by its labels, and where each ending goes. */
 interface ILayout {
+  readonly labels: readonly string[];
   readonly slotOf: Int16Array;
-  readonly slots: readonly { code?: string; outcome: string }[];
 }
 
 /** A procedure the registry holds: its address, its one name, and its series in each family. */
 interface IEntry {
-  readonly answered: Map<CallType, ICallData>;
-  /** Its subscriptions dropped, none first, then under every code; `undefined` until declared. */
-  dropped: Float64Array | undefined;
-  heard: number | undefined;
+  answered: ICallData | undefined;
+  heard: { dropped: Float64Array; heard: number } | undefined;
   hearing: IHearingSeries | undefined;
-  readonly made: Map<CallType, ICallData>;
+  made: ICallData | undefined;
   readonly name: string;
   notifying: INotifyingSeries | undefined;
   readonly procedureId: ProcedureId;
-  sent: { failed: number; sent: number } | undefined;
+  sent: { dropped: Float64Array; failed: number; sent: number } | undefined;
   readonly serviceId: ServiceId;
 }
 
@@ -162,7 +158,7 @@ interface IGroup {
   readonly what: string;
 }
 
-/** The three families of one role's calls: their duration, their handled and their started counts. */
+/** The three families of one role's calls. */
 interface ICallFamilies {
   readonly duration: IFamily;
   readonly handled: IFamily;
@@ -188,9 +184,6 @@ type IFamily = readonly [name: string, help: string, type: string];
  * `OTHER`.
  */
 export type CallEnding = number;
-
-/** A call's `type`, by its router's side. */
-type CallType = 'command' | 'request';
 
 // constants
 
@@ -218,56 +211,32 @@ const LARGEST_MAXIMUM_PROCEDURES = 2_147_483_647;
 const ENDING_OFFSET = 8;
 const HIGHEST_CODE = 65;
 
-// A66's bounds, in microseconds, and each one's `le`, OpenMetrics' canonical number for it, then
-// +Inf's (spec/debugging.md 11.3): written from this table, never formatted
+// the bounds the semantic conventions give a duration, in microseconds, and each one's `le`,
+// OpenMetrics' canonical number for it, then +Inf's (spec/debugging.md 11.3): written from this table,
+// never formatted
 const BOUNDS: readonly number[] = Object.freeze([
-  0, 10, 50, 100, 300, 600, 800, 1_000, 2_000, 3_000, 4_000, 5_000, 6_000, 8_000, 10_000, 13_000,
-  16_000, 20_000, 25_000, 30_000, 40_000, 50_000, 65_000, 80_000, 100_000, 130_000, 160_000,
-  200_000, 250_000, 300_000, 400_000, 500_000, 650_000, 800_000, 1_000_000, 2_000_000, 5_000_000,
-  10_000_000, 20_000_000, 50_000_000, 100_000_000,
+  100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000,
+  2_500_000, 5_000_000, 10_000_000, 30_000_000, 60_000_000,
 ]);
 const LES: readonly string[] = Object.freeze([
-  '0.0',
-  '1e-05',
-  '5e-05',
   '0.0001',
-  '0.0003',
-  '0.0006',
-  '0.0008',
+  '0.00025',
+  '0.0005',
   '0.001',
-  '0.002',
-  '0.003',
-  '0.004',
+  '0.0025',
   '0.005',
-  '0.006',
-  '0.008',
   '0.01',
-  '0.013',
-  '0.016',
-  '0.02',
   '0.025',
-  '0.03',
-  '0.04',
   '0.05',
-  '0.065',
-  '0.08',
   '0.1',
-  '0.13',
-  '0.16',
-  '0.2',
   '0.25',
-  '0.3',
-  '0.4',
   '0.5',
-  '0.65',
-  '0.8',
   '1.0',
-  '2.0',
+  '2.5',
   '5.0',
   '10.0',
-  '20.0',
-  '50.0',
-  '100.0',
+  '30.0',
+  '60.0',
   '+Inf',
 ]);
 
@@ -305,18 +274,30 @@ const ANSWERED_CODES: ReadonlySet<number> = new Set([
   ProtocolCode.PROCEDURE_FAILED,
 ]);
 
-// a subscription dropped's codes, none first, then section 8's, then application and _OTHER
+// the codes that are an error of the side that answers with them (spec/debugging.md 8.4): on a
+// procedure's own series, which it holds, its failure alone; under _OTHER, what it lacks besides
+const PROCEDURE_ERRORS: ReadonlySet<number> = new Set([ProtocolCode.PROCEDURE_FAILED]);
+const SERVER_ERRORS: ReadonlySet<number> = new Set([
+  ProtocolCode.LAYOUT_UNSUPPORTED,
+  ProtocolCode.KIND_UNSUPPORTED,
+  ProtocolCode.DESTINATION_UNKNOWN,
+  ProtocolCode.DESTINATION_UNREACHABLE,
+  ProtocolCode.SERVICE_UNKNOWN,
+  ProtocolCode.PROCEDURE_UNKNOWN,
+  ProtocolCode.SUBSCRIPTION_UNSUPPORTED,
+  ProtocolCode.PROCEDURE_FAILED,
+  ProtocolCode.DESTINATION_LOST,
+  CallEnding.OTHER,
+]);
+
+// where a subscription dropped counts: section 8's codes, then application, _OTHER and a close
+const DROP_APPLICATION = CODES.length;
+const DROP_OTHER = CODES.length + 1;
+const DROP_CLOSED = CODES.length + 2;
 const DROP_SLOTS = CODES.length + 3;
-const DROP_APPLICATION = CODES.length + 1;
-const DROP_OTHER = CODES.length + 2;
 
 // each family's name and help (spec/debugging.md 8.1), in the order of their names
 const FAMILIES = Object.freeze({
-  clientDuration: [
-    'bead_client_call_duration_seconds',
-    'How long each call this side made took, from its start to its end, in seconds.',
-    'histogram',
-  ],
   clientHandled: [
     'bead_client_call_handled_total',
     'Each call this side made, as it ended, by its outcome.',
@@ -325,6 +306,11 @@ const FAMILIES = Object.freeze({
   clientStarted: [
     'bead_client_call_started_total',
     'Each call this side made, as its router took it.',
+    'counter',
+  ],
+  clientDropped: [
+    'bead_client_subscriptions_dropped_total',
+    'Each subscription this side opened, ended other than by its own cancel.',
     'counter',
   ],
   heard: [
@@ -337,11 +323,6 @@ const FAMILIES = Object.freeze({
     'Each notification for one subscription, handed to its transport or not.',
     'counter',
   ],
-  serverDuration: [
-    'bead_server_call_duration_seconds',
-    'How long each call this side answered took, from its arrival to its end, in seconds.',
-    'histogram',
-  ],
   serverHandled: [
     'bead_server_call_handled_total',
     'Each call this side answered, as it ended, by its outcome.',
@@ -352,10 +333,20 @@ const FAMILIES = Object.freeze({
     'Each call this side answered, as its request opened it.',
     'counter',
   ],
-  dropped: [
-    'bead_subscriptions_dropped_total',
-    "Each subscription ended other than by its client's cancel, at this end.",
+  serverDropped: [
+    'bead_server_subscriptions_dropped_total',
+    "Each subscription this side answered, ended other than by its client's cancel.",
     'counter',
+  ],
+  clientDuration: [
+    'rpc_client_call_duration_seconds',
+    'Measures the duration of an outgoing Remote Procedure Call (RPC).',
+    'histogram',
+  ],
+  serverDuration: [
+    'rpc_server_call_duration_seconds',
+    'Measures the duration of an incoming Remote Procedure Call (RPC).',
+    'histogram',
   ],
 } as const);
 
@@ -379,23 +370,31 @@ export const endingOf = (failure: Pick<IFailure, 'code' | 'scope'>): CallEnding 
   return CODE_NAMES.has(failure.code) ? failure.code : CallEnding.OTHER;
 };
 
-/** A layout's slots: `result`, `failure` under each code given, `timeout` for a call made, then the rest. */
+/** The labels of an end whose status is `status` (8.4): an `error_type` before it where it is an error. */
+const endOf = (status: string, isError: boolean): string => {
+  return `${isError ? `,error_type="${status}"` : ''},rpc_status_code="${status}"`;
+};
+
+/** A layout: a result, a failure under each code given, `timeout` for a call made, then the rest (8.4). */
 const layoutOf = ({
   codes,
+  errors,
   isMade,
 }: {
   codes: readonly [ending: number, code: string][];
+  /** The codes that are an error of a side that answers; every end of a call made but a result is. */
+  errors: ReadonlySet<number>;
   isMade: boolean;
 }): ILayout => {
-  const slots = [
-    { outcome: 'result' },
-    ...codes.map(([, code]) => {
-      return { code, outcome: 'failure' };
+  const labels = [
+    endOf('OK', false),
+    ...codes.map(([ending, code]) => {
+      return endOf(code, isMade || errors.has(ending));
     }),
-    ...(isMade ? [{ outcome: 'timeout' }] : []),
-    { outcome: 'cancelled' },
-    { outcome: 'closed' },
-    { outcome: 'error' },
+    ...(isMade ? [endOf('timeout', true)] : []),
+    endOf('cancelled', isMade),
+    endOf('closed', isMade),
+    endOf('error', true),
   ];
   const slotOf = new Int16Array(ENDING_OFFSET + HIGHEST_CODE + 1);
   const failureAt = new Map(
@@ -403,7 +402,7 @@ const layoutOf = ({
       return [ending, index + 1];
     })
   );
-  const errorAt = slots.length - 1;
+  const errorAt = labels.length - 1;
   // a failure a procedure's exits never end with, answered through `respond` by hand, counts as the
   // nearest the series holds: _OTHER, else PROCEDURE_FAILED (spec/debugging.md 9.8); a timeout on a
   // call answered, as an error
@@ -420,7 +419,7 @@ const layoutOf = ({
   slotOf[CallEnding.CLOSED + ENDING_OFFSET] = errorAt - 1;
   slotOf[CallEnding.ERROR + ENDING_OFFSET] = errorAt;
 
-  return { slotOf, slots: Object.freeze(slots) };
+  return { labels: Object.freeze(labels), slotOf };
 };
 
 // every code, section 8's 23 by their numbers, then application and _OTHER
@@ -440,13 +439,26 @@ const LAYOUTS = Object.freeze({
       }),
       [CallEnding.APPLICATION, 'application'],
     ],
+    errors: PROCEDURE_ERRORS,
     isMade: false,
   }),
   // _OTHER's in the server families: every code
-  answeredOther: layoutOf({ codes: EVERY_CODE, isMade: false }),
+  answeredOther: layoutOf({ codes: EVERY_CODE, errors: SERVER_ERRORS, isMade: false }),
   // a procedure's, and _OTHER's, in the client families: every code, and timeout
-  made: layoutOf({ codes: EVERY_CODE, isMade: true }),
+  made: layoutOf({ codes: EVERY_CODE, errors: SERVER_ERRORS, isMade: true }),
 });
+
+/** The labels of a subscription dropped, by its slot: its codes, then a close, by the role of its end. */
+const dropLabelsOf = (isMade: boolean): readonly string[] => {
+  return Object.freeze([
+    ...EVERY_CODE.map(([ending, code]) => {
+      return endOf(code, isMade || PROCEDURE_ERRORS.has(ending));
+    }),
+    endOf('closed', isMade),
+  ]);
+};
+
+const DROP_LABELS = Object.freeze({ answered: dropLabelsOf(false), made: dropLabelsOf(true) });
 
 /** The bucket a duration of `microseconds` falls in first: the first bound it is or under. */
 const bucketOf = (microseconds: number): number => {
@@ -459,47 +471,42 @@ const bucketOf = (microseconds: number): number => {
   return BOUNDS.length;
 };
 
-/** A series of the call families, at 0, under `layout`. */
+/** A procedure's calls in one role, every count at 0, under `layout`. */
 const createCallData = (layout: ILayout): ICallData => {
+  const ends = layout.labels.length;
   const data: ICallData = {
-    buckets: new Float64Array(LES.length),
-    count: 0,
-    handled: new Float64Array(layout.slots.length),
+    buckets: new Float64Array(ends * LES.length),
     layout,
     series: {
       end: (ending, microseconds) => {
-        const slot = layout.slotOf[ending + ENDING_OFFSET] ?? layout.slots.length - 1;
+        const slot = layout.slotOf[ending + ENDING_OFFSET] ?? ends - 1;
         const whole = microseconds > 0 ? Math.trunc(microseconds) : 0;
         const under = whole % MICROSECONDS_PER_SECOND;
-        const bucket = bucketOf(whole);
+        const bucket = slot * LES.length + bucketOf(whole);
+        const microsecondsHeld = (data.sumMicroseconds[slot] ?? 0) + under;
+        const carried = microsecondsHeld >= MICROSECONDS_PER_SECOND ? 1 : 0;
 
-        data.handled[slot] = (data.handled[slot] ?? 0) + 1;
         data.buckets[bucket] = (data.buckets[bucket] ?? 0) + 1;
-        data.count += 1;
-        data.sumSeconds += (whole - under) / MICROSECONDS_PER_SECOND;
-        data.sumMicroseconds += under;
-
-        if (data.sumMicroseconds >= MICROSECONDS_PER_SECOND) {
-          data.sumMicroseconds -= MICROSECONDS_PER_SECOND;
-          data.sumSeconds += 1;
-        }
+        data.sumMicroseconds[slot] = microsecondsHeld - carried * MICROSECONDS_PER_SECOND;
+        data.sumSeconds[slot] =
+          (data.sumSeconds[slot] ?? 0) + (whole - under) / MICROSECONDS_PER_SECOND + carried;
       },
       start: () => {
         data.started += 1;
       },
     } as IProcedureSeriesInternal,
     started: 0,
-    sumMicroseconds: 0,
-    sumSeconds: 0,
+    sumMicroseconds: new Float64Array(ends),
+    sumSeconds: new Float64Array(ends),
   };
 
   return data;
 };
 
-/** The slot a subscription dropped by `failure` counts in: its code's, or none's. */
+/** The slot a subscription dropped by `failure` counts in: its code's, or a close's. */
 const dropSlotOf = (failure: Pick<IFailure, 'code' | 'scope'> | undefined): number => {
   if (failure === undefined) {
-    return 0;
+    return DROP_CLOSED;
   }
 
   const ending = endingOf(failure);
@@ -512,11 +519,9 @@ const dropSlotOf = (failure: Pick<IFailure, 'code' | 'scope'> | undefined): numb
     return DROP_OTHER;
   }
 
-  return (
-    CODES.findIndex(([code]) => {
-      return code === ending;
-    }) + 1
-  );
+  return CODES.findIndex(([code]) => {
+    return code === ending;
+  });
 };
 
 /** A label's value as 0.0.4 writes one: a lone surrogate as U+FFFD, `\`, `"` and line feed escaped. */
@@ -529,7 +534,7 @@ const labelValueOf = (value: string): string => {
 };
 
 /** A `_sum` of whole seconds and microseconds, written exactly: never an exponent (12.5). */
-const sumOf = ({ sumMicroseconds, sumSeconds }: ICallData): string => {
+const sumOf = (sumSeconds: number, sumMicroseconds: number): string => {
   if (sumMicroseconds === 0) {
     return String(sumSeconds);
   }
@@ -589,9 +594,9 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
     made: { keys: new Set<number>(), what: 'client families' },
     notifications: { keys: new Set<number>(), what: 'notification families' },
   });
-  // _OTHER's series, in each role, by type
-  const otherMade = new Map<CallType, ICallData>();
-  const otherAnswered = new Map<CallType, ICallData>();
+  // _OTHER's series, in each role
+  let otherMade: ICallData | undefined;
+  let otherAnswered: ICallData | undefined;
 
   // the name its service holds at another address that is one with `procedureName` by spec 16.6,
   // and that address; none when the service holds none
@@ -647,11 +652,10 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
     }
 
     const entry: IEntry = {
-      answered: new Map(),
-      dropped: undefined,
+      answered: undefined,
       heard: undefined,
       hearing: undefined,
-      made: new Map(),
+      made: undefined,
       name: procedureName,
       notifying: undefined,
       procedureId,
@@ -667,39 +671,14 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
     return entry;
   };
 
-  // the series of `type` in `byType`, made at 0 when it is not yet
-  const callDataOf = (
-    byType: Map<CallType, ICallData>,
-    { layout, type }: { layout: ILayout; type: CallType }
-  ): ICallData => {
-    const known = byType.get(type);
+  // counts a subscription dropped by `failure`, under its code: every code has its series
+  const drop = (
+    dropped: Float64Array,
+    failure: Pick<IFailure, 'code' | 'scope'> | undefined
+  ): void => {
+    const slot = dropSlotOf(failure);
 
-    if (known !== undefined) {
-      return known;
-    }
-
-    const made = createCallData(layout);
-
-    byType.set(type, made);
-
-    return made;
-  };
-
-  // an entry's subscriptions dropped, made at 0 under none and every code (7.6), once, whichever
-  // end declares it first
-  const dropsOf = (entry: IEntry): void => {
-    entry.dropped ??= new Float64Array(DROP_SLOTS);
-  };
-
-  // counts a subscription of `entry` dropped by `failure`, under its code: every code has its series
-  const drop = (entry: IEntry, failure: Pick<IFailure, 'code' | 'scope'> | undefined): void => {
-    const { dropped } = entry;
-
-    if (dropped !== undefined) {
-      const slot = dropSlotOf(failure);
-
-      dropped[slot] = (dropped[slot] ?? 0) + 1;
-    }
+    dropped[slot] = (dropped[slot] ?? 0) + 1;
   };
 
   const notifyingOf = (entry: IEntry): INotifyingSeries => {
@@ -707,13 +686,12 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
       return entry.notifying;
     }
 
-    const counts = { failed: 0, sent: 0 };
+    const counts = { dropped: new Float64Array(DROP_SLOTS), failed: 0, sent: 0 };
 
     entry.sent = counts;
-    dropsOf(entry);
     entry.notifying = {
       dropped: (failure) => {
-        drop(entry, failure);
+        drop(counts.dropped, failure);
       },
       failed: () => {
         counts.failed += 1;
@@ -731,33 +709,28 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
       return entry.hearing;
     }
 
-    entry.heard = 0;
-    dropsOf(entry);
+    const counts = { dropped: new Float64Array(DROP_SLOTS), heard: 0 };
+
+    entry.heard = counts;
     entry.hearing = {
       dropped: (failure) => {
-        drop(entry, failure);
+        drop(counts.dropped, failure);
       },
       heard: () => {
-        entry.heard = (entry.heard ?? 0) + 1;
+        counts.heard += 1;
       },
     };
 
     return entry.hearing;
   };
 
-  const attach = (side: RouterSide): IRouterMetrics => {
-    // a client's router makes requests and answers commands, a server's the reverse (8.2)
-    const madeType: CallType = side === 'client' ? 'request' : 'command';
-    const answeredType: CallType = side === 'client' ? 'command' : 'request';
-    const otherClient = callDataOf(otherMade, { layout: LAYOUTS.made, type: madeType });
-    const otherServer = callDataOf(otherAnswered, {
-      layout: LAYOUTS.answeredOther,
-      type: answeredType,
-    });
+  const attach = (): IRouterMetrics => {
+    otherMade ??= createCallData(LAYOUTS.made);
+    otherAnswered ??= createCallData(LAYOUTS.answeredOther);
 
     return {
-      otherClient: otherClient.series,
-      otherServer: otherServer.series,
+      otherClient: otherMade.series,
+      otherServer: otherAnswered.series,
 
       declareNotification: (procedure) => {
         return hearingOf(admit(procedure, [groups.notifications]));
@@ -765,7 +738,9 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
       declareRequester: (procedure) => {
         const entry = admit(procedure, [groups.made]);
 
-        return callDataOf(entry.made, { layout: LAYOUTS.made, type: madeType }).series;
+        entry.made ??= createCallData(LAYOUTS.made);
+
+        return entry.made.series;
       },
       declareResolver: (procedure, { notifies }) => {
         const entry = admit(
@@ -773,9 +748,10 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
           notifies ? [groups.answered, groups.notifications] : [groups.answered]
         );
 
+        entry.answered ??= createCallData(LAYOUTS.answered);
+
         return {
-          calls: callDataOf(entry.answered, { layout: LAYOUTS.answered, type: answeredType })
-            .series,
+          calls: entry.answered.series,
           notifying: notifies ? notifyingOf(entry) : undefined,
         };
       },
@@ -790,84 +766,117 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
     // a family's series, each by its labels: none written for a family that holds none (12.2)
     const writeFamily = ([name, help, type]: IFamily, samples: string[]): void => {
       if (samples.length > 0) {
-        lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`, ...samples);
-      }
-    };
-    const labelsOf = (entry: IEntry | undefined): string => {
-      return entry === undefined
-        ? 'service="_OTHER",procedure="_OTHER"'
-        : `service="${String(entry.serviceId)}",procedure="${labelValueOf(entry.name)}"`;
-    };
-    // the call series of one role, procedures first, by their address, then _OTHER's; request first
-    const callSeriesOf = (role: 'answered' | 'made'): [labels: string, data: ICallData][] => {
-      const series: [string, ICallData][] = [];
-      const others = role === 'made' ? otherMade : otherAnswered;
+        lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`);
 
-      for (const entry of [...ordered, undefined]) {
-        const byType = entry === undefined ? others : entry[role];
-
-        for (const type of ['request', 'command'] as const) {
-          const data = byType.get(type);
-
-          if (data !== undefined) {
-            series.push([`${labelsOf(entry)},type="${type}"`, data]);
-          }
+        // ! one by one: a family holds hundreds of thousands of lines, past what a call takes as arguments
+        for (const sample of samples) {
+          lines.push(sample);
         }
       }
-
-      return series;
     };
-    const writeCalls = (
-      role: 'answered' | 'made',
-      { duration, handled, started }: ICallFamilies
-    ): void => {
-      const series = callSeriesOf(role);
+    const methodOf = (entry: IEntry | undefined): string => {
+      return `rpc_method="${entry === undefined ? '_OTHER' : `${String(entry.serviceId)}/${labelValueOf(entry.name)}`}"`;
+    };
+    // the calls of one role, procedures first, by their address, then _OTHER's
+    const callSeriesOf = (role: 'answered' | 'made'): [method: string, data: ICallData][] => {
+      return [...ordered, undefined].flatMap((entry): [string, ICallData][] => {
+        const data =
+          entry === undefined ? (role === 'made' ? otherMade : otherAnswered) : entry[role];
 
-      writeFamily(
-        duration,
-        series.flatMap(([labels, data]) => {
-          let running = 0;
+        return data === undefined ? [] : [[methodOf(entry), data]];
+      });
+    };
+    const bucketsOf = (data: ICallData, slot: number): Float64Array => {
+      return data.buckets.subarray(slot * LES.length, (slot + 1) * LES.length);
+    };
+    // how many calls ended one way: its handled count, its _count and its +Inf bucket
+    const countOf = (data: ICallData, slot: number): number => {
+      return bucketsOf(data, slot).reduce((sum, bucket) => {
+        return sum + bucket;
+      }, 0);
+    };
+    const histogramOf = (
+      name: string,
+      { data, labels, slot }: { data: ICallData; labels: string; slot: number }
+    ): string[] => {
+      const buckets = bucketsOf(data, slot);
+      const count = countOf(data, slot);
+      let running = 0;
 
-          return [
+      // * a result's is written at 0, any other's from its first count (7.5)
+      return slot > 0 && count === 0
+        ? []
+        : [
             ...LES.map((le, index) => {
-              running += data.buckets[index] ?? 0;
+              running += buckets[index] ?? 0;
 
-              return `${duration[0]}_bucket{${labels},le="${le}"} ${String(running)}`;
+              return `${name}_bucket{${labels},le="${le}"} ${String(running)}`;
             }),
-            `${duration[0]}_sum{${labels}} ${sumOf(data)}`,
-            `${duration[0]}_count{${labels}} ${String(data.count)}`,
+            `${name}_sum{${labels}} ${sumOf(data.sumSeconds[slot] ?? 0, data.sumMicroseconds[slot] ?? 0)}`,
+            `${name}_count{${labels}} ${String(count)}`,
           ];
-        })
-      );
+    };
+    const writeCounts = (
+      role: 'answered' | 'made',
+      { handled, started }: Pick<ICallFamilies, 'handled' | 'started'>
+    ): void => {
       writeFamily(
         handled,
-        series.flatMap(([labels, data]) => {
-          return data.layout.slots.map(({ code, outcome }, slot) => {
-            const coded = code === undefined ? '' : `,code="${code}"`;
-
-            return `${handled[0]}{${labels},outcome="${outcome}"${coded}} ${String(data.handled[slot] ?? 0)}`;
+        callSeriesOf(role).flatMap(([method, data]) => {
+          return data.layout.labels.map((ending, slot) => {
+            return `${handled[0]}{${method}${ending}} ${String(countOf(data, slot))}`;
           });
         })
       );
       writeFamily(
         started,
-        series.map(([labels, data]) => {
-          return `${started[0]}{${labels}} ${String(data.started)}`;
+        callSeriesOf(role).map(([method, data]) => {
+          return `${started[0]}{${method}} ${String(data.started)}`;
+        })
+      );
+    };
+    const writeDurations = (
+      role: 'answered' | 'made',
+      { duration }: Pick<ICallFamilies, 'duration'>
+    ): void => {
+      writeFamily(
+        duration,
+        callSeriesOf(role).flatMap(([method, data]) => {
+          return data.layout.labels.flatMap((ending, slot) => {
+            return histogramOf(duration[0], {
+              data,
+              labels: `rpc_system_name="bead",${method}${ending}`,
+              slot,
+            });
+          });
         })
       );
     };
 
-    writeCalls('made', {
-      duration: FAMILIES.clientDuration,
-      handled: FAMILIES.clientHandled,
-      started: FAMILIES.clientStarted,
-    });
+    // a subscription dropped counts at each of its ends, in the family of its end's role (8.1)
+    const writeDrops = (role: 'answered' | 'made', family: IFamily): void => {
+      writeFamily(
+        family,
+        ordered.flatMap((entry) => {
+          const counts = role === 'made' ? entry.heard : entry.sent;
+
+          return counts === undefined
+            ? []
+            : DROP_LABELS[role].map((ending, slot) => {
+                return `${family[0]}{${methodOf(entry)}${ending}} ${String(counts.dropped[slot] ?? 0)}`;
+              });
+        })
+      );
+    };
+
+    writeCounts('made', { handled: FAMILIES.clientHandled, started: FAMILIES.clientStarted });
+    writeDrops('made', FAMILIES.clientDropped);
     writeFamily(
       FAMILIES.heard,
       ordered.flatMap((entry) => {
         return entry.heard === undefined
           ? []
-          : [`${FAMILIES.heard[0]}{${labelsOf(entry)}} ${String(entry.heard)}`];
+          : [`${FAMILIES.heard[0]}{${methodOf(entry)}} ${String(entry.heard.heard)}`];
       })
     );
     writeFamily(
@@ -876,35 +885,16 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
         return entry.sent === undefined
           ? []
           : [
-              `${FAMILIES.sent[0]}{${labelsOf(entry)},outcome="sent"} ${String(entry.sent.sent)}`,
-              `${FAMILIES.sent[0]}{${labelsOf(entry)},outcome="failed"} ${String(entry.sent.failed)}`,
+              `${FAMILIES.sent[0]}{${methodOf(entry)}} ${String(entry.sent.sent)}`,
+              `${FAMILIES.sent[0]}{${methodOf(entry)},error_type="error"} ${String(entry.sent.failed)}`,
             ];
       })
     );
-    writeCalls('answered', {
-      duration: FAMILIES.serverDuration,
-      handled: FAMILIES.serverHandled,
-      started: FAMILIES.serverStarted,
-    });
-    writeFamily(
-      FAMILIES.dropped,
-      ordered.flatMap((entry) => {
-        const { dropped } = entry;
+    writeCounts('answered', { handled: FAMILIES.serverHandled, started: FAMILIES.serverStarted });
+    writeDrops('answered', FAMILIES.serverDropped);
 
-        if (dropped === undefined) {
-          return [];
-        }
-
-        return [...dropped].map((count, slot) => {
-          const code =
-            slot === 0
-              ? ''
-              : `,code="${slot === DROP_APPLICATION ? 'application' : slot === DROP_OTHER ? '_OTHER' : (CODES[slot - 1]?.[1] ?? '')}"`;
-
-          return `${FAMILIES.dropped[0]}{${labelsOf(entry)}${code}} ${String(count)}`;
-        });
-      })
-    );
+    writeDurations('made', { duration: FAMILIES.clientDuration });
+    writeDurations('answered', { duration: FAMILIES.serverDuration });
 
     return Object.freeze({
       contentType: METRICS_CONTENT_TYPE,
@@ -916,13 +906,10 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
 };
 
 /**
- * What a router of `side` counts through in the registry it was given; `undefined` when it was
+ * What a router counts through in the registry it was given; `undefined` when it was
  * given none. One that {@link createMetricsRegistry} did not make is a {@link ProgrammerError}.
  */
-export const attachedTo = (
-  registry: IMetricsRegistry | undefined,
-  side: RouterSide
-): IRouterMetrics | undefined => {
+export const attachedTo = (registry: IMetricsRegistry | undefined): IRouterMetrics | undefined => {
   if (!registry) {
     return undefined;
   }
@@ -935,5 +922,5 @@ export const attachedTo = (
     throw new ProgrammerError('a metrics registry is what createMetricsRegistry makes');
   }
 
-  return made.attach(side);
+  return made.attach();
 };

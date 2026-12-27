@@ -35,22 +35,18 @@ fn third() -> crate::ConnectionHandle {
 fn dropped(registry: &MetricsRegistry) -> Vec<String> {
     counts_of(registry)
         .into_iter()
-        .filter(|line| line.starts_with("bead_subscriptions_dropped_total"))
+        .filter(|line| line.starts_with("bead_server_subscriptions_dropped_total"))
         .collect()
 }
 
 fn expected_calls(service: u16) -> Vec<String> {
     let mut expected = Vec::new();
-    for (procedure, kind) in [
-        ("echo", "request"),
-        ("ask", "request"),
-        ("clock", "command"),
-    ] {
+    for procedure in ["echo", "ask", "clock"] {
         for side in ["client", "server"] {
-            let labels = format!("service=\"{service}\",procedure=\"{procedure}\",type=\"{kind}\"");
+            let labels = format!("rpc_method=\"{service}/{procedure}\"");
             expected.extend([
-                format!("bead_{side}_call_duration_seconds_count{{{labels}}} 1"),
-                format!("bead_{side}_call_handled_total{{{labels},outcome=\"result\"}} 1"),
+                format!("rpc_{side}_call_duration_seconds_count{{rpc_system_name=\"bead\",{labels},rpc_status_code=\"OK\"}} 1"),
+                format!("bead_{side}_call_handled_total{{{labels},rpc_status_code=\"OK\"}} 1"),
                 format!("bead_{side}_call_started_total{{{labels}}} 1"),
             ]);
         }
@@ -199,23 +195,23 @@ async fn answers_a_call_whose_handler_fails_before_it_answers_procedure_failed_a
         )]
     );
     assert_eq!(served.reported(), ["this handler breaks, on purpose first"]);
-    assert!(registry.exposition().text.contains("bead_server_call_duration_seconds_bucket{service=\"2\",procedure=\"other\",type=\"request\",le=\"0.0\"} 1\n"));
+    assert!(registry.exposition().text.contains("rpc_server_call_duration_seconds_sum{rpc_system_name=\"bead\",rpc_method=\"2/other\",error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 0\n"));
     assert_eq!(
         counts_of(&registry)
             .into_iter()
             .filter(|line| !line.contains("_bucket{"))
             .collect::<Vec<_>>(),
         [
-            "bead_server_call_duration_seconds_count{service=\"2\",procedure=\"other\",type=\"request\"} 1",
-            "bead_server_call_handled_total{service=\"2\",procedure=\"other\",type=\"request\",outcome=\"failure\",code=\"PROCEDURE_FAILED\"} 1",
-            "bead_server_call_started_total{service=\"2\",procedure=\"other\",type=\"request\"} 1",
+            "bead_server_call_handled_total{rpc_method=\"2/other\",error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 1",
+            "bead_server_call_started_total{rpc_method=\"2/other\"} 1",
+            "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"2/other\",error_type=\"PROCEDURE_FAILED\",rpc_status_code=\"PROCEDURE_FAILED\"} 1",
         ]
     );
     served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
-async fn drops_each_subscription_a_close_or_its_disposal_ends_with_no_code_and_none_its_client_cancels()
+async fn drops_each_subscription_a_close_or_its_disposal_ends_as_closed_and_none_its_client_cancels()
  {
     let registry = registry();
     let served = Served::new(&counted_options(&registry));
@@ -240,13 +236,17 @@ async fn drops_each_subscription_a_close_or_its_disposal_ends_with_no_code_and_n
     served.settle().await;
     assert_eq!(
         dropped(&registry),
-        ["bead_subscriptions_dropped_total{service=\"2\",procedure=\"news\"} 1"]
+        [
+            "bead_server_subscriptions_dropped_total{rpc_method=\"2/news\",rpc_status_code=\"closed\"} 1"
+        ]
     );
     served.router.dispose().await.expect("disposed");
     served.settle().await;
     assert_eq!(
         dropped(&registry),
-        ["bead_subscriptions_dropped_total{service=\"2\",procedure=\"news\"} 2"]
+        [
+            "bead_server_subscriptions_dropped_total{rpc_method=\"2/news\",rpc_status_code=\"closed\"} 2"
+        ]
     );
     assert_eq!(served.transport.take(), []);
     assert_eq!(served.reported(), Vec::<String>::new());
@@ -307,9 +307,9 @@ async fn counts_a_subscription_its_application_drops_under_the_code_of_the_failu
     assert_eq!(
         dropped(&registry),
         [
-            "bead_subscriptions_dropped_total{service=\"2\",procedure=\"news\",code=\"ACCESS_DENIED\"} 1",
-            "bead_subscriptions_dropped_total{service=\"2\",procedure=\"news\",code=\"application\"} 1",
-            "bead_subscriptions_dropped_total{service=\"2\",procedure=\"news\",code=\"_OTHER\"} 1",
+            "bead_server_subscriptions_dropped_total{rpc_method=\"2/news\",rpc_status_code=\"ACCESS_DENIED\"} 1",
+            "bead_server_subscriptions_dropped_total{rpc_method=\"2/news\",rpc_status_code=\"application\"} 1",
+            "bead_server_subscriptions_dropped_total{rpc_method=\"2/news\",rpc_status_code=\"_OTHER\"} 1",
         ]
     );
     assert_eq!(
@@ -318,7 +318,7 @@ async fn counts_a_subscription_its_application_drops_under_the_code_of_the_failu
             .text
             .lines()
             .filter(|line| line
-                .starts_with("bead_subscriptions_dropped_total{service=\"2\",procedure=\"news\""))
+                .starts_with("bead_server_subscriptions_dropped_total{rpc_method=\"2/news\""))
             .count(),
         26
     );
