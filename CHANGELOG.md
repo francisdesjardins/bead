@@ -85,6 +85,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   throws is dropped, as on the Rust side.
 - On the TypeScript side, a name refused as its group returns under `maximumConnections` is told as a
   `report` on the participant's trace.
+- On the TypeScript side, a broker's server transport no longer repeats on its `error` what a listener of its
+  participant's `debug` throws, and the participant's own `error` listeners hear each report before the
+  transport's do, as on the C# and Rust sides.
 
 ## [0.21.0] - 2026-12-27
 

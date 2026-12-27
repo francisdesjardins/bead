@@ -5159,6 +5159,67 @@ async fn drops_what_an_error_listener_throws_the_next_error_listener_told_and_th
     participant.stop().await;
 }
 
+// what a server's transport reports, beside what its participant does
+struct ByServer(Arc<Mutex<Vec<String>>>);
+
+impl ServerListener for ByServer {
+    fn on_error(&self, error: &RouterError, _connection_handle: Option<&ConnectionHandle>) {
+        locked(&self.0).push(format!("server: {error}"));
+    }
+}
+
+// debugging 13.6
+#[tokio::test]
+async fn tells_what_a_debug_listener_throws_by_its_own_error_alone_and_what_it_reports_by_its_servers_transport_after_it()
+ {
+    let broker = broker();
+    let participant = participant_of(
+        &adapter_of(&broker, "ada"),
+        &BrokerParticipantOptions::default(),
+    );
+    let (other, _) = peer_of(&broker, ("other", &[])).await;
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a server");
+    let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+    let hearing = Arc::clone(&heard);
+    let has_thrown = AtomicBool::new(false);
+
+    server.listen(Arc::new(ByServer(Arc::clone(&heard))));
+    participant.on_error(Arc::new(move |error: &RouterError| {
+        locked(&hearing).push(format!("participant: {error}"));
+    }));
+    participant.on_debug(Arc::new(move |_: &ParticipantDebugEvent| {
+        assert!(
+            has_thrown.swap(true, Ordering::Relaxed),
+            "a debug listener that throws"
+        );
+    }));
+    server.start().await.expect("started");
+    publish_to(&other, (["bead", "i", "ada"], vec![0xB1])).await;
+    until(
+        || {
+            locked(&heard)
+                .iter()
+                .any(|line| line.starts_with("server: a message"))
+        },
+        "its report, by its server's transport",
+    )
+    .await;
+    settle().await;
+
+    assert_eq!(
+        *locked(&heard),
+        [
+            "participant: a listener panicked: a debug listener that throws",
+            "participant: a message to the inbox of ada is no parcel: 1 byte, under a parcel's 28",
+            "server: a message to the inbox of ada is no parcel: 1 byte, under a parcel's 28",
+        ]
+    );
+    server.stop().await.expect("stopped");
+    participant.stop().await;
+}
+
 // ── A name a server's transport could not let go (spec 15.18, 15.21) ─────────────────────────
 
 // what its trace tells of its names, its reports and its link, in order: `held` or `let-go`,

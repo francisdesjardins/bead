@@ -568,11 +568,15 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       params: [event],
     });
   };
+  const relays = new Set<(error: Error) => void>();
   const report = (error: Error): void => {
     if (isDebugging()) {
       debug({ event: 'report', report: error.message });
     }
     tellError(emitter, [error]);
+    for (const relay of relays) {
+      relay(error);
+    }
   };
   const traceParcel = (
     parcel: IParcelPrefix | undefined,
@@ -2637,6 +2641,13 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     // failure reported once already (spec 15.21)
     release,
     isLeft,
+    relay: (listener) => {
+      relays.add(listener);
+
+      return () => {
+        relays.delete(listener);
+      };
+    },
     report,
     reset: ({ acceptor, opener, peer }) => {
       resetEach([{ acceptor, opener, peer: peer.id }]);

@@ -257,10 +257,7 @@ export const createBrokerTransportServer = (
         report(error, undefined);
       };
 
-      participant.on('error', hear);
-      unlisten = () => {
-        participant.off('error', hear);
-      };
+      unlisten = port.relay(hear);
 
       // every connection it holds, half-open ones among them, by its opener's id and half
       const held = new Map<string, IHeld>();

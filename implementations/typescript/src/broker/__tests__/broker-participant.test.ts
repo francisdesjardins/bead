@@ -2197,6 +2197,47 @@ test.describe('broker participant', () => {
     await participant.stop();
   });
 
+  // debugging 13.6
+  test("tells what a debug listener throws by its own error alone, and what it reports by its server's transport after it", async () => {
+    const broker = createMemoryBroker();
+    const peer = await peerOf(broker, { id: 'peer', isServing: false });
+    const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
+    const heard: string[] = [];
+    const server = participant.server({ names: ['interop'] });
+
+    server.on('error', ({ message }) => {
+      heard.push(`server: ${message}`);
+    });
+    participant.on('error', ({ message }) => {
+      heard.push(`participant: ${message}`);
+    });
+    let hasThrown = false;
+
+    participant.on('debug', () => {
+      if (!hasThrown) {
+        hasThrown = true;
+        throw new Error('a debug listener that throws');
+      }
+    });
+    await server.start();
+    await peer.adapter.publish({ payload: Uint8Array.of(0xb1), topic: ['bead', 'i', 'ada'] });
+    await expect
+      .poll(() => {
+        return heard.some((line) => {
+          return line.startsWith('server: a message');
+        });
+      })
+      .toBe(true);
+    await server.stop();
+    await participant.stop();
+
+    expect(heard).toEqual([
+      'participant: a debug listener that throws',
+      "participant: a message to the inbox of ada is no parcel: 1 byte, under a parcel's 28",
+      "server: a message to the inbox of ada is no parcel: 1 byte, under a parcel's 28",
+    ]);
+  });
+
   test('lets a listener go, fails a connect awaiting its answer as it stops, and stops once', async () => {
     const broker = createMemoryBroker();
     const silent = await peerOf(broker, { id: 'silent', isServing: true });
