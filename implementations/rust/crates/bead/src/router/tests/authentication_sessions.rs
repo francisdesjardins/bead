@@ -104,6 +104,19 @@ async fn fed(provider: impl Into<Option<AccessTokenProvider>>, waits: bool) -> F
             if sub == "fault-secret-opaque" {
                 return Err("the verifier failed".into());
             }
+            if let Some(name) = sub.strip_prefix("person-") {
+                let mut claims = serde_json::json!({
+                    "aud": "api",
+                    "exp": start.saturating_add(end),
+                    "iss": ISSUER,
+                    "sid": "same-person"
+                });
+                if name != "without-sub" {
+                    claims["sub"] = serde_json::json!(name);
+                }
+
+                return Ok(Some(claims));
+            }
             let sub = if sub == "slow" || sub == "ada-secret-opaque" {
                 "ada".to_owned()
             } else {
@@ -406,23 +419,104 @@ fn authenticate_procedure() -> Procedure {
     }
 }
 
-fn authenticates(feed: &Feed, token: &str) -> tokio::task::JoinHandle<u32> {
+fn authentication_request(feed: &Feed, token: &str) -> crate::router::server::Call {
     let mut options = ResolvedRequestOptions::new(Duration::from_secs(5));
     options.credential = Some(RequestCredential::None);
-    let call = feed
-        .pair
+    feed.pair
         .client
         .router()
         .request(
             Bytes::from(format!("Bearer {token}")),
             RouterRequest::new(authenticate_procedure(), &options),
         )
-        .expect("a call");
+        .expect("a call")
+}
+
+fn authenticates(feed: &Feed, token: &str) -> tokio::task::JoinHandle<u32> {
+    let call = authentication_request(feed, token);
 
     crate::testing::spawn(async move {
         let answer = call.await.expect("answered");
         u32::from_be_bytes(answer.payload[..].try_into().expect("four bytes"))
     })
+}
+
+// spec 13.13.2
+#[tokio::test]
+async fn keeps_the_first_sub_its_connection_learned_whatever_tokens_come_after() {
+    let feed = fed(None, false).await;
+    let first = authenticates(&feed, "person-ada");
+    settled(&feed).await;
+    assert!(first.await.unwrap() > 0);
+    register(&feed);
+    settled(&feed).await;
+    let renewed = authenticates(&feed, "person-without-sub");
+    settled(&feed).await;
+    assert!(renewed.await.unwrap() > 0);
+
+    let rejected = authentication_request(&feed, "person-bob");
+    settled(&feed).await;
+    assert!(matches!(rejected.await, Err(CallError::Failure(failure))
+        if failure.code() == ProtocolCode::ACCESS_DENIED.get()));
+
+    feed.pair.server.router().end_session(ada()).await;
+    settled(&feed).await;
+    assert_eq!(tell(&feed).await, Vec::<String>::new());
+    assert_eq!(*feed.heard.lock().unwrap(), ["ended 32"]);
+}
+
+// spec 13.13.5
+#[tokio::test]
+async fn sets_and_deletes_no_session_on_a_connection_that_authenticated() {
+    let feed = fed(None, false).await;
+    let handle = &feed.pair.connection_handle;
+    let sessions = feed.pair.server.sessions();
+    let local = sessions
+        .set(sessions.create(Arc::clone(handle)))
+        .unwrap()
+        .await
+        .expect("stored");
+
+    assert_eq!(
+        sessions
+            .get_or_else_set(Arc::clone(handle))
+            .await
+            .expect("the stored session")
+            .session_token,
+        local.session_token
+    );
+    assert!(sessions.delete(Arc::clone(handle)).await.expect("deleted"));
+    let authenticated = authenticates(&feed, "ada");
+    settled(&feed).await;
+    assert!(authenticated.await.unwrap() > 0);
+
+    for elapsed in [0, 700] {
+        feed.pair.clock.advance(Duration::from_secs(elapsed)).await;
+        settled(&feed).await;
+        let refused = [
+            sessions
+                .set(sessions.create(Arc::clone(handle)))
+                .unwrap()
+                .await
+                .expect_err("set refused"),
+            sessions
+                .get_or_else_set(Arc::clone(handle))
+                .await
+                .expect_err("get-or-set refused"),
+            sessions
+                .delete(Arc::clone(handle))
+                .await
+                .expect_err("delete refused"),
+        ];
+
+        for failure in refused {
+            assert!(matches!(failure, CallError::Refused(reason)
+            if reason.to_string().contains(
+                "the connection authenticated by an access token keeps the session"
+            )));
+        }
+        assert_eq!(sessions.session_token_of(Arc::clone(handle)).await, None);
+    }
 }
 
 #[tokio::test]
@@ -1153,6 +1247,66 @@ async fn asks_for_no_token_over_a_transport_that_leaves_the_machine_in_the_clear
     assert_eq!(asks.load(Ordering::Relaxed), 0);
     let none: [crate::router::types::TransportMessage; 0] = [];
     assert_eq!(transport.sent(), none);
+}
+
+// spec 13.13.4
+#[tokio::test]
+async fn fails_an_authentication_answered_what_is_no_time_left() {
+    use crate::envelope::{Envelope, ResultHeader};
+    use crate::testing::vectors;
+
+    for vector in vectors::of::<serde_json::Value>("authenticationAnswers").unwrap() {
+        if vector.get("refused").is_none() {
+            continue;
+        }
+
+        let payload: Vec<_> = vector["bytes"]
+            .as_str()
+            .unwrap()
+            .split_ascii_whitespace()
+            .map(|byte| u8::from_str_radix(byte, 16).unwrap())
+            .collect();
+        let clock = SteppingClock::new(new_year());
+        let timing: SharedClock = Arc::<SteppingClock>::clone(&clock);
+        let transport = ScriptedClient::new(timing);
+        let client = RouterClient::new(
+            Arc::<ScriptedClient>::clone(&transport),
+            &RouterClientOptions {
+                access_token: Some(kept("ada")),
+                ..RouterClientOptions::default()
+            },
+        )
+        .unwrap();
+        let waiting = client
+            .request(
+                Bytes::new(),
+                RouterRequest::new(
+                    whoami(),
+                    &ResolvedRequestOptions::new(Duration::from_secs(5)),
+                ),
+            )
+            .expect("the application call");
+        clock.settle().await;
+        let sent = transport.envelopes();
+        let [Envelope::Request { header, .. }] = sent.as_slice() else {
+            panic!("one authentication request");
+        };
+
+        assert_eq!((header.service_id, header.procedure_id), (0, 1));
+        transport.deliver(&Envelope::Result {
+            header: ResultHeader {
+                call_id: header.call_id,
+                total: None,
+                credential: None,
+            },
+            payload: payload.into(),
+        });
+        clock.settle().await;
+        let refused = waiting.await.expect_err("invalid authentication answer");
+        assert!(matches!(refused, CallError::Refused(reason)
+            if reason.to_string() == "an authentication was answered what is no time left"));
+        assert_eq!(transport.sent().len(), 1, "{}", vector["name"]);
+    }
 }
 
 #[tokio::test]

@@ -2982,6 +2982,50 @@ public sealed partial class RouterClientTests
         Assert.Empty(transport.Sent);
     }
 
+    // spec 13.13.4
+    [Fact]
+    public async Task Fails_an_authentication_answered_what_is_no_time_left()
+    {
+        foreach (var name in Vectors.NamesOf("authenticationAnswers"))
+        {
+            var entry = Vectors.Of("authenticationAnswers", name);
+            if (!entry.TryGetProperty("refused", out _))
+            {
+                continue;
+            }
+
+            using var scripted = new ScriptedRouter(new RouterClientOptions
+            {
+                AccessToken = (_) => { return ValueTask.FromResult<string?>("ada"); },
+            });
+            var sent = new TaskCompletionSource<RequestHeader>(TaskCreationOptions.RunContinuationsAsynchronously);
+            scripted.Router.Debug += (direction, envelope) =>
+            {
+                if (direction == DebugDirection.Tx && envelope.Header is RequestHeader header)
+                {
+                    sent.TrySetResult(header);
+                }
+            };
+            var call = scripted.Router.Request(
+                ReadOnlyMemory<byte>.Empty,
+                new RouterRequest(Service, new ResolvedRequestOptions { Timeout = TimeSpan.FromSeconds(5) }));
+            var authentication = await sent.Task.WaitAsync(TimeSpan.FromSeconds(5), Cancelled);
+            Assert.Equal((0u, (ushort)1), (authentication.ServiceId, authentication.ProcedureId));
+
+            scripted.Transport.Deliver(new Envelope
+            {
+                Header = new ResultHeader { CallId = authentication.CallId },
+                Payload = Vectors.BytesOf(entry, "bytes"),
+            });
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            {
+                return call.WaitAsync(TimeSpan.FromSeconds(5), Cancelled);
+            });
+            Assert.Equal("an authentication was answered what is no time left", refused.Message);
+            Assert.Single(scripted.Transport.Sent);
+        }
+    }
+
     [Fact]
     public void Refuses_an_access_tokens_function_beside_a_default_credential()
     {

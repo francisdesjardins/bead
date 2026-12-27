@@ -308,6 +308,24 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
             throw new IOException("the verifier failed");
         }
 
+        if (token.StartsWith("person-", StringComparison.Ordinal))
+        {
+            var sub = token["person-".Length..];
+            var claims = new Dictionary<string, object>
+            {
+                ["iss"] = Issuer,
+                ["sid"] = "same-person",
+                ["exp"] = _clock.GetUtcNow().ToUnixTimeSeconds() + 600,
+                ["aud"] = "api",
+            };
+            if (sub != "without-sub")
+            {
+                claims.Add("sub", sub);
+            }
+
+            return JsonSerializer.SerializeToElement(claims);
+        }
+
         return token.StartsWith("refused", StringComparison.Ordinal)
             ? null
             : JsonSerializer.SerializeToElement(new Dictionary<string, object>
@@ -342,6 +360,54 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         return read;
     }
 
+
+    // spec 13.13.2
+    [Fact]
+    public async Task Keeps_the_first_sub_its_connection_learned_whatever_tokens_come_after()
+    {
+        await using var client = await Connected(null);
+
+        Assert.True(await Authenticated(client, "person-ada") > 0);
+        await Register(client, new RegistrationOptions { Credential = Credential.None });
+        Assert.True(await Authenticated(client, "person-without-sub") > 0);
+        var refused = await Assert.ThrowsAsync<FailureException>(async () =>
+        {
+            await Authenticated(client, "person-bob");
+        });
+        Assert.Equal((ushort)ProtocolCode.AccessDenied, refused.Code);
+
+        await _server.Router.EndSession(new SessionIdentifier { Issuer = Issuer, Sub = "ada" });
+        Assert.Empty(await Subscribers());
+        await Heard("ended 32");
+        Assert.Equal(["ended 32"], Told());
+    }
+
+    // spec 13.13.5
+    [Fact]
+    public async Task Sets_and_deletes_no_session_on_a_connection_that_authenticated()
+    {
+        await using var client = await Connected(null);
+        var handle = ServiceLink.Handle;
+        var sessions = _server.Sessions;
+        var local = sessions.Set(sessions.Create(handle));
+
+        Assert.Equal(local.SessionToken, sessions.GetOrElseSet(handle).SessionToken);
+        Assert.True(sessions.Delete(handle));
+        Assert.True(await Authenticated(client, "ada") > 0);
+
+        AssertRefused();
+        _clock.Shift = TimeSpan.FromSeconds(700);
+        AssertRefused();
+
+        void AssertRefused()
+        {
+            var refusal = Assert.Throws<InvalidOperationException>(() => { return sessions.Set(sessions.Create(handle)); });
+            Assert.Contains("the connection authenticated by an access token keeps the session", refusal.Message, StringComparison.Ordinal);
+            Assert.Throws<InvalidOperationException>(() => { return sessions.GetOrElseSet(handle); });
+            Assert.Throws<InvalidOperationException>(() => { return sessions.Delete(handle); });
+            Assert.Null(sessions.Get(handle));
+        }
+    }
 
     // spec 13.14
     [Fact]

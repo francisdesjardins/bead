@@ -13,6 +13,7 @@ import { ReadyState } from '../../transport/ready-state';
 import type { ITransportMessage } from '../../transport/types';
 import { bytesOf, readEnvelope } from '../../envelope/envelope';
 import { toSessionToken } from '../../envelope/identifiers';
+import { fromHexadecimal, VECTORS } from '../../envelope/__tests__/vectors';
 import { createServiceManager } from '../../service/service-manager';
 import { PAYLOAD_CODECS } from '../../envelope/payloads';
 import type {
@@ -4921,6 +4922,33 @@ test('asks for no token over a transport that leaves the machine in the clear (s
   await clock.tickAsync(14_000);
   expect(asks).toBe(0);
   expect(sent).toEqual([]);
+});
+
+test('fails an authentication answered what is no time left (spec 13.13.4)', async () => {
+  for (const { bytes, name, refused } of VECTORS.authenticationAnswers) {
+    if (!refused) {
+      continue;
+    }
+
+    const { deliver, sent, transport } = createScriptedTransport();
+    using client = createRouterClient(transport, {
+      accessToken: () => {
+        return 'ada';
+      },
+    });
+    const outcome = expect(
+      client.request(new Uint8Array(), { options: { timeout: 5_000 }, procedure: ECHO })
+    ).rejects.toThrow('an authentication was answered what is no time left');
+
+    await expect
+      .poll(() => {
+        return sent[0]?.header;
+      })
+      .toMatchObject({ serviceId: 0, procedureId: 1 });
+    deliver(resultOf(sent[0]?.header.callId ?? 0, { payload: fromHexadecimal(bytes) }));
+    await outcome;
+    expect(sent, name).toHaveLength(1);
+  }
 });
 
 test("refuses an access token's function beside a default credential", () => {
