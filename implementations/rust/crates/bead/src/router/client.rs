@@ -1216,7 +1216,15 @@ impl RouterClient {
             on_sent,
         } = request;
 
-        // ! a programmer's error first, before the call starts, so it is never counted
+        // ! its handle's mark ahead of every refusal: a call made after its router's dispose fails
+        // unsent, whatever thread or turn it is made on; one made before goes (spec 9.1)
+        if shared.disposal.is_set() {
+            return Ok(Call::refused(CallError::Disconnected(
+                crate::router::core::DISPOSED.to_owned(),
+            )));
+        }
+
+        // ! a programmer's error before the call starts, so it is never counted
         if let Some(subscribes) = &subscribes
             && (procedure.address() != subscribes.procedure().address()
                 || !self.has_notification(subscribes))
@@ -1289,14 +1297,6 @@ impl RouterClient {
                     .saying("the default credential was withdrawn")
                     .of_call(Some(address), options.destination_id),
             ));
-        }
-
-        // ! its handle's mark, read once, as its job is posted: one made after its router's dispose
-        // fails unsent, whatever thread or turn it is made on; one made before goes (spec 9.1)
-        if shared.disposal.is_set() {
-            return Ok(Call::refused(CallError::Disconnected(
-                crate::router::core::DISPOSED.to_owned(),
-            )));
         }
 
         let signal = options

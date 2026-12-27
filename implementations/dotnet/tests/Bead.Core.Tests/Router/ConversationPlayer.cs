@@ -61,7 +61,7 @@ internal static class ConversationPlayer
     ];
 
     // the tellings a conversation's listener acts on, and the commands it calls
-    private static readonly HashSet<string> Tellings = ["read", "report"];
+    private static readonly HashSet<string> Tellings = ["activity", "read", "report"];
 
     private static readonly HashSet<string> ListenerCommands = ["clock"];
 
@@ -71,7 +71,7 @@ internal static class ConversationPlayer
     // within a telling — on the first telling of its kind on a connection, and once, a call of its
     // command on that connection, its answer let go. A call made there goes as its side takes it,
     // behind what that turn sends (spec 9.0)
-    private static void Listen(JsonElement conversation, (RouterServer Router, ServiceServer<InteropProcedures> Interop) server)
+    private static void Listen(JsonElement conversation, (Server<string> Server, ServiceServer<InteropProcedures> Interop) offered)
     {
         if (!conversation.TryGetProperty("listener", out var listener))
         {
@@ -92,7 +92,7 @@ internal static class ConversationPlayer
                 return;
             }
 
-            _ = server.Interop.CommandOf(InteropProcedures.Clock, connectionHandle)(
+            _ = offered.Interop.CommandOf(InteropProcedures.Clock, connectionHandle)(
                 JsonSerializer.SerializeToElement(InteropHandlers.Question),
                 new CommandOptions { Timeout = Patience }).ContinueWith(
                 static (asked) =>
@@ -106,7 +106,7 @@ internal static class ConversationPlayer
 
         if (telling == "report")
         {
-            server.Router.Error += (_, connectionHandle) =>
+            offered.Server.Router.Error += (_, connectionHandle) =>
             {
                 if (connectionHandle is not null)
                 {
@@ -117,7 +117,17 @@ internal static class ConversationPlayer
             return;
         }
 
-        server.Router.Debug += (direction, envelope) =>
+        if (telling == "activity")
+        {
+            offered.Server.Sessions.LastActivityChanged += (change) =>
+            {
+                Ask(change.Session.ConnectionHandle);
+            };
+
+            return;
+        }
+
+        offered.Server.Router.Debug += (direction, envelope) =>
         {
             if (direction == DebugDirection.Rx)
             {
@@ -533,7 +543,7 @@ internal static class ConversationPlayer
                 reason is FailureException failure ? failure.Code.ToString(System.Globalization.CultureInfo.InvariantCulture) : "exception",
                 connectionHandle));
         };
-        Listen(conversation, (router, InteropHandlers.Offer(server)));
+        Listen(conversation, (server, InteropHandlers.Offer(server)));
 
         // the series written once the server settled, read on its scheduler
         async Task<Dictionary<string, string>> Exposed()

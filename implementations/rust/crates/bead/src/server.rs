@@ -4,7 +4,7 @@
 
 use core::fmt;
 use core::time::Duration;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -17,12 +17,13 @@ use crate::credentials::session_manager::{
 };
 use crate::credentials::session_token::SessionToken;
 use crate::debug::metrics::MetricsRegistry;
-use crate::envelope::constants::ProtocolCode;
 use crate::failures::errors::{CallError, ProgrammerError};
 use crate::notifications::PacingLimitsOptions;
 use crate::router::core::{self as router_core, Side};
 use crate::router::relay::RelayOptions;
-use crate::router::server::{RouterServer, RouterServerOptions, ServerState, end_session};
+use crate::router::server::{
+    RouterServer, RouterServerOptions, ServerState, end_connection_session,
+};
 use crate::router::types::{
     BoxFuture, ConnectionHandle, Gauges, IntakeLimitsOptions, RouterError, RouterLimitsOptions,
 };
@@ -33,9 +34,6 @@ use crate::runtime::owner::WeakOwner;
 use crate::service::manager::{RequestDefaults, ServiceManagerOptions, ServiceManagerServer};
 use crate::transport::life::KeptDispose;
 use crate::transport::{Listened, ListenerId, ServerTransport, asked};
-
-// the failure of a subscription its connection's session ends
-const CONNECTION_SESSION_ENDED: &str = "its connection's session ended";
 
 #[cfg(test)]
 mod tests;
@@ -151,11 +149,14 @@ fn wall_of(state: &ServerState) -> SystemTime {
     crate::credentials::session_manager::wall_of(sessions_clock_of(state))
 }
 
-// what happened to the sessions, told: the server's own reaction first, which may tell more, then
-// the application's listeners, each within a guard
+// what happened to the sessions, told: the server's own reaction first, then the application's
+// listeners, each within a guard
 fn told(state: &mut ServerState, events: Vec<SessionEvent>) {
-    for event in events {
-        react(state, &event);
+    // * one its reaction makes happen is told behind the one under way (spec 9.0)
+    let mut untold = VecDeque::from(events);
+
+    while let Some(event) = untold.pop_front() {
+        untold.extend(react(state, &event));
 
         let Some(facade) = state.facade.as_ref() else {
             continue;
@@ -185,7 +186,10 @@ const fn connection_of(event: &SessionEvent) -> &ConnectionHandle {
     }
 }
 
-fn react(state: &mut ServerState, event: &SessionEvent) {
+// what the server does of an event of its sessions, and the events that makes happen
+fn react(state: &mut ServerState, event: &SessionEvent) -> Vec<SessionEvent> {
+    let mut events = Vec::new();
+
     match event {
         // a session stored once its connection was gone would outlive it; the session's own timers
         // take over from the idle one
@@ -197,13 +201,11 @@ fn react(state: &mut ServerState, event: &SessionEvent) {
                 .is_some_and(|facade| facade.connections.contains_key(handle));
 
             if !is_open {
-                let mut events = Vec::new();
-
                 if let Some(facade) = state.facade.as_mut() {
                     facade.sessions.delete(handle, &mut events);
                 }
 
-                return told(state, events);
+                return events;
             }
 
             stop_waiting(state, handle);
@@ -220,12 +222,8 @@ fn react(state: &mut ServerState, event: &SessionEvent) {
                 .is_some_and(|facade| facade.connections.contains_key(handle));
 
             if is_open {
-                let failure = state
-                    .core
-                    .failure(ProtocolCode::SESSION_REQUIRED)
-                    .saying(CONNECTION_SESSION_ENDED);
-
-                end_session(state, (handle, None, failure));
+                state.core.answering.end_session(handle);
+                end_connection_session(state, handle);
                 wait(state, handle);
             }
         }
@@ -244,21 +242,19 @@ fn react(state: &mut ServerState, event: &SessionEvent) {
         }
         // a session unused for too long ends; its connection stays, to open another
         SessionEvent::SessionInactivityTimeoutReached(session) => {
-            let mut events = Vec::new();
-
             if let Some(facade) = state.facade.as_mut() {
                 facade
                     .sessions
                     .delete(&session.connection_handle, &mut events);
             }
-
-            told(state, events);
         }
         SessionEvent::DataChanged { .. }
         | SessionEvent::LastActivityChanged { .. }
         | SessionEvent::ConnectionInactivityTimeoutChanged { .. }
         | SessionEvent::SessionInactivityTimeoutChanged { .. } => {}
     }
+
+    events
 }
 
 // a session stored anew restarts its connection timer, which a listen held keeps stopped
@@ -1312,7 +1308,9 @@ impl Server {
             let disposed = shared.router.owner().run(|state: &mut ServerState| {
                 // ! first: a clock that panics as a silence timer is cancelled ends this job, and
                 // its transport would be let go of as the owner ends, its panic given by no dispose
-                crate::router::server::let_go(state);
+                for handle in crate::router::server::let_go_of_server(state) {
+                    on_close(state, &handle);
+                }
                 dispose_facade(state);
                 crate::router::server::dispose(state);
 

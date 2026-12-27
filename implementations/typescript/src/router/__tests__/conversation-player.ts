@@ -92,7 +92,7 @@ export interface IConversation {
    * What the server's application does from within a telling: on the first telling of its kind on
    * a connection, and once, a call of `command` on that connection, its answer let go (spec 9.0).
    */
-  listener?: { command: string; telling: 'read' | 'report' };
+  listener?: { command: string; telling: 'activity' | 'read' | 'report' };
   pacing?: PacingLimitsOptions;
   name: string;
   /** The server's relay's options, its admission by the name both sides give it. */
@@ -138,7 +138,7 @@ const WEB_CRYPTO_CALLS = ['importKey', 'verify'] as const;
 const ADMISSIONS = Object.freeze({ requireCredential, requireSession, shareLegBSession });
 
 // the tellings a conversation's listener acts on, and the commands it calls
-const TELLINGS: ReadonlySet<string> = new Set(['read', 'report']);
+const TELLINGS: ReadonlySet<string> = new Set(['activity', 'read', 'report']);
 const LISTENER_COMMANDS: ReadonlySet<string> = new Set(['clock']);
 
 // a token named in a send, between angle brackets
@@ -880,6 +880,10 @@ export const playConversation = async (
         if (connectionHandle !== undefined) {
           ask(connectionHandle);
         }
+      });
+    } else if (listener.telling === 'activity') {
+      server.sessions.on('lastActivityChanged', ({ session }) => {
+        ask(session.connectionHandle);
       });
     } else {
       router.on('debug', ({ connectionHandle, direction }) => {

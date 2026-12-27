@@ -504,6 +504,7 @@ fn answering_of(dispatched: u64) -> Answering {
         run: ResolverRun::default(),
         is_answered: false,
         is_ended: false,
+        is_past_session: false,
         receiving: None,
         series: None,
         started_at: Duration::ZERO,

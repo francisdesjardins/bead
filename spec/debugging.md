@@ -408,7 +408,7 @@ _Metrics: `spec/metrics.json`._
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A server call starts      | as its request opens its call, past steps 1 and 2 of `spec.md` 9.2, which answer nothing, open no call and are reported, not counted; timed from that request's arrival, so a credential's wait and a transfer's chunks fall within |
 | A server call ends        | as its answer is handed to its transport, a whole answer at its own hand-off, a result sent as a transfer at its last chunk's, or as it ends unanswered; timed to that instant                                                      |
-| A client call starts      | as its router's `request` takes it, once nothing makes it a programmer's error and its signal is not aborted                                                                                                                        |
+| A client call starts      | as its router's `request` takes it, in the call's turn, once nothing makes it a programmer's error and its signal is not aborted; timed from there                                                                                  |
 | A client call ends        | as its router settles it: its answer come whole, a refusal of its router's, its time passed, its caller's cancel, its connection gone; timed to that instant                                                                        |
 | A notification goes       | as it is handed to its transport for one subscription, at once or from its queue as a credit lets it go (`spec.md` 11.8, 11.9), or as it cannot be                                                                                  |
 | A notification is heard   | as its router pairs it with a subscription it holds                                                                                                                                                                                 |
@@ -418,14 +418,15 @@ _Metrics: `spec/metrics.json`._
 counted at its hand-off, and the refusal is reported (`spec.md` 9.0).
 
 9.3. A router takes a call it makes in this order: first what makes it a programmer's error, a
-timeout or a payload's limit that does not hold, a credential no call presents (`spec.md` 13.4)
-and one no header of its request holds (`spec.md` 4.4), a subscription its router does not hold, a
-command that names no connection, and a signal aborted already, each refused and not counted; then
-the call starts; then every check that can refuse it, each ending it in the turn it started. A
-request whose header does not read, answered at the gate (`spec.md` 9.6.2), starts and ends in one
-turn too, under `_OTHER`; so does a request past the calls its connection has its side answer at
-once (`spec.md` 9.2, step 3), under its procedure's series when its router declares it, `_OTHER`'s
-otherwise (7.3).
+timeout or a payload's limit that does not hold, a credential no call presents (`spec.md` 13.4) and
+one no header of its request holds (`spec.md` 4.4), a subscription its router does not hold, a
+command that names no connection, and last a signal aborted by then, each refused and not counted: a
+call cancelled before its turn starts nothing. Then the call starts; then every check that can
+refuse it, each ending it in the turn it started. A request whose header does not read, answered at
+the gate (`spec.md` 9.6.2), starts and ends in one turn too, under `_OTHER`; so does a request past
+the calls its connection has its side answer at once (`spec.md` 9.2, step 3), under its procedure's
+series when its router declares it, `_OTHER`'s otherwise (7.3). A signal that aborts once its side
+was disposed of leaves the call to that dispose, which ends it `closed`.
 
 9.4. Each call a side answers ends as one of these, the sections `spec.md`'s:
 

@@ -2033,7 +2033,9 @@ src/router/server-types.ts IRouterServerOptions
     pacing?: PacingLimitsOptions | undefined
     relay?: IRelayOptions | undefined
     sessionOf?: SessionOf<TransportServerConnectionHandle> | undefined
-    [CONNECTION_SESSION_OF]?: | ((connectionHandle: TransportServerConnectionHandle) => ICallSession | undefined) | undefined
+    [CONNECTION_SESSION_OF]?: | ((connectionHandle: TransportServerConnectionHandle) => () => ICallSession | undefined) | undefined
+    [SESSION_CAME_IN]?: (() => SessionCameIn | undefined) | undefined
+    [HAS_SESSION_ENDED]?: ((session: ICallSession) => boolean) | undefined
     sessionTokenOf?: | ((connectionHandle: TransportServerConnectionHandle) => SessionToken | undefined) | undefined
 src/router/server-types.ts IRouterServerTransportLike
   interface IRouterServerTransportLike
@@ -2089,8 +2091,9 @@ src/router/server-types.ts ISessionManager
     touch(connectionHandle: TransportServerConnectionHandle): boolean
     updateLastActivity(session: ISession<Data>): ISession<Data> | undefined
     updateSessionInactivityTimeout(session: ISession<Data>): ISession<Data> | undefined
-    [FILTERED_DATA_OF]?(connectionHandle: TransportServerConnectionHandle): Data | undefined
-    [REPORT_TO]?(report: (error: Error, connectionHandle?: TransportServerConnectionHandle) => void): void
+    [FILTERED_DATA_OF]?(connectionHandle: TransportServerConnectionHandle): (() => Data | undefined) | undefined
+    [IS_ACTIVITY_HEARD]?(): boolean
+    [REPORT_TO]?(report: (error: Error, connectionHandle?: TransportServerConnectionHandle) => void, react: (event: SESSION_MANAGER_EVENTS, connectionHandle: TransportServerConnectionHandle) => void): void
     [Symbol.dispose](): void
 src/router/server-types.ts ISessionManagerOptions
   interface ISessionManagerOptions

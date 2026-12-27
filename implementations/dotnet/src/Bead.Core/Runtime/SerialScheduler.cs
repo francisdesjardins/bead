@@ -21,6 +21,9 @@ internal sealed class SerialScheduler : TaskScheduler
     // the tasks covered that have not completed yet
     private int _covering;
 
+    /// <summary>What holds what the turn running now queues, if anything; its own turn sets it and unsets it.</summary>
+    public Held? Holding { get; set; }
+
     /// <summary>What hears a task posted that threw: none of the router's should.</summary>
     public Action<Exception>? OnUnhandled { get; set; }
 
@@ -173,9 +176,43 @@ internal sealed class SerialScheduler : TaskScheduler
     /// <inheritdoc/>
     protected override void QueueTask(Task task)
     {
+        // * all that a held turn queues, by whatever means: no site of the router has to hold it
+        if (IsCurrent && Holding is { } held)
+        {
+            Hold(task, held);
+
+            return;
+        }
+
+        Enqueue(task);
+    }
+
+    // ! a method of its own: its closure would be allocated for every task queued
+    private void Hold(Task task, Held held)
+    {
+        lock (_gate)
+        {
+            _covering += 1;
+        }
+
+        held.Then(() =>
+        {
+            Enqueue(task, isHeld: true);
+        });
+    }
+
+    private void Enqueue(Task task, bool isHeld = false)
+    {
         lock (_gate)
         {
             _queue.Enqueue(task);
+
+            // ! under the lock that queues it: the drain that runs it may be the last, and says the
+            // scheduler idle
+            if (isHeld)
+            {
+                _covering -= 1;
+            }
 
             if (_isDraining)
             {

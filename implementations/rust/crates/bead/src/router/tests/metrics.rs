@@ -569,6 +569,128 @@ async fn counts_a_call_whose_signal_ends_after_the_dispose_as_closed_failed_as_d
     }
 }
 
+// spec 9.1; debugging 9.3
+#[tokio::test]
+async fn a_call_whose_signal_ends_after_its_router_s_dispose_and_before_its_turn_fails_as_disposed_and_one_whose_signal_ended_before_that_dispose_as_cancelled()
+ {
+    for is_signal_first in [true, false] {
+        let registry = registry();
+        let scripted = counted(&registry);
+        let ending = CancellationToken::new();
+        let mut request = request_of((None, super::TIMEOUT));
+
+        request.options.signal = Some(ending.clone());
+
+        let waiting = call_of(&scripted, request).expect("a call");
+
+        if is_signal_first {
+            ending.cancel();
+        }
+
+        let disposed = scripted.router.dispose();
+
+        ending.cancel();
+        disposed.await.expect("disposed");
+
+        let ended = super::answered(waiting).await.expect_err("ended");
+
+        // * past every bound a side gives a send (spec 15.12): one cancelled never goes
+        scripted.clock.advance(Duration::from_secs(5)).await;
+
+        let went = scripted.transport.envelopes().len();
+
+        if is_signal_first {
+            assert!(matches!(ended, CallError::Cancelled(_)), "{ended:?}");
+            assert!(echo_counts_of(&registry).is_empty(), "no call");
+            assert_eq!(went, 0, "unsent");
+        } else {
+            assert_eq!(
+                ended.to_string(),
+                "the router was disposed before the answer"
+            );
+            assert!(
+                echo_counts_of(&registry)
+                    .iter()
+                    .any(|line| line.contains("outcome=\"closed\"")),
+                "closed"
+            );
+            assert_eq!(went, 1, "it went");
+        }
+    }
+}
+
+// spec 9.1; debugging 9.3
+#[tokio::test]
+async fn a_call_whose_signal_had_ended_as_it_was_made_is_refused_behind_a_programmer_s_error_and_counts_nothing()
+ {
+    let registry = registry();
+    let ended = CancellationToken::new();
+
+    ended.cancel();
+
+    let scripted = counted(&registry);
+    let made = |credential: Option<RequestCredential>| {
+        let mut request = request_of((None, super::TIMEOUT));
+
+        request.options.signal = Some(ended.clone());
+        request.options.credential = credential;
+
+        call_of(&scripted, request)
+    };
+
+    // a credential no header of its request holds, whatever its payload
+    let long = core::iter::repeat_n('a', 1_005).collect::<String>();
+    let refused = made(Some(RequestCredential::Jwt(long))).expect("a call");
+
+    assert!(matches!(
+        super::answered(refused).await,
+        Err(CallError::Refused(_))
+    ));
+    assert!(matches!(
+        super::answered(made(None).expect("a call")).await,
+        Err(CallError::Cancelled(_))
+    ));
+    scripted.clock.advance(Duration::from_secs(5)).await;
+    assert!(scripted.transport.envelopes().is_empty(), "unsent");
+    assert!(counts_of(&registry).is_empty(), "no call");
+}
+
+// spec 9.1
+#[tokio::test]
+async fn a_client_s_call_that_names_a_notification_its_router_does_not_hold_fails_as_disposed_once_its_router_was()
+ {
+    let scripted = Scripted::new();
+    let subscribing = || RouterRequest {
+        subscribes: Some(Notified::of(echo()).like()),
+        ..request_of((None, super::TIMEOUT))
+    };
+
+    assert!(
+        scripted
+            .router
+            .request(Bytes::new(), subscribing())
+            .expect_err("held by no router")
+            .message()
+            .contains("is not the notification this router holds")
+    );
+
+    let disposed = scripted.router.dispose();
+    let call = scripted
+        .router
+        .request(Bytes::new(), subscribing())
+        .expect("a call");
+
+    assert_eq!(
+        super::answered(call)
+            .await
+            .expect_err("disposed")
+            .to_string(),
+        "the router was disposed"
+    );
+    disposed.await.expect("disposed");
+    assert!(scripted.transport.envelopes().is_empty(), "unsent");
+}
+
 // debugging 9.6, 9.7
 #[tokio::test]
 async fn counts_a_call_to_a_client_not_open_by_its_transport_state_error_before_the_open_and_closed_after_it()

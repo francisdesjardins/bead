@@ -3560,4 +3560,115 @@ public sealed partial class RouterServerTests : IDisposable
             return Task.CompletedTask;
         }
     }
+
+    // spec 9.1; debugging 9.1 and 9.3: the scheduler held, so each step comes before the call's turn
+    [Theory]
+    [InlineData("dispose cancel", true)]
+    [InlineData("dispose cancel dispose", true)]
+    [InlineData("cancel dispose", false)]
+    [InlineData("cancel dispose dispose", false)]
+    public async Task A_call_whose_signal_ends_after_its_router_s_dispose_and_before_its_turn_fails_as_disposed_and_one_whose_signal_ended_before_that_dispose_as_cancelled(string steps, bool isDisposed)
+    {
+        var registry = new MetricsRegistry();
+        var transport = new ScriptedTransport { Clock = _time };
+        var loop = new SerialScheduler();
+        using var router = new RouterServer(transport, new RouterServerOptions { MetricsRegistry = registry, Scheduler = loop });
+
+        transport.Open(First);
+
+        var series = router.DeclareRequester(Echo);
+        var request = CommandOf(First) with { Series = series };
+        using var ending = new CancellationTokenSource();
+        using var gate = new ManualResetEventSlim();
+
+        router.Post(() =>
+        {
+            gate.Wait(Patience, Cancelled);
+        });
+
+        var waiting = router.Request(BytesOf("x"), request with { Options = request.Options with { CancellationToken = ending.Token } });
+
+        void Take(string step)
+        {
+            if (step == "cancel")
+            {
+                ending.Cancel();
+            }
+            else
+            {
+                router.Dispose();
+            }
+        }
+
+        foreach (var step in steps.Split(' '))
+        {
+            Take(step);
+        }
+
+        gate.Set();
+
+        var ended = await Assert.ThrowsAnyAsync<Exception>(() =>
+        {
+            return waiting.WaitAsync(Patience, Cancelled);
+        });
+
+        // * past every bound a side gives a send (spec 15.12)
+        _time.Advance(TimeSpan.FromSeconds(5));
+        await loop.WhenIdle();
+
+        if (isDisposed)
+        {
+            Assert.Equal("the router was disposed before the answer", Assert.IsType<DisconnectException>(ended).Message);
+            Assert.Contains(CountedOf((registry, "echo")), (line) =>
+            {
+                return line.Contains("outcome=\"closed\"} 1", StringComparison.Ordinal);
+            });
+
+            return;
+        }
+
+        Assert.IsAssignableFrom<OperationCanceledException>(ended);
+        Assert.Empty(transport.Sent);
+        Assert.DoesNotContain(CountedOf((registry, "echo")), (line) =>
+        {
+            return line.Contains("started_total{} 1", StringComparison.Ordinal);
+        });
+    }
+
+    // spec 9.1; debugging 9.3
+    [Fact]
+    public async Task A_call_whose_signal_had_ended_as_it_was_made_is_refused_behind_a_programmer_s_error_and_counts_nothing()
+    {
+        var registry = new MetricsRegistry();
+        var transport = new ScriptedTransport { Clock = _time };
+        var loop = new SerialScheduler();
+        using var router = new RouterServer(transport, new RouterServerOptions { MetricsRegistry = registry, Scheduler = loop });
+
+        transport.Open(First);
+
+        var series = router.DeclareRequester(Echo);
+        var request = CommandOf(First) with { Series = series };
+        using var ended = new CancellationTokenSource();
+
+        await ended.CancelAsync();
+
+        var options = request.Options with { CancellationToken = ended.Token };
+
+        // a credential no header of its request holds, whatever its payload
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+        {
+            return router.Request(BytesOf("x"), request with { Options = options with { Credential = Credential.Jwt(new string('a', 1_005)) } }).WaitAsync(Patience, Cancelled);
+        });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return router.Request(BytesOf("x"), request with { Options = options }).WaitAsync(Patience, Cancelled);
+        });
+        _time.Advance(TimeSpan.FromSeconds(5));
+        await loop.WhenIdle();
+        Assert.Empty(transport.Sent);
+        Assert.DoesNotContain(CountedOf((registry, "echo")), (line) =>
+        {
+            return line.Contains("started_total{} 1", StringComparison.Ordinal);
+        });
+    }
 }

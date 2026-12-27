@@ -140,6 +140,8 @@ gauges `largestTrackedCalls`, its busiest connection's two counts together, unde
 side, those of connections already closed included, with no ceiling; and `outlivingTransfers`, the
 transfers whose resolvers outlive their calls, with none either.
 
+**What a peer's calls have the application write in its session is bounded by those calls.** On the C# side an event of a session may wait for a listener that another thread runs. Past `maximumAnsweringCalls` such events, a call of that connection waits once it is judged, its resolver or its refusal behind the wait, until half of them are told. It keeps its place meanwhile, cancelled or not, so the two counts above hold what waits ([0045](0045-a-router-takes-what-its-application-makes-in-one-queue-behind-the-turn-that-tells-it.md)). The two other sides tell a session's events on the thread, or in the owner's job, that raised them, and hold none this way.
+
 **Its default is 64**, Bead's number for "so many at once from one peer", HTTP's
 `maximumWaitingExchanges` and 13.9's `maximumWaitingCalls`. An HTTP server's
 `maximumWaitingExchanges` follows its router's `maximumAnsweringCalls`, as its `maximumBodyBytes`

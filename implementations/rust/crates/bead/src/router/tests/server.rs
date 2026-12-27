@@ -18,7 +18,8 @@ use crate::failures::errors::CallError;
 use crate::router::relay::{DestinationOptions, RelayOptions};
 use crate::router::server::{RouterServer, RouterServerOptions};
 use crate::router::types::{
-    ConnectionHandle, RequestCredential, RouterActivity, RouterError, RouterLimitsOptions,
+    ConnectionHandle, RequestCredential, ResolvedRequestOptions, RouterActivity, RouterError,
+    RouterLimitsOptions,
 };
 use crate::runtime::clock::SharedClock;
 use crate::service::identity::Procedure;
@@ -788,6 +789,124 @@ async fn counts_a_command_whose_signal_ends_after_the_dispose_as_closed_failed_a
             "signal first {is_signal_first}"
         );
     }
+}
+
+fn options_ending(ending: &CancellationToken) -> ResolvedRequestOptions {
+    let mut options = options_of(Duration::from_secs(1));
+
+    options.connection_handle = Some(first());
+    options.signal = Some(ending.clone());
+
+    options
+}
+
+// a command to the first connection, counted into its requester's series
+fn commanded(
+    served: &Served,
+    options: &ResolvedRequestOptions,
+) -> Result<crate::router::server::Call, crate::failures::errors::ProgrammerError> {
+    let command = Procedure {
+        procedure_kind: Some(ProcedureKind::Command),
+        ..echo()
+    };
+    let mut request = RouterRequest::new(command.clone(), options);
+
+    request.series = served
+        .router
+        .declare_requester(&command)
+        .expect("echo declared");
+    served.router.request(Bytes::from_static(b"x"), request)
+}
+
+// spec 9.1; debugging 9.3
+#[tokio::test]
+async fn a_call_whose_signal_ends_after_its_router_s_dispose_and_before_its_turn_fails_as_disposed_and_one_whose_signal_ended_before_that_dispose_as_cancelled()
+ {
+    for is_signal_first in [true, false] {
+        let registry = registry();
+        let served = Served::new(&counted_options(&registry));
+        let ending = CancellationToken::new();
+
+        served.transport.open(&first(), true);
+        served.settle().await;
+        drop(served.sent_since());
+
+        let waiting = commanded(&served, &options_ending(&ending)).expect("a command");
+
+        if is_signal_first {
+            ending.cancel();
+        }
+
+        let disposed = served.router.dispose();
+
+        ending.cancel();
+        disposed.await.expect("disposed");
+
+        let ended = answered(waiting).await.expect_err("ended");
+
+        // * past every bound a side gives a send (spec 15.12): one cancelled never goes
+        served.clock.advance(Duration::from_secs(5)).await;
+
+        let went = served.sent_since().len();
+
+        if is_signal_first {
+            assert!(matches!(ended, CallError::Cancelled(_)), "{ended:?}");
+            assert!(counted_of((&registry, "echo")).is_empty(), "no call");
+            assert_eq!(went, 0, "unsent");
+        } else {
+            assert_eq!(
+                ended.to_string(),
+                "the router was disposed before the answer"
+            );
+            assert!(
+                counted_of((&registry, "echo"))
+                    .iter()
+                    .any(|line| line.contains("outcome=\"closed\"")),
+                "closed"
+            );
+            assert_eq!(went, 1, "it went");
+        }
+    }
+}
+
+// spec 9.1; debugging 9.3
+#[tokio::test]
+async fn a_call_whose_signal_had_ended_as_it_was_made_is_refused_behind_a_programmer_s_error_and_counts_nothing()
+ {
+    let registry = registry();
+    let ended = CancellationToken::new();
+
+    ended.cancel();
+
+    let served = Served::new(&counted_options(&registry));
+
+    served.transport.open(&first(), true);
+    served.settle().await;
+    drop(served.sent_since());
+
+    let made = |credential: Option<RequestCredential>| {
+        let mut options = options_ending(&ended);
+
+        options.credential = credential;
+
+        commanded(&served, &options)
+    };
+
+    // a credential no header of its request holds, whatever its payload
+    let long = core::iter::repeat_n('a', 1_005).collect::<String>();
+    let refused = made(Some(RequestCredential::Jwt(long))).expect("a call");
+
+    assert!(matches!(
+        answered(refused).await,
+        Err(CallError::Refused(_))
+    ));
+    assert!(matches!(
+        answered(made(None).expect("a call")).await,
+        Err(CallError::Cancelled(_))
+    ));
+    served.clock.advance(Duration::from_secs(5)).await;
+    assert!(served.sent_since().is_empty(), "unsent");
+    assert!(counted_of((&registry, "echo")).is_empty(), "no call");
 }
 
 // spec 16.7
