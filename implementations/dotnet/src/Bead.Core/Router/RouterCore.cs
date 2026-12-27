@@ -368,7 +368,8 @@ internal sealed partial class RouterCore : IDisposable
         var transfer = response.Failure is null
             ? ResultTransferOf(response.Payload, (result, _placement.PayloadLimitOf(resolver?.MaximumPayloadBytes), header))
             : null;
-        var undo = _port.BeforeAnswer(new AnswerInfo(target, response.Failure is not null, resolver) { Presented = answering.Presented });
+        var isPastSession = response.Failure is null && answering.Life is { IsEnded: true };
+        var undo = _port.BeforeAnswer(new AnswerInfo(target, response.Failure is not null, resolver) { Presented = answering.Presented, IsSessionEnded = isPastSession });
 
         // its answer going out: a second goes nowhere, and this one closes the call once done
         _answeringCalls.Answer(target);
@@ -404,6 +405,11 @@ internal sealed partial class RouterCore : IDisposable
                         // (spec/debugging.md 9.1), and its call id is the peer's to open again
                         EndAnswered(answering, response.Failure is { } failed ? (CallOutcome.Failure, failed) : (CallOutcome.Result, null));
                         _answeringCalls.Close(call, answering);
+
+                        if (isPastSession)
+                        {
+                            _port.OnAnsweredPastSession(target);
+                        }
                     }
                 ));
             }
@@ -1380,6 +1386,7 @@ internal sealed partial class RouterCore : IDisposable
 
         arrival.Answering.Session = resolvedSession;
         arrival.Answering.OwnEnd = resolvedSession?.End;
+        arrival.Answering.Life = resolvedSession is { Identifier: null } ? Taking.Life : null;
 
         // a credential's session runs with the end its side keeps for its identifier, renewed by it;
         // one a relay verified for its destination alone runs with its own

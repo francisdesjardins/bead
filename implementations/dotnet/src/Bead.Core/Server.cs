@@ -190,9 +190,6 @@ public sealed record ServerOptions
 /// <typeparam name="TData">What a session keeps.</typeparam>
 public sealed class Server<TData> : IBeadServer<TData>
 {
-    // the failure of a subscription its connection's session ends
-    private const string ConnectionSessionEnded = "its connection's session ended";
-
     private readonly Lock _gate = new();
     private readonly TimeSpan _connectionInactivityTimeout;
     private readonly TimeProvider _clock;
@@ -528,7 +525,16 @@ public sealed class Server<TData> : IBeadServer<TData>
     // its activity say; a message that came in none reads what its turn finds
     private Session<TData>? SessionOf(string connectionHandle)
     {
-        return Router.Taking.Session as Session<TData> ?? Sessions.Get(connectionHandle);
+        if (Router.Taking.Session is Session<TData> session)
+        {
+            return session;
+        }
+
+        var (found, life) = Sessions.Held(connectionHandle);
+
+        Router.Taking = Router.Taking with { Session = found, Life = life };
+
+        return found;
     }
 
     // what it does of its sessions' events, as each happens, ahead of every listener of it
@@ -966,7 +972,7 @@ public sealed class Server<TData> : IBeadServer<TData>
             return;
         }
 
-        _ = Router.DropSubscriptions(connectionHandle, Failure.OfProtocol(ProtocolCode.SessionRequired, ConnectionSessionEnded));
+        _ = Router.DropSubscriptions(connectionHandle, Failure.OfProtocol(ProtocolCode.SessionRequired, RouterServer.ConnectionSessionEnded));
         Wait(connectionHandle);
     }
 

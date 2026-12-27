@@ -269,6 +269,9 @@ public sealed record RouterServerOptions
 /// </summary>
 public sealed class RouterServer : IRouterLike, IDisposable
 {
+    // the failure of a subscription its connection's session ends
+    internal const string ConnectionSessionEnded = "its connection's session ended";
+
     // the failure of a subscription its credential's session ends
     private const string CredentialSessionEnded = "its credential's session ended";
 
@@ -781,7 +784,8 @@ public sealed class RouterServer : IRouterLike, IDisposable
     /// credential's session bounds — established by its answer, with <paramref name="failure"/> on
     /// its call id — SESSION_REQUIRED when its session ended, say, whose end the first failure
     /// announces — then forgets it; each call waiting ends the same way. A subscribing call still in
-    /// flight is left to its own answer. Settles once each failure was tried; one that cannot go out
+    /// flight is left to its own answer, behind which its server ends it when its session ended
+    /// meanwhile (spec 13.6). Settles once each failure was tried; one that cannot go out
     /// is reported.
     /// </summary>
     public Task DropSubscriptions(string connectionHandle, Failure failure)
@@ -1359,6 +1363,11 @@ public sealed class RouterServer : IRouterLike, IDisposable
         {
             return _core.Taking;
         }
+
+        set
+        {
+            _core.Taking = value;
+        }
     }
 
     private void OnMessage(TransportMessage message, string connectionHandle)
@@ -1534,7 +1543,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
         public Action? BeforeAnswer(AnswerInfo answer)
         {
             var (connectionHandle, header) = answer.Target;
-            var call = new SubscribingCall(header.CallId, connectionHandle, header.Paced) { Presented = answer.Presented };
+            var call = new SubscribingCall(header.CallId, connectionHandle, header.Paced) { Presented = answer.Presented, IsSessionEnded = answer.IsSessionEnded };
             var undo = server._places.Settle(
                 call,
                 (answer.IsFailure,
@@ -1554,6 +1563,20 @@ public sealed class RouterServer : IRouterLike, IDisposable
         public Task? EventsToldOf(string connectionHandle, int most)
         {
             return server._eventsToldOf?.Invoke(connectionHandle, most);
+        }
+
+        // an answer of a session that ended leaves no subscription: its failure goes right behind
+        public void OnAnsweredPastSession(AnswerTarget target)
+        {
+            var (connectionHandle, header) = target;
+            var call = new CallAddress(header.CallId, connectionHandle);
+
+            if (server._places.End(call))
+            {
+                _ = server.EndSubscription(
+                    (call, server._core.NotifyingSeriesOf(new ProcedureAddress(header.ServiceId, header.ProcedureId))),
+                    Failure.OfProtocol(ProtocolCode.SessionRequired, ConnectionSessionEnded));
+            }
         }
 
         // a cancel takes away what its call subscribed, established or still in flight

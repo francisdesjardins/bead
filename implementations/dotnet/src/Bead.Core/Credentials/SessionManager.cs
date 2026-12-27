@@ -310,6 +310,7 @@ public sealed class SessionManager<TData> : IDisposable
             }
 
             deleted = stored.Value;
+            stored.Life.End();
             _tokens.Remove(connectionHandle);
             _sessions.Remove(stored.Token);
             StopTimers(connectionHandle);
@@ -499,7 +500,7 @@ public sealed class SessionManager<TData> : IDisposable
             }
 
             // ! a holder of its own, never the one replaced, which is compared below
-            _sessions[token] = new StoredSession(token)
+            _sessions[token] = new StoredSession((token, stored?.Life ?? new SessionLife()))
             {
                 Value = next,
                 Untold = stored?.Untold,
@@ -552,8 +553,9 @@ public sealed class SessionManager<TData> : IDisposable
     }
 
     /// <summary>
-    /// As <see cref="Touch"/>, for a message whose turn is not queued yet: the session it came in, and
-    /// its event's place, which the caller MUST open by <see cref="Tell"/>; none when nobody hears it, or when one still to be told took it in.
+    /// As <see cref="Touch"/>, for a message whose turn is not queued yet: the session it came in, how
+    /// long that session lasts, and its event's place, which the caller MUST open by
+    /// <see cref="Tell"/>; none when nobody hears it, or when one still to be told took it in.
     /// </summary>
     internal Heard Activity(string connectionHandle)
     {
@@ -561,7 +563,18 @@ public sealed class SessionManager<TData> : IDisposable
         {
             var (session, telling) = Stamp(connectionHandle);
 
-            return new Heard { Session = session, Telling = telling };
+            return new Heard { Session = session, Life = StoredOf(connectionHandle)?.Life, Telling = telling };
+        }
+    }
+
+    /// <summary>The session of a connection with how long it lasts, read at once; none when it has none.</summary>
+    internal (Session<TData>? Session, SessionLife? Life) Held(string connectionHandle)
+    {
+        lock (_gate)
+        {
+            var stored = StoredOf(connectionHandle);
+
+            return (stored?.Value, stored?.Life);
         }
     }
 
@@ -959,9 +972,11 @@ public sealed class SessionManager<TData> : IDisposable
 
     // a session held, its token and its timeouts resolved: read and changed under the gate alone, in
     // its place, as a message stamps it
-    private sealed class StoredSession(SessionToken token)
+    private sealed class StoredSession((SessionToken Token, SessionLife Life) held)
     {
-        public SessionToken Token { get; } = token;
+        public SessionToken Token { get; } = held.Token;
+
+        public SessionLife Life { get; } = held.Life;
 
         // the last place taken for its activity, with the instant it moved from
         public (Telling Telling, DateTimeOffset Old)? Untold { get; set; }

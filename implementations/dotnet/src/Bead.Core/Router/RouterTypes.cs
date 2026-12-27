@@ -490,6 +490,9 @@ internal readonly record struct AnswerInfo(AnswerTarget Target, bool IsFailure, 
 {
     /// <summary>What the request it answers presented for its credential's session; none in its connection's session, or in none.</summary>
     public Presented? Presented { get; init; }
+
+    /// <summary>Whether the connection's session its call runs in ended since.</summary>
+    public bool IsSessionEnded { get; init; }
 }
 
 /// <summary>
@@ -595,6 +598,14 @@ internal interface IRouterCorePort
     Task? EventsToldOf(string connectionHandle, int most)
     {
         return null;
+    }
+
+    /// <summary>
+    /// The result of a call whose connection's session ended before it, handed to its transport: what
+    /// it subscribed ends right behind it (spec 13.6).
+    /// </summary>
+    void OnAnsweredPastSession(AnswerTarget target)
+    {
     }
 
     /// <summary>

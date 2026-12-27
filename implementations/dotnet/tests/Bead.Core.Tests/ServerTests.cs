@@ -3079,6 +3079,76 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Equal(["RESULT"], ReadByClient());
     }
 
+    // spec 13.6, 9.0
+    [Fact]
+    public async Task A_call_that_subscribes_in_a_session_a_listener_deletes_as_its_message_comes_is_ended_right_behind_its_answer()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        Server.Sessions.LastActivityChanged += (_) =>
+        {
+            Server.Sessions.Delete(Handle);
+        };
+
+        await Advance(TimeSpan.FromMilliseconds(1));
+        await Deliver(RequestOf(1, ("ticks", true)));
+        await Settle();
+
+        // no tick reaches it
+        await Deliver(RequestOf(3, ("tick", false), "{\"value\":1}"));
+        await Settle();
+
+        Assert.Equal(["RESULT", "FAILURE SessionRequired", "RESULT"], ReadByClient());
+    }
+
+    // spec 13.6
+    [Fact]
+    public async Task A_call_that_would_subscribe_refused_once_its_session_ended_gets_its_failure_alone()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        await Deliver(RequestOf(1, ("ticks", true), "{\"hold\":1,\"fail\":true}"));
+        await Settle();
+        Assert.True(Server.Sessions.Delete(Handle));
+        await Settle();
+        await Deliver(RequestOf(3, ("tick", false), "{\"value\":1}"));
+        await Settle();
+
+        Assert.Equal(["NOTIFICATION", "FAILURE 7", "RESULT"], ReadByClient());
+    }
+
+    // spec 13.6; decision 0045, "Across threads"
+    [Fact]
+    public async Task A_call_that_subscribes_in_a_session_another_thread_ends_before_its_turn_is_ended_right_behind_its_answer()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+
+        using var isDeleted = new ManualResetEventSlim();
+
+        // the message waits for its turn behind this one
+        Server.Router.Post(() =>
+        {
+            isDeleted.Wait(Patience, Cancelled);
+        });
+
+        var deleting = new Thread(() =>
+        {
+            Server.Sessions.Delete(Handle);
+        });
+
+        _transport.Deliver(EnvelopeCodec.WriteEnvelope(RequestOf(1, ("ticks", true))));
+        deleting.Start();
+        deleting.Join();
+        isDeleted.Set();
+        await Settle();
+
+        Assert.Equal(["RESULT", "FAILURE SessionRequired"], ReadByClient());
+    }
+
     // docs/support.md, the row on a session listener that blocks
     [Fact]
     public async Task A_message_s_turn_runs_beside_the_listener_of_its_session_s_activity()
