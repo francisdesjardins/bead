@@ -41,6 +41,8 @@
     <Compile Include="../Shared/SteppingClock.cs" Link="SteppingClock.cs" />
     <!-- the relay a case's lose cuts, as MQTT 5's cases take it -->
     <Compile Include="../Shared/LinkRelay.cs" Link="LinkRelay.cs" />
+    <!-- what stops an adapter a test starts itself -->
+    <Compile Include="../Shared/AdapterEnd.cs" Link="AdapterEnd.cs" />
   </ItemGroup>
 
   <ItemGroup>

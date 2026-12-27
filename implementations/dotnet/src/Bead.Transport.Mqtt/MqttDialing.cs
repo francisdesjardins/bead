@@ -387,89 +387,18 @@ internal sealed class LinkStream(Socket socket, LinkStreamOptions options) : Str
 }
 
 /// <summary>
-/// What every channel over a WebSocket of an adapter is made with: its race's clock, its TLS and
-/// what keeps its closing handshake.
+/// What a channel over a WebSocket is made with: its race's clock, its link's TLS and its close bound.
 /// </summary>
 internal sealed record WebSocketChannelOptions
 {
     /// <summary>The adapter's platform clock, which its race and its close bound run on.</summary>
     public required TimeProvider Platform { get; init; }
 
-    /// <summary>The closing handshakes the adapter's dispose ends and awaits, and their bound.</summary>
-    public required WebSocketClosings Closings { get; init; }
-
-    /// <summary>The adapter's TLS under <c>wss</c>, its options made anew for each channel's handler; none without it.</summary>
-    public TlsCredentials? Tls { get; init; }
-}
-
-/// <summary>
-/// The closing handshakes of an adapter's WebSockets still running, each on its own once its link
-/// ended: the adapter's dispose ends them and awaits them, and one that starts after it starts
-/// ended.
-/// </summary>
-internal sealed class WebSocketClosings(TimeSpan closeTimeout) : IDisposable
-{
-    private readonly Lock _gate = new();
-    private readonly CancellationTokenSource _ending = new();
-    private readonly List<Task> _running = [];
-    private bool _isEnded;
-
     /// <summary>How long a closing handshake lasts at most from its close, or from its broker's that it answered.</summary>
-    public TimeSpan CloseTimeout
-    {
-        get
-        {
-            return closeTimeout;
-        }
-    }
+    public required TimeSpan CloseTimeout { get; init; }
 
-    /// <summary>
-    /// Runs <paramref name="closing"/> under the token that ends it, kept until it ends; once these
-    /// ended, under a token cancelled already.
-    /// </summary>
-    public Task Run(Func<CancellationToken, Task> closing)
-    {
-        lock (_gate)
-        {
-            if (_isEnded)
-            {
-                return closing(new CancellationToken(canceled: true));
-            }
-
-            _running.RemoveAll((running) =>
-            {
-                return running.IsCompleted;
-            });
-
-            var started = closing(_ending.Token);
-
-            _running.Add(started);
-
-            return started;
-        }
-    }
-
-    /// <summary>Ends every closing handshake still running, and awaits them.</summary>
-    public async Task EndAsync()
-    {
-        Task[] running;
-
-        lock (_gate)
-        {
-            _isEnded = true;
-            running = [.. _running];
-            _running.Clear();
-        }
-
-        await _ending.CancelAsync().ConfigureAwait(false);
-        await Task.WhenAll(running).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
-    public void Dispose()
-    {
-        _ending.Dispose();
-    }
+    /// <summary>Its link's TLS under <c>wss</c>, its options made anew for its handler; none without it.</summary>
+    public TlsCredentials? Tls { get; init; }
 }
 
 /// <summary>
@@ -850,18 +779,14 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
 
             var stop = _isDisconnectWent ? _stop : CancellationToken.None;
 
-            return _closing = settings.Closings.Run((ending) =>
-            {
-                return Closing(wire, (ending, stop));
-            });
+            return _closing = Closing(wire, stop);
         }
     }
 
     // its closing handshake (RFC 6455 §7.1.1): its close of 1000 where none went, its broker's frames
     // read and dropped to its broker's close, its writing then ended over ws, and its connection read
-    // to its end; within the close bound, the adapter's dispose and, once its DISCONNECT went, its
-    // stop's bound
-    private async Task Closing(WebSocketWire wire, (CancellationToken Ending, CancellationToken Stop) bounds)
+    // to its end; within the close bound and, once its DISCONNECT went, its stop's bound
+    private async Task Closing(WebSocketWire wire, CancellationToken stop)
     {
         // ! on its own, never under the gate of what handed it its socket
         await Task.Yield();
@@ -871,8 +796,8 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
 
         try
         {
-            // ! its close under every bound too: a write that blocks would hold the adapter's dispose
-            using var bounded = CancellationTokenSource.CreateLinkedTokenSource(Bound().Token, bounds.Ending, bounds.Stop);
+            // ! its close under both bounds too: a write that blocks would hold its connection open
+            using var bounded = CancellationTokenSource.CreateLinkedTokenSource(Bound().Token, stop);
 
             if (socket.State == WebSocketState.Open)
             {
@@ -921,7 +846,7 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
         }
         catch (Exception reason) when (reason is OperationCanceledException or IOException or WebSocketException or SocketException or ObjectDisposedException)
         {
-            // its bound spent, the adapter disposed, its stop's bound spent, or its connection ended
+            // its bound or its stop's spent, or its connection ended
         }
         finally
         {
@@ -962,7 +887,7 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
     {
         lock (_gate)
         {
-            return _bound ??= new CancellationTokenSource(settings.Closings.CloseTimeout, settings.Platform);
+            return _bound ??= new CancellationTokenSource(settings.CloseTimeout, settings.Platform);
         }
     }
 

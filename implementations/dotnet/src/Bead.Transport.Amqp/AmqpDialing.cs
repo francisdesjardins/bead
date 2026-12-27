@@ -17,6 +17,9 @@ internal sealed class RacingTransportProvider : TransportProvider
     // the platform's clock its adapter holds, which its race runs on
     private readonly TimeProvider _platform;
     private readonly CancellationToken _cancellationToken;
+    private readonly Lock _gate = new();
+    private Stream? _stream;
+    private bool _isLetGo;
 
     /// <summary>
     /// A provider of <c>AMQP</c> and <c>AMQPS</c>, its race on <paramref name="platform"/>, its
@@ -62,6 +65,12 @@ internal sealed class RacingTransportProvider : TransportProvider
                 }, _cancellationToken);
             }
 
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_isLetGo, this);
+                _stream = stream;
+            }
+
             return new StreamTransport(stream);
         }
         catch
@@ -70,6 +79,23 @@ internal sealed class RacingTransportProvider : TransportProvider
 
             throw;
         }
+    }
+
+    /// <summary>
+    /// Ends the connection it made, or the one it still makes: its library ends one only at its
+    /// peer's CLOSE, and never one whose OPEN did not come.
+    /// </summary>
+    public void LetGo()
+    {
+        Stream? stream;
+
+        lock (_gate)
+        {
+            _isLetGo = true;
+            stream = _stream;
+        }
+
+        stream?.Dispose();
     }
 
     // a link's bytes over its stream, as the library's own transport reads and writes its socket

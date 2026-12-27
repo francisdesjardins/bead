@@ -956,11 +956,10 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
     /// <summary>
     /// Stops it, then ends it for good (spec 15.21; decision 0003): its listeners on its adapter let
-    /// go of, its adapter the application's to dispose. Its start, and a client's connect or
-    /// reconnection or a server's start over it, made after it, is its application's misuse, an
-    /// <see cref="ObjectDisposedException"/>, refused before anything moves; a stop or a dispose
-    /// after it settles with it. An adapter that awaits it from within one of its own calls waits on
-    /// itself.
+    /// go of. Its start, and a client's connect or reconnection or a server's start over it, made
+    /// after it, is its application's misuse, an <see cref="ObjectDisposedException"/>, refused before
+    /// anything moves; a stop or a dispose after it settles with it. An adapter that awaits it from
+    /// within one of its own calls waits on itself.
     /// </summary>
     public async ValueTask DisposeAsync()
     {

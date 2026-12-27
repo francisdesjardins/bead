@@ -1,1 +1,2 @@
 #nullable enable
+*REMOVED*Bead.Transport.Mqtt.MqttBrokerAdapter.DisposeAsync() -> System.Threading.Tasks.ValueTask

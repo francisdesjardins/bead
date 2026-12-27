@@ -27,6 +27,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   options.
 - **Breaking:** a wiring's broker client has no `transport` of its own: it is `client.transport`.
 - **Breaking:** the contract of the generated code is 12. Generate again with this beadc.
+- **Breaking:** on the C# side, `MqttBrokerAdapter` and `AmqpBrokerAdapter` are no longer
+  `IAsyncDisposable`, as on the other sides. Dispose of the participant. Stop an adapter you start
+  yourself.
 - A connect or reconnect made after its client's dispose is refused with `the client is disposed`.
 - On the C# and Rust sides, a call made while its client connects, just before the client's dispose,
   mostly fails unsent, as on the TypeScript side. On the C# side, one made on a client that never
@@ -94,6 +97,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Over MQTT 5, a stop answers no PUBREL read once its DISCONNECT is asked. The C# side wrote a PUBCOMP
   behind that DISCONNECT, and the TypeScript side could end its stop with no DISCONNECT, its will
   published.
+- On the C# side, a broker's adapter given a client certificate lets go of its private key at each
+  link's end. On Windows, disposing of its participant left that key in a file of the user's profile.
+- An AMQP adapter's stop asked again while the first runs settles with it, and a start is refused until
+  then. The C# side asked its broker to delete its inbox a second time. The TypeScript side settled the
+  second stop, and opened a new link, while its broker still deleted that inbox.
+- On the C# side, the connection of an AMQP 1.0 link ends with its start when its broker never answers,
+  and 5 seconds after its link at most when its CLOSE is unanswered. The first stayed open for good, the
+  second for twice the `IdleTimeout`.
+- On the C# side, a broker adapter whose `Down` listener throws lets go of its link's private key and
+  client all the same.
 
 ## [0.20.0] - 2026-12-26
 
