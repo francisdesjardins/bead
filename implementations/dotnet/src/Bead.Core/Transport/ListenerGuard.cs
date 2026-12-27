@@ -13,6 +13,14 @@ namespace Bead;
 /// </summary>
 internal sealed class ListenerGuard(Action<Exception, string?> report)
 {
+    /// <summary>
+    /// The guard of an owner that has no error event to report a throw by, an adapter telling its
+    /// link's down: what a listener throws is dropped, and each listener after it is told all the same.
+    /// </summary>
+    public static ListenerGuard Dropping { get; } = new((_, _) =>
+    {
+    });
+
     /// <summary>Tells each of <paramref name="listeners"/> of an event that carries nothing, a client's reconnection, each within its guard.</summary>
     public void Tell(Action? listeners)
     {

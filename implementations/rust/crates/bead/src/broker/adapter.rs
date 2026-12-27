@@ -269,7 +269,38 @@ impl BrokerError {
             source: Some(source),
         }
     }
+
+    /// What a subscription failed by where its broker's own word failed it (spec 15.21).
+    pub(crate) fn subscription_refusal(&self) -> Option<&SubscriptionRefusal> {
+        match self {
+            Self::Failed {
+                source: Some(source),
+                ..
+            } => source.downcast_ref(),
+            Self::Failed { source: None, .. } | Self::Refused(_) => None,
+        }
+    }
 }
+
+/// What an adapter gives as the source of a subscription's failure that its broker refused by its
+/// own word, whatever its link became since: its participant tells it from a bound passed or a link
+/// ended, which a later link asks again (spec 15.21).
+#[derive(Debug, Clone)]
+pub(crate) struct SubscriptionRefusal {
+    /// Its broker's word.
+    pub(crate) word: String,
+    /// The link whose end refused it, by its adapter's own number, which each refusal of that end
+    /// shares; none where its own answer did.
+    pub(crate) ending: Option<u64>,
+}
+
+impl fmt::Display for SubscriptionRefusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "its broker's {}", self.word)
+    }
+}
+
+impl Error for SubscriptionRefusal {}
 
 /// An adapter's refusal of a publication to a topic that is not of tokens, naming no topic, as
 /// spec 15.28 refuses one past its broker's bound (spec 15.24).

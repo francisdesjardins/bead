@@ -865,7 +865,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     }
 
     if (wasUp) {
-      emitter.emit('down', { isTakenOver: false });
+      // ! each within a guard: its participant hears its loss though a listener ahead of it throws
+      emitter.emitEach('down', { onError: noop, params: [{ isTakenOver: false }] });
     }
   };
 

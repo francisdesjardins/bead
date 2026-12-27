@@ -716,6 +716,9 @@ its adapter says so: once its broker acknowledged it, or at once where its adapt
 go at once (`spec.md` 15.24, 15.33, 15.34). A name held as the link connects is told as that link
 tells `up`, just before it, in the order its broker acknowledged them: a link lost, taken over or
 stopped before its `up` tells none of its names, and a name let go before it is told nothing. A
+server's start that links its participant asks its names once that link tells `up` (`spec.md`
+15.21), so each is told after that `up`, as its broker acknowledges it; one whose link was lost
+before its broker answered is told as the next link tells `up`, just before it. A
 listener that comes as the link connects hears, just before its `up`, every name held as that link
 connects, those its broker acknowledged before the listener came among them, and no let-go of a name
 it was not told held. Read by pull (13.8), the names held include it from its broker's
@@ -762,7 +765,8 @@ filters what it receives, as 0013's call listener does; there is no per-kind sel
 source.
 
 13.10. Twin tests hold each event and verdict, a takeover and no later transition, a link lost with
-the ordinals it ends and restored as another incarnation, the names held as the link connects told
+the ordinals it ends and restored as another incarnation, a server's start that links its
+participant, its names told after that link's `up`, the names held as the link connects told
 just before its `up`, in the order its broker acknowledged them, reversed from the order asked, the
 pull reading each from its acknowledgement, a listener that came meanwhile hearing them all, none
 told of a link lost before its `up` and a name let go before it told nothing, a reconnection a stop

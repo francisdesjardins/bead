@@ -1226,6 +1226,27 @@ test.describe('createAmqpBrokerAdapter', () => {
     await adapter.stop();
   });
 
+  test('tells its down to each of its listeners though one throws, its participant linked again (spec 15.24)', async () => {
+    const adapter = adapterOf(script);
+
+    adapter.on('down', () => {
+      throw new Error('a listener that throws');
+    });
+
+    const participant = createBrokerParticipant({ adapter, heartbeat: Infinity });
+    const starting = participant.start();
+    const first = await script.link();
+
+    await starting;
+    first.cut();
+    await script.link();
+    await until(() => {
+      return participant.isLinked;
+    });
+    expect([participant.isLinked, adapter.isLinked]).toEqual([true, true]);
+    await participant.stop();
+  });
+
   test('fails its start on a declaration answered other than 200 or 201, naming it, and while another connection of its id holds the inbox, its participant linking once it is let go (spec 15.33)', async () => {
     const adapter = adapterOf(script);
     const { downs } = heardOf(adapter);
@@ -2408,11 +2429,14 @@ test.describe('createAmqpBrokerAdapter', () => {
           states.push(String(event.state));
         }
       });
-      participant.on('error', (error) => {
+
+      const server = participant.server({ names: ['alpha', 'beta'] });
+
+      server.on('error', (error) => {
         reported.push(error.message);
       });
 
-      const starting = participant.server({ names: ['alpha', 'beta'] }).start();
+      const starting = server.start();
       const first = await script.link();
 
       await starting;

@@ -45,6 +45,46 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A service keeps a resolver once its server accepts it. A Rust server's router gives a
   transport panic from its own dispose, and the server tells any session end it hears while
   taking its listeners off the transport.
+- On the C# and Rust sides, a server's start that links its broker participant asks its names once
+  the link is up, as on the TypeScript side. A name its broker refuses fails that start alone. It
+  failed every start under way and ended the link. A link lost before its broker answered fails no
+  start.
+- A server's start whose name its broker refuses fails on every side when that broker ends the link
+  as well, as RabbitMQ does over MQTT 5 unless it is set to keep it. It could settle started,
+  serving nobody. Over MQTT 5, a DISCONNECT of 0x87 refuses each name whose SUBACK has not come,
+  unless a publication sent before its SUBSCRIBE, or the request the last answer refused, may be what
+  it refuses. It asks of the broker that it answer a SUBSCRIBE before it ends the link for a packet
+  sent behind it.
+- A broker participant whose reconnection brought a link that is lost before its `up`, or within a
+  second of it, waits before it links again: a second, or its fixed delay where that is longer. A
+  broker that ended each link was linked again without a wait. A participant's `tap` is told that
+  wait as attempt 0, so one that counts on a number from 1 has a 0 to take: what it throws ends the
+  reconnection. A `delay` that is a function is not asked for that wait, and is given no previous
+  delay at the next attempt that fails. Such a link is not counted by `maximumAttempts`, which
+  bounds the attempts in a row that brought no link. A loss before `up` was counted, and ended a
+  participant whose broker refused one of its names.
+- A participant that starts again after a stop sends each RESET that stop left once the name the
+  connection had opened to is held, where a server that starts is asking it, so a client that
+  connects again at its RESET finds the name served.
+- On the TypeScript side, a name its broker refuses as a participant links again is reported by the
+  server transport that has it, no longer by the participant and its other transports.
+- The spec asks a deployment's MQTT 5 broker to keep the link as it refuses a subscription or a
+  publication (spec 15.31). The matrix gives the setting of each broker measured.
+
+### Fixed
+
+- On the C# side, over MQTT 5 and AMQP 1.0, a server's start made as its broker closes the link no
+  longer fails. Its names are asked at the next link.
+- On the C# side, a stop called once an MQTT 5 broker's CONNACK is read sends its DISCONNECT, so that
+  broker publishes no will.
+- On the C# side, over MQTT 5 and AMQP 1.0, a broker participant stopped and started again while its
+  adapter still tells the loss of its last link stays linked. It could stay down with nothing
+  reported, or fail that start. Its stop waits until that loss was told, `ConnectTimeout` at the most.
+- On the TypeScript and C# sides, a listener of an adapter's down that throws no longer keeps it from
+  the listeners behind it, a broker participant among them, which believed itself linked. What it
+  throws is dropped, as on the Rust side.
+- On the TypeScript side, a name refused as its group returns under `maximumConnections` is told as a
+  `report` on the participant's trace.
 
 ## [0.21.0] - 2026-12-27
 

@@ -565,7 +565,8 @@ pub struct TransportClientReconnectOptions {
     /// What cancels it, read before each attempt and during each wait: a transport client's attempt
     /// under way is handed it, a broker participant's is not cut short.
     pub signal: Option<CancellationToken>,
-    /// Hears each delay as it is armed, and the attempt it follows.
+    /// Hears each delay as it is armed, and the attempt it follows: 0 for a broker participant's
+    /// wait behind a link lost too soon.
     pub tap: Option<Arc<dyn Fn(Duration, u32) + Send + Sync>>,
 }
 
@@ -850,6 +851,9 @@ pub(crate) fn panicked_of(
 /// What a reconnection that its signal cancelled says.
 pub(crate) const RECONNECTION_CANCELLED: &str = "the reconnection was cancelled";
 
+/// What a link lasts not to be lost too soon, and the least waited behind one that was.
+pub(crate) const SOONEST: Duration = Duration::from_secs(1);
+
 /// What a connect that its signal gave up on says.
 pub(crate) const CONNECT_CANCELLED: &str = "the connect was cancelled";
 
@@ -1036,6 +1040,14 @@ pub(crate) fn joined(
     (joined, watching)
 }
 
+/// What an attempt of a reconnection opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Opened {
+    Kept,
+    /// Lost at once: no attempt that failed, and none that ends the reconnection.
+    Lost,
+}
+
 /// A reconnection's attempts, on `clock`, as `options` says: the first at once, each next one after
 /// its delay, at a delay of 0 in a later turn of its runtime, never within the one its last failed
 /// in, each made by `attempt`, given the reconnection's signal, which is read before each. It
@@ -1047,21 +1059,41 @@ pub(crate) fn joined(
 ///
 /// As above.
 pub(crate) async fn attempting<A, F>(
-    (clock, options): (&SharedClock, &TransportClientReconnectOptions),
+    reconnection: (&SharedClock, &TransportClientReconnectOptions),
     mut attempt: A,
 ) -> Result<(), TransportError>
 where
     A: FnMut(Option<CancellationToken>) -> F,
     F: Future<Output = Result<(), TransportError>>,
 {
-    let delay = options
-        .delay
-        .clone()
-        .unwrap_or(TransportClientReconnectDelay::Fixed(RECONNECT_DELAY));
+    attempting_after((reconnection, false), |signal| {
+        let opening = attempt(signal);
+
+        async move { opening.await.map(|()| Opened::Kept) }
+    })
+    .await
+}
+
+/// As [`attempting`], for an attempt that may tell what it opened lost, and saying whether what it
+/// connects anew was lost too soon. Neither is an attempt that failed: their count and their delays
+/// begin anew, the delay's resolver is not asked for it, and the wait behind it is the fixed delay, a
+/// second at the least, told to the tap as attempt 0.
+///
+/// # Errors
+///
+/// As [`attempting`].
+pub(crate) async fn attempting_after<A, F>(
+    ((clock, options), mut is_lost): ((&SharedClock, &TransportClientReconnectOptions), bool),
+    mut attempt: A,
+) -> Result<(), TransportError>
+where
+    A: FnMut(Option<CancellationToken>) -> F,
+    F: Future<Output = Result<Opened, TransportError>>,
+{
     let maximum_attempts = options.maximum_attempts.unwrap_or(RECONNECT_ATTEMPTS);
-    let signal = options.signal.clone();
+    let signal = &options.signal;
     let is_cancelled = || signal.as_ref().is_some_and(CancellationToken::is_cancelled);
-    let mut previous: Option<Duration> = None;
+    let mut previous = None;
     let mut number = 0_u32;
 
     loop {
@@ -1070,91 +1102,136 @@ where
             return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
         }
 
-        number = number.saturating_add(1);
+        let opened = if is_lost {
+            Ok(Opened::Lost)
+        } else {
+            attempt(signal.clone()).await
+        };
 
-        match attempt(signal.clone()).await {
-            Ok(()) => return Ok(()),
-            Err(reason) => {
-                if is_cancelled() {
-                    return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
-                }
-
-                // a misuse an attempt met, the next would meet again
-                if matches!(reason, TransportError::Refused(_)) {
-                    return Err(reason);
-                }
-
-                if number >= maximum_attempts {
-                    return Err(TransportError::Reconnect(ReconnectError::new(
-                        maximum_attempts,
-                        Some(Arc::new(reason)),
-                    )));
-                }
-            }
+        if matches!(opened, Ok(Opened::Kept)) {
+            return Ok(());
         }
 
-        let next = match &delay {
-            TransportClientReconnectDelay::Fixed(delay) => *delay,
-            TransportClientReconnectDelay::Resolver(delay_of) => {
-                // * what it panicked with alone, as the other sides report what it throws
-                caught(("a reconnection's delay", || delay_of(previous, number))).map_err(
-                    |panicked| TransportError::Refused(ProgrammerError::new(panicked.message())),
-                )?
-            }
-        };
-        // held before tap hears it: 0 arms none, and never would wait for ever
-        let next = hold_delay("a delay", next)?;
-        // armed before tap is told, so whoever moves the clock once told moves it past the wait;
-        // none at 0, which takes a turn of its runtime once told instead
-        let armed = (!next.is_zero())
-            .then(|| {
-                let (woken, wait) = oneshot::channel::<()>();
-                let mut woken = Some(woken);
-                let timer = clock.arm(
-                    Schedule::Once(next),
-                    Box::new(move || {
-                        if let Some(woken) = woken.take() {
-                            woken.send(()).ok();
-                        }
-                    }),
-                );
-
-                timer.map(|timer| (timer, wait))
-            })
-            .transpose()?;
-
-        if let Some(tap) = &options.tap
-            && let Err(panicked) = caught(("a reconnection's tap", || tap(next, number)))
-        {
-            if let Some((timer, _wait)) = &armed {
-                timer.cancel();
-            }
-
-            return Err(TransportError::Refused(ProgrammerError::new(
-                panicked.message(),
-            )));
-        }
-
-        previous = Some(next);
-
-        // * at 0, a turn of its runtime between two attempts, never none: an attempt refused at once
-        // would otherwise run the reconnection within one poll, broken by tokio's budget alone
-        let Some((timer, wait)) = armed else {
-            platform::yield_now().await;
-
-            continue;
-        };
-        let is_woken = match &signal {
-            Some(signal) => !first_of((signal.cancelled(), wait)).await,
-            None => wait.await.is_ok(),
-        };
-
-        if !is_woken {
-            timer.cancel();
-
+        if is_cancelled() {
             return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
         }
+
+        is_lost = false;
+
+        let next = if let Err(reason) = opened {
+            number = number.saturating_add(1);
+
+            // a misuse an attempt met, the next would meet again
+            if matches!(reason, TransportError::Refused(_)) {
+                return Err(reason);
+            }
+
+            if number >= maximum_attempts {
+                return Err(TransportError::Reconnect(ReconnectError::new(
+                    maximum_attempts,
+                    Some(Arc::new(reason)),
+                )));
+            }
+
+            delay_after((previous, number), options)?
+        } else {
+            number = 0;
+            delay_again(options)?
+        };
+
+        waited((clock, options), (next, number)).await?;
+        // * a resolver hears no previous delay before the first attempt that failed
+        previous = (number > 0).then_some(next);
     }
+}
+
+// ! the delay behind what was lost too soon, a second at the least: at a delay of 0, a broker that
+// ends each link would be linked again without a pause
+fn delay_again(options: &TransportClientReconnectOptions) -> Result<Duration, TransportError> {
+    let again = match &options.delay {
+        None => RECONNECT_DELAY,
+        Some(TransportClientReconnectDelay::Fixed(delay)) => hold_delay("a delay", *delay)?,
+        Some(TransportClientReconnectDelay::Resolver(_)) => SOONEST,
+    };
+
+    Ok(again.max(SOONEST))
+}
+
+// the delay after an attempt that failed, held before its tap hears it: 0 arms none, and never
+// would wait for ever
+fn delay_after(
+    (previous, number): (Option<Duration>, u32),
+    options: &TransportClientReconnectOptions,
+) -> Result<Duration, TransportError> {
+    let next = match &options.delay {
+        None => RECONNECT_DELAY,
+        Some(TransportClientReconnectDelay::Fixed(delay)) => *delay,
+        Some(TransportClientReconnectDelay::Resolver(delay_of)) => {
+            // * what it panicked with alone, as the other sides report what it throws
+            caught(("a reconnection's delay", || delay_of(previous, number))).map_err(
+                |panicked| TransportError::Refused(ProgrammerError::new(panicked.message())),
+            )?
+        }
+    };
+
+    Ok(hold_delay("a delay", next)?)
+}
+
+// a reconnection's wait after its attempt of `number`, its tap told; cancelled once its signal is
+async fn waited(
+    (clock, options): (&SharedClock, &TransportClientReconnectOptions),
+    (next, number): (Duration, u32),
+) -> Result<(), TransportError> {
+    // armed before tap is told, so whoever moves the clock once told moves it past the wait; none
+    // at 0, which takes a turn of its runtime once told instead
+    let armed = (!next.is_zero())
+        .then(|| {
+            let (woken, wait) = oneshot::channel::<()>();
+            let mut woken = Some(woken);
+            let timer = clock.arm(
+                Schedule::Once(next),
+                Box::new(move || {
+                    if let Some(woken) = woken.take() {
+                        woken.send(()).ok();
+                    }
+                }),
+            );
+
+            timer.map(|timer| (timer, wait))
+        })
+        .transpose()?;
+
+    if let Some(tap) = &options.tap
+        && let Err(panicked) = caught(("a reconnection's tap", || tap(next, number)))
+    {
+        if let Some((timer, _wait)) = &armed {
+            timer.cancel();
+        }
+
+        return Err(TransportError::Refused(ProgrammerError::new(
+            panicked.message(),
+        )));
+    }
+
+    // * at 0, a turn of its runtime between two attempts, never none: an attempt refused at once
+    // would otherwise run the reconnection within one poll, broken by tokio's budget alone
+    let Some((timer, wait)) = armed else {
+        platform::yield_now().await;
+
+        return Ok(());
+    };
+    let is_woken = match &options.signal {
+        Some(signal) => !first_of((signal.cancelled(), wait)).await,
+        None => wait.await.is_ok(),
+    };
+
+    if is_woken {
+        return Ok(());
+    }
+
+    timer.cancel();
+
+    Err(TransportError::cancelled(RECONNECTION_CANCELLED))
 }
 
 /// What a reconnection asks of its client.

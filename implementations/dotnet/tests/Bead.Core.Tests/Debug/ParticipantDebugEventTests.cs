@@ -96,13 +96,13 @@ public sealed class ParticipantDebugEventTests
     public async Task Orders_a_served_name_against_link_up_on_a_server_start_and_a_participant_restart()
     {
         await using var pair = await TracePair.Of();
-        Assert.Equal(["held", "up"], TransitionSteps(pair.ServerEvents));
+        Assert.Equal(["up", "held"], TransitionSteps(pair.ServerEvents));
         await pair.Server.Stop();
         await pair.ServerParticipant.Stop();
         var from = pair.ServerEvents.Count;
         await pair.Server.Start();
         await pair.Scheduler.WhenIdle();
-        Assert.Equal(["held", "up"], TransitionSteps(pair.ServerEvents.Skip(from)));
+        Assert.Equal(["up", "held"], TransitionSteps(pair.ServerEvents.Skip(from)));
         await pair.ServerParticipant.Stop();
         from = pair.ServerEvents.Count;
         await pair.ServerParticipant.Start();

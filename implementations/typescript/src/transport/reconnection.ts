@@ -19,6 +19,8 @@ export interface IReconnection {
   /** The clock its waits run on. */
   clock: IClock;
   delay: TransportClientReconnectDelay;
+  /** Whether what it connects anew was lost too soon: it waits first, as after an attempt that answers `false`. */
+  isLost?: boolean | undefined;
   maximumAttempts: number;
   signal?: AbortSignal | undefined;
   tap?: TransportClientReconnectTapCallback | undefined;
@@ -28,6 +30,9 @@ export interface IReconnection {
 
 /** What a reconnection its signal ended rejects with, as the C# side words it. */
 export const RECONNECTION_CANCELLED = 'the reconnection was cancelled';
+
+/** What a link lasts not to be lost too soon, and the least waited behind one that was, in milliseconds. */
+export const SOONEST = 1_000;
 
 // helpers
 
@@ -67,6 +72,10 @@ export const assertHeldReconnection = (options: {
  * attempt met, which the next would meet again, or that its delay's function threw or answered out
  * of bounds; and with what `tap` throws, as it is.
  *
+ * An attempt that answers `false` opened what was lost at once. It is none of the attempts that
+ * failed: their count and their delays begin anew, the delay's function is not asked for it, and the
+ * wait behind it is the fixed delay, a second at the least, told to `tap` as attempt 0.
+ *
  * @example
  * await attemptReconnection(
  *   (signal) => {
@@ -76,25 +85,30 @@ export const assertHeldReconnection = (options: {
  * );
  */
 export const attemptReconnection = async (
-  attempt: (signal: AbortSignal | undefined) => Promise<void>,
-  { clock, delay, maximumAttempts, signal, tap }: IReconnection
+  attempt: (signal: AbortSignal | undefined) => Promise<boolean | void>,
+  { clock, delay, isLost: wasLost = false, maximumAttempts, signal, tap }: IReconnection
 ): Promise<void> => {
   // read afresh at each call: an attempt, a tap or a wait may abort it
   const isAborted = (): boolean => {
     return signal?.aborted === true;
   };
   let previousDelay: number | undefined;
+  let isLost = wasLost;
 
-  for (let number = 1; ; number += 1) {
+  for (let number = isLost ? 0 : 1; ; number += 1) {
     // * read before each attempt, the first included
     if (signal !== undefined && isAborted()) {
       throw reconnectionCancelOf(signal);
     }
 
     try {
-      await attempt(signal);
+      isLost ||= (await attempt(signal)) === false;
 
-      return;
+      if (!isLost) {
+        return;
+      }
+
+      number = 0;
     } catch (reason) {
       if (signal !== undefined && isAborted()) {
         throw reconnectionCancelOf(signal);
@@ -112,10 +126,20 @@ export const attemptReconnection = async (
 
     let nextDelay: number;
 
-    try {
-      nextDelay = typeof delay === 'function' ? delay(previousDelay, number) : delay;
-    } catch (reason) {
-      throw wrapReason(ProgrammerError, reason);
+    if (isLost) {
+      if (signal !== undefined && isAborted()) {
+        throw reconnectionCancelOf(signal);
+      }
+
+      // ! a second at the least: at a delay of 0, a broker that ends each link would be linked again
+      // without a pause
+      nextDelay = Math.max(SOONEST, typeof delay === 'function' ? 0 : delay);
+    } else {
+      try {
+        nextDelay = typeof delay === 'function' ? delay(previousDelay, number) : delay;
+      } catch (reason) {
+        throw wrapReason(ProgrammerError, reason);
+      }
     }
 
     // held before "tap" hears it: 0 arms none, and never would wait for ever
@@ -148,7 +172,9 @@ export const attemptReconnection = async (
       throw reason;
     }
 
-    previousDelay = nextDelay;
+    // * a function hears no previous delay before the first attempt that failed
+    previousDelay = isLost ? undefined : nextDelay;
+    isLost = false;
 
     try {
       // * at 0, a task of the event loop, never a microtask: an attempt refused at once would

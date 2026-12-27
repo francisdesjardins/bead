@@ -71,6 +71,9 @@ internal static class MqttPackets
     /// <summary>MQTT 5.0 §3.14.2.1: a DISCONNECT's Reason Code as another link of its Client Identifier took it over.</summary>
     public const int SessionTakenOver = 0x8E;
 
+    /// <summary>MQTT 5.0 §3.14.2.1: a DISCONNECT's Reason Code as a request is not authorized.</summary>
+    public const int NotAuthorized = 0x87;
+
     // ! the tables of MQTT 5.0, code for code, which spec/vectors.json's mqttAcknowledgementCodes
     // holds: PUBACK §3.4.2.1, SUBACK §3.9.3 Table 3-8, UNSUBACK §3.11.3 Table 3-9
     private static readonly HashSet<int> PubAckCodes = [0x00, 0x10, 0x80, 0x83, 0x87, 0x90, 0x91, 0x97, 0x99];

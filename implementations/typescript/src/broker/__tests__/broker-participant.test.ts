@@ -34,7 +34,7 @@ import type {
   IBrokerAdapter,
   IBrokerMessage,
 } from '../../transport/types';
-import { createTestClock, trapUncaught } from '../../transport/__tests__/fixtures';
+import { createTestClock, delaysOn, trapUncaught } from '../../transport/__tests__/fixtures';
 import { createMqttScript, type IScriptedLink } from '../../mqtt/__tests__/script';
 import {
   askedOf,
@@ -97,10 +97,12 @@ const startsIn = (log: string[]): number => {
 };
 
 /** What `participant` reports, each kept whole, its `cause` among it. */
-const hearing = (participant: ReturnType<typeof createBrokerParticipant>): Error[] => {
+const hearing = (heard: {
+  on(event: 'error', listener: (error: Error) => void): unknown;
+}): Error[] => {
   const reported: Error[] = [];
 
-  participant.on('error', (error) => {
+  heard.on('error', (error) => {
     reported.push(error);
   });
 
@@ -1069,6 +1071,7 @@ const linkingOf = async (
   const seam = control.wrap(adapter);
   const calls: string[] = [];
   const inbox = { grants: [] as (() => void)[], isHolding: false };
+  const starts = { isRefused: false };
   const logged = Object.assign(Object.create(seam) as IBrokerAdapter, {
     publish: (publication: Parameters<IBrokerAdapter['publish']>[0]) => {
       const read = readParcel(publication.payload);
@@ -1078,6 +1081,11 @@ const linkingOf = async (
       }
 
       return seam.publish(publication);
+    },
+    start: (startOptions?: Parameters<IBrokerAdapter['start']>[0]) => {
+      return starts.isRefused
+        ? Promise.reject(new GenericError('its broker is away'))
+        : seam.start(startOptions);
     },
     stop: () => {
       calls.push('stop');
@@ -1154,7 +1162,27 @@ const linkingOf = async (
   });
   await server.start();
 
-  return { adapter, broker, calls, clock, inbox, links, participant, reported, server, told };
+  return {
+    adapter,
+    broker,
+    calls,
+    clock,
+    inbox,
+    links,
+    participant,
+    reported,
+    server,
+    starts,
+    told,
+  };
+};
+
+/** Lets pass the second `linking`'s participant waits behind a link lost before its up. */
+const passed = async ({ clock }: Awaited<ReturnType<typeof linkingOf>>): Promise<void> => {
+  await until(() => {
+    return delaysOn(clock).includes(1_000);
+  }, 'its wait behind a link lost before its up');
+  await clock.tickAsync(1_000);
 };
 
 /** A participant `id`'s over `linking`'s broker and clock, with `count` client transports of it. */
@@ -5288,9 +5316,12 @@ test.describe('broker participant', () => {
       },
     });
     const participant = createBrokerParticipant({ adapter: refusing, reconnect: { delay: 0 } });
-    const reported = hearing(participant);
+    const server = participant.server({ names: ['interop'] });
+    const other = participant.server({ names: ['echo'] });
+    const reported = hearing(server);
+    const elsewhere = [participant, other].map(hearing);
 
-    await participant.server({ names: ['interop'] }).start();
+    await server.start();
     expect([...participant.names], 'served').toEqual(['interop']);
     inner.lose();
     await until(() => {
@@ -5299,6 +5330,7 @@ test.describe('broker participant', () => {
     expect(wordsOf(reported), 'reported').toEqual([
       'the name interop is not served: its broker refused the subscription to bead/s/interop: 0x87',
     ]);
+    expect(elsewhere, 'by its own server alone').toEqual([[], []]);
     expect([participant.isLinked, [...participant.names]], 'linked, unheld').toEqual([true, []]);
     await participant.stop();
   });
@@ -5989,6 +6021,7 @@ test.describe('broker participant', () => {
       try {
         await controlled.server.stop();
 
+        const reported = hearing(controlled.server);
         const from = controlled.told.length;
         const mark = asked.length;
 
@@ -6020,7 +6053,7 @@ test.describe('broker participant', () => {
 
         if (isGranted) {
           expect(holdingOf(controlled)).toEqual({ gauge: 1, names: ['interop'] });
-          expect(controlled.reported).toHaveLength(0);
+          expect(reported).toHaveLength(0);
           expect(controlled.told.slice(from)).toEqual(['link down', 'interop held', 'link up']);
 
           const peer = await connectedOf(controlled.broker, 'client');
@@ -6028,7 +6061,8 @@ test.describe('broker participant', () => {
           await peer.participant.stop();
         } else {
           expect(holdingOf(controlled)).toEqual({ gauge: 0, names: [] });
-          expect(controlled.reported).toHaveLength(1);
+          expect(reported).toHaveLength(1);
+          expect(controlled.reported).toHaveLength(0);
           expect(controlled.told.slice(from)).toEqual(['link down', 'report', 'link up']);
         }
       } finally {
@@ -6302,7 +6336,7 @@ test.describe('broker participant', () => {
 
   // ── a link that connects until up, each OPEN held until then (spec 15.18, 15.21) ──
 
-  test('ends a reconnection bounded to one attempt whose link is lost again as it subscribes its names, telling its link down once and holding no name (spec 15.21)', async () => {
+  test('ends a reconnection bounded to one attempt by one that brings no link, after a link lost again as it subscribes its names, telling its link down once and holding no name (spec 15.21)', async () => {
     const control = createNameControl();
     const linking = await linkingOf(control, { maximumAttempts: 1, names: ['alpha', 'beta'] });
     const { adapter, participant, reported, told } = linking;
@@ -6323,6 +6357,8 @@ test.describe('broker participant', () => {
 
       await idle();
       adapter.lose();
+      linking.starts.isRefused = true;
+      await passed(linking);
       await until(() => {
         return reported.length === 1;
       }, 'its reconnection ended');
@@ -6427,6 +6463,7 @@ test.describe('broker participant', () => {
           return linking.told.includes('rx OPEN client taken');
         }, 'lost: the OPEN taken');
         linking.adapter.lose();
+        await passed(linking);
         await until(() => {
           return control.subscribes.length === 2;
         }, 'lost: its name asked on its next attempt');
@@ -6832,6 +6869,7 @@ test.describe('broker participant', () => {
       const callsFrom = calls.length;
 
       adapter.lose();
+      await passed(linking);
       await until(() => {
         return control.subscribes.length === 4;
       }, 'its names asked on its next attempt');
@@ -7044,7 +7082,7 @@ test.describe('broker participant', () => {
         }, `${end}: its name asked anew`);
 
         const connecting = outcomeOf(
-          clients[0]?.connect({ server: 'interop', timeout: 1_000 }) ??
+          clients[0]?.connect({ server: 'interop', timeout: 2_000 }) ??
             Promise.reject(new Error('no client'))
         );
 
@@ -7056,6 +7094,8 @@ test.describe('broker participant', () => {
           linking.adapter.takeOver();
         } else {
           linking.adapter.lose();
+          linking.starts.isRefused = true;
+          await passed(linking);
         }
 
         await until(() => {
@@ -7070,7 +7110,7 @@ test.describe('broker participant', () => {
         ).toEqual([]);
         expect(connectionsOf(linking).halfOpen, `${end}: forgotten`).toBe(0);
         expect(connecting.isSettled, `${end}: its connect under way`).toBe(false);
-        await linking.clock.tickAsync(1_000);
+        await linking.clock.tickAsync(2_000);
         await idle();
         expect(connecting, `${end}: its connect timed out`).toMatchObject({
           error: { name: 'TimeoutError' },
@@ -7146,6 +7186,7 @@ test.describe('broker participant', () => {
         linking.adapter.lose();
         await idle();
         control.subscribes[0]?.refuse(lost);
+        await passed(linking);
         await until(() => {
           return control.subscribes.length === 2;
         }, 'lost: its name asked on its next attempt');
@@ -7306,7 +7347,6 @@ test.describe('broker participant', () => {
       heartbeat: Infinity,
       reconnect: { delay: 0 },
     });
-    const reported = hearing(participant);
     const told: string[] = [];
 
     participant.on('debug', (event) => {
@@ -7320,6 +7360,7 @@ test.describe('broker participant', () => {
     });
 
     const server = participant.server({ names: ['alpha', 'beta'] });
+    const reported = hearing(server);
     const clientele = createBrokerParticipant({
       adapter: broker.adapter({ id: 'client' }),
       heartbeat: Infinity,
@@ -7475,13 +7516,9 @@ test.describe('broker participant', () => {
       const refusal =
         'the name b is not served: its broker refused the subscription to bead/s/b: no channel left under its channel-max';
 
-      expect(wordsOf(reported), 'b reported once, by its participant').toEqual([refusal]);
-      // ! each server's transport re-emits what its participant reports of its names: that same
-      // report, and no other
-      expect(heard, "its participant's report alone").toEqual([
-        `A ${refusal}`,
-        `S ${refusal}`,
-        `B ${refusal}`,
+      expect([wordsOf(reported), heard], 'b reported once, on B alone').toEqual([
+        [],
+        [`B ${refusal}`],
       ]);
       expect(log.slice(from), 'up without it').toEqual([
         'link down',
@@ -7531,7 +7568,7 @@ test.describe('broker participant', () => {
         return starting.isSettled;
       }, 'S started');
       expect(starting.error, 'S started').toBeUndefined();
-      expect([wordsOf(reported).length, heard.length], 'no report').toEqual([1, 3]);
+      expect([wordsOf(reported).length, heard.length], 'no report').toEqual([0, 1]);
 
       // * leg 4: a capacity of three with a start under way refuses s, after up, and fails S's
       // start alone; its link and A's and B's names kept (support.md)
@@ -7557,7 +7594,7 @@ test.describe('broker participant', () => {
         [participant.isLinked, [...participant.names].toSorted()],
         "linked, A's and B's names held"
       ).toEqual([true, ['a1', 'a2', 'b']]);
-      expect([wordsOf(reported).length, heard.length], 'no report').toEqual([1, 3]);
+      expect([wordsOf(reported).length, heard.length], 'no report').toEqual([0, 1]);
     } finally {
       holding.isHolding = false;
       answerEach([...answers.keys()]);

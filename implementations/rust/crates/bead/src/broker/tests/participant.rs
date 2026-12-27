@@ -5586,8 +5586,7 @@ async fn serves_at_its_next_start_a_name_its_stop_could_not_let_go_asking_its_br
     }
 }
 
-// spec 15.21: the name its broker granted let go of as that start fails, over a link up; a link that
-// start itself started ends with it
+// spec 15.21: the name its broker granted let go of as that start fails, its participant's link kept
 #[tokio::test]
 async fn asks_no_name_of_a_server_whose_start_failed_as_its_participant_links_anew_and_serves_them_all_at_its_next_start()
  {
@@ -5621,11 +5620,7 @@ async fn asks_no_name_of_a_server_whose_start_failed_as_its_participant_links_an
         );
         assert!(failing.await.expect("joined").is_err(), "its start failed");
         until(|| participant.names().is_empty(), "none held").await;
-        assert_eq!(
-            participant.is_linked(),
-            is_linked_first,
-            "its participant's link kept where that start did not start it"
-        );
+        assert!(participant.is_linked(), "its participant's link kept");
 
         // * its participant linked anew: it asks none
         participant.stop().await;
@@ -5646,111 +5641,6 @@ async fn asks_no_name_of_a_server_whose_start_failed_as_its_participant_links_an
         assert_eq!(gauge_of(&server, "names"), Some(2), "each held");
         participant.dispose().await;
     }
-}
-
-// spec 15.21: a link that a server's start started, ended as that start fails
-#[tokio::test]
-async fn holds_no_name_of_a_link_that_a_server_s_refused_start_ended() {
-    let broker = broker();
-    let calling = Arc::new(Calling {
-        holds_names: true,
-        ..Calling::of(adapter_of(&broker, "server"))
-    });
-    let participant = BrokerParticipant::new(
-        Arc::<Calling>::clone(&calling),
-        &BrokerParticipantOptions::default(),
-    )
-    .expect("a participant");
-    let server = participant
-        .server(&BrokerTransportServerOptions::new(["interop", "echo"]))
-        .expect("a server");
-    let steps = stepping(&participant);
-    let reported = reporting(&participant);
-    let failing = crate::testing::spawn(server.start());
-
-    until(|| calling.naming() == 2, "each name asked").await;
-    assert!(calling.grant_name(), "the first granted");
-    until(|| gauge_of(&server, "names") == Some(1), "the first held").await;
-
-    let before = calling.calls().len();
-
-    assert!(
-        calling.refuse_name(BrokerError::failed("its broker refused bead/s/echo: 0x87")),
-        "the second refused"
-    );
-    assert_eq!(
-        failing
-            .await
-            .expect("joined")
-            .map_err(|error| error.to_string())
-            .expect_err("refused"),
-        "its broker refused bead/s/echo: 0x87",
-        "its start fails with that refusal"
-    );
-    assert!(!participant.is_linked(), "the link it started ended");
-    assert_eq!(gauge_of(&server, "names"), Some(0), "none counted");
-    assert!(participant.names().is_empty(), "none held");
-    crate::testing::rest(Duration::from_secs(3)).await;
-    assert_eq!(
-        calls_since(&calling, before),
-        ["stop"],
-        "no unsubscription asked of an adapter already stopped"
-    );
-    assert!(locked(&steps).is_empty(), "no name told held nor let go");
-    assert!(locked(&reported).is_empty(), "nothing reported");
-    participant.dispose().await;
-}
-
-// spec 15.21: its participant's stop called as it links lets go of no name, that stop ending the
-// link; the failure that stop gives the server's start asks no more of the adapter
-#[tokio::test]
-async fn lets_go_of_no_name_as_a_server_s_start_fails_by_its_participant_s_stop_that_stop_ending_the_link()
- {
-    let broker = broker();
-    let calling = Arc::new(Calling {
-        holds_names: true,
-        holds_stops: true,
-        ..Calling::of(adapter_of(&broker, "server"))
-    });
-    let participant = BrokerParticipant::new(
-        Arc::<Calling>::clone(&calling),
-        &BrokerParticipantOptions::default(),
-    )
-    .expect("a participant");
-    let server = participant
-        .server(&BrokerTransportServerOptions::new(["interop", "echo"]))
-        .expect("a server");
-    let reported = reporting(&participant);
-    let failing = crate::testing::spawn(server.start());
-
-    until(|| calling.naming() == 2, "each name asked").await;
-    assert!(calling.grant_name(), "the first granted");
-    until(|| gauge_of(&server, "names") == Some(1), "the first held").await;
-
-    let before = calling.calls().len();
-    let stopping = crate::testing::spawn(participant.stop());
-
-    until(|| calling.stopping() == 1, "its adapter's stop called").await;
-    assert!(calling.grant_name(), "the second answered as it stops");
-    assert_eq!(
-        failing
-            .await
-            .expect("joined")
-            .map_err(|error| error.to_string())
-            .expect_err("stopped"),
-        "the participant server stopped as it started",
-        "its start fails with that stop"
-    );
-    crate::testing::rest(Duration::from_secs(3)).await;
-    assert_eq!(
-        calls_since(&calling, before),
-        ["stop"],
-        "no unsubscription asked"
-    );
-    assert!(calling.release_stop(), "its adapter's stop released");
-    stopping.await.expect("joined");
-    assert_eq!(gauge_of(&server, "names"), Some(0), "none counted");
-    assert!(locked(&reported).is_empty(), "nothing reported");
 }
 
 // spec 15.21
@@ -6621,6 +6511,16 @@ async fn relinking_server(
     (participant, server, told)
 }
 
+// lets pass the second a participant waits behind a link lost before its up
+async fn passed(clock: &SteppingClock) {
+    until(
+        || clock.dues().contains(&Duration::from_secs(1)),
+        "its wait behind a link lost before its up",
+    )
+    .await;
+    clock.advance(Duration::from_secs(1)).await;
+}
+
 fn has_told(told: &Mutex<Vec<String>>, line: &str) -> bool {
     locked(told).iter().any(|told| told == line)
 }
@@ -6636,7 +6536,7 @@ const REFUSED_BUSY: &str = "the server refused the connection: 503 busy";
 
 // spec 15.21
 #[tokio::test]
-async fn ends_a_reconnection_bounded_to_one_attempt_whose_link_is_lost_again_as_it_subscribes_its_names_telling_its_link_down_once_and_holding_no_name()
+async fn ends_a_reconnection_bounded_to_one_attempt_by_one_that_brings_no_link_after_a_link_lost_again_as_it_subscribes_its_names_telling_its_link_down_once_and_holding_no_name()
  {
     let (clock, broker) = stepped();
     let calling = Arc::new(Calling {
@@ -6666,8 +6566,10 @@ async fn ends_a_reconnection_bounded_to_one_attempt_whose_link_is_lost_again_as_
     idle(&participant).await;
     assert!(!connecting.is_finished(), "its connect awaits its link");
 
-    // its link lost again: its one attempt fails, and its reconnection ends
+    // its link lost again, then its broker takes none: its one attempt fails, and its reconnection ends
+    calling.refusing_starts.store(true, Ordering::SeqCst);
     calling.inner.lose();
+    passed(&clock).await;
     until(
         || !locked(&reported).is_empty(),
         "its reconnection's end reported",
@@ -6779,6 +6681,7 @@ async fn holds_an_open_its_broker_hands_it_as_its_participant_subscribes_its_nam
         )
         .await;
         calling.inner.lose();
+        passed(&clock).await;
         until(
             || calling.naming() == 2,
             "b: its next relink's subscription held",
@@ -7322,6 +7225,7 @@ async fn subscribes_again_at_its_next_link_a_name_its_broker_granted_on_a_link_l
     assert!(calling.grant_name(), "alpha granted");
     idle(&participant).await;
     calling.inner.lose();
+    passed(&clock).await;
     until(|| calling.naming() == 3, "its next relink's names asked").await;
 
     // * the lost link's answer of beta first, then both on its next link, in order
@@ -7564,14 +7468,16 @@ async fn bounds_the_opens_it_holds_before_its_participant_s_link_is_up_as_half_o
         .await;
         let reported = reporting(&participant);
         let (client_participant, client) = client_on(&broker, ("client", &clock));
-        let connecting = crate::testing::spawn(client.connect(&within("interop", 1)));
+        let connecting = crate::testing::spawn(client.connect(&within("interop", 3)));
 
         until(|| has_told(&told, "rx OPEN client taken"), "its OPEN heard").await;
 
         if is_taken_over {
             calling.inner.take_over();
         } else {
+            calling.refusing_starts.store(true, Ordering::SeqCst);
             calling.inner.lose();
+            passed(&clock).await;
         }
 
         until(|| !locked(&reported).is_empty(), "its end reported").await;
@@ -7585,12 +7491,8 @@ async fn bounds_the_opens_it_holds_before_its_participant_s_link_is_up_as_half_o
             !connecting.is_finished(),
             "{leg}: its connect awaits its own time"
         );
-        until(
-            || clock.dues().contains(&Duration::from_secs(1)),
-            "its connect's time armed",
-        )
-        .await;
-        clock.advance(Duration::from_secs(1)).await;
+        until(|| !clock.dues().is_empty(), "its connect's time armed").await;
+        clock.advance(Duration::from_secs(3)).await;
 
         let failed = connecting
             .await
@@ -7676,6 +7578,7 @@ async fn keeps_an_open_held_as_its_link_connects_when_its_adapter_fails_a_name_s
         calling.inner.lose();
         idle(&participant).await;
         assert!(calling.refuse_name(lost()), "lost: its name failed");
+        passed(&clock).await;
         until(
             || calling.naming() == 1,
             "lost: its name asked on its next attempt",
@@ -8341,8 +8244,7 @@ async fn asks_every_name_of_its_started_servers_transports_before_awaiting_any_a
         "a1 and a2 held"
     );
 
-    // * leg 3: a start under way's name asked first, alone, and A's and B's only once it settled
-    // (support.md)
+    // * leg 3: a start under way's name asked after up, A's and B's before it
     handing.capacity.store(usize::MAX, Ordering::SeqCst);
     participant.stop().await;
     from = locked(&log).len();
@@ -8350,32 +8252,36 @@ async fn asks_every_name_of_its_started_servers_transports_before_awaiting_any_a
 
     let starting = crate::testing::spawn(under_way.start());
 
-    until(|| handed_since(&log, from).len() == 1, "s handed").await;
+    until(|| handed_since(&log, from).len() == 3, "three names handed").await;
     turned(&participant).await;
-    assert_eq!(handed_since(&log, from), ["handed s"], "s alone, first");
-    handing.answer_each(&["s"]);
-    until(
-        || handed_since(&log, from).len() == 4,
-        "three more names handed",
-    )
-    .await;
     assert_eq!(
         handed_since(&log, from),
-        ["handed s", "handed a1", "handed a2", "handed b"],
-        "then A's and B's, in their order"
+        ["handed a1", "handed a2", "handed b"],
+        "A's and B's, in their order, and no s"
     );
-    handing.answer_each(&["a1", "a2", "b"]);
+
+    for name in ["a1", "a2", "b"] {
+        handing.answer_each(&[name]);
+        until(|| participant.names().contains(name), "held").await;
+    }
+
+    until(|| handed_since(&log, from).len() == 4, "s handed").await;
+    assert_eq!(
+        since(&log, from),
+        [
+            "handed a1",
+            "handed a2",
+            "handed b",
+            "a1 held",
+            "a2 held",
+            "b held",
+            "link up",
+            "handed s"
+        ],
+        "s once up is told"
+    );
+    handing.answer_each(&["s"]);
     starting.await.expect("joined").expect("S started");
-    turned(&participant).await;
-    assert_eq!(under_way.ready_state(), ReadyState::Open, "S started");
-
-    let told = since(&log, from);
-    let at = |line: &str| told.iter().position(|told| told == line);
-
-    assert!(
-        at("link up") > at("handed b"),
-        "up told once every name settled"
-    );
     assert_eq!(
         participant.names(),
         names_of(&["a1", "a2", "b", "s"]),
@@ -8383,25 +8289,21 @@ async fn asks_every_name_of_its_started_servers_transports_before_awaiting_any_a
     );
     assert_eq!(*locked(&reported), [format!("B {REFUSAL}")], "no report");
 
-    // * leg 4: a capacity of three with a start under way refuses B's name, the last in its order,
-    // and its link and S's start are kept
+    // * leg 4: a capacity of three refuses s, after up, and fails S's start alone, its link and
+    // A's and B's names kept
     under_way.stop().await.expect("stopped");
     participant.stop().await;
     handing.holds_names.store(false, Ordering::SeqCst);
     handing.capacity.store(3, Ordering::SeqCst);
-    under_way.start().await.expect("S started");
+    under_way.start().await.expect_err("s refused");
     turned(&participant).await;
-    assert_eq!(
-        *locked(&reported),
-        [format!("B {REFUSAL}"), format!("B {REFUSAL}")],
-        "b refused, reported on B alone"
-    );
-    assert_eq!(under_way.ready_state(), ReadyState::Open, "S started");
+    assert_eq!(*locked(&reported), [format!("B {REFUSAL}")], "no report");
+    assert_eq!(under_way.ready_state(), ReadyState::Closed, "S failed");
     assert!(participant.is_linked(), "its link kept");
     assert_eq!(
         participant.names(),
-        names_of(&["a1", "a2", "s"]),
-        "s, a1 and a2 held"
+        names_of(&["a1", "a2", "b"]),
+        "a1, a2 and b held"
     );
     participant.dispose().await;
 }
