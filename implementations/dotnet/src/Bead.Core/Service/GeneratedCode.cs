@@ -25,8 +25,9 @@ public static class GeneratedCode
     public const bool SupportsVersion8 = true;
 
     /// <summary>
-    /// The runtime carries what a generated service file and a generated <c>BeadWiring.cs</c> need:
-    /// the service layer, its descriptors, its catalogue and its codecs, its options typed by the
+    /// The runtime carries what a generated service file needs, and a generated
+    /// <c>BeadWiring.cs</c>, which names <see cref="SupportsVersion12"/>, the later contract: the
+    /// service layer, its descriptors, its catalogue and its codecs, its options typed by the
     /// service; <c>Bead.Protobuf</c>'s <c>ProtoCodecs</c>, which holds spec 17.9 whole (decisions
     /// 0028 and 0042), and what a generated validator is made of, <c>Validators</c>,
     /// <c>IViolationSink</c>, <c>ViolationRule</c>, <c>PatternTable</c> and <c>Pattern</c> (decision
@@ -42,6 +43,10 @@ public static class GeneratedCode
     /// </summary>
     public const bool SupportsVersion11 = true;
 
-    /// <summary>The contract for code that connects a client through its own transport.</summary>
+    /// <summary>
+    /// The runtime connects a client through its own transport, by
+    /// <see cref="IClient{TTransport}"/> and <see cref="ClientExtensions"/>, as a generated
+    /// <c>BeadWiring.cs</c> does (decisions 0018 and 0059).
+    /// </summary>
     public const bool SupportsVersion12 = true;
 }

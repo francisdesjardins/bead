@@ -420,10 +420,10 @@ The side sends its close and ends its writing where its platform lets it. It rea
 what comes unparsed, until the peer ends the connection or its close timeout passes, then ends it.
 Its close is unclean whatever code the peer answers with. It reports the 1009, naming the bound and
 its value, `… is closed with 1009: a message past its maximumMessageBytes, N bytes`. **A side's
-close timeout, 5 s by default, bounds each closing handshake it begins**, its 1009 among them, a
-client's over `ws`, over .NET and on the Rust side included, the TypeScript client giving `ws` its
-`closeTimeout`: a peer that has not answered by then is dropped; a client over the global
-`WebSocket` leaves its close to its platform.
+close timeout, 5 s by default, bounds each closing handshake, begun or answered, from its
+beginning**, its 1009 among them. A client holds it over `ws`, over .NET and on the Rust side, the
+TypeScript client giving `ws` its `closeTimeout`. A peer that has not answered by then is dropped. A
+client over the global `WebSocket` leaves its close to its platform.
 
 **A transport tells on its `error` what it ends a connection for of its own**, a client's as a
 server's, as spec 15.1 lists it: a protocol error on it; a message it fails with 1009, or over HTTP
@@ -755,8 +755,8 @@ resolver told before its failure came stays silent. Each objection, with the ans
 The heartbeat on silence met the Tenth Man at xhigh effort, probed against the C# and TypeScript
 servers. A side pings a connection once nothing of it has been read for `heartbeat`, its ping
 carrying 8 bytes of a count of its own and going ahead of what the side holds unsent, and drops it
-once the pong that echoes them has not come within `heartbeat` (spec 15.3). .NET's keep-alive does
-so, and every side holds to it. Each objection, with the answer that holds:
+once the pong that echoes them has not come within `heartbeat` (spec 15.3). Each objection, with
+the answer that holds:
 
 | Objection                                                                                                                                      | Answer                                                                                                                                                                |
 | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -103,19 +103,39 @@ internal static class Tls
 
         if (PairOf(tls, nameof(tls)) is { } pair)
         {
-            var (presented, certificates) = PresentedOf(pair, nameof(tls));
-
-            using var ephemeral = presented;
-
-            // ! imported again from PKCS #12: Schannel refuses an ephemeral key, "the credentials
-            // supplied to the package were not recognized", where SslStream presents it by a context
-            leaf = X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pkcs12), null);
-            intermediates = certificates;
-            intermediates[0].Dispose();
-            intermediates.RemoveAt(0);
+            (leaf, intermediates) = ImportedOf(PresentedOf(pair, nameof(tls)));
         }
 
         return new TlsCredentials((leaf, intermediates), tls.Authorities is { } authorities ? CertificatesOf(authorities) : null);
+    }
+
+    /// <summary>
+    /// What a pair read from PEM presents, its leaf imported again and its intermediates alone; what it
+    /// is given is let go of, all of it where the platform refuses that leaf.
+    /// </summary>
+    public static (X509Certificate2 Leaf, X509Certificate2Collection Intermediates) ImportedOf((X509Certificate2 Leaf, X509Certificate2Collection Certificates) presented)
+    {
+        var (leaf, certificates) = presented;
+
+        using var ephemeral = leaf;
+
+        try
+        {
+            // ! imported again from PKCS #12: Schannel refuses an ephemeral key, "the credentials
+            // supplied to the package were not recognized", where SslStream presents it by a context
+            var imported = X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pkcs12), null);
+
+            certificates[0].Dispose();
+            certificates.RemoveAt(0);
+
+            return (imported, certificates);
+        }
+        catch
+        {
+            Release(certificates);
+
+            throw;
+        }
     }
 
     /// <summary>Lets go of each certificate of <paramref name="certificates"/>.</summary>
@@ -262,7 +282,18 @@ internal sealed class TlsCredentials : IDisposable
             // 8446 §4.4.2), presented whatever authorities its server names; on Windows, the
             // platform writes the intermediates into the user's CA store, from which Schannel sends
             // them
-            _context = SslStreamCertificateContext.Create(_leaf, _intermediates, offline: true);
+            try
+            {
+                _context = SslStreamCertificateContext.Create(_leaf, _intermediates, offline: true);
+            }
+            catch
+            {
+                // ! what it was given is its own from here: its key let go of where none presents it
+                Dispose();
+
+                throw;
+            }
+
             Certificates = [_leaf, .. _intermediates ?? []];
         }
     }

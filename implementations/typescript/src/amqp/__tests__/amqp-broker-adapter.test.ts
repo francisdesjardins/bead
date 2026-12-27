@@ -8,7 +8,7 @@
 
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { type AddressInfo, createServer } from 'node:net';
+import { type AddressInfo, createConnection, createServer } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
@@ -774,6 +774,53 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect(adapter.isLinked).toBe(false);
     await stopping;
     expect(adapter.isLinked).toBe(false);
+  });
+
+  test('keeps AMQP 1.0 deliveries counted during its stop until they settle or their link ends', async () => {
+    const adapter = adapterOf(script);
+    const { messages } = heardOf(adapter);
+    const link = await inboxUp({ adapter, script });
+    const sender = await senderOf(link, INBOX_QUEUE);
+    const first = sender.send(dataOf(Uint8Array.of(1)));
+
+    sender.send(dataOf(Uint8Array.of(2)));
+    await until(() => {
+      return messages.length === 2;
+    });
+    expect(adapter.unsettled).toBe(2);
+
+    script.policy.answer = () => {
+      return 'hold';
+    };
+
+    const stopping = adapter.stop();
+
+    try {
+      expect(adapter.unsettled).toBe(2);
+      await link.until(() => {
+        return link.requests.some(({ method }) => {
+          return method === 'DELETE';
+        });
+      });
+      expect(adapter.unsettled).toBe(2);
+
+      messages[0]?.settle();
+      expect(adapter.unsettled).toBe(1);
+      await until(() => {
+        return outcomeOf(first) === 'accepted';
+      });
+    } finally {
+      link.requests
+        .find(({ method }) => {
+          return method === 'DELETE';
+        })
+        ?.answer(200);
+      await stopping;
+    }
+
+    expect(adapter.unsettled).toBe(0);
+    messages[1]?.settle();
+    expect(adapter.unsettled).toBe(0);
   });
 
   test('fails its queued publications and pending name subscription when stopped and lets none reach its next link', async () => {
@@ -3674,6 +3721,204 @@ test.describe('createAmqpBrokerAdapter', () => {
     await silent.closed;
     expect(silent.deliveries, 'the second never sent').toHaveLength(1);
     expect(downs, 'no loss told').toEqual([]);
+  });
+
+  // spec 15.33
+  test('settles a stop of its AMQP link asked again with the one under way, its start refused meanwhile', async () => {
+    const adapter = adapterOf(script);
+    const { downs } = heardOf(adapter);
+    const link = await inboxUp({ adapter, script });
+
+    script.policy.settle = () => {
+      return 'hold';
+    };
+
+    const publishing = adapter.publish({ payload: Uint8Array.of(1), topic: ['bead', 'i', 'bob'] });
+
+    await link.until(() => {
+      return link.deliveries.length === 1;
+    });
+
+    const deletions = (): IAmqpScriptedLink['requests'] => {
+      return link.requests.filter(({ method }) => {
+        return method === 'DELETE';
+      });
+    };
+    const isRefused = async (): Promise<void> => {
+      expect(await settledOf(adapter.start())).toMatchObject({
+        message: 'the link of ada is up already',
+      });
+    };
+
+    const { answer } = script.policy;
+
+    script.policy.answer = () => {
+      return 'hold';
+    };
+
+    // * asked again as it drains, then as it awaits its inbox's deletion
+    const stops = [watchedOf(adapter.stop()), watchedOf(adapter.stop())];
+
+    await isRefused();
+    link.deliveries[0]?.delivery.accept();
+    expect(await publishing).toBe(BROKER_PUBLISHED.TAKEN);
+    await link.until(() => {
+      return deletions().length === 1;
+    });
+    stops.push(watchedOf(adapter.stop()));
+    await isRefused();
+    await sleep(100);
+    expect(
+      stops.map(({ said }) => {
+        return said;
+      }),
+      'none settled before its broker deleted its inbox'
+    ).toEqual([undefined, undefined, undefined]);
+
+    deletions()[0]?.answer(200);
+    await link.until(() => {
+      return stops.every(({ said }) => {
+        return said !== undefined;
+      });
+    });
+    await link.closed;
+    expect(deletions(), 'one deletion for the three').toHaveLength(1);
+    expect(link.closeFrame?.error ?? null, 'its close, of no error').toBeNull();
+    expect(downs, 'no loss told').toEqual([]);
+
+    script.policy.answer = answer;
+    await inboxUp({ adapter, script });
+    expect(adapter.isLinked).toBe(true);
+    await adapter.stop();
+  });
+
+  // spec 15.33
+  test('settles a stop of its AMQP link asked again with the one under way though its start or its inbox is given up meanwhile', async () => {
+    for (const given of ['its start', 'its inbox'] as const) {
+      await using own = await createAmqpScript();
+      const adapter = adapterOf(own);
+      const { downs } = heardOf(adapter);
+      const giving = new AbortController();
+      const order: string[] = [];
+      const noted = (what: string) => {
+        return () => {
+          order.push(what);
+        };
+      };
+
+      // * what its link asks, what it was handed and each of its ends held
+      own.policy.settle = () => {
+        return 'hold';
+      };
+      own.policy.answer = () => {
+        return 'hold';
+      };
+
+      if (given === 'its start') {
+        own.policy.attach = () => {
+          return 'hold';
+        };
+      }
+
+      const starting = settledOf(adapter.start({ signal: giving.signal }));
+      const link = await own.link();
+      let asked = starting;
+
+      if (given === 'its inbox') {
+        await starting;
+        void settledOf(adapter.publish({ payload: Uint8Array.of(1), topic: ['bead', 'i', 'bob'] }));
+        asked = settledOf(adapter.subscribe(INBOX, { signal: giving.signal }));
+        await link.until(() => {
+          return link.deliveries.length === 1 && link.requests.length === 1;
+        });
+      } else {
+        await link.until(() => {
+          return link.heldAttaches === 2;
+        });
+      }
+
+      const first = adapter.stop().then(noted('first'));
+
+      giving.abort();
+      const refused = settledOf(adapter.start());
+      const second = adapter.stop().then(noted('second'));
+
+      expect(await asked, `${given}: given up`).toBeInstanceOf(Error);
+      expect(await refused, `${given}: a start meanwhile`).toMatchObject({
+        message: 'the link of ada is up already',
+      });
+      await Promise.all([first, second]);
+      expect(order, `${given}: the first settled first`).toEqual(['first', 'second']);
+      expect(downs, `${given}: no loss told`).toEqual([]);
+    }
+  });
+
+  // spec 15.33
+  test('ends the connection of its AMQP link once its broker leaves its start or its CLOSE unanswered, 5 seconds later at most', async () => {
+    // * in front of its broker, forwarding both ways until it is told to answer nothing
+    const { hostname, port } = new URL(script.url);
+    let isSilent = true;
+    let ended = 0;
+    const front = createServer((socket) => {
+      const broker = isSilent
+        ? undefined
+        : createConnection({ host: hostname, port: Number(port) });
+
+      for (const each of [socket, broker]) {
+        each?.on('error', () => {
+          // its end is heard as it closes
+        });
+      }
+
+      socket.on('data', (chunk) => {
+        broker?.write(chunk);
+      });
+      socket.on('close', () => {
+        ended += 1;
+        broker?.destroy();
+      });
+      broker?.on('data', (chunk) => {
+        if (!isSilent) {
+          socket.write(chunk);
+        }
+      });
+    });
+
+    front.listen(0, '127.0.0.1');
+    await once(front, 'listening');
+
+    const adapter = adapterOf(script, {
+      connectTimeout: 500,
+      url: `amqp://127.0.0.1:${String((front.address() as AddressInfo).port)}`,
+    });
+    // ! past the 5 seconds, and far under its idle-time-out
+    const endedOf = async (count: number, what: string): Promise<void> => {
+      await expect
+        .poll(
+          () => {
+            return ended;
+          },
+          { message: what, timeout: 8_000 }
+        )
+        .toBe(count);
+    };
+
+    // * its broker takes each connection and says nothing
+    for (let start = 0; start < 3; start += 1) {
+      expect(await settledOf(adapter.start())).toMatchObject({
+        message: 'the link of ada had no OPEN and no sessions within 500 ms, its connectTimeout',
+      });
+    }
+
+    await endedOf(3, "each failed start's connection ended");
+
+    // * its broker silent from its stop's call, its CLOSE unanswered
+    isSilent = false;
+    await adapter.start();
+    isSilent = true;
+    await adapter.stop();
+    await endedOf(4, "its stop's connection ended");
+    front.close();
   });
 
   test("deletes its inbox through its broker's management at its stop, once what it was handed has its outcome and before it detaches its receivers and closes its connection (spec 15.33)", async () => {

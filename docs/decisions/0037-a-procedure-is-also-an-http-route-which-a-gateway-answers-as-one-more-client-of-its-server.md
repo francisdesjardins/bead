@@ -282,12 +282,13 @@ measures as `exchange.*`, a connection drawn, called once and closed
 ([the benches](../maintaining.md#the-benches)), so a regression shows; a connection opened and closed
 in the trace and the connections' gauge for each exchange, which is what HTTP is.
 
-**Some of the wire's reach does not cross a gateway**, each a row of the support matrix's "Leveled
-down": a command over a gateway (`SERVICE_UNKNOWN`); a connection's session (it ends with its
-exchange); a stream's resume (a reconnection is answered 204); a stream's window (its reader's pace
-is its socket's); a `custom` rule; a `**` variable in the document (one parameter); what no schema
-carries; under 3.1.1, a stream's items, which 3.2.0 describes by `itemSchema`; and a chunked body
-that came empty, read before a mounted gateway.
+**Some of the wire's reach does not cross a gateway.** Each of these is a row of the support
+matrix's "Leveled down": a command over a gateway (`SERVICE_UNKNOWN`); a stream's resume (a
+reconnection is answered 204); a stream's window (its reader's pace is its socket's); a `custom`
+rule; a `**` variable in the document (one parameter); what a schema leaves to its description;
+under 3.1.1, a stream's items, which 3.2.0 describes by `itemSchema`; and a chunked body that came
+empty, read before a mounted gateway. A connection's session does not cross either: it ends with its
+exchange, a row of the matrix's "Bead's own choices".
 
 **The route is no guard**: a procedure is reached by its default route whatever rules map it, so a
 proxy's rule on a rule's path guards nothing; the guard is its admission, which every route meets
