@@ -17,12 +17,13 @@ use crate::credentials::session_manager::{
 };
 use crate::credentials::session_token::SessionToken;
 use crate::debug::metrics::MetricsRegistry;
-use crate::envelope::constants::ProtocolCode;
 use crate::failures::errors::{CallError, ProgrammerError};
 use crate::notifications::PacingLimitsOptions;
 use crate::router::core::{self as router_core, Side};
 use crate::router::relay::RelayOptions;
-use crate::router::server::{RouterServer, RouterServerOptions, ServerState, end_session};
+use crate::router::server::{
+    RouterServer, RouterServerOptions, ServerState, end_connection_session,
+};
 use crate::router::types::{
     BoxFuture, ConnectionHandle, Gauges, IntakeLimitsOptions, RouterError, RouterLimitsOptions,
 };
@@ -33,9 +34,6 @@ use crate::runtime::owner::WeakOwner;
 use crate::service::manager::{RequestDefaults, ServiceManagerOptions, ServiceManagerServer};
 use crate::transport::life::KeptDispose;
 use crate::transport::{Listened, ListenerId, ServerTransport, asked};
-
-// the failure of a subscription its connection's session ends
-const CONNECTION_SESSION_ENDED: &str = "its connection's session ended";
 
 #[cfg(test)]
 mod tests;
@@ -224,12 +222,8 @@ fn react(state: &mut ServerState, event: &SessionEvent) -> Vec<SessionEvent> {
                 .is_some_and(|facade| facade.connections.contains_key(handle));
 
             if is_open {
-                let failure = state
-                    .core
-                    .failure(ProtocolCode::SESSION_REQUIRED)
-                    .saying(CONNECTION_SESSION_ENDED);
-
-                end_session(state, (handle, None, failure));
+                state.core.answering.end_session(handle);
+                end_connection_session(state, handle);
                 wait(state, handle);
             }
         }

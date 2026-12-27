@@ -13,14 +13,18 @@ use super::{
     RequestResolverDependencies, RouterError, ServerListener, ServerOptions, ServerTransport,
     handle_of, is_empty, locked, procedure, settled, timed,
 };
+use crate::NotificationResolverDependencies;
 use crate::credentials::Credentials;
 use crate::credentials::admissions::BeforeRequest;
 use crate::credentials::session_manager::SessionEvent;
 use crate::envelope::RequestHeader;
-use crate::envelope::constants::EnvelopeKind;
+use crate::envelope::constants::{EnvelopeKind, ProcedureKind};
 use crate::envelope::payloads::TextCodec;
+use crate::failures::errors::ResolverError;
+use crate::failures::failure::Failure;
 use crate::router::types::{ConnectionHandle, Subscriber};
 use crate::runtime::duration::NEVER;
+use crate::service::identity::Procedure;
 use crate::service::manager::{NotifyOptions, ServiceCall};
 use crate::testing::acting::request_of;
 
@@ -710,6 +714,81 @@ async fn a_call_whose_session_a_listener_deletes_as_its_message_comes_runs_in_th
             ("FAILURE", ProtocolCode::SESSION_REQUIRED.get().get())
         ]
     );
+    fixture.server.dispose().await.expect("disposed");
+}
+
+// spec 13.6 and 9.0
+#[tokio::test]
+async fn a_call_that_subscribes_in_a_session_a_listener_deletes_as_its_message_comes_is_ended_right_behind_its_answer()
+ {
+    let fixture = Fixture::new(&ServerOptions::default());
+    let news = fixture.news();
+    let deleting = fixture.server.sessions().clone();
+
+    stored(&fixture, NEVER).await;
+    fixture.server.sessions().on(Arc::new(move |event| {
+        if let SessionEvent::LastActivityChanged { session, .. } = event {
+            drop(deleting.delete(Arc::clone(&session.connection_handle)));
+        }
+    }));
+    fixture.advance(1).await;
+    fixture.subscribe(1, None).await;
+
+    let ended = [
+        ("RESULT", 0),
+        ("FAILURE", ProtocolCode::SESSION_REQUIRED.get().get()),
+    ];
+
+    assert_eq!(read_by_client(&fixture), ended);
+    // no notification reaches it
+    news.notify("x".to_owned(), &NotifyOptions::default()).await;
+    fixture.clock.settle().await;
+    assert_eq!(read_by_client(&fixture), ended);
+    fixture.server.dispose().await.expect("disposed");
+}
+
+// spec 13.6
+#[tokio::test]
+async fn a_call_that_would_subscribe_refused_once_its_session_ended_gets_its_failure_alone() {
+    let fixture = Fixture::new(&ServerOptions::default());
+    let deleting = fixture.server.sessions().clone();
+    let _news = fixture
+        .server
+        .services()
+        .get_notification_resolver(
+            &Procedure {
+                procedure_kind: Some(ProcedureKind::Notifies),
+                ..procedure(5)
+            },
+            NotificationResolverDependencies::new(
+                RequestResolverDependencies::new(TextCodec, TextCodec),
+                TextCodec,
+            ),
+        )
+        .expect("news")
+        .on(Arc::new(move |request, response| {
+            let deleting = deleting.clone();
+
+            Box::pin(async move {
+                response
+                    .register_notification()
+                    .await
+                    .map_err(ResolverError::other)?;
+                deleting.delete(request.connection_handle).await;
+                response
+                    .fail(&Failure::application(
+                        core::num::NonZeroU16::new(7).expect("a code"),
+                        "",
+                    ))
+                    .await
+            })
+        }))
+        .expect("registered");
+
+    stored(&fixture, NEVER).await;
+    fixture.subscribe(1, None).await;
+    fixture.clock.settle().await;
+    assert_eq!(read_by_client(&fixture), [("FAILURE", 7)]);
     fixture.server.dispose().await.expect("disposed");
 }
 

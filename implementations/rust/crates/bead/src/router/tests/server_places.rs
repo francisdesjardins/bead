@@ -61,7 +61,7 @@ fn held(state: &ServerState, handle: &ConnectionHandle) -> Vec<u32> {
 }
 
 fn success(state: &mut ServerState, call: SubscribingCall) -> Option<Undo<ServerState>> {
-    settle_place(state, (call, (false, true, news())))
+    settle_place(state, ((call, false), (false, true, news())))
 }
 
 async fn opened() -> RouterServer {
@@ -120,7 +120,7 @@ async fn subscribed_of_and_drop_give_each_subscription_answered_with_the_series_
         assert!(success(state, waiting).is_none());
         let mut established = call((7, first(), false));
         established.series = Some(series[2].clone());
-        assert!(settle_place(state, (established, (false, true, other()))).is_some());
+        assert!(settle_place(state, ((established, false), (false, true, other()))).is_some());
         let answered = super::subscribed_of(state, &first());
         assert_eq!(
             answered.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
@@ -178,8 +178,8 @@ async fn settle_keeps_a_success_and_its_undo_takes_it_away_when_the_answer_does_
     places(|state| {
         let holder = call((3, first(), false));
         subscribe_place(state, (&holder, news())).expect("a place");
-        let undo =
-            settle_place(state, (holder, (false, false, news()))).expect("a success can be undone");
+        let undo = settle_place(state, ((holder, false), (false, false, news())))
+            .expect("a success can be undone");
         assert_eq!(held(state, &first()), [3]);
         undo(state);
         assert_eq!(held(state, &first()), Vec::<u32>::new());
@@ -192,10 +192,20 @@ async fn settle_subscribes_a_call_that_notifies_while_its_connection_holds_no_pl
  {
     places(|state| {
         assert!(success(state, call((3, first(), false))).is_some());
-        assert!(settle_place(state, (call((5, first(), false)), (false, true, other()))).is_some());
+        assert!(
+            settle_place(
+                state,
+                ((call((5, first(), false)), false), (false, true, other()))
+            )
+            .is_some()
+        );
         assert!(success(state, call((7, first(), false))).is_none());
         assert!(
-            settle_place(state, (call((9, second(), false)), (false, false, news()))).is_none()
+            settle_place(
+                state,
+                ((call((9, second(), false)), false), (false, false, news()))
+            )
+            .is_none()
         );
         assert_eq!(held(state, &first()), [3, 5]);
         assert_eq!(held(state, &second()), Vec::<u32>::new());
@@ -211,7 +221,7 @@ async fn a_failure_takes_the_holder_away_and_hands_its_place_to_the_first_call_a
         subscribe_place(state, (&holder, news())).expect("a place");
         assert!(success(state, call((5, first(), false))).is_none());
         assert!(success(state, call((7, first(), false))).is_none());
-        assert!(settle_place(state, (holder, (true, true, news()))).is_none());
+        assert!(settle_place(state, ((holder, false), (true, true, news()))).is_none());
         assert_eq!(held(state, &first()), [5]);
     })
     .await;
@@ -223,13 +233,19 @@ async fn paces_a_call_subscribed_settled_or_handed_its_place_as_its_own_request_
         let holder = call((3, first(), true));
         subscribe_place(state, (&holder, news())).expect("a paced place");
         assert!(success(state, call((5, first(), false))).is_none());
-        assert!(settle_place(state, (call((7, first(), true)), (false, true, other()))).is_some());
+        assert!(
+            settle_place(
+                state,
+                ((call((7, first(), true)), false), (false, true, other()))
+            )
+            .is_some()
+        );
         subscribe_place(state, (&call((3, second(), false)), news())).expect("an unpaced place");
         assert!(success(state, call((5, second(), true))).is_none());
         assert!(state.notifications.pacing_of(3, &first()).is_some());
         assert!(state.notifications.pacing_of(7, &first()).is_some());
         assert!(state.notifications.pacing_of(3, &second()).is_none());
-        assert!(settle_place(state, (holder, (true, true, news()))).is_none());
+        assert!(settle_place(state, ((holder, false), (true, true, news()))).is_none());
         cancel_place(state, &address(&call((3, second(), false))));
         assert!(state.notifications.pacing_of(5, &first()).is_none());
         assert!(state.notifications.has(5, &first()));
@@ -242,7 +258,13 @@ async fn paces_a_call_subscribed_settled_or_handed_its_place_as_its_own_request_
 async fn a_failure_of_a_call_not_in_flight_takes_nothing_away() {
     places(|state| {
         assert!(success(state, call((3, first(), false))).is_some());
-        assert!(settle_place(state, (call((3, first(), false)), (true, true, news()))).is_none());
+        assert!(
+            settle_place(
+                state,
+                ((call((3, first(), false)), false), (true, true, news()))
+            )
+            .is_none()
+        );
         assert_eq!(held(state, &first()), [3]);
     })
     .await;
@@ -306,7 +328,7 @@ async fn holds_a_place_a_procedure_for_each_session_of_a_connection_and_drop_giv
         };
         assert!(success(state, call((1, first(), false))).is_some());
         assert!(success(state, in_grace(3)).is_some());
-        assert!(settle_place(state, (in_grace(5), (false, true, other()))).is_some());
+        assert!(settle_place(state, ((in_grace(5), false), (false, true, other()))).is_some());
         assert!(success(state, in_grace(7)).is_none());
         assert_eq!(held(state, &first()), [1, 3, 5]);
         let ids = |dropped: Vec<(u32, Option<crate::debug::metrics::NotificationSeries>)>| {
@@ -339,14 +361,20 @@ async fn drop_gives_the_established_and_the_waiting_never_one_in_flight_and_no_c
         let holder = call((3, first(), false));
         subscribe_place(state, (&holder, news())).expect("a place");
         assert!(success(state, call((5, first(), false))).is_none());
-        assert!(settle_place(state, (call((7, first(), false)), (false, true, other()))).is_some());
+        assert!(
+            settle_place(
+                state,
+                ((call((7, first(), false)), false), (false, true, other()))
+            )
+            .is_some()
+        );
         let dropped = drop_places(state, (&first(), None));
         assert_eq!(
             dropped.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
             [7, 5]
         );
         assert!(drop_places(state, (&second(), None)).is_empty());
-        assert!(settle_place(state, (holder, (true, true, news()))).is_none());
+        assert!(settle_place(state, ((holder, false), (true, true, news()))).is_none());
         assert_eq!(held(state, &first()), [7]);
     })
     .await;
@@ -420,10 +448,22 @@ async fn clear_forgets_the_calls_in_flight_and_waiting_of_a_connection_or_of_eve
             assert!(success(state, call((5, handle, false))).is_none());
         }
         clear_places(state, Some(&first()));
-        assert!(settle_place(state, (call((3, first(), false)), (true, true, news()))).is_none());
+        assert!(
+            settle_place(
+                state,
+                ((call((3, first(), false)), false), (true, true, news()))
+            )
+            .is_none()
+        );
         assert_eq!(held(state, &first()), [3]);
         clear_places(state, None);
-        assert!(settle_place(state, (call((3, second(), false)), (true, true, news()))).is_none());
+        assert!(
+            settle_place(
+                state,
+                ((call((3, second(), false)), false), (true, true, news()))
+            )
+            .is_none()
+        );
         assert_eq!(held(state, &second()), [3]);
     })
     .await;

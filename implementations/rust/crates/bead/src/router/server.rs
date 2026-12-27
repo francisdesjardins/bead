@@ -322,6 +322,7 @@ impl Side for ServerState {
             is_failure,
             handler,
             presented,
+            is_past_session,
         } = answer;
         let call_id = header.call_id;
 
@@ -347,16 +348,53 @@ impl Side for ServerState {
         settle_place(
             self,
             (
-                SubscribingCall {
-                    call_id,
-                    connection_handle,
-                    presented,
-                    paced: header.paced,
-                    series,
-                },
+                (
+                    SubscribingCall {
+                        call_id,
+                        connection_handle,
+                        presented,
+                        paced: header.paced,
+                        series,
+                    },
+                    is_past_session,
+                ),
                 (is_failure, notifies, procedure),
             ),
         )
+    }
+
+    // an answer of a session that ended leaves no subscription: its failure goes right behind it,
+    // and its place to the call that waited on it
+    fn answered_past_session(&mut self, dispatch: &Dispatch) {
+        let call = CallAddress {
+            connection_handle: Arc::clone(&dispatch.connection_handle),
+            call_id: dispatch.header.call_id,
+        };
+        let series = self
+            .notifications
+            .series_of(call.call_id, &call.connection_handle)
+            .or_else(|| {
+                self.waiting
+                    .get(&call.connection_handle)?
+                    .values()
+                    .find(|successor| successor.call.call_id == call.call_id)?
+                    .call
+                    .series
+                    .clone()
+            });
+
+        if !holds_or_waits(self, &call) {
+            return;
+        }
+
+        let failure = connection_session_ended(self);
+
+        leave_waiting(self, &call);
+        end_subscription(self, (call.clone(), series, failure));
+
+        let successor = take_waiting(self, &call);
+
+        hand_over(self, (successor, &call.connection_handle));
     }
 
     // a cancel takes away what its call subscribed, established or still in flight
@@ -1243,7 +1281,10 @@ fn subscribed_of(
 // subscribes the call when it notifies, or has it wait on a holder in flight
 fn settle_place(
     state: &mut ServerState,
-    (call, (is_failure, notifies, procedure)): (SubscribingCall, (bool, bool, ProcedureAddress)),
+    ((call, is_past_session), (is_failure, notifies, procedure)): (
+        (SubscribingCall, bool),
+        (bool, bool, ProcedureAddress),
+    ),
 ) -> Option<Undo<ServerState>> {
     let address = CallAddress {
         connection_handle: Arc::clone(&call.connection_handle),
@@ -1311,13 +1352,19 @@ fn settle_place(
     }
 
     // answered, the call keeps its place: what waited on it waits no more, unless the answer does
-    // not go out, which takes away what it subscribed and hands the place over
-    let successor = take_waiting(state, &address);
+    // not go out, which takes away what it subscribed and hands the place over; one whose session
+    // ended gives its place up as it goes, to the call that waits
+    let successor = (!is_past_session)
+        .then(|| take_waiting(state, &address))
+        .flatten();
     let handle = Arc::clone(&call.connection_handle);
     let call_id = call.call_id;
 
     Some(Box::new(move |state: &mut ServerState| {
         unregister_tracked(state, (call_id, &handle));
+
+        let successor = successor.or_else(|| take_waiting(state, &address));
+
         hand_over(state, (successor, &handle));
     }))
 }
@@ -1493,6 +1540,37 @@ fn exceed(state: &mut ServerState, call: CallAddress) {
             );
         }
     }
+}
+
+// whether the call holds its place, or waits on the one that does
+fn holds_or_waits(state: &ServerState, call: &CallAddress) -> bool {
+    let handle = &call.connection_handle;
+
+    state
+        .notifications
+        .subscriptions(Some(handle))
+        .iter()
+        .any(|held| held.call_id == call.call_id)
+        || state.waiting.get(handle).is_some_and(|calls| {
+            calls
+                .values()
+                .any(|successor| successor.call.call_id == call.call_id)
+        })
+}
+
+// what ends a subscription as its connection's session ends (spec 13.6)
+fn connection_session_ended(state: &ServerState) -> Failure {
+    state
+        .core
+        .failure(ProtocolCode::SESSION_REQUIRED)
+        .saying("its connection's session ended")
+}
+
+/// Ends the subscriptions of a connection's session as it ends.
+pub(crate) fn end_connection_session(state: &mut ServerState, handle: &ConnectionHandle) {
+    let failure = connection_session_ended(state);
+
+    end_session(state, (handle, None, failure));
 }
 
 /// Ends what a session bounds on its connection — its connection's, or a credential's by its

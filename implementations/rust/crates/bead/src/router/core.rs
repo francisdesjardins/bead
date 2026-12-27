@@ -351,6 +351,8 @@ pub(crate) struct BeforeAnswer {
     pub(crate) is_failure: bool,
     pub(crate) handler: Option<Handled>,
     pub(crate) presented: Option<PresentedSession>,
+    /// Whether the call ran in its connection's session, ended since.
+    pub(crate) is_past_session: bool,
 }
 
 /// What undoes what a side did before an answer that did not go out.
@@ -374,6 +376,10 @@ pub(crate) trait Side: Sized + Send + 'static {
     fn credential_schemes(&self) -> Vec<CredentialScheme> {
         Vec::new()
     }
+
+    /// A successful answer handed to its transport, of a call that ran in its connection's session,
+    /// ended since: a server's router ends what it subscribed (spec 13.6).
+    fn answered_past_session(&mut self, _dispatch: &Dispatch) {}
 
     /// What the router did: sent a request, or took the response to one.
     fn activity(&mut self, _activity: RouterActivity, _connection_handle: &ConnectionHandle) {}
@@ -1840,17 +1846,23 @@ fn answer_call<S: Side>(state: &mut S, (made, is_in_place): (CallAnswer<S>, bool
         RouterAnswer::Failure(_) => None,
     };
     let presented = locked(&dispatch.presented).clone();
+    let call = CallAddress {
+        connection_handle: Arc::clone(&handle),
+        call_id,
+    };
+    // * read once, as it is answered: a session that ends after it ends its subscription itself
+    let is_past_session = !is_failure
+        && presented.is_none()
+        && locked(&dispatch.session).is_some()
+        && core.answering.is_past_session((&call, dispatch.id));
     let undo = state.before_answer(BeforeAnswer {
         connection_handle: Arc::clone(&handle),
         header: dispatch.header.clone(),
         is_failure,
         handler,
         presented,
+        is_past_session,
     });
-    let call = CallAddress {
-        connection_handle: Arc::clone(&handle),
-        call_id,
-    };
     // its answer going out: a second goes nowhere, and this one closes the call once done
     let is_its = state.core().answering.answer((&call, dispatch.id));
 
@@ -1918,6 +1930,10 @@ fn answer_call<S: Side>(state: &mut S, (made, is_in_place): (CallAnswer<S>, bool
         if is_its {
             end_answering(state, (&handed, ending));
             close_answering(state, &handed);
+
+            if is_past_session {
+                state.answered_past_session(&handed);
+            }
         }
     }));
     options.then = Some(Box::new(
@@ -2809,6 +2825,7 @@ fn receive_request<S: Side>(
             run: dispatch.run.clone(),
             is_answered: false,
             is_ended: false,
+            is_past_session: false,
             receiving: None,
             series,
             started_at,
