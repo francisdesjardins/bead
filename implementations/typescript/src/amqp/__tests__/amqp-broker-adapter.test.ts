@@ -2408,11 +2408,14 @@ test.describe('createAmqpBrokerAdapter', () => {
           states.push(String(event.state));
         }
       });
-      participant.on('error', (error) => {
+
+      const server = participant.server({ names: ['alpha', 'beta'] });
+
+      server.on('error', (error) => {
         reported.push(error.message);
       });
 
-      const starting = participant.server({ names: ['alpha', 'beta'] }).start();
+      const starting = server.start();
       const first = await script.link();
 
       await starting;

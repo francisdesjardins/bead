@@ -76,6 +76,7 @@ import {
   urlHostOf,
 } from '../net/security';
 import { withSlicedSends } from './sliced-sends';
+import { SubscriptionRefusalError } from '../broker/subscription-refusal';
 import { assertTls, builtinOf, isNode, nodeTlsOf, tlsOf } from '../net/tls';
 import type {
   BrokerDelivery,
@@ -198,6 +199,13 @@ interface IPacketIdentifiers extends NonNullable<IClientOptions['messageIdProvid
   readonly isFull: boolean;
 }
 
+// what judges a SUBSCRIBE by its broker's Reason Code: its SUBACK's, or that of the DISCONNECT that
+// ended its link, that end and how many subscriptions it left unanswered
+type Judge = (answer: {
+  code: number;
+  end?: { error: Error; unanswered: number } | undefined;
+}) => void;
+
 // one network connection, from its CONNECT to its end: every callback of a former one does nothing
 interface IIncarnation {
   readonly client: MqttClient;
@@ -228,6 +236,16 @@ interface IIncarnation {
   isDisconnecting: boolean;
   /** Up, its CONNACK read, and not ended. */
   isLinked: boolean;
+  /**
+   * It sent a publication of QoS 0, which nothing answers and its broker may refuse at any time: a
+   * DISCONNECT of 0x87 is no word on its subscriptions.
+   */
+  isRefusalDoubtful: boolean;
+  /**
+   * The last acknowledgement read was of 0x87, so a DISCONNECT of 0x87 behind it says again what that
+   * one refused.
+   */
+  isRefusalTold: boolean;
   /** Nothing it reads from then on is handed on, its connection read to its end. */
   isRefused: boolean;
   isRetired: boolean;
@@ -242,6 +260,8 @@ interface IIncarnation {
   isTakenOver: boolean;
   /** Its CONNACK's Maximum Packet Size, the bound of what it publishes. */
   maximumPacketSize: number;
+  /** The Packet Identifier of each publication sent whose PUBACK was not read. */
+  readonly publishing: Set<number>;
   /** Each PUBACK's Reason Code, by its packet identifier, until its publication settles. */
   readonly reasons: Map<number, number>;
   /**
@@ -266,6 +286,8 @@ interface IIncarnation {
   settled: (() => void) | undefined;
   /** Its start under way, failed as its WebSocket's close goes before its CONNACK. */
   unlinked: (() => void) | undefined;
+  /** What judges each SUBSCRIBE's answer as it is read, by its Packet Identifier. */
+  readonly subscribing: Map<number, Judge>;
   /** Its messages handed on at least once and not settled. */
   unsettled: number;
   /** What each publication at most once not yet written is failed with as its link ends. */
@@ -991,6 +1013,8 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     incarnation.reasons.clear();
     incarnation.refusals.clear();
     incarnation.filters.clear();
+    incarnation.subscribing.clear();
+    incarnation.publishing.clear();
     incarnation.drained?.();
     incarnation.settled?.();
     incarnation.over?.();
@@ -1695,6 +1719,8 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       inFlight: 0,
       isDisconnecting: false,
       isLinked: false,
+      isRefusalDoubtful: false,
+      isRefusalTold: false,
       isRefused: false,
       isRetired: false,
       isSharedRefused: false,
@@ -1702,12 +1728,14 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       isTakenOver: false,
       maximumPacketSize: LARGEST_PACKET_SIZE,
       over: undefined,
+      publishing: new Set(),
       reasons: new Map(),
       received: 0,
       refusals: new Map(),
       refuse: undefined,
       receiveMaximum: RECEIVE_MAXIMUM,
       settled: undefined,
+      subscribing: new Map(),
       unlinked: undefined,
       unsettled: 0,
       unwritten: new Set(),
@@ -1790,6 +1818,15 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     // CONNACK, and its stop ended at its stop (spec 15.26, 15.29): retired as MQTT.js asks for its
     // DISCONNECT of 0x81, before a byte of it goes and before MQTT.js fails what that link awaits
     client.on('packetsend', (packet: Packet) => {
+      if (packet.cmd === 'publish') {
+        // * one of QoS 0 is never answered: its refusal may come at any time after it
+        if (packet.qos === 0 || packet.messageId === undefined) {
+          held.isRefusalDoubtful = true;
+        } else {
+          held.publishing.add(packet.messageId);
+        }
+      }
+
       if (packet.cmd !== 'disconnect' || packet.reasonCode !== REASON.MALFORMED_PACKET) {
         return;
       }
@@ -2048,10 +2085,41 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
                 : `the link of ${id} was lost: ${disconnectOf(code ?? 0)}`
             );
 
+            // * a request not authorized: its broker's answer to each SUBSCRIBE it leaves without a
+            // SUBACK, before its link is told lost, unless another request may be what it refuses (MQTT 5.0
+            // §3.14.2.1, spec 15.27)
+            if (
+              code === REASON.NOT_AUTHORIZED &&
+              !held.isRefusalDoubtful &&
+              !held.isRefusalTold &&
+              held.publishing.size === 0
+            ) {
+              const { size } = held.subscribing;
+
+              for (const judge of held.subscribing.values()) {
+                judge({ code, end: { error, unanswered: size } });
+              }
+            }
+
             endAfterRead(held, () => {
               retire(held, error);
               cutShort(held);
             });
+          },
+          // ! judged as its guard reads it: MQTT.js reads it behind each message it still holds, and its
+          // link's loss may be told meanwhile, its broker's WebSocket closed behind it say, which would
+          // have its refusal lost to that loss (spec 15.27)
+          onAcknowledged: ({ code, identifier, type }) => {
+            held.isRefusalTold = code === REASON.NOT_AUTHORIZED;
+
+            if (type === ACKNOWLEDGEMENT_TYPES.PUBACK) {
+              held.publishing.delete(identifier);
+            } else if (type === ACKNOWLEDGEMENT_TYPES.SUBACK) {
+              const judge = held.subscribing.get(identifier);
+
+              held.subscribing.delete(identifier);
+              judge?.({ code });
+            }
           },
           onRefusal: ({ code, identifier, type }) => {
             const key = refusalKeyOf(type, identifier);
@@ -2365,7 +2433,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       const filter = group === undefined ? key : groupFilterOf(group, topic);
       let timer: TimeoutId | undefined;
 
-      return awaited<void>(incarnation, {
+      const subscribed = awaited<void>(incarnation, {
         begin: ({ reject, resolve }) => {
           // ! one free, or MQTT.js would queue it unsaid (spec 15.27)
           if (incarnation.identifiers.isFull) {
@@ -2378,47 +2446,62 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           // broker, reading the link's packets in their order, installs it before that UNSUBSCRIBE
           const record = { filter };
 
+          // * the SUBACK's one code, its broker's own, its guard tripping on a count other than one
+          const judge: Judge = ({ code, end }) => {
+            if (code === 1) {
+              resolve();
+
+              return;
+            }
+
+            // ! kept where its broker may hold it, QoS 0 or 2 granted, which its stop lets go; a
+            // code of 0x80 or more installed nothing
+            if (code >= FIRST_FAILURE && incarnation.filters.get(key) === record) {
+              incarnation.filters.delete(key);
+            }
+
+            if (code === REASON.SHARED_SUBSCRIPTIONS_NOT_SUPPORTED) {
+              incarnation.isSharedRefused = true;
+            }
+
+            // * a DISCONNECT names no subscription: of several, any may be the one it refuses
+            const refused =
+              end === undefined || end.unanswered === 1
+                ? `the subscription to ${filter}`
+                : `one of the ${String(end.unanswered)} subscriptions it left unanswered, ${filter} among them`;
+
+            reject(
+              new SubscriptionRefusalError(
+                `the broker of ${id} refused ${refused}: ${end === undefined ? reasonOf(code) : disconnectOf(code)}`,
+                { cause: end?.error }
+              )
+            );
+          };
+          // ! MQTT.js writes it within this call, or not at all: its Packet Identifier told as it does
+          const identified = (packet: Packet): void => {
+            if (packet.cmd === 'subscribe' && packet.messageId !== undefined) {
+              incarnation.subscribing.set(packet.messageId, judge);
+            }
+          };
+
           incarnation.filters.set(key, record);
+          incarnation.client.on('packetsend', identified);
           incarnation.client.subscribe(
             filter,
             { nl: false, qos: 1, rap: false, rh: 2 },
             (...[error, , suback]: [unknown, unknown, { granted?: unknown } | undefined]) => {
-              if (isLostBy(incarnation, { answer: suback, error })) {
-                return;
+              // * a SUBACK was judged as it was read: what is left is a call that failed unanswered
+              if (!isLostBy(incarnation, { answer: suback, error }) && isFailure(error)) {
+                reject(
+                  new GenericError(
+                    `the subscription of ${id} to ${filter} failed: ${toError(error).message}`,
+                    { cause: error }
+                  )
+                );
               }
-
-              // * the SUBACK's one code, its broker's own: MQTT.js gives back what was asked beside
-              // a failure, and its guard trips on a count other than one
-              const code = (suback?.granted as number[] | undefined)?.[0];
-
-              if (code === 1) {
-                resolve();
-
-                return;
-              }
-
-              // ! kept where its broker may hold it, QoS 0 or 2 granted, which its stop lets go; a
-              // code of 0x80 or more installed nothing
-              if (
-                code !== undefined &&
-                code >= FIRST_FAILURE &&
-                incarnation.filters.get(key) === record
-              ) {
-                incarnation.filters.delete(key);
-              }
-
-              if (code === REASON.SHARED_SUBSCRIPTIONS_NOT_SUPPORTED) {
-                incarnation.isSharedRefused = true;
-              }
-
-              reject(
-                new GenericError(
-                  `the broker of ${id} refused the subscription to ${filter}: ${code === undefined ? toError(error).message : reasonOf(code)}`,
-                  { cause: error }
-                )
-              );
             }
           );
+          incarnation.client.off('packetsend', identified);
           // * its SUBACK awaited within connectTimeout, past which it fails, its link kept so that no
           // will goes: its filter let go at once, its request kept, so that a later SUBACK is read and
           // holds nothing (spec 15.27)
@@ -2437,9 +2520,16 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           });
         },
         signal: subscription?.signal,
-      }).finally(() => {
-        platform.clearTimeout(timer);
       });
+      const settled = (): void => {
+        platform.clearTimeout(timer);
+      };
+
+      // ! handed back as it is, never through a `finally`, which would tell its refusal some
+      // microtasks later than the loss of its link behind it
+      subscribed.then(settled, settled);
+
+      return subscribed;
     },
     unsubscribe: (topic) => {
       const incarnation = live();

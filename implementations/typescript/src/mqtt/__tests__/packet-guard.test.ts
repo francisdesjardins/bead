@@ -12,7 +12,7 @@ import { expect, test } from '@playwright/test';
 import { VECTORS } from '../../envelope/__tests__/vectors';
 import {
   guardPackets,
-  type IAcknowledgementRefusal,
+  type IAcknowledgement,
   type IGuardedStream,
   type IPacketGuard,
   type IPacketEnd,
@@ -44,12 +44,12 @@ const guardedOf = (
   ended: IPacketEnd[];
   guard: IPacketGuard;
   pushed: (Uint8Array | null)[];
-  refusals: IAcknowledgementRefusal[];
+  refusals: IAcknowledgement[];
   tripped: string[];
 } => {
   const ended: IPacketEnd[] = [];
   const pushed: (Uint8Array | null)[] = [];
-  const refusals: IAcknowledgementRefusal[] = [];
+  const refusals: IAcknowledgement[] = [];
   const tripped: string[] = [];
   const stream: IGuardedStream = {
     push: (chunk) => {
@@ -492,6 +492,14 @@ test.describe('guardPackets', () => {
       expect(guarded.pushed).toEqual([read, after]);
       expect(guarded.tripped).toEqual([]);
     }
+
+    // and a PUBACK too short for its identifier
+    const short = guardedOf(1_100);
+    const read = Uint8Array.of(0x40, 0x01, 0x00);
+
+    short.push(read);
+    expect(short.pushed).toEqual([read]);
+    expect(short.tripped).toEqual([]);
   });
 
   test("plays mqttAcknowledgementCodes: each code of a PUBACK, a SUBACK and an UNSUBACK named, refused or unreadable, as its packet's table says", () => {
