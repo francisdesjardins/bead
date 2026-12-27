@@ -8094,20 +8094,28 @@ async fn refuses_no_name_by_a_disconnect_of_0x87_that_may_refuse_a_publication_u
         let server = participant
             .server(&BrokerTransportServerOptions::new(["interop"]))
             .unwrap();
-        let starting = spawn(server.start());
+        let linking = spawn(participant.start());
         let first = script.link(PATIENCE).await.unwrap();
 
         first.send(connack(&Connack::default()));
         suback_of(&first, 1).await;
-        first.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+        crate::testing::patience(PATIENCE, linking)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
 
-        // * an OPEN to a name it may not reach, as its own name awaits its SUBACK
+        // * an OPEN to a name it may not reach, ahead of its own name's SUBSCRIBE
         let client = participant
             .client(&BrokerTransportClientOptions::default())
             .unwrap();
         let connecting =
             spawn(client.connect(&BrokerTransportClientConnectOptions::new("forbidden")));
         let publish = first.next(Some(Kind::Publish), PATIENCE).await.unwrap();
+        let starting = spawn(server.start());
+
+        first.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+
         let mut bytes = Vec::new();
 
         if is_acknowledged {
@@ -8141,6 +8149,114 @@ async fn refuses_no_name_by_a_disconnect_of_0x87_that_may_refuse_a_publication_u
         participant.dispose().await;
         script.dispose();
     }
+}
+
+// spec 15.21, 15.27
+#[tokio::test]
+async fn refuses_a_name_by_a_disconnect_of_0x87_whatever_its_participant_published_behind_its_subscribe()
+ {
+    for delivery in [BrokerDelivery::AtLeastOnce, BrokerDelivery::AtMostOnce] {
+        let script = script().await;
+        let mut options = options_of(&script);
+
+        options.delivery = Some(delivery);
+
+        let participant = relinking_over(&options);
+        let server = participant
+            .server(&BrokerTransportServerOptions::new(["admin"]))
+            .unwrap();
+        let starting = spawn(server.start());
+        let first = script.link(PATIENCE).await.unwrap();
+
+        first.send(connack(&Connack::default()));
+        suback_of(&first, 1).await;
+        first.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+
+        let client = participant
+            .client(&BrokerTransportClientOptions::default())
+            .unwrap();
+        let connecting =
+            spawn(client.connect(&BrokerTransportClientConnectOptions::new("elsewhere")));
+
+        first.next(Some(Kind::Publish), PATIENCE).await.unwrap();
+        first.send(disconnect(0x87));
+        first.end();
+
+        let refused = crate::testing::patience(PATIENCE, starting)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+
+        assert_eq!(
+            refused.to_string(),
+            "the broker of ada refused the subscription to bead/s/admin: DISCONNECT 0x87, Not authorized",
+            "{delivery:?}"
+        );
+        crate::testing::patience(PATIENCE, connecting)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+
+        let second = script.link(PATIENCE).await.unwrap();
+
+        second.send(connack(&Connack::default()));
+        suback_of(&second, 1).await;
+        until_so(|| participant.is_linked()).await;
+        assert!(participant.names().is_empty(), "{delivery:?}");
+        second.cut();
+        participant.dispose().await;
+        script.dispose();
+    }
+}
+
+struct Throwing;
+
+impl BrokerListener for Throwing {
+    fn on_down(&self, _down: BrokerDown) {
+        panic!("a listener that throws");
+    }
+}
+
+// spec 15.24
+#[tokio::test]
+async fn tells_its_down_to_each_of_its_listeners_though_one_throws_its_participant_linked_again() {
+    let script = script().await;
+    let adapter = Arc::new(adapter_of(&options_of(&script)));
+
+    adapter.listen(Arc::new(Throwing));
+
+    let participant = BrokerParticipant::new(
+        Arc::<MqttBrokerAdapter>::clone(&adapter),
+        &BrokerParticipantOptions {
+            heartbeat: Some(NEVER),
+            ..BrokerParticipantOptions::default()
+        },
+    )
+    .unwrap();
+    let starting = spawn(participant.start());
+    let first = script.link(PATIENCE).await.unwrap();
+
+    first.send(connack(&Connack::default()));
+    suback_of(&first, 1).await;
+    crate::testing::patience(PATIENCE, starting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    first.cut();
+
+    let second = script.link(PATIENCE).await.unwrap();
+
+    second.send(connack(&Connack::default()));
+    suback_of(&second, 1).await;
+    until_so(|| participant.is_linked()).await;
+    assert!(participant.is_linked());
+    assert!(adapter.is_linked());
+    second.cut();
+    participant.dispose().await;
+    script.dispose();
 }
 
 // spec 15.21, 15.27

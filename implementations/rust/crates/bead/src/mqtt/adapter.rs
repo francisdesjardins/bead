@@ -944,6 +944,8 @@ impl Drop for Watch {
 // a publication of QoS 1, waiting on the quota or sent
 struct Publication {
     key: u64,
+    // its place among its link's requests, once sent
+    place: u64,
     publish: MqttPublish,
     reply: oneshot::Sender<Result<BrokerPublished, BrokerError>>,
     // dropped as it settles
@@ -963,6 +965,8 @@ struct Unwritten {
 // identifier stays taken (spec 15.27)
 struct Subscribing {
     key: String,
+    // its place among its link's requests
+    place: u64,
     record: u64,
     filter: String,
     reply: Option<oneshot::Sender<Result<(), BrokerError>>>,
@@ -1103,9 +1107,6 @@ enum EndRefuses {
     Subscriptions,
     // * the last acknowledgement read was of 0x87: that end says again what that one refused
     Told,
-    // ! it sent a publication of QoS 0, which nothing answers and its broker may refuse at any time:
-    // that end is no word on its subscriptions
-    Unknown,
 }
 
 // one network connection, from its CONNECT to its end
@@ -1132,6 +1133,11 @@ struct Link {
     // its broker said no shared subscription, by its CONNACK or a SUBACK of 0x9E
     is_shared_refused: bool,
     end_refuses: EndRefuses,
+    // the SUBSCRIBE and PUBLISH packets it sent, whose count places each in their order
+    requests: u64,
+    // ! the place of its first publication of QoS 0, which nothing answers and its broker may refuse at
+    // any time: a DISCONNECT of 0x87 is no word on a subscription asked behind it
+    first_unanswerable: Option<u64>,
     // ended by its broker for another link of its id, DISCONNECT 0x8E
     is_taken_over: bool,
     quota: SendQuota<Publication>,
@@ -1171,11 +1177,20 @@ impl Link {
             .ok();
     }
 
+    // the place of the SUBSCRIBE or PUBLISH it sends, in their order
+    const fn placed(&mut self) -> u64 {
+        self.requests = self.requests.saturating_add(1);
+
+        self.requests
+    }
+
     // a PUBLISH of QoS 0 handed to its writer, its publication taken once it is written
     fn send_at_most_once(&mut self, (packet, unwritten): (Vec<u8>, Unwritten)) {
         let written = Written::Publication(unwritten.key);
 
-        self.end_refuses = EndRefuses::Unknown;
+        let place = self.placed();
+
+        self.first_unanswerable.get_or_insert(place);
         self.unwritten.push_back(unwritten);
         self.outgoing
             .send(Outgoing::Packet { packet, written })
@@ -1184,9 +1199,21 @@ impl Link {
 
     // * a DISCONNECT of 0x87, a request not authorized: its broker's answer to each SUBSCRIBE it
     // leaves without a SUBACK, before its link's loss, unless another request may be what it refuses
-    // (MQTT 5.0 §3.14.2.1, spec 15.27). It names none: of several, any may be the one
+    // (MQTT 5.0 §3.14.2.1, spec 15.27), a publication sent before the first of them say: its broker
+    // answers a SUBSCRIBE before it ends the link for what is behind it. It names none: of several, any
+    // may be the one
     fn refused_by_its_end(&mut self, id: &str) {
-        if self.end_refuses != EndRefuses::Subscriptions || !self.in_flight.is_empty() {
+        let Some(first) = self.subscribing.values().map(|asked| asked.place).min() else {
+            return;
+        };
+        let is_doubtful = self
+            .in_flight
+            .values()
+            .map(|publication| publication.place)
+            .chain(self.first_unanswerable)
+            .any(|place| place < first);
+
+        if is_doubtful || self.end_refuses == EndRefuses::Told {
             return;
         }
 
@@ -1718,6 +1745,8 @@ impl State {
             maximum_packet_size: LARGEST_PACKET_SIZE,
             is_shared_refused: false,
             end_refuses: EndRefuses::Subscriptions,
+            requests: 0,
+            first_unanswerable: None,
             is_taken_over: false,
             quota: SendQuota::new(RECEIVE_MAXIMUM),
             in_flight: HashMap::new(),
@@ -2088,7 +2117,6 @@ impl State {
         if let MqttPacket::Puback(answer)
         | MqttPacket::Suback(answer)
         | MqttPacket::Unsuback(answer) = &packet
-            && link.end_refuses != EndRefuses::Unknown
         {
             link.end_refuses = if answer.reason_code() == NOT_AUTHORIZED {
                 EndRefuses::Told
@@ -2342,6 +2370,7 @@ impl State {
                 key,
                 Publication {
                     key,
+                    place: 0,
                     publish,
                     reply,
                     _watch: watch,
@@ -2393,6 +2422,7 @@ impl State {
         match write_publish(&publication.publish) {
             Ok(written) => {
                 link.send(written);
+                publication.place = link.placed();
                 link.in_flight.insert(identifier, publication);
             }
             Err(refusal) => {
@@ -2592,10 +2622,14 @@ impl State {
             record,
         });
         link.send(written);
+
+        let place = link.placed();
+
         link.subscribing.insert(
             identifier,
             Subscribing {
                 key,
+                place,
                 record,
                 filter,
                 reply: Some(reply),
