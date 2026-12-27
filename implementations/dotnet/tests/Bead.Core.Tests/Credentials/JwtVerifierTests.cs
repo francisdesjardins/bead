@@ -221,6 +221,19 @@ public sealed class JwtVerifierTests
         }
     }
 
+    // spec 13.8
+    [Fact]
+    public async Task Takes_a_JWT_that_names_any_of_its_side_s_audiences_and_an_empty_list_as_none()
+    {
+        var vector = Vectors.Of("jwtVerdicts", "aud an array naming one of a set of audiences");
+        var token = vector.GetProperty("token").GetString()!;
+        var props = PropsOf(vector);
+
+        Assert.True((await JwtVerifier.VerifyJwt(token, props)).Holds);
+        Assert.Equal(JwtRefusal.Aud, (await JwtVerifier.VerifyJwt(token, props with { Audiences = ["https://bead.example"] })).Reason);
+        Assert.Equal(JwtRefusal.Aud, (await JwtVerifier.VerifyJwt(token, props with { Audiences = [] })).Reason);
+    }
+
     [Fact]
     public async Task Refuses_what_is_no_token_before_any_key_is_tried()
     {
