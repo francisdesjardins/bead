@@ -165,24 +165,50 @@ public sealed partial class RouterServerTests
     [Fact]
     public async Task A_relay_returns_the_first_refusal_of_a_destinations_ordered_admission_with_its_detail()
     {
-        using var device = StartRelayed();
-        var procedure = Echo with { ProcedureId = 4, ProcedureName = "edit" };
-        var services = new ServiceManager(device.Router);
+        await using var transport = new MemoryTransportServer(new MemoryTransportServerOptions { Clock = _time });
+        await using var device = new Server<string>(transport, new ServerOptions { Scheduler = _scheduler, ResolverScheduler = _scheduler });
+        await using var outbound = new MemoryTransportClient();
+        using var toDevice = new RouterClient(outbound, new RouterClientOptions { Scheduler = _scheduler, ResolverScheduler = _scheduler });
+        var procedure = SeveralProcedures.Publish;
         var admitWriter = false;
-        var writer = new BeforeRequest((_) => { return admitWriter; }, Failure.OfProtocol(ProtocolCode.AccessDenied, "writers alone"));
-        var session = new BeforeRequest(
-            (request) => { return request.Session is not null; },
-            Failure.OfProtocol(ProtocolCode.SessionRequired, "the call runs in no session"));
-        services.GetRequestResolver(procedure, new RequestResolverDependencies<string, string>
+        var service = new ServiceServer<SeveralProcedures>([procedure], new ServiceServerOptions<SeveralProcedures>
         {
-            Serializer = Text,
-            BeforeRequest = BeforeRequest.InOrder([writer, session]),
-        })((_, _) => { throw new InvalidOperationException("a refused call reached its resolver"); });
+            Admissions = new SeveralAdmissions(new Dictionary<string, AdmissionHook>
+            {
+                ["writer"] = new AdmissionHook
+                {
+                    Admits = (_) => { return admitWriter; },
+                    Detail = "writers alone",
+                },
+            }),
+        });
+        service.On(procedure, (_, _) => { throw new InvalidOperationException("a refused call reached its resolver"); });
+        service.Offer(device);
+        await transport.Start();
+        await outbound.Connect(new MemoryTransportClientConnectOptions { Server = transport });
+        Start(new RouterServerOptions { Relay = Admitting });
+        _transport.Open(First);
+        Router.RegisterDestination(toDevice, new DestinationOptions { DestinationId = 7, Label = "the device" });
 
-        Deliver(First, To(7, RequestOf(1, procedure)));
-        await Settle();
+        var firstReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _transport.OnSend = (_, envelope) =>
+        {
+            if (envelope.Header is FailureHeader { CallId: 1 })
+            {
+                firstReply.TrySetResult();
+            }
+            if (envelope.Header is FailureHeader { CallId: 3 })
+            {
+                secondReply.TrySetResult();
+            }
+        };
+
+        Deliver(First, To(7, RequestOf(1, procedure.Procedure)));
+        await firstReply.Task.WaitAsync(Patience, Cancelled);
         admitWriter = true;
-        Deliver(First, To(7, RequestOf(3, procedure)));
+        Deliver(First, To(7, RequestOf(3, procedure.Procedure)));
+        await secondReply.Task.WaitAsync(Patience, Cancelled);
         await Settle();
 
         Assert.Equal(

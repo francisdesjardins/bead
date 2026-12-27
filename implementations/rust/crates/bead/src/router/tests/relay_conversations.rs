@@ -11,7 +11,7 @@ use bytes::Bytes;
 
 use super::locked;
 use super::server::{Served, first, header_of};
-use crate::credentials::admissions::{BeforeRequest, require_session};
+use crate::credentials::admissions::BeforeRequest;
 use crate::debug::DebugDirection;
 use crate::envelope::constants::{EnvelopeKind, FailureScope, ProtocolCode};
 use crate::envelope::payloads::TextCodec;
@@ -24,6 +24,10 @@ use crate::runtime::clock::SharedClock;
 use crate::server::ServerOptions;
 use crate::service::identity::Procedure;
 use crate::service::manager::{RequestResolverDependencies, Response};
+use crate::service::{
+    AdmissionHook, AdmissionRule, DescriptorInit, ListedAdmissionRule, ServiceProcedure,
+    ServiceServer, ServiceServerOptions, request_of,
+};
 use crate::testing::SteppingClock;
 use crate::testing::pair::{Pair, PairOptions, echo};
 
@@ -227,31 +231,39 @@ async fn a_relay_returns_the_first_refusal_of_a_destinations_ordered_admission_w
     })
     .await;
     let procedure = procedure((4, "edit"));
+    let descriptor = request_of(DescriptorInit {
+        procedure: procedure.clone(),
+        admission: AdmissionRule::AllOf(&[
+            ListedAdmissionRule::Hook("writer"),
+            ListedAdmissionRule::Session,
+        ]),
+        failures: vec![],
+        request: TextCodec,
+        result: TextCodec,
+        validate: None,
+    })
+    .expect("the descriptor");
     let admit_writer = Arc::new(AtomicBool::new(false));
     let admitted = Arc::clone(&admit_writer);
-    let writer = BeforeRequest::new(
-        move |_| admitted.load(Ordering::Relaxed),
-        Some(
-            Failure::protocol(
-                ProtocolCode::ACCESS_DENIED,
-                crate::envelope::constants::RouterSide::Server,
-            )
-            .saying("writers alone".to_owned()),
-        ),
-    );
-    let mut dependencies = RequestResolverDependencies::new(TextCodec, TextCodec);
-
-    dependencies.before_request = BeforeRequest::in_order(vec![writer, require_session()]);
-    relayed
-        .device
-        .server
-        .services()
-        .get_request_resolver(&procedure, dependencies)
-        .expect("the resolver")
-        .on(Arc::new(|_, _| {
-            panic!("a refused call reached its resolver")
-        }))
+    let writer = AdmissionHook {
+        admits: Arc::new(move |_| admitted.load(Ordering::Relaxed)),
+        detail: Some("writers alone".to_owned()),
+    };
+    let service = ServiceServer::new(
+        vec![ServiceProcedure::from(&descriptor)],
+        &ServiceServerOptions {
+            admissions: Some([("writer", writer)].into()),
+            ..ServiceServerOptions::default()
+        },
+    )
+    .expect("the service");
+    service
+        .on(
+            &descriptor,
+            Arc::new(|_, _| panic!("a refused call reached its resolver")),
+        )
         .expect("the procedure");
+    service.offer(&relayed.device.server).expect("offered");
     relayed.deliver(&request((1, 7), (&procedure, "")));
     relayed.served.settle().await;
     admit_writer.store(true, Ordering::Relaxed);

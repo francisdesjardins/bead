@@ -23,7 +23,8 @@ import type { ITransportMessage } from '../../transport/types';
 import { bytesOf, readEnvelope } from '../../envelope/envelope';
 import { headerBytesOf } from '../../envelope/header';
 import { createPayloadPlacement } from '../payload-placement';
-import { inOrder } from '../../credentials/admission';
+import { requestOf as describeRequest } from '../../service/descriptors';
+import { createServiceServer } from '../../service/server';
 import { connectionSessionOf } from '../../credentials/call-session';
 import { toSessionToken } from '../../envelope/identifiers';
 import { createServiceManager, filterDebug } from '../../service/service-manager';
@@ -5458,24 +5459,45 @@ test.describe('createRouterServer, relaying', () => {
   });
 
   test("a relay returns the first refusal of a destination's ordered admission with its detail", async () => {
-    using relayed = createRelayed();
-    const { deliver, deviceRouter, sent } = relayed;
+    const transport = createMemoryTransportServer();
+    await using deviceServer = createServer({ transport });
+    await using outbound = createMemoryTransportClient();
+    using toDevice = createRouterClient(outbound);
+    const legA = createScriptedTransport();
+    const { deliver, sent } = legA;
+    using relay = createRouterServer(legA.transport, { relay: admitting });
     const procedure = { ...echo, procedureId: 4, procedureName: 'edit' };
-    const services = createServiceManager(deviceRouter);
     let admitWriter = false;
-    const writer = Object.assign(
-      () => {
-        return admitWriter;
+    const service = createServiceServer(
+      {
+        edit: describeRequest({
+          procedure,
+          admission: { allOf: [{ hook: 'writer' }, 'session'] },
+          request: text,
+          result: text,
+          failures: {},
+        }),
       },
-      { refusal: { ...SERVER_FAILURES.accessDenied, detail: 'writers alone' } }
+      {
+        admissions: {
+          writer: {
+            admits: () => {
+              return admitWriter;
+            },
+            detail: 'writers alone',
+          },
+        },
+      }
     );
 
-    services.getRequestResolver(procedure, {
-      beforeRequest: inOrder([writer, requireSession]),
-      serializer: answering,
-    })(() => {
+    service.on('edit', () => {
       throw new Error('a refused call reached its resolver');
     });
+    service.offer(deviceServer);
+    await transport.start();
+    await outbound.connect({ server: transport });
+    legA.open(first);
+    relay.registerDestination(toDevice, { destinationId: 7, label: 'the device' });
 
     deliver(first, requestOf(1, { destinationId: 7, procedure }));
     await expect
