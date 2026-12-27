@@ -12,14 +12,8 @@ import { type AddressInfo, createConnection, createServer } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
-import rhea, {
-  type Connection,
-  type Delivery,
-  type EventContext,
-  type Receiver,
-  type Sender,
-  type Session,
-} from 'rhea';
+import rhea, { type Delivery, type EventContext } from 'rhea';
+import type { Connection, Container, Receiver, Sender, Session } from '../endpoints';
 import { createBrokerTransportServer } from '../../broker/broker-transport-server';
 import { createLinkRelay, type ILinkRelay } from '../../net/__tests__/link-relay';
 import { TLS_FIXTURE } from '../../net/__tests__/tls-fixture';
@@ -335,13 +329,13 @@ const narrowUp = async ({
 /** A connection of rhea's to the broker at `url` as `user`, its OPEN answered. */
 const brokerConnectionOf = async (url: string, user: string): Promise<Connection> => {
   const parsed = new URL(url);
-  const container = rhea.create_container({ id: `test-${user}` });
+  const container: Container = rhea.create_container({ id: `test-${user}` });
 
   container.on('error', () => {
     // read where it is held
   });
 
-  const connection = container.connect({
+  const connection: Connection = container.connect({
     host: parsed.hostname,
     password: AMQP_PASSWORD,
     port: Number(parsed.port),
@@ -5572,7 +5566,7 @@ test.describe('createAmqpBrokerAdapter, on the loopback', () => {
     // * a peer that offers PLAIN and EXTERNAL, notes each SASL init, and fails it, which ends the
     // connection: no broker behind it
     const inits: { hostname: string | undefined; mechanism: string }[] = [];
-    const container = rhea.create_container({ id: 'sasl' });
+    const container: Container = rhea.create_container({ id: 'sasl' });
     const mechanisms = container.sasl_server_mechanisms as unknown as Record<string, unknown>;
 
     for (const mechanism of ['PLAIN', 'EXTERNAL']) {
