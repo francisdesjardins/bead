@@ -350,6 +350,23 @@ async fn tell(feed: &Feed) -> Vec<String> {
     read.lock().unwrap().clone()
 }
 
+fn watch_service_requests(feed: &Feed) -> Arc<AtomicUsize> {
+    let sent = Arc::new(AtomicUsize::new(0));
+    let sending = Arc::clone(&sent);
+    feed.pair
+        .client
+        .router()
+        .on_debug(Arc::new(move |direction, event| {
+            if direction == crate::debug::DebugDirection::Tx
+                && let crate::envelope::EnvelopeHeader::Request(header) = &event.header
+                && header.service_id == 1
+            {
+                sending.fetch_add(1, Ordering::Relaxed);
+            }
+        }));
+    sent
+}
+
 fn kept(token: &str) -> AccessTokenProvider {
     let token = token.to_owned();
 
@@ -970,6 +987,7 @@ async fn holds_a_call_until_its_connection_authenticated_within_its_own_timeout_
         &feed,
         &ResolvedRequestOptions::new(Duration::from_secs(5)),
     ));
+    let sent = watch_service_requests(&feed);
     let timing_out = crate::testing::spawn(sent_request(
         &feed,
         &ResolvedRequestOptions::new(Duration::from_millis(200)),
@@ -1003,6 +1021,8 @@ async fn holds_a_call_until_its_connection_authenticated_within_its_own_timeout_
     );
     assert_eq!(asks.load(Ordering::Relaxed), 1);
     feed.pair.clock.advance(Duration::from_secs(14)).await;
+    settled(&feed).await;
+    assert_eq!(sent.load(Ordering::Relaxed), 1);
 }
 
 // spec 13.14.1
@@ -2176,6 +2196,15 @@ async fn leaves_its_connection_anonymous_when_its_function_gives_none_and_asks_a
     assert_eq!(asks.load(Ordering::Relaxed), 2);
 }
 
+#[derive(Default)]
+struct AuthenticationCloses(Mutex<Vec<bool>>);
+
+impl crate::transport::ClientListener for AuthenticationCloses {
+    fn on_close(&self, was_clean: bool, _is_quick: bool) {
+        self.0.lock().unwrap().push(was_clean);
+    }
+}
+
 // spec 13.14.8
 #[tokio::test]
 async fn lets_its_connection_go_as_lost_for_anothers_token_and_for_a_function_that_gives_none_any_more()
@@ -2193,6 +2222,11 @@ async fn lets_its_connection_go_as_lost_for_anothers_token_and_for_a_function_th
         )
         .await;
 
+        let closed = Arc::new(AuthenticationCloses::default());
+        feed.pair
+            .transport
+            .listen(Arc::<AuthenticationCloses>::clone(&closed));
+        let sent = watch_service_requests(&feed);
         assert_eq!(ask(&feed).await, "ada");
         *token.lock().unwrap() = substitute;
         feed.pair.server.router().end_session(ada()).await;
@@ -2200,6 +2234,10 @@ async fn lets_its_connection_go_as_lost_for_anothers_token_and_for_a_function_th
         ask(&feed).await;
         settled(&feed).await;
         assert!(!feed.pair.transport.is_open());
+        feed.pair.clock.advance(Duration::from_secs(4)).await;
+        settled(&feed).await;
+        assert_eq!(*closed.0.lock().unwrap(), [false]);
+        assert_eq!(sent.load(Ordering::Relaxed), 2);
 
         reconnect(&feed).await;
         assert_eq!(ask(&feed).await, substitute.unwrap_or("nobody"));
