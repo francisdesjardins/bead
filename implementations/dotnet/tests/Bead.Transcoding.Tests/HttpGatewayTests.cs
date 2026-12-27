@@ -418,6 +418,42 @@ public sealed class HttpGatewayTests
         }
     }
 
+    // spec 15.7; transcoding 10.2
+    [Fact]
+    public async Task Ends_at_its_stop_an_HTTP_1_1_connection_whose_client_reads_nothing_of_its_answer()
+    {
+        // * at its default pace it has hours to be taken
+        var document = Enumerable.Repeat((byte)' ', 16 * 1_048_576).ToArray();
+        var started = await Started((options) => { return options with { Document = document }; });
+        using var stalled = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ReceiveBufferSize = 1024 };
+
+        try
+        {
+            await stalled.ConnectAsync(IPAddress.Loopback, started.Port, Cancelled);
+            await stalled.SendAsync(Encoding.ASCII.GetBytes($"GET /openapi.json HTTP/1.1\r\nhost: 127.0.0.1:{started.Port}\r\n\r\n"), Cancelled);
+            Assert.True(stalled.Poll(Patience, SelectMode.SelectRead));
+            await Task.Delay(TimeSpan.FromMilliseconds(300), Cancelled);
+            Assert.Equal(1, started.Gateway.UnderWayCount);
+            await started.Gateway.Stop().WaitAsync(Patience, Cancelled);
+
+            var since = TimeProvider.System.GetTimestamp();
+
+            // * reading would free the socket: a write fails once its server let it go
+            await Assert.ThrowsAnyAsync<SocketException>(async () =>
+            {
+                while (TimeProvider.System.GetElapsedTime(since) < TimeSpan.FromSeconds(4))
+                {
+                    await stalled.SendAsync("x"u8.ToArray(), Cancelled);
+                    await Task.Delay(TimeSpan.FromMilliseconds(20), Cancelled);
+                }
+            });
+        }
+        finally
+        {
+            await Stopped(started);
+        }
+    }
+
     [Fact]
     public async Task Refuses_a_second_start_while_its_first_binds_a_gateway_listens_once()
     {

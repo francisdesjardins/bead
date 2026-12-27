@@ -215,6 +215,18 @@ public sealed partial class HttpTransportServerTests
         }
     }
 
+    // RFC 9113 §6.8: a request behind it did not run, so its client may ask again
+    [Fact]
+    public async Task Names_the_last_stream_it_took_in_the_GOAWAY_of_an_idle_HTTP_2_session()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, HeadersTimeout = IdleBound });
+        await using var wire = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+        var drew = await wire.Ask([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), ("content-length", "0")]);
+
+        Assert.Equal(201, drew.Status);
+        Assert.Equal([1], await wire.LastStreams(Patience));
+    }
+
     [Fact]
     public async Task Ends_an_HTTP_2_session_that_only_pings_within_headers_timeout()
     {
