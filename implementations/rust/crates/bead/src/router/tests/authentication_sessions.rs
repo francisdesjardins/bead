@@ -100,6 +100,8 @@ struct FeedOptions {
     checked: Option<Told>,
     maximum_answering_calls: Option<u64>,
     registry: Option<MetricsRegistry>,
+    server_metrics: Option<MetricsRegistry>,
+    without_verifier: bool,
     verifier_gate: Option<Arc<VerifierGate>>,
     refuse_first: bool,
 }
@@ -205,8 +207,10 @@ async fn fed_with_options(
         });
     client.metrics_registry = feed_options.registry.clone();
     credentials.audiences = vec!["api".to_owned()];
-    credentials.verify_access_token = Some(verifier_of(feed_options));
+    credentials.verify_access_token =
+        (!feed_options.without_verifier).then(|| verifier_of(feed_options));
     server.credentials = Some(credentials);
+    server.metrics_registry = feed_options.server_metrics.clone();
     options.client = Some(client);
     options.server = Some(server);
 
@@ -1269,11 +1273,28 @@ async fn sends_no_call_again_that_its_server_refused_as_its_session_ended_and_au
     )
     .await;
 
+    let sent = Arc::new(AtomicUsize::new(0));
+    let sending = Arc::clone(&sent);
+    feed.pair
+        .client
+        .router()
+        .on_debug(Arc::new(move |direction, event| {
+            if direction == crate::debug::DebugDirection::Tx
+                && let crate::envelope::EnvelopeHeader::Request(header) = &event.header
+                && header.service_id == 1
+            {
+                sending.fetch_add(1, Ordering::Relaxed);
+            }
+        }));
     assert_eq!(ask(&feed).await, "ada");
     feed.pair.clock.wall_by(700_000);
     assert_eq!(ask(&feed).await, "32");
+    feed.pair.clock.advance(Duration::from_secs(74)).await;
+    settled(&feed).await;
+    assert_eq!(sent.load(Ordering::Relaxed), 2);
     assert_eq!(asks.load(Ordering::Relaxed), 1);
     assert_eq!(ask(&feed).await, "ada");
+    assert_eq!(sent.load(Ordering::Relaxed), 3);
     assert_eq!(asks.load(Ordering::Relaxed), 2);
 }
 
@@ -1304,15 +1325,9 @@ async fn tells_its_function_whether_a_token_it_kept_will_do_and_sends_again_one_
     let told = Arc::new(Mutex::new(Vec::new()));
     let telling = Arc::clone(&told);
     let checked: Told = Arc::default();
-    let renewal = Arc::new(Semaphore::new(0));
-    let renewing = Arc::clone(&renewal);
     let feed = fed_with_options(
         AccessTokenProvider::new(move |ask| {
-            let mut told = telling.lock().unwrap();
-            told.push(ask.refresh);
-            if told.len() == 3 {
-                renewing.add_permits(1);
-            }
+            counted((&telling, ask.refresh));
 
             async { Ok(Some("ada.240".to_owned())) }
         }),
@@ -1331,11 +1346,7 @@ async fn tells_its_function_whether_a_token_it_kept_will_do_and_sends_again_one_
     assert_eq!(*told.lock().unwrap(), [false, true]);
 
     feed.pair.clock.advance(Duration::from_secs(120)).await;
-    tokio::time::timeout(Duration::from_secs(2), renewal.acquire())
-        .await
-        .expect("renewal requested")
-        .expect("renewal signal open")
-        .forget();
+    settled(&feed).await;
     assert_eq!(*told.lock().unwrap(), [false, true, true]);
 }
 
@@ -1393,6 +1404,66 @@ async fn tells_its_function_for_a_call_that_a_kept_token_will_not_do_once_a_minu
             "refused", "refused", "refused", "refused", "refused", "ada", "refused", "refused"
         ]
     );
+}
+
+// debugging 7.2
+#[tokio::test]
+async fn counts_an_authentication_under_its_own_procedure_at_both_ends_debugging_7_2() {
+    for without_verifier in [false, true] {
+        let client_metrics = MetricsRegistry::new(&MetricsRegistryOptions::default()).unwrap();
+        let server_metrics = MetricsRegistry::new(&MetricsRegistryOptions::default()).unwrap();
+        let feed = fed_with_options(
+            kept("ada"),
+            false,
+            &FeedOptions {
+                registry: Some(client_metrics.clone()),
+                server_metrics: Some(server_metrics.clone()),
+                without_verifier,
+                ..FeedOptions::default()
+            },
+        )
+        .await;
+
+        let started_at_client = "bead_client_call_started_total{rpc_method=\"0/authenticate\"}";
+        let started_at_server = "bead_server_call_started_total{rpc_method=\"0/authenticate\"}";
+        let other_at_server = "bead_server_call_started_total{rpc_method=\"_OTHER\"}";
+        let server_series = if without_verifier {
+            other_at_server
+        } else {
+            started_at_server
+        };
+        assert!(
+            client_metrics
+                .exposition()
+                .text
+                .contains(&format!("{started_at_client} 0\n"))
+        );
+        assert!(
+            server_metrics
+                .exposition()
+                .text
+                .contains(&format!("{server_series} 0\n"))
+        );
+        assert_eq!(
+            ask(&feed).await,
+            if without_verifier { "18" } else { "ada" }
+        );
+        assert!(
+            client_metrics
+                .exposition()
+                .text
+                .contains(&format!("{started_at_client} 1\n"))
+        );
+        assert!(
+            server_metrics
+                .exposition()
+                .text
+                .contains(&format!("{server_series} 1\n"))
+        );
+        if without_verifier {
+            assert!(!server_metrics.exposition().text.contains(started_at_server));
+        }
+    }
 }
 
 // spec 13.14.2

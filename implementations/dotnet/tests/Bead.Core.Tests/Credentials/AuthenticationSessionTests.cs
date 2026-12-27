@@ -745,20 +745,34 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
     [Fact]
     public async Task Sends_no_call_again_that_its_server_refused_as_its_session_ended_and_authenticates_before_the_next()
     {
+        var clock = new FakeTimeProvider();
+        _clock.Source = clock;
         var asks = 0;
+        var sent = 0;
         await using var client = await Connected((_) =>
         {
             Interlocked.Increment(ref asks);
 
             return "ada";
-        });
+        }, clock);
+        client.Router.Debug += (direction, envelope) =>
+        {
+            if (direction == DebugDirection.Tx && envelope.Header is RequestHeader { ServiceId: 1 })
+            {
+                Interlocked.Increment(ref sent);
+            }
+        };
 
         Assert.Equal("ada", await Ask(client));
         _clock.Shift += TimeSpan.FromSeconds(700);
         Assert.Equal("32", await Ask(client));
-        Assert.Equal(1, asks);
+        clock.Advance(TimeSpan.FromSeconds(74));
+        await _server.Gauges();
+        Assert.Equal(2, Volatile.Read(ref sent));
+        Assert.Equal(1, Volatile.Read(ref asks));
         Assert.Equal("ada", await Ask(client));
-        Assert.Equal(2, asks);
+        Assert.Equal(3, Volatile.Read(ref sent));
+        Assert.Equal(2, Volatile.Read(ref asks));
     }
 
     // spec 13.14.5
@@ -861,6 +875,51 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
 
         Assert.Equal([false, true, false, false, true, false, true, false], told.ToArray());
         Assert.Equal(["refused", "refused", "refused", "refused", "refused", "ada", "refused", "refused"], _checked.ToArray());
+    }
+
+    // debugging 7.2
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Counts_an_authentication_under_its_own_procedure_at_both_ends_debugging_7_2(bool withoutVerifier)
+    {
+        var clock = new FakeTimeProvider();
+        _clock.At = clock.GetUtcNow();
+        var clientMetrics = new MetricsRegistry();
+        var serverMetrics = new MetricsRegistry();
+        await using var transport = new MemoryTransportServer(new MemoryTransportServerOptions { Clock = clock });
+        await using var server = new Server<string>(transport, new ServerOptions
+        {
+            Credentials = withoutVerifier ? null : new Credentials { Audiences = ["api"], VerifyAccessToken = Verified },
+            MetricsRegistry = serverMetrics,
+        });
+        await using var client = new Client<MemoryTransportClient>(
+            new MemoryTransportClient(new MemoryTransportClientOptions { Clock = clock }),
+            new ClientOptions
+            {
+                AccessToken = (_) => { return ValueTask.FromResult<string?>("ada"); },
+                MetricsRegistry = clientMetrics,
+            });
+        server.Services.GetRequestResolver(WhoAmI, new RequestResolverDependencies<string, string> { Serializer = Utf8 })((request, response) =>
+        {
+            return response.Answer(SubOf(request.Session));
+        });
+        await transport.Start();
+        await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = transport });
+
+        const string startedAtClient = "bead_client_call_started_total{rpc_method=\"0/authenticate\"}";
+        const string startedAtServer = "bead_server_call_started_total{rpc_method=\"0/authenticate\"}";
+        const string otherAtServer = "bead_server_call_started_total{rpc_method=\"_OTHER\"}";
+        var serverSeries = withoutVerifier ? otherAtServer : startedAtServer;
+        Assert.Contains(startedAtClient + " 0\n", clientMetrics.Exposition().Text, StringComparison.Ordinal);
+        Assert.Contains(serverSeries + " 0\n", serverMetrics.Exposition().Text, StringComparison.Ordinal);
+        Assert.Equal(withoutVerifier ? "18" : "ada", await Ask(client));
+        Assert.Contains(startedAtClient + " 1", MetricsTests.CountsOf(clientMetrics));
+        Assert.Contains(serverSeries + " 1", MetricsTests.CountsOf(serverMetrics));
+        if (withoutVerifier)
+        {
+            Assert.DoesNotContain(startedAtServer, serverMetrics.Exposition().Text, StringComparison.Ordinal);
+        }
     }
 
     // spec 13.14.2

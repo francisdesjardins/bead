@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
 
 import { createClient } from '../../client';
 import { createMetricsRegistry, type IMetricsRegistry } from '../../debug/metrics-registry';
-import { CredentialScheme, ProtocolCode } from '../../envelope/constants';
+import { CredentialScheme, EnvelopeKind, ProtocolCode } from '../../envelope/constants';
 import { createMemoryTransportClient } from '../../memory/memory-transport-client';
 import { createMemoryTransportServer } from '../../memory/memory-transport-server';
 import { createServer } from '../../server';
@@ -53,6 +53,8 @@ const fed = async (
     refuseFirst?: boolean;
     maximumAnsweringCalls?: number;
     metricsRegistry?: IMetricsRegistry;
+    serverMetrics?: IMetricsRegistry;
+    withoutVerifier?: boolean;
     onVerify?: (token: string) => void;
     serverClock?: IClock;
   }
@@ -93,62 +95,72 @@ const fed = async (
     {
       credentials: {
         audiences: ['api'],
-        verifyAccessToken: async (token) => {
-          options?.onVerify?.(token);
-
-          if (isFirst) {
-            isFirst = false;
-            if (options?.refuseFirst === true) {
-              return undefined;
-            }
-          }
-
-          if (options?.beforeVerified !== undefined) {
-            await options.beforeVerified(token);
-          }
-
-          if (token === 'slow') {
-            await settling.promise;
-          }
-
-          if (token.startsWith('fault.')) {
-            throw new Error('the verifier failed');
-          }
-
-          if (token.startsWith('round-')) {
-            return { aud: 'api', exp: wall() / 1000 + 600, iss: ISSUER, order: token, sub: 'ada' };
-          }
-
-          if (token.startsWith('person-')) {
-            const sub = token.slice('person-'.length);
-
-            return {
-              aud: 'api',
-              exp: wall() / 1000 + 600,
-              iss: ISSUER,
-              sid: 'same-person',
-              ...(sub === 'without-sub' ? {} : { sub }),
-            };
-          }
-
-          return token.startsWith('refused')
+        verifyAccessToken:
+          options?.withoutVerifier === true
             ? undefined
-            : {
-                aud: 'api',
-                exp:
-                  wall() / 1000 +
-                  (token === 'long'
-                    ? 3_600
-                    : token === 'short'
-                      ? 240
-                      : token === 'brief'
-                        ? 5
-                        : 600),
-                iss: ISSUER,
-                sub: token === 'slow' || token.endsWith('.private') ? 'ada' : token,
-              };
-        },
+            : async (token) => {
+                options?.onVerify?.(token);
+
+                if (isFirst) {
+                  isFirst = false;
+                  if (options?.refuseFirst === true) {
+                    return undefined;
+                  }
+                }
+
+                if (options?.beforeVerified !== undefined) {
+                  await options.beforeVerified(token);
+                }
+
+                if (token === 'slow') {
+                  await settling.promise;
+                }
+
+                if (token.startsWith('fault.')) {
+                  throw new Error('the verifier failed');
+                }
+
+                if (token.startsWith('round-')) {
+                  return {
+                    aud: 'api',
+                    exp: wall() / 1000 + 600,
+                    iss: ISSUER,
+                    order: token,
+                    sub: 'ada',
+                  };
+                }
+
+                if (token.startsWith('person-')) {
+                  const sub = token.slice('person-'.length);
+
+                  return {
+                    aud: 'api',
+                    exp: wall() / 1000 + 600,
+                    iss: ISSUER,
+                    sid: 'same-person',
+                    ...(sub === 'without-sub' ? {} : { sub }),
+                  };
+                }
+
+                return token.startsWith('refused')
+                  ? undefined
+                  : {
+                      aud: 'api',
+                      exp:
+                        wall() / 1000 +
+                        (token === 'long'
+                          ? 3_600
+                          : token === 'short'
+                            ? 240
+                            : token === 'brief'
+                              ? 5
+                              : 600),
+                      iss: ISSUER,
+                      sub: token === 'slow' || token.endsWith('.private') ? 'ada' : token,
+                    };
+              },
       },
+      metricsRegistry: options?.serverMetrics,
     }
   );
   const heard: string[] = [];
@@ -757,20 +769,34 @@ test('asks its function at the first call alone, at no connect, no reconnection 
 });
 
 test('sends no call again that its server refused as its session ended, and authenticates before the next (spec 13.14.4)', async () => {
+  const clock = createTestClock();
   let asks = 0;
+  let sent = 0;
   const pair = await fed(() => {
     asks += 1;
 
     return 'ada';
-  });
-  await using _client = pair.client;
+  }, clock);
+  await using client = pair.client;
   await using _server = pair.server;
+  client.router.on('debug', ({ direction, header }) => {
+    if (
+      direction === 'tx' &&
+      header.kind === EnvelopeKind.REQUEST &&
+      header.serviceId === WHOAMI.serviceId
+    ) {
+      sent += 1;
+    }
+  });
 
   expect(await pair.ask()).toBe('ada');
   pair.step(700_000);
   expect(await pair.ask()).toBe('32');
+  await clock.tickAsync(74_000);
+  expect(sent).toBe(2);
   expect(asks).toBe(1);
   expect(await pair.ask()).toBe('ada');
+  expect(sent).toBe(3);
   expect(asks).toBe(2);
 });
 
@@ -890,6 +916,33 @@ test('tells its function for a call that a kept token will not do once a minute 
     'refused',
     'refused',
   ]);
+});
+
+test('counts an authentication under its own procedure, at both ends (debugging 7.2)', async () => {
+  for (const withoutVerifier of [false, true]) {
+    const clientMetrics = createMetricsRegistry();
+    const serverMetrics = createMetricsRegistry();
+    const pair = await fed(ada, createTestClock(), {
+      metricsRegistry: clientMetrics,
+      serverMetrics,
+      withoutVerifier,
+    });
+    await using _client = pair.client;
+    await using _server = pair.server;
+
+    const startedAtClient = 'bead_client_call_started_total{rpc_method="0/authenticate"}';
+    const startedAtServer = 'bead_server_call_started_total{rpc_method="0/authenticate"}';
+    const otherAtServer = 'bead_server_call_started_total{rpc_method="_OTHER"}';
+    const serverSeries = withoutVerifier ? otherAtServer : startedAtServer;
+    expect(clientMetrics.exposition().text).toContain(startedAtClient + ' 0\n');
+    expect(serverMetrics.exposition().text).toContain(serverSeries + ' 0\n');
+    expect(await pair.ask()).toBe(withoutVerifier ? String(ProtocolCode.SERVICE_UNKNOWN) : 'ada');
+    expect(clientMetrics.exposition().text).toContain(startedAtClient + ' 1\n');
+    expect(serverMetrics.exposition().text).toContain(serverSeries + ' 1\n');
+    if (withoutVerifier) {
+      expect(serverMetrics.exposition().text).not.toContain(startedAtServer);
+    }
+  }
 });
 
 test('counts a call and its duration from the turn it is made, its wait in it (spec 13.14.2)', async () => {
