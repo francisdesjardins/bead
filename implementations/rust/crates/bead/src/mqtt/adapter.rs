@@ -72,7 +72,8 @@ use tokio_util::sync::CancellationToken;
 use crate::broker::adapter::{
     BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerDown, BrokerError, BrokerListener,
     BrokerMessage, BrokerMessageOptions, BrokerPublication, BrokerPublished, BrokerStart,
-    BrokerSubscription, Settle, publication_not_of_tokens, subscription_not_of_tokens,
+    BrokerSubscription, Settle, SubscriptionRefusal, publication_not_of_tokens,
+    subscription_not_of_tokens,
 };
 use crate::broker::parcel::{is_of_tokens, is_token};
 use crate::failures::errors::ProgrammerError;
@@ -81,11 +82,11 @@ use crate::mqtt::link::{Address, Incoming, OpenOptions, Opened, Reader, Writer, 
 use crate::mqtt::packets::{
     Connect, FIRST_FAILURE, GRANTED_QOS_1, LARGEST_PACKET_SIZE, MAXIMUM_PACKET_SIZE,
     MqttAcknowledgement, MqttConnack, MqttPacket, MqttPublish, MqttPublishShapeOptions,
-    MqttReading, NO_MATCHING_SUBSCRIBERS, NO_SUBSCRIPTION_EXISTED, SESSION_TAKEN_OVER,
-    SHARED_SUBSCRIPTIONS_NOT_SUPPORTED, SUCCESS, Will, code_of, group_filter_of, largest_payload,
-    named_reason_of, opens_with_another, publish_bytes, read_packet, topic_of, write_connect,
-    write_disconnect, write_pingreq, write_protocol_error, write_puback, write_pubcomp,
-    write_publish, write_pubrec, write_subscribe, write_unsubscribe,
+    MqttReading, NO_MATCHING_SUBSCRIBERS, NO_SUBSCRIPTION_EXISTED, NOT_AUTHORIZED,
+    SESSION_TAKEN_OVER, SHARED_SUBSCRIPTIONS_NOT_SUPPORTED, SUCCESS, Will, code_of,
+    group_filter_of, largest_payload, named_reason_of, opens_with_another, publish_bytes,
+    read_packet, topic_of, write_connect, write_disconnect, write_pingreq, write_protocol_error,
+    write_puback, write_pubcomp, write_publish, write_pubrec, write_subscribe, write_unsubscribe,
 };
 use crate::mqtt::quota::{Queued, SendQuota};
 use crate::mqtt::websocket::{echo_of, normal_closure};
@@ -971,6 +972,21 @@ struct Subscribing {
 }
 
 impl Subscribing {
+    // refused by its broker's own word (spec 15.27)
+    fn refuse(&mut self, (id, refusal): (&str, SubscriptionRefusal)) {
+        self.refuse_as(
+            (id, format!("the subscription to {}", self.filter)),
+            refusal,
+        );
+    }
+
+    fn refuse_as(&mut self, (id, refused): (&str, String), refusal: SubscriptionRefusal) {
+        self.settle(Err(BrokerError::caused(
+            format!("the broker of {id} refused {refused}: {}", refusal.word),
+            Arc::new(refusal),
+        )));
+    }
+
     // its caller answered `outcome`, where it still awaits; its bound disarmed
     fn settle(&mut self, outcome: Result<(), BrokerError>) {
         if let Some(timer) = self.timer.take() {
@@ -1081,6 +1097,17 @@ impl Drop for Closing {
     }
 }
 
+// what a DISCONNECT of 0x87 refuses
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EndRefuses {
+    Subscriptions,
+    // * the last acknowledgement read was of 0x87: that end says again what that one refused
+    Told,
+    // ! it sent a publication of QoS 0, which nothing answers and its broker may refuse at any time:
+    // that end is no word on its subscriptions
+    Unknown,
+}
+
 // one network connection, from its CONNECT to its end
 struct Link {
     serial: u64,
@@ -1104,6 +1131,7 @@ struct Link {
     maximum_packet_size: u32,
     // its broker said no shared subscription, by its CONNACK or a SUBACK of 0x9E
     is_shared_refused: bool,
+    end_refuses: EndRefuses,
     // ended by its broker for another link of its id, DISCONNECT 0x8E
     is_taken_over: bool,
     quota: SendQuota<Publication>,
@@ -1147,10 +1175,41 @@ impl Link {
     fn send_at_most_once(&mut self, (packet, unwritten): (Vec<u8>, Unwritten)) {
         let written = Written::Publication(unwritten.key);
 
+        self.end_refuses = EndRefuses::Unknown;
         self.unwritten.push_back(unwritten);
         self.outgoing
             .send(Outgoing::Packet { packet, written })
             .ok();
+    }
+
+    // * a DISCONNECT of 0x87, a request not authorized: its broker's answer to each SUBSCRIBE it
+    // leaves without a SUBACK, before its link's loss, unless another request may be what it refuses
+    // (MQTT 5.0 §3.14.2.1, spec 15.27). It names none: of several, any may be the one
+    fn refused_by_its_end(&mut self, id: &str) {
+        if self.end_refuses != EndRefuses::Subscriptions || !self.in_flight.is_empty() {
+            return;
+        }
+
+        let unanswered = self.subscribing.len();
+        let refusal = SubscriptionRefusal {
+            word: disconnect_of(NOT_AUTHORIZED),
+            ending: Some(self.serial),
+        };
+
+        for (_, mut subscribing) in self.subscribing.drain() {
+            if unanswered == 1 {
+                subscribing.refuse((id, refusal.clone()));
+
+                continue;
+            }
+
+            let refused = format!(
+                "one of the {unanswered} subscriptions it left unanswered, {} among them",
+                subscribing.filter
+            );
+
+            subscribing.refuse_as((id, refused), refusal.clone());
+        }
     }
 
     // a Packet Identifier no packet awaiting its answer holds (MQTT 5.0 §2.2.1)
@@ -1658,6 +1717,7 @@ impl State {
             buffer: BytesMut::new(),
             maximum_packet_size: LARGEST_PACKET_SIZE,
             is_shared_refused: false,
+            end_refuses: EndRefuses::Subscriptions,
             is_taken_over: false,
             quota: SendQuota::new(RECEIVE_MAXIMUM),
             in_flight: HashMap::new(),
@@ -2025,6 +2085,18 @@ impl State {
 
         let is_connecting = matches!(link.phase, Phase::Connecting { .. });
 
+        if let MqttPacket::Puback(answer)
+        | MqttPacket::Suback(answer)
+        | MqttPacket::Unsuback(answer) = &packet
+            && link.end_refuses != EndRefuses::Unknown
+        {
+            link.end_refuses = if answer.reason_code() == NOT_AUTHORIZED {
+                EndRefuses::Told
+            } else {
+                EndRefuses::Subscriptions
+            };
+        }
+
         match packet {
             MqttPacket::Connack(connack) if is_connecting => self.connacked((serial, connack)),
             MqttPacket::Disconnect(disconnect) if is_connecting => {
@@ -2072,6 +2144,10 @@ impl State {
 
                 if let Some(link) = self.link_of(serial) {
                     link.is_taken_over = is_taken_over;
+
+                    if disconnect.reason_code == NOT_AUTHORIZED {
+                        link.refused_by_its_end(&id);
+                    }
                 }
 
                 let reason = BrokerError::failed(if is_taken_over {
@@ -2622,13 +2698,13 @@ impl State {
             link.is_shared_refused = true;
         }
 
-        let refused = BrokerError::failed(format!(
-            "the broker of {id} refused the subscription to {}: {}",
-            subscribing.filter,
-            code_of(code)
+        subscribing.refuse((
+            &id,
+            SubscriptionRefusal {
+                word: code_of(code),
+                ending: None,
+            },
         ));
-
-        subscribing.settle(Err(refused));
     }
 
     // * a subscription given up once its SUBSCRIBE went retires its link

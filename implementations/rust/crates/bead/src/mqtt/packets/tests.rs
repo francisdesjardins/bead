@@ -475,7 +475,7 @@ fn leaves_to_the_library_an_acknowledgement_whose_property_length_it_cannot_foll
 
 #[test]
 fn refuses_what_is_malformed_and_what_no_client_reads() {
-    let cases: [(&[u8], &str); 10] = [
+    let cases: [(&[u8], &str); 11] = [
         (&[0x40, 0x80, 0x00], "more bytes than its value needs"),
         (&[0x40, 0xFF, 0xFF, 0xFF, 0xFF], "past four bytes"),
         (&[0x30, 0x04, 0x00, 0x01, b'#', 0x00], "a wildcard"),
@@ -483,6 +483,7 @@ fn refuses_what_is_malformed_and_what_no_client_reads() {
             &[0x30, 0x06, 0x00, 0x01, b'x', 0x03, 0x23, 0x00],
             "it ends before",
         ),
+        (&[0x40, 0x01, 0x00], "it ends before"),
         (&[0x40, 0x02, 0x00, 0x00], "a Packet Identifier of 0"),
         (&[0x90, 0x03, 0x00, 0x01, 0x00], "no filter"),
         (&[0xD0, 0x01, 0x00], "bytes past"),
