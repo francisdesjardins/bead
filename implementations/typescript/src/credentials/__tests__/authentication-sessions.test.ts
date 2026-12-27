@@ -1111,6 +1111,53 @@ test('asks again after an ask that failed or gave the token in force, and times 
   expect(client.transport.isOpen()).toBe(true);
 });
 
+test('reports a timer its clock refuses, and authenticates at the first call past the end (spec 13.14.5)', async () => {
+  const clock = createTestClock();
+  const set = clock.setTimeout;
+  const reason = new Error('the clock refuses this renewal');
+  const reported: unknown[] = [];
+  let asks = 0;
+  let checked = 0;
+  clock.setTimeout = (callback, delay) => {
+    if (delay === 300_000) {
+      throw reason;
+    }
+
+    return set(callback, delay);
+  };
+  const pair = await fed(
+    () => {
+      asks += 1;
+
+      return 'ada';
+    },
+    clock,
+    {
+      onVerify: () => {
+        checked += 1;
+      },
+      serverClock: clock,
+    }
+  );
+  await using client = pair.client;
+  await using _server = pair.server;
+  client.router.on('error', (error) => {
+    reported.push(error);
+  });
+
+  expect(await pair.ask()).toBe('ada');
+  expect(reported).toEqual([reason]);
+  await clock.tickAsync(599_999);
+  expect(await pair.ask()).toBe('ada');
+  expect(asks).toBe(1);
+  expect(checked).toBe(1);
+  await clock.tickAsync(2);
+  expect(await pair.ask()).toBe('ada');
+  expect(asks).toBe(2);
+  expect(checked).toBe(2);
+  expect(client.transport.isOpen()).toBe(true);
+});
+
 test('leaves its connection anonymous when its function gives none, and asks again on the next connection (spec 13.14.7)', async () => {
   const clock = createTestClock();
   let asks = 0;

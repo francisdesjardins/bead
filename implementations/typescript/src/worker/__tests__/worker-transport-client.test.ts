@@ -808,6 +808,24 @@ test.describe('createWorkerTransportClient', () => {
   });
 });
 
+test('says whether it is open, through its connect, its reconnection and its close', async () => {
+  await using started = await startWorker();
+  await using client = createWorkerTransportClient({ worker: started.worker });
+  const reconnecting: boolean[] = [];
+  client.on('reconnect', () => {
+    reconnecting.push(client.isOpen());
+  });
+
+  expect(client.isOpen()).toBe(false);
+  await client.connect({});
+  expect(client.isOpen()).toBe(true);
+  await client.reconnect();
+  expect(client.isOpen()).toBe(true);
+  expect(reconnecting).toEqual([false]);
+  await client.disconnect();
+  expect(client.isOpen()).toBe(false);
+});
+
 // spec 15.15
 test('tells reconnect once its client is reconnecting: a send, a disconnect, a connect and a second reconnect its listener asks are refused, and no close is told', async () => {
   await playReconnectTold(startPlayed);

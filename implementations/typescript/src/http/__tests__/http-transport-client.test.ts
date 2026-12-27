@@ -364,6 +364,24 @@ test('refuses a connect while its close is under way, and connects again once cl
   expect(fake.calls).toHaveLength(3);
 });
 
+test('says whether it is open, through its connect, its reconnection and its close', async () => {
+  await using started = await startServer();
+  await using client = createHTTPTransportClient({ isListening: false });
+  const reconnecting: boolean[] = [];
+  client.on('reconnect', () => {
+    reconnecting.push(client.isOpen());
+  });
+
+  expect(client.isOpen()).toBe(false);
+  await client.connect({ host, port: started.port });
+  expect(client.isOpen()).toBe(true);
+  await client.reconnect();
+  expect(client.isOpen()).toBe(true);
+  expect(reconnecting).toEqual([false]);
+  await client.disconnect();
+  expect(client.isOpen()).toBe(false);
+});
+
 test('reconnects after a close', async () => {
   await using started = await startServer();
   await using client = createHTTPTransportClient({ isListening: false });

@@ -2,6 +2,7 @@
 
 mod keys;
 
+use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
@@ -345,27 +346,22 @@ async fn keeps_the_default_jwt_a_client_presents_through_a_relay_whose_before_ro
     behind.dispose().await;
 }
 
-// spec 14.7
-#[tokio::test]
-async fn lends_its_connections_session_to_a_call_it_forwards_after_a_call_of_its_own_alone() {
-    use core::sync::atomic::{AtomicUsize, Ordering};
+const RELAY_ISSUER: &str = "https://issuer.example";
 
+async fn authenticating_destination(
+    start: std::time::SystemTime,
+    asking: Arc<AtomicUsize>,
+) -> Pair {
     use crate::client::ClientOptions;
     use crate::credentials::{
         AccessTokenVerifier, Credentials, authenticating::AccessTokenProvider,
     };
     use crate::envelope::payloads::TextCodec;
-    use crate::router::relay::DestinationOptions;
-    use crate::router::types::{ResolvedRequestOptions, RouterRequest, SessionIdentifier};
     use crate::server::ServerOptions;
     use crate::service::manager::{RequestResolverDependencies, Response};
-    use crate::transport::TransportClientReconnectOptions;
 
-    const ISSUER: &str = "https://issuer.example";
-    let start = super::super::january_first();
-    let expiry = crate::runtime::clock::milliseconds_since_epoch(start) / 1_000 + 600;
-    let asks = Arc::new(AtomicUsize::new(0));
-    let asking = Arc::clone(&asks);
+    let expiry =
+        (crate::runtime::clock::milliseconds_since_epoch(start) / 1_000).saturating_add(600);
     let leg_b = Pair::connected(
         start,
         &PairOptions {
@@ -377,7 +373,7 @@ async fn lends_its_connections_session_to_a_call_it_forwards_after_a_call_of_its
                             assert_eq!(token, "relay");
 
                             Ok(Some(
-                                json!({ "aud": "api", "exp": expiry, "iss": ISSUER, "sub": token }),
+                                json!({ "aud": "api", "exp": expiry, "iss": RELAY_ISSUER, "sub": token }),
                             ))
                         },
                     )),
@@ -418,6 +414,20 @@ async fn lends_its_connections_session_to_a_call_it_forwards_after_a_call_of_its
         }))
         .expect("registered");
 
+    leg_b
+}
+
+// spec 14.7
+#[tokio::test]
+async fn lends_its_connections_session_to_a_call_it_forwards_after_a_call_of_its_own_alone() {
+    use crate::router::relay::DestinationOptions;
+    use crate::router::types::{ResolvedRequestOptions, RouterRequest, SessionIdentifier};
+    use crate::server::ServerOptions;
+    use crate::transport::TransportClientReconnectOptions;
+
+    let start = super::super::january_first();
+    let asks = Arc::new(AtomicUsize::new(0));
+    let leg_b = authenticating_destination(start, Arc::clone(&asks)).await;
     let leg_a = Pair::connected(
         start,
         &PairOptions {
@@ -477,7 +487,7 @@ async fn lends_its_connections_session_to_a_call_it_forwards_after_a_call_of_its
         .server
         .router()
         .end_session(SessionIdentifier::Sub {
-            issuer: ISSUER.to_owned(),
+            issuer: RELAY_ISSUER.to_owned(),
             sub: "relay".to_owned(),
         })
         .await;
