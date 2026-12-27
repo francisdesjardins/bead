@@ -27,6 +27,8 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
     private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _subscribing = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _slow = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource? _firstInRound;
+    private ConcurrentQueue<string>? _checked;
     private bool _waits;
 
     public AuthenticationSessionTests()
@@ -292,7 +294,12 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
 
     private static string SubOf(CallSession? session)
     {
-        return session?.Data is JsonElement claims ? claims.GetProperty("sub").GetString() ?? "" : "nobody";
+        if (session?.Data is not JsonElement claims)
+        {
+            return "nobody";
+        }
+
+        return (claims.TryGetProperty("order", out var order) ? order : claims.GetProperty("sub")).GetString() ?? "";
     }
 
     private async ValueTask<JsonElement?> Verified(string token, CancellationToken cancellationToken)
@@ -306,6 +313,25 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         if (token.StartsWith("fault.", StringComparison.Ordinal))
         {
             throw new IOException("the verifier failed");
+        }
+
+        _checked?.Enqueue(token);
+
+        if (token.StartsWith("round-", StringComparison.Ordinal))
+        {
+            if (token.EndsWith("-0", StringComparison.Ordinal) && _firstInRound is { } first)
+            {
+                await first.Task;
+            }
+
+            return JsonSerializer.SerializeToElement(new
+            {
+                aud = "api",
+                exp = _clock.GetUtcNow().ToUnixTimeSeconds() + 600,
+                iss = Issuer,
+                order = token,
+                sub = "ada",
+            });
         }
 
         if (token.StartsWith("person-", StringComparison.Ordinal))
@@ -360,6 +386,39 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         return read;
     }
 
+
+    // spec 13.13.3
+    [Fact]
+    public async Task Keeps_the_last_of_five_authentications_sent_in_one_turn()
+    {
+        await using var client = await Connected(null);
+
+        for (var round = 0; round < 200; round++)
+        {
+            var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _firstInRound = first;
+            var calls = new Task<uint>[5];
+            for (var index = 0; index < calls.Length; index++)
+            {
+                calls[index] = Authenticated(client, $"round-{round}-{index}");
+            }
+
+            try
+            {
+                Assert.True(await calls[^1].WaitAsync(Patience, Cancelled) > 0);
+            }
+            finally
+            {
+                first.SetResult();
+            }
+
+            Assert.All(await Task.WhenAll(calls).WaitAsync(Patience, Cancelled), (left) =>
+            {
+                Assert.True(left > 0);
+            });
+            Assert.Equal($"round-{round}-4", await Ask(client));
+        }
+    }
 
     // spec 13.13.2
     [Fact]
@@ -722,6 +781,47 @@ public sealed class AuthenticationSessionTests : IAsyncLifetime
         clock.Advance(TimeSpan.FromMilliseconds(1));
         await renewed.Task.WaitAsync(Patience, Cancelled);
         Assert.Equal([false, true], asked.ToArray());
+    }
+
+    // spec 13.14.6
+    [Fact]
+    public async Task Tells_its_function_for_a_call_that_a_kept_token_will_not_do_once_a_minute_at_most()
+    {
+        var clock = new FakeTimeProvider();
+        _clock.At = clock.GetUtcNow();
+        var told = new ConcurrentQueue<bool>();
+        _checked = new ConcurrentQueue<string>();
+        var token = "refused";
+        await using var client = await Connected((request) =>
+        {
+            told.Enqueue(request.Refresh);
+
+            return token;
+        }, clock);
+
+        Assert.Equal("32", await Ask(client));
+        Assert.Equal("32", await Ask(client));
+        clock.Advance(TimeSpan.FromMilliseconds(500));
+        Assert.Equal("32", await Ask(client));
+        clock.Advance(TimeSpan.FromMilliseconds(59_499));
+        Assert.Equal("32", await Ask(client));
+        Assert.Equal([false, true, false, false], told.ToArray());
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal("32", await Ask(client));
+        Assert.Equal([false, true, false, false, true], told.ToArray());
+
+        token = "ada";
+        Assert.Equal("ada", await Ask(client));
+        _clock.Shift += TimeSpan.FromSeconds(700);
+        token = "refused";
+        Assert.Equal("32", await Ask(client));
+        Assert.Equal(6, told.Count);
+        Assert.Equal("32", await Ask(client));
+        await client.Transport.Reconnect();
+        Assert.Equal("32", await Ask(client));
+
+        Assert.Equal([false, true, false, false, true, false, true, false], told.ToArray());
+        Assert.Equal(["refused", "refused", "refused", "refused", "refused", "ada", "refused", "refused"], _checked.ToArray());
     }
 
     // spec 13.14.7

@@ -38,11 +38,20 @@ const text = {
 // helpers
 
 const subOf = (session: { data?: unknown } | undefined): string => {
-  return (session?.data as { sub?: string } | undefined)?.sub ?? 'nobody';
+  const claims = session?.data as { order?: string; sub?: string } | undefined;
+
+  return claims?.order ?? claims?.sub ?? 'nobody';
 };
 
 // a server whose verifier takes a token for its `sub`, ten minutes from its wall clock's reading
-const fed = async (accessToken?: AccessTokenProvider, clock?: IClock) => {
+const fed = async (
+  accessToken?: AccessTokenProvider,
+  clock?: IClock,
+  options?: {
+    beforeVerified?: (token: string) => Promise<void>;
+    onVerify?: (token: string) => void;
+  }
+) => {
   const settling = Promise.withResolvers<undefined>();
   const answering = Promise.withResolvers<undefined>();
   const taken = Promise.withResolvers<undefined>();
@@ -79,12 +88,20 @@ const fed = async (accessToken?: AccessTokenProvider, clock?: IClock) => {
       credentials: {
         audiences: ['api'],
         verifyAccessToken: async (token) => {
+          options?.onVerify?.(token);
+
           if (token === 'slow') {
             await settling.promise;
           }
 
           if (token.startsWith('fault.')) {
             throw new Error('the verifier failed');
+          }
+
+          if (token.startsWith('round-')) {
+            await options?.beforeVerified?.(token);
+
+            return { aud: 'api', exp: wall() / 1000 + 600, iss: ISSUER, order: token, sub: 'ada' };
           }
 
           if (token.startsWith('person-')) {
@@ -367,6 +384,39 @@ test.describe('the session a connection authenticated', () => {
     await register({ credential: NONE });
     expect(await notified()).toEqual(['nobody']);
   });
+});
+
+test('keeps the last of five authentications sent in one turn (spec 13.13.3)', async () => {
+  let releaseFirst = Promise.withResolvers<void>();
+  const pair = await fed(undefined, undefined, {
+    beforeVerified: async (token) => {
+      if (token.endsWith('-0')) {
+        await releaseFirst.promise;
+      }
+    },
+  });
+  await using _client = pair.client;
+  await using _server = pair.server;
+
+  for (let round = 0; round < 200; round += 1) {
+    releaseFirst = Promise.withResolvers<void>();
+    const calls = Array.from({ length: 5 }, (_, index) => {
+      return pair.authenticate(`round-${round}-${index}`);
+    });
+    const answered = Promise.all(calls);
+
+    try {
+      expect(await calls[4]).toBeGreaterThan(0);
+    } finally {
+      releaseFirst.resolve();
+      await answered;
+    }
+
+    for (const left of await answered) {
+      expect(left).toBeGreaterThan(0);
+    }
+    expect(await pair.ask()).toBe(`round-${round}-4`);
+  }
 });
 
 test('keeps the first sub its connection learned, whatever tokens come after (spec 13.13.2)', async () => {
@@ -720,6 +770,61 @@ test('asks again five minutes before the end, or halfway to it where that is lat
     await asked.promise;
     expect(seen).toEqual([false, true]);
   }
+});
+
+test('tells its function for a call that a kept token will not do once a minute at most (spec 13.14.6)', async () => {
+  const clock = createTestClock();
+  const told: boolean[] = [];
+  const checked: string[] = [];
+  let token = 'refused';
+  const pair = await fed(
+    ({ refresh }) => {
+      told.push(refresh);
+
+      return token;
+    },
+    clock,
+    {
+      onVerify: (value) => {
+        checked.push(value);
+      },
+    }
+  );
+  await using client = pair.client;
+  await using _server = pair.server;
+
+  expect(await pair.ask()).toBe('32');
+  expect(await pair.ask()).toBe('32');
+  await clock.tickAsync(500);
+  expect(await pair.ask()).toBe('32');
+  await clock.tickAsync(59_499);
+  expect(await pair.ask()).toBe('32');
+  expect(told).toEqual([false, true, false, false]);
+  await clock.tickAsync(1);
+  expect(await pair.ask()).toBe('32');
+  expect(told).toEqual([false, true, false, false, true]);
+
+  token = 'ada';
+  expect(await pair.ask()).toBe('ada');
+  pair.step(700_000);
+  token = 'refused';
+  expect(await pair.ask()).toBe('32');
+  expect(told).toHaveLength(6);
+  expect(await pair.ask()).toBe('32');
+  await client.reconnect();
+  expect(await pair.ask()).toBe('32');
+
+  expect(told).toEqual([false, true, false, false, true, false, true, false]);
+  expect(checked).toEqual([
+    'refused',
+    'refused',
+    'refused',
+    'refused',
+    'refused',
+    'ada',
+    'refused',
+    'refused',
+  ]);
 });
 
 test('leaves its connection anonymous when its function gives none, and asks again on the next connection (spec 13.14.7)', async () => {

@@ -269,6 +269,23 @@ test.describe('verifyJwt', () => {
     }
   });
 
+  test("takes a JWT that names any of its side's audiences, and an empty list as none (spec 13.8)", async () => {
+    const vector = VECTORS.jwtVerdicts.find(({ name }) => {
+      return name === 'aud an array naming one of a set of audiences';
+    })!;
+    const { audience, keys, now, token, verdict } = vector;
+    const reading = readingOf(now);
+
+    expect(await verifyJwt(token, { audience, keys, now: reading })).toEqual(verdict);
+    expect(
+      await verifyJwt(token, { audience: ['https://bead.example'], keys, now: reading })
+    ).toEqual({ holds: false, reason: 'aud' });
+    expect(await verifyJwt(token, { audience: [], keys, now: reading })).toEqual({
+      holds: false,
+      reason: 'aud',
+    });
+  });
+
   for (const { audience, keys, name, now, token, verdict } of VECTORS.jwtVerdicts) {
     test(`gives each JWT its verdict: ${name}`, async () => {
       expect(await verifyJwt(token, { audience, keys, now: readingOf(now) })).toEqual(verdict);

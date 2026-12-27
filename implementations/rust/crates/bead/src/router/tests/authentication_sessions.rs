@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 
 use crate::client::ClientOptions;
 use crate::credentials::authenticating::AccessTokenProvider;
@@ -72,7 +72,13 @@ fn sub_of(session: Option<&Arc<crate::router::types::CallSession>>) -> String {
         |session| {
             session.data.as_ref().map_or_else(
                 || "no data".to_owned(),
-                |data| data["sub"].as_str().unwrap_or("?").to_owned(),
+                |data| {
+                    data["order"]
+                        .as_str()
+                        .or_else(|| data["sub"].as_str())
+                        .unwrap_or("?")
+                        .to_owned()
+                },
             )
         },
     )
@@ -83,6 +89,20 @@ static SLOW: Notify = Notify::const_new();
 
 // a pair whose verifier takes a token for its `sub`, ten minutes from `new_year`'s wall reading
 async fn fed(provider: impl Into<Option<AccessTokenProvider>>, waits: bool) -> Feed {
+    fed_with_order(provider, waits, &FeedOptions::default()).await
+}
+
+#[derive(Default)]
+struct FeedOptions {
+    first_in_round: Option<Arc<Semaphore>>,
+    checked: Option<Told>,
+}
+
+async fn fed_with_order(
+    provider: impl Into<Option<AccessTokenProvider>>,
+    waits: bool,
+    feed_options: &FeedOptions,
+) -> Feed {
     let mut client = ClientOptions::default();
     let mut credentials = Credentials::default();
     let mut server = ServerOptions::default();
@@ -91,7 +111,13 @@ async fn fed(provider: impl Into<Option<AccessTokenProvider>>, waits: bool) -> F
 
     client.access_token = provider.into();
     credentials.audiences = vec!["api".to_owned()];
+    let first_in_round = feed_options.first_in_round.clone();
+    let checked = feed_options.checked.clone();
     credentials.verify_access_token = Some(AccessTokenVerifier::new(move |token, _signal| {
+        let first_in_round = first_in_round.clone();
+        if let Some(checked) = &checked {
+            checked.lock().unwrap().push(token.clone());
+        }
         let (sub, end) = token.split_once('.').map_or_else(
             || (token.clone(), 600),
             |(sub, end)| (sub.to_owned(), end.parse::<i64>().unwrap()),
@@ -103,6 +129,25 @@ async fn fed(provider: impl Into<Option<AccessTokenProvider>>, waits: bool) -> F
             }
             if sub == "fault-secret-opaque" {
                 return Err("the verifier failed".into());
+            }
+            if sub.starts_with("round-") {
+                if sub.ends_with("-0")
+                    && let Some(first) = first_in_round
+                {
+                    first
+                        .acquire()
+                        .await
+                        .expect("release in this round")
+                        .forget();
+                }
+
+                return Ok(Some(serde_json::json!({
+                    "aud": "api",
+                    "exp": start.saturating_add(end),
+                    "iss": ISSUER,
+                    "order": sub,
+                    "sub": "ada",
+                })));
             }
             if let Some(name) = sub.strip_prefix("person-") {
                 let mut claims = serde_json::json!({
@@ -439,6 +484,56 @@ fn authenticates(feed: &Feed, token: &str) -> tokio::task::JoinHandle<u32> {
         let answer = call.await.expect("answered");
         u32::from_be_bytes(answer.payload[..].try_into().expect("four bytes"))
     })
+}
+
+// spec 13.13.3
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn keeps_the_last_of_five_authentications_sent_in_one_turn() {
+    let first = Arc::new(Semaphore::new(0));
+    let feed = fed_with_order(
+        None,
+        false,
+        &FeedOptions {
+            first_in_round: Some(Arc::clone(&first)),
+            ..FeedOptions::default()
+        },
+    )
+    .await;
+
+    for round in 0..200 {
+        let mut calls: Vec<_> = (0..5)
+            .map(|index| authenticates(&feed, &format!("round-{round}-{index}")))
+            .collect();
+        let last = calls.pop().expect("the fifth call");
+        let left = crate::testing::patience(Duration::from_secs(5), last).await;
+        first.add_permits(1);
+
+        assert!(left.expect("fifth answered").expect("joined") > 0);
+        for call in calls {
+            assert!(
+                crate::testing::patience(Duration::from_secs(5), call)
+                    .await
+                    .expect("answered")
+                    .expect("joined")
+                    > 0
+            );
+        }
+        let actual = feed
+            .pair
+            .client
+            .services()
+            .get_request(&whoami(), RequestDependencies::new(TextCodec, TextCodec))
+            .expect("asked")
+            .call(String::new(), &RequestOptions::default())
+            .expect("a call");
+        assert_eq!(
+            crate::testing::patience(Duration::from_secs(5), actual)
+                .await
+                .expect("answered")
+                .expect("a session"),
+            format!("round-{round}-4")
+        );
+    }
 }
 
 // spec 13.13.2
@@ -1166,6 +1261,62 @@ async fn asks_again_five_minutes_before_the_end_or_halfway_to_it_where_that_is_l
         settled(&feed).await;
         assert_eq!(asks.load(Ordering::Relaxed), 2);
     }
+}
+
+// spec 13.14.6
+#[tokio::test]
+async fn tells_its_function_for_a_call_that_a_kept_token_will_not_do_once_a_minute_at_most() {
+    let token = Arc::new(Mutex::new("refused"));
+    let given = Arc::clone(&token);
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let telling = Arc::clone(&told);
+    let checked: Told = Arc::default();
+    let feed = fed_with_order(
+        AccessTokenProvider::new(move |ask| {
+            counted((&telling, ask.refresh));
+            let value = *given.lock().unwrap();
+
+            async move { Ok(Some(value.to_owned())) }
+        }),
+        false,
+        &FeedOptions {
+            checked: Some(Arc::clone(&checked)),
+            ..FeedOptions::default()
+        },
+    )
+    .await;
+
+    assert_eq!(ask(&feed).await, "32");
+    assert_eq!(ask(&feed).await, "32");
+    feed.pair.clock.advance(Duration::from_millis(500)).await;
+    assert_eq!(ask(&feed).await, "32");
+    feed.pair.clock.advance(Duration::from_millis(59_499)).await;
+    assert_eq!(ask(&feed).await, "32");
+    assert_eq!(*told.lock().unwrap(), [false, true, false, false]);
+    feed.pair.clock.advance(Duration::from_millis(1)).await;
+    assert_eq!(ask(&feed).await, "32");
+    assert_eq!(*told.lock().unwrap(), [false, true, false, false, true]);
+
+    *token.lock().unwrap() = "ada";
+    assert_eq!(ask(&feed).await, "ada");
+    feed.pair.clock.wall_by(700_000);
+    *token.lock().unwrap() = "refused";
+    assert_eq!(ask(&feed).await, "32");
+    assert_eq!(told.lock().unwrap().len(), 6);
+    assert_eq!(ask(&feed).await, "32");
+    reconnect(&feed).await;
+    assert_eq!(ask(&feed).await, "32");
+
+    assert_eq!(
+        *told.lock().unwrap(),
+        [false, true, false, false, true, false, true, false]
+    );
+    assert_eq!(
+        *checked.lock().unwrap(),
+        [
+            "refused", "refused", "refused", "refused", "refused", "ada", "refused", "refused"
+        ]
+    );
 }
 
 // spec 13.14.7
