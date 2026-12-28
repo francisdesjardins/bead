@@ -8951,6 +8951,53 @@ async fn holds_a_kept_alive_socket_at_its_own_listener_to_keep_alive_timeout_and
     fixture.dispose().await.expect("disposed");
 }
 
+// spec 15.12
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gives_a_head_begun_behind_the_answer_to_a_call_with_a_body_its_headers_timeout_at_its_own_listener()
+ {
+    use tokio::io::AsyncWriteExt as _;
+
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.headers_timeout = Some(Duration::from_secs(6));
+            options.keep_alive_timeout = Some(IDLE_TIMEOUT);
+            options.timeout = Some(Duration::from_secs(1));
+        },
+        true,
+    ))
+    .await;
+    let port = fixture.port;
+    let mut socket = sent(
+        port,
+        format!(
+            "POST /api/Transcoding/hang HTTP/1.1\r\nhost: {HOST}:{port}\r\n{JSON}\r\ncontent-length: 2\r\n\r\n{{}}"
+        )
+        .as_bytes(),
+    )
+    .await;
+
+    until(|| fixture.counts.hanging.load(Ordering::SeqCst) == 1).await;
+    socket
+        .write_all(b"GET /v1/books/2 HTTP")
+        .await
+        .expect("written");
+    read_until(&mut socket, "HTTP/1.1 504").await;
+
+    let (took, came) = idle_end_of(&mut socket, bead::testing::Instant::now()).await;
+
+    assert!(
+        String::from_utf8_lossy(&came).contains("HTTP/1.1 408"),
+        "its head never whole: {:?}",
+        String::from_utf8_lossy(&came)
+    );
+    // past its keep-alive timeout, 15.12's 2 seconds, a platform's check and a second more
+    assert!(
+        took.is_some_and(|took| took > Duration::from_secs(5)),
+        "{took:?} in"
+    );
+    fixture.dispose().await.expect("disposed");
+}
+
 // HTTP/2's connection preface, and an empty SETTINGS frame (RFC 9113 §3.4, §6.5)
 const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 const SETTINGS: &[u8] = &[0, 0, 0, 0x4, 0, 0, 0, 0, 0];

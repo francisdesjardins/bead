@@ -511,6 +511,59 @@ async fn answers_408_a_head_begun_behind_the_answer_under_way_that_does_not_come
     started.stop().await;
 }
 
+// spec 15.12
+#[tokio::test]
+async fn gives_a_head_begun_behind_the_answer_to_a_request_with_a_body_its_headers_timeout() {
+    let started = started(&HttpTransportServerOptions {
+        headers_timeout: Some(Duration::from_secs(6)),
+        keep_alive_timeout: Some(IDLE_TIMEOUT),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let port = started.port;
+    let (handle, token) = connect(&started).await;
+    let mut socket = TcpStream::connect((HOST, port)).await.unwrap();
+    let asked = Post {
+        token: Some(&token),
+        body: envelope_of(REQUEST, (1, 0)),
+        ..Post::default()
+    };
+
+    socket.write_all(&asked.request(port)).await.unwrap();
+    started.recorder.messages(1).await;
+    // its request is whole, its answer under way
+    rest(Duration::from_millis(200)).await;
+    socket
+        .write_all(&Post::default().request(port)[..20])
+        .await
+        .unwrap();
+    rest(Duration::from_millis(200)).await;
+    started
+        .send(&envelope_of(RESULT, (1, 0)), &handle)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_answer(&mut socket, &mut ResponseReader::new())
+            .await
+            .head
+            .status,
+        200,
+        "its call's answer"
+    );
+
+    let answered = Instant::now();
+    let answer = read_answer(&mut socket, &mut ResponseReader::new()).await;
+
+    assert_eq!(answer.head.status, 408, "its head never whole");
+    // past its keep-alive timeout, 15.12's 2 seconds, a platform's check and a second more
+    assert!(
+        answered.elapsed() > Duration::from_secs(5),
+        "{:?} in",
+        answered.elapsed()
+    );
+    started.stop().await;
+}
+
 // spec 15.12, RFC 9112 §2.2: an empty line before a request line begins no head
 #[tokio::test]
 async fn closes_a_kept_alive_socket_that_sends_empty_lines_alone_without_another_response() {

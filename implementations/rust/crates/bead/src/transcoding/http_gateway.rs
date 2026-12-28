@@ -1929,7 +1929,13 @@ impl Inner {
             };
 
             match read_body(body, &reading).await {
-                Ok(read) => Some(read),
+                Ok(read) => {
+                    if let Some(flow) = &exchange.flow {
+                        flow.body_read();
+                    }
+
+                    Some(read)
+                }
                 Err(unread) => return self.unread(&exchange, &unread),
             }
         } else {

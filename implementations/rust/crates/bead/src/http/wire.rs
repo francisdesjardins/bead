@@ -17,7 +17,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use core::task::{Context, Poll, Waker};
 use core::time::Duration;
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use bytes::{Buf, Bytes};
 use hyper::body::{Body, Frame, Incoming, SizeHint};
@@ -79,6 +79,8 @@ pub(crate) struct Flow {
     paces: Mutex<Vec<SendPace>>,
     // the answers it still holds, in the order it was handed them
     queue: Arc<SendQueue>,
+    // over HTTP/1.1, what times its next head
+    next_head: OnceLock<HeadTimer>,
     // an HTTP/2 stream's: the flow of its session, and the gate its body gives its pieces through
     session: Option<Arc<Self>>,
     gate: Mutex<Gate>,
@@ -380,6 +382,14 @@ impl Flow {
 
         UnderWay {
             flow: Arc::clone(self),
+        }
+    }
+
+    /// A request's body read whole. Over HTTP/1.1, what its socket reads behind it begins the next
+    /// head, whose time it has in full once the answer ends.
+    pub(crate) fn body_read(&self) {
+        if let Some(next_head) = self.next_head.get() {
+            next_head.body_read();
         }
     }
 
@@ -1073,6 +1083,9 @@ where
     let serving = Arc::clone(&flow);
     let timer = HeadTimer::on(runtime, (headers_timeout, keep_alive_timeout));
     let heads = timer.clone();
+
+    flow.next_head.get_or_init(|| timer.clone());
+
     let mut builder = http1::Builder::new();
 
     // ! a header read timeout is always set, on a timer of Bead's: hyper panics at one without a

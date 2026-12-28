@@ -1689,13 +1689,13 @@ impl ServerInner {
         let head_at = self.clock.monotonic();
 
         self.pace_body(id, head_at);
-        self.read_body((id, (head_at, declared)), (body, answered))
+        self.read_body(((id, flow), (head_at, declared)), (body, answered))
     }
 
     // an exchange's body, read as it comes until it is whole or its exchange ends, then its head
     fn read_body(
         self: Arc<Self>,
-        (id, (head_at, declared)): (u64, (Duration, Option<u64>)),
+        ((id, flow), (head_at, declared)): ((u64, Arc<Flow>), (Duration, Option<u64>)),
         (body, answered): (Option<Incoming>, oneshot::Receiver<Response<AnswerBody>>),
     ) -> Answered {
         Box::pin(async move {
@@ -1746,6 +1746,7 @@ impl ServerInner {
                         break;
                     }
                     Ok(None) => {
+                        flow.body_read();
                         self.body_ended(id, buffer);
                         guard.request_done();
 

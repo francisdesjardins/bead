@@ -323,6 +323,11 @@ mod native {
             waiting.is_past_request = is_whole;
         }
 
+        /// The body of the request read last came whole: what the socket reads next is a head's.
+        pub(crate) fn body_read(&self) {
+            locked(&self.waiting).is_past_request = true;
+        }
+
         /// The socket read a byte that may begin a head.
         pub(crate) fn byte_read(&self) {
             let mut waiting = locked(&self.waiting);
