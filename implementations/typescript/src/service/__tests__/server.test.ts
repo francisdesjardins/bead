@@ -48,6 +48,7 @@ import {
   notEmpty,
   openRoom,
   roomOf,
+  REFUSED_LISTS,
   SHARED_ADDRESSES,
 } from './fixtures';
 
@@ -961,7 +962,7 @@ test.describe('createServiceServer', () => {
     });
 
     test('an offer its registry refuses keeps none of its names nor its places under the ceiling', async () => {
-      const metricsRegistry = createMetricsRegistry({ maximumProcedures: 2 });
+      const metricsRegistry = createMetricsRegistry({ maximumProcedures: 3 });
       await using server = createServer(
         { transport: createMemoryTransportServer() },
         { metricsRegistry }
@@ -970,15 +971,16 @@ test.describe('createServiceServer', () => {
         { transport: createMemoryTransportServer() },
         { metricsRegistry }
       );
+
+      serviceOf({ held: openOf(6, 'getHTTPStatus') }).offer(server);
+
       const before = metricsRegistry.exposition().text;
 
-      // each is taken alone: the first is what makes the second refused
+      // the name another service holds, after one of the offer's own
       expect(() => {
-        serviceOf({ first: openOf(1, 'getHTTPStatus'), second: openOf(2, 'getHttpStatus') }).offer(
-          server
-        );
+        serviceOf({ first: openOf(1, 'first'), second: openOf(2, 'getHttpStatus') }).offer(server);
       }).toThrow(
-        'the metrics registry holds "getHTTPStatus" at 7/1, and is given "getHttpStatus" at 7/2: its name at another address'
+        'the metrics registry holds "getHTTPStatus" at 7/6, and is given "getHttpStatus" at 7/2: its name at another address'
       );
       expect(metricsRegistry.exposition().text).toBe(before);
 
@@ -989,12 +991,12 @@ test.describe('createServiceServer', () => {
           third: openOf(3, 'third'),
         }).offer(server);
       }).toThrow(
-        "the metrics registry's server families name 2 procedures at most, and 7/3 is one more: past the ceiling"
+        "the metrics registry's server families name 3 procedures at most, and 7/3 is one more: past the ceiling"
       );
       expect(metricsRegistry.exposition().text).toBe(before);
 
       // the names and the places both refused offers asked for are there to take
-      serviceOf({ first: openOf(4, 'getHTTPStatus'), second: openOf(5, 'third') }).offer(other);
+      serviceOf({ first: openOf(4, 'first'), second: openOf(5, 'third') }).offer(other);
     });
 
     test('a service whose offer was refused takes no other resolver, and is offered no more', async () => {
@@ -1707,6 +1709,17 @@ test.describe('createServiceServer', () => {
     }
   });
 
+  test('refuses a second service id, and one name at two addresses, before its hooks', () => {
+    for (const { procedures, refusal } of REFUSED_LISTS) {
+      // * a hook no procedure names, which a sound list is refused for
+      for (const options of [{}, { admissions: { loud } }]) {
+        expect(() => {
+          return createServiceServer(procedures, options as never);
+        }, refusal).toThrow(new ProgrammerError(refusal));
+      }
+    }
+  });
+
   test('refuses an admission of several rules that holds fewer than two, whoever made its descriptor', async () => {
     await using connected = await connectWorker();
     const { sayHello } = GreeterProcedures;
@@ -1730,73 +1743,64 @@ test.describe('createServiceServer', () => {
 
   test('serves and calls each of two procedures of one name, at its own address', async () => {
     await using connected = await connectWorker();
-    const procedures = {
-      ask: at(9, 1).request('ask'),
-      askToo: at(9, 2).request('ask'),
-      news: at(9, 3).notifying('news'),
-      newsToo: at(9, 4).notifying('news'),
-      tick: at(9, 5).command('tick'),
-      tickToo: at(9, 6).command('tick'),
-    };
-    const service = createServiceServer(procedures);
-    const client = createServiceClient(procedures, connected.client);
     const heard: string[] = [];
+    const wanted: string[] = [];
+    // * a list holds a name once: two services of one id, each with its own three procedures
+    const sides = [
+      { first: 1, place: 'here', window: 3 },
+      { first: 2, place: 'too', window: 5 },
+    ].map(({ first, place, window }) => {
+      const procedures = {
+        ask: at(9, first).request('ask'),
+        news: at(9, first + 2).notifying('news'),
+        tick: at(9, first + 4).command('tick'),
+      };
+      const service = createServiceServer(procedures);
+      const client = createServiceClient(procedures, connected.client, {
+        windows: { news: window },
+      });
 
-    service.on('ask', (_request, response) => {
-      return response('ask');
-    });
-
-    // * the resolver of one is no resolver of the other of its name
-    expect(
-      service.proceduresWithoutResolver().map(({ procedureId, serviceId }) => {
-        return `${String(serviceId)}/${String(procedureId)}`;
-      })
-    ).toEqual(['9/2', '9/3', '9/4']);
-
-    service.on('askToo', (_request, response) => {
-      return response('askToo');
-    });
-
-    for (const name of ['news', 'newsToo'] as const) {
-      service.on(name, (_request, response) => {
+      service.on('ask', (_request, response) => {
+        return response(place);
+      });
+      service.on('news', (_request, response) => {
         response.registerNotification();
 
-        return response(name);
+        return response(place);
       });
-    }
-
-    for (const name of ['tick', 'tickToo'] as const) {
-      client.on(name, (_request, response) => {
-        return response(name);
+      client.on('tick', (_request, response) => {
+        return response(place);
       });
-    }
+      service.offer(connected.server);
 
-    service.offer(connected.server);
+      return { client, place, service, window };
+    });
 
-    for (const name of ['ask', 'askToo'] as const) {
-      await expect(client.request[name]('')).resolves.toBe(name);
-    }
-
-    for (const name of ['tick', 'tickToo'] as const) {
-      await expect(service.to(CONNECTION).command[name]('', { timeout: 1_000 })).resolves.toBe(
-        name
+    for (const { client, place, service, window } of sides) {
+      await expect(client.request.ask('')).resolves.toBe(place);
+      await expect(service.to(CONNECTION).command.tick('', { timeout: 1_000 })).resolves.toBe(
+        place
       );
-    }
-
-    for (const name of ['news', 'newsToo'] as const) {
-      await using _registration = await client.notifications[name]('', (notification) => {
-        heard.push(`${name}: ${notification}`);
+      expect(client.notifications.news.window).toBe(window);
+      await client.notifications.news('', (said) => {
+        heard.push(`${place}: ${said}`);
       });
-
-      await service.notify[name](name);
-      await expect
-        .poll(() => {
-          return heard.at(-1);
-        })
-        .toBe(`${name}: ${name}`);
     }
 
-    expect(heard).toHaveLength(2);
+    // * a second round: one of the first, heard by the other too, would be told before it
+    for (const round of ['first', 'second']) {
+      for (const { place, service } of sides) {
+        wanted.push(`${place}: ${place} ${round}`);
+        await service.notify.news(`${place} ${round}`);
+      }
+    }
+
+    await expect
+      .poll(() => {
+        return heard.at(-1);
+      })
+      .toBe(wanted.at(-1));
+    expect(heard).toEqual(wanted);
   });
 
   test('serves a request and a command at one address through two service servers and two client sides', async () => {
