@@ -41,7 +41,7 @@ export interface ITransportClientConnectOptions {
 export interface ITransportClientAddressOptions extends ITransportClientConnectOptions {
   /** The host to reach. */
   host: string;
-  /** The port to reach it on. */
+  /** The port to reach it on, a whole number from 1 to 65,535. */
   port: number;
 }
 

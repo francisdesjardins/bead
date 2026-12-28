@@ -280,6 +280,7 @@ export const createHTTPCaller = (
     url.password !== '' ||
     url.search !== '' ||
     url.hash !== '' ||
+    url.port === '0' ||
     !isHostName(url.hostname)
   ) {
     throw new ProgrammerError(

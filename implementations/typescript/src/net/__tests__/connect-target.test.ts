@@ -33,7 +33,7 @@ const refusalOf = (host: string, port: number): Error | undefined => {
 
 /** The words of a port's refusal, the port written as this side writes a number. */
 const portWordsOf = (port: number): string => {
-  return `a connect's port is a whole number from 0 to 65535, not ${String(port)}`;
+  return `a connect's port is a whole number from 1 to 65535, not ${String(port)}`;
 };
 
 // definition
@@ -74,8 +74,8 @@ test('the connect target refusals', () => {
   }
 });
 
-test("refuses a port outside 0 to 65,535 or not a whole number, in the port's words", () => {
-  for (const port of [-1, 65_536, 1.5, Number.NaN, Infinity, -Infinity]) {
+test("refuses a port outside 1 to 65,535 or not a whole number, in the port's words", () => {
+  for (const port of [-1, 0, 65_536, 1.5, Number.NaN, Infinity, -Infinity]) {
     const reason = refusalOf('localhost', port);
 
     expect([reason instanceof ProgrammerError, reason?.message]).toEqual([true, portWordsOf(port)]);
@@ -83,7 +83,7 @@ test("refuses a port outside 0 to 65,535 or not a whole number, in the port's wo
 
   // * the port before the host
   expect(refusalOf('x y', Number.NaN)?.message).toBe(
-    "a connect's port is a whole number from 0 to 65535, not NaN"
+    "a connect's port is a whole number from 1 to 65535, not NaN"
   );
 });
 

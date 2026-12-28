@@ -107,7 +107,7 @@ const CONNECT_TARGET_REFUSALS = VECTORS.connectTargetRefusals.filter(({ differs 
 /** The class and the words a connect target refusal of the vectors is refused with (spec 15.15). */
 const connectRefusalOf = ({ port, refused }: { port: number; refused: 'host' | 'port' }) => {
   return refused === 'port'
-    ? [ProgrammerError, `a connect's port is a whole number from 0 to 65535, not ${String(port)}`]
+    ? [ProgrammerError, `a connect's port is a whole number from 1 to 65535, not ${String(port)}`]
     : [ConnectError, NO_HOST];
 };
 
@@ -4391,7 +4391,7 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
       // its port before its host
       [
         { host: 'x y', port: 65_536 },
-        "a connect's port is a whole number from 0 to 65535, not 65536",
+        "a connect's port is a whole number from 1 to 65535, not 65536",
       ],
       // its host before its path
       [{ host: 'x y', pathname: 'bead%00path', port: 8_080 }, NO_HOST],
