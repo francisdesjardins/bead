@@ -3830,6 +3830,32 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
     }
 
+    /// <summary>Loses its MQTT link on a packet too short for its Packet Identifier, or of one of 0.</summary>
+    [Fact]
+    public async Task Loses_its_link_no_DISCONNECT_on_a_packet_too_short_for_its_Packet_Identifier_or_of_a_Packet_Identifier_of_0_spec_15_29()
+    {
+        var kept = new List<string>();
+
+        foreach (var name in Vectors.NamesOf("mqttMalformed"))
+        {
+            var bytes = Vectors.FromHexadecimal(Vectors.Of("mqttMalformed", name.Data).GetProperty("bytes").GetString()!);
+            await using var own = await LinkedTo((options) => { return options; });
+
+            // * a PUBLISH to its inbox behind it in one write, never handed on
+            await own.Link.Write([.. bytes, .. EncodedOf(PublishOf((string.Join('/', Inbox), [7], 10)))]);
+            await Until(() => { return !own.Downs.IsEmpty || !own.Messages.IsEmpty; });
+
+            if (own.Downs.Count != 1 || !own.Messages.IsEmpty || own.Adapter.IsLinked)
+            {
+                kept.Add(name.Data);
+            }
+
+            Assert.DoesNotContain(own.Link.Packets, (packet) => { return packet is MqttDisconnectPacket; });
+        }
+
+        Assert.Empty(kept);
+    }
+
     /// <summary>Refuses what is asked of a link MQTTnet knows down once that link's down is told, never before.</summary>
     [Fact]
     public async Task Refuses_what_is_asked_of_a_link_its_library_knows_down_once_its_down_is_told_spec_15_24()

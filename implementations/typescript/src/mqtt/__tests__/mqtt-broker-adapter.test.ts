@@ -5568,6 +5568,31 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(messages).toEqual([]);
   });
 
+  test('loses its link, no DISCONNECT, on a packet too short for its Packet Identifier or of a Packet Identifier of 0 (spec 15.29)', async () => {
+    const kept: string[] = [];
+
+    for (const { bytes, name } of VECTORS.mqttMalformed) {
+      const adapter = adapterOf(script);
+      const { downs, messages } = heardOf(adapter);
+      const link = await linkUp({ adapter, script });
+
+      // * a PUBLISH to its inbox behind it in one write, never handed on
+      link.write(Uint8Array.from([...fromHexadecimal(bytes), ...INBOX_PUBLISH]));
+      await until(() => {
+        return downs.length > 0 || messages.length > 0;
+      });
+
+      if (downs.length !== 1 || messages.length > 0 || adapter.isLinked) {
+        kept.push(name);
+      }
+
+      expect(cmdsOf(link)).not.toContain('disconnect');
+      await adapter.stop();
+    }
+
+    expect(kept, 'the packets that left it a link').toEqual([]);
+  });
+
   test('ends its stop at once, no DISCONNECT and no down, on a packet its client cannot read, an acknowledgement under 0x80 its table does not name or of a count other than one among it (spec 15.26, 15.29)', async () => {
     test.setTimeout(60_000);
 

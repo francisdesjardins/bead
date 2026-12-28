@@ -3177,7 +3177,7 @@ leaves the process, so it is secure.
 
 ### MQTT 5
 
-_Vectors: `mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttFirstBytes`, `mqttConnect`, `brokerTargets`._
+_Vectors: `mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttFirstBytes`, `mqttMalformed`, `mqttConnect`, `brokerTargets`._
 
 15.25. A broker of MQTT 5.0
 ([OASIS MQTT 5.0](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)) carries a
@@ -3477,8 +3477,11 @@ awaits it. A packet whose first byte, its type and its flags, is not one the gro
 of `spec/vectors.json` has a client read, an AUTH among them, is a Malformed Packet or a Protocol
 Error ([MQTT-2.1.3-1], [MQTT-3.3.1-2], [MQTT-3.3.1-4], [MQTT-4.12.0-6], [MQTT 5.0
 §2.1.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), judged as that byte is
-read. Any other packet its client cannot read is a Malformed Packet or a Protocol Error that
-client finds
+read. A packet too short for its Packet Identifier, or of a Packet Identifier of 0, is a Malformed
+Packet: a server gives each PUBLISH of QoS 1 or 2 one that is not 0 ([MQTT-2.2.1-4]), and an
+acknowledgement carries that of the packet it answers ([MQTT-2.2.1-5], [MQTT-2.2.1-6]).
+`mqttMalformed` of `spec/vectors.json` holds such packets. Any other packet its client cannot read
+is a Malformed Packet or a Protocol Error that client finds
 ([MQTT 5.0 §4.13.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)).
 On each it first handles every packet it read whole before that one, in their order, a message among
 them handed on, whatever read brought them. It then closes its network connection, reading nothing

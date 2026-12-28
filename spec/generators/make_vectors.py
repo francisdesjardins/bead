@@ -1511,6 +1511,30 @@ assert bytes(kind << 4 | each for *_, kind, flags in mqtt_first_bytes for each i
     '20 30 31 32 33 34 35 3A 3B 3C 3D 40 62 90 B0 D0 E0')
 
 
+# ── An MQTT 5 packet of no Packet Identifier it can be of (section 15.29) ───────────────────────
+
+# the topic its PUBLISHes go to: a participant's inbox
+MQTT_INBOX = b'\x00\x0abead/i/ada'
+# each packet too short for its Packet Identifier, or of one of 0 ([MQTT-2.2.1-3], [MQTT-2.2.1-4], §4.13.1)
+mqtt_malformed = [(name, ['15.29'], bytes([first, len(body)]) + body) for name, first, body in (
+    ('a PUBACK of no byte', 0x40, b''),
+    ('a PUBACK of one byte', 0x40, b'\x00'),
+    ('a PUBACK of a Packet Identifier of 0 and no Reason Code', 0x40, b'\x00\x00'),
+    ('a PUBACK of a Packet Identifier of 0 that takes', 0x40, b'\x00\x00\x00'),
+    ('a PUBACK of a Packet Identifier of 0 that refuses', 0x40, b'\x00\x00\x87\x00'),
+    ('a SUBACK of one byte', 0x90, b'\x00'),
+    ('a SUBACK of a Packet Identifier of 0', 0x90, b'\x00\x00\x00\x01'),
+    ('an UNSUBACK of one byte', 0xB0, b'\x00'),
+    ('an UNSUBACK of a Packet Identifier of 0', 0xB0, b'\x00\x00\x00\x00'),
+    ('a PUBREL of no byte', 0x62, b''),
+    ('a PUBREL of one byte', 0x62, b'\x00'),
+    ('a PUBREL of a Packet Identifier of 0', 0x62, b'\x00\x00'),
+    ('a PUBLISH of QoS 1 that ends at its topic', 0x32, MQTT_INBOX),
+    ('a PUBLISH of QoS 1 that ends a byte past its topic', 0x32, MQTT_INBOX + b'\x00'),
+    ('a PUBLISH of QoS 1 of a Packet Identifier of 0', 0x32, MQTT_INBOX + b'\x00\x00\x00\x07'),
+)]
+
+
 # ── An MQTT 5 acknowledgement's Reason Codes (sections 15.27 to 15.29) ──────────────────────────
 
 # each acknowledgement a participant reads, by its fixed header's packet type, and the Reason Codes its
@@ -1672,6 +1696,7 @@ document = {
         "A parcel refusal is what a side makes of a message that does not read as a parcel: no-parcel, under 28 bytes or of a first byte outside 0xB1 to 0xBF, which it drops in silence and reports; or does-not-read, a parcel that does not read, of layout 0xB1 or, for an OPEN's id, of any layout, which closes its connection with 1002, reported; an OPEN that does not read names no connection, and is dropped and reported (section 15.17).",
         "An MQTT 5 publish bound is section 15.30's count with no broker: a PUBLISH to topic, its UTF-8 bytes, at qos, 1 or 0, with a Message Expiry Interval where expiry is true; largestPayload, the largest payload whose packet is within maximumPacketSize and whose Remaining Length is at most 268,435,455, null where an empty one does not fit; and packetBytes, that packet's every byte, null alike.",
         "An MQTT 5 acknowledgement's codes are a PUBACK's, a SUBACK's or an UNSUBACK's, by packet and by type, its fixed header's packet type, 4, 9 or 11, and named, the Reason Codes its table names (sections 15.27 to 15.29): a side plays every code from 0x00 to 0xFF of each, read as its table names it where named holds it, a refusal of its request where it is 0x80 or more, and otherwise a packet its client cannot read.",
+        "An MQTT 5 malformed packet is a packet, whole, too short for its Packet Identifier or of one of 0 (section 15.29): a side whose link reads it loses that link, with no DISCONNECT, and hands on nothing that came behind it.",
         "An AMQP 1.0 message is section 15.35's profile: a message to the address to, its UTF-8 bytes, of payloadLength bytes each payloadByte, with a header whose ttl is ttl, in milliseconds, where ttl is given, and none where it is not; bytes is the whole message, which a side's writer writes to its every byte.",
         "An AMQP 1.0 publish bound is section 15.37's count with no broker: a message to address, its UTF-8 bytes, a life counted whatever the message; largestPayload, the largest payload whose message is within maximumMessageSize, at most 4,294,967,295, null where an empty one does not fit; and messageBytes, that message's every byte, null alike.",
     ],
@@ -1738,6 +1763,7 @@ document = {
                        for name, clauses, packet, kind, flags in mqtt_first_bytes],
     'mqttAcknowledgementCodes': [{'name': name, 'clauses': clauses, 'packet': packet, 'type': kind, 'named': named}
                                  for name, clauses, packet, kind, named in mqtt_acknowledgement_codes],
+    'mqttMalformed': [entry(name=name, clauses=clauses, bytes=hexadecimal(data)) for name, clauses, data in mqtt_malformed],
     'mqttConnect': mqtt_connect,
     'amqpMessages': [entry(name=name, clauses=clauses, to=to, payloadLength=payload, payloadByte=PAYLOAD_BYTE, ttl=ttl,
                            bytes=data)

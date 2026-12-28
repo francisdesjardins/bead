@@ -189,6 +189,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   cause. It sometimes named a cancelled task instead (spec 15.21).
 - On the C# side, the HTTP transport and gateway send no 100 to an HTTP/2 request whose
   `Content-Length` is 0, even while its stream stays open (spec 15.12).
+- An MQTT 5 link ends on every side on a packet too short for its Packet Identifier, or of a Packet Identifier
+  of 0. On the TypeScript side, a PUBREL too short for its own threw past every listener, which ends a Node
+  process that handles no uncaught exception. That side kept its link on an identifier of 0 and on a short
+  PUBACK or PUBLISH, and the C# side on an identifier of 0 but in a PUBREL.
 - The DevTools extension keeps a subscription's notifications in its one row of Calls after Clear, or
   when the panel opens after the page. Each notification took a row of its own, and the subscription
   read as a request still waiting.

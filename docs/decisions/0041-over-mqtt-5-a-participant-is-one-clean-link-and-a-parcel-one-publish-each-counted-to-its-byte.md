@@ -5,8 +5,8 @@
   [`spec/spec.md`](../../spec/spec.md), section 15's `### MQTT 5`, 15.25 to 15.31, and what it asks
   of the core in 15.18, 15.19, 15.21, 15.22 and 15.24; the cases of
   [`spec/transports.json`](../../spec/transports.json) over `mqtt`, the broker cases 37 to 44, and
-  its `brokers.mqtt`; the groups `mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttFirstBytes`
-  and `mqttConnect` of [`spec/vectors.json`](../../spec/vectors.json); the places
+  its `brokers.mqtt`; the groups `mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttFirstBytes`,
+  `mqttMalformed` and `mqttConnect` of [`spec/vectors.json`](../../spec/vectors.json); the places
   `mqttBrokerAdapter.keepAlive` and `mqttBrokerAdapter.connectTimeout` of
   [`spec/durations.json`](../../spec/durations.json);
   [`tools/mqtt-broker.mjs`](../../tools/mqtt-broker.mjs), the broker every run plays against; the
@@ -483,7 +483,8 @@ servers serving each name in a group.
 
 **Its gates**: the cases over `mqtt` and the broker cases 37 to 44 of `spec/transports.json`, a
 participant's stop among them, its inbox and its name finding no subscriber once it settled;
-`mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttFirstBytes` and `mqttConnect`; the places
+`mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttFirstBytes`, `mqttMalformed` and
+`mqttConnect`; the places
 `mqttBrokerAdapter.keepAlive` and
 `mqttBrokerAdapter.connectTimeout`; the adapters' twins, against a scripted MQTT 5 peer and against
 the fixture, a stop's among them: against the peer, its order, the drain, the UNSUBSCRIBEs, the
