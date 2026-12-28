@@ -1195,12 +1195,24 @@ fault meets alone, in the order the service gives them, its commands first.
 - A resolver given while the offer is under way joins it, whichever thread gives it. One given as the
   batch is taken waits for its end, then registers alone or is refused.
 - What the offer asks of its server is read before the batch, with no lock held, its admission of a
-  session only for a service that asks for one. A server an application writes may give a resolver
-  there, or wait on a thread that does. It may offer another service, whose offer is its own: taken,
-  it stands whatever becomes of the first.
+  session only for a service that asks for one, whose offer is refused by a server that gives none: a
+  rule left without its admission would admit every call. A server an application writes may give a
+  resolver there, or wait on a thread that does. It may offer another service, whose offer is its
+  own: taken, it stands whatever becomes of the first.
+- An offer in which the application's own code fails, a member of its server that throws or a codec
+  that panics as it is copied, spends its service as a refusal does.
 - The batch is the package's own: `IRouterLike` has no member for it. A service manager over a router
   an application writes registers one procedure at a time, so an offer refused there leaves those
   before the one at fault. The C# side calls such a router with no lock of the service held.
+- On the C# side, a call may reach a resolver before its registration returns, over a router an
+  application writes, since another thread may make it. The procedure's notifier is held from that call
+  on, and what the call notifies on its procedure reaches the subscribers of the address. That holds
+  even where the router refuses the resolver after the call, for an address another resolver has. Once
+  refused, a resolver notifies nobody.
+- On the TypeScript side, a registration ends in the turn it began, and a router calls a resolver once it
+  returned. One called sooner runs at once, and what it notifies to its subscribers before the
+  registration returned is sent to nobody. A call made to wait for that end would miss a notification
+  sent in the same turn, run after a later call, and miss its own abort.
 
 What an application registers in several calls is taken one call at a time: a set given to `on` after
 the offer, and a client side as it is built. One refused in the middle leaves those before it, as the
@@ -2162,3 +2174,38 @@ Judged: the service, the service manager, the router's core and the metrics' reg
 sides, with `journal.ts`, `payloads.ts`, `proto/codec.ts`, `server-types.ts`, the three facades and
 `surface.txt` on the TypeScript side; this record, `docs/support.md` and `CHANGELOG.md`, at
 `7f328c756`; dissent by Opus 5.6 (`claude-opus-5-6`) at xhigh effort.
+
+### On a router written by hand, a server with no admission to give, and a codec that panics
+
+The code that answered the objections above met one dissenter
+([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)) at xhigh effort, whose probes put a
+router written by hand, a server of an application's own and a codec that panics under an offer. Each
+claim was played before its answer. Its objections, each with its answer:
+
+| Objection                                                                                                                                  | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T1. On C#, a notification is lost, with nothing reported, when a router written by hand calls its resolver before its registration returns | Accepted, and revises round 2 (T3), whose answer let go of the lock that made such a call wait. Verified: the first state was lost in the offer and in an `On` after it. The notifier is held as the registration returns or as the first call comes, whichever is first. The remedy offered kept the notifier of a resolver that the router calls and then refuses after the offer, which is let go of as well. The TypeScript side lost the same notification when the resolver notifies before it awaits anything: a call made within a registration waits for its end there |
+| T2. On C# and TypeScript, a server that gives no admission of a session opens the procedures that ask for one                              | Accepted. Verified: a call in no session was answered. The offer is refused as the member is read, by the same words on both sides. A service that asks for no session is still taken                                                                                                                                                                                                                                                                                                                                                                                           |
+| T3. On Rust, a codec whose `Clone` panics in an offer leaves its service under way: `on` returns `Ok(())` and registers nothing            | Accepted, and revises round 2, which had read it and not played it. Verified for the codec of a request, a command and a notification. An offer that unwinds spends its service and drops what it was given, with the lock let go of. The panic still reaches the caller                                                                                                                                                                                                                                                                                                        |
+| T4. The [matrix](../support.md) lacks two test titles                                                                                      | Accepted. Its row of the service layer names both                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| T5. The doc comment of an offer promises that a refused one registers nothing, which a router written by hand does not hold                | Accepted. Verified: a procedure before the one at fault still answered. The comment says it on both sides                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+
+Judged: `Service/ServiceServer.cs` on the C# side, `service/server.ts`, `envelope/payloads.ts` and
+`proto/codec.ts` on the TypeScript side, `service.rs` on the Rust side, with this record and
+`docs/support.md`, at `acbd50c26`; dissent by Opus 5.6 (`claude-opus-5-6`) at xhigh effort.
+
+### On a call made while a router registers its resolver
+
+The answer to the first objection above met one dissenter
+([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)) at xhigh effort, whose probes had a
+router written by hand call a resolver as it registered it, then keep it or refuse it. Each claim was
+played before its answer. Its objections, each with its answer:
+
+| Objection                                                                                                                                                                                                                                       | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Z1. On TypeScript, the turn a call waits for the end of its registration loses a notification sent right after the call, turns two calls round, hides an abort from the resolver, and lets a refused resolver notify through the one given next | Accepted, and revises round 3 (T1), whose answer made such a call wait. Verified: the four come with the wait and go with it. A resolver called as it is registered runs at once, and what it notifies to its subscribers before the registration returned is sent to nobody. `IRouterLike.registerResolver` says that a router calls a resolver once it returned. C# sends that notification, since another thread may make the call: the difference is an open row of the [matrix](../support.md)                                    |
+| Z2. On C#, a resolver that its router calls and then refuses notifies all the same, for as long as that call lasts, and the test does not play it                                                                                               | Accepted, and revises round 3, which said that such a resolver notifies nobody. Verified: a subscriber of the resolver that has the address heard the one refused. The code stays. Held before the registration, a notifier would also send what the service notifies while a resolver never called is refused, and a call that waited for the end of its registration would block a router that waits for the call. This record says that a resolver notifies nobody once refused, and the test notifies within the call and after it |
+
+Judged: `Service/ServiceServer.cs` and its tests on the C# side, `service/server.ts` and its tests on the
+TypeScript side, with this record, as the answers above left them over `acbd50c26`; dissent by Opus 5.6
+(`claude-opus-5-6`) at xhigh effort.

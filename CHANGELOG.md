@@ -200,6 +200,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A server you wrote yourself that gives no admission of a session, `RequireSession` null on the C# side
+  or `requireSession` undefined on the TypeScript side, is refused a service that asks for one. It took the
+  service, and every call reached the procedures that ask for a session and nothing else.
+- On the C# side, over a router you wrote yourself, what a resolver notifies to its subscribers in a call
+  that comes before its registration returns is sent. It was lost, with nothing reported.
 - On the C# side, an AMQP adapter's start stopped as its sessions begin fails with its stop. Its error
   sometimes named a session's end instead.
 - On the C# side, a broker participant's reconnection that a stop ends always names that stop as its
