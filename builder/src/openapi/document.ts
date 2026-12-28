@@ -49,6 +49,7 @@ import {
   keywordsOfBlueprint,
   messageSchemaOf,
   objectSchemaOf,
+  reachedSchemasOf,
   refOf,
 } from './schemas.ts';
 
@@ -148,16 +149,16 @@ const VALIDATION_PROBLEM_SCHEMA: Schema = {
 // helpers
 
 // the services' names, and their names and revisions, as `info` writes them
-const titleOf = (blueprint: IBlueprint): string => {
-  return blueprint.services
+const titleOf = (services: readonly IServiceEntry[]): string => {
+  return services
     .map((service) => {
       return service.serviceName;
     })
     .join(', ');
 };
 
-const versionOf = (blueprint: IBlueprint): string => {
-  return blueprint.services
+const versionOf = (services: readonly IServiceEntry[]): string => {
+  return services
     .map((service) => {
       return `${service.serviceName}.${String(service.serviceRevision)}`;
     })
@@ -592,6 +593,8 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
     };
   };
 
+  const routed = new Set<IServiceEntry>();
+
   for (const service of blueprint.services) {
     for (const procedure of service.procedures) {
       for (const route of routesOf(service, { procedure, messages, prefix })) {
@@ -607,15 +610,20 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
 
         item[method] = operation;
         paths[path] = item;
+        routed.add(service);
       }
     }
   }
 
+  // * a service of commands alone has no route, so the document says nothing of it, as a gateway's
+  // does; one of no route at all still takes its title and its version, which OpenAPI requires
+  const services = routed.size === 0 ? blueprint.services : [...routed];
+
   return {
     openapi: OPENAPI_VERSION,
     jsonSchemaDialect: DIALECT,
-    info: { title: options.title ?? titleOf(blueprint), version: versionOf(blueprint) },
-    tags: blueprint.services.map((service) => {
+    info: { title: options.title ?? titleOf(services), version: versionOf(services) },
+    tags: services.map((service) => {
       return {
         name: service.serviceName,
         ...(service.description === undefined ? {} : { description: service.description }),
@@ -623,11 +631,11 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
     }),
     paths,
     components: {
-      schemas: {
+      schemas: reachedSchemasOf(paths, {
         ...componentSchemasOf(blueprint),
         Problem: PROBLEM_SCHEMA,
         ValidationProblem: VALIDATION_PROBLEM_SCHEMA,
-      },
+      }),
       securitySchemes: { [SECURITY_SCHEME]: options.security ?? BEARER },
     },
   };

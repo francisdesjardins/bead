@@ -721,7 +721,7 @@ the JSON, the format, the features, the schema, then the rules that compare entr
 | `HTTP_UPDATE_MASK`              | warning: a `patch` whose `update_mask` is no `google.protobuf.FieldMask`                                                                                                                   | a gateway fills only a `FieldMask` from the body (AIP-134)                                           |
 | `HTTP_REQUIRED_UNBOUND`         | a rule that leaves unset, whatever its caller sends, a field protobuf requires                                                                                                             | a gateway would refuse every call to it (transcoding 5.2)                                            |
 | `HTTP_PATCH_REQUIRED`           | warning: a `patch` with an `update_mask` of type `FieldMask`, whose `body` names a message field, when that message holds a field protobuf requires that no variable binds                 | the derived mask names that field on every call, unless the caller sends its own (transcoding 4.5)   |
-| `HTTP_ANY`                      | warning: a `google.protobuf.Any` a binding reaches                                                                                                                                         | a gateway writes one only when its type is among the blueprint's messages, and otherwise answers 500 |
+| `HTTP_ANY`                      | warning: a `google.protobuf.Any` a binding reaches                                                                                                                                         | a gateway writes one only where its definitions hold the message it names, and otherwise answers 500 |
 
 ### On a `.proto` and on a blueprint
 
@@ -830,9 +830,11 @@ request. `http.prefix` in `beadc.yaml` changes `/api`. A command has no route.
 A method's `option (google.api.http)` adds the routes it states. beadc has googleapis' two files, so
 `import "google/api/annotations.proto";` resolves with no copy in the project.
 
-`openapi.out` writes one OpenAPI 3.1.1 document of the whole blueprint. It describes each route, each
-message in the JSON form Bead writes, the payload rules, the failures as RFC 9457 problems and one security
-scheme. Section 11 of the transcoding says what it holds.
+`openapi.out` writes one OpenAPI 3.1.1 document of every route of the blueprint. It describes each route,
+each message and enum a route reaches in the JSON form Bead writes, the payload rules, the failures as RFC
+9457 problems and one security scheme. A message that only a command uses is not in it. The payload of a
+`google.protobuf.Any` names its message at run time, so the document may not describe that message. Section
+11 of the transcoding says what it holds.
 
 An output with a `gateway` holds, in one file:
 
