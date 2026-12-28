@@ -5157,31 +5157,19 @@ test('sends no 100 over HTTP/2 to a request whose content-length is 0, answers i
         })
       ).toEqual([200]);
     } else {
-      await expect
-        .poll(
-          () => {
-            return raw.frames.map(({ type, code }) => {
-              return [type, code];
-            });
-          },
-          { timeout: 5_000 }
-        )
-        .toContainEqual(['GOAWAY', http2Constants.NGHTTP2_INTERNAL_ERROR]);
-      await expect
-        .poll(() => {
-          return raw.isClosed;
-        })
-        .toBe(true);
+      // Node 26 ends the session, Node 24 the stream alone (RFC 9113 §8.1.1)
+      const refused = () => {
+        return raw.frames.flatMap(({ type, code }) => {
+          return type === 'GOAWAY' || type === 'RST_STREAM' ? [`${type} ${String(code)}`] : [];
+        });
+      };
+
+      await expect.poll(refused, { timeout: 5_000 }).toHaveLength(1);
       await sleep(1_500);
-      expect(
-        raw.frames
-          .filter(({ type }) => {
-            return type === 'GOAWAY';
-          })
-          .map(({ code }) => {
-            return code;
-          })
-      ).toEqual([http2Constants.NGHTTP2_INTERNAL_ERROR]);
+      expect([
+        [`GOAWAY ${String(http2Constants.NGHTTP2_INTERNAL_ERROR)}`],
+        [`RST_STREAM ${String(http2Constants.NGHTTP2_PROTOCOL_ERROR)}`],
+      ]).toContainEqual(refused());
       expect(
         raw.frames.filter(({ type }) => {
           return type === 'HEADERS';

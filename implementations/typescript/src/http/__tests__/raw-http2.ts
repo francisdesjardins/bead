@@ -361,9 +361,6 @@ export const rawSessionOverHTTP2 = async (
   socket.write(frameOf(0x4, { payload: settings }));
 
   return {
-    get isClosed() {
-      return socket.destroyed;
-    },
     frames,
     /** Writes DATA on `stream`, ending it unless `isOpen`. */
     data: (stream: number, { body, isOpen = false }: { body: Uint8Array; isOpen?: boolean }) => {
