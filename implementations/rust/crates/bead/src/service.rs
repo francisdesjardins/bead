@@ -624,14 +624,15 @@ impl ServiceProcedure {
     }
 }
 
-// the second of two procedures at one address refused, whatever their names and their kinds, and one
-// descriptor given twice
-fn check_addresses(procedures: &[ServiceProcedure]) -> Result<(), ProgrammerError> {
+// refused, the first at fault in the list's order: the second of two procedures at one address,
+// whatever their names and their kinds, and one descriptor given twice; one of another service id
+// than the first's; and one of a name another holds (spec 16.6, 16.7)
+fn check_procedures(procedures: &[ServiceProcedure]) -> Result<(), ProgrammerError> {
     let mut held = BTreeMap::new();
 
-    for described in procedures {
-        let address = described.procedure.address();
-        let name = described.procedure.procedure_name.as_str();
+    for (index, ServiceProcedure { procedure, .. }) in procedures.iter().enumerate() {
+        let address = procedure.address();
+        let name = procedure.procedure_name.as_str();
 
         if let Some(holder) = held.insert(address, name) {
             return Err(ProgrammerError::new(format!(
@@ -639,6 +640,39 @@ fn check_addresses(procedures: &[ServiceProcedure]) -> Result<(), ProgrammerErro
                 address.service_id, address.procedure_id
             )));
         }
+
+        let before = || {
+            procedures
+                .iter()
+                .take(index)
+                .map(|described| &described.procedure)
+        };
+        let Some(other) = before().find(|other| {
+            other.service_id != address.service_id
+                || identity::are_one_name(&other.procedure_name, name)
+        }) else {
+            continue;
+        };
+
+        // ! an identity at fault is told by its own reason (spec 16.10): service 0 is no second service
+        for declared in before().chain([procedure]) {
+            identity::check_declaration(declared)?;
+        }
+
+        let rule = if other.service_id == address.service_id {
+            "a name has one address"
+        } else {
+            "a service has one id"
+        };
+
+        return Err(ProgrammerError::new(format!(
+            "{name} is at {}/{}, where the service holds {} at {}/{}: {rule}",
+            address.service_id,
+            address.procedure_id,
+            other.procedure_name,
+            other.service_id,
+            other.procedure_id
+        )));
     }
 
     Ok(())
@@ -670,7 +704,7 @@ struct Inner {
     // to the server offered, since it may hold what this service sends, which holds this service
     binders: Vec<(ProcedureAddress, Option<Binder>)>,
     offer: Offer,
-    // ! by address, never by name: two procedures of one list may have one name
+    // ! by address, never by name: two spellings may be one name (spec 16.6), which no map's key folds
     commands: BTreeMap<ProcedureAddress, Made>,
     notifiers: BTreeMap<ProcedureAddress, Made>,
 }
@@ -895,13 +929,14 @@ impl ServiceServer {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for two procedures at one address; then for a hook a procedure names
-    /// that the options do not give, or one given that no procedure names.
+    /// A [`ProgrammerError`] for two procedures at one address, of two service ids or of one name
+    /// (spec 16.6); then for a hook a procedure names that the options do not give, or one given that
+    /// no procedure names.
     pub fn new(
         procedures: Vec<ServiceProcedure>,
         options: &ServiceServerOptions,
     ) -> Result<Self, ProgrammerError> {
-        check_addresses(&procedures)?;
+        check_procedures(&procedures)?;
 
         let given = options.admissions.clone().unwrap_or_default();
         let mut named: Vec<&'static str> = Vec::new();
@@ -1328,9 +1363,8 @@ pub struct ServiceClientOptions {
     /// with `PAYLOAD_INVALID` (spec 18.2): `false` when none.
     pub validates: Option<bool>,
     /// The window of each procedure that notifies, by its name, above 0: its subscription paced at
-    /// it (spec 11.4). It paces every procedure of that name. One not given goes unpaced; a window
-    /// for a name that is no procedure of the service that notifies is refused as the client side
-    /// is built.
+    /// it (spec 11.4). One not given goes unpaced; a window for a name that is no procedure of the
+    /// service that notifies is refused as the client side is built.
     pub windows: Option<BTreeMap<String, u64>>,
 }
 
@@ -1372,16 +1406,17 @@ impl ServiceClient {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for two procedures at one address; then for a window given for a name
-    /// that is no procedure of the service that notifies; then for a window of 0, or a procedure its
-    /// client's services hold already at another window, a second client side over one client; then
-    /// for a procedure its router refuses to declare.
+    /// A [`ProgrammerError`] for two procedures at one address, of two service ids or of one name
+    /// (spec 16.6); then for a window given for a name that is no procedure of the service that
+    /// notifies; then for a window of 0, or a procedure its client's services hold already at another
+    /// window, a second client side over one client; then for a procedure its router refuses to
+    /// declare.
     pub fn new<T: ClientTransport + ?Sized>(
         procedures: Vec<ServiceProcedure>,
         client: &Client<T>,
         options: &ServiceClientOptions,
     ) -> Result<Self, ProgrammerError> {
-        check_addresses(&procedures)?;
+        check_procedures(&procedures)?;
 
         let windows = options.windows.clone().unwrap_or_default();
 
