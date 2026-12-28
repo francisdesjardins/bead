@@ -34,7 +34,9 @@ use crate::envelope::Credential;
 use crate::envelope::constants::{ProtocolCode, RouterSide};
 use crate::failures::errors::{ProgrammerError, Refusal, TransportError};
 use crate::failures::failure::ProcedureAddress;
+use crate::failures::reports::{Report, ReportListener, attach_reporter};
 use crate::router::types::{BoxFuture, ConnectionHandle, RouterError, TransportMessage};
+use crate::server::{Server, ServerOptions};
 use crate::service::identity::IdentityRefusal;
 use crate::testing::acting::{ActingAdapter, settled};
 use crate::transport::{
@@ -2922,4 +2924,45 @@ async fn refuses_procedures_given_for_a_name_it_does_not_serve_as_the_transport_
         .expect("a server");
 
     pair.stop().await;
+}
+
+// spec 15.1: a wiring listens to no server's participant of its own
+#[tokio::test]
+async fn hears_once_through_its_servers_transport_what_a_brokers_participant_reports() {
+    let told: Arc<Mutex<Vec<(String, &str)>>> = Arc::default();
+    let broker = broker();
+    let participant = participant_of(
+        &adapter_of(&broker, "ada"),
+        &BrokerParticipantOptions::default(),
+    );
+    let (peer, _) = peer_of(&broker, ("peer", &[])).await;
+    let transport = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a transport");
+    let server =
+        Server::new(Arc::new(transport.clone()), &ServerOptions::default()).expect("a server");
+    let report: ReportListener = {
+        let told = Arc::clone(&told);
+
+        Arc::new(move |report: &Report<'_>| {
+            locked(&told).push((report.line.to_owned(), report.part));
+        })
+    };
+
+    attach_reporter(&server, &report);
+    transport.start().await.expect("started");
+    // * a message that is no parcel
+    publish_to(&peer, (["bead", "i", "ada"], vec![0xB1])).await;
+    until(|| !locked(&told).is_empty(), "its report").await;
+    server.dispose().await.expect("disposed");
+    participant.stop().await;
+
+    assert_eq!(
+        *locked(&told),
+        [(
+            "no connection: a message to the inbox of ada is no parcel: 1 byte, under a parcel's 28"
+                .to_owned(),
+            "server"
+        )]
+    );
 }

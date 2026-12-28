@@ -356,6 +356,10 @@ for a `PAYLOAD_INVALID` is its violations. A program reads the code and the viol
 `error_line_of(&error)` gives any error as one line, with nothing in it that acts on a terminal. A log that puts
 the line in a quoted or a JSON field encodes it as it does any text, since a `"` in it is left as it is.
 
+`attach_reporter(&server, &report)` gives one function what a server's router and its transport report, a `Report`
+each: its `line`, and the error, the connection or the refusal it comes from. `reporter_of("client", &report)` gives it
+what a client reports: it is the transport's listener, and its `listener()` the router's.
+
 A payload whose envelope would pass 1 MiB goes as a transfer, in chunks, except over HTTP. `limits` sets the
 bounds of a router, listed in [the specification, 12.2](../../spec/spec.md#12-transfers), and both ends must
 be given the same ones.
