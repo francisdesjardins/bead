@@ -487,8 +487,8 @@ export interface IWebSocketTransportClientConnectOptions extends ITransportClien
   credential?: CredentialSource | undefined;
   /**
    * The path the server answers on, written as spec 15.40 writes it: the URL Standard's `pathname`
-   * setter, `|` as `%7C`; `/` by default. One whose written path holds `%00` is a
-   * {@link ConnectError} at its connect, before anything moves.
+   * setter, held to RFC 3986, an escape as given; `/` by default. One whose written path holds
+   * `%00` is a {@link ConnectError} at its connect, before anything moves.
    */
   pathname?: string | undefined;
   /** The subprotocols offered in the handshake. */
@@ -622,8 +622,8 @@ export interface IFetchResponseLike {
 export interface IHTTPTransportClientConnectOptions extends ITransportClientAddressOptions {
   /**
    * The path the server answers on, written as spec 15.40 writes it: the URL Standard's `pathname`
-   * setter, `|` as `%7C`; `/bead` by default. One whose written path holds `%00` is a
-   * {@link ConnectError} at its connect, before anything moves.
+   * setter, held to RFC 3986, an escape as given; `/bead` by default. One whose written path holds
+   * `%00` is a {@link ConnectError} at its connect, before anything moves.
    */
   pathname?: string | undefined;
   /** `https` rather than `http`. */
