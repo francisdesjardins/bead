@@ -1699,10 +1699,10 @@ Bead's but `./proto`'s codec and validators, where it binds `proto`
 a route table, `bead_http.ts`, imports `./transcoding`
 ([0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)).
 
-**Generated code names the contract it needs.** `GENERATED_CODE_SUPPORTS_VERSION_11` and
-`_12` in `./service`, each `true`; `GeneratedCode.SupportsVersion11` and `SupportsVersion12`, each a
-`const bool` on a static class in `Bead.Core`; `bead::GENERATED_CODE_SUPPORTS_VERSION_12`, a `bool`
-constant `true` in the Rust core, which answers for `bead-protobuf`'s calls too
+**Generated code names the contract it needs.** `GENERATED_CODE_SUPPORTS_VERSION_11` to
+`_14` in `./service`, each `true`; `GeneratedCode.SupportsVersion11` to `SupportsVersion14`, each a
+`const bool` on a static class in `Bead.Core`; `bead::GENERATED_CODE_SUPPORTS_VERSION_12` to `_14`, `bool`
+constants `true` in the Rust core, which answer for `bead-protobuf`'s calls too
 ([0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)):
 one number a contract, every side's, moved together, as gRPC-Go's is its package's; and, for a
 route table, `GENERATED_CODE_SUPPORTS_VERSION_5` in `./transcoding` (`src/transcoding/routes.ts`)
@@ -1710,7 +1710,7 @@ and `GeneratedCode.SupportsVersion5` beside it, and `bead::GENERATED_CODE_SUPPOR
 the Rust core's feature `gateway`
 ([0052](0052-the-rust-sides-gateway-is-a-feature-of-its-core-its-json-mapping-a-feature-of-its-proto-codec-and-a-head-never-holds-a-stream.md)).
 A generated file names the highest it needs: in TypeScript `void GENERATED_CODE_SUPPORTS_VERSION_11;`,
-in C# a private constant of its runtime's, `SupportsVersion11` or `SupportsVersion12`, and in Rust
+in C# a private constant of its runtime's, `SupportsVersion11` say, and in Rust
 `const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;`, which fails with E0425 where the
 runtime lacks it. The
 counter moves only when generated code needs something the runtime did not have: 2 for the layer's
@@ -1750,18 +1750,19 @@ transport and connected through itself: on the C# side `IClient<TTransport>`, wh
 ([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md));
 13 for an admission of several rules, `allOf` on the TypeScript side, `AdmissionRule.AllOf` and
 `AdmissionRule::AllOf` with `ListedAdmissionRule` on the C# and Rust sides, which an older runtime does
-not compile.
+not compile; 14 for the reports of a program's parts, `reporterOf` and `attachReporter`, which a wiring
+gives its `report` ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)).
 
 A service's file names 11 on the TypeScript and C# sides, and 12 on the Rust side, whose client class
 takes a `Client<T>`; on every side it names 13 where a procedure it writes is admitted by several
-rules, and a cut without one keeps the lower number. The wiring names 11 on the TypeScript side, and 12 on the C# and Rust sides. On
+rules, and a cut without one keeps the lower number. The wiring names 14 on every side. On
 every side the file of the procedures a server's transports take names 8, and a route table 5. A
 number is every side's, so the TypeScript runtime holds 12, though no generated TypeScript file names it.
 The Rust runtime does not hold 11: a wiring written under it connects its client in a way the runtime
 no longer has. An older constant stays while the runtime still serves the
 code that names it: before 1.0.0, it goes once the code that names it no longer conforms through the
 runtime, and from 1.0.0 it stays for the whole major. The TypeScript and C# runtimes hold 5, 8,
-11, 12 and 13, and the Rust runtime 8, 12 and 13, and 5 under its core's feature `gateway`: a route
+11, 12, 13 and 14, and the Rust runtime 8, 12, 13 and 14, and 5 under its core's feature `gateway`: a route
 table calls no codec, and a list of procedures is data. They hold none of the others: code
 that names 6, 7, 9 or 10
 makes a call in two, or names a type, a function or an option that is gone; code that names 4 judges

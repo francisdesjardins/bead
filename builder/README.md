@@ -221,8 +221,7 @@ listens, `BEAD_WEB_SOCKET_HOST` and `BEAD_WEB_SOCKET_PORT` the server its client
 `BEAD_<KIND>_SERVER_USER`, `BEAD_<KIND>_CLIENT_USER` and a password for each user. Every address defaults to
 `127.0.0.1`. A password has no default, and `main` refuses to start without it.
 
-`main` prints the reports of the router, the transports, each client participant and the gateway on stderr.
-Printing a server participant's reports is ahead.
+`main` gives the wiring one `report`, which prints each report of each part on stderr, a line each.
 
 A service with `mqtt` or `amqp` also gets `compose.yaml`, which runs one broker a kind on the loopback, its
 configuration under `broker/`, and `.env`, which git ignores, with passwords drawn at random. Start the
@@ -255,6 +254,11 @@ The server's limits bound the router alone, and each transport has its own besid
 router carries a request or an answer only up to its chunk, 1 MiB by default. To carry more over HTTP,
 raise the chunk to the envelope's bound and the window to twice the chunk, and set every client of the
 other transports alike (spec 12.2).
+
+Give the wiring a `report`, and it hears each report of each part once: the server's, the gateway's, each
+client's and each broker's client participant's. `line` is ready for a console; `part`, `error`,
+`connectionHandle` and `refusal` are what a structured log takes apart. It is called and never waited for, so
+an async one catches its own errors. Without it, the wiring prints nothing.
 
 ## The image and its wrappers
 

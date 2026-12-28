@@ -9,6 +9,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The wiring beadc writes takes `report`, one function that hears each report of its server, its gateway, its
+  clients and its brokers' client participants, once each, as a record: the report on one line, the part it
+  comes from, and the error, the connection or the refusal. The mains `beadc init` writes give it in place of a
+  listener for each part, and a client's line now begins with `webSocket client:` where it began with
+  `webSocket:`. A main written before it keeps its own listeners. To move it, give the wiring a `report` and
+  take those listeners out, or each report is told twice; `BEADC-TODO.md` says so when an `init` adds a part.
+- `attachReporter` and `reporterOf` on the TypeScript side, `Reporter.Attach` and `Reporter.Of` on the C# side,
+  `attach_reporter` and `reporter_of` on the Rust side give one function what a server and any other part
+  report, as an `IPartReport` or a `PartReport`. A generated wiring calls them and names the contract 14, so it
+  needs a library of this version.
 - DevTools: the columns of the Calls and Envelopes lists take the width you drag them to, and keep it.
   A double click on a column's edge, or Enter on it, fits the column to its widest cell. The arrows
   move it too, and a column never goes under its heading's width.
@@ -137,6 +147,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   connects again at its RESET finds the name served.
 - On the TypeScript side, a name its broker refuses as a participant links again is reported by the
   server transport that has it, no longer by the participant and its other transports.
+- The spec says that a server's transport over a broker tells its participant's reports (spec 15.1).
 - The spec asks a deployment's MQTT 5 broker to keep the link as it refuses a subscription or a
   publication (spec 15.31). The matrix gives the setting of each broker measured.
 - **Breaking** A session identifier uses issuer and `sub`, issuer and `sid`, or `id`. Ending by
@@ -201,6 +212,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, a broker's server transport no longer repeats on its `error` what a listener of its
   participant's `debug` throws, and the participant's own `error` listeners hear each report before the
   transport's do, as on the C# and Rust sides.
+- A broker's server transport repeats its participant's reports once it is disposed too, while no other server
+  transport of that participant stands. A server disposed before its participant told nothing of the reconnection
+  that participant's stop ended. A listener of that transport's `error` can therefore be called after the
+  transport's dispose, until its participant's settles. Close what it uses, a log for instance, after that, or
+  take the listener off first.
 - `beadc check` refuses a command whose resolved admission asks a hook (`ADMISSION_HOOK_COMMAND`).
 - Every generated OpenAPI operation lists a 401 response with `WWW-Authenticate` for a credential that does not hold.
 - On the Rust side, a gateway's response dropped past `maximumUnsentBytes` at an HTTP/2 window of
