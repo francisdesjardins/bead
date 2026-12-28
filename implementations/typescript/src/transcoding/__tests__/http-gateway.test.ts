@@ -34,7 +34,7 @@ import { createTestClock } from '../../transport/__tests__/fixtures';
 import type { IClock } from '../../runtime/clock';
 import { CancelError, GenericError, ProgrammerError } from '../../transport/errors';
 import { nextTask } from '../../runtime/later-task';
-import { createHTTPGateway, type IHTTPGateway } from '../http-gateway';
+import { createHTTPGateway, type IHTTPGateway, routeExpectations } from '../http-gateway';
 import type { IHttpRouteInit } from '../routes';
 import { HTTP_ROUTES, OPENAPI_DOCUMENT } from './generated/bead_http';
 import { TranscodingProcedures } from './generated/transcoding_bead';
@@ -6760,6 +6760,62 @@ test("hands a request that expects 100 to the listener the application's createS
 
   expect(statuses).toEqual([['200'], ['100', '200'], ['100', '200'], ['417']]);
   expect(seen, 'the requests its listener saw').toBe(4);
+});
+
+// spec 15.12; transcoding 10.1
+test("mounted on a server routeExpectations took, judges Expect as on its own server: no 100 before a refusal from its head, and its 417 after HTTP's own refusals", async () => {
+  test.setTimeout(30_000);
+  await using fixture = await startTranscoding();
+  await using mounted = createHTTPGateway({ routes: HTTP_ROUTES, transport: fixture.memory });
+
+  for (const routeBeforeListen of [true, false]) {
+    const application = createNodeServer((request, response) => {
+      mounted.listener(request, response);
+    });
+    if (routeBeforeListen) {
+      routeExpectations(application);
+    }
+
+    await new Promise<void>((resolve) => {
+      application.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      routeExpectations(application);
+      routeExpectations(application);
+      const address = application.address();
+
+      if (address === null || typeof address === 'string') {
+        throw new Error('the application listens on the loopback');
+      }
+
+      const { port } = address;
+      const head = echoHeadOf(port, { expects: ['100-continue'], isClosing: true });
+      const read = await continuedOn(port, { body: '{x', head });
+      const refusal = await closedTextOn(
+        port,
+        head.replace('content-type: application/json', 'content-type: text/plain')
+      );
+
+      expect(statusesOf(read)).toEqual(['100', '400']);
+      expect(statusesOf(refusal)).toEqual(['415']);
+
+      for (const [options, status] of [
+        [{ authority: 'a@b', expects: ['foo'] }, '400'],
+        [{ expects: ['foo'] }, '417'],
+        [{ expects: [','] }, '200'],
+      ] as const) {
+        const octets = echoHeadOf(port, { ...options, isClosing: true });
+        expect(statusesOf(await closedTextOn(port, octets + '{}'))).toEqual([status]);
+      }
+    } finally {
+      application.closeAllConnections();
+      await new Promise<void>((resolve) => {
+        application.close(() => {
+          resolve();
+        });
+      });
+    }
+  }
 });
 
 // spec 15.12; transcoding 10.1

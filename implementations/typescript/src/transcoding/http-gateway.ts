@@ -114,6 +114,8 @@ import type {
 } from '../transport/server-types';
 import { MAXIMUM_UNSENT_BYTES } from '../websocket/websocket-transport-server';
 import { createHTTPBinding } from './binding';
+
+export { routeExpectations } from '../http/server-fields';
 import { createEventStream, EVENT_STREAM_MEDIA_TYPE, type IEventStream } from './events';
 import { createJsonForm, JsonFormError, responseFieldOf } from './json-form';
 import {
@@ -163,8 +165,9 @@ export interface IHTTPGatewayOptions extends IHTTPPolicyOptions, IHTTPPolicyOpti
    * server of its own. Mounted on a server nothing routes, it leaves `Expect` to that server:
    * Node's server sends 100 before the gateway judges the request to a value its token test takes,
    * and answers 417 itself to any other, a value that holds no member among them; a server that
-   * listens to `checkContinue` writes its own 100. Mounted on a server the transport's
-   * `createServer` builds, it judges `Expect` as on its own. The gateway sets its `headersTimeout`
+   * listens to `checkContinue` writes its own 100. Call {@link routeExpectations} on the server
+   * that mounts the gateway to have it judge `Expect` as on its own listener. The HTTP transport's
+   * server is already routed. The gateway sets its `headersTimeout`
    * and its `keepAliveTimeout` to its own `headersTimeout`, its `requestTimeout` to 0 and its
    * `connectionsCheckingInterval` to a second, where the server has them, and times each HTTP/2
    * session and each TLS handshake to its `headersTimeout` itself. A server that listens to
@@ -240,7 +243,8 @@ export interface IHTTPGateway extends AsyncDisposable {
   /**
    * Answers an exchange whose path one of its routes or its document matches, and gives `true`;
    * gives `false` for any other, written nothing, for the server it is mounted on to answer. Its own
-   * listener, which `start` opens, answers every path, 404 where none matches.
+   * listener, which `start` opens, answers every path, 404 where none matches. Call
+   * {@link routeExpectations} on a server of your own to have the gateway judge `Expect`.
    */
   readonly listener: (request: IHTTPRequestLike, response: IHTTPResponseLike) => boolean;
 
