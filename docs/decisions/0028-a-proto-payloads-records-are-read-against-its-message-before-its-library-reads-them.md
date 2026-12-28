@@ -203,13 +203,13 @@ codec of its message's schema, `protoCodecOf(FooSchema)` of `@francisdesjardins/
 them, then reads at 17.9.3's bound and judges the message's required fields
 ([0042](0042-a-proto-message-that-leaves-a-required-field-unset-neither-reads-nor-writes-and-a-gateway-refuses-it-where-its-server-would.md)). 3 is the contract whose code first called the check, since generated code that
 calls it needs an export a runtime without it lacks, which is what moves the counter. **The runtimes
-hold 5, 8, 11 and 12**, on the TypeScript and C# sides, 5 for a route table ([0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)), 8 for the file of the procedures a server's
-transports take ([0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md)), 11 for a service's file and the TypeScript wiring, and 12 for the C# wiring, which
-connects a client typed by its transport through the client itself
+hold 5, 8, 11, 12, 13 and 14**, on the TypeScript and C# sides, 5 for a route table ([0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)), 8 for the file of the procedures a server's
+transports take ([0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md)), 11 for a service's file, 12 for a client typed by its transport, which connects through itself, 13 for an
+admission of several rules, and 14 for the wiring
 ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)). They hold no
 `GENERATED_CODE_SUPPORTS_VERSION_2`, `_3` or `_4` and no `GeneratedCode.SupportsVersion2`,
 `SupportsVersion3` or `SupportsVersion4`, so code that names 2, 3 or 4, an earlier beadc's, fails its
-type-check and its build until it is regenerated. The Rust runtime holds 8 and 12, and 5 under its
+type-check and its build until it is regenerated. The Rust runtime holds 8, 12, 13 and 14, and 5 under its
 core's feature `gateway`
 ([0052](0052-the-rust-sides-gateway-is-a-feature-of-its-core-its-json-mapping-a-feature-of-its-proto-codec-and-a-head-never-holds-a-stream.md)).
 Its files of services and its wiring name 12
