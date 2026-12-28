@@ -243,8 +243,13 @@ export const REFUSED_LISTS = Object.freeze([
     refusal: outOfItsRange('"zero" at 0/1, revision 1'),
   },
   {
-    procedures: { ask, unrevised: revisedTo(0), report: elsewhere },
+    procedures: { ask, unrevised: revisedTo(0), zero: at(0, 1).request('zero') },
     refusal: outOfItsRange('"unrevised" at 9/2, revision 0'),
+  },
+  // * one after the procedure refused is not read
+  {
+    procedures: { ask, report: elsewhere, zero: at(0, 1).request('zero') },
+    refusal: 'report is at 10/1, where the service holds ask at 9/1: a service has one id',
   },
   {
     procedures: { first: at(9, 1).request('Ask'), second: at(9, 2).request('ask') },

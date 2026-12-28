@@ -641,13 +641,8 @@ fn check_procedures(procedures: &[ServiceProcedure]) -> Result<(), ProgrammerErr
             )));
         }
 
-        let before = || {
-            procedures
-                .iter()
-                .take(index)
-                .map(|described| &described.procedure)
-        };
-        let Some(other) = before().find(|other| {
+        let before = procedures.iter().map(|known| &known.procedure).take(index);
+        let Some(other) = before.clone().find(|other| {
             other.service_id != address.service_id
                 || identity::are_one_name(&other.procedure_name, name)
         }) else {
@@ -655,7 +650,7 @@ fn check_procedures(procedures: &[ServiceProcedure]) -> Result<(), ProgrammerErr
         };
 
         // ! an identity at fault is told by its own reason (spec 16.10): service 0 is no second service
-        for declared in before().chain([procedure]) {
+        for declared in before.chain([procedure]) {
             identity::check_declaration(declared)?;
         }
 

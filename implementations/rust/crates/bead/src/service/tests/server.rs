@@ -186,7 +186,7 @@ pub(super) fn refused_lists() -> Vec<(Vec<ServiceProcedure>, Option<IdentityRefu
             out_of_its_range("\"zero\" at 0/1, revision 1"),
         ),
         (
-            vec![ask(), (&unrevised).into(), report()],
+            vec![ask(), (&unrevised).into(), zero()],
             out_of_its_range("\"unrevised\" at 9/2, revision 0"),
         ),
         (
@@ -196,6 +196,11 @@ pub(super) fn refused_lists() -> Vec<(Vec<ServiceProcedure>, Option<IdentityRefu
                 "\"Ask\" at 9/1 is off its form: a procedure's name is a lower-case ASCII letter, then up to 62 ASCII letters or digits (spec 16.4)"
                     .to_owned(),
             ),
+        ),
+        // * one after the procedure refused is not read
+        (
+            vec![ask(), report(), zero()],
+            clash("report is at 10/1, where the service holds ask at 9/1: a service has one id"),
         ),
     ]
     .into_iter()

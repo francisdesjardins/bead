@@ -2267,3 +2267,18 @@ Judged: `service/server.ts`, `service/client.ts` and `service/identity.ts` on th
 `service.rs` and `service/identity.rs` on the Rust side, their tests, spec 16, `docs/support.md`,
 `CHANGELOG.md` and the records 0017 and 0018, at `bd06d3b6f`; dissent by Opus 5.6 (`claude-opus-5-6`) at
 xhigh effort.
+
+### On one name at one address, and one service id, a second round
+
+A second round, the last, met the code of T1's answer alone, which no dissenter had read. 112,900 lists
+were played on the three sides, and each gave the words and the type of error that the rule gives. Its
+two objections, each played again before its answer:
+
+| Objection                                                                                                                                                                                                                      | Answer                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| U1. The tests hold neither the order in which the identities are read nor where the reading stops: no list common to the three sides has two procedures whose identities are at fault, or one after the procedure refused      | Accepted. The loop read backwards passed the two twins on C# and Rust, and read over the whole list it passed them on TypeScript and Rust. One list now has a second identity at fault, and one is added whose last procedure, past the one refused, is of service 0. Each of these changes now fails the twins on every side that can hold it |
+| U2. Record 0017 says that a bad identity is told first, which is untrue of one after the procedure refused: a client side of `9/1`, `10/1` and `0/1` was told of service 0, and is now told that `10/1` is of a second service | Accepted. Played on the three sides. 0017 says that the fault told is that of the procedure refused or of one before it. The rule stays: the procedure told is itself at fault, and it comes first in the list                                                                                                                                 |
+
+Judged: `service/server.ts`, `Service/ServiceServer.cs` and `service.rs`, their tests, and the records
+0017 and 0018, at `bd06d3b6f` with the first round's change; dissent by Opus 5.6 (`claude-opus-5-6`) at
+xhigh effort.

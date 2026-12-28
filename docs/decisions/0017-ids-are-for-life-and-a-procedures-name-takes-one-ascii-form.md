@@ -320,9 +320,10 @@ second revision counts into.
 **A hand-written side declares under the rules a generated one does.** A name off the form, a
 revision of 0 or a service 0 fail as the side declares it, on every side alike: a client side's
 requesters as it is built and its commands' resolvers as `on` registers them, a service server's
-resolvers and commands as it is offered, or as a resolver is registered after. A service whose list
-is refused for a second service id or a second address of a name tells such a fault first, as it is
-built ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
+resolvers and commands as it is offered, or as a resolver is registered after. A service's list
+is refused, as it is built, for a second service id or a second address of a name. Where the procedure
+refused, or one before it in the list, has such a fault, that fault is told instead
+([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
 
 **A declaration pays a scan of its name, and a call that makes no requester pays nothing.** The
 service manager declares a requester at each `getRequest` (`service/requester.ts`), and the demo

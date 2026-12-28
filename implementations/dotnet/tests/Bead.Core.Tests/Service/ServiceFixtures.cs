@@ -251,8 +251,11 @@ public sealed class MeetingProcedures : IServiceWindows<MeetingProcedures>
             // * a procedure whose own identity is at fault is told of that, the first one of the list
             ([ask, zero], $"\"zero\" at 0/1, revision 1, {OutOfItsRange}"),
             ([zero, ask], $"\"zero\" at 0/1, revision 1, {OutOfItsRange}"),
-            ([ask, unrevised, report], $"\"unrevised\" at 9/2, revision 0, {OutOfItsRange}"),
+            ([ask, unrevised, zero], $"\"unrevised\" at 9/2, revision 0, {OutOfItsRange}"),
             ([Request(one, "Ask"), Request(two, "ask")], "\"Ask\" at 9/1 is off its form: a procedure's name is a lower-case ASCII letter, then up to 62 ASCII letters or digits (spec 16.4)"),
+
+            // * one after the procedure refused is not read
+            ([ask, report, zero], "report is at 10/1, where the service holds ask at 9/1: a service has one id"),
         ];
     }
 
