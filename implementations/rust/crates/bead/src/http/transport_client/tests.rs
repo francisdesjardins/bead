@@ -1132,7 +1132,7 @@ fn refuses_each_connect_target_refusal_of_the_vectors_before_anything_moves_its_
             }
             _ => false,
         };
-        assert!(matches, "{}: {refused:?}", name);
+        assert!(matches, "{name}: {refused:?}");
         assert_eq!(
             client.ready_state(),
             ReadyState::Uninitialized,

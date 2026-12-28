@@ -5030,7 +5030,7 @@ async fn sends_no_100_over_http_2_to_a_request_whose_content_length_is_0_answers
         if is_empty {
             let response = answered.expect("an answer");
             assert_eq!(response.status().as_u16(), 200);
-            assert!(http2_body_of(response.into_body()).await.is_empty());
+            assert_eq!(http2_body_of(response.into_body()).await, Vec::<u8>::new());
         } else {
             assert_eq!(
                 answered.expect_err("reset").reason(),

@@ -671,7 +671,7 @@ async fn refuses_each_connect_target_refusal_of_the_vectors_before_anything_move
             }
             _ => false,
         };
-        assert!(matches, "{}: {refused:?}", name);
+        assert!(matches, "{name}: {refused:?}");
         assert!(
             is_state(&client, ReadyState::Uninitialized),
             "{name}: as it was"
