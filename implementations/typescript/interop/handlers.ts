@@ -73,6 +73,29 @@ const durationOf = (name: string, given: unknown): number | undefined => {
   return given === undefined ? undefined : assertHeldFinite(name, given);
 };
 
+/**
+ * The destination `register` names: an integer from 1 to 2³² − 1, however its JSON writes it. A throw
+ * otherwise, which its server answers with PROCEDURE_FAILED.
+ */
+const destinationOf = (given: unknown): number => {
+  if (typeof given !== 'number' || !Number.isInteger(given) || given < 1 || given > 0xff_ff_ff_ff) {
+    throw new TypeError(
+      `destination is an integer from 1 to 4294967295, not ${JSON.stringify(given)}`
+    );
+  }
+
+  return given;
+};
+
+/** The audience `register` gives, a string, `undefined` when not given; a throw as `destinationOf`'s. */
+const audienceOf = (given: unknown): string | undefined => {
+  if (given !== undefined && typeof given !== 'string') {
+    throw new TypeError(`audience is a string, not ${JSON.stringify(given)}`);
+  }
+
+  return given;
+};
+
 /** The name a call's session holds: the one `login` gave, or the `sub` of a credential's data. */
 const nameOf = (session: ICallSession | undefined): unknown => {
   if (session?.identifier === undefined) {
@@ -486,17 +509,13 @@ export const offerInterop = (
   // caller's to hear about, not a mistake of the server's; one whose connection closed is
   // registered anew, in its place at once
   interop.on('register', (request, response) => {
-    const {
-      audience,
-      destination,
-      timeout: given,
-    } = request.payload as {
-      audience?: string;
-      destination: number;
-      timeout?: unknown;
-    };
+    const given = request.payload as Partial<
+      Record<'audience' | 'destination' | 'timeout', unknown>
+    >;
     const { connectionHandle } = request;
-    const timeout = durationOf('timeout', given);
+    const destination = destinationOf(given.destination);
+    const audience = audienceOf(given.audience);
+    const timeout = durationOf('timeout', given.timeout);
     const isRegistered = router.destinations().some(({ destinationId }) => {
       return destinationId === destination;
     });

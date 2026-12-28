@@ -54,8 +54,8 @@ use crate::screening::trusted_proxies::{
 use crate::service::identity::procedures_taken_of;
 use crate::transport::life::Life;
 use crate::transport::server_bounds::{
-    HEADERS_TIMEOUT, MINIMUM_SEND_BYTES_PER_SECOND, SEND_GRACE_PERIOD, SendPace, SendPaceHooks,
-    SendPaceOptions, Writing, dropped_of, hold_count, late_of,
+    MINIMUM_SEND_BYTES_PER_SECOND, SEND_GRACE_PERIOD, SendPace, SendPaceHooks, SendPaceOptions,
+    Writing, dropped_of, hold_count, hold_head_times, late_of,
 };
 use crate::transport::{
     Listeners, ReadyState, Sent, ServerListener, ServerTransport, TransportServerAddress,
@@ -141,12 +141,17 @@ pub struct HttpTransportServerOptions {
     /// connection is closed, as lost: [`EXCHANGE_TIMEOUT`] when none; [`crate::NEVER`] waits
     /// without end, arming no timer past its head's 40 ms.
     pub exchange_timeout: Option<Duration>,
-    /// How long a request's head may take to come whole, past which it is answered 408:
-    /// [`HEADERS_TIMEOUT`] when none; never is refused.
+    /// How long a request's head may take to come whole, from its first byte, past which it is
+    /// answered 408, and a socket go from its open with none: [`crate::HEADERS_TIMEOUT`] when
+    /// none; never is refused.
     pub headers_timeout: Option<Duration>,
     /// The hosts it takes besides those every server takes, the loopback's and its own (spec
     /// 15.12); `*` takes any. None when none.
     pub hosts: Option<Vec<String>>,
+    /// How long a kept-alive socket may go past its last answer, or an HTTP/2 session with none
+    /// under way, before its next head, past which it is closed (spec 15.12): its headers timeout
+    /// when none; never is refused.
+    pub keep_alive_timeout: Option<Duration>,
     /// How long a connection may go with no exchange under way, a listen among them, past which it
     /// is closed, as lost: [`INACTIVITY_TIMEOUT`] when none; [`crate::NEVER`] waits without end.
     pub inactivity_timeout: Option<Duration>,
@@ -248,6 +253,13 @@ impl HttpTransportServerOptions {
                 "hosts",
                 (self.hosts.as_ref(), policy.hosts().map(<[String]>::to_vec)),
             )?,
+            keep_alive_timeout: given_once(
+                "keepAliveTimeout",
+                (
+                    self.keep_alive_timeout.as_ref(),
+                    policy.keep_alive_timeout(),
+                ),
+            )?,
             maximum_body_bytes: given_once(
                 "maximumBodyBytes",
                 (
@@ -314,6 +326,7 @@ impl HttpTransportServerOptions {
 #[derive(Debug)]
 struct Settings {
     headers_timeout: Duration,
+    keep_alive_timeout: Duration,
     hosts: Vec<String>,
     origins: Vec<String>,
     maximum_connections: u64,
@@ -512,7 +525,7 @@ pub(crate) struct ServerInner {
 /// other, and charged to `body_bytes_budget` with every body under way. An answer written before
 /// its request's body is whole says `connection: close`, and its socket closes in stages. A head
 /// that does not come whole within `headers_timeout`, on the platform's clock, is answered 408,
-/// unmarked; a connection kept alive that goes idle that long is let go.
+/// unmarked; a connection kept alive that goes idle past `keep_alive_timeout` is let go.
 ///
 /// A connection its router paused hands on nothing (spec 15.12): each envelope read whole waits at
 /// its gate, in order, its body still charged, its request's head and any other's 204 going once
@@ -819,6 +832,7 @@ impl ServerInner {
             runtime: self.runtime.clone(),
             platform: Arc::clone(&self.platform),
             headers_timeout: self.settings.headers_timeout,
+            keep_alive_timeout: self.settings.keep_alive_timeout,
             tls: self.settings.tls.clone(),
         };
 
@@ -1674,13 +1688,13 @@ impl ServerInner {
         let head_at = self.clock.monotonic();
 
         self.pace_body(id, head_at);
-        self.read_body((id, (head_at, declared)), (body, answered))
+        self.read_body(((id, flow), (head_at, declared)), (body, answered))
     }
 
     // an exchange's body, read as it comes until it is whole or its exchange ends, then its head
     fn read_body(
         self: Arc<Self>,
-        (id, (head_at, declared)): (u64, (Duration, Option<u64>)),
+        ((id, flow), (head_at, declared)): ((u64, Arc<Flow>), (Duration, Option<u64>)),
         (body, answered): (Option<Incoming>, oneshot::Receiver<Response<AnswerBody>>),
     ) -> Answered {
         Box::pin(async move {
@@ -1731,6 +1745,7 @@ impl ServerInner {
                         break;
                     }
                     Ok(None) => {
+                        flow.body_read();
                         self.body_ended(id, buffer);
                         guard.request_done();
 
@@ -2519,10 +2534,8 @@ impl HttpTransportServer {
                 .maximum_waiting_exchanges
                 .unwrap_or(MAXIMUM_WAITING_EXCHANGES),
         )?;
-        let headers_timeout = hold_finite(
-            "headersTimeout",
-            options.headers_timeout.unwrap_or(HEADERS_TIMEOUT),
-        )?;
+        let (headers_timeout, keep_alive_timeout) =
+            hold_head_times(options.headers_timeout, options.keep_alive_timeout)?;
         let minimum_body_bytes_per_second = hold_count(
             "minimumBodyBytesPerSecond",
             options
@@ -2569,6 +2582,7 @@ impl HttpTransportServer {
 
         Ok(Settings {
             headers_timeout,
+            keep_alive_timeout,
             hosts,
             origins,
             maximum_connections,

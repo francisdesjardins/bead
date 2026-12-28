@@ -1506,6 +1506,43 @@ test.describe('createServer', () => {
     expect(server.sessions.has(first)).toBe(false);
   });
 
+  test("takes the sessions' defaults through its server options", async () => {
+    const defaults = { connectionInactivityTimeout: 33, sessionInactivityTimeout: 47 };
+    await using server = createServer(
+      { transport: createMemoryTransportServer() },
+      { sessions: defaults }
+    );
+
+    expect(
+      server.sessions.set({
+        ...server.sessions.create('type=MEMORY;ip=local;ordinal=1'),
+        connectionInactivityTimeout: undefined,
+        sessionInactivityTimeout: undefined,
+      })
+    ).toMatchObject(defaults);
+  });
+
+  test('refuses sessions its layer builds beside those its options give, which would reach none of them', () => {
+    let built = 0;
+
+    expect(() => {
+      return createServer(
+        {
+          sessions: (options) => {
+            built += 1;
+
+            return createSessionManager(options);
+          },
+          transport: createMemoryTransportServer(),
+        },
+        { sessions: { sessionInactivityTimeout: 47 } }
+      );
+    }).toThrow(
+      new ProgrammerError("a server's sessions are its layer's or its options', not both")
+    );
+    expect(built).toBe(0);
+  });
+
   test("runs every layer on its transport's clock: the sessions are built with it, and a layer on another is refused, leaving nothing on its transport", async () => {
     const clock = createTestClock();
     const { emitter, transport: clocked } = createScriptedTransport({ clock });

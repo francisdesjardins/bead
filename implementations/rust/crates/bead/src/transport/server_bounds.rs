@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 use crate::failures::errors::ProgrammerError;
 use crate::router::types::RouterError;
 use crate::runtime::clock::{Schedule, SharedClock, Timer};
+#[cfg(feature = "http")]
+use crate::runtime::duration::hold_finite;
 use crate::runtime::lock::locked;
 
 #[cfg(test)]
@@ -56,6 +58,27 @@ pub(crate) fn hold_count(name: &str, value: u64) -> Result<u64, ProgrammerError>
     }
 
     Ok(value)
+}
+
+/// The two times an HTTP server waits for a head, held finite (spec 15.12): `headers_timeout`, 30 s
+/// when none, then `keep_alive_timeout`, the first when none.
+///
+/// # Errors
+///
+/// A [`ProgrammerError`] naming the option off its range.
+#[cfg(feature = "http")]
+pub(crate) fn hold_head_times(
+    headers_timeout: Option<Duration>,
+    keep_alive_timeout: Option<Duration>,
+) -> Result<(Duration, Duration), ProgrammerError> {
+    let headers_timeout =
+        hold_finite("headersTimeout", headers_timeout.unwrap_or(HEADERS_TIMEOUT))?;
+    let keep_alive_timeout = hold_finite(
+        "keepAliveTimeout",
+        keep_alive_timeout.unwrap_or(headers_timeout),
+    )?;
+
+    Ok((headers_timeout, keep_alive_timeout))
 }
 
 /// A connection dropped behind a bound, as its server reports it on `error` (spec 15.1, 15.12):

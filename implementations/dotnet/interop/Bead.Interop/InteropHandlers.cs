@@ -228,6 +228,36 @@ public static class InteropHandlers
         return issuer.GetString()!;
     }
 
+    // the destination register names: an integer from 1 to 2³² − 1, however its JSON writes it, 12.0
+    // among them, which GetUInt32 refuses; a throw otherwise, which its server answers with
+    // PROCEDURE_FAILED
+    private static uint DestinationOf(JsonElement payload)
+    {
+        var given = payload.TryGetProperty("destination", out var named) && named.ValueKind == JsonValueKind.Number
+            ? named.GetDouble()
+            : double.NaN;
+
+        if (!double.IsInteger(given) || given < 1 || given > uint.MaxValue)
+        {
+            throw new ArgumentException("destination is an integer from 1 to 4294967295", nameof(payload));
+        }
+
+        return (uint)given;
+    }
+
+    // the audience register gives, a string, none when not given; a throw as DestinationOf's
+    private static string? AudienceOf(JsonElement payload)
+    {
+        if (!payload.TryGetProperty("audience", out var given))
+        {
+            return null;
+        }
+
+        return given.ValueKind == JsonValueKind.String
+            ? given.GetString()
+            : throw new ArgumentException("audience is a string", nameof(payload));
+    }
+
     // a duration a payload gives, in milliseconds, held as spec 1.4 holds one given: rounded, and
     // refused under a millisecond or past 2³¹ − 1, as given, by a throw its server answers with
     // PROCEDURE_FAILED; none when not given
@@ -586,9 +616,9 @@ public static class InteropHandlers
         // in its place at once
         interop.On(InteropProcedures.Register, (request, response) =>
         {
-            var destinationId = request.Payload.GetProperty("destination").GetUInt32();
+            var destinationId = DestinationOf(request.Payload);
+            var audience = AudienceOf(request.Payload);
             var timeout = DurationOf(request.Payload, "timeout");
-            var audience = request.Payload.TryGetProperty("audience", out var verified) ? verified.GetString() : null;
             bool isTaken;
 
             lock (registered)

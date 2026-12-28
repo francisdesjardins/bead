@@ -58,6 +58,7 @@ import {
   CONNECTION_SESSION_OF,
   DISPOSE_FAILURE,
   HAS_AUTHENTICATED,
+  TOGETHER,
   HAS_SESSION_ENDED,
   SESSION_CAME_IN,
   TELLING,
@@ -1188,6 +1189,9 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
 
       if (notifying !== undefined) {
         notifyings.set(resolver, notifying);
+        core.journal.added(() => {
+          notifyings.delete(resolver);
+        });
       }
     },
     report,
@@ -1282,6 +1286,15 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     },
     // ! a function its server calls, never a value: a wrapper made by a spread would copy the value
     // as it was then
+    [TOGETHER]: (register) => {
+      core.journal.together(() => {
+        if (metrics === undefined) {
+          register();
+        } else {
+          metrics.together(register);
+        }
+      });
+    },
     [DISPOSE_FAILURE]: () => {
       return lettingGo.failure;
     },

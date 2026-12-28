@@ -108,6 +108,10 @@
           "minimum": 1
         },
         "headersTimeout": { "$ref": "common.schema.json#/$defs/duration" },
+        "keepAliveTimeout": {
+          "description": "An HTTP server's alone, its headersTimeout where it is left out (spec 15.12), so defaults has none.",
+          "$ref": "common.schema.json#/$defs/duration"
+        },
         "minimumBodyBytesPerSecond": { "type": "integer", "minimum": 1 },
         "bodyGracePeriod": { "$ref": "common.schema.json#/$defs/duration" },
         "messageBytesBudget": {

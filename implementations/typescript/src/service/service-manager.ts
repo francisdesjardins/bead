@@ -11,6 +11,7 @@ import { DEBUG_EVENT, DEPRECATED_EVENT, DROPPED_EVENT } from '../envelope/consta
 import { checkDeclaration, checkProcedureKind, type DeclarationWay } from './identity';
 import { createNotification } from '../notifications/notification';
 import { createProcedureMap } from '../router/procedure-map';
+import { isOtherPayload } from '../envelope/payloads';
 import {
   checkHandle,
   recipientsTo,
@@ -27,6 +28,7 @@ import type {
   INotificationDependencies,
   INotificationResolver,
   INotificationResolverDependencies,
+  INotificationSerializerClient,
   INotifier,
   IProcedure,
   IRequestResolver,
@@ -53,6 +55,9 @@ interface IMaker {
   /** The way it declares on its side's router (spec 16.11), whose kinds it takes. */
   readonly way: DeclarationWay;
 }
+
+/** What a notification reads and writes its payloads with, whatever they carry. */
+type NotificationSerializer = INotificationSerializerClient<never, unknown, unknown>;
 
 // constants
 
@@ -98,6 +103,16 @@ const MAKERS = Object.freeze({
 /** A notification's window as an error names it: `window 4`, or `no window` for an unpaced one. */
 const windowOf = (window: number | undefined): string => {
   return window === undefined ? 'no window' : `window ${String(window)}`;
+};
+
+/** Whether a notification asked for again names, for one payload of its three, another than it was. */
+const hasOtherPayloads = (
+  known: NotificationSerializer,
+  asked: NotificationSerializer
+): boolean => {
+  return (['encode', 'decode', 'decodeNotification'] as const).some((name) => {
+    return isOtherPayload(known[name], asked[name]);
+  });
 };
 
 /**
@@ -215,6 +230,7 @@ export const createServiceManager = <Handle extends string = ConnectionHandle>(
   const notifications = createProcedureMap<{
     notification: unknown;
     procedure: IProcedure;
+    serializer: NotificationSerializer;
     window: number | undefined;
   }>();
 
@@ -287,8 +303,14 @@ export const createServiceManager = <Handle extends string = ConnectionHandle>(
         );
       }
 
-      // the same procedure, kind, name, revision, deprecation, payload limit and window: the same
-      // payloads
+      if (hasOtherPayloads(known.serializer, dependencies.serializer)) {
+        throw new ProgrammerError(
+          `${String(procedure.serviceId)}/${String(procedure.procedureId)} is already a notification of other payloads`
+        );
+      }
+
+      // * its types are the second caller's word where a codec is the application's own, whose
+      // payload nothing tells
       return known.notification as INotification<RequestPayload, NotificationPayload>;
     }
 
@@ -321,6 +343,7 @@ export const createServiceManager = <Handle extends string = ConnectionHandle>(
     notifications.set(procedure, {
       notification,
       procedure: procedureOf(procedure),
+      serializer: dependencies.serializer,
       window: dependencies.window,
     });
 

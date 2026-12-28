@@ -18,6 +18,9 @@ Bead.Credentials.Audiences.get -> System.Collections.Generic.IReadOnlyList<strin
 Bead.Credentials.Audiences.init -> void
 Bead.Credentials.VerifyAccessToken.get -> System.Func<string!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<System.Text.Json.JsonElement?>>?
 Bead.Credentials.VerifyAccessToken.init -> void
+Bead.HttpPolicy.KeepAliveTimeout.get -> System.TimeSpan?
+Bead.HttpPolicyOptions.KeepAliveTimeout.get -> System.TimeSpan?
+Bead.HttpPolicyOptions.KeepAliveTimeout.init -> void
 Bead.IRouterClientTransport.IsOpen.get -> bool
 Bead.MemoryTransportClient.IsOpen.get -> bool
 Bead.RegistrationOptions.Credential.get -> Bead.Credential?

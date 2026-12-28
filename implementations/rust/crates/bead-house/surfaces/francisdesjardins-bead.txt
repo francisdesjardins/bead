@@ -1385,6 +1385,7 @@ crate::http::transport_server
     pub exchange_timeout: Option<Duration> #[cfg(feature = "http")]
     pub headers_timeout: Option<Duration> #[cfg(feature = "http")]
     pub hosts: Option<Vec<String>> #[cfg(feature = "http")]
+    pub keep_alive_timeout: Option<Duration> #[cfg(feature = "http")]
     pub inactivity_timeout: Option<Duration> #[cfg(feature = "http")]
     pub maximum_body_bytes: Option<u64> #[cfg(feature = "http")]
     pub maximum_connections: Option<u64> #[cfg(feature = "http")]
@@ -2091,6 +2092,7 @@ crate::screening::http_policy
     pub body_grace_period: Option<Duration>
     pub headers_timeout: Option<Duration>
     pub hosts: Option<Vec<String>>
+    pub keep_alive_timeout: Option<Duration>
     pub maximum_body_bytes: Option<u64>
     pub maximum_connections: Option<u64>
     pub maximum_connections_per_address: Option<u64>
@@ -2107,6 +2109,7 @@ crate::screening::http_policy
     const fn body_grace_period(&self) -> Option<Duration>
     const fn headers_timeout(&self) -> Option<Duration>
     fn hosts(&self) -> Option<&[String]>
+    const fn keep_alive_timeout(&self) -> Option<Duration>
     const fn maximum_body_bytes(&self) -> Option<u64>
     const fn maximum_connections(&self) -> Option<u64>
     const fn maximum_connections_per_address(&self) -> Option<u64>
@@ -2733,6 +2736,7 @@ crate::transcoding::http_gateway
     pub body_grace_period: Option<Duration> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
     pub headers_timeout: Option<Duration> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
     pub hosts: Option<Vec<String>> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub keep_alive_timeout: Option<Duration> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
     pub maximum_body_bytes: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
     pub maximum_connections: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
     pub maximum_connections_per_address: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]

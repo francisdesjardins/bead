@@ -24,7 +24,8 @@ public interface IRouterLike
 
     /// <summary>
     /// Registers a resolver; one out of its range, off its form or against its kind (spec 16.10), or a
-    /// second one for its procedure, is an <see cref="ArgumentException"/>.
+    /// second one for its procedure, is an <see cref="ArgumentException"/>. Another thread may call
+    /// the resolver before this returns, and what that call notifies to its subscribers is sent.
     /// </summary>
     void RegisterResolver(IRequestResolver resolver);
 
@@ -858,10 +859,17 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
             // the router holds one notification per procedure, so a second one would never be triggered
             if (_notifications.TryGetValue(procedure.Address, out var known))
             {
-                if (known.Procedure != procedure || known.Notification is not INotification<TRequest, TNotification> same)
+                if (known.Procedure != procedure)
                 {
                     throw new InvalidOperationException(
                         string.Create(CultureInfo.InvariantCulture, $"{procedure.ServiceId}/{procedure.ProcedureId} is already a notification, asked for otherwise"));
+                }
+
+                // its three payloads, its answer's among them, which its interface does not name
+                if (known.Notification is not Notification<TRequest, TResponse, TNotification> same)
+                {
+                    throw new InvalidOperationException(
+                        string.Create(CultureInfo.InvariantCulture, $"{procedure.ServiceId}/{procedure.ProcedureId} is already a notification of other payloads"));
                 }
 
                 // ! a window is the subscription's, unpaced and paced two of them: a second caller's
@@ -1002,6 +1010,26 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
         Procedure procedure,
         NotificationResolverDependencies<TRequest, TResponse, TNotification> dependencies)
     {
+        var made = NotificationResolverOf(procedure, dependencies);
+
+        return (callback) =>
+        {
+            var resolver = made(callback);
+
+            Register(resolver);
+
+            return resolver;
+        };
+    }
+
+    /// <summary>
+    /// The resolver <see cref="GetNotificationResolver{TRequest, TResponse, TNotification}"/> makes, not
+    /// registered yet: <see cref="Register"/> does it.
+    /// </summary>
+    internal Func<NotificationResolverCallback<TRequest, TResponse>, INotificationResolver<TNotification>> NotificationResolverOf<TRequest, TResponse, TNotification>(
+        Procedure procedure,
+        NotificationResolverDependencies<TRequest, TResponse, TNotification> dependencies)
+    {
         ArgumentNullException.ThrowIfNull(procedure);
         ArgumentNullException.ThrowIfNull(dependencies);
         _resolver.CheckMade(procedure, (true, RouterSide.Server, "only a server notifies; a client hears notifications"));
@@ -1010,7 +1038,7 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
         {
             ArgumentNullException.ThrowIfNull(callback);
 
-            var resolver = new NotificationResolver<TRequest, TResponse, TNotification>(
+            return new NotificationResolver<TRequest, TResponse, TNotification>(
                 this,
                 (_resolver.Create(new ResolverMade<TRequest, TResponse>
                 {
@@ -1025,11 +1053,26 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
                     Type = DebugType.Request,
                 }),
                 dependencies.Serializer));
-
-            _router.RegisterResolver(resolver);
-
-            return resolver;
         };
+    }
+
+    /// <summary>Registers a resolver it made on its router, which may refuse it.</summary>
+    internal void Register(IRequestResolver resolver)
+    {
+        _router.RegisterResolver(resolver);
+    }
+
+    /// <summary>
+    /// Its router when it is Bead's own, which keeps the resolvers and the requesters of a service
+    /// together, all or none; none for one written by hand, which registers one at a time and keeps
+    /// those before the one it refuses.
+    /// </summary>
+    internal RouterServer? OwnRouter
+    {
+        get
+        {
+            return _router as RouterServer;
+        }
     }
 
     // tells Debug's listeners one step of a call, what one throws reported with the call's connection

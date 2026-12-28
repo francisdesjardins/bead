@@ -158,6 +158,7 @@
         "bodyBytesBudget": { "type": "integer", "minimum": 1 },
         "maximumBodyBytes": { "type": "integer", "minimum": 1 },
         "headersTimeout": { "$ref": "common.schema.json#/$defs/duration" },
+        "keepAliveTimeout": { "$ref": "common.schema.json#/$defs/duration" },
         "minimumBodyBytesPerSecond": { "type": "integer", "minimum": 0 },
         "bodyGracePeriod": { "$ref": "common.schema.json#/$defs/duration" },
         "minimumSendBytesPerSecond": { "type": "integer", "minimum": 0 },

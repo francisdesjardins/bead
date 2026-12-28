@@ -91,7 +91,8 @@ and the key stays. A place carries besides:
   loses its exchange, and never where it pauses again, not where none is armed;
   `refusal`, whether it refuses alone, at those on the real clock (0011), whose timers no test clock
   reaches: a WebSocket's heartbeat and its close timeout, its client's and its server's, and each
-  server's `sendGracePeriod` and `headersTimeout`, a gateway's and an HTTP policy's among them
+  server's `sendGracePeriod` and `headersTimeout`, and an HTTP server's `keepAliveTimeout`, a
+  gateway's and an HTTP policy's among them
   ([0033](0033-a-side-bounds-what-a-peer-holds-of-it.md)); at a gateway's heartbeat; and over a
   broker, at its participant's heartbeat and at each adapter's keep-alive or idle-time-out and
   connect timeout. A place observed by its refusal has no default in the file, since nothing would

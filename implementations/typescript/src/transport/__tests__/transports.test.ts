@@ -503,6 +503,7 @@ const OPTION_KEYS: Readonly<
     'minimumSendBytesPerSecond',
     'sendGracePeriod',
     'headersTimeout',
+    'keepAliveTimeout',
     'minimumBodyBytesPerSecond',
     'bodyGracePeriod',
     'connectionInactivityTimeout',

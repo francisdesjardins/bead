@@ -94,6 +94,11 @@ def milliseconds_at(place):
     return written + [extra for extra in EXTRAS if extra[0] not in {each for each, _, _ in written}]
 
 
+# what register holds in no destination, then in no audience: each value a text of its JSON
+REGISTERS_REFUSED = [
+    '{}', *['{"destination":%s}' % written for written in ['0', '-1', '12.5', '4294967296', 'null', '"12"', 'true']],
+    *['{"audience":%s,"destination":12}' % written for written in ['null', '7']]]
+
 # a member left out is no timeout, which login and register take as none
 TIMEOUTS_REFUSED = [written for written, outcome, _ in milliseconds_at(TIMEOUT) if outcome == 'refused']
 TIMEOUTS_HELD = [(written, held) for written, outcome, held in milliseconds_at(TIMEOUT) if outcome == 'held']
@@ -1277,6 +1282,11 @@ def bytes_refused():
             for step in refused_by_its_resolver(1 + 2 * index, 'bytes', payload)]
 
 
+def register_refused(first):
+    return [step for index, payload in enumerate(REGISTERS_REFUSED)
+            for step in refused_by_its_resolver(first + 2 * index, 'register', payload)]
+
+
 def login_timeouts():
     calls = itertools.count(1, 2)
     # null is refused all the same
@@ -1978,6 +1988,14 @@ conversations += [
          on(relayed(3, 'echo', '"x"'), 'client'), leg_b(2, 'echo', '"x"'),
          armed(1), advance(1),
          on(cancelled(2), 'device'), on(failure(3, DESTINATION_LOST, detail=lost(DEVICE)), 'client'), on(report('exception'), 'client')])),
+    # 14.1: a destination and an audience register cannot hold, each no registration, then the same
+    # destination registered as 12.0 writes 12 (RFC 8259 §6), and refused still while it stands
+    ('register holds its destination and its audience: one refused registers nothing, and an integer is taken however its JSON writes it',
+     ['14.1'], None, [
+         *register_refused(1),
+         json_request(1 + 2 * len(REGISTERS_REFUSED), 'register', '{"audience":"a","destination":%d.0}' % DEVICE),
+         result(1 + 2 * len(REGISTERS_REFUSED), str(DEVICE)),
+         *refused_by_its_resolver(3 + 2 * len(REGISTERS_REFUSED), 'register', REGISTERS_REFUSED[-1])]),
     # 14.5: a result leg B brings as a transfer waits for the relay's budget, which the client's upload
     # holds, as any result's does; past half its inactivity leg B ends once its transport had it
     sharing_leg_b(('a result leg B brings that the relay\'s budget does not admit within its wait ends leg B, cancelled, and leg A is answered DESTINATION_LOST',

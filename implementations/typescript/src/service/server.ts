@@ -26,6 +26,7 @@ import type {
   IResponse,
   ResolverFailure,
 } from '../router/types';
+import { TOGETHER } from '../router/server-constants';
 import type { TransportServerConnectionHandle } from '../transport/server-types';
 import { ProgrammerError } from '../transport/errors';
 import type {
@@ -82,13 +83,18 @@ export interface IServiceOutbound<S extends ServiceProcedures> {
 /** The server side of a service, offered on one Bead server. */
 export interface IServiceServer<S extends ServiceProcedures> extends IServiceOutbound<S> {
   /**
-   * Offers every resolver, now and later, on `server`, its commands made there; a second offer is a
-   * {@link ProgrammerError}.
+   * Offers every resolver, now and later, on `server`, its commands made there. An offer the server
+   * refuses, for one procedure, is a {@link ProgrammerError}, and leaves none of them there nor in
+   * its registry: its service is then offered nowhere, and takes no other resolver. A router an
+   * application wrote takes them one at a time, and keeps those before the one it refuses. A server
+   * that gives no `requireSession`, for a service that asks for a session, and a second offer are
+   * each a {@link ProgrammerError}.
    */
   offer: (server: OfferedServer) => void;
   /**
-   * Registers a procedure's resolver, before or after `offer`; twice for one procedure, or a name
-   * the service does not answer, is a {@link ProgrammerError}.
+   * Registers a procedure's resolver, before or after `offer`; twice for one procedure, after an
+   * offer its server refused, or for a name the service does not answer, is a
+   * {@link ProgrammerError}.
    */
   on<Name extends AnsweredName<S>>(
     this: void,
@@ -184,13 +190,49 @@ type ServiceFailureOf<Descriptor extends IServiceDescriptor> =
 /** What a service reads of the server it is offered on, whatever its sessions hold. */
 type OfferedServer = Pick<IServer, 'requireSession' | 'router' | 'services'>;
 
+/** What a service registers by, read of its server once: no `requireSession` where it asks for none. */
+type OfferedOn = Omit<OfferedServer, 'requireSession'> & Partial<OfferedServer>;
+
 /** A server side's resolver registered, by its procedure's name. */
 type AnyCallback = (
   request: IRequestProps<unknown, TransportServerConnectionHandle>,
   response: INotificationResponse<unknown, ResolverFailure>
 ) => Promise<void>;
 
+/** A resolver given, and its procedure's name. */
+interface IGivenResolver {
+  readonly callback: AnyCallback;
+  readonly name: string;
+}
+
 // helpers
+
+/** Runs `register` on `server`'s router, whole or not at all where the router knows how. */
+const registerTogether = ({ router }: OfferedOn, register: () => void): void => {
+  if (router[TOGETHER] === undefined) {
+    register();
+  } else {
+    router[TOGETHER](register);
+  }
+};
+
+/**
+ * `server`'s admission of a session, for a service that asks for one; a server that gives none is a
+ * {@link ProgrammerError}.
+ */
+const sessionOf = (server: OfferedServer): IServer['requireSession'] => {
+  // ! judged here: a server an application wrote may give none, and a rule left without its admission
+  // admits every call
+  const requireSession = server.requireSession as IServer['requireSession'] | undefined;
+
+  if (typeof requireSession !== 'function') {
+    throw new ProgrammerError(
+      'the server gives no admission of a session, which a procedure of the service asks for'
+    );
+  }
+
+  return requireSession;
+};
 
 /**
  * Refuses, with a {@link ProgrammerError}, one of `procedures` whose admission is no rule, whoever
@@ -394,22 +436,30 @@ export const createServiceServer = <const S extends ServiceProcedures>(
     string,
     INotificationResolver<unknown, TransportServerConnectionHandle>
   >();
-  let offered: OfferedServer | undefined;
+  // the server that took its one offer, none while it is awaited, under way or refused
+  let offered: OfferedOn | undefined;
+  let offering: 'awaited' | 'made' | 'refused' = 'awaited';
+
+  // whether a procedure it answers asks for a session: its server is not asked for that admission
+  // otherwise, since one an application wrote may have none to give
+  const asksForSession = answered.some((name) => {
+    return rulesOf((procedures[name] as IServiceDescriptor).admission).includes('session');
+  });
 
   const descriptorOf = (name: string): IServiceDescriptor | undefined => {
     return Object.hasOwn(procedures, name) ? procedures[name] : undefined;
   };
 
-  // a resolver registered on the server offered: its admission built once, its failures held to
+  // a resolver registered on `server`: its admission built once, its failures held to
   // its list, its request judged by its rules before it (spec 18.2)
-  const bind = (name: string, callback: AnyCallback): void => {
-    const server = offered as OfferedServer;
+  const bind = (server: OfferedOn, { callback, name }: IGivenResolver): void => {
     const descriptor = procedures[name] as IServiceDescriptor;
     const { admission, procedure, request, result } = descriptor;
     const rules = rulesOf(admission).map(
       (rule): IBeforeRequest<TransportServerConnectionHandle> => {
         return rule === 'session'
-          ? server.requireSession
+          ? // * read as the service was offered, since one of its procedures asks for it
+            (server.requireSession as IBeforeRequest<TransportServerConnectionHandle>)
           : hookAdmissionOf(
               rule.hook,
               beforeRequestOf(
@@ -464,6 +514,32 @@ export const createServiceServer = <const S extends ServiceProcedures>(
     server.services.getRequestResolver(procedure, { ...dependencies, serializer })(
       resolved as Parameters<ReturnType<typeof server.services.getRequestResolver>>[0]
     );
+  };
+
+  // every command's requester made on `server`, and every resolver given registered there
+  const registerAll = (server: OfferedOn): void => {
+    for (const [name, descriptor] of Object.entries(procedures)) {
+      const { procedure, request, result } = descriptor;
+
+      if (procedure.procedureKind === ProcedureKind.COMMAND) {
+        commands.set(
+          name,
+          server.services.getCommand(procedure, {
+            ...judgingOf(descriptor, { failFast, judges: validates }),
+            serializer: {
+              decode: result.decode,
+              encode: request.encode as (value: unknown) => Uint8Array,
+            },
+          })
+        );
+      }
+    }
+
+    // * a map gives what is set as it is read: a resolver given meanwhile, by what the offer calls,
+    // joins the others
+    for (const [name, callback] of callbacks) {
+      bind(server, { callback, name });
+    }
   };
 
   // the names of each kind, read once: a helper builds its records of them at each call
@@ -567,32 +643,34 @@ export const createServiceServer = <const S extends ServiceProcedures>(
     },
 
     offer: (server: OfferedServer) => {
-      if (offered !== undefined) {
+      if (offering !== 'awaited') {
         throw new ProgrammerError('a service is offered on one server, once');
       }
 
-      offered = server;
+      offering = 'made';
 
-      for (const [name, descriptor] of Object.entries(procedures)) {
-        const { procedure, request, result } = descriptor;
+      let on: OfferedOn;
 
-        if (procedure.procedureKind === ProcedureKind.COMMAND) {
-          commands.set(
-            name,
-            server.services.getCommand(procedure, {
-              ...judgingOf(descriptor, { failFast, judges: validates }),
-              serializer: {
-                decode: result.decode,
-                encode: request.encode as (value: unknown) => Uint8Array,
-              },
-            })
-          );
-        }
+      try {
+        // ! read once, before anything is registered: a server an application wrote runs its code
+        // here, which may give a resolver or offer another service
+        on = {
+          router: server.router,
+          services: server.services,
+          ...(asksForSession ? { requireSession: sessionOf(server) } : {}),
+        };
+        registerTogether(on, () => {
+          registerAll(on);
+        });
+      } catch (error) {
+        offering = 'refused';
+        commands.clear();
+        notifiers.clear();
+
+        throw error;
       }
 
-      for (const [name, callback] of callbacks) {
-        bind(name, callback);
-      }
+      offered = on;
     },
     on: resolversTaken(answered, (name: string, callback: AnyCallback) => {
       const procedureKind = descriptorOf(name)?.procedure.procedureKind;
@@ -601,13 +679,17 @@ export const createServiceServer = <const S extends ServiceProcedures>(
         throw new ProgrammerError(`${name} is no procedure this service's server answers`);
       }
 
+      if (offering === 'refused') {
+        throw new ProgrammerError(`${name} is given to a service whose offer was refused`);
+      }
+
       if (callbacks.has(name)) {
         throw new ProgrammerError(`${name} is already a registered resolver`);
       }
 
       // ! registered first: one its server refuses is kept by neither
       if (offered !== undefined) {
-        bind(name, callback);
+        bind(offered, { callback, name });
       }
 
       callbacks.set(name, callback);

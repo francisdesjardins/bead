@@ -27,7 +27,9 @@ use crate::failures::failure::Failure;
 use crate::failures::violations::{Judged, detail_bound_of, is_refused, violations_detail_of};
 use crate::notifications::NotificationKey;
 use crate::router::client::{NotificationLike, RouterClient};
-use crate::router::core::{AdmissionRequest, AdmitFn, Answerer, Handler, RequestResolverProps};
+use crate::router::core::{
+    AdmissionRequest, AdmitFn, Answerer, Handler, Registration, RequestResolverProps,
+};
 use crate::router::server::RouterServer;
 use crate::router::types::{
     BoxFuture, CallSession, ConnectionHandle, NotifyRequest, Recipients, RequestCredential,
@@ -701,6 +703,36 @@ impl ServiceManager {
 
         Ok(CommandRequester {
             made: Handle::Made(self.requester_of(procedure, (dependencies, DebugType::Command))?),
+        })
+    }
+
+    // the same requester, checked and not yet declared: given the series of its declaration, which
+    // a service's offer makes with everything else it registers
+    pub(crate) fn command_to_declare<Req, Res>(
+        &self,
+        procedure: &Procedure,
+        dependencies: RequestDependencies<Req, Res>,
+    ) -> Result<
+        impl FnOnce(Option<ProcedureSeries>) -> CommandRequester<Req, Res> + use<Req, Res>,
+        ProgrammerError,
+    >
+    where
+        Req: PayloadCodec,
+        Res: PayloadCodec,
+    {
+        self.checked((procedure, Maker::Command))?;
+
+        let manager = Arc::clone(&self.inner);
+        let procedure = procedure.clone();
+
+        Ok(move |series| CommandRequester {
+            made: Handle::Made(Arc::new(RequestShared {
+                manager,
+                procedure,
+                dependencies,
+                series,
+                call_type: DebugType::Command,
+            })),
         })
     }
 
@@ -2177,9 +2209,31 @@ where
 
     pub(crate) fn register(
         self,
-        (callback, listed): (ResolverCallback<Req, Res>, Option<Arc<[u16]>>),
+        given: (ResolverCallback<Req, Res>, Option<Arc<[u16]>>),
         notifies: bool,
     ) -> Result<(), ProgrammerError> {
+        let manager = Arc::clone(&self.manager.inner);
+        let (procedure, handler) = self.handler_of(given, notifies);
+
+        manager.port.register_resolver(&procedure, handler)
+    }
+
+    // it with `callback`, to register with everything else its service's offer does
+    pub(crate) fn registration(
+        self,
+        given: (ResolverCallback<Req, Res>, Option<Arc<[u16]>>),
+        notifies: bool,
+    ) -> Registration {
+        let (procedure, handler) = self.handler_of(given, notifies);
+
+        Registration::new(&procedure, handler)
+    }
+
+    fn handler_of(
+        self,
+        (callback, listed): (ResolverCallback<Req, Res>, Option<Arc<[u16]>>),
+        notifies: bool,
+    ) -> (Procedure, Handler) {
         let Self {
             manager,
             procedure,
@@ -2215,7 +2269,7 @@ where
             notifies,
         };
 
-        manager.inner.port.register_resolver(&procedure, handler)
+        (procedure, handler)
     }
 }
 
@@ -2553,27 +2607,32 @@ where
         self,
         callback: ResolverCallback<Req, Res>,
     ) -> Result<Notifier<Not>, ProgrammerError> {
-        self.register((callback, None))
+        let Self {
+            resolver,
+            router,
+            notification,
+        } = self;
+        let notifier = Notifier::made((&resolver, router), notification);
+
+        resolver.register((callback, None), true)?;
+
+        Ok(notifier)
     }
 
-    pub(crate) fn register(
+    // it with `callback`, to register with everything else its service's offer does, and its
+    // notifier
+    pub(crate) fn registration(
         self,
-        (callback, listed): (ResolverCallback<Req, Res>, Option<Arc<[u16]>>),
-    ) -> Result<Notifier<Not>, ProgrammerError> {
-        let manager = Arc::clone(&self.resolver.manager.inner);
-        let procedure = self.resolver.procedure.clone();
+        given: (ResolverCallback<Req, Res>, Option<Arc<[u16]>>),
+    ) -> (Registration, Notifier<Not>) {
+        let Self {
+            resolver,
+            router,
+            notification,
+        } = self;
+        let notifier = Notifier::made((&resolver, router), notification);
 
-        self.resolver.register((callback, listed), true)?;
-
-        Ok(Notifier {
-            made: Handle::Made(Arc::new(NotifierShared {
-                manager,
-                router: self.router,
-                procedure,
-                codec: self.notification,
-            })),
-            recipients: Recipients::Every,
-        })
+        (resolver.registration(given, true), notifier)
     }
 }
 
@@ -2620,6 +2679,22 @@ impl<Not: PayloadCodec> fmt::Debug for Notifier<Not> {
 }
 
 impl<Not: PayloadCodec> Notifier<Not> {
+    // the notifier of `resolver`'s procedure, on the server's router it is made on
+    fn made<Req: PayloadCodec, Res: PayloadCodec>(
+        (resolver, router): (&ResolverOf<Req, Res>, RouterServer),
+        codec: Not,
+    ) -> Self {
+        Self {
+            made: Handle::Made(Arc::new(NotifierShared {
+                manager: Arc::clone(&resolver.manager.inner),
+                router,
+                procedure: resolver.procedure.clone(),
+                codec,
+            })),
+            recipients: Recipients::Every,
+        }
+    }
+
     // the notifier of `procedure` given before it is made: each notification looks it up, and one
     // sent before it is made goes to nobody
     pub(crate) fn looked(procedure: Procedure, lookup: Arc<dyn Lookup<Self>>) -> Self {

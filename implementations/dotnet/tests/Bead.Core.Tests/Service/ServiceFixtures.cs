@@ -526,6 +526,12 @@ internal sealed class InterceptingRouter(IRouterLike router) : IRouterLike
     /// <summary>Each declaration, as <c>requester name</c> or <c>resolver name</c>.</summary>
     public List<string> Declared { get; } = [];
 
+    /// <summary>What it runs before it registers a resolver, as an application's own router may: nothing by default.</summary>
+    public Action? Registering { get; set; }
+
+    /// <summary>What it runs once it registered a resolver, as an application's own router may: nothing by default.</summary>
+    public Action? Registered { get; set; }
+
     public RouterSide Side
     {
         get
@@ -557,7 +563,9 @@ internal sealed class InterceptingRouter(IRouterLike router) : IRouterLike
             Declared.Add($"resolver {resolver.Procedure.ProcedureName}");
         }
 
+        Registering?.Invoke();
         router.RegisterResolver(resolver);
+        Registered?.Invoke();
     }
 
     public Task Respond(RouterAnswer response, AnswerTarget target)

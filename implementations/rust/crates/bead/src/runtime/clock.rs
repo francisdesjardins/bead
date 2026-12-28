@@ -11,9 +11,9 @@ use std::time::SystemTime;
 use crate::failures::errors::ProgrammerError;
 use crate::runtime::platform::Handle;
 
-#[cfg(feature = "http")]
-pub(crate) use native::HyperTimer;
 pub use native::SystemClock;
+#[cfg(feature = "http")]
+pub(crate) use native::{HeadTimer, HyperTimer};
 
 #[cfg(test)]
 mod tests;
@@ -268,6 +268,143 @@ mod native {
             Box::pin(HyperSleep(Box::pin(tokio::time::sleep_until(
                 tokio::time::Instant::from_std(deadline),
             ))))
+        }
+    }
+
+    /// The two times an HTTP/1.1 connection waits for a head, over hyper's one (spec 15.12): the
+    /// headers timeout from its open and from a head's first byte, the keep-alive timeout from an
+    /// answer's end. hyper arms its sleep each time it starts to wait for a head, and tells no first
+    /// byte, so the connection's reads tell it and the sleep moves.
+    #[cfg(feature = "http")]
+    #[derive(Debug, Clone)]
+    pub(crate) struct HeadTimer {
+        timer: HyperTimer,
+        headers_timeout: Duration,
+        keep_alive_timeout: Duration,
+        waiting: Arc<Mutex<Waiting>>,
+    }
+
+    // where a connection stands between two heads: `deadline` once hyper waits for one
+    #[cfg(feature = "http")]
+    #[derive(Debug, Default)]
+    struct Waiting {
+        deadline: Option<Instant>,
+        // hyper waited for a head already
+        is_kept: bool,
+        // no byte of the next head came
+        is_silent: bool,
+        // the request read last is whole, so what the socket reads is the next head's
+        is_past_request: bool,
+    }
+
+    #[cfg(feature = "http")]
+    impl HeadTimer {
+        /// The timer of a connection just open on the runtime `handle` names: its headers timeout,
+        /// then its keep-alive timeout.
+        pub(crate) fn on(
+            handle: Handle,
+            (headers_timeout, keep_alive_timeout): (Duration, Duration),
+        ) -> Self {
+            Self {
+                timer: HyperTimer::on(handle),
+                headers_timeout,
+                keep_alive_timeout,
+                waiting: Arc::default(),
+            }
+        }
+
+        /// A head was read, its request whole with it when it has no body: a byte of the next one
+        /// may come before its answer ends.
+        pub(crate) fn head_read(&self, is_whole: bool) {
+            let mut waiting = locked(&self.waiting);
+
+            waiting.deadline = None;
+            waiting.is_silent = true;
+            waiting.is_past_request = is_whole;
+        }
+
+        /// The body of the request read last came whole: what the socket reads next is a head's.
+        pub(crate) fn body_read(&self) {
+            locked(&self.waiting).is_past_request = true;
+        }
+
+        /// The socket read a byte that may begin a head.
+        pub(crate) fn byte_read(&self) {
+            let mut waiting = locked(&self.waiting);
+
+            if waiting.deadline.is_none() {
+                waiting.is_silent &= !waiting.is_past_request;
+            } else if waiting.is_silent {
+                waiting.is_silent = false;
+                waiting.deadline = Instant::now()
+                    .checked_add(self.headers_timeout)
+                    .or(waiting.deadline);
+            }
+        }
+    }
+
+    /// A sleep of [`HeadTimer`]'s: to its connection's deadline, wherever a read moved it.
+    #[cfg(feature = "http")]
+    struct HeadSleep {
+        head: HeadTimer,
+        armed: Option<Instant>,
+        sleep: core::pin::Pin<Box<dyn hyper::rt::Sleep>>,
+    }
+
+    #[cfg(feature = "http")]
+    impl Future for HeadSleep {
+        type Output = ();
+
+        fn poll(
+            self: core::pin::Pin<&mut Self>,
+            context: &mut core::task::Context<'_>,
+        ) -> core::task::Poll<()> {
+            let this = self.get_mut();
+            let deadline = locked(&this.head.waiting).deadline;
+
+            if let Some(deadline) = deadline
+                && this.armed != Some(deadline)
+            {
+                this.armed = Some(deadline);
+                hyper::rt::Timer::reset(&this.head.timer, &mut this.sleep, deadline);
+            }
+
+            this.sleep.as_mut().poll(context)
+        }
+    }
+
+    #[cfg(feature = "http")]
+    impl hyper::rt::Sleep for HeadSleep {}
+
+    #[cfg(feature = "http")]
+    impl hyper::rt::Timer for HeadTimer {
+        fn sleep(&self, duration: Duration) -> core::pin::Pin<Box<dyn hyper::rt::Sleep>> {
+            hyper::rt::Timer::sleep(&self.timer, duration)
+        }
+
+        // ! hyper asks for a head's sleep exactly as it starts to wait for that head: `deadline`,
+        // its one time past now, holds a first head's, or one a byte came of already
+        fn sleep_until(&self, deadline: Instant) -> core::pin::Pin<Box<dyn hyper::rt::Sleep>> {
+            let mut waiting = locked(&self.waiting);
+            let deadline = if waiting.is_kept && waiting.is_silent {
+                Instant::now()
+                    .checked_add(self.keep_alive_timeout)
+                    .unwrap_or(deadline)
+            } else {
+                deadline
+            };
+
+            // a first head's silence, too, gives its first byte the whole headers timeout
+            waiting.is_silent |= !waiting.is_kept;
+            waiting.is_kept = true;
+            waiting.deadline = Some(deadline);
+            drop(waiting);
+
+            Box::pin(HeadSleep {
+                head: self.clone(),
+                armed: Some(deadline),
+                sleep: hyper::rt::Timer::sleep_until(&self.timer, deadline),
+            })
         }
     }
 }

@@ -25,6 +25,7 @@ import {
 } from '../debug/metrics-registry';
 import { type ChunkEnvelope, createPayloadPlacement, isPayloadLimit } from './payload-placement';
 import { createIntake } from './intake';
+import { createJournal } from '../runtime/journal';
 import { intakeLimitsOf } from './intake-limits';
 import { createProcedureMap } from './procedure-map';
 import { createReceivingTransfers, type IReceiving } from './receiving-transfers';
@@ -360,6 +361,7 @@ export const createRouterCore = <Handle extends string>(
     detail: credentialSchemesDetailOf(FORWARDED_SCHEMES),
   };
   const resolvers = createProcedureMap<IRegistered<Handle>>();
+  const journal = createJournal();
   // the handler each request was routed to, by the very header dispatched: its answer is written by
   // that one's limit, whatever else holds the same address
   const handlers = new WeakMap<
@@ -1963,6 +1965,7 @@ export const createRouterCore = <Handle extends string>(
     isReserved: (callId, connectionHandle) => {
       return requester.isReserved(callId, connectionHandle);
     },
+    journal,
     receive,
     registerResolver: (resolver) => {
       const { maximumPayloadBytes, procedureName } = resolver;
@@ -1986,6 +1989,9 @@ export const createRouterCore = <Handle extends string>(
       });
 
       resolvers.set(resolver, { resolver, series });
+      journal.added(() => {
+        resolvers.delete(resolver);
+      });
 
       return series;
     },

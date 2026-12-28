@@ -67,8 +67,16 @@ internal sealed partial class RouterCore : IDisposable
     private readonly SendingTransfers _sendings = new();
     private readonly RouterRequester _requester;
     private readonly AnsweringCalls _answeringCalls;
-    private readonly ConcurrentDictionary<ProcedureAddress, Registered> _resolvers = new();
-    private readonly ConcurrentDictionary<ushort, int> _services = new();
+
+    // what registers a resolver, one thread at a time, held through resolvers registered together
+    private readonly Lock _registering = new();
+
+    // the resolvers registered together, none otherwise; under the lock
+    private Dictionary<ProcedureAddress, Registered>? _together;
+
+    // ! replaced whole as resolvers are registered together: a request reads it without the lock, and
+    // meets all of them or none. One registered alone goes in the table as it is
+    private volatile ResolverTable _resolvers = new();
 
     // the handler each request was routed to, by the very header dispatched
     private readonly ConditionalWeakTable<RequestHeader, IRequestHandler> _handlers = [];
@@ -371,7 +379,7 @@ internal sealed partial class RouterCore : IDisposable
         // procedure's
         IRequestHandler? resolver = _handlers.TryGetValue(header, out var routed)
             ? routed
-            : header.DestinationId is null && _resolvers.TryGetValue(new ProcedureAddress(header.ServiceId, header.ProcedureId), out var registered)
+            : header.DestinationId is null && _resolvers.ByAddress.TryGetValue(new ProcedureAddress(header.ServiceId, header.ProcedureId), out var registered)
                 ? registered.Resolver
                 : null;
 
@@ -1005,7 +1013,7 @@ internal sealed partial class RouterCore : IDisposable
         Registered? registered = null;
         IRequestHandler? resolver = header.DestinationId is not null
             ? _port.HandlerOfDestination(header)
-            : _resolvers.TryGetValue(new ProcedureAddress(header.ServiceId, header.ProcedureId), out registered)
+            : _resolvers.ByAddress.TryGetValue(new ProcedureAddress(header.ServiceId, header.ProcedureId), out registered)
                 ? registered.Resolver
                 : null;
 
@@ -1075,7 +1083,7 @@ internal sealed partial class RouterCore : IDisposable
 
             isServiceKnown = resolver is null
                 && (header.ServiceId == Authentication.ProtocolService
-                    ? _resolvers.ContainsKey(Authentication.Procedure.Address)
+                    ? _resolvers.ByAddress.ContainsKey(Authentication.Procedure.Address)
                     : IsServiceKnown(header.ServiceId, connectionHandle));
         }
         catch (Exception reason)
@@ -1164,7 +1172,9 @@ internal sealed partial class RouterCore : IDisposable
     // on a refusal's path alone, until one is taken
     private bool IsServiceKnown(ushort serviceId, string connectionHandle)
     {
-        return _services.ContainsKey(serviceId) && _resolvers.Keys.Where((address) =>
+        var resolvers = _resolvers;
+
+        return resolvers.Services.ContainsKey(serviceId) && resolvers.ByAddress.Keys.Where((address) =>
         {
             return address.ServiceId == serviceId;
         }).OrderBy((address) =>
@@ -1983,33 +1993,69 @@ internal sealed partial class RouterCore : IDisposable
                 nameof(resolver));
         }
 
-        if (_resolvers.ContainsKey(procedure.Address))
+        lock (_registering)
         {
-            throw new ArgumentException($"{procedure.ProcedureName} is already a registered resolver", nameof(resolver));
-        }
-
-        // declared as it is registered (spec/debugging.md 7.2): one its router's registry refuses is
-        // not registered either
-        var series = _metrics?.DeclareResolver(procedure, resolver is INotificationResolver);
-
-        if (!_resolvers.TryAdd(procedure.Address, new Registered(resolver, series)))
-        {
-            throw new ArgumentException($"{procedure.ProcedureName} is already a registered resolver", nameof(resolver));
-        }
-
-        _services.AddOrUpdate(
-            procedure.ServiceId,
-            1,
-            (_, count) =>
+            if (_resolvers.ByAddress.ContainsKey(procedure.Address) || _together?.ContainsKey(procedure.Address) is true)
             {
-                return count + 1;
-            });
+                throw new ArgumentException($"{procedure.ProcedureName} is already a registered resolver", nameof(resolver));
+            }
+
+            // declared as it is registered (spec/debugging.md 7.2): one its router's registry
+            // refuses is not registered either
+            var registered = new Registered(resolver, _metrics?.DeclareResolver(procedure, resolver is INotificationResolver));
+
+            if (_together is { } together)
+            {
+                together.Add(procedure.Address, registered);
+            }
+            else
+            {
+                _resolvers.Add(registered);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="register"/>, whose resolvers and requesters this thread registers and
+    /// declares are kept together: one that throws leaves none of them on the router, nor in its
+    /// registry. A resolver another thread registers waits for its end. Nothing of the application's
+    /// runs in it, so none is run within another.
+    /// </summary>
+    internal void Together(Action register)
+    {
+        lock (_registering)
+        {
+            Dictionary<ProcedureAddress, Registered> together = [];
+
+            _together = together;
+
+            try
+            {
+                if (_metrics is { } metrics)
+                {
+                    metrics.Together(register);
+                }
+                else
+                {
+                    register();
+                }
+
+                _resolvers = _resolvers.With(together.Values);
+            }
+            finally
+            {
+                _together = null;
+            }
+        }
     }
 
     /// <summary>Registers what answers a procedure of the protocol's own service, declared to none.</summary>
     internal void RegisterProtocolResolver(IRequestResolver resolver)
     {
-        _resolvers[resolver.Procedure.Address] = new Registered(resolver, _metrics?.DeclareResolver(resolver.Procedure, false));
+        lock (_registering)
+        {
+            _resolvers.Add(new Registered(resolver, _metrics?.DeclareResolver(resolver.Procedure, false)));
+        }
     }
 
     /// <summary>Refuses an authentication, told as a credential's refusal is.</summary>
@@ -2150,7 +2196,7 @@ internal sealed partial class RouterCore : IDisposable
     /// <summary>The series a procedure's notifications count into, its resolver's as it was registered; none for none.</summary>
     internal NotifyingSeries? NotifyingSeriesOf(ProcedureAddress procedure)
     {
-        return _resolvers.TryGetValue(procedure, out var registered) ? registered.Series?.Notifying : null;
+        return _resolvers.ByAddress.TryGetValue(procedure, out var registered) ? registered.Series?.Notifying : null;
     }
 
     /// <summary>
@@ -2307,6 +2353,39 @@ internal sealed partial class RouterCore : IDisposable
     // a resolver registered, and its series, made as it was declared; none while its router counts
     // nothing
     private sealed record Registered(IRequestResolver Resolver, ResolverSeries? Series);
+
+    // the resolvers a router answers by, and the services they are of, the protocol's own aside
+    private sealed class ResolverTable
+    {
+        public ConcurrentDictionary<ProcedureAddress, Registered> ByAddress { get; } = new();
+
+        public ConcurrentDictionary<ushort, bool> Services { get; } = new();
+
+        public void Add(Registered registered)
+        {
+            var address = registered.Resolver.Procedure.Address;
+
+            ByAddress[address] = registered;
+
+            if (address.ServiceId != Authentication.ProtocolService)
+            {
+                Services[address.ServiceId] = true;
+            }
+        }
+
+        // this table and what is registered, in a table of their own
+        public ResolverTable With(IReadOnlyCollection<Registered> registered)
+        {
+            var all = new ResolverTable();
+
+            foreach (var one in ByAddress.Values.Concat(registered))
+            {
+                all.Add(one);
+            }
+
+            return all;
+        }
+    }
 
     // a request of the peer's, routed: where it is answered, its call, its payload — a transfer's
     // opening, for one — and what its credential resolves from, which the call keeps not: its header

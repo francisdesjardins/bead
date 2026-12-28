@@ -1133,7 +1133,7 @@ export const createWebSocketTransportServer = (
               // its head within `headersTimeout`, judged each second, its 408 Node's own, and a
               // socket idle before its upgrade no longer; no time for the whole request, which an
               // upgrade has no body to need (spec 15.12)
-              boundHeadOf(http, headersTimeout);
+              boundHeadOf(http, { headersTimeout });
               const listener: IListener = {
                 http,
                 // ! its own close timer, which `ws` arms on every close, its 1009 among them: the
