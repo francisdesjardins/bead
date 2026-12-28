@@ -177,12 +177,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the Rust side, a server that stops gives 2 seconds to an answer its HTTP/2 socket holds and no pace does,
   at a `minimumSendBytesPerSecond` of 0 or with no body, as over HTTP/1.1. One under way at the stop was
   waited for with no bound.
-- **Breaking:** with `messages: generate`, a narrowed beadc output writes only the protobuf
-  types its selected procedures reach. An application that uses an unselected type loses it from
-  that output. A gateway that reads protobuf `Any` keeps the contract's message files.
+- **Breaking:** with `messages: generate`, an output of `beadc.yaml` whose `server`, `client` and
+  `gateway` each name their `procedures` writes only the protobuf types those procedures reach, and
+  the contract's extensions of them. An application that uses another type loses it from that output,
+  and an output of `procedures: []` alone writes no message. The whole message files stay where a side
+  names no `procedures`, and where the procedures reach a protobuf `Any`. `generate` names the message
+  files an earlier run left there, and `generate --check` fails on them: take them out, or set
+  `clean: true`.
 
 ### Fixed
 
+- Under `clean: true`, `beadc generate` takes out a leftover TypeScript message file whose `.proto`
+  opens with a comment, such as a licence. It left the file and said nothing.
 - On the C# side, an AMQP adapter's start stopped as its sessions begin fails with its stop. Its error
   sometimes named a session's end instead.
 - On the C# side, the HTTP transport and gateway send no 100 to an HTTP/2 request whose

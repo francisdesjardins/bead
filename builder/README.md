@@ -165,7 +165,9 @@ names. Messages that another run of the same generator wrote there carry the sam
 too, so give each output a folder of its own. `init` sets `clean`.
 
 Without `clean`, `generate` removes nothing. It names each leftover file that carries beadc's header, and
-`generate --check` fails on it.
+`generate --check` fails on it. It does the same for a message file of the contract's own `.proto` files
+that the output's `procedures` no longer reach, since it can import types that the files beside it no
+longer declare. A message file of any other `.proto` stays unnamed.
 
 ### Where beadc works
 
@@ -557,13 +559,25 @@ version of the runtime's contract it needs, such as `GENERATED_CODE_SUPPORTS_VER
 with an admission of several rules, so a library that lacks that version fails the build.
 
 With `messages: generate`, beadc writes the protobuf messages with each language's generator. An
-output whose server, client and gateway together select fewer than all procedures gets the types
-for their requests, responses, notifications and commands, and the messages and enums those types
-refer to, across files. That includes the request an admission hook or a gateway reads. A
+output's messages follow the procedures it names. When each side it writes, `server`, `client` or
+`gateway`, names its `procedures`, the output gets the types of their requests, responses,
+notifications and commands, and the messages and enums those types refer to, across files. It also
+gets each message that encloses one of them, with its fields, and the extensions the contract
+declares of them, even in a file nothing imports. An output whose sides all name `[]` gets no message. A
 transport's selection limits what it serves. The server gets the messages of every procedure it
-serves. An output that covers the whole contract gets the whole contract's message files. An
-output also keeps those files if its gateway reads a protobuf `Any`. The payload gives its `@type`
-at run time and can name a message outside the selected bindings.
+serves.
+
+An output gets the contract's whole message files, and the files they import, in the two cases below.
+An extension declared in a file nothing imports is not among them.
+
+- One of its sides names no `procedures`, as `client: {}` or `gateway: {}`, or it names neither
+  `server` nor `client`.
+- Its procedures reach a protobuf `Any`. The payload gives its `@type` at run time and can name
+  any message of the contract.
+
+A service or a procedure added to the contract therefore takes no message out of an output. If your
+code uses a message that none of an output's procedures reach, leave `procedures` out of one of its
+sides, or write the messages yourself with `messages: external`.
 
 Each output has its own descriptors. If an application needs one registry shared by several
 outputs, it can supply one set of message definitions through `messages: external`.

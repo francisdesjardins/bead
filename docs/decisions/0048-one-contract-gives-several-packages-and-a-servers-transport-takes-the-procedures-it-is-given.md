@@ -166,17 +166,25 @@ outputs:
   what any selects; `[]` holds none.
 
 `<Svc>Procedures` holds the union of what the three select, and a service none selects is not
-written. Each class is printed over its own pick of it (0018). When the union selects fewer than
-all procedures, `messages: generate` writes the protobuf declarations the union reaches. The inputs,
-results and notifications are roots of that graph. Admission hooks and gateways read the same
+written. Each class is printed over its own pick of it (0018).
+
+**An output's messages follow the procedures it names.** Where each side an output writes names its
+`procedures`, `messages: generate` writes the protobuf declarations their union reaches. How much
+of the contract the selections cover does not count, so a service added to it takes no message out of
+an output. A side that names none takes every procedure, and the output then keeps the whole message files, as
+one that names neither `server` nor `client` does. The inputs, results and notifications are roots
+of that graph, and so is a service's failure catalogue. Admission hooks and gateways read the same
 bindings. Failure details are text (spec 7.6). Buf's
 [`types` filter](https://buf.build/docs/generate/usage/#by-type) follows fields, extensions and
-custom options, and remaps the source locations each generator reads for its comments. The
-well-known types and the builder's own imports keep their canonical descriptors where used. A union
-that covers the whole contract writes the whole message files. A gateway whose bindings reach
-`google.protobuf.Any` also keeps those files. The payload's `@type` names the message only at
-run time (transcoding 5.4, item 6). With `messages: external`, the application supplies the
-messages to the generated service code.
+custom options, and remaps the source locations each generator reads for its comments. It empties a
+message that only encloses a reached one, and an emptied message reads a payload's fields as
+unknown, so the builder makes each a root of its own and filters again. The well-known types and the
+builder's own imports keep their canonical descriptors where used. Procedures that reach
+`google.protobuf.Any` keep the whole message files, on every side: the payload's `@type` names the
+message only at run time (transcoding 5.4, item 6). A message file of the contract that the
+procedures no longer reach is taken out under `clean`, and named without it
+([0022](0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md)). With
+`messages: external`, the application supplies the messages to the generated service code.
 
 Where `server.transports` is given,
 the output writes `bead_served.ts`, `SERVED_PROCEDURES`, `BeadServed.cs`, `ServedProcedures`, and
@@ -251,3 +259,18 @@ one `NamesProcedures` member on the TypeScript side too, whose port models "not 
 member already; an interop case, since a peer reads codes 18 and 19 both ways already; a package
 name per output, publication on a registry being undecided; and a C# compile-time refusal of a resolver its server
 does not serve, which would need a type tag per side.
+
+### The messages of a selection
+
+| Objection                                                                                                                                                             | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T1. The filter's capture plugin does not say it reads editions, so a narrowed output refuses every contract written in one, `spec/validations.proto` among them       | **Accepted.** The plugin answers what protoc-gen-es answers: proto3's optional fields, editions, and protobuf-es's own `minimumEdition` and `maximumEdition`. The bound of 2024 the remedy wrote refuses edition 2026, which beadc and its three generators take. Outputs in the editions 2023, 2024 and 2026 compile in the three languages                                                                                                                                  |
+| T2. A message that only encloses a reached one is written without its fields, under its own name, and reads a payload as empty                                        | **Accepted.** Each message Buf emptied, of its fields, its extension ranges or its reserved numbers and names, becomes a root, and the filter runs again until none is left. A contract without the case runs Buf once, and the goldens do not move                                                                                                                                                                                                                           |
+| T3. The upgrade leaves message files that no longer compile, `generate --check` passes, and `clean: true` misses a TypeScript one whose `.proto` opens with a licence | **Accepted.** protoc-gen-es's header is found under the comments it writes above it. Without `clean`, a leftover message file is named, and fails `--check`, only when it is one of the contract's own `.proto`, at the path beadc gives it, in an output whose messages follow its procedures. beadc wrote that path itself, so 0022's reason, that a file under these headers may be a project's own, does not cover it. A message file of any other `.proto` stays unnamed |
+| T4. An unchanged output loses types when a service it does not select joins the contract, an addition `beadc breaking` takes                                          | **Accepted.** The rule reads the sides an output writes: each names its `procedures`, and the messages follow them, whatever they cover; one names none, and the files stay whole. Buf's `types` works so: absent, it filters nothing. A selection that covers the whole contract is filtered too, where the proposal kept its files byte for byte                                                                                                                            |
+| T5. A server and a client lose the types an `Any` names at run time, as a gateway would                                                                               | **Accepted.** Procedures that reach `google.protobuf.Any` keep the whole message files on every side. The answer is read from the filter's own result, so an `Any` in an extension, or in a message that encloses a bound one, counts too                                                                                                                                                                                                                                     |
+| T6. A narrowed output writes an extension declared in a file nothing imports, which the whole output does not                                                         | **Accepted.** The README states both. That a whole output misses such an extension predates the change, and is work ahead                                                                                                                                                                                                                                                                                                                                                     |
+| T7. An output of `procedures: []` alone writes no file and says nothing                                                                                               | **Accepted.** The README and the CHANGELOG say it. `[]` is how an output says none, so nothing is refused                                                                                                                                                                                                                                                                                                                                                                     |
+| T8. A narrowed gateway's OpenAPI document still describes messages of procedures it leaves out                                                                        | **Accepted.** `componentSchemasOf` writes a schema for every message of the blueprint. The document predates the change and is right for what it serves, so its schemas are work ahead                                                                                                                                                                                                                                                                                        |
+
+Judged: `builder/src/message-selection.ts`, `builder/src/generate.ts` and their callers, their tests and goldens, `builder/README.md`, this record, 0022 and `CHANGELOG.md`; the dissent: Opus 5.6 (`claude-opus-5-6`), effort xhigh.

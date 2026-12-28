@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path, { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -47,10 +47,49 @@ const contractOf = (root = join(BUILDER, ROOT), files?: readonly string[]) => {
   return { blueprint, set, diagnostics };
 };
 
+// the messages of the procedures `sides` names, which reach no Any
+const selectedOf = (set: Uint8Array, blueprint: IBlueprint) => {
+  const selected = selectedMessagesOf(set, blueprint);
+
+  if (selected === undefined) {
+    throw new Error('the selection must reach no Any');
+  }
+
+  return selected;
+};
+
+// an output's configuration, each line of `outputs` one output's
+const configOf = (outputs: readonly string[], settings: readonly string[] = []) => {
+  return parseConfig(
+    [
+      'version: 1',
+      'source: { proto: [proto] }',
+      'outputs:',
+      ...outputs.map((output) => {
+        return `  - ${output}`;
+      }),
+      ...settings,
+      '',
+    ].join('\n'),
+    { folder: test.info().outputPath(), path }
+  );
+};
+
+// skips the running test where the program that writes `language`'s messages is not at its pin
+const needsMessagesOf = (language: 'typescript' | 'csharp' | 'rust'): void => {
+  if (language === 'csharp') {
+    needsProtoc();
+  }
+
+  if (language === 'rust') {
+    test.skip(!hasPinnedBuffa(), 'the Rust messages need the pinned protoc-gen-buffa');
+  }
+};
+
 test('keeps the reached nested type, map entry, oneof and comments at their new descriptor paths', () => {
   const { blueprint, set } = contractOf();
   const cut = cutOf(blueprint, { server: { procedures: [{ include: [READ] }] } });
-  const selected = selectedMessagesOf(set, cut.blueprint);
+  const selected = selectedOf(set, cut.blueprint);
   const descriptors = fromBinary(FileDescriptorSetSchema, selected.set);
   const registry = createFileRegistry(descriptors);
   const shared = registry.getFile('selection/v1/shared.proto')?.proto;
@@ -127,12 +166,80 @@ test('includes an extension declared in a file that imports its selected extende
       },
     ],
   };
-  const selected = selectedMessagesOf(compile([root]), selection);
+  const selected = selectedOf(compile([root]), selection);
   const registry = createFileRegistry(fromBinary(FileDescriptorSetSchema, selected.set));
 
   expect([...selected.files]).toEqual(['root.proto', 'extension.proto']);
   expect(registry.getExtension('extra.v1.extra')?.message?.typeName).toBe('extra.v1.Payload');
   expect(registry.getMessage('extra.v1.Omitted')).toBeUndefined();
+});
+
+// a contract of three procedures, whose messages `messages` declares beside Asked
+const contractWith = (header: string, messages: string) => {
+  const root = writeRoot('pair.proto', {
+    root: 'pair',
+    text: [
+      header,
+      'package pair.v1;',
+      'import "bead/options.proto";',
+      'import "google/protobuf/any.proto";',
+      'option (bead.file) = { admission: { none: {} } };',
+      'service PairService {',
+      '  option (bead.service) = { id: 1 revision: 1 };',
+      '  rpc Read(Asked) returns (Box.Value) { option (bead.procedure) = { id: 1 }; }',
+      '  rpc Open(Asked) returns (Box) { option (bead.procedure) = { id: 2 }; }',
+      '  rpc Hold(Asked) returns (Holder) { option (bead.procedure) = { id: 3 }; }',
+      '}',
+      'message Asked {}',
+      'message Holder { map<string, google.protobuf.Any> details = 1; }',
+      messages,
+    ].join('\n'),
+  });
+
+  return contractOf(root);
+};
+
+for (const header of [
+  'syntax = "proto3";',
+  'edition = "2023";',
+  'edition = "2024";',
+  'edition = "2026";',
+]) {
+  test(`keeps a message that encloses a reached one whole, under ${header}`, () => {
+    const { blueprint, set } = contractWith(
+      header,
+      'message Box { reserved 3; string id = 1; Lid lid = 2; message Value { string name = 1; } } message Lid { string color = 1; } message Omitted {}'
+    );
+    const cut = cutOf(blueprint, { client: { procedures: [{ include: ['Pair/read'] }] } });
+    const selected = selectedOf(set, cut.blueprint);
+    const registry = createFileRegistry(fromBinary(FileDescriptorSetSchema, selected.set));
+    const box = registry.getMessage('pair.v1.Box');
+
+    expect(
+      box?.fields.map(({ name }) => {
+        return name;
+      })
+    ).toEqual(['id', 'lid']);
+    expect(box?.proto.reservedRange).toHaveLength(1);
+    expect(registry.getMessage('pair.v1.Lid')).toBeDefined();
+    expect(registry.getMessage('pair.v1.Omitted')).toBeUndefined();
+  });
+}
+
+test('selects no messages of its own where the procedures reach an Any, by a field, an extension or a message that encloses one they bind', () => {
+  const { blueprint, set } = contractWith(
+    'syntax = "proto2";',
+    'message Box { extensions 100; message Value { optional string name = 1; } } extend Box { optional google.protobuf.Any extra = 100; }'
+  );
+  const selectionOf = (procedure: string) => {
+    const cut = cutOf(blueprint, { client: { procedures: [{ include: [procedure] }] } });
+
+    return selectedMessagesOf(set, cut.blueprint);
+  };
+
+  expect(selectionOf('Pair/hold')).toBeUndefined();
+  expect(selectionOf('Pair/open')).toBeUndefined();
+  expect(selectionOf('Pair/read')).toBeUndefined();
 });
 
 const languageGenerators = {
@@ -150,13 +257,7 @@ const languageGenerators = {
 for (const variant of ['selected-service', 'selected-procedure'] as const) {
   for (const language of ['typescript', 'csharp', 'rust'] as const) {
     test(`${language} writes the ${variant} message golden`, () => {
-      if (language === 'csharp') {
-        needsProtoc();
-      }
-
-      if (language === 'rust') {
-        test.skip(!hasPinnedBuffa(), 'the Rust golden needs the pinned protoc-gen-buffa');
-      }
+      needsMessagesOf(language);
 
       const checked = contractOf();
       const one = variant === 'selected-procedure';
@@ -182,7 +283,7 @@ for (const variant of ['selected-service', 'selected-procedure'] as const) {
 
       if (language === 'rust') {
         const cut = cutOf(checked.blueprint, config.outputs?.[0] ?? {});
-        const selection = selectedMessagesOf(checked.set, cut.blueprint);
+        const selection = selectedOf(checked.set, cut.blueprint);
         const request = buffaRequestOf(selection.set, {
           blueprint: checked.blueprint,
           messageFiles: selection.files,
@@ -232,94 +333,193 @@ for (const variant of ['selected-service', 'selected-procedure'] as const) {
 }
 
 for (const language of ['typescript', 'csharp', 'rust'] as const) {
-  test(`${language} keeps the whole message files byte for byte when the union selects every procedure`, () => {
-    if (language === 'csharp') {
-      needsProtoc();
-    }
-
-    if (language === 'rust') {
-      test.skip(!hasPinnedBuffa(), 'the Rust messages need the pinned protoc-gen-buffa');
-    }
+  test(`${language} keeps the whole message files byte for byte where a side names no procedures`, () => {
+    needsMessagesOf(language);
 
     const checked = contractOf();
-    const folder = test.info().outputPath();
-    const config = parseConfig(
-      [
-        'version: 1',
-        'source: { proto: [proto] }',
-        'outputs:',
-        `  - language: ${language}`,
-        '    out: whole',
-        '  - language: ' + language,
-        '    out: union',
-        '    server: { procedures: { include: ["Alpha/*"] } }',
-        '    client: { procedures: { include: ["Beta/*"] } }',
-        '',
-      ].join('\n'),
-      { folder, path }
+    const outs = {
+      whole: '',
+      client: ', server: { procedures: { include: [Alpha/*] } }, client: {}',
+      gateway: ', server: { procedures: { include: [Beta/*] } }, gateway: {}',
+    };
+    const config = configOf(
+      Object.entries(outs).map(([out, sides]) => {
+        return `{ language: ${language}, out: ${out}${sides} }`;
+      })
     );
-    const generated = planOf(config, checked).files;
+    const files = new Map(
+      planOf(config, checked).files.map((file) => {
+        return [file.path, file.content];
+      })
+    );
     const direct = languageGenerators[language](checked);
 
     expect(direct.length).toBeGreaterThan(0);
 
-    for (const out of ['whole', 'union']) {
-      const files = new Map(
-        generated.map((file) => {
-          return [file.path, file.content];
-        })
-      );
-
+    for (const out of Object.keys(outs)) {
       for (const { name, content } of direct) {
-        expect(files.get(join(folder, out, name)), `${out}/${name}`).toBe(content);
+        expect(files.get(test.info().outputPath(out, name)), `${out}/${name}`).toBe(content);
       }
     }
   });
 }
 
 for (const language of ['typescript', 'csharp', 'rust'] as const) {
-  test(`${language} keeps definitions that a narrowed gateway can resolve through Any`, () => {
-    if (language === 'csharp') {
-      needsProtoc();
-    }
+  test(`${language} writes the same messages for a selection once the contract gains a service`, () => {
+    needsMessagesOf(language);
 
-    if (language === 'rust') {
-      test.skip(!hasPinnedBuffa(), 'the Rust messages need the pinned protoc-gen-buffa');
-    }
+    const alone = test.info().outputPath('alone');
 
-    const spec = fileURLToPath(new URL('../../../spec/', import.meta.url));
-    const checked = contractOf(spec, ['transcoding.proto']);
-    const folder = test.info().outputPath();
-    const out = join(folder, 'gateway');
-    const config = parseConfig(
-      [
-        'version: 1',
-        'source: { proto: [proto] }',
-        'outputs:',
-        `  - language: ${language}`,
-        '    out: gateway',
-        '    server: { procedures: [] }',
-        '    gateway: { procedures: { include: ["Transcoding/echoEdges"] } }',
-        '',
-      ].join('\n'),
-      { folder, path }
-    );
-    const selected = planOf(config, checked).files;
-    const files = new Map(
-      selected.map(({ path: file, content }) => {
-        return [file, content];
+    cpSync(join(BUILDER, ROOT), alone, { recursive: true });
+    rmSync(join(alone, 'selection', 'v1', 'beta.proto'));
+
+    const config = configOf([
+      `{ language: ${language}, out: gen, client: { procedures: { include: [Alpha/*] } } }`,
+    ]);
+    const messagesOf = (checked: ReturnType<typeof contractOf>) => {
+      return planOf(config, checked).files.filter(({ path: file }) => {
+        return /(?:_pb\.ts|[\\/]Shared\.cs|[\\/]messages[\\/].+\.rs)$/u.test(file);
+      });
+    };
+    const before = messagesOf(contractOf(alone));
+
+    // AuditRecord is no message of Alpha's, though Alpha is the whole contract here
+    expect(before.length).toBeGreaterThan(0);
+    expect(
+      before.some(({ content }) => {
+        return content.includes('AuditRecord');
+      })
+    ).toBe(false);
+    expect(
+      messagesOf(contractOf()).map(({ content }) => {
+        return content;
+      })
+    ).toEqual(
+      before.map(({ content }) => {
+        return content;
       })
     );
+  });
+}
 
-    // Edges accepts an Any containing Inner, which EchoEdges has no field of.
-    for (const { name, content } of languageGenerators[language](checked)) {
-      expect(files.get(join(out, name)), name).toBe(content);
-    }
-    const http = selected.find(({ path: file }) => {
-      return /(?:BeadHttp\.cs|bead_http\.(?:rs|ts))$/u.test(file);
+test('keeps the message of a command beside a gateway that names no procedures, though it answers none', () => {
+  const root = writeRoot('order.proto', {
+    root: 'order',
+    text: [
+      'syntax = "proto3";',
+      'package order.v1;',
+      'import "bead/options.proto";',
+      'option (bead.file) = { admission: { none: {} } };',
+      'service OrderService {',
+      '  option (bead.service) = { id: 1 revision: 1 };',
+      '  rpc Read(Asked) returns (Found) { option (bead.procedure) = { id: 1 }; }',
+      '  rpc Move(Order) returns (Found) { option (bead.procedure) = { id: 2 command: {} }; }',
+      '}',
+      'message Asked { string name = 1; }',
+      'message Found { string name = 1; }',
+      'message Order { string name = 1; }',
+    ].join('\n'),
+  });
+  const config = configOf([
+    '{ language: typescript, out: gen, server: { procedures: [] }, gateway: {} }',
+  ]);
+  const messages = planOf(config, contractOf(root)).files.find(({ path: file }) => {
+    return file.endsWith('order_pb.ts');
+  });
+
+  expect(messages?.content).toContain('export type Order ');
+});
+
+test('writes no message where every side selects none', () => {
+  const config = configOf(['{ language: typescript, out: gen, server: { procedures: [] } }']);
+
+  expect(planOf(config, contractOf()).files).toEqual([]);
+});
+
+for (const [side, sides] of Object.entries({
+  server: 'server: { procedures: { include: [Transcoding/echoEdges] } }',
+  client: 'client: { procedures: { include: [Transcoding/echoEdges] } }',
+  gateway:
+    'server: { procedures: [] }, gateway: { procedures: { include: [Transcoding/echoEdges] } }',
+})) {
+  for (const language of ['typescript', 'csharp', 'rust'] as const) {
+    test(`${language} keeps the definitions a ${side} can resolve through Any`, () => {
+      needsMessagesOf(language);
+
+      const spec = fileURLToPath(new URL('../../../spec/', import.meta.url));
+      const checked = contractOf(spec, ['transcoding.proto']);
+      const written = planOf(configOf([`{ language: ${language}, out: gen, ${sides} }`]), checked);
+      const files = new Map(
+        written.files.map(({ path: file, content }) => {
+          return [file, content];
+        })
+      );
+
+      // Edges accepts an Any containing Inner, which EchoEdges has no field of.
+      for (const { name, content } of languageGenerators[language](checked)) {
+        expect(files.get(test.info().outputPath('gen', name)), name).toBe(content);
+      }
+
+      const http = written.files.find(({ path: file }) => {
+        return /(?:BeadHttp\.cs|bead_http\.(?:rs|ts))$/u.test(file);
+      });
+
+      expect(http?.content.includes('echoEdges')).toBe(side === 'gateway' ? true : undefined);
+      expect(http?.content.includes('getBook')).toBe(side === 'gateway' ? false : undefined);
     });
+  }
+}
 
-    expect(http?.content).toContain('echoEdges');
-    expect(http?.content).not.toContain('getBook');
+const LEFT = {
+  typescript: ['selection/v1/beta_bead.ts', 'selection/v1/beta_pb.ts'],
+  csharp: ['Selection/V1/Beta.cs', 'Selection/V1/BetaBead.cs'],
+  rust: ['messages/selection.v1.beta.__view.rs', 'messages/selection.v1.beta.rs'],
+};
+
+for (const language of ['typescript', 'csharp', 'rust'] as const) {
+  test(`${language} names a message file of the contract its procedures no longer reach, and takes it out under clean`, () => {
+    needsMessagesOf(language);
+
+    const checked = contractOf();
+    const gen = test.info().outputPath('gen');
+    const write = (file: string, content: string): void => {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, content);
+    };
+    const namesOf = (files: readonly { readonly path: string }[]): string[] => {
+      return files.map((file) => {
+        return relative(gen, file.path).split(sep).join('/');
+      });
+    };
+
+    for (const file of planOf(configOf([`{ language: ${language}, out: gen }`]), checked).files) {
+      // * protoc-gen-es writes a .proto's licence above its own header
+      write(
+        file.path,
+        file.path.endsWith('beta_pb.ts') ? `// A licence.\n\n${file.content}` : file.content
+      );
+    }
+
+    // the project's own: a message file of a .proto the contract does not hold, under each header
+    write(
+      join(gen, 'other_pb.ts'),
+      '// @generated by protoc-gen-es v2.17.0\n// @generated from file other.proto (syntax proto3)\n'
+    );
+    write(
+      join(gen, 'Other.cs'),
+      '// <auto-generated>\n//     Generated by the protocol buffer compiler.  DO NOT EDIT!\n//     source: other.proto\n'
+    );
+    write(
+      join(gen, 'messages', 'other.rs'),
+      '// @generated by buffa-codegen. DO NOT EDIT.\n// source: other.proto\n'
+    );
+
+    const narrowed = `{ language: ${language}, out: gen, client: { procedures: { include: [Alpha/*] } } }`;
+    const other = { typescript: 'other_pb.ts', csharp: 'Other.cs', rust: 'messages/other.rs' };
+
+    expect(namesOf(planOf(configOf([narrowed]), checked).left)).toEqual(LEFT[language]);
+    expect(
+      namesOf(planOf(configOf([narrowed], ['clean: true']), checked).stale).toSorted()
+    ).toEqual([...LEFT[language], other[language]].toSorted());
   });
 }

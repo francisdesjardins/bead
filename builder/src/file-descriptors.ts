@@ -25,7 +25,7 @@ export const WELL_KNOWN = 'google/protobuf/';
 /** Which descriptors a message generator writes and which options it keeps. */
 export interface IMessageGeneration {
   readonly blueprint: IBlueprint;
-  /** The selected files, where the output narrows its procedures. */
+  /** The files its procedures reach, where the output's messages follow them. */
   readonly messageFiles?: ReadonlySet<string>;
   readonly keepValidateOptions?: boolean;
   readonly keepHttpOptions?: boolean;

@@ -1,8 +1,8 @@
 // ── Message selection ─────────────────────────────────────────────────────────
 
-// The descriptor image of an output whose procedure selection is smaller than the contract.
-// Buf's type filter follows fields, extensions and options, and moves source locations with
-// their declarations. The well-known types and beadc's own imports keep their canonical files.
+// The descriptor image of an output whose sides all name their procedures. Buf's type filter
+// follows fields, extensions and options, and moves source locations with their declarations. The
+// well-known types and beadc's own imports keep their canonical files.
 
 // dependencies
 
@@ -11,15 +11,28 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
-import { create, createFileRegistry, fromBinary, toBinary } from '@bufbuild/protobuf';
-import { CodeGeneratorRequestSchema, FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
+import {
+  create,
+  createFileRegistry,
+  fromBinary,
+  maximumEdition,
+  minimumEdition,
+  toBinary,
+} from '@bufbuild/protobuf';
+import {
+  CodeGeneratorRequestSchema,
+  CodeGeneratorResponse_Feature,
+  CodeGeneratorResponseSchema,
+  type DescriptorProto,
+  type FileDescriptorProto,
+  FileDescriptorSetSchema,
+} from '@bufbuild/protobuf/wkt';
 
 import { InputError } from './diagnostics.ts';
 import { WELL_KNOWN } from './file-descriptors.ts';
 import { enumNamed } from './front-end/blueprint-of.ts';
 import { serviceOptionsOf } from './front-end/options.ts';
 import type { IBlueprint } from './model/blueprint.ts';
-import { messagesOf, messageTypeOf } from './model/routes.ts';
 import { bindingsOf } from './model/service.ts';
 import { BEADC_FILES } from './roots.ts';
 import { lowerFirst } from './targets/names.ts';
@@ -28,6 +41,32 @@ import { temporaryFolderOf } from './work-area.ts';
 // helpers
 
 const require = createRequire(import.meta.url);
+
+// the file whose message names its payload's type at run time
+const ANY_FILE = 'google/protobuf/any.proto';
+
+// the plugin that keeps the request Buf sends it: the file to write, then its answer in base64
+const CAPTURE = [
+  'const fs = require("node:fs");',
+  'fs.writeFileSync(process.argv[1], fs.readFileSync(0));',
+  'process.stdout.write(Buffer.from(process.argv[2], "base64"));',
+].join(' ');
+
+// ! Buf refuses a file in an edition to a plugin whose answer does not say it reads editions: this
+// one says what protoc-gen-es says, the editions protobuf-es reads
+const ANSWER = Buffer.from(
+  toBinary(
+    CodeGeneratorResponseSchema,
+    create(CodeGeneratorResponseSchema, {
+      supportedFeatures: BigInt(
+        CodeGeneratorResponse_Feature.PROTO3_OPTIONAL |
+          CodeGeneratorResponse_Feature.SUPPORTS_EDITIONS
+      ),
+      minimumEdition,
+      maximumEdition,
+    })
+  )
+).toString('base64');
 
 // Buf applies the types in a template before it sends the request to a plugin. Taking its image
 // this way keeps the list of type names off the command line, which has a size limit.
@@ -46,12 +85,7 @@ const filteredOf = (set: Uint8Array, types: readonly string[]) => {
         inputs: [{ binary_image: image, types }],
         plugins: [
           {
-            local: [
-              process.execPath,
-              '-e',
-              'const fs = require("node:fs"); fs.writeFileSync(process.argv[1], fs.readFileSync(0));',
-              request,
-            ],
+            local: [process.execPath, '-e', CAPTURE, request, ANSWER],
             out: folder,
             strategy: 'all',
             include_imports: true,
@@ -76,6 +110,78 @@ const filteredOf = (set: Uint8Array, types: readonly string[]) => {
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+};
+
+// what Buf takes out of a message it keeps for its name alone
+const contentOf = (message: DescriptorProto): number => {
+  return (
+    message.field.length +
+    message.extensionRange.length +
+    message.reservedRange.length +
+    message.reservedName.length
+  );
+};
+
+// the messages Buf emptied, by their full names: it keeps a message that encloses a reached one,
+// and that nothing else reaches, for its name alone
+const emptiedOf = (
+  files: readonly FileDescriptorProto[],
+  registry: ReturnType<typeof createFileRegistry>
+): string[] => {
+  const walk = (message: DescriptorProto, scope: string): string[] => {
+    const name = scope === '' ? message.name : `${scope}.${message.name}`;
+    const whole = registry.getMessage(name)?.proto;
+
+    return [
+      ...(whole !== undefined && contentOf(message) < contentOf(whole) ? [name] : []),
+      ...message.nestedType.flatMap((nested) => {
+        return walk(nested, name);
+      }),
+    ];
+  };
+
+  // * the well-known types and beadc's own imports are taken whole after
+  return files
+    .filter(({ name }) => {
+      return !BEADC_FILES.has(name) && !name.startsWith(WELL_KNOWN);
+    })
+    .flatMap((file) => {
+      return file.messageType.flatMap((message) => {
+        return walk(message, file.package);
+      });
+    });
+};
+
+// the files of what `types` reach, each message whole; `types` gains the messages that enclose one
+const reachedOf = (
+  set: Uint8Array,
+  details: {
+    readonly types: Set<string>;
+    readonly registry: ReturnType<typeof createFileRegistry>;
+  }
+): readonly FileDescriptorProto[] => {
+  const { types, registry } = details;
+
+  if (types.size === 0) {
+    return [];
+  }
+
+  const files = filteredOf(set, [...types]);
+  // ! an emptied message is another one under its name: a registry reads its fields as unknown.
+  // Each is a root of its own, with what its fields reach
+  const emptied = emptiedOf(files, registry).filter((name) => {
+    return !types.has(name);
+  });
+
+  if (emptied.length === 0) {
+    return files;
+  }
+
+  for (const name of emptied) {
+    types.add(name);
+  }
+
+  return reachedOf(set, details);
 };
 
 const rootsOf = (
@@ -124,47 +230,26 @@ const rootsOf = (
 // definition
 
 /**
- * Whether a selected gateway binding reaches Any. Its payload names its type at run time, so the
- * gateway resolves it against the message files of the contract.
+ * The descriptor set and message files of the procedures this output writes; none where a type they
+ * reach holds an `Any`, whose payload may be any message of the contract.
  */
-export const gatewayReadsAny = (gateway: IBlueprint): boolean => {
-  const messages = messagesOf(gateway);
-  const seen = new Set<string>();
-  const reads = (name: string | undefined): boolean => {
-    if (name === undefined || seen.has(name)) {
-      return false;
-    }
-
-    if (name === 'google.protobuf.Any') {
-      return true;
-    }
-
-    seen.add(name);
-    return (
-      messages.get(name)?.fields?.some(({ type }) => {
-        return reads(messageTypeOf(type));
-      }) ?? false
-    );
-  };
-
-  return gateway.services.some(({ procedures }) => {
-    return procedures.some((procedure) => {
-      return bindingsOf(procedure).some((binding) => {
-        return reads(binding.message);
-      });
-    });
-  });
-};
-
-/** The descriptor set and message files of the procedures this output writes. */
 export const selectedMessagesOf = (
   set: Uint8Array,
   blueprint: IBlueprint
-): { readonly set: Uint8Array; readonly files: ReadonlySet<string> } => {
+): { readonly set: Uint8Array; readonly files: ReadonlySet<string> } | undefined => {
   const original = fromBinary(FileDescriptorSetSchema, set);
   const registry = createFileRegistry(original);
   const types = rootsOf(blueprint, registry);
-  const filtered = types.size === 0 ? [] : filteredOf(set, [...types]);
+  const filtered = reachedOf(set, { types, registry });
+
+  if (
+    filtered.some(({ name }) => {
+      return name === ANY_FILE;
+    })
+  ) {
+    return undefined;
+  }
+
   const files = new Map(
     filtered.map((file) => {
       return [file.name, file];
