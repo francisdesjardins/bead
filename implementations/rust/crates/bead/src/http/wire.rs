@@ -1,7 +1,8 @@
 //! hyper's glue (decision 0049): a connection served by hyper's HTTP/1.1, its head bounded by
-//! `headers_timeout` on hyper's timer, the platform's; driven without its shutdown, so that the
-//! transport ends its socket itself: a head that did not come in time answered 408, a socket whose
-//! answer went before its request's body was whole closed in stages, any other let go. Under TLS,
+//! `headers_timeout` and the silence before its next one by `keep_alive_timeout` on hyper's timer,
+//! the platform's; driven without its shutdown, so that the transport ends its socket itself: a head
+//! that did not come in time answered 408, a socket whose answer went before its request's body was
+//! whole closed in stages, any other let go. Under TLS,
 //! its handshake first, within `headers_timeout` on the platform's clock, then HTTP/2 or HTTP/1.1 as
 //! ALPN chose (RFC 7301), HTTP/2 by hyper's, its streams spawned through the platform; a request
 //! HTTP refuses of its own resets its stream there, `PROTOCOL_ERROR`, writing nothing. An answer's
@@ -35,10 +36,10 @@ use crate::net::linger::close_in_stages;
 use crate::net::listening::{unless_cancelled, unmarked, within};
 use crate::net::tls::H2;
 use crate::router::types::BoxFuture;
-use crate::runtime::clock::{HyperTimer, Schedule, SharedClock, Timer};
+use crate::runtime::clock::{HeadTimer, HyperTimer, Schedule, SharedClock, Timer};
 use crate::runtime::lock::locked;
 use crate::runtime::platform::{self, Handle};
-use crate::screening::head::{MAXIMUM_HEAD_BYTES, MAXIMUM_HEAD_FIELDS};
+use crate::screening::head::{MAXIMUM_HEAD_BYTES, MAXIMUM_HEAD_FIELDS, begins_head};
 use crate::transport::server_bounds::{CHECK, LINGER, SendPace, SendQueue};
 
 #[cfg(test)]
@@ -599,6 +600,60 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
     }
 }
 
+// an HTTP/1.1 connection's stream, above TLS where it has any, whose reads tell a head's first byte
+struct HeadWatched<S> {
+    socket: S,
+    heads: HeadTimer,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for HeadWatched<S> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        let from = buffer.filled().len();
+        let poll = Pin::new(&mut this.socket).poll_read(context, buffer);
+
+        if begins_head(buffer.filled().get(from..).unwrap_or_default()) {
+            this.heads.byte_read();
+        }
+
+        poll
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for HeadWatched<S> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.get_mut().socket).poll_write(context, buffer)
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffers: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.get_mut().socket).poll_write_vectored(context, buffers)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.socket.is_write_vectored()
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().socket).poll_flush(context)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().socket).poll_shutdown(context)
+    }
+}
+
 // ! what a body hands hyper at once over HTTP/1.1, and a gateway's slice: a platform's socket may
 // take a whole answer in one write, whatever its client reads, which would hide its pace. A prime,
 // so that the windows clients give, 64 KiB or 6 MiB, are no whole number of slices: at a window of
@@ -910,13 +965,14 @@ pub(crate) type Answered = Pin<Box<dyn Future<Output = Result<Response<AnswerBod
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Malformed;
 
-/// How a socket's connection is served: on which runtime, its head bounded by `headers_timeout`
-/// on the platform's clock, which bounds its linger and its TLS handshake too; under `tls` when
-/// given, in clear otherwise.
+/// How a socket's connection is served: on which runtime, its head and its TLS handshake bounded by
+/// `headers_timeout`, its silence past an answer by `keep_alive_timeout`, on the platform's clock,
+/// which bounds its linger too; under `tls` when given, in clear otherwise.
 pub(crate) struct WireOptions {
     pub(crate) runtime: Handle,
     pub(crate) platform: SharedClock,
     pub(crate) headers_timeout: Duration,
+    pub(crate) keep_alive_timeout: Duration,
     pub(crate) tls: Option<Arc<ServerConfig>>,
 }
 
@@ -1011,24 +1067,33 @@ where
         runtime,
         platform,
         headers_timeout,
+        keep_alive_timeout,
         ..
     } = options;
     let serving = Arc::clone(&flow);
+    let timer = HeadTimer::on(runtime, (headers_timeout, keep_alive_timeout));
+    let heads = timer.clone();
     let mut builder = http1::Builder::new();
 
     // ! a header read timeout is always set, on a timer of Bead's: hyper panics at one without a
     // timer, and arms 30 s by default
     builder
-        .timer(HyperTimer::on(runtime))
+        .timer(timer.clone())
         .header_read_timeout(Some(headers_timeout))
         .max_header_size(MAXIMUM_HEAD_BYTES)
         .max_headers(MAXIMUM_HEAD_FIELDS)
         .keep_alive(true);
 
     let mut connection = builder.serve_connection(
-        TokioIo::new(socket),
+        TokioIo::new(HeadWatched {
+            socket,
+            heads: timer,
+        }),
         service_fn(move |request: Request<Incoming>| {
             let under_way = serving.head_read();
+
+            heads.head_read(request.body().is_end_stream());
+
             let is_http_1_0 = request.version() == ::http::Version::HTTP_10
                 && request.method() != ::http::Method::HEAD;
             let answered = exchange(request, &serving);
@@ -1101,8 +1166,8 @@ where
     flow.stop_paces();
 
     let parts = connection.into_parts();
-    let has_read = !parts.read_buf.is_empty();
-    let mut socket = parts.io.into_inner();
+    let has_read = begins_head(&parts.read_buf);
+    let HeadWatched { mut socket, .. } = parts.io.into_inner();
 
     match outcome {
         // a head that did not come within its timeout, on a connection that answered none or with
@@ -1189,7 +1254,7 @@ enum Turn {
 // a session served by hyper's HTTP/2, its streams spawned through the platform; its server's stop
 // tells it so, GOAWAY, and ends it once what it answers went, or within its linger when it
 // answers nothing. A session with no answer under way reads a request's head within
-// `headers_timeout`, counted from its handshake's end and again in full from its last answer's
+// `keep_alive_timeout`, counted from its handshake's end and again in full from its last answer's
 // end, or is ended so too; a PING or a SETTINGS moves nothing, and a session answering is kept
 // (spec 15.12): hyper arms no timer of its own over HTTP/2
 async fn serve_http2<S, F>((socket, flow): (S, Arc<Flow>), (options, exchange): (WireOptions, F))
@@ -1200,7 +1265,7 @@ where
     let WireOptions {
         runtime,
         platform,
-        headers_timeout,
+        keep_alive_timeout,
         ..
     } = options;
     let serving = Arc::clone(&flow);
@@ -1251,7 +1316,7 @@ where
             moved.as_mut().poll(context).map(|()| Turn::Moved)
         });
         let served = if is_idle {
-            unless_cancelled(&flow.stop, within(&platform, (headers_timeout, turn))).await
+            unless_cancelled(&flow.stop, within(&platform, (keep_alive_timeout, turn))).await
         } else {
             unless_cancelled(&flow.stop, turn).await.map(Some)
         };

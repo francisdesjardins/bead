@@ -1436,6 +1436,64 @@ fn watched(port: u16, written: &'static [&'static [u8]]) -> JoinHandle<Option<Du
     })
 }
 
+// spec 15.12
+#[tokio::test]
+async fn holds_an_http_1_1_socket_to_both_timeouts_as_one_in_clear_a_first_head_begun_late_among_them()
+ {
+    let started = started_secure(&HttpTransportServerOptions {
+        headers_timeout: Some(Duration::from_secs(5)),
+        keep_alive_timeout: Some(IDLE_TIMEOUT),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let mut stream = secured(started.port, HTTP_1_1).await;
+    let head = Post::default().request(started.port);
+
+    rest(Duration::from_secs(4)).await;
+
+    for what in ["a first head", "its next"] {
+        assert_eq!(
+            status_in_two(&mut stream, (&head, Duration::from_secs(2))).await,
+            201,
+            "{what}"
+        );
+    }
+
+    let (took, came) = end_of(&mut stream, Instant::now()).await;
+
+    assert_idle_end(took, "past its last answer");
+    assert!(came.is_empty(), "no other response");
+    started.stop().await;
+}
+
+// spec 15.12
+#[tokio::test]
+async fn holds_an_http_2_session_to_keep_alive_timeout_whatever_its_headers_timeout() {
+    let held = started_secure(&HttpTransportServerOptions {
+        headers_timeout: Some(OTHER_TIMEOUT),
+        keep_alive_timeout: Some(IDLE_TIMEOUT),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let kept = started_secure(&HttpTransportServerOptions {
+        headers_timeout: Some(IDLE_TIMEOUT),
+        keep_alive_timeout: Some(OTHER_TIMEOUT),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let session = session_of(kept.port).await;
+
+    // * from its handshake's end, no head read yet
+    assert_idle_end(
+        watched(held.port, &[PREFACE, SETTINGS]).await.unwrap(),
+        "no head",
+    );
+    rest(PAST_IDLE_TIMEOUT).await;
+    drawn_over_http_2(&session, kept.port).await;
+    held.stop().await;
+    kept.stop().await;
+}
+
 #[tokio::test]
 async fn ends_an_http_2_session_that_reads_no_request_s_head_within_headers_timeout_its_preface_its_settings_or_its_head_never_whole()
  {

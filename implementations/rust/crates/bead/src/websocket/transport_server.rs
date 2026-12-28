@@ -32,7 +32,7 @@ use crate::runtime::clock::{SharedClock, SystemClock};
 use crate::runtime::duration::{hold, hold_finite};
 use crate::runtime::lock::locked;
 use crate::runtime::platform::{self, Handle};
-use crate::screening::head::{Head, HeadRead, read_head};
+use crate::screening::head::{Head, HeadRead, begins_head, read_head};
 use crate::screening::hosts_and_origins::{assert_hosts, assert_origins, credential_of};
 use crate::screening::trusted_proxies::{
     ClientAddressOptions, TrustedProxies, client_address_of, trusted_proxies_of,
@@ -318,6 +318,33 @@ enum HeadCame {
     Gone,
 }
 
+// reads on from `socket` into `buffer`, to a head's end, or, before it has begun, to its first byte:
+// none then
+async fn head_read_of(
+    (socket, buffer): (&mut TcpStream, &mut Vec<u8>),
+    is_begun: bool,
+) -> Option<HeadCame> {
+    let mut chunk = [0_u8; READ_BYTES];
+
+    loop {
+        match socket.read(&mut chunk).await {
+            Ok(0) | Err(_) => return Some(HeadCame::Gone),
+            Ok(read) => buffer.extend_from_slice(chunk.get(..read).unwrap_or_default()),
+        }
+
+        match read_head(buffer) {
+            HeadRead::Partial if !is_begun && begins_head(buffer) => return None,
+            HeadRead::Partial => {}
+            HeadRead::Refused(status) => return Some(HeadCame::Refused(status)),
+            HeadRead::Whole(head) => {
+                let rest = buffer.get(head.length..).unwrap_or_default().to_vec();
+
+                return Some(HeadCame::Whole(head, rest));
+            }
+        }
+    }
+}
+
 impl ServerInner {
     fn tell<C: Fn(&dyn ServerListener)>(
         &self,
@@ -472,33 +499,21 @@ impl ServerInner {
         }
     }
 
-    // reads a head from `socket`, within its headers timeout on the platform's clock
+    // reads a head from `socket` on the platform's clock: its first byte within the headers timeout
+    // of the open, then its end within the whole of it again (spec 15.12)
     async fn head_of(&self, socket: &mut TcpStream) -> HeadCame {
-        let reading = async {
-            let mut buffer: Vec<u8> = Vec::new();
-            let mut chunk = [0_u8; READ_BYTES];
+        let mut buffer = Vec::new();
+        let mut is_begun = false;
 
-            loop {
-                match socket.read(&mut chunk).await {
-                    Ok(0) | Err(_) => return HeadCame::Gone,
-                    Ok(read) => buffer.extend_from_slice(chunk.get(..read).unwrap_or_default()),
-                }
+        loop {
+            let reading = head_read_of((&mut *socket, &mut buffer), is_begun);
 
-                match read_head(&buffer) {
-                    HeadRead::Partial => {}
-                    HeadRead::Refused(status) => return HeadCame::Refused(status),
-                    HeadRead::Whole(head) => {
-                        let rest = buffer.get(head.length..).unwrap_or_default().to_vec();
-
-                        return HeadCame::Whole(head, rest);
-                    }
-                }
+            match within(&self.platform, (self.settings.headers_timeout, reading)).await {
+                Some(Some(came)) => return came,
+                Some(None) => is_begun = true,
+                None => return HeadCame::TimedOut,
             }
-        };
-
-        within(&self.platform, (self.settings.headers_timeout, reading))
-            .await
-            .unwrap_or(HeadCame::TimedOut)
+        }
     }
 
     // serves one socket accepted: its head read and judged, then refused, or upgraded and run

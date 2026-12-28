@@ -79,7 +79,7 @@ use crate::transcoding::templates::{
 };
 use crate::transport::life::{Life, LifeWords};
 use crate::transport::server_bounds::{
-    HEADERS_TIMEOUT, MINIMUM_SEND_BYTES_PER_SECOND, SEND_GRACE_PERIOD, SendPaceOptions, hold_count,
+    MINIMUM_SEND_BYTES_PER_SECOND, SEND_GRACE_PERIOD, SendPaceOptions, hold_count, hold_head_times,
 };
 use crate::transport::{
     Listened, ListenerId, ReadyState, TransportServerAddress, TransportServerStartOptions,
@@ -191,11 +191,16 @@ pub struct HttpGatewayOptions {
     pub body_bytes_budget: Option<u64>,
     /// How long a body comes before its rate is held: [`BODY_GRACE_PERIOD`] when none.
     pub body_grace_period: Option<Duration>,
-    /// How long a request's head may take to come whole on its own listener, past which it is
-    /// answered 408: [`HEADERS_TIMEOUT`] when none.
+    /// How long a request's head may take to come whole on its own listener, from its first byte,
+    /// past which it is answered 408, and a socket go from its open with none:
+    /// [`crate::HEADERS_TIMEOUT`] when none.
     pub headers_timeout: Option<Duration>,
     /// The hosts it takes besides the loopback's and its own (spec 15.12); `*` takes any.
     pub hosts: Option<Vec<String>>,
+    /// How long a kept-alive socket of its own listener may go past its last answer, or an HTTP/2
+    /// session with none under way, before its next head, past which it is closed (spec 15.12):
+    /// its headers timeout when none; never is refused.
+    pub keep_alive_timeout: Option<Duration>,
     /// The largest body it reads, past which it refuses an exchange 413 `too-large`:
     /// [`MAXIMUM_BODY_BYTES`] when none.
     pub maximum_body_bytes: Option<u64>,
@@ -261,6 +266,7 @@ impl HttpGatewayOptions {
             body_grace_period: None,
             headers_timeout: None,
             hosts: None,
+            keep_alive_timeout: None,
             maximum_body_bytes: None,
             maximum_connections: None,
             maximum_connections_per_address: None,
@@ -297,6 +303,13 @@ impl HttpGatewayOptions {
             hosts: given_once(
                 "hosts",
                 (self.hosts.as_ref(), policy.hosts().map(<[String]>::to_vec)),
+            )?,
+            keep_alive_timeout: given_once(
+                "keepAliveTimeout",
+                (
+                    self.keep_alive_timeout.as_ref(),
+                    policy.keep_alive_timeout(),
+                ),
             )?,
             maximum_body_bytes: given_once(
                 "maximumBodyBytes",
@@ -435,6 +448,7 @@ struct Settings {
     body_bytes_budget: u64,
     body_grace_period: Duration,
     headers_timeout: Duration,
+    keep_alive_timeout: Duration,
     hosts: Vec<String>,
     origins: Vec<String>,
     maximum_body_bytes: u64,
@@ -590,6 +604,9 @@ fn settings_of(given: &HttpGatewayOptions) -> Result<Settings, ProgrammerError> 
     let hosts = options.hosts.clone().unwrap_or_default();
     let origins = options.origins.clone().unwrap_or_default();
 
+    let (headers_timeout, keep_alive_timeout) =
+        hold_head_times(options.headers_timeout, options.keep_alive_timeout)?;
+
     assert_hosts(&hosts)?;
     assert_origins(&origins)?;
 
@@ -639,10 +656,8 @@ fn settings_of(given: &HttpGatewayOptions) -> Result<Settings, ProgrammerError> 
             "bodyGracePeriod",
             options.body_grace_period.unwrap_or(BODY_GRACE_PERIOD),
         )?,
-        headers_timeout: hold_finite(
-            "headersTimeout",
-            options.headers_timeout.unwrap_or(HEADERS_TIMEOUT),
-        )?,
+        headers_timeout,
+        keep_alive_timeout,
         maximum_body_bytes: hold_count(
             "maximumBodyBytes",
             options.maximum_body_bytes.unwrap_or(MAXIMUM_BODY_BYTES),
@@ -2376,6 +2391,7 @@ impl Inner {
             runtime: self.runtime.clone(),
             platform: Arc::clone(&self.platform),
             headers_timeout: self.settings.headers_timeout,
+            keep_alive_timeout: self.settings.keep_alive_timeout,
             tls: self.settings.tls.clone(),
         };
 

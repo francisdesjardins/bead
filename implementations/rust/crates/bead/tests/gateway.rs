@@ -8900,6 +8900,57 @@ async fn closes_a_kept_alive_socket_idle_past_headers_timeout_at_its_own_listene
     fixture.dispose().await.expect("disposed");
 }
 
+// spec 15.12
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn holds_a_kept_alive_socket_at_its_own_listener_to_keep_alive_timeout_and_one_silent_from_its_open_to_headers_timeout()
+ {
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.headers_timeout = Some(Duration::from_secs(10));
+            options.keep_alive_timeout = Some(IDLE_TIMEOUT);
+        },
+        true,
+    ))
+    .await;
+    let port = fixture.port;
+    let mut silent = sent(port, b"").await;
+    let mut kept = sent(
+        port,
+        format!("GET /openapi.json HTTP/1.1\r\nhost: {HOST}:{port}\r\n\r\n").as_bytes(),
+    )
+    .await;
+    let (took, came) = idle_end_of(&mut kept, bead::testing::Instant::now()).await;
+
+    assert_idle_end(took, "kept alive");
+    assert_eq!(
+        String::from_utf8_lossy(&came).matches("HTTP/1.1 ").count(),
+        1,
+        "its document alone"
+    );
+    rest(Duration::from_millis(4_500)).await;
+
+    // the other, open past its keep-alive timeout, takes its first request
+    let ended = {
+        use tokio::io::AsyncWriteExt as _;
+
+        silent
+            .write_all(
+                format!(
+                    "GET /openapi.json HTTP/1.1\r\nhost: {HOST}:{port}\r\nconnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .expect("written");
+        idle_end_of(&mut silent, bead::testing::Instant::now())
+            .await
+            .1
+    };
+
+    assert!(ended.starts_with(b"HTTP/1.1 200"), "still open");
+    fixture.dispose().await.expect("disposed");
+}
+
 // HTTP/2's connection preface, and an empty SETTINGS frame (RFC 9113 §3.4, §6.5)
 const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 const SETTINGS: &[u8] = &[0, 0, 0, 0x4, 0, 0, 0, 0, 0];

@@ -400,6 +400,259 @@ async fn answers_408_a_head_begun_late_in_a_kept_alive_socket_s_idle_span_that_d
     started.stop().await;
 }
 
+// how long a test waits past a bound of a second: spec 15.12's 2 seconds, a platform's second and
+// half a second more, a bound of another side's 10 seconds never near
+const PAST_IDLE_TIMEOUT: Duration = Duration::from_millis(4_500);
+const OTHER_TIMEOUT: Duration = Duration::from_secs(10);
+
+// writes `head` on `stream`, its first 20 bytes then, `past` later, the others, and reads its status
+async fn status_in_two<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    (head, past): (&[u8], Duration),
+) -> u16 {
+    let (first, others) = head.split_at(20);
+
+    stream.write_all(first).await.unwrap();
+    rest(past).await;
+    // * a server that closed meanwhile is told by the answer read
+    stream.write_all(others).await.ok();
+
+    read_answer(stream, &mut ResponseReader::new())
+        .await
+        .head
+        .status
+}
+
+// spec 15.12
+#[tokio::test]
+async fn answers_a_head_begun_within_keep_alive_timeout_and_whole_past_it_within_headers_timeout() {
+    let started = started(&HttpTransportServerOptions {
+        headers_timeout: Some(OTHER_TIMEOUT),
+        keep_alive_timeout: Some(IDLE_TIMEOUT),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let head = Post::default().request(started.port);
+    let mut socket = TcpStream::connect((HOST, started.port)).await.unwrap();
+
+    assert_eq!(
+        status_in_two(&mut socket, (&head, Duration::ZERO)).await,
+        201,
+        "drawn"
+    );
+    assert_eq!(
+        status_in_two(&mut socket, (&head, PAST_IDLE_TIMEOUT)).await,
+        201,
+        "a head within its own time"
+    );
+    started.stop().await;
+}
+
+// spec 15.12
+#[tokio::test]
+async fn answers_408_a_head_begun_behind_the_answer_under_way_that_does_not_come_whole() {
+    let started = started(&HttpTransportServerOptions {
+        headers_timeout: Some(Duration::from_secs(3)),
+        keep_alive_timeout: Some(IDLE_TIMEOUT),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let port = started.port;
+    let drawn = posted(
+        port,
+        &Post {
+            fields: vec![format!("{LISTEN_HEADER}: ?1")],
+            ..Post::default()
+        },
+    )
+    .await;
+    let token = &drawn.head.fields[CONNECTION_TOKEN_HEADER];
+    let mut socket = TcpStream::connect((HOST, port)).await.unwrap();
+    let mut reader = ResponseReader::new();
+
+    socket
+        .write_all(
+            head_of(
+                ("GET", "/bead"),
+                (
+                    port,
+                    &[
+                        &format!("{CONNECTION_TOKEN_HEADER}: {token}"),
+                        &format!("{AFTER_HEADER}: 0"),
+                        &format!("{WAIT_HEADER}: 1000"),
+                    ],
+                ),
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    rest(Duration::from_millis(500)).await;
+    socket
+        .write_all(&Post::default().request(port)[..20])
+        .await
+        .unwrap();
+    assert_eq!(
+        read_answer(&mut socket, &mut reader).await.head.status,
+        204,
+        "its listen's end"
+    );
+
+    let answered = Instant::now();
+    let answer = read_answer(&mut socket, &mut ResponseReader::new()).await;
+
+    assert_eq!(answer.head.status, 408, "its head never whole");
+    // the whole headers timeout from that answer's end, where the keep-alive one would end it first
+    assert!(
+        answered.elapsed() > Duration::from_millis(2_500),
+        "{:?} in",
+        answered.elapsed()
+    );
+    started.stop().await;
+}
+
+// spec 15.12, RFC 9112 §2.2: an empty line before a request line begins no head
+#[tokio::test]
+async fn closes_a_kept_alive_socket_that_sends_empty_lines_alone_without_another_response() {
+    let started = started(&HttpTransportServerOptions {
+        headers_timeout: Some(IDLE_TIMEOUT),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let port = started.port;
+    let (mut reading, mut writing) = TcpStream::connect((HOST, port)).await.unwrap().into_split();
+    let mut reader = ResponseReader::new();
+
+    writing
+        .write_all(&Post::default().request(port))
+        .await
+        .unwrap();
+    assert_eq!(
+        read_answer(&mut reading, &mut reader).await.head.status,
+        201,
+        "drawn"
+    );
+
+    let from = Instant::now();
+    let dripping = crate::testing::spawn(async move {
+        loop {
+            writing.write_all(b"\r\n").await.ok();
+            rest(Duration::from_millis(300)).await;
+        }
+    });
+    let mut came = reader.take_rest();
+    let (took, rest) = end_of(&mut reading, from).await;
+
+    dripping.abort();
+    came.extend_from_slice(&rest);
+    assert_idle_end(took, "empty lines alone");
+    assert_eq!(String::from_utf8_lossy(&came), "", "no second response");
+    started.stop().await;
+}
+
+// spec 15.12
+#[tokio::test]
+async fn holds_a_socket_silent_from_its_open_to_headers_timeout_whatever_its_keep_alive_timeout() {
+    let held = started(&HttpTransportServerOptions {
+        headers_timeout: Some(IDLE_TIMEOUT),
+        keep_alive_timeout: Some(OTHER_TIMEOUT),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let kept = started(&HttpTransportServerOptions {
+        headers_timeout: Some(OTHER_TIMEOUT),
+        keep_alive_timeout: Some(IDLE_TIMEOUT),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let mut ended = TcpStream::connect((HOST, held.port)).await.unwrap();
+    let mut open = TcpStream::connect((HOST, kept.port)).await.unwrap();
+    let (took, _) = end_of(&mut ended, Instant::now()).await;
+
+    assert_idle_end(took, "silent from its open");
+    rest(PAST_IDLE_TIMEOUT).await;
+    open.write_all(&Post::default().request(kept.port))
+        .await
+        .unwrap();
+    assert_eq!(
+        read_answer(&mut open, &mut ResponseReader::new())
+            .await
+            .head
+            .status,
+        201,
+        "kept past its keep-alive timeout"
+    );
+    held.stop().await;
+    kept.stop().await;
+}
+
+// spec 15.12
+#[tokio::test]
+async fn reads_whole_at_its_address_and_its_web_socket_s_a_first_head_begun_late_in_its_socket_s_silence_within_headers_timeout_of_its_first_byte()
+ {
+    let headers_timeout = Some(Duration::from_secs(3));
+    let started = started(&HttpTransportServerOptions {
+        headers_timeout,
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let web_socket = crate::websocket::transport_server::WebSocketTransportServer::new(
+        &crate::WebSocketTransportServerOptions {
+            headers_timeout,
+            ..crate::WebSocketTransportServerOptions::default()
+        },
+    )
+    .unwrap();
+    let web_socket_port = web_socket
+        .start(&TransportServerStartOptions {
+            address: Some(HOST.to_owned()),
+            find_open_port: Some(true),
+            ..TransportServerStartOptions::default()
+        })
+        .await
+        .unwrap()
+        .port;
+    let status_of = async |port: u16, head: Vec<u8>| {
+        let mut socket = TcpStream::connect((HOST, port)).await.unwrap();
+
+        rest(Duration::from_secs(2)).await;
+        status_in_two(&mut socket, (&head, Duration::from_secs(2))).await
+    };
+    // * at the WebSocket's address no upgrade, refused once its head is whole
+    let answered = tokio::join!(
+        status_of(started.port, Post::default().request(started.port)),
+        status_of(
+            web_socket_port,
+            format!("GET / HTTP/1.1\r\nHost: {HOST}\r\n\r\n").into_bytes()
+        )
+    );
+
+    assert_eq!(answered, (201, 426), "each head whole within its time");
+    web_socket.stop().await.unwrap();
+    started.stop().await;
+}
+
+// spec 15.12
+#[tokio::test]
+async fn takes_its_policy_s_headers_timeout_for_a_keep_alive_timeout_neither_gives() {
+    let policy = HttpPolicy::of(&crate::HttpPolicyOptions {
+        headers_timeout: Some(IDLE_TIMEOUT),
+        ..crate::HttpPolicyOptions::default()
+    })
+    .unwrap();
+    let started = started(&HttpTransportServerOptions {
+        policy: Some(policy),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let mut socket = TcpStream::connect((HOST, started.port)).await.unwrap();
+    let (took, came) = idle_past_answer((&mut socket, started.port)).await;
+
+    assert_idle_end(took, "its policy's");
+    assert!(came.is_empty(), "no second response");
+    started.stop().await;
+}
+
 // a refusal's status and mark, and what it tells of its request: its authority and its origin
 type Mark<'a> = (u16, &'a str);
 type Told<'a> = (Option<&'a str>, Option<&'a str>);
