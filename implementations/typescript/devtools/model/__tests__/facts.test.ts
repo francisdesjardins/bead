@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { T0 } from '../../__tests__/traffic';
+import { IDS, T0, TRAFFIC_HEARD_LATE } from '../../__tests__/traffic';
+import { createCallBook } from '../calls';
 import {
   announcedOf,
   answerPayloadOf,
@@ -60,6 +61,33 @@ test.describe('subscriptionOf, transferOf and progressOf', () => {
       isPaced: true,
     });
     expect(subscriptionOf(trafficCall('whoami'))).toBeUndefined();
+  });
+
+  test('read a subscription not seen open by its notifications and its credits, and its end', () => {
+    const book = createCallBook();
+
+    for (const record of TRAFFIC_HEARD_LATE) {
+      book.take(record);
+    }
+
+    const counter = book.calls.find(({ callId }) => {
+      return callId === IDS.counter;
+    });
+
+    if (counter === undefined) {
+      throw new Error('the counter was not heard');
+    }
+
+    expect(subscriptionOf(counter, T0 + 40)).toEqual({
+      credited: 2,
+      endedBy: undefined,
+      heard: 1,
+      isAnswered: true,
+      isOpen: true,
+      isPaced: true,
+    });
+    expect(statusOf(counter, T0 + 40)).toBe('open');
+    expect(outcomeOf(counter)).toBe('2 heard · ended by the server');
   });
 
   test("read a transfer's way, its total, and how far its chunks and its credit reached", () => {
