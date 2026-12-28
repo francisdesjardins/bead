@@ -17,6 +17,7 @@
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
+    <PackageReference Include="Microsoft.Testing.Extensions.HangDump" />
     <!-- the compiler, which reads the consumer's diagnostics as its build would print them -->
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <!-- what the goldens compile against, beside Bead.Core -->

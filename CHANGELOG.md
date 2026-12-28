@@ -182,6 +182,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - On the C# side, an AMQP adapter's start stopped as its sessions begin fails with its stop. Its error
   sometimes named a session's end instead.
+- On the C# side, a broker participant's reconnection that a stop ends always names that stop as its
+  cause. It sometimes named a cancelled task instead (spec 15.21).
 - On the C# side, the HTTP transport and gateway send no 100 to an HTTP/2 request whose
   `Content-Length` is 0, even while its stream stays open (spec 15.12).
 - The DevTools extension keeps a subscription's notifications in its one row of Calls after Clear, or
