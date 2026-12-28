@@ -163,8 +163,8 @@ In Rust, with the crate's feature `gateway`:
 use std::error::Error;
 
 use bead::{HttpCallOptions, HttpCallerOptions};
-use bead_goldens::generated::bead_http::HelloHttpClient;
-use bead_goldens::generated::messages::hello::v1::SayHelloRequest;
+use hello::generated::bead_http::HelloHttpClient;
+use hello::generated::messages::hello::v1::SayHelloRequest;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {

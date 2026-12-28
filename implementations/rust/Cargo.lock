@@ -597,7 +597,6 @@ dependencies = [
  "francisdesjardins-bead",
  "francisdesjardins-bead-protobuf",
  "francisdesjardins-bead-protobuf-build",
- "hyper",
  "serde_json",
  "tokio",
 ]
@@ -667,6 +666,18 @@ dependencies = [
  "buffa",
  "buffa-build",
  "buffa-descriptor",
+]
+
+[[package]]
+name = "francisdesjardins-bead-readme"
+version = "0.21.0"
+dependencies = [
+ "buffa",
+ "buffa-descriptor",
+ "francisdesjardins-bead",
+ "francisdesjardins-bead-protobuf",
+ "hyper",
+ "tokio",
 ]
 
 [[package]]

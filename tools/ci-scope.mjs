@@ -551,7 +551,7 @@ export const RULES = Object.freeze([
     why: "the Rust side's own: its fuzz targets, its benches, its goldens' crate, its house rules",
     patterns: [
       'implementations/rust/{fuzz,benches}/**',
-      'implementations/rust/crates/{bead-goldens,bead-house}/**',
+      'implementations/rust/crates/{bead-goldens,bead-house,bead-readme}/**',
       'implementations/rust/tools/check-protobuf.mjs',
     ],
     areas: ['rust'],
@@ -896,7 +896,7 @@ export const LOCAL = Object.freeze({
     step(RUST, 'cargo test --workspace --all-features --locked', { suite: true }),
     step(
       RUST,
-      String.raw`cargo llvm-cov --workspace --all-features --locked --json --summary-only --ignore-filename-regex '([/\\]tests\.rs|[/\\]tests[/\\].*|[/\\]testing\.rs|[/\\]testing[/\\].*|[/\\]generated[/\\].*|[/\\]crates[/\\]bead-goldens[/\\].*)$' --output-path coverage/rust.json`,
+      String.raw`cargo llvm-cov --workspace --all-features --locked --json --summary-only --ignore-filename-regex '([/\\]tests\.rs|[/\\]tests[/\\].*|[/\\]testing\.rs|[/\\]testing[/\\].*|[/\\]generated[/\\].*|[/\\]crates[/\\]bead-(goldens|readme)[/\\].*)$' --output-path coverage/rust.json`,
       {
         suite: true,
         note: "the coverage rust-coverage measures, then its floor; the fuzz targets, built on the nightly, are rust-fuzz's alone",

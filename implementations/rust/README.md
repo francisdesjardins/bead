@@ -45,16 +45,15 @@ gives.
 
 ## A client
 
-The examples import the code beadc generates for [`examples/hello`](../../examples/hello/README.md) from
-`bead_goldens::generated`. To connect with its `HelloClient`, give it a
-`WebSocketClient`:
+The `hello` package holds the code beadc generates for [`examples/hello`](../../examples/hello/README.md).
+To connect with its `HelloClient`, give it a `WebSocketClient`:
 
 ```rust,no_run
 use std::error::Error;
 
 use bead::{WebSocketClient, WebSocketTransportClientConnectOptions};
-use bead_goldens::generated::messages::hello::v1::AskNameResponse;
-use bead_goldens::generated::services::hello::v1::{HelloClient, HelloClientOptions, HelloWindows};
+use hello::generated::messages::hello::v1::AskNameResponse;
+use hello::generated::services::hello::v1::{HelloClient, HelloClientOptions, HelloWindows};
 
 async fn connect(client: &WebSocketClient, port: u16) -> Result<HelloClient, Box<dyn Error>> {
     let mut windows = HelloWindows::default();
@@ -128,15 +127,11 @@ closure asked for one at each attempt, reconnections included. Attempts that sha
 other, so stop when its token is cancelled. The router's credential must hold the same bytes as the upgrade.
 
 ```rust
-use bead::{
-    BoxFuture, CancellationToken, CredentialProviderError, WebSocketTransportClientConnectOptions,
-};
+use bead::{CredentialProvider, WebSocketTransportClientConnectOptions};
 
-fn connect_options(
-    renew: fn(CancellationToken) -> BoxFuture<Result<String, CredentialProviderError>>,
-) -> WebSocketTransportClientConnectOptions {
+fn connect_options(renew: CredentialProvider) -> WebSocketTransportClientConnectOptions {
     let mut options = WebSocketTransportClientConnectOptions::new("127.0.0.1", 8411);
-    options.credential = Some((move |signal| renew(signal)).into());
+    options.credential = Some(renew.into());
     options
 }
 
@@ -277,11 +272,12 @@ To write a resolver in a file of its own, make it an `async fn` that takes what 
 a clone of what you gave at each call. This is the form `beadc init` writes:
 
 ```rust
+// src/resolvers/hello.rs
 mod hello {
     use std::sync::Arc;
 
     use bead::{ProgrammerError, resolver_of};
-    use bead_goldens::generated::services::hello::v1::{HelloOutbound, HelloServer};
+    use hello::generated::services::hello::v1::{HelloOutbound, HelloServer};
 
     pub struct Dependencies {
         pub greeting: String,
@@ -293,9 +289,10 @@ mod hello {
         pub hello: HelloOutbound,
     }
 
+    // src/resolvers/hello/say_hello.rs
     mod say_hello {
         use bead::{ResolverCall, ResolverError};
-        use bead_goldens::generated::messages::hello::v1::{SayHelloRequest, SayHelloResponse};
+        use hello::generated::messages::hello::v1::{SayHelloRequest, SayHelloResponse};
         use bead_protobuf::ProtoCodec;
 
         use super::Given;
@@ -338,8 +335,8 @@ closure:
 
 ```rust
 use bead::{ConnectionHandle, NotifyOptions};
-use bead_goldens::generated::messages::hello::v1::Tick;
-use bead_goldens::generated::services::hello::v1::HelloOutbound;
+use hello::generated::messages::hello::v1::Tick;
+use hello::generated::services::hello::v1::HelloOutbound;
 
 async fn send_tick(outbound: &HelloOutbound, handle: &ConnectionHandle, remaining: i32) {
     let caller = outbound.to(handle);
@@ -378,8 +375,8 @@ use std::error::Error;
 use std::time::Duration;
 
 use bead::RequestOptions;
-use bead_goldens::generated::messages::hello::v1::{SayHelloRequest, SayHelloResponse};
-use bead_goldens::generated::services::hello::v1::HelloClient;
+use hello::generated::messages::hello::v1::{SayHelloRequest, SayHelloResponse};
+use hello::generated::services::hello::v1::HelloClient;
 
 async fn greet(
     hello: &HelloClient,
@@ -517,7 +514,7 @@ use bead::{
     MemoryTransportServerOptions, Server, ServerOptions, ServerTransport, WebSocketTransportServer,
     WebSocketTransportServerOptions,
 };
-use bead_goldens::generated::bead_http::{HTTP_PROBLEM_TYPES, HttpRoutes, OPENAPI_DOCUMENT};
+use hello::generated::bead_http::{HTTP_PROBLEM_TYPES, HttpRoutes, OPENAPI_DOCUMENT};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -572,21 +569,17 @@ accept:
 use std::convert::Infallible;
 use std::net::SocketAddr;
 
-use bead::{HttpGateway, HttpGatewayBody};
+use bead::HttpGateway;
 use hyper::body::Incoming;
-use hyper::service::{Service, service_fn};
-use hyper::{Request, Response};
+use hyper::service::service_fn;
+use hyper::Request;
 
-fn gateway_service(
-    gateway: &HttpGateway,
-    peer: SocketAddr,
-) -> impl Service<Request<Incoming>, Response = Response<HttpGatewayBody>, Error = Infallible> {
-    let gateway = gateway.clone();
-    service_fn(move |request| {
+let gateway_service = |gateway: HttpGateway, peer: SocketAddr| {
+    service_fn(move |request: Request<Incoming>| {
         let answer = gateway.answer(request, Some(peer));
-        async move { Ok(answer.await) }
+        async move { Ok::<_, Infallible>(answer.await) }
     })
-}
+};
 ```
 
 It answers 404 to a path that is not its own. Your server keeps its own bounds and timeouts, for a request's
@@ -643,6 +636,7 @@ read.
 | `crates/bead-interop`         | The service every side serves alike                                                                |
 | `crates/bead-interop-server`  | Its server, which the other sides call, and the Rust client's trials against each side's server    |
 | `crates/bead-goldens`         | The builder's Rust output, compiled as a consumer would                                            |
+| `crates/bead-readme`          | The generated Hello service and the Rust README examples                                           |
 | `crates/bead-house`           | The house rules no lint holds, and each library's public surface                                   |
 | `benches/`, `fuzz/`, `tools/` | The benches, the fuzz targets, and the testees of protobuf's and protovalidate's conformance       |
 

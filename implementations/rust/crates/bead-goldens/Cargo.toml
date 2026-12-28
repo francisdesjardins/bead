@@ -35,8 +35,6 @@ buffa-descriptor = { workspace = true }
 bead = { workspace = true, features = ["testing"] }
 bead-protobuf-build = { workspace = true }
 buffa-descriptor = { workspace = true }
-# the gateway example mounts its service on hyper
-hyper = { workspace = true }
 serde_json = { workspace = true }
 # the wired output run, its listeners and its links on tokio's runtime
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

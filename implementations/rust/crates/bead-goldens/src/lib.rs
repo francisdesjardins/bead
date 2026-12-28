@@ -39,18 +39,6 @@ pub mod wiring;
 #[path = "../../../../../builder/test/golden/rust/keyword-wiring/mod.rs"]
 pub mod keyword_wiring;
 
-#[path = "../../../../../examples/hello/rust/src/generated/mod.rs"]
-pub mod generated;
-
-// This crate enables the WebSocket and gateway features the READMEs use.
-#[cfg(doctest)]
-#[doc = include_str!("../../../README.md")]
-mod rust_readme {}
-
-#[cfg(doctest)]
-#[doc = include_str!("../../../../../examples/hello/README.md")]
-mod hello_readme {}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

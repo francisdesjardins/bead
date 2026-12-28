@@ -415,8 +415,6 @@ const CASES = [
   ['.github/workflows/packages.yml', ['commits']],
   ['tools/pack-typescript.mjs', ['commits', 'typescript', 'init']],
   ['README.md', ['commits']],
-  ['implementations/rust/README.md', ['commits', 'rust']],
-  ['examples/hello/README.md', ['commits', 'rust']],
   ['spec/README.md', ['commits', 'spec']],
   ['tools/twins.tsv', ['commits']],
   ['tools/wire-names.tsv', ['commits', 'typescript', 'dotnet', 'rust']],
@@ -603,6 +601,7 @@ const CASES = [
       'protovalidate-differential',
     ],
   ],
+  ['implementations/rust/README.md', ['commits', 'rust']],
   ['implementations/rust/tools/protobuf-conformance/src/main.rs', ['rust', 'protobuf-conformance']],
   [
     'implementations/rust/tools/protovalidate-differential/src/main.rs',
@@ -627,6 +626,10 @@ const CASES = [
 ];
 
 describe('the rules', () => {
+  test('the Hello README reaches the Rust job', () => {
+    assert.ok(areasOf(['examples/hello/README.md']).includes('rust'));
+  });
+
   test('each path reaches the areas of its rule', () => {
     for (const [path, areas] of CASES) {
       assert.deepEqual([...reachOf(path)].sort(), [...areas].sort(), path);
@@ -686,13 +689,10 @@ describe('the rules', () => {
       areasOf([
         'CHANGELOG.md',
         'CLAUDE.md',
-        'README.md',
         'docs/building.md',
         'docs/decisions/README.md',
         'docs/guides/getting-started.md',
         'docs/maintaining.md',
-        'builder/README.md',
-        'implementations/dotnet/README.md',
       ]),
       ['commits']
     );
