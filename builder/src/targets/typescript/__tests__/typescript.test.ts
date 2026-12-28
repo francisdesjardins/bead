@@ -476,19 +476,23 @@ test("a function that gathers resolvers refuses one left out, a command's and ot
   );
 });
 
-test('a wiring refuses a record missing a resolver, options missing a transport, and a server given a clock', () => {
+test('a wiring refuses a record missing a resolver, options missing a transport, a server given a clock, and a broker transport given names', () => {
   const refused = refusedOf('use-wiring.ts', [
     "    // @ts-expect-error watch's resolver is missing\n",
     "    // @ts-expect-error the client's transports are missing\n",
     "        // @ts-expect-error the server's clock is its transports'\n",
+    "      // @ts-expect-error a broker kind's names are its keys', which the wiring gives\n",
   ]);
 
   // * each by its missing member or its excess one
-  expect(refused.match(/error TS\d+/gu)).toHaveLength(3);
+  expect(refused.match(/error TS\d+/gu)).toHaveLength(4);
   expect(refused).toMatch(/use-wiring\.ts\(\d+,\d+\): error TS2741: Property 'watch'/u);
   expect(refused).toMatch(/use-wiring\.ts\(\d+,\d+\): error TS2741: Property 'client'/u);
   expect(refused).toMatch(
     /use-wiring\.ts\(\d+,\d+\): error TS2353: Object literal may only specify known properties, and 'clock'/u
+  );
+  expect(refused).toMatch(
+    /use-wiring\.ts\(\d+,\d+\): error TS2353: Object literal may only specify known properties, and 'names'/u
   );
 });
 

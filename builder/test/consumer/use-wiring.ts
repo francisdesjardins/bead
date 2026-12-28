@@ -7,10 +7,10 @@
 // transport's own options are not, `ws` and `node:http` found by it; the server's options take its
 // sessions' defaults, and no clock, its transports' (TS2353); and a broker kind's transport takes
 // no names or procedures of its own, which its keys give. Never run; `yarn type-check` compiles it,
-// each `@ts-expect-error` an error the build would report, and the target's test "a wiring refuses
-// a record missing a resolver, options missing a transport, and a server given a clock" compiles
-// it again without them. The C# side refuses a missing member by CS9035, in
-// `Bead.Goldens.Tests`; the Rust side by E0063, in `bead-goldens`.
+// each `@ts-expect-error` an error the build would report. The target's test "a wiring refuses a
+// record missing a resolver, options missing a transport, a server given a clock, and a broker
+// transport given names" compiles it again without them. The C# side refuses a missing member by
+// CS9035, in `Bead.Goldens.Tests`; the Rust side by E0063, in `bead-goldens`.
 
 // dependencies
 
