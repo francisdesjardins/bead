@@ -147,6 +147,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   connects again at its RESET finds the name served.
 - On the TypeScript side, a name its broker refuses as a participant links again is reported by the
   server transport that has it, no longer by the participant and its other transports.
+- The spec says that a server's transport over a broker tells its participant's reports (spec 15.1).
 - The spec asks a deployment's MQTT 5 broker to keep the link as it refuses a subscription or a
   publication (spec 15.31). The matrix gives the setting of each broker measured.
 - **Breaking** A session identifier uses issuer and `sub`, issuer and `sid`, or `id`. Ending by
@@ -211,7 +212,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   transport's do, as on the C# and Rust sides.
 - A broker's server transport repeats its participant's reports once it is disposed too, while no other server
   transport of that participant stands. A server disposed before its participant told nothing of the reconnection
-  that participant's stop ended.
+  that participant's stop ended. A listener of that transport's `error` can therefore be called after the
+  transport's dispose, until its participant's settles. Close what it uses, a log for instance, after that, or
+  take the listener off first.
 - `beadc check` refuses a command whose resolved admission asks a hook (`ADMISSION_HOOK_COMMAND`).
 - Every generated OpenAPI operation lists a 401 response with `WWW-Authenticate` for a credential that does not hold.
 - On the Rust side, a gateway's response dropped past `maximumUnsentBytes` at an HTTP/2 window of
