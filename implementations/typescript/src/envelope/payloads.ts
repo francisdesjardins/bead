@@ -124,15 +124,15 @@ const LETTER_T = 0x74;
 // helpers
 
 // ! kept by the function, not by the codec: a serializer is given a codec's functions, never the codec
-const payloads = new WeakMap<object, unknown>();
+const payloads = new WeakMap<object, string>();
 
 /**
  * Marks the two functions of a codec Bead makes with what they read and write: an encoding's name,
- * or a protobuf message's schema. An application's own codec is marked with nothing.
+ * or `proto` and a protobuf message's full name. An application's own codec is marked with nothing.
  */
 export const markPayload = <Codec extends IPayloadCodec<unknown, never>>(
   codec: Codec,
-  payload: unknown
+  payload: string
 ): Codec => {
   payloads.set(codec.decode, payload);
   payloads.set(codec.encode, payload);

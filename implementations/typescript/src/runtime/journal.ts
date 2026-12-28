@@ -8,8 +8,9 @@ export interface IJournal {
   added(withdraw: () => void): void;
   /**
    * Runs `run`, whose additions are kept together: when it throws, each is taken back, the last
-   * first, and what it threw is thrown. One run within another keeps its own apart, taken back
-   * alone.
+   * first, and what it threw is thrown. One run within another is on its own: refused, it is taken
+   * back alone, and taken, it stands whatever the other's end. What both would add stays the
+   * other's, which added it first.
    */
   together(run: () => void): void;
 }
@@ -27,15 +28,14 @@ export const createJournal = (): IJournal => {
     },
     together: (run) => {
       const around = withdrawing;
-      const mine = around ?? [];
-      const from = mine.length;
+      const mine: (() => void)[] = [];
 
       withdrawing = mine;
 
       try {
         run();
       } catch (error) {
-        for (const withdraw of mine.splice(from).toReversed()) {
+        for (const withdraw of mine.toReversed()) {
           withdraw();
         }
 

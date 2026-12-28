@@ -1,4 +1,10 @@
-import { DurationSchema, TimestampSchema } from '@bufbuild/protobuf/wkt';
+import { createFileRegistry, type DescMessage, fromBinary, toBinary } from '@bufbuild/protobuf';
+import {
+  DurationSchema,
+  file_google_protobuf_timestamp,
+  FileDescriptorProtoSchema,
+  TimestampSchema,
+} from '@bufbuild/protobuf/wkt';
 import { expect, test } from '@playwright/test';
 import { createClient } from '../../client';
 import type { IClient } from '../../client-types';
@@ -1269,7 +1275,7 @@ test.describe('createServiceManager', () => {
       expect(manager.getNotification(echo, { serializer: serializerOf({}) })).toBe(known);
     });
 
-    test("compares a message's payload by its schema, and an application's own codec by nothing", () => {
+    test("compares a message's payload by its name, and an application's own codec by nothing", () => {
       const manager = createServiceManager(createFakeRouter('client').router);
       const askWith = (procedureId: number, codec: IPayloadCodec<unknown, never>) => {
         return manager.getNotification(
@@ -1294,7 +1300,19 @@ test.describe('createServiceManager', () => {
         };
       };
 
-      // two copies of a generated file, each with a codec of its own over the one schema
+      // one message's module loaded twice, or generated in two packages: two schemas, one message
+      const again = createFileRegistry(
+        fromBinary(
+          FileDescriptorProtoSchema,
+          toBinary(FileDescriptorProtoSchema, file_google_protobuf_timestamp.proto)
+        ),
+        () => {
+          return undefined;
+        }
+      ).getMessage('google.protobuf.Timestamp') as DescMessage;
+
+      expect(again).not.toBe(TimestampSchema);
+      expect(askWith(1, protoCodecOf(TimestampSchema))).toBe(askWith(1, protoCodecOf(again)));
       expect(askWith(1, protoCodecOf(TimestampSchema))).toBe(
         askWith(1, protoCodecOf(TimestampSchema))
       );

@@ -1018,6 +1018,88 @@ test.describe('createServiceServer', () => {
         expect(heldBy(server)(All.late)).toBe(!isRefused);
       }
     });
+
+    test("a server is asked for its sessions' admission by a service that asks for a session alone", async () => {
+      await using server = createServer({ transport: createMemoryTransportServer() });
+      let asked = 0;
+      const askedServer = {
+        get requireSession() {
+          asked += 1;
+
+          return server.requireSession;
+        },
+        router: server.router,
+        services: server.services,
+      };
+
+      serviceOf({ open: openOf(1, 'open') }).offer(askedServer);
+      expect(asked).toBe(0);
+
+      const guarded = createServiceServer({
+        guarded: requestOf({ ...severalAt(2, 'guarded'), admission: 'session' }),
+      });
+
+      guarded.on({ guarded: echo });
+      guarded.offer(askedServer);
+      expect(asked).toBe(1);
+    });
+
+    test("an offer made as another is under way stands, whatever the other's end", async () => {
+      for (const isRefused of [false, true]) {
+        const metricsRegistry = createMetricsRegistry();
+        await using server = createServer(
+          { transport: createMemoryTransportServer() },
+          { metricsRegistry }
+        );
+        await using elsewhere = createServer(
+          { transport: createMemoryTransportServer() },
+          { metricsRegistry }
+        );
+        const All = Object.freeze({
+          after: openOf(2, 'after'),
+          first: requestOf({ ...severalAt(1, 'first'), admission: 'session' }),
+        });
+        const mine = openOf(3, 'mine');
+        const other = openOf(4, 'other');
+        const service = createServiceServer(All);
+
+        service.on({ after: echo, first: echo });
+
+        if (isRefused) {
+          serviceOf({ after: All.after }).offer(server);
+        }
+
+        const offer = () => {
+          service.offer({
+            get requireSession() {
+              serviceOf({ mine }).offer(server);
+              serviceOf({ other }).offer(elsewhere);
+
+              return server.requireSession;
+            },
+            router: server.router,
+            services: server.services,
+          });
+        };
+
+        if (isRefused) {
+          expect(offer).toThrow(new ProgrammerError('after is already a registered resolver'));
+        } else {
+          offer();
+        }
+
+        expect(heldBy(server)(mine)).toBe(true);
+        expect(heldBy(elsewhere)(other)).toBe(true);
+        expect(heldBy(server)(openOf(1, 'first'))).toBe(!isRefused);
+
+        // counted, on either server
+        for (const name of ['7/mine', '7/other']) {
+          expect(metricsRegistry.exposition().text).toContain(
+            `bead_server_call_started_total{rpc_method="${name}"} 0`
+          );
+        }
+      }
+    });
   });
 
   test("makes each command's requester once, as it is offered, and refuses one called before", async () => {

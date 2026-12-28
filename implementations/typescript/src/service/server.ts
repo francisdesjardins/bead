@@ -188,6 +188,9 @@ type ServiceFailureOf<Descriptor extends IServiceDescriptor> =
 /** What a service reads of the server it is offered on, whatever its sessions hold. */
 type OfferedServer = Pick<IServer, 'requireSession' | 'router' | 'services'>;
 
+/** What a service registers by, read of its server once: no `requireSession` where it asks for none. */
+type OfferedOn = Omit<OfferedServer, 'requireSession'> & Partial<OfferedServer>;
+
 /** A server side's resolver registered, by its procedure's name. */
 type AnyCallback = (
   request: IRequestProps<unknown, TransportServerConnectionHandle>,
@@ -203,7 +206,7 @@ interface IGivenResolver {
 // helpers
 
 /** Runs `register` on `server`'s router, whole or not at all where the router knows how. */
-const registerTogether = ({ router }: OfferedServer, register: () => void): void => {
+const registerTogether = ({ router }: OfferedOn, register: () => void): void => {
   if (router[TOGETHER] === undefined) {
     register();
   } else {
@@ -414,8 +417,14 @@ export const createServiceServer = <const S extends ServiceProcedures>(
     INotificationResolver<unknown, TransportServerConnectionHandle>
   >();
   // the server that took its one offer, none while it is awaited, under way or refused
-  let offered: OfferedServer | undefined;
+  let offered: OfferedOn | undefined;
   let offering: 'awaited' | 'made' | 'refused' = 'awaited';
+
+  // whether a procedure it answers asks for a session: its server is not asked for that admission
+  // otherwise, since one an application wrote may have none to give
+  const asksForSession = answered.some((name) => {
+    return rulesOf((procedures[name] as IServiceDescriptor).admission).includes('session');
+  });
 
   const descriptorOf = (name: string): IServiceDescriptor | undefined => {
     return Object.hasOwn(procedures, name) ? procedures[name] : undefined;
@@ -423,13 +432,14 @@ export const createServiceServer = <const S extends ServiceProcedures>(
 
   // a resolver registered on `server`: its admission built once, its failures held to
   // its list, its request judged by its rules before it (spec 18.2)
-  const bind = (server: OfferedServer, { callback, name }: IGivenResolver): void => {
+  const bind = (server: OfferedOn, { callback, name }: IGivenResolver): void => {
     const descriptor = procedures[name] as IServiceDescriptor;
     const { admission, procedure, request, result } = descriptor;
     const rules = rulesOf(admission).map(
       (rule): IBeforeRequest<TransportServerConnectionHandle> => {
         return rule === 'session'
-          ? server.requireSession
+          ? // * read as the service was offered, since one of its procedures asks for it
+            (server.requireSession as IBeforeRequest<TransportServerConnectionHandle>)
           : hookAdmissionOf(
               rule.hook,
               beforeRequestOf(
@@ -487,7 +497,7 @@ export const createServiceServer = <const S extends ServiceProcedures>(
   };
 
   // every command's requester made on `server`, and every resolver given registered there
-  const registerAll = (server: OfferedServer): void => {
+  const registerAll = (server: OfferedOn): void => {
     for (const [name, descriptor] of Object.entries(procedures)) {
       const { procedure, request, result } = descriptor;
 
@@ -619,9 +629,18 @@ export const createServiceServer = <const S extends ServiceProcedures>(
 
       offering = 'made';
 
+      let on: OfferedOn;
+
       try {
-        registerTogether(server, () => {
-          registerAll(server);
+        // ! read once, before anything is registered: a server an application wrote runs its code
+        // here, which may give a resolver or offer another service
+        on = {
+          router: server.router,
+          services: server.services,
+          ...(asksForSession ? { requireSession: server.requireSession } : {}),
+        };
+        registerTogether(on, () => {
+          registerAll(on);
         });
       } catch (error) {
         offering = 'refused';
@@ -631,7 +650,7 @@ export const createServiceServer = <const S extends ServiceProcedures>(
         throw error;
       }
 
-      offered = server;
+      offered = on;
     },
     on: resolversTaken(answered, (name: string, callback: AnyCallback) => {
       const procedureKind = descriptorOf(name)?.procedure.procedureKind;

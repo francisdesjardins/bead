@@ -1728,7 +1728,7 @@ src/http/http-server.ts HTTPServer
 src/http/http-server.ts IHTTPServerOptions
   interface IHTTPServerOptions<Data = unknown> extends IFacadeServerOptions<Data>
     transport?: Omit<IHTTPTransportServerOptions, 'maximumBodyBytes'> | undefined
-    sessions?: ServerSessionsGiven<Data> | undefined
+    sessions?: | NonNullable<IServerLayers<never, Data>['sessions']> | NonNullable<IServerOptions['sessions']> | undefined
     credentials?: ICredentials | undefined
     intake?: IntakeLimitsOptions | undefined
     limits?: RouterLimitsOptions | undefined
@@ -3865,7 +3865,7 @@ src/websocket/websocket-client.ts createWebSocketClient
 src/websocket/websocket-server.ts IWebSocketServerOptions
   interface IWebSocketServerOptions<Data = unknown> extends IFacadeServerOptions<Data>
     transport?: | (Omit<IWebSocketTransportServerOptions, 'binaryType'> & {binaryType?: 'arraybuffer' | 'nodebuffer' | undefined}) | undefined
-    sessions?: ServerSessionsGiven<Data> | undefined
+    sessions?: | NonNullable<IServerLayers<never, Data>['sessions']> | NonNullable<IServerOptions['sessions']> | undefined
     credentials?: ICredentials | undefined
     intake?: IntakeLimitsOptions | undefined
     limits?: RouterLimitsOptions | undefined
@@ -3909,7 +3909,7 @@ src/worker/worker-client.ts createWorkerClient
 src/worker/worker-server.ts IWorkerServerOptions
   interface IWorkerServerOptions<Data = unknown> extends IFacadeServerOptions<Data>
     transport: IWorkerTransportServerOptions
-    sessions?: ServerSessionsGiven<Data> | undefined
+    sessions?: | NonNullable<IServerLayers<never, Data>['sessions']> | NonNullable<IServerOptions['sessions']> | undefined
     credentials?: ICredentials | undefined
     intake?: IntakeLimitsOptions | undefined
     limits?: RouterLimitsOptions | undefined
