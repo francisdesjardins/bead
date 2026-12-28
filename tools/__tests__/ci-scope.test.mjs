@@ -21,6 +21,7 @@ import {
   ROOT,
   RULES,
   ruleOf,
+  rulesOf,
   runSteps,
   QUIET_TAIL,
   stepsOf,
@@ -568,6 +569,7 @@ const CASES = [
     ['protovalidate-differential'],
   ],
   ['implementations/dotnet/tools/Hello.External/packages.lock.json', ['examples']],
+  ['implementations/dotnet/README.md', ['commits', 'dotnet']],
   ['implementations/dotnet/tools/Bead.Benchmarks/Program.cs', ['dotnet']],
   [
     'implementations/dotnet/tests/Shared/Vectors.cs',
@@ -633,8 +635,8 @@ describe('the rules', () => {
 
   test('each rule has a case', () => {
     const covered = new Set(
-      CASES.map(([path]) => {
-        return ruleOf(path);
+      CASES.flatMap(([path]) => {
+        return rulesOf(path);
       })
     );
     for (const rule of RULES) {
@@ -684,15 +686,10 @@ describe('the rules', () => {
       areasOf([
         'CHANGELOG.md',
         'CLAUDE.md',
-        'README.md',
         'docs/building.md',
         'docs/decisions/README.md',
         'docs/guides/getting-started.md',
         'docs/maintaining.md',
-        'builder/README.md',
-        'implementations/dotnet/README.md',
-        'implementations/rust/README.md',
-        'examples/hello/README.md',
       ]),
       ['commits']
     );
@@ -720,6 +717,16 @@ describe('the rules', () => {
     assert.deepEqual(areasOf(paths), ['playwright', 'typescript', 'builder', 'commits']);
     const runtime = 'implementations/typescript/src/router/router.ts';
     assert.deepEqual(areasOf([...paths, runtime]), areasOf([runtime]));
+  });
+
+  test('each README with C# blocks reaches the .NET job', () => {
+    for (const path of [
+      'builder/README.md',
+      'examples/hello/README.md',
+      'implementations/dotnet/README.md',
+    ]) {
+      assert.ok(areasOf([path]).includes('dotnet'), path);
+    }
   });
 
   test('--explain reads a file list and prints each path, its areas and its reason', () => {
