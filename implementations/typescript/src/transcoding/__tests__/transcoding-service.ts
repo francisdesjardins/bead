@@ -66,6 +66,10 @@ export const startTranscoding = async (
     {
       credentials: {
         verify: (carried) => {
+          if (carried === 'Bearer reader') {
+            return { id: 'reader' };
+          }
+
           return carried === GOOD_CREDENTIAL ? { id: SESSION } : undefined;
         },
       },
@@ -73,7 +77,18 @@ export const startTranscoding = async (
   );
   const counts = { cancelled: 0, hanging: 0, reported: 0, requires: 0 };
   const refused: string[] = [];
-  const service = new TranscodingServer();
+  const service = new TranscodingServer({
+    admissions: {
+      writer: {
+        admits: ({ session }) => {
+          const identifier = session?.identifier;
+
+          return identifier !== undefined && 'id' in identifier && identifier.id === SESSION;
+        },
+        detail: 'writers alone',
+      },
+    },
+  });
   // * the notifications the server sent, by connection, and the cancels it received, heard on its
   // router's trace: a subscription ended by its service's failure drops what its queue still holds
   // (spec 11.7), so `ticks` ends its own once its notifications left, or its client cancelled it

@@ -259,7 +259,17 @@ hook's refusal is never `SESSION_REQUIRED`, as the interop's `denied` conversati
 call in no session. A client side is given no hooks, so a command admitted by a hook is refused as
 its resolver is registered there.
 
-_Conformance:_ none moves; `denied` and `whoami` pin a hook's refusal and a session's already.
+**An admission may hold several rules, `allOf`, two at least, each `session` or a hook, each once.**
+They are asked in the order written, in one turn, on the session the call resolved to. The first that
+refuses answers, with its own code and its own detail; one that throws answers `PROCEDURE_FAILED`; and
+no rule after either is asked. The service layer composes the rules into one admission as the service
+is offered, so a `beforeRequest` and a relay's `beforeRoute` stay one admission each, and the router
+asks one as it asks any. A resolver written by hand composes its own. What a `.proto` writes, and the
+rounds the shape met, are
+[0022](0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md)'s.
+
+_Conformance:_ `denied` and `whoami` pin a hook's refusal and a session's; `guarded` and `barred` pin an
+admission of several rules, its order and its first refusal.
 _Matrix:_ the feature row "The service layer".
 
 **4. The failure catalogue.**
@@ -466,6 +476,7 @@ _Conformance:_ none. _Matrix:_ none; `Connect` outside `IClient` is a type's sha
   `IClient<TTransport>` and `ClientExtensions.Connect` on the C# side and by `Client<T>` on the Rust
   side
   ([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md));
+  13 since a procedure may be admitted by several rules;
   and 5 beside it,
   `GENERATED_CODE_SUPPORTS_VERSION_5` of `./transcoding` and
   `GeneratedCode.SupportsVersion5`, for an output that writes a route table, which names the
@@ -684,11 +695,16 @@ payload is, are
 **A rule says who may call a procedure, and a hook is data.**
 
 ```ts
-/** Who may call a procedure: every call, a call with a session, or a hook the server is given by name. */
+/** Who may call a procedure: every call, a call with a session, a hook the server is given by name, or several of the last two. */
 export type AdmissionRule<Hook extends string = string> =
   | 'none'
+  | ListedAdmissionRule<Hook>
+  | { readonly allOf: readonly ListedAdmissionRule<Hook>[]; readonly hook?: undefined };
+
+/** One rule of an admission of several: a call with a session, or a hook by its name. */
+export type ListedAdmissionRule<Hook extends string = string> =
   | 'session'
-  | { readonly hook: Hook };
+  | { readonly allOf?: undefined; readonly hook: Hook };
 
 /** A hook: whether a call may reach its resolver, on its header and its call's session, present or not. */
 export interface IAdmissionHook<Handle extends string = ConnectionHandle> {
@@ -700,14 +716,26 @@ export interface IAdmissionHook<Handle extends string = ConnectionHandle> {
 ```
 
 ```csharp
-/// <summary>Who may call a procedure: every call, a call with a session, or a hook given by name.</summary>
+/// <summary>Who may call a procedure: every call, a call with a session, a hook given by name, or several.</summary>
 public sealed record AdmissionRule
 {
     public static AdmissionRule None { get; }
     public static AdmissionRule Session { get; }
     public static AdmissionRule Hook(string name);
+    public static AdmissionRule AllOf(IReadOnlyList<ListedAdmissionRule> rules);
 
     /// <summary>The hook's name, for a hook's rule; none for the others.</summary>
+    public string? HookName { get; }
+
+    /// <summary>The rules of an admission of several, in the order they are asked; empty for the others.</summary>
+    public IReadOnlyList<ListedAdmissionRule> Rules { get; }
+}
+
+/// <summary>One rule of an admission of several: a call with a session, or a hook given by name.</summary>
+public sealed record ListedAdmissionRule
+{
+    public static ListedAdmissionRule Session { get; }
+    public static ListedAdmissionRule Hook(string name);
     public string? HookName { get; }
 }
 
@@ -721,7 +749,10 @@ public sealed record AdmissionHook
 
 As the service is offered, `none` gives no `beforeRequest`; `session` the side's `requireSession`;
 and a hook a `beforeRequest` of its `admits` whose refusal is the router's own `ACCESS_DENIED`, with
-the hook's detail, built once. A hook a procedure names that the options lack, a hook the options
+the hook's detail, built once; and an `allOf` one that asks each of its rules' in turn. A list of fewer
+than two rules, or one that holds a rule twice, is refused as the descriptor is made, and on the
+TypeScript side, where a descriptor may be written whole, as the service layer is given it: a list with
+nothing in it never opens a procedure. A hook a procedure names that the options lack, a hook the options
 give that no procedure names, and one that is no hook, are refused as the service layer is built: a
 `ProgrammerError`, an `ArgumentException`.
 
@@ -1716,17 +1747,21 @@ server transport that needs neither `createServer` nor `WebSocketServer`; 12 for
 transport and connected through itself: on the C# side `IClient<TTransport>`, which
 `Client<TTransport>` implements, and `ClientExtensions.Connect`; on the Rust side `Client<T>` and its
 `connect`
-([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)).
+([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md));
+13 for an admission of several rules, `allOf` on the TypeScript side, `AdmissionRule.AllOf` and
+`AdmissionRule::AllOf` with `ListedAdmissionRule` on the C# and Rust sides, which an older runtime does
+not compile.
 
 A service's file names 11 on the TypeScript and C# sides, and 12 on the Rust side, whose client class
-takes a `Client<T>`. The wiring names 11 on the TypeScript side, and 12 on the C# and Rust sides. On
+takes a `Client<T>`; on every side it names 13 where a procedure it writes is admitted by several
+rules, and a cut without one keeps the lower number. The wiring names 11 on the TypeScript side, and 12 on the C# and Rust sides. On
 every side the file of the procedures a server's transports take names 8, and a route table 5. A
 number is every side's, so the TypeScript runtime holds 12, though no generated TypeScript file names it.
 The Rust runtime does not hold 11: a wiring written under it connects its client in a way the runtime
 no longer has. An older constant stays while the runtime still serves the
 code that names it: before 1.0.0, it goes once the code that names it no longer conforms through the
 runtime, and from 1.0.0 it stays for the whole major. The TypeScript and C# runtimes hold 5, 8,
-11 and 12, and the Rust runtime 8 and 12, and 5 under its core's feature `gateway`: a route
+11, 12 and 13, and the Rust runtime 8, 12 and 13, and 5 under its core's feature `gateway`: a route
 table calls no codec, and a list of procedures is data. They hold none of the others: code
 that names 6, 7, 9 or 10
 makes a call in two, or names a type, a function or an option that is gone; code that names 4 judges

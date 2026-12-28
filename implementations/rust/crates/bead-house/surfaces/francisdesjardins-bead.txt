@@ -264,6 +264,7 @@ crate
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_5 #[cfg(feature = "gateway")]
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_8
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_12
+  use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_13
   use service::identity::DeclarationWay
   use service::identity::Deprecation
   use service::identity::IdentityRefusal
@@ -314,6 +315,7 @@ crate
   use service::Descriptor
   use service::DescriptorInit
   use service::FailureCatalogue
+  use service::ListedAdmissionRule
   use service::ListedFailure
   use service::NotifyingDescriptor
   use service::ServiceClient
@@ -1677,6 +1679,7 @@ crate::router::core
   struct AdmissionRefusal #[non_exhaustive]
     pub failure: Failure
     pub by: Option<String>
+    pub hook: Option<String>
     fn new(failure: Failure) -> Self
     derives Clone, Debug
   type AdmitFn = Arc<dyn Fn(&AdmissionRequest) -> Result<Option<AdmissionRefusal>, ResolverError> + Send + Sync>
@@ -1932,6 +1935,7 @@ crate::router::types
     pub stage: AccessRefusalStage
     pub code: u16
     pub reason: Option<String>
+    pub hook: Option<String>
     pub credential_scheme: Option<CredentialScheme>
     pub service_id: u16
     pub procedure_id: u16
@@ -2260,6 +2264,11 @@ crate::service
     None
     Session
     Hook(&'static str)
+    AllOf(&'static [ListedAdmissionRule])
+    derives Clone, Copy, Debug, Eq, PartialEq
+  enum ListedAdmissionRule #[non_exhaustive]
+    Session
+    Hook(&'static str)
     derives Clone, Copy, Debug, Eq, PartialEq
   struct DescriptorInit<Req: PayloadCodec, Res: PayloadCodec>
     pub procedure: Procedure
@@ -2334,6 +2343,7 @@ crate::service::generated_code
   const GENERATED_CODE_SUPPORTS_VERSION_5: bool
   const GENERATED_CODE_SUPPORTS_VERSION_8: bool
   const GENERATED_CODE_SUPPORTS_VERSION_12: bool
+  const GENERATED_CODE_SUPPORTS_VERSION_13: bool
 crate::service::identity
   enum IdentityRefusal #[non_exhaustive]
     OutOfItsRange

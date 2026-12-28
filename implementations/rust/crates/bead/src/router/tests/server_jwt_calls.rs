@@ -805,6 +805,7 @@ async fn answers_session_required_from_the_admission_of_a_resolver_registered_on
                         )
                         .saying("sign in first"),
                         by: None,
+                        hook: None,
                     }))
                 })),
                 maximum_payload_bytes: None,

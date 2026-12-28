@@ -17,7 +17,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file bead/options.proto.
  */
 export const file_bead_options: GenFile = /*@__PURE__*/
-  fileDesc("ChJiZWFkL29wdGlvbnMucHJvdG8SBGJlYWQidAoERmlsZRIiCglhZG1pc3Npb24YASABKAsyDy5iZWFkLkFkbWlzc2lvbhIoChFyZXNlcnZlZF9zZXJ2aWNlcxgCIAMoCzINLmJlYWQuSWRSYW5nZRIeChZyZXNlcnZlZF9zZXJ2aWNlX25hbWVzGAMgAygJIrcBCgdTZXJ2aWNlEgoKAmlkGAEgASgNEhAKCHJldmlzaW9uGAIgASgNEiIKCWFkbWlzc2lvbhgDIAEoCzIPLmJlYWQuQWRtaXNzaW9uEhAKCGZhaWx1cmVzGAQgASgJEhsKE2RlcHJlY2F0aW9uX21lc3NhZ2UYBSABKAkSIwoMcmVzZXJ2ZWRfaWRzGAYgAygLMg0uYmVhZC5JZFJhbmdlEhYKDnJlc2VydmVkX25hbWVzGAcgAygJIuEBCglQcm9jZWR1cmUSCgoCaWQYASABKA0SIgoIbm90aWZpZXMYAiABKAsyDi5iZWFkLk5vdGlmaWVzSAASIAoHY29tbWFuZBgDIAEoCzINLmJlYWQuQ29tbWFuZEgAEiIKCWFkbWlzc2lvbhgEIAEoCzIPLmJlYWQuQWRtaXNzaW9uEh0KFW1heGltdW1fcGF5bG9hZF9ieXRlcxgFIAEoDRIbChNkZXByZWNhdGlvbl9tZXNzYWdlGAYgASgJEhAKCGZhaWx1cmVzGAcgAygJQhAKDnByb2NlZHVyZV9raW5kIhsKCE5vdGlmaWVzEg8KB21lc3NhZ2UYASABKAkiCQoHQ29tbWFuZCKIAQoJQWRtaXNzaW9uEiQKBG5vbmUYASABKAsyFC5iZWFkLkFkbWlzc2lvbi5Ob25lSAASKgoHc2Vzc2lvbhgCIAEoCzIXLmJlYWQuQWRtaXNzaW9uLlNlc3Npb25IABIOCgRob29rGAMgASgJSAAaBgoETm9uZRoJCgdTZXNzaW9uQgYKBHJ1bGUiJgoHSWRSYW5nZRINCgVmaXJzdBgBIAEoDRIMCgRsYXN0GAIgASgNIhMKA1JhdxIMCgRkYXRhGAEgASgMIhQKBFRleHQSDAoEdGV4dBgBIAEoCSIUCgRKc29uEgwKBGpzb24YASABKAk6PgoEZmlsZRIcLmdvb2dsZS5wcm90b2J1Zi5GaWxlT3B0aW9ucxiEyQMgASgLMgouYmVhZC5GaWxlUgRmaWxlOkoKB3NlcnZpY2USHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYhMkDIAEoCzINLmJlYWQuU2VydmljZVIHc2VydmljZTpPCglwcm9jZWR1cmUSHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxiEyQMgASgLMg8uYmVhZC5Qcm9jZWR1cmVSCXByb2NlZHVyZUIQqgINQmVhZC5Qcm90b2J1ZmIGcHJvdG8z", [file_google_protobuf_descriptor]);
+  fileDesc("ChJiZWFkL29wdGlvbnMucHJvdG8SBGJlYWQidAoERmlsZRIiCglhZG1pc3Npb24YASABKAsyDy5iZWFkLkFkbWlzc2lvbhIoChFyZXNlcnZlZF9zZXJ2aWNlcxgCIAMoCzINLmJlYWQuSWRSYW5nZRIeChZyZXNlcnZlZF9zZXJ2aWNlX25hbWVzGAMgAygJIrcBCgdTZXJ2aWNlEgoKAmlkGAEgASgNEhAKCHJldmlzaW9uGAIgASgNEiIKCWFkbWlzc2lvbhgDIAEoCzIPLmJlYWQuQWRtaXNzaW9uEhAKCGZhaWx1cmVzGAQgASgJEhsKE2RlcHJlY2F0aW9uX21lc3NhZ2UYBSABKAkSIwoMcmVzZXJ2ZWRfaWRzGAYgAygLMg0uYmVhZC5JZFJhbmdlEhYKDnJlc2VydmVkX25hbWVzGAcgAygJIuEBCglQcm9jZWR1cmUSCgoCaWQYASABKA0SIgoIbm90aWZpZXMYAiABKAsyDi5iZWFkLk5vdGlmaWVzSAASIAoHY29tbWFuZBgDIAEoCzINLmJlYWQuQ29tbWFuZEgAEiIKCWFkbWlzc2lvbhgEIAEoCzIPLmJlYWQuQWRtaXNzaW9uEh0KFW1heGltdW1fcGF5bG9hZF9ieXRlcxgFIAEoDRIbChNkZXByZWNhdGlvbl9tZXNzYWdlGAYgASgJEhAKCGZhaWx1cmVzGAcgAygJQhAKDnByb2NlZHVyZV9raW5kIhsKCE5vdGlmaWVzEg8KB21lc3NhZ2UYASABKAkiCQoHQ29tbWFuZCKxAgoJQWRtaXNzaW9uEiQKBG5vbmUYASABKAsyFC5iZWFkLkFkbWlzc2lvbi5Ob25lSAASKgoHc2Vzc2lvbhgCIAEoCzIXLmJlYWQuQWRtaXNzaW9uLlNlc3Npb25IABIOCgRob29rGAMgASgJSAASJwoGYWxsX29mGAQgASgLMhUuYmVhZC5BZG1pc3Npb24uQWxsT2ZIABoGCgROb25lGgkKB1Nlc3Npb24afgoFQWxsT2YSKQoFcnVsZXMYASADKAsyGi5iZWFkLkFkbWlzc2lvbi5BbGxPZi5SdWxlGkoKBFJ1bGUSKgoHc2Vzc2lvbhgBIAEoCzIXLmJlYWQuQWRtaXNzaW9uLlNlc3Npb25IABIOCgRob29rGAIgASgJSABCBgoEcnVsZUIGCgRydWxlIiYKB0lkUmFuZ2USDQoFZmlyc3QYASABKA0SDAoEbGFzdBgCIAEoDSITCgNSYXcSDAoEZGF0YRgBIAEoDCIUCgRUZXh0EgwKBHRleHQYASABKAkiFAoESnNvbhIMCgRqc29uGAEgASgJOj4KBGZpbGUSHC5nb29nbGUucHJvdG9idWYuRmlsZU9wdGlvbnMYhMkDIAEoCzIKLmJlYWQuRmlsZVIEZmlsZTpKCgdzZXJ2aWNlEh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGITJAyABKAsyDS5iZWFkLlNlcnZpY2VSB3NlcnZpY2U6TwoJcHJvY2VkdXJlEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYhMkDIAEoCzIPLmJlYWQuUHJvY2VkdXJlUglwcm9jZWR1cmVCEKoCDUJlYWQuUHJvdG9idWZiBnByb3RvMw", [file_google_protobuf_descriptor]);
 
 /**
  * What a file's services admit when they say nothing, and the service ids and names its package
@@ -216,13 +216,13 @@ export const CommandSchema: GenMessage<Command> = /*@__PURE__*/
 
 /**
  * Who may call a procedure, decided on the call's session before its payload is read (spec 9.2,
- * step 5.3).
+ * step 6).
  *
  * @generated from message bead.Admission
  */
 export type Admission = Message<"bead.Admission"> & {
   /**
-   * ! One of the three: an admission that states none is refused (ADMISSION_EMPTY)
+   * ! One of the four: an admission that states none is refused (ADMISSION_EMPTY)
    *
    * @generated from oneof bead.Admission.rule
    */
@@ -247,6 +247,12 @@ export type Admission = Message<"bead.Admission"> & {
      */
     value: string;
     case: "hook";
+  } | {
+    /**
+     * @generated from field: bead.Admission.AllOf all_of = 4;
+     */
+    value: Admission_AllOf;
+    case: "allOf";
   } | { case: undefined; value?: undefined };
 };
 
@@ -286,6 +292,57 @@ export type Admission_Session = Message<"bead.Admission.Session"> & {
  */
 export const Admission_SessionSchema: GenMessage<Admission_Session> = /*@__PURE__*/
   messageDesc(file_bead_options, 5, 1);
+
+/**
+ * Several rules, each of which must admit the call: asked in the order written, the first that
+ * refuses answers, and none after it is asked.
+ *
+ * @generated from message bead.Admission.AllOf
+ */
+export type Admission_AllOf = Message<"bead.Admission.AllOf"> & {
+  /**
+   * @generated from field: repeated bead.Admission.AllOf.Rule rules = 1;
+   */
+  rules: Admission_AllOf_Rule[];
+};
+
+/**
+ * Describes the message bead.Admission.AllOf.
+ * Use `create(Admission_AllOfSchema)` to create a new message.
+ */
+export const Admission_AllOfSchema: GenMessage<Admission_AllOf> = /*@__PURE__*/
+  messageDesc(file_bead_options, 5, 2);
+
+/**
+ * One rule of several: never `none`, nor several again.
+ *
+ * @generated from message bead.Admission.AllOf.Rule
+ */
+export type Admission_AllOf_Rule = Message<"bead.Admission.AllOf.Rule"> & {
+  /**
+   * @generated from oneof bead.Admission.AllOf.Rule.rule
+   */
+  rule: {
+    /**
+     * @generated from field: bead.Admission.Session session = 1;
+     */
+    value: Admission_Session;
+    case: "session";
+  } | {
+    /**
+     * @generated from field: string hook = 2;
+     */
+    value: string;
+    case: "hook";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message bead.Admission.AllOf.Rule.
+ * Use `create(Admission_AllOf_RuleSchema)` to create a new message.
+ */
+export const Admission_AllOf_RuleSchema: GenMessage<Admission_AllOf_Rule> = /*@__PURE__*/
+  messageDesc(file_bead_options, 5, 2, 0);
 
 /**
  * Ids from first to last, both included; last is first when 0.

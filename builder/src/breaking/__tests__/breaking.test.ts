@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 
 import { hasError, type IDiagnostic, InputError } from '../../diagnostics.ts';
-import { Category, Severity } from '../../rules.ts';
+import { Category, type IRule, Level, RULES, Severity } from '../../rules.ts';
 import { breaking, waiversOf } from '../breaking.ts';
 
 const INTEROP = fileURLToPath(new URL('../../../../spec/interop-blueprint.json', import.meta.url));
@@ -44,7 +44,7 @@ const swapped = (text: string): string => {
     .replace('"procedureName": "fail"', '"procedureName": "FAIL"')
     .replace('"procedureName": "tick"', '"procedureName": "fail"')
     .replace('"procedureName": "FAIL"', '"procedureName": "tick"')
-    .replace('"serviceRevision": 2', '"serviceRevision": 3');
+    .replace('"serviceRevision": 3', '"serviceRevision": 4');
 };
 
 // each finding as its rule, then its subject or its pointer
@@ -121,6 +121,15 @@ test("a bare waiver of a breaking rule is refused, naming its subject's form: it
     }).toThrow(
       `--except ${given}: waives every finding of ${given}, a later change's too: name its subject, ${form}`
     );
+  }
+
+  // * every breaking rule of a category, a rule added since among them
+  for (const [rule, { level, category }] of Object.entries(RULES) as [string, IRule][]) {
+    if (level === Level.BREAKING && category !== undefined) {
+      expect(() => {
+        return waiversOf([rule], { category: Category.API });
+      }, rule).toThrow(`name its subject, ${rule}@`);
+    }
   }
 
   // * a warning of check's finds no subject, and is waived by its name
@@ -221,14 +230,14 @@ test("a subject of another kind than the rule's is refused, exit 2", () => {
 
 test("a reserved range is waived by the earlier's range, whatever part the current released", () => {
   const earlier = blueprintWith('earlier.json', (value) => {
-    value.services[0]?.reserved.procedureIds.push({ first: 20, last: 22 });
+    value.services[0]?.reserved.procedureIds.push({ first: 30, last: 32 });
   });
 
   // * one id of the range released, then the other end: the finding's subject is the earlier's
   // range both times, so the waiver written for the first stands for the second
   for (const [name, kept] of [
-    ['narrowed.json', { first: 20, last: 21 }],
-    ['other-end.json', { first: 21, last: 22 }],
+    ['narrowed.json', { first: 30, last: 31 }],
+    ['other-end.json', { first: 31, last: 32 }],
   ] as const) {
     const current = blueprintWith(name, (value) => {
       value.services[0]?.reserved.procedureIds.push(kept);
@@ -241,18 +250,18 @@ test("a reserved range is waived by the earlier's range, whatever part the curre
     };
 
     expect(runWith([]), name).toEqual([
-      'RESERVED_NO_DELETE service:1/procedure:20-22',
+      'RESERVED_NO_DELETE service:1/procedure:30-32',
       'SERVICE_REVISION service:1',
     ]);
     expect(
-      runWith(['RESERVED_NO_DELETE@service:1/procedure:20-22', 'SERVICE_REVISION@service:1']),
+      runWith(['RESERVED_NO_DELETE@service:1/procedure:30-32', 'SERVICE_REVISION@service:1']),
       name
     ).toEqual([]);
   }
 });
 
 test("a deletion's subject is the earlier's", () => {
-  // * procedure 19, the earlier's last, gone: no place in the current holds it, its subject does
+  // * procedure 21, the earlier's last, gone: no place in the current holds it, its subject does
   const current = blueprintWith('deleted.json', (value) => {
     value.services[0]?.procedures.pop();
   });
@@ -263,7 +272,7 @@ test("a deletion's subject is the earlier's", () => {
     return diagnostic.rule === 'PROCEDURE_NO_DELETE';
   });
 
-  expect(deleted?.subject).toBe('service:1/procedure:19');
+  expect(deleted?.subject).toBe('service:1/procedure:21');
   expect(deleted?.pointer).toBe('/services/0/reserved/procedureIds');
 });
 
@@ -339,7 +348,7 @@ test('--except WAIVER_UNUSED is refused', () => {
 });
 
 test('a deletion waived, then the release compared with itself, is WAIVER_UNUSED, a warning, never exit 2', () => {
-  // * the waiver a release's cycle carried: procedure 19, deprecated, taken out and its id and name
+  // * the waiver a release's cycle carried: procedure 21, deprecated, taken out and its id and name
   // reserved, which API finds; then, on the release's own commit, the release against itself, where
   // the waiver waives nothing and is said, never refused
   const earlier = blueprintWith('deprecated.json', (value) => {
@@ -353,14 +362,14 @@ test('a deletion waived, then the release compared with itself, is WAIVER_UNUSED
     const [service] = value.services;
 
     service?.procedures.pop();
-    service?.reserved.procedureIds.push({ first: 19, last: 19 });
-    service?.reserved.procedureNames.push('checked');
+    service?.reserved.procedureIds.push({ first: 21, last: 21 });
+    service?.reserved.procedureNames.push('barred');
 
     if (service !== undefined) {
       service.serviceRevision += 1;
     }
   });
-  const except = ['PROCEDURE_NO_DELETE@service:1/procedure:19'];
+  const except = ['PROCEDURE_NO_DELETE@service:1/procedure:21'];
 
   expect(
     breaking({ blueprint: current }, { against: earlier, category: Category.API, except })
@@ -378,6 +387,6 @@ test('a deletion waived, then the release compared with itself, is WAIVER_UNUSED
     })
   ).toEqual(['WAIVER_UNUSED warning']);
   expect(again[0]?.message).toBe(
-    '--except PROCEDURE_NO_DELETE@service:1/procedure:19 waived nothing: take it out'
+    '--except PROCEDURE_NO_DELETE@service:1/procedure:21 waived nothing: take it out'
   );
 });

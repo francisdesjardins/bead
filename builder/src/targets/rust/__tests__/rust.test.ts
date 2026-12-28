@@ -1211,3 +1211,33 @@ test("an output whose bindings name Google's well-known types alone mounts no me
     );
   }
 });
+
+test('names the contract 13 where a procedure it writes holds an admission of several rules, and 11 otherwise, though its blueprint requires the feature', () => {
+  const serviceFileOf = (files: readonly IGeneratedFile[]): string => {
+    const file = files.find((each) => {
+      return each.content.includes('GENERATED_CODE_SUPPORTS_VERSION_');
+    });
+
+    return file?.content ?? '';
+  };
+  const blueprint = interop();
+  const files = rustTarget.generate(interopInput(blueprint), DEFAULTS);
+  const whole = serviceFileOf(files);
+
+  expect(whole).toContain('GENERATED_CODE_SUPPORTS_VERSION_13');
+  expect(whole).toContain(
+    '::bead::AdmissionRule::AllOf(&[::bead::ListedAdmissionRule::Session, ::bead::ListedAdmissionRule::Hook("known"), ::bead::ListedAdmissionRule::Hook("writer")])'
+  );
+  expect(whole.replaceAll(/\n\s*(?:\/\/\/|\*) /gu, ' ')).toContain(
+    'a call in a session, then one its hook `known` admits, then one its hook `writer` admits.'
+  );
+
+  // * the cut keeps `requires` whole, so the number is read off what it writes
+  const cut = cutOf(blueprint, { client: { procedures: [{ include: ['Interop/echo'] }] } });
+
+  expect(cut.blueprint.requires).toEqual(['admission-all-of']);
+
+  const echoAlone = rustTarget.generate({ ...interopInput(blueprint), cut }, DEFAULTS);
+
+  expect(serviceFileOf(echoAlone)).toContain('GENERATED_CODE_SUPPORTS_VERSION_12');
+});

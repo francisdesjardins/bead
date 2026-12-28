@@ -1,5 +1,31 @@
 {
+  "earlier": [
+    {
+      "op": "replace",
+      "path": "/services/0/procedures/20/admission",
+      "value": {
+        "allOf": [
+          "session",
+          {
+            "hook": "known"
+          }
+        ]
+      }
+    }
+  ],
   "current": [
+    {
+      "op": "replace",
+      "path": "/services/0/procedures/20/admission",
+      "value": {
+        "allOf": [
+          "session",
+          {
+            "hook": "known"
+          }
+        ]
+      }
+    },
     {
       "op": "replace",
       "path": "/services/0/procedures/4/admission",
@@ -10,7 +36,7 @@
     {
       "op": "replace",
       "path": "/services/0/serviceRevision",
-      "value": 3
+      "value": 4
     }
   ],
   "findings": [

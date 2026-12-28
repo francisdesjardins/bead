@@ -15,11 +15,15 @@ internal sealed class ServiceLink : IAsyncDisposable
     private readonly TaskCompletionSource<Exception> _reported = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     // a link whose routers count into the registry given, when given, not yet connected
-    private ServiceLink(MemoryTransportServer transport, MetricsRegistry? registry)
+    private ServiceLink(MetricsRegistry? registry, TaskScheduler? resolverScheduler)
     {
         _client = new MemoryTransportClient();
-        Transport = transport;
-        Server = new Server<string>(transport, new ServerOptions { MetricsRegistry = registry });
+        Transport = new MemoryTransportServer();
+        Server = new Server<string>(Transport, new ServerOptions
+        {
+            MetricsRegistry = registry,
+            ResolverScheduler = resolverScheduler,
+        });
         Client = new LinkedClient(new RouterClient(_client, new RouterClientOptions { MetricsRegistry = registry }));
         Server.Router.Error += (reason, _) =>
         {
@@ -58,11 +62,11 @@ internal sealed class ServiceLink : IAsyncDisposable
 
     /// <summary>
     /// A link whose routers count into <paramref name="registry"/>, when given: its server's
-    /// transport started, and its client connected.
+    /// transport started, and its client connected. A resolver scheduler can order dispatch against teardown.
     /// </summary>
-    public static async Task<ServiceLink> Open(MetricsRegistry? registry = null)
+    public static async Task<ServiceLink> Open(MetricsRegistry? registry = null, TaskScheduler? resolverScheduler = null)
     {
-        var link = new ServiceLink(new MemoryTransportServer(), registry);
+        var link = new ServiceLink(registry, resolverScheduler);
 
         await link.Transport.Start();
         await link._client.Connect(new MemoryTransportClientConnectOptions { Server = link.Transport });

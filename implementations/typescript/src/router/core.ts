@@ -8,7 +8,7 @@ import { mergeGauges } from '../transport/gauges';
 import { noop } from '../runtime/noop';
 import type { Data, ITransportMessage } from '../transport/types';
 import { writtenOf } from '../runtime/written-of';
-import { admissionNameOf } from '../credentials/admission';
+import { toldOfAdmission } from '../credentials/admission';
 import { createAnsweringCalls } from './answering-calls';
 import { credentialSchemesDetailOf, handedHeaderOf } from '../credentials/call-session';
 import { CredentialScheme, EnvelopeKind, EnvelopeLayout } from '../envelope/constants';
@@ -863,9 +863,15 @@ export const createRouterCore = <Handle extends string>(
     { connectionHandle, header }: IDispatched<Handle>,
     {
       code,
+      hook,
       reason,
       stage,
-    }: { code: number; reason?: string | undefined; stage: AccessRefusalStage }
+    }: {
+      code: number;
+      hook?: string | undefined;
+      reason?: string | undefined;
+      stage: AccessRefusalStage;
+    }
   ): void => {
     if (port.tellRefusal === undefined || port.isTellingRefusals?.() !== true) {
       return;
@@ -880,6 +886,7 @@ export const createRouterCore = <Handle extends string>(
       connectionHandle,
       ...(credential === undefined ? {} : { credentialScheme: credential.scheme }),
       ...(destinationId === undefined ? {} : { destinationId }),
+      ...(hook === undefined ? {} : { hook }),
       ...(from === undefined ? {} : { port: from }),
       procedureId,
       ...(reason === undefined ? {} : { reason }),
@@ -1007,13 +1014,13 @@ export const createRouterCore = <Handle extends string>(
       : { ...failures.accessDenied, detail: refusal.detail };
   };
 
-  // what refuses a request before its payload is read — or comes: its resolver's admission, on its
-  // header, told when it is the admission's own, by the name of the one Bead gives that refused it;
-  // one that throws refuses it as failed, and is reported, never told
+  // what refuses a request before its payload is read, or comes: its resolver's admission, on its
+  // header, told as `toldOfAdmission` names it; one that throws refuses it as failed, and is
+  // reported, never told
   const refusalOf = (
     resolver: IRequestHandler<Handle>,
     request: IAdmissionRequest<Handle>
-  ): { failure: IFailure; told?: { reason: string | undefined } } | undefined => {
+  ): { failure: IFailure; told?: { hook?: string; reason?: string } } | undefined => {
     let refusal: IFailure | undefined;
 
     try {
@@ -1033,7 +1040,7 @@ export const createRouterCore = <Handle extends string>(
       return undefined;
     }
 
-    const told = isAdmissionCode(refusal) ? { reason: admissionNameOf(request.header) } : undefined;
+    const told = isAdmissionCode(refusal) ? toldOfAdmission(request.header) : undefined;
 
     return { failure: answeredOf(refusal, request), ...(told === undefined ? {} : { told }) };
   };
@@ -1161,7 +1168,7 @@ export const createRouterCore = <Handle extends string>(
       refuse(failure, dispatched);
 
       if (told !== undefined) {
-        tellRefused(dispatched, { code: failure.code, reason: told.reason, stage: 'admission' });
+        tellRefused(dispatched, { code: failure.code, ...told, stage: 'admission' });
       }
 
       return undefined;

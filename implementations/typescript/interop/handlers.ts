@@ -221,11 +221,29 @@ export const offerInterop = (
   // * the generated server's own body, over its procedures and `checked` with its rules
   const interop = createServiceServer<typeof INTEROP_PROCEDURES>(INTEROP_PROCEDURES, {
     admissions: {
+      known: {
+        admits: ({ session }) => {
+          const name = nameOf(session);
+
+          if (name === 'breaks') {
+            throw new Error('this admission breaks, on purpose');
+          }
+
+          return name === 'ada' || name === 'grace';
+        },
+        detail: 'this procedure knows nobody of that name',
+      },
       nobody: {
         admits: () => {
           return false;
         },
         detail: 'this procedure admits nobody',
+      },
+      writer: {
+        admits: ({ session }) => {
+          return nameOf(session) === 'ada';
+        },
+        detail: 'this procedure lets writers alone in',
       },
     },
   });
@@ -545,6 +563,15 @@ export const offerInterop = (
   // its rules took it before it came: an array of names, each of 1 to 3 characters
   interop.on('checked', (request, response) => {
     return response((namesOf(request.payload) ?? []).length);
+  });
+
+  interop.on('guarded', (request, response) => {
+    return response(request.payload);
+  });
+
+  // never reached: its first rule admits nobody
+  interop.on('barred', (_request, response) => {
+    return response(null);
   });
 
   interop.offer(server);

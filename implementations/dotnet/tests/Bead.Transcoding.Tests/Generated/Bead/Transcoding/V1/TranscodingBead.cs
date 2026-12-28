@@ -171,12 +171,12 @@ public sealed class TranscodingProcedures
             Result = global::Bead.Protobuf.ProtoCodecs.Of<global::Google.Protobuf.WellKnownTypes.Empty>(),
         });
 
-    /// <summary>Answers its call's session's identifier. Admits a call in a session.</summary>
+    /// <summary>Answers its call's session's identifier. Admits a call in a session, then one its hook <c>writer</c> admits.</summary>
     public static global::Bead.RequestProcedure<TranscodingProcedures, global::Google.Protobuf.WellKnownTypes.Empty, global::Bead.Transcoding.V1.WhoAmIResponse, global::Bead.NoFailure> WhoAmI { get; } = new(
         new global::Bead.Procedure { ServiceId = 1, ProcedureId = 16, ProcedureName = "whoAmI", ServiceRevision = 1 },
         new global::Bead.ProcedureBindings<global::Google.Protobuf.WellKnownTypes.Empty, global::Bead.Transcoding.V1.WhoAmIResponse>
         {
-            Admission = global::Bead.AdmissionRule.Session,
+            Admission = global::Bead.AdmissionRule.AllOf([global::Bead.ListedAdmissionRule.Session, global::Bead.ListedAdmissionRule.Hook("writer")]),
             Request = global::Bead.Protobuf.ProtoCodecs.Of<global::Google.Protobuf.WellKnownTypes.Empty>(),
             Result = global::Bead.Protobuf.ProtoCodecs.Of<global::Bead.Transcoding.V1.WhoAmIResponse>(),
         });
@@ -336,12 +336,18 @@ public static class TranscodingFailures
     }
 }
 
-/// <summary>The hooks of <c>bead.transcoding.v1.TranscodingService</c>: none, since no procedure names one.</summary>
+/// <summary>The hooks of <c>bead.transcoding.v1.TranscodingService</c>, each by the name its procedures give it: every one is required.</summary>
 public sealed class TranscodingAdmissions : global::Bead.IServiceAdmissions<TranscodingProcedures>
 {
+    /// <summary>The hook <c>writer</c>, which admits a call to <c>whoAmI</c>.</summary>
+    public required global::Bead.AdmissionHook Writer { get; init; }
+
     global::System.Collections.Generic.IReadOnlyDictionary<string, global::Bead.AdmissionHook> global::Bead.IServiceAdmissions<TranscodingProcedures>.ToDictionary()
     {
-        return new global::System.Collections.Generic.Dictionary<string, global::Bead.AdmissionHook>();
+        return new global::System.Collections.Generic.Dictionary<string, global::Bead.AdmissionHook>
+        {
+            ["writer"] = Writer,
+        };
     }
 }
 
@@ -489,21 +495,10 @@ public sealed class TranscodingServer
 {
     private readonly global::Bead.ServiceServer<TranscodingProcedures> _service;
 
-    /// <summary>The server side of <c>bead.transcoding.v1.TranscodingService</c>, whose procedures name no hook.</summary>
-    public TranscodingServer()
-        : this(new global::Bead.ServiceServer<TranscodingProcedures>(TranscodingProcedures.All))
-    {
-    }
-
-    /// <summary>The server side of <c>bead.transcoding.v1.TranscodingService</c>, given the layer's options, which name no hook.</summary>
+    /// <summary>The server side of <c>bead.transcoding.v1.TranscodingService</c>, given the layer's options, its hooks among them, required since a procedure names one: writer.</summary>
     public TranscodingServer(global::Bead.ServiceServerOptions<TranscodingProcedures> options)
-        : this(new global::Bead.ServiceServer<TranscodingProcedures>(TranscodingProcedures.All, options))
     {
-    }
-
-    private TranscodingServer(global::Bead.ServiceServer<TranscodingProcedures> service)
-    {
-        _service = service;
+        _service = new(TranscodingProcedures.All, options);
         Outbound = new TranscodingOutbound
         {
             Notify = NotifiersTo(global::Bead.Recipients.Every),
@@ -803,5 +798,5 @@ file static class RuledRules
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 file static class GeneratedCodeContract
 {
-    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;
+    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion13;
 }

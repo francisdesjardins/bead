@@ -23,6 +23,8 @@ import type { ITransportMessage } from '../../transport/types';
 import { bytesOf, readEnvelope } from '../../envelope/envelope';
 import { headerBytesOf } from '../../envelope/header';
 import { createPayloadPlacement } from '../payload-placement';
+import { requestOf as describeRequest } from '../../service/descriptors';
+import { createServiceServer } from '../../service/server';
 import { connectionSessionOf } from '../../credentials/call-session';
 import { toSessionToken } from '../../envelope/identifiers';
 import { createServiceManager, filterDebug } from '../../service/service-manager';
@@ -5766,6 +5768,77 @@ test.describe('createRouterServer, relaying', () => {
     expect(errors).toEqual([]);
     expect(router.destinations()).toEqual([
       { destinationId: 7, isClosed: false, label: 'the device' },
+    ]);
+  });
+
+  test("a relay returns the first refusal of a destination's ordered admission with its detail", async () => {
+    const transport = createMemoryTransportServer();
+    await using deviceServer = createServer({ transport });
+    await using outbound = createMemoryTransportClient();
+    using toDevice = createRouterClient(outbound);
+    const legA = createScriptedTransport();
+    const { deliver, sent } = legA;
+    using relay = createRouterServer(legA.transport, { relay: admitting });
+    const procedure = { ...echo, procedureId: 4, procedureName: 'edit' };
+    let admitWriter = false;
+    const service = createServiceServer(
+      {
+        edit: describeRequest({
+          procedure,
+          admission: { allOf: [{ hook: 'writer' }, 'session'] },
+          request: text,
+          result: text,
+          failures: {},
+        }),
+      },
+      {
+        admissions: {
+          writer: {
+            admits: () => {
+              return admitWriter;
+            },
+            detail: 'writers alone',
+          },
+        },
+      }
+    );
+
+    service.on('edit', () => {
+      throw new Error('a refused call reached its resolver');
+    });
+    service.offer(deviceServer);
+    await transport.start();
+    await outbound.connect({ server: transport });
+    legA.open(first);
+    relay.registerDestination(toDevice, { destinationId: 7, label: 'the device' });
+
+    deliver(first, requestOf(1, { destinationId: 7, procedure }));
+    await expect
+      .poll(() => {
+        return sent.length;
+      })
+      .toBe(1);
+    admitWriter = true;
+    deliver(first, requestOf(3, { destinationId: 7, procedure }));
+    await expect
+      .poll(() => {
+        return sent.length;
+      })
+      .toBe(2);
+
+    expect(answersOf(sent)).toEqual([
+      [first, 'failure', 1, ProtocolCode.ACCESS_DENIED],
+      [first, 'failure', 3, ProtocolCode.SESSION_REQUIRED],
+    ]);
+    expect(
+      sent.map(({ envelope }) => {
+        return envelope?.kind === EnvelopeKind.FAILURE
+          ? [envelope.failure.detail, envelope.failure.relays]
+          : undefined;
+      })
+    ).toEqual([
+      ['writers alone', 1],
+      ['the call runs in no session', 1],
     ]);
   });
 

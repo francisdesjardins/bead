@@ -1,0 +1,17 @@
+{
+  "patch": [
+    {
+      "op": "replace",
+      "path": "/services/0/procedures/8/admission",
+      "value": {
+        "hook": "nobody"
+      }
+    }
+  ],
+  "findings": [
+    {
+      "rule": "ADMISSION_HOOK_COMMAND",
+      "pointer": "/services/0/procedures/8/admission"
+    }
+  ]
+}

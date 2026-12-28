@@ -32,6 +32,7 @@ import { foundOf, localNameOf } from '../../descriptors.ts';
 import { InputError } from '../../diagnostics.ts';
 import {
   type IServiceEntry,
+  ADMISSION_ALL_OF_FEATURE,
   LEGACY_REQUIRED_FEATURE,
   VALIDATE_FEATURE,
 } from '../../model/blueprint.ts';
@@ -49,6 +50,7 @@ import {
   type ITargetInput,
   Messages,
   sourceNameOf,
+  serviceContractOf,
 } from '../target.ts';
 import {
   buffaMessagesOf,
@@ -167,13 +169,15 @@ const WIRING_ALLOW = [
   ')]',
 ];
 
-// the contract a package's file names, and the line that names it
-const CONTRACT = [
-  '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
-  'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;',
-];
-
 // helpers
+
+// the contract a package's file names, and the line that names it
+const contractOf = (services: readonly IServiceEntry[]): readonly string[] => {
+  return [
+    '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
+    `const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_${String(serviceContractOf(services, 12))};`,
+  ];
+};
 
 /**
  * Each message of the set, by its full name, as its path under `messages` names it, or
@@ -264,7 +268,7 @@ const fromDepth = (path: string, depth: number): string => {
 /** The Rust target: a module tree of each package's services beside Buffa's messages. */
 export const rustTarget: ITarget<IRustOptions> = Object.freeze({
   name: 'rust',
-  features: new Set([LEGACY_REQUIRED_FEATURE, VALIDATE_FEATURE]),
+  features: new Set([ADMISSION_ALL_OF_FEATURE, LEGACY_REQUIRED_FEATURE, VALIDATE_FEATURE]),
   http: true,
   wiring: new Set<TransportKind>(['websocket', 'http', 'mqtt']),
   generate: (input: ITargetInput, options: IRustOptions): readonly IGeneratedFile[] => {
@@ -392,7 +396,7 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
         }),
         ...validators.lines,
         '',
-        ...CONTRACT,
+        ...contractOf(services),
         '',
       ];
 

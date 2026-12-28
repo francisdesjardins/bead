@@ -16,9 +16,9 @@ use crate::service::manager::{
     RequestDependencies, RequestOptions, RequestResolverDependencies, ResolverCallback, Validate,
 };
 use crate::service::{
-    AdmissionHook, AdmissionRule, Descriptor, DescriptorInit, ListedFailure, NotifyingDescriptor,
-    ServiceClient, ServiceClientOptions, ServiceProcedure, ServiceServer, ServiceServerOptions,
-    command_of, failures_of, notifying_of, request_of,
+    AdmissionHook, AdmissionRule, Descriptor, DescriptorInit, ListedAdmissionRule, ListedFailure,
+    NotifyingDescriptor, ServiceClient, ServiceClientOptions, ServiceProcedure, ServiceServer,
+    ServiceServerOptions, command_of, failures_of, notifying_of, request_of,
 };
 use crate::testing::pair::{Pair, PairOptions, echo};
 use crate::testing::surface::Consumer;
@@ -461,7 +461,7 @@ async fn declares_each_resolver_and_requester_once_to_a_registry() {
     assert_eq!(declarations, ["requester clock", "requester guarded"]);
 }
 
-async fn call(
+pub(super) async fn call(
     pair: &Pair,
     (descriptor, payload): (&TextDescriptor, &str),
 ) -> Result<String, CallError> {
@@ -608,6 +608,27 @@ fn refuses_a_hook_the_options_lack_one_no_procedure_names_and_one_that_is_no_hoo
         .expect_err("an unnamed hook")
         .message(),
         "the hook quiet is given, and no procedure names it"
+    );
+    // and one of a list alike, its second rule among them
+    let edit = request_of(init(
+        (2, "edit"),
+        AdmissionRule::AllOf(&[
+            ListedAdmissionRule::Hook("loud"),
+            ListedAdmissionRule::Hook("writer"),
+        ]),
+    ))
+    .expect("edit");
+    assert_eq!(
+        ServiceServer::new(
+            vec![ServiceProcedure::from(&edit)],
+            &ServiceServerOptions {
+                admissions: Some(BTreeMap::from([("loud", loud())])),
+                ..ServiceServerOptions::default()
+            }
+        )
+        .expect_err("the second hook of a list missing")
+        .message(),
+        "edit is admitted by the hook writer, which the options do not give"
     );
     let consumer = Consumer::new();
     consumer.accepts("pub fn check(mut options: bead::ServiceServerOptions, hook: bead::AdmissionHook) { options.admissions = Some(std::collections::BTreeMap::from([(\"loud\", hook)])); }");

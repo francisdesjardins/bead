@@ -6,6 +6,7 @@
 
 // dependencies
 
+import { rulesOf } from './descriptors';
 import { resolversTaken } from './resolver-set';
 import { CALL_IN_NO_SESSION } from '../credentials/admission';
 import type { IClient } from '../client-types';
@@ -30,7 +31,7 @@ import type {
   ValueOf,
 } from './descriptors';
 import {
-  checkAddresses,
+  checkProcedures,
   type IJudgingOptions,
   judgingOf,
   listedResponseOf,
@@ -151,7 +152,7 @@ export const createServiceClient = <const S extends ServiceProcedures>(
   client: IClient,
   options: IServiceClientOptions<S> = {}
 ): IServiceClient<S> => {
-  checkAddresses(procedures);
+  checkProcedures(procedures);
 
   const { failFast, validates = false } = options;
   const windows: Readonly<Record<string, number | undefined>> = options.windows ?? {};
@@ -221,10 +222,12 @@ export const createServiceClient = <const S extends ServiceProcedures>(
 
       const { admission, procedure, request: requestCodec, result } = descriptor;
 
-      if (typeof admission === 'object') {
-        throw new ProgrammerError(
-          `${procedure.procedureName} is admitted by the hook ${admission.hook}, which a client side is given none of`
-        );
+      for (const rule of rulesOf(admission)) {
+        if (rule !== 'session') {
+          throw new ProgrammerError(
+            `${procedure.procedureName} is admitted by the hook ${rule.hook}, which a client side is given none of`
+          );
+        }
       }
 
       if (callbacks.has(name)) {

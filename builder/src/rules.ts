@@ -66,6 +66,7 @@ export const RULES = Object.freeze({
   SERVICE_SKIPPED: { level: Level.PROTO, severity: Severity.WARNING },
   STREAM_RESERVED: { level: Level.PROTO, severity: Severity.ERROR },
   ADMISSION_DEFAULT: { level: Level.PROTO, severity: Severity.ERROR },
+  ADMISSION_RULE_LEFT_OUT: { level: Level.PROTO, severity: Severity.WARNING },
   DEPRECATION_MESSAGE: { level: Level.PROTO, severity: Severity.ERROR },
   FAILURES_ENUM: { level: Level.PROTO, severity: Severity.ERROR },
   PAYLOAD_TYPE_FIELD: { level: Level.PROTO, severity: Severity.ERROR },
@@ -90,6 +91,7 @@ export const RULES = Object.freeze({
   HTTP_ANY: { level: Level.PROTO, severity: Severity.WARNING },
   // on both
   ADMISSION_EMPTY: { level: Level.BOTH, severity: Severity.ERROR },
+  ADMISSION_UNIQUE: { level: Level.BOTH, severity: Severity.ERROR },
   HTTP_RULE_TEMPLATE: { level: Level.BOTH, severity: Severity.ERROR },
   HTTP_RULE_COMMAND: { level: Level.BOTH, severity: Severity.ERROR },
   HTTP_BINDING_NATIVE: { level: Level.BOTH, severity: Severity.ERROR },
@@ -112,6 +114,7 @@ export const RULES = Object.freeze({
   PROCEDURE_ID_UNIQUE: { level: Level.BLUEPRINT, severity: Severity.ERROR },
   ID_RESERVED: { level: Level.BLUEPRINT, severity: Severity.ERROR },
   NAME_UNIQUE: { level: Level.BLUEPRINT, severity: Severity.ERROR },
+  ADMISSION_HOOK_COMMAND: { level: Level.BLUEPRINT, severity: Severity.ERROR },
   NAME_RESERVED: { level: Level.BLUEPRINT, severity: Severity.ERROR },
   ENCODING_FIT: { level: Level.BLUEPRINT, severity: Severity.ERROR },
   NOTIFICATION_MESSAGE: { level: Level.BOTH, severity: Severity.ERROR },
@@ -165,6 +168,11 @@ export const RULES = Object.freeze({
     level: Level.BREAKING,
     severity: Severity.ERROR,
     category: Category.WIRE,
+  },
+  PROCEDURE_SAME_ADMISSION_ORDER: {
+    level: Level.BREAKING,
+    severity: Severity.ERROR,
+    category: Category.API,
   },
   PROCEDURE_RULES_TIGHTENED: {
     level: Level.BREAKING,

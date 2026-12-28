@@ -24,6 +24,10 @@ pub struct BeforeRequest {
     admits: Arc<dyn Fn(&AdmissionRequest) -> bool + Send + Sync>,
     refusal: Option<Failure>,
     name: Option<&'static str>,
+    // the name its procedure's contract gives the hook it is made of, which its refusals tell
+    hook: Option<&'static str>,
+    // the admissions one of several asks, in their order; empty for one alone
+    rules: Arc<[Self]>,
 }
 
 impl fmt::Debug for BeforeRequest {
@@ -47,7 +51,37 @@ impl BeforeRequest {
             admits: Arc::new(admits),
             refusal,
             name: None,
+            hook: None,
+            rules: Arc::default(),
         }
+    }
+
+    /// The same, made of the hook its procedure's contract names `hook`, which its refusals tell.
+    #[must_use]
+    pub(crate) const fn of_hook(mut self, hook: &'static str) -> Self {
+        self.hook = Some(hook);
+
+        self
+    }
+
+    /// The admission that asks `rules` in their order: none of none, the one alone of one, and
+    /// otherwise one of several, whose first that refuses answers, with its own failure and its own
+    /// detail, whose first that fails fails, and which asks none after it (spec 9.2, step 6).
+    pub(crate) fn in_order(rules: Vec<Self>) -> Option<Self> {
+        if rules.len() < 2 {
+            return rules.into_iter().next();
+        }
+
+        let rules: Arc<[Self]> = rules.into();
+        let asked = Arc::clone(&rules);
+
+        Some(Self {
+            admits: Arc::new(move |request| asked.iter().all(|rule| (rule.admits)(request))),
+            refusal: None,
+            name: None,
+            hook: None,
+            rules,
+        })
     }
 
     /// The failure it refuses with.
@@ -59,12 +93,26 @@ impl BeforeRequest {
     /// The admission the router asks of a request: only `true` admits, and its refusal, or
     /// `ACCESS_DENIED` of `side`, refuses.
     pub(crate) fn admission(&self, side: RouterSide) -> AdmitFn {
+        if !self.rules.is_empty() {
+            let asked: Vec<AdmitFn> = self.rules.iter().map(|rule| rule.admission(side)).collect();
+
+            return Arc::new(move |request: &AdmissionRequest| {
+                for ask in &asked {
+                    if let Some(refusal) = ask(request)? {
+                        return Ok(Some(refusal));
+                    }
+                }
+
+                Ok(None)
+            });
+        }
+
         let admits = Arc::clone(&self.admits);
         let refusal = self
             .refusal
             .clone()
             .unwrap_or_else(|| Failure::protocol(ProtocolCode::ACCESS_DENIED, side));
-        let name = self.name;
+        let (name, hook) = (self.name, self.hook);
 
         Arc::new(
             move |request: &AdmissionRequest| -> Result<Option<AdmissionRefusal>, ResolverError> {
@@ -88,6 +136,7 @@ impl BeforeRequest {
                 Ok(Some(AdmissionRefusal {
                     failure: refusal.clone(),
                     by: name.map(str::to_owned),
+                    hook: hook.map(str::to_owned),
                 }))
             },
         )
@@ -105,6 +154,8 @@ pub fn require_session() -> BeforeRequest {
                 .saying(CALL_IN_NO_SESSION),
         ),
         name: Some("requireSession"),
+        hook: None,
+        rules: Arc::default(),
     }
 }
 
@@ -128,6 +179,8 @@ pub fn require_credential() -> BeforeRequest {
                 .saying(RELAY_ADMITS_CREDENTIALS_ALONE),
         ),
         name: Some("requireCredential"),
+        hook: None,
+        rules: Arc::default(),
     }
 }
 
@@ -147,6 +200,8 @@ pub fn share_leg_b_session() -> BeforeRequest {
                 .saying(CALL_IN_NO_SESSION),
         ),
         name: Some("shareLegBSession"),
+        hook: None,
+        rules: Arc::default(),
     }
 }
 

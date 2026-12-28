@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bead::{
-    CallError, CommandOptions, ConnectionHandle, Credentials, DebugDirection, Descriptor,
-    DescriptorInit, ElsewhereSession, EnvelopeKind, HttpGateway, HttpGatewayOptions,
+    AdmissionHook, CallError, CommandOptions, ConnectionHandle, Credentials, DebugDirection,
+    Descriptor, DescriptorInit, ElsewhereSession, EnvelopeKind, HttpGateway, HttpGatewayOptions,
     HttpGatewayStartOptions, MemoryTransportServer, MemoryTransportServerOptions, Notifier,
     NotifyOptions, NotifyingDescriptor, PayloadCodec, ProgrammerError, RequestProps, ResolverError,
     Response, RouterError, Server, ServerOptions, ServiceProcedure, ServiceServer,
@@ -181,8 +181,21 @@ impl TranscodingFixture {
                 }
             })
             .collect();
-        let service = ServiceServer::new(all, &ServiceServerOptions::default())
-            .map_err(failed("the service"))?;
+        let mut service_options = ServiceServerOptions::default();
+
+        service_options.admissions = Some(BTreeMap::from([(
+            "writer",
+            AdmissionHook {
+                admits: Arc::new(|request| {
+                    matches!(
+                        request.session.as_ref().and_then(|session| session.identifier.as_ref()),
+                        Some(SessionIdentifier::Id { id }) if id == SESSION
+                    )
+                }),
+                detail: Some("writers alone".to_owned()),
+            },
+        )]));
+        let service = ServiceServer::new(all, &service_options).map_err(failed("the service"))?;
         let watch = service
             .notifier_of(&procedures.watch)
             .map_err(failed("watch's notifier"))?;
@@ -285,8 +298,14 @@ fn credentials() -> Credentials {
 
     credentials.verify = Some(Arc::new(|carried, _signal| {
         Box::pin(async move {
-            Ok((carried == GOOD_CREDENTIAL).then(|| ElsewhereSession {
-                id: SESSION.to_owned(),
+            let id = match carried.as_str() {
+                GOOD_CREDENTIAL => SESSION,
+                "Bearer reader" => "reader",
+                _ => return Ok(None),
+            };
+
+            Ok(Some(ElsewhereSession {
+                id: id.to_owned(),
                 data: None,
                 end: None,
             }))

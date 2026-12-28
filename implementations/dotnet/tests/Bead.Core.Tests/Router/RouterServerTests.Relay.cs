@@ -193,6 +193,64 @@ public sealed partial class RouterServerTests
     }
 
     [Fact]
+    public async Task A_relay_returns_the_first_refusal_of_a_destinations_ordered_admission_with_its_detail()
+    {
+        await using var transport = new MemoryTransportServer(new MemoryTransportServerOptions { Clock = _time });
+        await using var device = new Server<string>(transport, new ServerOptions { Scheduler = _scheduler, ResolverScheduler = _scheduler });
+        await using var outbound = new MemoryTransportClient();
+        using var toDevice = new RouterClient(outbound, new RouterClientOptions { Scheduler = _scheduler, ResolverScheduler = _scheduler });
+        var procedure = SeveralProcedures.Publish;
+        var admitWriter = false;
+        var service = new ServiceServer<SeveralProcedures>([procedure], new ServiceServerOptions<SeveralProcedures>
+        {
+            Admissions = new SeveralAdmissions(new Dictionary<string, AdmissionHook>
+            {
+                ["writer"] = new AdmissionHook
+                {
+                    Admits = (_) => { return admitWriter; },
+                    Detail = "writers alone",
+                },
+            }),
+        });
+        service.On(procedure, (_, _) => { throw new InvalidOperationException("a refused call reached its resolver"); });
+        service.Offer(device);
+        await transport.Start();
+        await outbound.Connect(new MemoryTransportClientConnectOptions { Server = transport });
+        Start(new RouterServerOptions { Relay = Admitting });
+        _transport.Open(First);
+        Router.RegisterDestination(toDevice, new DestinationOptions { DestinationId = 7, Label = "the device" });
+
+        var firstReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _transport.OnSend = (_, envelope) =>
+        {
+            if (envelope.Header is FailureHeader { CallId: 1 })
+            {
+                firstReply.TrySetResult();
+            }
+            if (envelope.Header is FailureHeader { CallId: 3 })
+            {
+                secondReply.TrySetResult();
+            }
+        };
+
+        Deliver(First, To(7, RequestOf(1, procedure.Procedure)));
+        await firstReply.Task.WaitAsync(Patience, Cancelled);
+        admitWriter = true;
+        Deliver(First, To(7, RequestOf(3, procedure.Procedure)));
+        await secondReply.Task.WaitAsync(Patience, Cancelled);
+        await Settle();
+
+        Assert.Equal(
+            [
+                Failure.OfProtocol(ProtocolCode.AccessDenied, "writers alone") with { Relays = 1 },
+                Failure.OfProtocol(ProtocolCode.SessionRequired, "the call runs in no session") with { Relays = 1 },
+            ],
+            _transport.Sent.Select((entry) => { return entry.Envelope.Failure; }));
+        Assert.Equal(["first failure 1 AccessDenied", "first failure 3 SessionRequired"], SentSince());
+    }
+
+    [Fact]
     public async Task Refuses_before_leg_B_the_routing_not_admitted_the_destination_unknown_a_subscription_a_payload_past_the_target_s_limit_and_sends_the_target_nothing()
     {
         using var device = StartRelayed(new Setup

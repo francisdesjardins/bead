@@ -261,6 +261,9 @@ public sealed class BeforeRequest
 {
     private readonly Func<AdmissionRequest, bool> _admits;
 
+    // the admissions one of several asks, in their order; none for one alone
+    private readonly IReadOnlyList<BeforeRequest>? _rules;
+
     /// <summary>
     /// An admission; its refusal, when given, is <see cref="ProtocolCode.SessionRequired"/> or
     /// <see cref="ProtocolCode.AccessDenied"/>, or it is an <see cref="ArgumentException"/>.
@@ -278,11 +281,26 @@ public sealed class BeforeRequest
         Refusal = refusal;
     }
 
+    private BeforeRequest(IReadOnlyList<BeforeRequest> rules)
+    {
+        _rules = rules;
+        _admits = (request) =>
+        {
+            return rules.All((rule) =>
+            {
+                return rule.Admits(request);
+            });
+        };
+    }
+
     /// <summary>What a refused request is answered with; ACCESS_DENIED when none.</summary>
     public Failure? Refusal { get; }
 
     /// <summary>The name of Bead's own admission it is, which its refusals are told by (spec 13.12); none for the application's.</summary>
     internal string? Name { get; init; }
+
+    /// <summary>The name its procedure's contract gives the hook it is made of, which its refusals are told by; none for any other.</summary>
+    internal string? Hook { get; init; }
 
     /// <summary>Whether <paramref name="failure"/> refuses admission: one of the two protocol failures that do.</summary>
     public static bool IsAdmissionFailure(Failure failure)
@@ -300,13 +318,42 @@ public sealed class BeforeRequest
     }
 
     /// <summary>
+    /// One admission of <paramref name="rules"/>, asked in their order: the first that refuses
+    /// answers, with its own failure and its own detail, the first that throws throws, and none after
+    /// it is asked (spec 9.2, step 6). No rule at all is an <see cref="ArgumentException"/>: it would
+    /// admit every call.
+    /// </summary>
+    internal static BeforeRequest InOrder(IReadOnlyList<BeforeRequest> rules)
+    {
+        if (rules.Count == 0)
+        {
+            throw new ArgumentException("an admission of several rules asks one at least", nameof(rules));
+        }
+
+        return new BeforeRequest(rules);
+    }
+
+    /// <summary>
     /// What the admission makes of a request: none admits it; any other its refusal, or
     /// ACCESS_DENIED. The router answers a refusal SESSION_REQUIRED of a call whose header presents
     /// a credential ACCESS_DENIED, whatever the admission (spec 9.2, step 6). An admission that
-    /// throws throws.
+    /// throws throws. One of <see cref="InOrder"/>'s gives the first refusal of its rules.
     /// </summary>
     internal Failure? RefusalOf(AdmissionRequest request)
     {
+        if (_rules is not null)
+        {
+            foreach (var rule in _rules)
+            {
+                if (rule.RefusalOf(request) is { } refusal)
+                {
+                    return refusal;
+                }
+            }
+
+            return null;
+        }
+
         // ! the connection, the header and the call's session alone, never a bearer credential its
         // call came with (spec 13.1): what its transport carried stays here, and a JWT says its
         // scheme alone. A procedure's header is made so at its reception already; a relay's
@@ -318,8 +365,11 @@ public sealed class BeforeRequest
             return null;
         }
 
-        // * marked as an admission's, which its router tells, by its name when it is Bead's own
-        return AdmissionRefusals.Marked(Refusal ?? Failure.OfProtocol(ProtocolCode.AccessDenied), Name);
+        // * marked as an admission's, which its router tells, by its name when it is Bead's own, or by
+        // its hook's
+        return AdmissionRefusals.Marked(
+            Refusal ?? Failure.OfProtocol(ProtocolCode.AccessDenied),
+            new AdmissionRefusals.Mark { Name = Name, Hook = Hook });
     }
 }
 

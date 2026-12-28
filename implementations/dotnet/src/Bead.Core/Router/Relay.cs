@@ -466,7 +466,7 @@ internal sealed class Relay
     {
         if (_beforeRoute is not { } beforeRoute)
         {
-            return AdmissionRefusals.Marked(Failure.OfProtocol(ProtocolCode.AccessDenied, "this relay admits nobody: it has no beforeRoute"), "no-before-route");
+            return AdmissionRefusals.Marked(Failure.OfProtocol(ProtocolCode.AccessDenied, "this relay admits nobody: it has no beforeRoute"), new AdmissionRefusals.Mark { Name = "no-before-route" });
         }
 
         return beforeRoute.RefusalOf(request);

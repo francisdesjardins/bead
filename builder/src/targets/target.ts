@@ -12,6 +12,7 @@
 
 // dependencies
 
+import { holdsSeveral } from '../model/admission.ts';
 import type { IBlueprint, IDeprecation, IServiceEntry } from '../model/blueprint.ts';
 import type { ICut, TransportKind } from '../model/selection.ts';
 import { beadcVersion } from '../version.ts';
@@ -103,6 +104,26 @@ export const marksDeprecation = (service: IServiceEntry): boolean => {
       return failure.deprecation !== undefined;
     })
   );
+};
+
+/**
+ * The contract a file of `services` names, the services of its output's cut: 13 where one of their
+ * procedures holds an admission of several rules, which an older runtime does not know, and
+ * `baseline` otherwise.
+ *
+ * ! Read off the services, never off `requires`, which a cut keeps whole.
+ */
+export const serviceContractOf = (
+  services: readonly IServiceEntry[],
+  baseline: 11 | 12 = 11
+): 11 | 12 | 13 => {
+  return services.some((service) => {
+    return service.procedures.some((procedure) => {
+      return holdsSeveral(procedure.admission);
+    });
+  })
+    ? 13
+    : baseline;
 };
 
 /** The source a header names for a service declared in `protoFile`, or in the blueprint alone. */

@@ -7574,6 +7574,312 @@
       ]
     },
     {
+      "name": "an admission of several rules counts the refusal of the one that refused",
+      "clauses": [
+        "9.4.5"
+      ],
+      "steps": [
+        {
+          "open": "nameless"
+        },
+        {
+          "open": "stranger"
+        },
+        {
+          "open": "reader"
+        },
+        {
+          "open": "writer"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 14 | 22 78 22",
+          "on": "nameless"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 1,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the call runs in no session"
+            }
+          },
+          "on": "nameless"
+        },
+        {
+          "counted": [
+            "bead_server_call_handled_total{rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\"} 1",
+            "bead_server_call_started_total{rpc_method=\"1/guarded\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"0.0001\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"0.00025\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"0.0005\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"0.001\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"0.0025\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"0.005\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"0.01\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"0.025\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"0.05\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"0.1\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"0.25\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"0.5\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"1.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"2.5\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"5.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"10.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"30.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"60.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\",le=\"+Inf\"} 1",
+            "rpc_server_call_duration_seconds_sum{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\"} 0",
+            "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"SESSION_REQUIRED\"} 1"
+          ]
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 65 76 65 22 7D",
+          "on": "stranger"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 65 76 65 22",
+            "credential": "OPAQUE"
+          },
+          "on": "stranger"
+        },
+        {
+          "counted": [
+            "bead_server_call_handled_total{rpc_method=\"1/login\",rpc_status_code=\"OK\"} 1",
+            "bead_server_call_started_total{rpc_method=\"1/login\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.0001\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.00025\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.0005\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.001\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.0025\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.005\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.01\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.025\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.05\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.1\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.25\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.5\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"1.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"2.5\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"5.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"10.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"30.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"60.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"+Inf\"} 1",
+            "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\"} 1"
+          ]
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 14 | 22 78 22",
+          "on": "stranger"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 33,
+              "scope": 0,
+              "relays": 0,
+              "detail": "this procedure knows nobody of that name"
+            }
+          },
+          "on": "stranger"
+        },
+        {
+          "counted": [
+            "bead_server_call_handled_total{rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\"} 1",
+            "bead_server_call_started_total{rpc_method=\"1/guarded\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.0001\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.00025\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.0005\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.001\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.0025\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.005\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.01\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.025\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.05\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.1\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.25\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.5\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"1.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"2.5\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"5.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"10.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"30.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"60.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"+Inf\"} 1",
+            "rpc_server_call_duration_seconds_sum{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\"} 0",
+            "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\"} 1"
+          ]
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 67 72 61 63 65 22 7D",
+          "on": "reader"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 67 72 61 63 65 22",
+            "credential": "OPAQUE"
+          },
+          "on": "reader"
+        },
+        {
+          "counted": [
+            "bead_server_call_handled_total{rpc_method=\"1/login\",rpc_status_code=\"OK\"} 2",
+            "bead_server_call_started_total{rpc_method=\"1/login\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.0001\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.00025\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.0005\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.001\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.0025\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.005\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.01\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.025\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.05\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.1\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.25\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.5\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"1.0\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"2.5\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"5.0\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"10.0\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"30.0\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"60.0\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"+Inf\"} 2",
+            "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\"} 2"
+          ]
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 14 | 22 78 22",
+          "on": "reader"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 33,
+              "scope": 0,
+              "relays": 0,
+              "detail": "this procedure lets writers alone in"
+            }
+          },
+          "on": "reader"
+        },
+        {
+          "counted": [
+            "bead_server_call_handled_total{rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\"} 2",
+            "bead_server_call_started_total{rpc_method=\"1/guarded\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.0001\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.00025\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.0005\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.001\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.0025\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.005\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.01\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.025\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.05\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.1\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.25\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"0.5\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"1.0\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"2.5\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"5.0\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"10.0\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"30.0\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"60.0\"} 2",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\",le=\"+Inf\"} 2",
+            "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"ACCESS_DENIED\"} 2"
+          ]
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 7D",
+          "on": "writer"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 61 64 61 22",
+            "credential": "OPAQUE"
+          },
+          "on": "writer"
+        },
+        {
+          "counted": [
+            "bead_server_call_handled_total{rpc_method=\"1/login\",rpc_status_code=\"OK\"} 3",
+            "bead_server_call_started_total{rpc_method=\"1/login\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.0001\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.00025\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.0005\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.001\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.0025\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.005\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.01\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.025\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.05\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.1\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.25\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"0.5\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"1.0\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"2.5\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"5.0\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"10.0\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"30.0\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"60.0\"} 3",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\",le=\"+Inf\"} 3",
+            "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/login\",rpc_status_code=\"OK\"} 3"
+          ]
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 14 | 22 78 22",
+          "on": "writer"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "22 78 22"
+          },
+          "on": "writer"
+        },
+        {
+          "counted": [
+            "bead_server_call_handled_total{rpc_method=\"1/guarded\",rpc_status_code=\"OK\"} 1",
+            "bead_server_call_started_total{rpc_method=\"1/guarded\"} 4",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"0.0001\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"0.00025\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"0.0005\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"0.001\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"0.0025\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"0.005\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"0.01\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"0.025\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"0.05\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"0.1\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"0.25\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"0.5\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"1.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"2.5\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"5.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"10.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"30.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"60.0\"} 1",
+            "rpc_server_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\",le=\"+Inf\"} 1",
+            "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/guarded\",rpc_status_code=\"OK\"} 1"
+          ]
+        }
+      ]
+    },
+    {
       "name": "a transfer its side takes none of counts PAYLOAD_TOO_LARGE",
       "clauses": [
         "9.4.7"

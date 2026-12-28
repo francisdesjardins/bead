@@ -30,7 +30,14 @@ import {
 
 import { diagnosticOf, type IDiagnostic } from '../diagnostics.ts';
 import {
+  admissionTextOf,
   type AdmissionRule,
+  holdsSeveral,
+  hooksIn,
+  rulesOf,
+  ruleTextOf,
+} from '../model/admission.ts';
+import {
   type IBinding,
   type IBlueprint,
   type IFailureEntry,
@@ -82,9 +89,6 @@ interface IFinding {
 }
 
 // constants
-
-// how tight an admission is: none, then a session, then a hook
-const ADMISSION_RANK = Object.freeze({ none: 0, session: 1, hook: 2 } as const);
 
 // the bindings a procedure may hold
 const SIDES = Object.freeze(['request', 'result', 'notification'] as const);
@@ -153,16 +157,39 @@ const holdsName = (names: readonly string[], name: string): boolean => {
   });
 };
 
-const hookOf = (admission: AdmissionRule): string | undefined => {
-  return typeof admission === 'object' ? admission.hook : undefined;
+// the rules of `one` that `other` holds too, by their names, in `one`'s order
+const keptIn = (one: AdmissionRule, other: AdmissionRule): readonly string[] => {
+  const held = new Set(rulesOf(other).map(ruleTextOf));
+
+  return rulesOf(one)
+    .map(ruleTextOf)
+    .filter((text) => {
+      return held.has(text);
+    });
 };
 
-const rankOf = (admission: AdmissionRule): number => {
-  return typeof admission === 'object' ? ADMISSION_RANK.hook : ADMISSION_RANK[admission];
-};
+// ! whether a call that both admissions refuse may be answered another code: the rules both hold stand
+// in another order, or, no rule added, of session and a hook one stays and the other is gone from before it
+const isAskedOtherwise = (before: AdmissionRule, after: AdmissionRule): boolean => {
+  const kept = keptIn(before, after);
 
-const admissionText = (admission: AdmissionRule): string => {
-  return typeof admission === 'object' ? `the hook ${admission.hook}` : admission;
+  if (kept.join('\n') !== keptIn(after, before).join('\n')) {
+    return true;
+  }
+
+  const rules = rulesOf(before);
+
+  return (
+    kept.length === rulesOf(after).length &&
+    rules.some((rule, index) => {
+      return (
+        !kept.includes(ruleTextOf(rule)) &&
+        rules.slice(index + 1).some((later) => {
+          return kept.includes(ruleTextOf(later)) && (rule === 'session') !== (later === 'session');
+        })
+      );
+    })
+  );
 };
 
 const bindingText = (binding: IBinding): string => {
@@ -176,9 +203,7 @@ export const hooksOf = (service: IServiceEntry): string[] => {
   return [
     ...new Set(
       service.procedures.flatMap((procedure) => {
-        const hook = hookOf(procedure.admission);
-
-        return hook === undefined ? [] : [hook];
+        return hooksIn(procedure.admission);
       })
     ),
   ].sort();
@@ -659,34 +684,61 @@ export const compareBlueprints = (current: IBlueprint, options: ICompareOptions)
         });
       }
 
-      const rankBefore = rankOf(before.admission);
-      const rankAfter = rankOf(after.admission);
-      const hookBefore = hookOf(before.admission);
-      const hookAfter = hookOf(after.admission);
+      const hooksBefore = hooksIn(before.admission);
+      const hooksAfter = hooksIn(after.admission);
+      const hookGone = hooksBefore.find((hook) => {
+        return !hooksAfter.includes(hook);
+      });
+      const hookNew = hooksAfter.find((hook) => {
+        return !hooksBefore.includes(hook);
+      });
+      const sessionNew =
+        rulesOf(after.admission).includes('session') &&
+        !rulesOf(before.admission).includes('session');
+      const admissionBefore = admissionTextOf(before.admission);
+      const admissionAfter = admissionTextOf(after.admission);
 
-      if (
-        rankAfter > rankBefore ||
-        (rankBefore > ADMISSION_RANK.none &&
-          rankAfter > ADMISSION_RANK.none &&
-          rankAfter !== rankBefore)
-      ) {
+      if (before.procedureKind === 'command' && hooksBefore.length > 0) {
+        // * a client is given no hook and refused such a command as its resolver was registered, so no
+        // peer was ever admitted: any other admission loosens (ADMISSION_HOOK_COMMAND)
+        if (admissionBefore !== admissionAfter) {
+          changed.add(serviceId);
+        }
+      } else if (sessionNew || hooksAfter.length > hooksBefore.length) {
         find({
           rule: 'PROCEDURE_ADMISSION_TIGHTENED',
           pointer: `${procedure}/admission`,
-          message: `${procedureNamed} was admitted by ${admissionText(before.admission)}, now by ${admissionText(after.admission)}: a peer it admitted is refused`,
+          message: `${procedureNamed} was admitted by ${admissionBefore}, now by ${admissionAfter}: a peer it admitted is refused`,
           subject: procedureSubject,
           serviceId,
         });
-      } else if (hookBefore !== undefined && hookAfter !== undefined && hookBefore !== hookAfter) {
+      } else if (hookGone !== undefined && hookNew !== undefined) {
+        const rank = rulesOf(after.admission).findIndex((rule) => {
+          return typeof rule === 'object' && rule.hook === hookNew;
+        });
+
         find({
           rule: 'PROCEDURE_SAME_HOOK',
-          pointer: `${procedure}/admission/hook`,
-          message: `${procedureNamed} was admitted by the hook ${hookBefore}, now by ${hookAfter}: beadc cannot read a hook's code, and its generated member is another`,
+          pointer: `${procedure}/admission/${holdsSeveral(after.admission) ? `allOf/${String(rank)}/` : ''}hook`,
+          message: `${procedureNamed} was admitted by the hook ${hookGone}, now by ${hookNew}: beadc cannot read a hook's code, and its generated member is another`,
           subject: procedureSubject,
           serviceId,
         });
-      } else if (rankAfter < rankBefore) {
+      } else if (admissionBefore !== admissionAfter) {
         changed.add(serviceId);
+      }
+
+      if (
+        !(before.procedureKind === 'command' && hooksBefore.length > 0) &&
+        isAskedOtherwise(before.admission, after.admission)
+      ) {
+        find({
+          rule: 'PROCEDURE_SAME_ADMISSION_ORDER',
+          pointer: `${procedure}/admission${holdsSeveral(after.admission) ? '/allOf' : ''}`,
+          message: `${procedureNamed} asked ${admissionBefore}, now ${admissionAfter}: the first that refuses answers, so a call they refuse may be answered another code or another detail`,
+          subject: procedureSubject,
+          serviceId,
+        });
       }
 
       // * a request's rules, where both sides bind one message: tightened, a peer's request the

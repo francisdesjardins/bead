@@ -242,6 +242,11 @@ export interface IAccessRefusal<Handle extends string = ConnectionHandle> {
   readonly credentialScheme?: number | undefined;
   /** The destination it named, for a call to be relayed. */
   readonly destinationId?: DestinationId | undefined;
+  /**
+   * At the admission's stage, the hook that refused it, by the name its procedure's contract gives
+   * it; none for a refusal of any other admission.
+   */
+  readonly hook?: string | undefined;
   readonly port?: number | undefined;
   readonly procedureId: ProcedureId;
   /**

@@ -254,7 +254,11 @@ tells it from one that kept it.
   `gateway` selects, written once by the builder in the blueprint's own form and embedded byte for
   byte in an output with `gateway`, served at
   `/openapi.json`; each schema the one form Bead writes, a `pattern` beside each `format` the base
-  dialect only annotates, and what a schema leaves out said in its description. The blueprint's
+  dialect only annotates, and what no schema carries said in its description. Each operation says what
+  its admission can answer: a 401 with its `WWW-Authenticate` everywhere, since a credential that does
+  not hold is refused whatever the admission, and a 403 where a hook is asked. Its credential is
+  required where `session` is, and optional elsewhere. What a resolver refuses besides is a `Problem`
+  under the same codes or `default`. The blueprint's
   routes and messages' shapes are members under no feature, `requires` kept for what a target must
   play
   ([0022](0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md)).
