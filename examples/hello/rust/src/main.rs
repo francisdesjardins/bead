@@ -21,9 +21,9 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
 use bead::{
-    ClientListener, ConnectionHandle, HttpGatewayStartOptions, RouterClientTransport, RouterError,
-    ServerListener, TransportServerRefusal, TransportServerStartOptions, WebSocketClientOptions,
-    WebSocketTransportClientConnectOptions, WebSocketTransportServerOptions, error_line_of,
+    ConnectionHandle, HttpGatewayStartOptions, ServerListener, TransportServerStartOptions,
+    WebSocketClientOptions, WebSocketTransportClientConnectOptions,
+    WebSocketTransportServerOptions, error_line_of,
 };
 use tokio::runtime::Builder;
 
@@ -44,47 +44,16 @@ const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
 // ── Reports ───────────────────────────────────────────────────────────────────
 
 // a line on the standard error
-fn report(who: &str, error: &dyn Error) {
-    writeln!(io::stderr().lock(), "{who}: {}", error_line_of(error)).ok();
+fn report(line: &str) {
+    writeln!(io::stderr().lock(), "{line}").ok();
 }
 
-fn report_of(error: &RouterError, connection_handle: Option<&ConnectionHandle>) {
-    report(
-        connection_handle.map_or("no connection", |handle| &**handle),
-        error,
-    );
-}
-
-// what the server's transport tells: its errors, its refusals, and a connection closed, whose
-// greeting is forgotten
+// a connection closed, whose greeting is forgotten
 struct Watching(Arc<Dependencies>);
 
 impl ServerListener for Watching {
     fn on_close(&self, _was_clean: bool, connection_handle: &ConnectionHandle) {
         locked(&self.0.greeted).remove(connection_handle);
-    }
-
-    fn on_refusal(&self, refusal: &TransportServerRefusal) {
-        writeln!(
-            io::stderr().lock(),
-            "refused {} {}",
-            refusal.status,
-            refusal.reason
-        )
-        .ok();
-    }
-
-    fn on_error(&self, error: &RouterError, connection_handle: Option<&ConnectionHandle>) {
-        report_of(error, connection_handle);
-    }
-}
-
-// what the client's transport tells
-struct ClientReports;
-
-impl ClientListener for ClientReports {
-    fn on_error(&self, error: &RouterError) {
-        report("client", error);
     }
 }
 
@@ -222,19 +191,12 @@ async fn serve(wiring: &Wiring) -> Result<(), Box<dyn Error + Send + Sync>> {
 }
 
 async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
-    let wiring = Wiring::new(&WiringOptions::new(services(), transports()?))?;
-    let client = &wiring.clients().web_socket;
+    let mut options = WiringOptions::new(services(), transports()?);
 
-    wiring.server().router().on_error(Arc::new(report_of));
-    wiring
-        .gateway()
-        .on_error(Arc::new(|error: &RouterError| report("gateway", error)));
-    client
-        .client
-        .router()
-        .on_error(Arc::new(|error: &RouterError| report("client", error)));
-    client.client.transport().listen(Arc::new(ClientReports));
+    // * what each part reports, a line each
+    options.report = Some(Arc::new(|reported| report(reported.line)));
 
+    let wiring = Wiring::new(&options)?;
     let stopped = stopping()?;
 
     // ! the first of the two: a call its peer never answers keeps no signal waiting
@@ -262,7 +224,7 @@ fn main() -> ExitCode {
 
     ran.map_or_else(
         |error: Box<dyn Error + Send + Sync>| {
-            report("hello", error.as_ref());
+            report(&format!("hello: {}", error_line_of(error.as_ref())));
 
             ExitCode::FAILURE
         },

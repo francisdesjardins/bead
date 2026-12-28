@@ -402,9 +402,9 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
 
   holdGolden({ folder: WIRING_GOLDEN, written, specVersion: input.blueprint.specVersion });
 
-  // * the wiring and the service's file name the runtime's contract 12
+  // * the wiring names the runtime's contract 14, the service's file its 12
   expect(contentOf(written, 'bead_wiring.rs')).toContain(
-    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;'
+    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_14;'
   );
   expect(contentOf(written, 'mod.rs')).toContain('pub mod bead_wiring {');
   expect(contentOf(written, 'services/__buffa.rs')).toContain(
@@ -497,7 +497,7 @@ test("the wiring's stop gives the first error of each client's dispose, the gate
 
   expect(record).not.toContain('pub server:');
   expect(record).not.toContain('ServerOptions');
-  expect(record).toContain('Self { services, transports }');
+  expect(record).toContain('Self { report: None, services, transports }');
 
   // * a broker kind's client: its client's dispose disposes its transport, its participant after
   expect(stopOf({ client: { transports: [{ key: 'mqtt', kind: 'mqtt' }] }, wiring: true })).toEqual(

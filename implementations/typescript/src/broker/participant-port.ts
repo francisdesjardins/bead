@@ -164,8 +164,8 @@ export interface IBrokerParticipantPort {
   isLeft(name: string): boolean;
   /**
    * Hears each of its reports after its own `error` listeners, what a server transport repeats, until
-   * what it returns is called. What a debug listener throws is told by its `error` alone (debugging
-   * 13.6).
+   * what it returns is called; the last to call it goes on hearing them while none listens, until its
+   * dispose settles. What a debug listener throws is told by its `error` alone (debugging 13.6).
    */
   relay(listener: (error: Error) => void): () => void;
   report(error: Error): void;

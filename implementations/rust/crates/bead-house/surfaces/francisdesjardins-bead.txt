@@ -128,6 +128,11 @@ crate
   use failures::failure::Failure
   use failures::failure::FailureOrigin
   use failures::failure::ProcedureAddress
+  use failures::reports::PartReport
+  use failures::reports::ReportListener
+  use failures::reports::Reporter
+  use failures::reports::attach_reporter
+  use failures::reports::reporter_of
   use failures::violations::CLOSING_BYTES
   use failures::violations::Judged
   use failures::violations::ReadViolations
@@ -265,6 +270,7 @@ crate
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_8
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_12
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_13
+  use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_14
   use service::identity::DeclarationWay
   use service::identity::Deprecation
   use service::identity::IdentityRefusal
@@ -1239,6 +1245,21 @@ crate::failures::failure
     fn record(&self) -> FailureRecord
     implements Display, Error
     derives Clone, Debug
+crate::failures::reports
+  struct PartReport<'report> #[non_exhaustive]
+    pub line: &'report str
+    pub part: &'report str
+    pub error: Option<&'report RouterError>
+    pub connection_handle: Option<&'report ConnectionHandle>
+    pub refusal: Option<&'report TransportServerRefusal>
+    derives Clone, Debug
+  type ReportListener = Arc<dyn Fn(&PartReport<'_>) + Send + Sync>
+  struct Reporter
+    fn listener(self) -> Arc<dyn Fn(&RouterError) + Send + Sync>
+    implements ClientListener, Debug
+    derives Clone
+  fn reporter_of(part: &str, report: &ReportListener) -> Reporter
+  fn attach_reporter(server: &Server, report: &ReportListener)
 crate::failures::violations
   struct Violation
     pub bounds: Option<Map<String, Value>>
@@ -2349,6 +2370,7 @@ crate::service::generated_code
   const GENERATED_CODE_SUPPORTS_VERSION_8: bool
   const GENERATED_CODE_SUPPORTS_VERSION_12: bool
   const GENERATED_CODE_SUPPORTS_VERSION_13: bool
+  const GENERATED_CODE_SUPPORTS_VERSION_14: bool
 crate::service::identity
   enum IdentityRefusal #[non_exhaustive]
     OutOfItsRange

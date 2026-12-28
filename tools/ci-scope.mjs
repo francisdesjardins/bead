@@ -847,7 +847,7 @@ export const LOCAL = Object.freeze({
     step(DOTNET, 'dotnet build -c Release tools/Bead.Benchmarks'),
     step(
       DOTNET,
-      'dotnet test --solution Bead.slnx --coverage --coverage-output-format cobertura --results-directory TestResults/coverage --filter-not-trait "server=Rust"',
+      'dotnet test --solution Bead.slnx --coverage --coverage-output-format cobertura --results-directory TestResults/coverage --filter-not-trait "server=Rust" --hangdump --hangdump-type Mini --hangdump-timeout 5m',
       { suite: true }
     ),
     step(

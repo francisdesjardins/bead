@@ -14,7 +14,8 @@
 // whatever an earlier one did, then gives the first error of each client's dispose, the gateway's
 // stop and the server's, in that order. A shaping function a broker kind's transport or the
 // gateway takes is applied first, the wiring's own fields assigned again over what it gives. Every
-// decision is an option. Its services and transports are records whose every field is public and
+// decision is an option. Its `report`, where main gives one, hears each part that reports; without
+// it, nothing listens. Its services and transports are records whose every field is public and
 // required, built by a struct literal, so a transport or a resolver added to the contract stops
 // `main` compiling until it is given (E0063). `WiringOptions` alone is `#[non_exhaustive]` and made
 // by `new`. Its `server` is optional, and `main` sets it by assignment over what `new` gives.
@@ -29,6 +30,7 @@ import type { IServiceModel } from '../../model/service.ts';
 import type { IWiringModel } from '../../model/wiring.ts';
 import { INDENT } from '../lines.ts';
 import { upperFirst } from '../names.ts';
+import { clientPartOf, participantPartOf, reportDocOf } from '../wiring-reports.ts';
 import { HTTP_MODULE } from './http.ts';
 import { serviceFieldOf, snakeIdentifierOf, toSnakeCase } from './names.ts';
 import { SERVED_MODULE } from './served.ts';
@@ -188,7 +190,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
   lines.push(
     `/// What the wiring of ${names} is given: what each service offers, and each transport's`,
     '/// options (decision 0058).',
-    DEBUG,
+    '#[derive(Clone)]',
     '#[non_exhaustive]',
     'pub struct WiringOptions {',
     ...(serving
@@ -213,6 +215,10 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
           `${INDENT}pub server: ::core::option::Option<::bead::ServerOptions>,`,
         ]
       : []),
+    ...reportDocOf(model).map((line) => {
+      return `${INDENT}/// ${line}`;
+    }),
+    `${INDENT}pub report: ::core::option::Option<::bead::ReportListener>,`,
     `${INDENT}/// Each service, by its name.`,
     `${INDENT}pub services: WiringServices,`,
     `${INDENT}/// Each transport, by the key \`beadc.yaml\` gives it; each broker kind's links, and the gateway.`,
@@ -224,10 +230,11 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     `${INDENT}#[must_use]`,
     `${INDENT}pub const fn new(services: WiringServices, transports: WiringTransports) -> Self {`,
     ...(serving
-      ? [`${INDENT}${INDENT}Self { server: None, services, transports }`]
-      : [`${INDENT}${INDENT}Self { services, transports }`]),
+      ? [`${INDENT}${INDENT}Self { server: None, report: None, services, transports }`]
+      : [`${INDENT}${INDENT}Self { report: None, services, transports }`]),
     `${INDENT}}`,
     '}',
+    ...debugOf('WiringOptions', [...(serving ? ['server'] : []), 'services', 'transports']),
     ...structOf(
       { name: 'WiringServices', summary: 'Each service the wiring holds.', derives: DEBUG },
       wired.map(({ name, field }) => {
@@ -1004,6 +1011,34 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     }
   }
 
+  // * the reports, each part listened to once, out of `new`: with every transport's kind, its body
+  // would pass the 100 lines clippy's too_many_lines allows. ! A broker's server participant is no
+  // part of its own: its server's transport repeats each of its reports, those of its stop once that
+  // transport is disposed among them
+  const heard = (source: string, part: string): string => {
+    return `${source}.on_error(of("${part}").listener());`;
+  };
+  const reporting = [
+    ...(model.gateway ? [heard('self.gateway', 'gateway')] : []),
+    ...clients.flatMap((transport) => {
+      const key = fieldOf(transport.key);
+      const part = clientPartOf(transport.key);
+
+      return [
+        heard(`self.clients.${key}.client.router()`, part),
+        `::bead::RouterClientTransport::listen(self.clients.${key}.client.transport(), ${ARC}::new(of("${part}")));`,
+      ];
+    }),
+    ...model.brokerClients.map(({ kind }) => {
+      return heard(`self.participants.${kind}.client`, participantPartOf(kind));
+    }),
+  ];
+  const hearing = [
+    ...(reporting.length > 0 ? ['let of = |part| ::bead::reporter_of(part, report);', ''] : []),
+    ...(serving ? ['::bead::attach_reporter(&self.server, report);'] : []),
+    ...reporting,
+  ];
+
   const built = [
     ...(serving
       ? [
@@ -1217,11 +1252,22 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     `${INDENT}pub fn new(options: &WiringOptions) -> Result<Self, ${ERROR}> {`,
     ...made.map(at),
     '',
-    `${INDENT}${INDENT}Ok(Self {`,
+    `${INDENT}${INDENT}let wiring = Self {`,
     ...built.map((line) => {
       return `${INDENT}${INDENT}${INDENT}${line}`;
     }),
-    `${INDENT}${INDENT}})`,
+    `${INDENT}${INDENT}};`,
+    '',
+    `${INDENT}${INDENT}if let Some(report) = &options.report {`,
+    `${INDENT}${INDENT}${INDENT}wiring.report_to(report);`,
+    `${INDENT}${INDENT}}`,
+    '',
+    `${INDENT}${INDENT}Ok(wiring)`,
+    `${INDENT}}`,
+    '',
+    `${INDENT}// each report of each part, told to \`report\` once`,
+    `${INDENT}fn report_to(&self, report: &::bead::ReportListener) {`,
+    ...hearing.map(at),
     `${INDENT}}`,
     ...(serving
       ? [
@@ -1311,7 +1357,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     '}',
     '',
     '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
-    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;',
+    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_14;',
     ''
   );
 

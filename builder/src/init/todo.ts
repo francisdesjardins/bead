@@ -15,6 +15,7 @@
 import type { BrokerKind, TransportKind } from '../model/selection.ts';
 import type { IVariable } from './environment.ts';
 import type { Language } from './init.ts';
+import { REPORT_LINES } from './reports.ts';
 import { BEAD_RELEASES } from './versions.ts';
 
 // types
@@ -64,6 +65,8 @@ export interface ITodo {
     /** Bead's lines due that the file gives in a form init does not read. */
     readonly unread?: readonly string[];
   }[];
+  /** The beadc that wrote its main, where that main gave its wiring no `report`. */
+  readonly unreported?: string;
 }
 
 // constants
@@ -302,6 +305,26 @@ const ownServerOf = (todo: ITodo): string[] => {
   ];
 };
 
+// ! a main an older beadc wrote listens to each part itself, and a client or a gateway added to it
+// reports nowhere, where its server's listeners hear an added server transport: the lines a second
+// init adds come from two mains of this beadc, which both give the `report`
+const unreportedOf = (todo: ITodo): string[] => {
+  return todo.unreported === undefined
+    ? []
+    : [
+        `beadc ${todo.unreported} wrote \`main\`, which gave its wiring no \`report\`. If it still gives none, a client`,
+        'or a gateway this init adds reports nowhere. Give it one, which hears every part:',
+        '',
+        ...fenced(
+          todo.language === 'csharp' ? 'csharp' : todo.language,
+          REPORT_LINES[todo.language]
+        ),
+        '',
+        "Then take out `main`'s own listeners of errors and refusals, or each report is told twice.",
+        '',
+      ];
+};
+
 // what a second init's choices add to each file the first wrote, which init writes over no more
 const additionsOf = (todo: ITodo): string[] => {
   const additions = todo.additions ?? [];
@@ -346,6 +369,7 @@ const additionsOf = (todo: ITodo): string[] => {
               : []),
           ];
         }),
+        ...unreportedOf(todo),
       ];
 };
 
