@@ -17,6 +17,9 @@ calls a server with its own client, and prints what each call gave. The three ha
 - A rule in the `.proto`, `[(buf.validate.field).int32.lte = 10]`, bounds where the count starts. beadc
   compiles it into each half's validator. The server refuses a count past 10 with `PAYLOAD_INVALID`, before
   its resolver runs.
+- `listGreeted` is for an administrator's program, which this example does not have. In `beadc.yaml`, each
+  server, client and gateway leaves it out with `procedures: { exclude: [Hello/listGreeted] }`. There is no
+  resolver to write for it, and its two messages are not in the generated code.
 
 The client subscribes to the ticks with a window of 1, so the next one comes once the callback before it
 settled.
@@ -28,7 +31,7 @@ settled.
 | `beadc.yaml`, `proto/`, `buf.yaml` | The contract and its outputs, one a language, each with its server, its client, its gateway and a wiring |
 | `beadc.sh`, `beadc.ps1`            | The wrappers that run beadc's image, as `beadc wrapper` prints them                                      |
 | `gen/hello.blueprint.json`         | The blueprint beadc resolves the `.proto` into                                                           |
-| `gen/openapi.json`                 | The OpenAPI document of the routes, which each half's gateway serves                                     |
+| `gen/openapi.json`                 | The OpenAPI document of the whole contract; each half's gateway serves that of the procedures it takes   |
 | `typescript/`                      | The TypeScript half, a Yarn project: `src/`, and beadc's output in `generated/`                          |
 | `dotnet/`                          | The C# half, one project, `Hello.csproj`, with beadc's output in `generated/`                            |
 | `rust/`                            | The Rust half, a Cargo project of its own: `src/`, with beadc's output in `src/generated/`               |
@@ -112,12 +115,13 @@ holds, and it ends on a line that says the port is taken.
 
 ## Calling the gateway with curl
 
-While a half runs, its gateway takes a POST for each procedure:
+While a half runs, its gateway takes a POST for each procedure it was generated for:
 
 ```sh
 curl -i -H 'content-type: application/json' -d '{"name":"Ada"}' http://127.0.0.1:8413/api/Hello/sayHello
 curl -i -H 'content-type: application/json' -d '{}' http://127.0.0.1:8413/api/Hello/sayHello
 curl -i -H 'content-type: application/json' -d '{"from":3}' http://127.0.0.1:8413/api/Hello/countDown
+curl -i -H 'content-type: application/json' -d '{}' http://127.0.0.1:8413/api/Hello/listGreeted
 curl http://127.0.0.1:8413/openapi.json
 ```
 
@@ -132,6 +136,7 @@ a Bead connection of its own, which ends with it
 - `countDown` gets 403 `ACCESS_DENIED`, whatever its number, since no exchange has said hello before.
 
 A refusal's body is a problem ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)) with Bead's code and scope.
+`listGreeted` gets 404: the gateway leaves it out, so it has no route.
 The last line gives the document as beadc wrote it.
 
 ## Calling the gateway with the generated client

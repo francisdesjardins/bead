@@ -28,7 +28,7 @@ const rulesOfCountDownRequest = (message: CountDownRequest, sink: IViolationSink
 };
 
 /**
- * The procedures of `hello.v1.HelloService`: service 1, revision 2.
+ * The procedures of `hello.v1.HelloService`: service 1, revision 3.
  *
  * Greets its callers, asks a nameless one its name, and counts down for one it greeted.
  */
@@ -39,7 +39,7 @@ export const HelloProcedures = Object.freeze({
   sayHello: requestOf({
     admission: 'none',
     failures: { NAMELESS: 1 },
-    procedure: { procedureId: 1, procedureName: 'sayHello', serviceId: 1, serviceRevision: 2 },
+    procedure: { procedureId: 1, procedureName: 'sayHello', serviceId: 1, serviceRevision: 3 },
     request: protoCodecOf(SayHelloRequestSchema),
     result: protoCodecOf(SayHelloResponseSchema),
   }),
@@ -50,7 +50,7 @@ export const HelloProcedures = Object.freeze({
     admission: { hook: 'greeted' },
     failures: {},
     notification: protoCodecOf(TickSchema),
-    procedure: { procedureId: 2, procedureName: 'countDown', serviceId: 1, serviceRevision: 2 },
+    procedure: { procedureId: 2, procedureName: 'countDown', serviceId: 1, serviceRevision: 3 },
     request: protoCodecOf(CountDownRequestSchema),
     result: protoCodecOf(CountDownResponseSchema),
     validate: validatorOf(CountDownRequestSchema, rulesOfCountDownRequest),
@@ -61,7 +61,7 @@ export const HelloProcedures = Object.freeze({
   askName: commandOf({
     admission: 'none',
     failures: {},
-    procedure: { procedureId: 3, procedureName: 'askName', serviceId: 1, serviceRevision: 2 },
+    procedure: { procedureId: 3, procedureName: 'askName', serviceId: 1, serviceRevision: 3 },
     request: protoCodecOf(AskNameRequestSchema),
     result: protoCodecOf(AskNameResponseSchema),
   }),
