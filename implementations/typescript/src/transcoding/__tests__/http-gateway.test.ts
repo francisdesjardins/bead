@@ -6936,6 +6936,62 @@ test("mounted on a server routeExpectations took, judges Expect as on its own se
   }
 });
 
+// spec 15.12; Node's parser hands on each octet, whoever made the server
+test("mounted on an application's server, takes an octet past ASCII in a field or a trailer it does not read, and answers 400 unmarked one in a field it reads", async () => {
+  await using fixture = await startTranscoding();
+  await using mounted = createHTTPGateway({ routes: HTTP_ROUTES, transport: fixture.memory });
+  const application = createNodeServer((request, response) => {
+    mounted.listener(request, response);
+  });
+
+  await new Promise<void>((resolve) => {
+    application.listen(0, '127.0.0.1', resolve);
+  });
+
+  try {
+    const address = application.address();
+    const port = typeof address === 'object' && address !== null ? address.port : 0;
+    // each character is one octet: é is the lone 0xE9, and é in UTF-8 its two
+    const answerOf = async (
+      field: string,
+      framed = 'content-length: 2\r\n\r\n{}'
+    ): Promise<string> => {
+      const text = await closedTextOn(
+        port,
+        [
+          'POST /api/Transcoding/echo HTTP/1.1',
+          `host: 127.0.0.1:${String(port)}`,
+          'content-type: application/json',
+          'connection: close',
+          field,
+          framed,
+        ].join('\r\n')
+      );
+
+      return `${text.slice(9, 12)}${/^bead-refusal:/imu.test(text) ? ' marked' : ''}`;
+    };
+    const trailed = (trailer: string): Promise<string> => {
+      return answerOf('transfer-encoding: chunked', `\r\n2\r\n{}\r\n0\r\n${trailer}\r\n\r\n`);
+    };
+
+    expect(await answerOf('cookie: city=Montr\u00e9al')).toBe('200');
+    expect(await answerOf('cookie: city=\u00c3\u0089vry')).toBe('200');
+    expect(await answerOf('x-other: a\u009bb')).toBe('200');
+    expect(await answerOf('accept: \u00e9')).toBe('400');
+    expect(await answerOf('connection: \u00c3\u00a9')).toBe('400');
+    expect(await trailed('x-other: \u00e9')).toBe('200');
+    expect(await trailed('connection: \u00e9')).toBe('200');
+    expect(await trailed('connection: a\u0000b')).toBe('400');
+  } finally {
+    application.closeAllConnections();
+    await new Promise<void>((resolve) => {
+      application.close(() => {
+        resolve();
+      });
+    });
+  }
+});
+
 // spec 15.12; transcoding 10.1
 test('mounted on a server that does not listen to checkContinue, leaves Expect to it: one 100, then its refusal', async () => {
   // * past the 10 seconds a client waits for its 100, so that one that never comes fails by its poll

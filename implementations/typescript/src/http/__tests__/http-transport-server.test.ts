@@ -3504,6 +3504,9 @@ test.describe('createHTTPTransportServer, over TLS', () => {
         resetOf(session, { origin: 'http://café.example' }),
       ])
     ).toEqual([PROTOCOL_ERROR, PROTOCOL_ERROR]);
+    expect(await rawResetOverHTTP2(started.port, [['content-length', '0\u00e9']])).toBe(
+      PROTOCOL_ERROR
+    );
     expect(told).toEqual([]);
     // a tab is taken
     expect(await answerOverHTTP2(session, { 'x-other': 'a\tb' })).toEqual([201, undefined]);
@@ -3527,6 +3530,39 @@ test.describe('createHTTPTransportServer, over TLS', () => {
 
     expect(await answerOverHTTP2(session, { cookie: 'city=Montréal' })).toEqual([201, undefined]);
     expect(await answerOverHTTP2(session, {})).toEqual([201, undefined]);
+  });
+
+  // Node's own (docs/support.md, "Differences"): nghttp2 drops a field that holds a
+  // control character, where the other sides end the session
+  test("answers over HTTP/2 an exchange whose trailer holds a control character as one without it, as Node's parser does, and one whose trailer holds an octet past ASCII", async () => {
+    await using started = await startSecure();
+    const token = await drawnOverHTTP2(started.session);
+    await using raw = await rawSessionOverHTTP2(started.port);
+    const values = ['\u00e9', 'a\u0000b', 'a\u0001b', 'a\u007fb'];
+
+    for (const [index, value] of values.entries()) {
+      const stream = 2 * index + 1;
+
+      raw.request(stream, {
+        body: envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 5 }),
+        fields: [
+          ['content-type', BEAD_MEDIA_TYPE],
+          [CONNECTION_TOKEN_HEADER, token],
+        ],
+        isOpen: true,
+        path: '/bead',
+      });
+      raw.trailers(stream, [['x-other', value]]);
+      await raw.until((frames) => {
+        return streamEndOf(frames, stream).isWhole;
+      }, 10_000);
+    }
+
+    expect(
+      values.map((_, index) => {
+        return streamEndOf(raw.frames, 2 * index + 1).status;
+      })
+    ).toEqual([204, 204, 204, 204]);
   });
 
   test('resets over HTTP/2 the stream of a request whose target holds a control character, a space, DEL or an octet past ASCII, PROTOCOL_ERROR, and tells nothing', async () => {
