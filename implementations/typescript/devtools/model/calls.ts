@@ -7,7 +7,8 @@
 // its first step, whichever comes first — starts an entry, and every record after it under that id
 // joins it until another opens. A call refused before its id was drawn names none, and its answer
 // meets it by its procedure and its start. A notification's step names no call: it meets the
-// NOTIFICATION envelope heard just before it, on its procedure.
+// NOTIFICATION envelope heard just before it, on its procedure. A subscription the panel did not see
+// open, its list cleared or the panel opened since, learns its procedure from that step.
 
 // dependencies
 
@@ -230,7 +231,15 @@ export const createCallBook = (options?: ICallBookOptions): ICallBook => {
     const index = waiting.findIndex(({ call }) => {
       return call.serviceId === step.serviceId && call.procedureId === step.procedureId;
     });
-    const met = index === -1 ? undefined : waiting.splice(index, 1)[0];
+    const last = waiting.at(-1);
+    let met = index === -1 ? undefined : waiting.splice(index, 1)[0];
+
+    // * a call not seen open knows no procedure: the step is its when its envelope came last, since a
+    // client tells the two in one turn
+    if (met === undefined && last !== undefined && last.call.serviceId === undefined) {
+      met = waiting.pop();
+      Object.assign(last.call, procedureOf(step));
+    }
 
     if (met !== undefined) {
       met.heard.step = step;

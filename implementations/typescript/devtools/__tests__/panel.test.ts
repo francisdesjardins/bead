@@ -15,7 +15,7 @@ import {
 import type { ActivityRecord, BackgroundMessage } from '../messages';
 import type { ILog } from '../model/log';
 import { assertBuilt, EXTENSION } from './fixtures';
-import { IDS, REFUSED_INVALID, T0, TRAFFIC } from './traffic';
+import { IDS, REFUSED_INVALID, T0, TRAFFIC, TRAFFIC_HEARD_LATE } from './traffic';
 
 // interfaces
 
@@ -1462,6 +1462,27 @@ test.describe('the panel', () => {
     await deliver(page, { dropped: 1, records: [], type: 'records' });
     await expect(page.locator('#footer')).toContainText('1 record let go');
     await expect(page.locator('#calls tr.marker.gap')).toContainText('1 record let go here');
+  });
+
+  test('keeps a subscription one row once its list is cleared, its notifications in it', async ({
+    page,
+  }) => {
+    await openWithTraffic(page);
+
+    await page.click('#clear');
+    await expect(page.locator('#calls tr.call')).toHaveCount(0);
+    // the counter's two notifications, each with its credit
+    await deliver(page, { dropped: 0, records: TRAFFIC_HEARD_LATE.slice(0, 6), type: 'records' });
+    await expect(page.locator('#calls tr.call')).toHaveCount(1);
+    await expect(rowOf(page, 'counter')).toContainText('subscription, paced');
+    await expect(rowOf(page, 'counter')).toContainText('2 heard');
+    await expect(page.locator('#footer')).toContainText('1 subscription, 1 open');
+
+    await rowOf(page, 'counter').click();
+    await page.click('[data-detail="payload"]');
+    await expect(page.locator('#detail')).toContainText(
+      'Not heard: it went before the panel listened.'
+    );
   });
 
   test('unfolds a call into its envelopes in words, and lists every envelope in its Envelopes mode', async ({

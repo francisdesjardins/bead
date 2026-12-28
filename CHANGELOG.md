@@ -96,6 +96,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The DevTools extension keeps a subscription's notifications in its one row of Calls after Clear, or
+  when the panel opens after the page. Each notification took a row of its own, and the subscription
+  read as a request still waiting.
 - On the C# side, over MQTT 5 and AMQP 1.0, a server's start made as its broker closes the link no
   longer fails. Its names are asked at the next link.
 - On the C# side, a stop called once an MQTT 5 broker's CONNACK is read sends its DISCONNECT, so that
