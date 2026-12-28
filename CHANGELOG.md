@@ -223,9 +223,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- DevTools escapes control characters in peer text such as failure details, violation messages,
-  procedure names, close reasons and connection handles.
-
+- The DevTools panel writes the control characters of a peer's text as escapes: a failure's detail, a
+  violation's message, a procedure's name, a close reason or a connection's handle. They could break a
+  line, or change the order its words show in.
 - On the C# side, an AMQP adapter's start stopped as its sessions begin fails with its stop. Its error
   sometimes named a session's end instead.
 - On the C# side, a broker participant's reconnection that a stop ends always names that stop as its

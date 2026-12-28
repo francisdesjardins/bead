@@ -156,8 +156,7 @@ test.describe('wireViewOf', () => {
       '← FAILURE · #4 · PAYLOAD_INVALID: the request is invalid',
       '← FAILURE · #5 · ACCESS_DENIED: not you',
     ]);
-    const detail = specDetailOf(INVALID_DETAILS.counted);
-    await expect(lines.nth(2)).toHaveAttribute('title', JSON.stringify(detail).slice(1, -1));
+    await expect(lines.nth(2)).toHaveAttribute('title', specDetailOf(INVALID_DETAILS.counted));
     await expect(page.locator('#wire .envelopes .summed')).toHaveCount(3);
     await expect(lines.nth(4)).not.toHaveAttribute('title');
   });

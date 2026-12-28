@@ -8,12 +8,17 @@
 
 // dependencies
 
-import { escapedOf } from '../../src/failures/escaped';
-
 import { EnvelopeKind } from '../../src/envelope/constants';
 import { KEEP_ALL, type IKeeper } from '../model/filter';
 import { conversationOf } from '../model/snippets';
-import { bytesOf, clockOf, envelopeLineOf, failureLineOf, violationsReadOf } from '../model/words';
+import {
+  bytesOf,
+  clockOf,
+  envelopeLineOf,
+  failureLineOf,
+  shownOf,
+  violationsReadOf,
+} from '../model/words';
 import type { IWireEnvelope, IWireReading } from '../wire';
 import { keyOfRecord, filterCountOf, listen, make } from './dom';
 
@@ -64,7 +69,7 @@ const envelopeTextOf = (
   return [
     header['advisory'] === true ? 'advisory' : envelopeLineOf(header),
     `#${String(header['callId'] ?? '')}`,
-    ...(name === undefined ? [] : [escapedOf(name)]),
+    ...(name === undefined ? [] : [shownOf(name)]),
     ...(payloadBytes === undefined ? [] : [bytesOf(payloadBytes)]),
     ...(failure === undefined ? [] : [failureLineOf(failure)]),
   ].join(' · ');
@@ -80,7 +85,8 @@ const envelopeLineViewOf = (
 
   return make('div', {
     attributes: {
-      title: isSummed ? escapedOf(failure.detail) : undefined,
+      // * a violation a line, as the detail gives them
+      title: isSummed ? failure.detail.split('\n').map(shownOf).join('\n') : undefined,
     },
     className: isSummed ? 'summed' : undefined,
     text: `${arrow} ${envelopeTextOf(envelope, nameOf)}`,
@@ -100,7 +106,7 @@ const linesOf = (
   }
 
   if (typeof reading === 'string') {
-    return [make('div', { text: `${arrow} ${escapedOf(reading)}` })];
+    return [make('div', { text: `${arrow} ${shownOf(reading)}` })];
   }
 
   return [
@@ -109,7 +115,7 @@ const linesOf = (
     }),
     ...(reading.problem === undefined
       ? []
-      : [make('div', { text: `${arrow} does not read: ${escapedOf(reading.problem)}` })]),
+      : [make('div', { text: `${arrow} does not read: ${shownOf(reading.problem)}` })]),
     ...(reading.envelopes.length === 0 && reading.problem === undefined && !hasHidden
       ? [make('div', { text: `${arrow} no envelope` })]
       : []),

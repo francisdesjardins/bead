@@ -8,8 +8,6 @@
 
 // dependencies
 
-import { escapedOf } from '../../src/failures/escaped';
-
 import {
   type IProcedureMetrics,
   isOfAnotherRelease,
@@ -20,7 +18,7 @@ import {
 } from '../exposition';
 import { type IReading, lineKeyOf, ratesOf } from '../model/history';
 import { KEEP_ALL, type IKeeper } from '../model/filter';
-import { numberOf, spanOf } from '../model/words';
+import { numberOf, shownOf, spanOf } from '../model/words';
 import { drawFace } from '../../skin/mascot';
 import { filterCountOf, listen, make, svgOf } from './dom';
 
@@ -95,9 +93,9 @@ const rowOf = (
     return count === 0 ? '' : spanOf((quantileOf(buckets, value) ?? 0) * 1_000);
   };
   const name = make('button', {
-    attributes: { title: `Show the calls of ${escapedOf(procedure)} alone`, type: 'button' },
+    attributes: { title: `Show the calls of ${shownOf(procedure)} alone`, type: 'button' },
     className: 'link',
-    text: escapedOf(procedure),
+    text: shownOf(procedure),
   });
 
   listen(name, {

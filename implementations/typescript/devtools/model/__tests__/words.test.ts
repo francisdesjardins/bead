@@ -10,6 +10,7 @@ import {
   failureLineOf,
   failureWordsOf,
   originWordsOf,
+  shownOf,
   spanOf,
   violationFieldOf,
   violationsReadOf,
@@ -27,6 +28,13 @@ const invalidOf = (name: string): { code: number; detail: string; scope: number 
 };
 
 // definition
+
+test('a text escaped already reads the same, and quotes stay as they are', () => {
+  const written = String.raw`denied: first\u202e\nsecond, one of ["a", "b"]`;
+
+  expect(shownOf(written)).toBe(written);
+  expect(shownOf('first\u202e\nsecond')).toBe(String.raw`first\u202e\nsecond`);
+});
 
 test.describe('envelopeLineOf', () => {
   test("says an envelope in words: what a request opens and presents, what an answer announces, a credit's reach, a chunk's place", () => {
@@ -144,9 +152,7 @@ test.describe('violationFieldOf, boundsWordsOf and closingWordsOf', () => {
   test("write a violation's field, a map key's and the message's own said so, its bounds as compact JSON", () => {
     const [key] = violationsReadOf(invalidOf(INVALID_DETAILS.key))?.violations ?? [];
 
-    expect(key === undefined ? undefined : violationFieldOf(key)).toBe(
-      String.raw`labels[\"a\"] (its key)`
-    );
+    expect(key === undefined ? undefined : violationFieldOf(key)).toBe('labels["a"] (its key)');
     expect(key === undefined ? undefined : boundsWordsOf(key)).toBe('{"min_len":"2"}');
     expect(violationFieldOf({ ruleId: 'message.oneof' })).toBe('(the message)');
     expect(boundsWordsOf({ fieldPath: 'distinct', ruleId: 'repeated.unique' })).toBe('');
@@ -184,7 +190,7 @@ test.describe('failureLineOf', () => {
       'PAYLOAD_INVALID · 6 violations · from: must be less than or equal to 10'
     );
     expect(failureLineOf(invalidOf(INVALID_DETAILS.key))).toBe(
-      String.raw`PAYLOAD_INVALID · 1 violation · labels[\"a\"] (its key): must be at least 2 characters`
+      'PAYLOAD_INVALID · 1 violation · labels["a"] (its key): must be at least 2 characters'
     );
     expect(
       failureLineOf(

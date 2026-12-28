@@ -174,7 +174,7 @@ test.describe('detailOf', () => {
     await drawOverview(page, { name: 'submit key' });
     expect(await rowsOf(page)).toEqual([
       [
-        String.raw`labels[\"a\"] (its key)`,
+        'labels["a"] (its key)',
         'string.min_len',
         'must be at least 2 characters',
         '{"min_len":"2"}',

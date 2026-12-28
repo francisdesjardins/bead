@@ -1,10 +1,8 @@
 // dependencies
 
-import { escapedOf } from '../../src/failures/escaped';
-
 import type { IParticipantInspection } from '../../src/debug/participant';
 import type { IParticipantRecord, ISourceRecord } from '../messages';
-import { bytesOf, clockOf } from '../model/words';
+import { bytesOf, clockOf, shownOf } from '../model/words';
 import { keyOfRecord, currentOf, listen, factsOf, make } from './dom';
 
 // interfaces
@@ -239,9 +237,9 @@ export const brokerViewOf = (options: {
               record.parcelKind ?? 'no prefix',
               record.connection === undefined
                 ? '·'
-                : `${String(record.connection)}${record.connectionHandle === undefined ? '' : ` · ${escapedOf(record.connectionHandle)}`}`,
+                : `${String(record.connection)}${record.connectionHandle === undefined ? '' : ` · ${shownOf(record.connectionHandle)}`}`,
               record.sequence === undefined ? '·' : String(record.sequence),
-              record.topic === undefined ? '·' : escapedOf(record.topic.join('/')),
+              record.topic === undefined ? '·' : shownOf(record.topic.join('/')),
               bytesOf(record.bytes ?? 0),
               partsWordsOf(record) ?? '·',
               record.verdict ?? 'attempt',
@@ -266,7 +264,7 @@ export const brokerViewOf = (options: {
             ? [
                 make('td', {
                   attributes: { colspan: String(heads.length) },
-                  text: `${clockOf(record.at)} · Participant ${String(record.source)} · ${record.event === 'report' ? `Error: ${escapedOf(record.report ?? '')}` : record.event === 'link' ? `Link ${record.state ?? ''}${record.ended === undefined ? '' : ` · ended ${record.ended.join(', ') || 'none'}`}` : `${escapedOf(record.name ?? '')} ${record.isHeld === true ? 'held' : 'let go'}`}`,
+                  text: `${clockOf(record.at)} · Participant ${String(record.source)} · ${record.event === 'report' ? `Error: ${shownOf(record.report ?? '')}` : record.event === 'link' ? `Link ${record.state ?? ''}${record.ended === undefined ? '' : ` · ended ${record.ended.join(', ') || 'none'}`}` : `${shownOf(record.name ?? '')} ${record.isHeld === true ? 'held' : 'let go'}`}`,
                 }),
               ]
             : fields.map((text, index) => {

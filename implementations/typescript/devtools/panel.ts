@@ -8,8 +8,6 @@
 
 // dependencies
 
-import { escapedOf } from '../src/failures/escaped';
-
 import type { IParticipantInspection } from '../src/debug/participant';
 import { brokerViewOf } from './views/broker';
 import type { IHarEntry, IHostPort, IPanelHost } from './host';
@@ -39,7 +37,7 @@ import { logOf, readLog } from './model/log';
 import type { ISpan } from './model/scale';
 import { codeOfCall } from './model/snippets';
 import { spanOfCalls } from './model/state';
-import { clockOf, numberOf } from './model/words';
+import { clockOf, numberOf, shownOf } from './model/words';
 import { callRowsOf, envelopeListRowsOf } from './views/calls';
 import { type ColumnWidths, resizeColumns, widthsOf, widthsTextOf } from './views/columns';
 import { type DetailTab, detailOf } from './views/detail';
@@ -409,7 +407,7 @@ export const startPanel = (host: IPanelHost): void => {
   };
 
   const shownNameOf = (call: ICall): string => {
-    return escapedOf(nameOf(call));
+    return shownOf(nameOf(call));
   };
 
   const isShownSource = (source: number): boolean => {
@@ -1282,7 +1280,7 @@ export const startPanel = (host: IPanelHost): void => {
             },
       ],
       [
-        `Hide ${escapedOf(name)}`,
+        `Hide ${shownOf(name)}`,
         call.procedureName === undefined
           ? undefined
           : () => {
@@ -1291,7 +1289,7 @@ export const startPanel = (host: IPanelHost): void => {
             },
       ],
       [
-        `Show ${escapedOf(name)} alone`,
+        `Show ${shownOf(name)} alone`,
         call.procedureName === undefined
           ? undefined
           : () => {
