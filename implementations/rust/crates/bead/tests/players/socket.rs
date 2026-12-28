@@ -67,7 +67,7 @@ const WEBSOCKET_OPTION_KEYS: [&str; 16] = [
 ];
 
 // the bounds of an HTTP server's transport, and its server layer's own connection timeout
-const HTTP_OPTION_KEYS: [&str; 19] = [
+const HTTP_OPTION_KEYS: [&str; 20] = [
     "maximumConnections",
     "maximumConnectionsPerAddress",
     "maximumWaitingExchanges",
@@ -84,6 +84,7 @@ const HTTP_OPTION_KEYS: [&str; 19] = [
     "minimumSendBytesPerSecond",
     "sendGracePeriod",
     "headersTimeout",
+    "keepAliveTimeout",
     "minimumBodyBytesPerSecond",
     "bodyGracePeriod",
     "connectionInactivityTimeout",
@@ -486,6 +487,7 @@ fn http_server_of(case: &Value, clock: &SharedClock) -> Result<UnderTest, String
     transport.minimum_send_bytes_per_second = count("minimumSendBytesPerSecond");
     transport.send_grace_period = duration_of(&options, "sendGracePeriod");
     transport.headers_timeout = duration_of(&options, "headersTimeout");
+    transport.keep_alive_timeout = duration_of(&options, "keepAliveTimeout");
     transport.minimum_body_bytes_per_second = count("minimumBodyBytesPerSecond");
     transport.body_grace_period = duration_of(&options, "bodyGracePeriod");
 

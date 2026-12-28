@@ -49,7 +49,7 @@ use crate::runtime::duration::{hold, hold_finite};
 use crate::runtime::lock::locked;
 use crate::runtime::platform::{self, Handle};
 use crate::screening::hosts_and_origins::{
-    TakenOrigins, assert_hosts, assert_listening_address, assert_origins, credential_of,
+    ReadField, TakenOrigins, assert_hosts, assert_listening_address, assert_origins, credential_of,
     is_listed_origin, is_taken_host, is_taken_origin, own_authority_of, request_target_of,
 };
 use crate::screening::http_policy::HttpPolicy;
@@ -79,7 +79,7 @@ use crate::transcoding::templates::{
 };
 use crate::transport::life::{Life, LifeWords};
 use crate::transport::server_bounds::{
-    HEADERS_TIMEOUT, MINIMUM_SEND_BYTES_PER_SECOND, SEND_GRACE_PERIOD, SendPaceOptions, hold_count,
+    MINIMUM_SEND_BYTES_PER_SECOND, SEND_GRACE_PERIOD, SendPaceOptions, hold_count, hold_head_times,
 };
 use crate::transport::{
     Listened, ListenerId, ReadyState, TransportServerAddress, TransportServerStartOptions,
@@ -191,11 +191,16 @@ pub struct HttpGatewayOptions {
     pub body_bytes_budget: Option<u64>,
     /// How long a body comes before its rate is held: [`BODY_GRACE_PERIOD`] when none.
     pub body_grace_period: Option<Duration>,
-    /// How long a request's head may take to come whole on its own listener, past which it is
-    /// answered 408: [`HEADERS_TIMEOUT`] when none.
+    /// How long a request's head may take to come whole on its own listener, from its first byte,
+    /// past which it is answered 408, and a socket go from its open with none:
+    /// [`crate::HEADERS_TIMEOUT`] when none.
     pub headers_timeout: Option<Duration>,
     /// The hosts it takes besides the loopback's and its own (spec 15.12); `*` takes any.
     pub hosts: Option<Vec<String>>,
+    /// How long a kept-alive socket of its own listener may go past its last answer, or an HTTP/2
+    /// session with none under way, before its next head, past which it is closed (spec 15.12):
+    /// its headers timeout when none; never is refused.
+    pub keep_alive_timeout: Option<Duration>,
     /// The largest body it reads, past which it refuses an exchange 413 `too-large`:
     /// [`MAXIMUM_BODY_BYTES`] when none.
     pub maximum_body_bytes: Option<u64>,
@@ -261,6 +266,7 @@ impl HttpGatewayOptions {
             body_grace_period: None,
             headers_timeout: None,
             hosts: None,
+            keep_alive_timeout: None,
             maximum_body_bytes: None,
             maximum_connections: None,
             maximum_connections_per_address: None,
@@ -297,6 +303,13 @@ impl HttpGatewayOptions {
             hosts: given_once(
                 "hosts",
                 (self.hosts.as_ref(), policy.hosts().map(<[String]>::to_vec)),
+            )?,
+            keep_alive_timeout: given_once(
+                "keepAliveTimeout",
+                (
+                    self.keep_alive_timeout.as_ref(),
+                    policy.keep_alive_timeout(),
+                ),
             )?,
             maximum_body_bytes: given_once(
                 "maximumBodyBytes",
@@ -435,6 +448,7 @@ struct Settings {
     body_bytes_budget: u64,
     body_grace_period: Duration,
     headers_timeout: Duration,
+    keep_alive_timeout: Duration,
     hosts: Vec<String>,
     origins: Vec<String>,
     maximum_body_bytes: u64,
@@ -590,6 +604,9 @@ fn settings_of(given: &HttpGatewayOptions) -> Result<Settings, ProgrammerError> 
     let hosts = options.hosts.clone().unwrap_or_default();
     let origins = options.origins.clone().unwrap_or_default();
 
+    let (headers_timeout, keep_alive_timeout) =
+        hold_head_times(options.headers_timeout, options.keep_alive_timeout)?;
+
     assert_hosts(&hosts)?;
     assert_origins(&origins)?;
 
@@ -639,10 +656,8 @@ fn settings_of(given: &HttpGatewayOptions) -> Result<Settings, ProgrammerError> 
             "bodyGracePeriod",
             options.body_grace_period.unwrap_or(BODY_GRACE_PERIOD),
         )?,
-        headers_timeout: hold_finite(
-            "headersTimeout",
-            options.headers_timeout.unwrap_or(HEADERS_TIMEOUT),
-        )?,
+        headers_timeout,
+        keep_alive_timeout,
         maximum_body_bytes: hold_count(
             "maximumBodyBytes",
             options.maximum_body_bytes.unwrap_or(MAXIMUM_BODY_BYTES),
@@ -760,7 +775,7 @@ fn weight_of(accept: &str, (media_type, is_exact): (&str, bool)) -> f64 {
 // whether a request asks for a stream (8.1): its `accept` names `text/event-stream` itself, of a
 // weight above 0 and at least the weight it gives `application/json`; never through a wildcard
 fn asks_stream(fields: &Fields<'_>) -> bool {
-    let accept = fields.lines_of("accept").join(", ");
+    let accept = fields.lines_of(ReadField::Accept).join(", ");
     let stream = weight_of(&accept, (EVENT_STREAM_MEDIA_TYPE, true));
 
     stream > 0.0 && stream >= weight_of(&accept, ("application/json", false))
@@ -775,7 +790,7 @@ fn is_taken_type(fields: &Fields<'_>, encoding: Encoding) -> bool {
     }
 
     // ! each line is counted where it stands: two content-type fields are refused
-    let [line] = fields.lines_of("content-type")[..] else {
+    let [line] = fields.lines_of(ReadField::ContentType)[..] else {
         return false;
     };
     let mut parts = line.split(';');
@@ -795,10 +810,10 @@ fn is_taken_type(fields: &Fields<'_>, encoding: Encoding) -> bool {
 // whether a request carries content: a length past 0, or a transfer coding (4.4, 10.1 step 8)
 fn carries_content(fields: &Fields<'_>) -> bool {
     fields
-        .first_line_of("content-length")
+        .first_line_of(ReadField::ContentLength)
         .and_then(|length| length.trim().parse::<u64>().ok())
         .is_some_and(|length| length > 0)
-        || fields.headers.contains_key("transfer-encoding")
+        || fields.has(ReadField::TransferEncoding)
 }
 
 // whether HTTP answers a request's `Expect` 417, the last of its own refusals, before the host
@@ -820,7 +835,7 @@ fn is_expectation_failed(fields: &Fields<'_>, flow: Option<&Arc<Flow>>) -> bool 
 // whether an `if-none-match` holds `etag`, weakly compared, or `*` (RFC 9110 §13.1.2)
 fn matches_tag(fields: &Fields<'_>, etag: &str) -> bool {
     fields
-        .lines_of("if-none-match")
+        .lines_of(ReadField::IfNoneMatch)
         .join(",")
         .split(',')
         .any(|tag| {
@@ -1104,7 +1119,7 @@ impl Inner {
         let Some(peer) = peer else {
             return "local".to_owned();
         };
-        let forwarded = fields.lines_of("x-forwarded-for").join(", ");
+        let forwarded = fields.lines_of(ReadField::XForwardedFor).join(", ");
 
         client_address_of(
             &peer.ip().to_string(),
@@ -1369,9 +1384,9 @@ impl Inner {
         };
         let target = fields.target();
 
-        // 1: what HTTP refuses of its own, unmarked: a field or a target past visible ASCII, a target
-        // in none of HTTP's forms, a Content-Length that frames no body or whose number passes
-        // 2⁶³ − 1, or a Transfer-Encoding spec 15.12 refuses, its connection closed behind it
+        // 1: what HTTP refuses of its own, unmarked: a field no server takes, a target past visible
+        // ASCII or in none of HTTP's forms, a Content-Length that frames no body or whose number
+        // passes 2⁶³ − 1, or a Transfer-Encoding spec 15.12 refuses, its connection closed behind it
         let authority = fields
             .is_well_formed(&target)
             .then(|| fields.authority(&target))
@@ -1498,7 +1513,7 @@ impl Inner {
         }
 
         // 4: its origin
-        let origin = fields.joined_of("origin");
+        let origin = fields.joined_of(ReadField::Origin);
         let origin = origin.as_deref();
         let origins = &self.settings.origins;
 
@@ -1526,11 +1541,12 @@ impl Inner {
         // 5: a request of no origin from another site, but a GET navigation no `object` or
         // `embed` makes, to what reads alone (web.dev's resource isolation policy)
         // * each read with its lines joined, so two lines are none of its tokens, as if absent
-        let site = fields.joined_of("sec-fetch-site");
+        let site = fields.joined_of(ReadField::SecFetchSite);
 
         if origin.is_none() && matches!(site.as_deref(), Some("same-site" | "cross-site")) {
-            let destination = fields.joined_of("sec-fetch-dest");
-            let is_navigation = fields.joined_of("sec-fetch-mode").as_deref() == Some("navigate")
+            let destination = fields.joined_of(ReadField::SecFetchDest);
+            let is_navigation = fields.joined_of(ReadField::SecFetchMode).as_deref()
+                == Some("navigate")
                 && method == "GET"
                 && !matches!(destination.as_deref(), Some("object" | "embed"));
             let is_navigable = is_document
@@ -1560,11 +1576,13 @@ impl Inner {
         // 6: a preflight from an origin `origins` names
         if method == "OPTIONS"
             && fields
-                .first_line_of("access-control-request-method")
+                .first_line_of(ReadField::AccessControlRequestMethod)
                 .is_some()
             && is_listed_origin(origin, origins)
         {
-            let asked = fields.lines_of("access-control-request-headers").join(", ");
+            let asked = fields
+                .lines_of(ReadField::AccessControlRequestHeaders)
+                .join(", ");
             let mut allowed = vec!["authorization"];
 
             if !asked.is_empty() {
@@ -1724,7 +1742,7 @@ impl Inner {
 
     // the credential a call presents of a request's `authorization` (2.4), or the refusal it is
     fn credential_from(&self, fields: &Fields<'_>) -> Result<Option<RequestCredential>, Problem> {
-        let lines = fields.lines_of("authorization");
+        let lines = fields.lines_of(ReadField::Authorization);
         let Some(value) = credential_of(&lines) else {
             return Ok(None);
         };
@@ -1824,7 +1842,7 @@ impl Inner {
 
         // 9: its fields and its bounds; under `bearer-jwt`, two fields or a malformed `Bearer`
         // told `invalid_request` (RFC 6750 §3.1)
-        let authorizations = fields.lines_of("authorization");
+        let authorizations = fields.lines_of(ReadField::Authorization);
         let is_bearer_jwt = self.settings.authorization == GatewayAuthorization::BearerJwt;
         let refused = if authorizations.len() > 1 {
             Some("two authorization fields")
@@ -1853,7 +1871,7 @@ impl Inner {
         let maximum = self.settings.maximum_body_bytes;
 
         if fields
-            .first_line_of("content-length")
+            .first_line_of(ReadField::ContentLength)
             .and_then(|length| length.trim().parse::<u64>().ok())
             .is_some_and(|declared| declared > maximum)
         {
@@ -1885,7 +1903,7 @@ impl Inner {
             .outlet
             .on_gone(Box::new(move || releasing.release()));
 
-        if is_stream && fields.first_line_of("last-event-id").is_some() {
+        if is_stream && fields.first_line_of(ReadField::LastEventId).is_some() {
             admitted.release();
 
             return self.reply((&exchange, Reply::of(204)));
@@ -1914,7 +1932,13 @@ impl Inner {
             };
 
             match read_body(body, &reading).await {
-                Ok(read) => Some(read),
+                Ok(read) => {
+                    if let Some(flow) = &exchange.flow {
+                        flow.body_read();
+                    }
+
+                    Some(read)
+                }
                 Err(unread) => return self.unread(&exchange, &unread),
             }
         } else {
@@ -1972,7 +1996,7 @@ impl Inner {
             gateway: Weak::clone(&self.me),
             index,
             credential: credential.is_some()
-                && credential_of(&fields.lines_of("authorization"))
+                && credential_of(&fields.lines_of(ReadField::Authorization))
                     .is_some_and(|value| is_of_challenge(value, self.challenge())),
             encoding,
             is_handed: AtomicBool::new(false),
@@ -2376,6 +2400,7 @@ impl Inner {
             runtime: self.runtime.clone(),
             platform: Arc::clone(&self.platform),
             headers_timeout: self.settings.headers_timeout,
+            keep_alive_timeout: self.settings.keep_alive_timeout,
             tls: self.settings.tls.clone(),
         };
 
@@ -2494,9 +2519,9 @@ impl Inner {
 fn flow_judged(exchange: &Exchange, fields: &Fields<'_>) -> Option<BodyHead> {
     exchange.flow.is_none().then(|| BodyHead {
         declared: fields
-            .first_line_of("content-length")
+            .first_line_of(ReadField::ContentLength)
             .and_then(|length| length.trim().parse::<u64>().ok()),
-        is_coded: fields.headers.contains_key("transfer-encoding"),
+        is_coded: fields.has(ReadField::TransferEncoding),
         is_http2: !fields.is_http1,
     })
 }
@@ -3104,10 +3129,11 @@ impl HttpGateway {
     /// port; none where its host knows none, read as local (transcoding 2.3).
     ///
     /// A path no route matches is answered 404 `path-unknown`, as any refusal of its own. It keeps
-    /// every gate of 10.1, a field or a target past visible ASCII answered 400 unmarked, its
-    /// problems, its pace and its bounds; it leaves its host its head's bounds and timeouts and its
-    /// socket's write deadline. A body its host read before it is judged by hyper's hints before
-    /// its first byte and by its count at its end, refused 500, its call never made (7.6.26).
+    /// every gate of 10.1, a field spec 15.12 refuses or a target past visible ASCII answered 400
+    /// unmarked, its problems, its pace and its bounds; it leaves its host its head's bounds and
+    /// timeouts and its socket's write deadline. A body its host read before it is judged by hyper's
+    /// hints before its first byte and by its count at its end, refused 500, its call never made
+    /// (7.6.26).
     pub fn answer<B>(
         &self,
         request: ::http::Request<B>,

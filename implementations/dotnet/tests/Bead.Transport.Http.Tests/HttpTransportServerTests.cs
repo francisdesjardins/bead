@@ -2862,6 +2862,203 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Empty(_messages);
     }
 
+    // how long a test waits past an IdleBound: spec 15.12's 2 seconds, a platform's second and half a
+    // second more, the other bound never near
+    private static readonly TimeSpan PastIdleBound = TimeSpan.FromMilliseconds(4500);
+    private static readonly TimeSpan OtherBound = TimeSpan.FromSeconds(10);
+
+    // a connect's head, whole; its answer keeps its socket
+    private static readonly string ConnectHead = $"POST /bead HTTP/1.1\r\nHost: {Host}\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n";
+
+    // writes a head, its first 20 bytes then, a time later, the others, and gives its answer's status
+    private static async Task<int> StatusInTwo(Wire wire, (string Head, TimeSpan Past) written)
+    {
+        await wire.Write(written.Head[..20]);
+        await Task.Delay(written.Past, Cancelled);
+        await wire.Write(written.Head[20..]);
+        var (head, _) = await wire.Read();
+
+        return head.Status;
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Answers_a_head_begun_within_keep_alive_timeout_and_whole_past_it_within_headers_timeout()
+    {
+        await Start(new HttpTransportServerOptions { HeadersTimeout = OtherBound, KeepAliveTimeout = IdleBound });
+        using var wire = await Wire.Open(_port);
+
+        Assert.Equal(201, await StatusInTwo(wire, (ConnectHead, TimeSpan.Zero)));
+        Assert.Equal(201, await StatusInTwo(wire, (ConnectHead, PastIdleBound)));
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Answers_408_a_head_begun_behind_the_answer_under_way_that_does_not_come_whole()
+    {
+        await Start(new HttpTransportServerOptions { HeadersTimeout = TimeSpan.FromSeconds(3), KeepAliveTimeout = IdleBound });
+        var (connectionToken, _) = await Connect(isListening: true);
+        using var wire = await Wire.Open(_port);
+
+        await wire.Write($"GET /bead HTTP/1.1\r\nHost: {Host}\r\n{HttpTransport.ConnectionTokenHeader}: {connectionToken}\r\n{HttpTransport.AfterHeader}: 0\r\n{HttpTransport.WaitHeader}: 1000\r\n\r\n");
+        await Until(() => { return Count("listens") == 1; });
+        await wire.Write(ConnectHead[..20]);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        var (ended, _) = await wire.Read();
+        var answered = Stopwatch.StartNew();
+        var (late, _) = await wire.Read();
+
+        Assert.Equal((204, 408), (ended.Status, late.Status));
+        Assert.True(answered.Elapsed > TimeSpan.FromMilliseconds(2500), $"{answered.Elapsed}: its keep-alive timeout's");
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Gives_a_head_begun_behind_the_answer_to_a_request_with_a_body_its_headers_timeout()
+    {
+        await Start(new HttpTransportServerOptions { HeadersTimeout = TimeSpan.FromSeconds(6), KeepAliveTimeout = IdleBound });
+        var (connectionToken, connectionHandle) = await Connect();
+        using var wire = await Wire.Open(_port);
+        var asked = EnvelopeOf(EnvelopeKind.Request, 1);
+
+        await wire.Write([.. Encoding.ASCII.GetBytes(PostHead(connectionToken, $"Content-Length: {asked.Length}")), .. asked]);
+        await Until(() => { return _messages.Count == 1; });
+        await wire.Write(ConnectHead[..20]);
+        await Task.Delay(TimeSpan.FromMilliseconds(300), Cancelled);
+        await _server.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Result, 1), false), connectionHandle).WaitAsync(Patience, Cancelled);
+        var (given, _) = await wire.Read();
+        var answered = Stopwatch.StartNew();
+        var (late, _) = await wire.Read();
+
+        Assert.Equal((200, 408), (given.Status, late.Status));
+        // past its keep-alive timeout, 15.12's 2 seconds, a platform's check and a second more
+        Assert.True(answered.Elapsed > TimeSpan.FromSeconds(5), $"{answered.Elapsed}: its keep-alive timeout's");
+    }
+
+    // spec 15.12, RFC 9112 §2.2: an empty line before a request line begins no head
+    [Fact]
+    public async Task Closes_a_kept_alive_socket_that_sends_empty_lines_alone_without_another_response()
+    {
+        await Start(new HttpTransportServerOptions { HeadersTimeout = IdleBound });
+        using var wire = await Wire.Open(_port);
+
+        Assert.Equal(201, await StatusInTwo(wire, (ConnectHead, TimeSpan.Zero)));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var idle = Stopwatch.StartNew();
+        var dribbling = Dribbled(wire, (string.Concat(Enumerable.Repeat("\r\n", 50)), stop.Token));
+
+        Assert.True(await wire.IsClosed());
+        Assert.InRange(idle.Elapsed, NoEndBefore, EndWithin);
+        await stop.CancelAsync();
+        await dribbling;
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Holds_a_socket_silent_from_its_open_to_headers_timeout_whatever_its_keep_alive_timeout()
+    {
+        await Start(new HttpTransportServerOptions { HeadersTimeout = IdleBound, KeepAliveTimeout = OtherBound });
+        using var ended = await Wire.Open(_port);
+        var silent = Stopwatch.StartNew();
+
+        await using var kept = new HttpTransportServer(new HttpTransportServerOptions { HeadersTimeout = OtherBound, KeepAliveTimeout = IdleBound });
+        using var open = await Wire.Open((await kept.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port);
+
+        Assert.True(await ended.IsClosed());
+        Assert.InRange(silent.Elapsed, NoEndBefore, EndWithin);
+        await Task.Delay(PastIdleBound, Cancelled);
+        Assert.Equal(201, await StatusInTwo(open, (ConnectHead, TimeSpan.Zero)));
+    }
+
+    // spec 15.12: Kestrel asks each connection to end, and waits for it as long as the stop's grace
+    [Fact]
+    public async Task Stops_with_a_socket_silent_from_its_open_before_its_grace_runs_out()
+    {
+        // * the grace is on the platform's clock, which nothing advances here
+        await Start(new HttpTransportServerOptions { Platform = _time });
+        using var wire = await Wire.Open(_port);
+
+        // the server has that socket once it answers another's
+        await Connect();
+        await _server.Stop().WaitAsync(Patience, Cancelled);
+        Assert.True(await wire.IsClosed());
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Reads_whole_at_its_address_and_its_WebSocket_s_a_first_head_begun_late_in_its_socket_s_silence_within_headers_timeout_of_its_first_byte()
+    {
+        var headersTimeout = TimeSpan.FromSeconds(3);
+
+        await Start(new HttpTransportServerOptions { HeadersTimeout = headersTimeout });
+        await using var webSocket = new WebSockets.WebSocketTransportServer(new WebSockets.WebSocketTransportServerOptions { HeadersTimeout = headersTimeout });
+        var webSocketPort = (await webSocket.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port;
+
+        // * at the WebSocket's address no upgrade, refused once its head is whole
+        var statuses = await Task.WhenAll(new[] { (_port, ConnectHead), (webSocketPort, $"GET / HTTP/1.1\r\nHost: {Host}\r\n\r\n") }.Select(async (late) =>
+        {
+            var (port, head) = late;
+            using var wire = await Wire.Open(port);
+
+            await Task.Delay(TimeSpan.FromSeconds(2), Cancelled);
+
+            return await StatusInTwo(wire, (head, TimeSpan.FromSeconds(2)));
+        }));
+
+        Assert.Equal([201, 426], statuses);
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Takes_its_policy_s_headersTimeout_for_a_keepAliveTimeout_neither_gives()
+    {
+        await Start(new HttpTransportServerOptions { Policy = HttpPolicy.Of(new HttpPolicyOptions { HeadersTimeout = IdleBound }) });
+        using var wire = await Wire.Open(_port);
+
+        Assert.Equal(201, await StatusInTwo(wire, (ConnectHead, TimeSpan.Zero)));
+        var idle = Stopwatch.StartNew();
+
+        Assert.True(await wire.IsClosed());
+        Assert.InRange(idle.Elapsed, NoEndBefore, EndWithin);
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Holds_an_HTTP_1_1_socket_to_both_timeouts_as_one_in_clear_a_first_head_begun_late_among_them()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, HeadersTimeout = TimeSpan.FromSeconds(5), KeepAliveTimeout = IdleBound });
+        using var wire = await Wire.OpenSecure(_port, Certificate.Value);
+        var late = TimeSpan.FromSeconds(2);
+
+        await Task.Delay(late * 2, Cancelled);
+        Assert.Equal(201, await StatusInTwo(wire, (ConnectHead, late)));
+        Assert.Equal(201, await StatusInTwo(wire, (ConnectHead, late)));
+        var idle = Stopwatch.StartNew();
+
+        Assert.True(await wire.IsClosed());
+        Assert.InRange(idle.Elapsed, NoEndBefore, EndWithin);
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Holds_an_HTTP_2_session_to_keep_alive_timeout_whatever_its_headers_timeout()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, HeadersTimeout = OtherBound, KeepAliveTimeout = IdleBound });
+        byte[] settled = [.. "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"u8, 0, 0, 0, 4, 0, 0, 0, 0, 0];
+
+        // from its handshake's end, no head read yet
+        await using (var held = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2)))
+        {
+            Assert.InRange(await held.EndsAfterRaw(settled, Patience) ?? TimeSpan.Zero, NoEndBefore, EndWithin);
+        }
+
+        await using var server = new HttpTransportServer(new HttpTransportServerOptions { Certificate = Certificate.Value, HeadersTimeout = IdleBound, KeepAliveTimeout = OtherBound });
+        var port = (await server.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port;
+        await using var kept = await TlsWire.Open(port, (Certificate.Value, SslApplicationProtocol.Http2));
+
+        Assert.Null(await kept.EndsAfterRaw(settled, PastIdleBound));
+    }
+
     // a head written a byte each 300 ms, the first at once, until its socket ends or the test stops it
     private static async Task Dribbled(Wire wire, (string Head, CancellationToken Token) dribble)
     {
@@ -3783,7 +3980,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     // spec 15.12: the row "A `host` beside HTTP/2's `:authority` that a platform resets, drops or
     // hides" of docs/support.md
     [Fact]
-    public async Task Serves_over_HTTP_2_a_request_whose_host_beside_its_authority_starts_or_ends_with_a_space_or_holds_a_character_past_ASCII_in_UTF_8_as_Kestrel_hides_it()
+    public async Task Serves_over_HTTP_2_a_request_whose_host_beside_its_authority_starts_or_ends_with_a_space_or_holds_a_character_past_ASCII_as_Kestrel_hides_it()
     {
         await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
 
@@ -3791,8 +3988,9 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         var bead = ("content-type", HttpTransport.MediaType);
 
         // ! Kestrel writes the :authority over the Host, so the field rule never sees that host:
-        // padded, or é in UTF-8, each of its two octets one character, each served by its :authority
-        foreach (var host in (string[])[" localhost", "localhost ", Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("bé.test"))])
+        // padded, é alone or in UTF-8, each of its two octets one character, each served by its
+        // :authority
+        foreach (var host in (string[])[" localhost", "localhost ", "bé.test", Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("bé.test"))])
         {
             Assert.Equal((host, new TlsAnswer(201, null, null)), (host, await Http2Of(own, ("host", host), bead)));
         }
@@ -4362,7 +4560,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         foreach (var head in new[]
         {
             "POST /bead HTTP/1.1\r\nHost: bead.test\r\nHost: bead.test\r\nContent-Length: 0\r\n\r\n",
-            "POST /bead HTTP/1.1\r\nHost: bead.test\r\nX-Other: café\r\nContent-Length: 0\r\n\r\n",
+            "POST /bead HTTP/1.1\r\nHost: bead.test\r\naccept: café\r\nContent-Length: 0\r\n\r\n",
         })
         {
             var unmarked = await Asked(head);
@@ -4525,23 +4723,86 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Resets_over_HTTP_2_the_stream_of_a_request_with_a_field_holding_an_octet_past_ASCII_PROTOCOL_ERROR_and_tells_nothing()
+    public async Task Resets_over_HTTP_2_the_stream_of_a_request_with_an_octet_past_ASCII_in_a_field_it_reads_PROTOCOL_ERROR_and_tells_nothing()
     {
         await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
 
         var own = (":authority", $"{Host}:{_port}");
         var bead = ("content-type", HttpTransport.MediaType);
 
-        // é in UTF-8, each of its two octets one character, which Kestrel decodes and the transport
-        // refuses: PROTOCOL_ERROR (RFC 9113 §8.1.1), nothing written
+        // é in UTF-8, each of its two octets one character, and alone, the one octet 0xE9:
+        // PROTOCOL_ERROR (RFC 9113 §8.1.1), nothing written
         var cafe = Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("café"));
 
-        Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of(own, bead, ("x-other", cafe)));
+        Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of(own, bead, ("accept", cafe)));
+        Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of(own, bead, ("accept", "café")));
         Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of(own, bead, ("origin", $"http://{cafe}.example")));
         Assert.Empty(_refusals);
 
         // a tab is taken
         Assert.Equal(new TlsAnswer(201, null, null), await Http2Of(own, bead, ("x-other", "a\tb")));
+    }
+
+    [Fact]
+    public async Task Takes_over_HTTP_2_a_request_with_an_octet_past_ASCII_in_a_field_it_does_not_read_its_session_kept()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        (string, string)[] connect = [(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType)];
+        await using var session = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+
+        // one refused resets its stream alone, so both come on the one session
+        Assert.Equal(new TlsAnswer(null, null, 0x1), await session.Ask([.. connect, ("accept", "é")]));
+        Assert.Equal(new TlsAnswer(201, null, null), await session.AskNext([.. connect, ("cookie", "city=Montréal")]));
+    }
+
+    // Kestrel's own (docs/support.md, "Differences")
+    [Fact]
+    public async Task Ends_over_HTTP_2_the_session_of_an_exchange_whose_trailer_holds_a_NUL_GOAWAY_PROTOCOL_ERROR_as_Kestrel_does_and_answers_one_whose_trailer_holds_another_control_character_or_an_octet_past_ASCII()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        using var http = SecureClient();
+        using var drew = await Fetch(http, Over(PostOf(SecureUrl, (null, null)), HttpVersion.Version20));
+        var token = HeaderOf(drew, HttpTransport.ConnectionTokenHeader)!;
+
+        async Task<TlsAnswer> TrailedBy(string value)
+        {
+            await using var session = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+
+            await session.Withhold([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, token)]);
+            await session.Send(EnvelopeOf(EnvelopeKind.Cancel, 5), false);
+
+            return await session.EndWithTrailers([("x-other", value)]);
+        }
+
+        foreach (var value in (string[])["é", "a\u0001b", "a\u007fb"])
+        {
+            Assert.Equal((value, new TlsAnswer(204, null, null)), (value, await TrailedBy(value)));
+        }
+
+        Assert.Equal(new TlsAnswer(null, null, null, 0x1), await TrailedBy("a\0b"));
+        Assert.Empty(_refusals);
+    }
+
+    // spec 15.12; Kestrel's own: RequestFields.EncodingOf leaves it the field
+    [Fact]
+    public async Task Counts_over_HTTP_2_a_Content_Length_of_more_than_twenty_digits_and_ends_the_session_of_one_that_holds_a_control_character_as_Kestrel_does()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        var own = (":authority", $"{Host}:{_port}");
+        var bead = ("content-type", HttpTransport.MediaType);
+
+        Assert.Equal(new TlsAnswer(201, null, null), await Http2Of(own, bead, ("content-length", new string('0', 23))));
+
+        foreach (var length in (string[])["0\v", "\v0", "0\0", "0é"])
+        {
+            Assert.Equal((length, new TlsAnswer(null, null, null, 0x1)), (length, await Http2Of(own, bead, ("content-length", length))));
+        }
+
+        Assert.Single(_connections);
+        Assert.Empty(_refusals);
     }
 
     [Fact]
@@ -4552,20 +4813,19 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         var own = (":authority", $"{Host}:{_port}");
         var bead = ("content-type", HttpTransport.MediaType);
 
-        // é in UTF-8, each of its two octets one character, which Kestrel decodes; a control
+        // é in UTF-8, each of its two octets one character, and alone, the one octet 0xE9; a control
         // character, a space and DEL Kestrel takes in :path, and the transport resets the stream of
         // each, PROTOCOL_ERROR (RFC 9113 §8.1.1), nothing written; a NUL percent-encoded in its path
         // Kestrel resets of its own
         var cafe = Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("é"));
 
-        foreach (var path in (string[])["/be\u0001ad", "/bead?a\u0001b", "/bead?a\tb", "/bead?a b", "/bead?a\u007fb", $"/bead?{cafe}", "/be%00ad"])
+        foreach (var path in (string[])["/be\u0001ad", "/bead?a\u0001b", "/bead?a\tb", "/bead?a b", "/bead?a\u007fb", $"/bead?{cafe}", "/bead?é", "/be%00ad"])
         {
             Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of((":path", path), own, bead));
         }
 
-        // ! NUL, and a lone 0xE9, no UTF-8, Kestrel refuses of its own, ending the session, PROTOCOL_ERROR
+        // ! NUL Kestrel refuses of its own, ending the session, PROTOCOL_ERROR
         Assert.Equal(new TlsAnswer(null, null, null, 0x1), await Http2Of((":path", "/be\u0000ad"), own, bead));
-        Assert.Equal(new TlsAnswer(null, null, null, 0x1), await Http2Of((":path", "/bead?é"), own, bead));
         Assert.Empty(_refusals);
         Assert.Empty(_connections);
 
@@ -4748,7 +5008,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Resets_over_HTTP_2_the_stream_of_a_request_with_a_field_holding_a_control_character_but_a_tab_or_whose_value_starts_or_ends_with_a_space_or_a_tab_and_Kestrel_ends_the_session_of_an_octet_that_is_no_UTF_8()
+    public async Task Resets_over_HTTP_2_the_stream_of_a_request_with_a_field_holding_a_control_character_but_a_tab_or_whose_value_starts_or_ends_with_a_space_or_a_tab()
     {
         await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
 
@@ -4765,8 +5025,6 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of(own, bead, ("x-other", " a")));
         Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of(own, bead, ("x-other", "a\t")));
 
-        // ! a lone 0xE9, no UTF-8, Kestrel refuses of its own, ending the session, PROTOCOL_ERROR
-        Assert.Equal(new TlsAnswer(null, null, null, 0x1), await Http2Of(own, bead, ("x-other", "café")));
         Assert.Empty(_refusals);
         Assert.Empty(_connections);
     }

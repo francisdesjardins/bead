@@ -67,6 +67,7 @@ async fn served<F: Exchange>(
         runtime: runtime_of(None, "a test").unwrap(),
         platform: Arc::new(platform_clock().unwrap()),
         headers_timeout,
+        keep_alive_timeout: headers_timeout,
         tls,
     };
     let ended = crate::testing::spawn(async move {
@@ -182,6 +183,7 @@ fn served_over_a_pipe(
         runtime: runtime_of(None, "a test").unwrap(),
         platform: Arc::new(platform_clock().unwrap()),
         headers_timeout: PATIENCE,
+        keep_alive_timeout: PATIENCE,
         tls: None,
     };
     let exchange = move |request: Request<Incoming>, flow: &Arc<Flow>| -> Answered {
@@ -543,6 +545,7 @@ async fn ends_a_stopped_http_2_session_2_seconds_past_its_last_loss_while_anothe
         runtime: runtime_of(None, "a test").unwrap(),
         platform: Arc::clone(&platform),
         headers_timeout: PATIENCE,
+        keep_alive_timeout: PATIENCE,
         tls: None,
     };
     let streams: Arc<Mutex<Vec<Arc<Flow>>>> = Arc::default();
@@ -635,6 +638,7 @@ async fn writes_the_end_of_the_last_answer_of_a_stopped_http_2_session_whose_soc
         runtime: runtime_of(None, "a test").unwrap(),
         platform,
         headers_timeout: PATIENCE,
+        keep_alive_timeout: PATIENCE,
         tls: None,
     };
     let exchange = move |_request: Request<Incoming>, stream: &Arc<Flow>| -> Answered {
@@ -800,6 +804,7 @@ async fn ends_a_stopped_http_2_session_2_seconds_past_its_goaway_whatever_its_cl
         runtime: runtime_of(None, "a test").unwrap(),
         platform: Arc::new(platform_clock().unwrap()),
         headers_timeout: PATIENCE,
+        keep_alive_timeout: PATIENCE,
         tls: None,
     };
     let exchange = move |_request: Request<Incoming>, _stream: &Arc<Flow>| -> Answered {
@@ -854,6 +859,7 @@ async fn ends_a_stopped_http_2_session_in_2_seconds_whatever_answers_its_socket_
         runtime: runtime_of(None, "a test").unwrap(),
         platform,
         headers_timeout: PATIENCE,
+        keep_alive_timeout: PATIENCE,
         tls: None,
     };
     let exchange = move |_request: Request<Incoming>, stream: &Arc<Flow>| -> Answered {
@@ -922,6 +928,7 @@ async fn ends_a_stopped_http_2_session_past_what_it_held_whatever_its_client_ask
         runtime: runtime_of(None, "a test").unwrap(),
         platform,
         headers_timeout: PATIENCE,
+        keep_alive_timeout: PATIENCE,
         tls: None,
     };
     let answers = Arc::new(Notify::new());

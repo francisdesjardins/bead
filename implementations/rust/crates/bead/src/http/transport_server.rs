@@ -27,9 +27,8 @@ use crate::failures::errors::ProgrammerError;
 use crate::failures::failure::{ProcedureAddress, byte_count_of};
 use crate::http::request_exchange::{BodyBuffer, ExchangeState, Facts, Prefix, Responder};
 use crate::http::server_fields::{
-    AFTER_HEADER, CANCEL, CONNECTION_TOKEN_HEADER, End, FAILURE, FIRST_LAYOUT, HTTP_REFUSALS,
-    LAST_LAYOUT, LISTEN_HEADER, REQUEST, RESULT, Request as Fields, WAIT_HEADER, busy, path_of,
-    unknown_connection,
+    CANCEL, CONNECTION_TOKEN_HEADER, End, FAILURE, FIRST_LAYOUT, HTTP_REFUSALS, LAST_LAYOUT,
+    LISTEN_HEADER, REQUEST, RESULT, Request as Fields, busy, path_of, unknown_connection,
 };
 use crate::http::wire::{
     AnswerBody, Answered, Cut, Flow, Malformed, Sending, WireOptions, response_of, serve,
@@ -45,8 +44,8 @@ use crate::runtime::duration::{NEVER, hold, hold_finite};
 use crate::runtime::lock::locked;
 use crate::runtime::platform::{self, Handle};
 use crate::screening::hosts_and_origins::{
-    TakenOrigins, assert_hosts, assert_origins, credential_of, is_listed_origin, is_taken_host,
-    is_taken_origin, origin_of, own_authority_of,
+    ReadField, TakenOrigins, assert_hosts, assert_origins, credential_of, is_listed_origin,
+    is_taken_host, is_taken_origin, origin_of, own_authority_of,
 };
 use crate::screening::http_policy::HttpPolicy;
 use crate::screening::trusted_proxies::{
@@ -55,8 +54,8 @@ use crate::screening::trusted_proxies::{
 use crate::service::identity::procedures_taken_of;
 use crate::transport::life::Life;
 use crate::transport::server_bounds::{
-    HEADERS_TIMEOUT, MINIMUM_SEND_BYTES_PER_SECOND, SEND_GRACE_PERIOD, SendPace, SendPaceHooks,
-    SendPaceOptions, Writing, dropped_of, hold_count, late_of,
+    MINIMUM_SEND_BYTES_PER_SECOND, SEND_GRACE_PERIOD, SendPace, SendPaceHooks, SendPaceOptions,
+    Writing, dropped_of, hold_count, hold_head_times, late_of,
 };
 use crate::transport::{
     Listeners, ReadyState, Sent, ServerListener, ServerTransport, TransportServerAddress,
@@ -142,12 +141,17 @@ pub struct HttpTransportServerOptions {
     /// connection is closed, as lost: [`EXCHANGE_TIMEOUT`] when none; [`crate::NEVER`] waits
     /// without end, arming no timer past its head's 40 ms.
     pub exchange_timeout: Option<Duration>,
-    /// How long a request's head may take to come whole, past which it is answered 408:
-    /// [`HEADERS_TIMEOUT`] when none; never is refused.
+    /// How long a request's head may take to come whole, from its first byte, past which it is
+    /// answered 408, and a socket go from its open with none: [`crate::HEADERS_TIMEOUT`] when
+    /// none; never is refused.
     pub headers_timeout: Option<Duration>,
     /// The hosts it takes besides those every server takes, the loopback's and its own (spec
     /// 15.12); `*` takes any. None when none.
     pub hosts: Option<Vec<String>>,
+    /// How long a kept-alive socket may go past its last answer, or an HTTP/2 session with none
+    /// under way, before its next head, past which it is closed (spec 15.12): its headers timeout
+    /// when none; never is refused.
+    pub keep_alive_timeout: Option<Duration>,
     /// How long a connection may go with no exchange under way, a listen among them, past which it
     /// is closed, as lost: [`INACTIVITY_TIMEOUT`] when none; [`crate::NEVER`] waits without end.
     pub inactivity_timeout: Option<Duration>,
@@ -249,6 +253,13 @@ impl HttpTransportServerOptions {
                 "hosts",
                 (self.hosts.as_ref(), policy.hosts().map(<[String]>::to_vec)),
             )?,
+            keep_alive_timeout: given_once(
+                "keepAliveTimeout",
+                (
+                    self.keep_alive_timeout.as_ref(),
+                    policy.keep_alive_timeout(),
+                ),
+            )?,
             maximum_body_bytes: given_once(
                 "maximumBodyBytes",
                 (
@@ -315,6 +326,7 @@ impl HttpTransportServerOptions {
 #[derive(Debug)]
 struct Settings {
     headers_timeout: Duration,
+    keep_alive_timeout: Duration,
     hosts: Vec<String>,
     origins: Vec<String>,
     maximum_connections: u64,
@@ -513,7 +525,7 @@ pub(crate) struct ServerInner {
 /// other, and charged to `body_bytes_budget` with every body under way. An answer written before
 /// its request's body is whole says `connection: close`, and its socket closes in stages. A head
 /// that does not come whole within `headers_timeout`, on the platform's clock, is answered 408,
-/// unmarked; a connection kept alive that goes idle that long is let go.
+/// unmarked; a connection kept alive that goes idle past `keep_alive_timeout` is let go.
 ///
 /// A connection its router paused hands on nothing (spec 15.12): each envelope read whole waits at
 /// its gate, in order, its body still charged, its request's head and any other's 204 going once
@@ -820,6 +832,7 @@ impl ServerInner {
             runtime: self.runtime.clone(),
             platform: Arc::clone(&self.platform),
             headers_timeout: self.settings.headers_timeout,
+            keep_alive_timeout: self.settings.keep_alive_timeout,
             tls: self.settings.tls.clone(),
         };
 
@@ -841,7 +854,7 @@ impl ServerInner {
     // the client's address: the socket's, in the one form, or, behind the proxies it names and
     // counts, the `X-Forwarded-For` entry the walk reaches (spec 15.12)
     fn address_of(&self, (request, peer): (&Fields<'_>, SocketAddr)) -> String {
-        let forwarded = request.lines_of("x-forwarded-for").join(", ");
+        let forwarded = request.lines_of(ReadField::XForwardedFor).join(", ");
 
         client_address_of(
             &peer.ip().to_string(),
@@ -890,7 +903,7 @@ impl ServerInner {
         };
         let target = fields.target();
 
-        // * a field or a target past visible ASCII, a target in none of HTTP's forms, a
+        // * a field no server takes, a target past visible ASCII or in none of HTTP's forms, a
         // Content-Length that frames no body or whose number passes 2⁶³ − 1, or a Transfer-Encoding
         // spec 15.12 refuses, before anything else, as HTTP answers it, its connection closed
         // behind it
@@ -906,7 +919,7 @@ impl ServerInner {
             address: Some(self.address_of((&fields, peer))),
             port: port_of(peer),
             authority: authority.clone(),
-            origin: origin_of(&fields.lines_of("origin")),
+            origin: origin_of(&fields.lines_of(ReadField::Origin)),
             is_http1: fields.is_http1,
             has_body: fields.has_body(),
         };
@@ -941,7 +954,7 @@ impl ServerInner {
 
         // an exchange from the server's own origin, by a host it takes by name, or one it was
         // told; one with no `Origin` comes from anywhere
-        let origin = fields.joined_of("origin");
+        let origin = fields.joined_of(ReadField::Origin);
         let origin = origin.as_deref();
         let origins = &self.settings.origins;
 
@@ -978,7 +991,7 @@ impl ServerInner {
         if listed.is_some()
             && method == Method::OPTIONS
             && fields
-                .first_line_of("access-control-request-method")
+                .first_line_of(ReadField::AccessControlRequestMethod)
                 .is_some()
         {
             let (head, answered) = oneshot::channel();
@@ -995,7 +1008,7 @@ impl ServerInner {
             return self.finished((&facts, Answering::of(listed, flow)), &refused);
         }
 
-        let token = fields.joined_of(CONNECTION_TOKEN_HEADER);
+        let token = fields.joined_of(ReadField::BeadConnectionToken);
 
         if token.is_none() && method == Method::POST {
             if !fields.is_bead_body() {
@@ -1041,7 +1054,7 @@ impl ServerInner {
         }
 
         let authorizations: Vec<String> = fields
-            .lines_of("authorization")
+            .lines_of(ReadField::Authorization)
             .into_iter()
             .map(str::to_owned)
             .collect();
@@ -1066,8 +1079,8 @@ impl ServerInner {
         handle: &ConnectionHandle,
         ((fields, facts), answering): ((&Fields<'_>, &Facts), Answering),
     ) -> Answered {
-        let after = fields.count_of((AFTER_HEADER, true));
-        let wait = fields.count_of((WAIT_HEADER, false));
+        let after = fields.count_of((ReadField::BeadAfter, true));
+        let wait = fields.count_of((ReadField::BeadWait, false));
         let Answering { listed, flow } = answering;
         let mut state = locked(&self.state);
         let Some(drawn) = state.drawn.get_mut(handle) else {
@@ -1675,13 +1688,13 @@ impl ServerInner {
         let head_at = self.clock.monotonic();
 
         self.pace_body(id, head_at);
-        self.read_body((id, (head_at, declared)), (body, answered))
+        self.read_body(((id, flow), (head_at, declared)), (body, answered))
     }
 
     // an exchange's body, read as it comes until it is whole or its exchange ends, then its head
     fn read_body(
         self: Arc<Self>,
-        (id, (head_at, declared)): (u64, (Duration, Option<u64>)),
+        ((id, flow), (head_at, declared)): ((u64, Arc<Flow>), (Duration, Option<u64>)),
         (body, answered): (Option<Incoming>, oneshot::Receiver<Response<AnswerBody>>),
     ) -> Answered {
         Box::pin(async move {
@@ -1732,6 +1745,7 @@ impl ServerInner {
                         break;
                     }
                     Ok(None) => {
+                        flow.body_read();
                         self.body_ended(id, buffer);
                         guard.request_done();
 
@@ -2520,10 +2534,8 @@ impl HttpTransportServer {
                 .maximum_waiting_exchanges
                 .unwrap_or(MAXIMUM_WAITING_EXCHANGES),
         )?;
-        let headers_timeout = hold_finite(
-            "headersTimeout",
-            options.headers_timeout.unwrap_or(HEADERS_TIMEOUT),
-        )?;
+        let (headers_timeout, keep_alive_timeout) =
+            hold_head_times(options.headers_timeout, options.keep_alive_timeout)?;
         let minimum_body_bytes_per_second = hold_count(
             "minimumBodyBytesPerSecond",
             options
@@ -2570,6 +2582,7 @@ impl HttpTransportServer {
 
         Ok(Settings {
             headers_timeout,
+            keep_alive_timeout,
             hosts,
             origins,
             maximum_connections,

@@ -113,7 +113,8 @@ public sealed partial class DurationsTests
             });
     }
 
-    // httpTransportServer.sendGracePeriod, httpTransportServer.headersTimeout, a gateway's
+    // httpTransportServer.sendGracePeriod, httpTransportServer.headersTimeout,
+    // httpTransportServer.keepAliveTimeout, a gateway's
 
     // the gateway's options, as it is built: taken or refused, on the real clock
     private static Task<Observed> SendGracePeriodByGateway(TimeSpan? given)
@@ -135,6 +136,19 @@ public sealed partial class DurationsTests
             (options) =>
             {
                 return options with { HeadersTimeout = Assert.NotNull(given) };
+            },
+            (_) =>
+            {
+                return Taken();
+            });
+    }
+
+    private static Task<Observed> KeepAliveTimeoutByGateway(TimeSpan? given)
+    {
+        return GatewayBuilt(
+            (options) =>
+            {
+                return options with { KeepAliveTimeout = Assert.NotNull(given) };
             },
             (_) =>
             {

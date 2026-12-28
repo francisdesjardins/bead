@@ -54,6 +54,7 @@ import {
   assertListeningAddress,
   assertOrigins,
   credentialOf,
+  type ReadField,
 } from '../screening/hosts-and-origins';
 import { ignoreExpectations } from '../http/server-fields';
 import {
@@ -197,7 +198,7 @@ const closeListener = (listener: IListener): void => {
 
 // the values of every line of the field `name` an upgrade carries, as they came: `headers` keeps
 // the first of two, or joins them, so they are read where each stands
-const linesOf = (request: IIncomingMessageLike, name: string): string[] => {
+const linesOf = (request: IIncomingMessageLike, name: ReadField): string[] => {
   const lines: string[] = [];
   const { rawHeaders } = request;
 
@@ -1132,7 +1133,7 @@ export const createWebSocketTransportServer = (
               // its head within `headersTimeout`, judged each second, its 408 Node's own, and a
               // socket idle before its upgrade no longer; no time for the whole request, which an
               // upgrade has no body to need (spec 15.12)
-              boundHeadOf(http, headersTimeout);
+              boundHeadOf(http, { headersTimeout });
               const listener: IListener = {
                 http,
                 // ! its own close timer, which `ws` arms on every close, its 1009 among them: the

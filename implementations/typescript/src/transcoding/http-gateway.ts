@@ -47,7 +47,7 @@ import {
   assertListeningAddress,
   assertOrigins,
   credentialOf,
-  hasVisibleFields,
+  hasTakenFields,
   isListedOrigin,
   isTakenHost,
   isTakenOrigin,
@@ -90,6 +90,7 @@ import {
   answerBeforeClose,
   boundHandshakeOf,
   boundHeadOf,
+  boundKeptOf,
   boundSessionOf,
   createSendPace,
   HEADERS_TIMEOUT,
@@ -168,17 +169,18 @@ export interface IHTTPGatewayOptions extends IHTTPPolicyOptions, IHTTPPolicyOpti
    * listens to `checkContinue` writes its own 100. Call {@link routeExpectations} on the server
    * that mounts the gateway to have it judge `Expect` as on its own listener. The HTTP transport's
    * server is already routed. The gateway sets its `headersTimeout`
-   * and its `keepAliveTimeout` to its own `headersTimeout`, its `requestTimeout` to 0 and its
-   * `connectionsCheckingInterval` to a second, where the server has them, and times each HTTP/2
-   * session and each TLS handshake to its `headersTimeout` itself. A server that listens to
-   * `checkContinue` or `checkExpectation` itself answers `Expect` itself, the gateway leaving it
-   * each event; otherwise the gateway takes both, and hands each request to `listener` once. A
-   * request listener hands on the response it is given, the same object: the 100 owed is kept
-   * against it. A request the listener keeps for a route of the application's own is handed on with
-   * its `Expect` as it came. A `100-continue` alone gets its 100 as the route first reads the body,
-   * once, whether the read or the route's own `response.writeContinue()` writes it. A route that
-   * set its head before that read has its head sent then, and no 100; none comes once its answer
-   * ended.
+   * and its `keepAliveTimeout` to its own, its `keepAliveTimeoutBuffer` past both, its
+   * `requestTimeout` to 0 and its `connectionsCheckingInterval` to a second, where the server has
+   * them, and times each kept socket, each HTTP/2 session and each TLS handshake itself. A server
+   * with a `keepAliveTimeout` of its own, other than Node's 5,000, fails the start. A server that
+   * listens to `checkContinue` or `checkExpectation` itself answers `Expect` itself, the gateway
+   * leaving it each event; otherwise the gateway takes both, and hands each request to `listener`
+   * once. A request listener hands on the response it is given, the same object: the 100 owed is
+   * kept against it. A request the listener keeps for a route of the application's own is handed on
+   * with its `Expect` as it came. A `100-continue` alone gets its 100 as the route first reads the
+   * body, once, whether the read or the route's own `response.writeContinue()` writes it. A route
+   * that set its head before that read has its head sent then, and no 100; none comes once its
+   * answer ended.
    */
   readonly createServer?:
     | ((listener: HTTPRequestListener, options: { address: string }) => IHTTPServerLike)
@@ -590,6 +592,8 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     headersTimeout: givenHeadersTimeout = HEADERS_TIMEOUT,
     heartbeat: givenHeartbeat = HEARTBEAT,
     hosts,
+    // * an application that bounds the head alone keeps the one time it had for both
+    keepAliveTimeout: givenKeepAliveTimeout = givenHeadersTimeout,
     maximumBodyBytes = MAXIMUM_BODY_BYTES,
     maximumConnections = MAXIMUM_CONNECTIONS,
     maximumConnectionsPerAddress = MAXIMUM_CONNECTIONS_PER_ADDRESS,
@@ -637,17 +641,19 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
   const heartbeat = assertHeld('heartbeat', givenHeartbeat);
   // * its own bounds of its platform, its pace and its linger, run on the platform's clock
   const platform = PLATFORM_CLOCK;
-  // 15.12's three durations and two rates, held once by the policy's own check and in its words, as
+  // 15.12's four durations and two rates, held once by the policy's own check and in its words, as
   // an HTTP server built on a policy holds them: each given, so each kept
   const {
     bodyGracePeriod,
     headersTimeout,
+    keepAliveTimeout,
     minimumBodyBytesPerSecond,
     minimumSendBytesPerSecond,
     sendGracePeriod,
   } = httpPolicyOf({
     bodyGracePeriod: givenBodyGracePeriod,
     headersTimeout: givenHeadersTimeout,
+    keepAliveTimeout: givenKeepAliveTimeout,
     minimumBodyBytesPerSecond: givenMinimumBody,
     minimumSendBytesPerSecond: givenMinimumSend,
     sendGracePeriod: givenSendGracePeriod,
@@ -655,6 +661,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     Record<
       | 'bodyGracePeriod'
       | 'headersTimeout'
+      | 'keepAliveTimeout'
       | 'minimumBodyBytesPerSecond'
       | 'minimumSendBytesPerSecond'
       | 'sendGracePeriod',
@@ -1903,12 +1910,12 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
       live.delete(end);
     });
 
-    // 1: what HTTP refuses of its own, unmarked: a field or a target past visible ASCII, a # in its
+    // 1: what HTTP refuses of its own, unmarked: a field or a target it does not take, a # in its
     // target, a Transfer-Encoding 15.12 refuses, which Node hands on over HTTP/1.0 or under
     // `insecureHTTPParser`, or a Content-Length past 2⁶³ − 1, its refusal closing its connection
     // (RFC 9112 §6.1)
     const named =
-      hasVisibleFields(request.rawHeaders) &&
+      hasTakenFields(request.rawHeaders) &&
       isVisibleTarget(request.url) &&
       isTransferEncodingTaken(request) &&
       isContentLengthCounted(request) &&
@@ -2204,13 +2211,14 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
           instance.closeAllConnections?.();
         };
 
-        // its head, a kept-alive socket, an HTTP/2 session and a TLS handshake each within
-        // `headersTimeout` (spec 15.12)
-        boundHeadOf(instance, headersTimeout);
+        // its head and a TLS handshake within `headersTimeout`, a kept-alive socket and an HTTP/2
+        // session idle no longer than `keepAliveTimeout` (spec 15.12)
+        boundHeadOf(instance, { headersTimeout, keepAliveTimeout });
+        boundKeptOf(instance, { headersTimeout, keepAliveTimeout, platform });
         const socketOf = boundHandshakeOf(instance, { headersTimeout, platform });
         answerBeforeClose(instance);
         instance.on('session', (session) => {
-          boundSessionOf(session, { headersTimeout, platform, socketOf });
+          boundSessionOf(session, { keepAliveTimeout, platform, socketOf });
         });
         listening.add(instance);
 

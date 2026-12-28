@@ -38,6 +38,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with `ADMISSION_UNIQUE` and compares their order with `PROCEDURE_SAME_ADMISSION_ORDER`.
 - The TypeScript side exports `routeExpectations` from `./http-gateway`. Call it once on the
   server that mounts the gateway to have the gateway judge `Expect` as on its own listener.
+- An HTTP server, a gateway's own listener and an HTTP policy take `keepAliveTimeout`, the time a
+  socket stays past its last answer and an HTTP/2 session with nothing under way. Behind a load
+  balancer, set it longer than the balancer's own idle time. Not given, it is `headersTimeout`, as
+  before (spec 15.12).
 - On the TypeScript side, a server's options take `sessions`, the defaults of a session stored without
   its timeouts, as on the two other sides, and the wiring beadc generates hands them on. A facade's
   `sessions` takes those defaults or the function that builds the sessions. `createServer` refuses the
@@ -165,22 +169,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   procedure of that service with `PROCEDURE_UNKNOWN`.
 - **Breaking** Deleting a session on the Rust side gives a `Result`. A connection that authenticated
   refuses an application session deletion.
-- **Breaking:** an offer is taken whole or refused whole, on every side. One its server refuses leaves
-  none of the service's resolvers on it, and none of its names in the metrics' registry. The procedures
-  before the one at fault used to stay registered, and to answer. An application that catches that
-  refusal and goes on loses them. The service is spent: `on` is refused too, where it registered on
-  that server. Mend what was refused, then build another service and offer that one. A service manager
-  over a router you wrote yourself still registers one procedure at a time.
-- **Breaking:** on the TypeScript side, a notification asked for again with another payload is refused,
-  as `1/8 is already a notification of other payloads`: its own payload, its request's or its result's,
-  read by the codecs Bead makes. The first one's codecs were used, and nothing said so. A codec you
-  wrote yourself is compared with nothing. A protobuf message is told by its full name, and JSON is
-  one payload whatever its type. The C# side compares the result's type as well, and says it by the
-  same words.
-- **Breaking:** on the TypeScript side, a facade's `sessions` is a function or an object of defaults.
-  A program that gives one compiles as it did. One that reads the member of
-  `IWebSocketServerOptions`, `IHTTPServerOptions` or `IWorkerServerOptions` tells the two apart
-  first, by `typeof sessions === 'function'`.
 - `beadc check` warns with `ADMISSION_RULE_LEFT_OUT` when an admission adds a rule and leaves one
   out from the admission it replaces.
 - An OpenAPI operation with a hook lists its 403 response. The credential is required when its
@@ -197,14 +185,44 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the Rust side, a server that stops gives 2 seconds to an answer its HTTP/2 socket holds and no pace does,
   at a `minimumSendBytesPerSecond` of 0 or with no body, as over HTTP/1.1. One under way at the stop was
   waited for with no bound.
+- An octet past ASCII in a request's field is taken, as opaque data, in a field no Bead server reads: a
+  page's cookie that holds `Montréal`, or a proxy's field that names a city. It was answered 400, or
+  its HTTP/2 stream was reset. In a field a server reads it still is (spec 15.12).
+- An HTTP answer that waits past its deadline takes with it each other answer its connection still
+  writes (spec 15.7, 15.12): each `send` fails then, and each HTTP/2 stream is reset with
+  `INTERNAL_ERROR`. Each waited for a deadline of its own before, on a connection already closed. An
+  HTTP/2 session of one connection whose client reads nothing more is idle from its first drop, and
+  closes past `keepAliveTimeout` as an idle one does. A session that several connections share, and a
+  gateway's, still lose their answers one after another.
+- **Breaking:** on the TypeScript side, a server your `createServer` builds with a `keepAliveTimeout`
+  of its own fails the start, where Bead set another over it. Give Bead `keepAliveTimeout` instead.
+  Node's default, 5,000, is taken as none.
+- A head has the whole of `headersTimeout` from its first byte, however late in its socket's silence
+  it begins. On the Rust side, at an HTTP server and at a WebSocket's, it had what that silence left
+  of it.
+- An HTTP socket kept past an answer that sends empty lines alone closes without another response. On
+  the TypeScript side those lines held it open, behind an answer of your own `checkContinue` or
+  `checkExpectation` listener too, or of a route that stops reading its request's body, and on the
+  Rust side it got a 408.
+- **Breaking:** an offer is taken whole or refused whole, on every side. One its server refuses leaves
+  none of the service's resolvers on it, and none of its names in the metrics' registry. The procedures
+  before the one at fault used to stay registered, and to answer. An application that catches that
+  refusal and goes on loses them. The service is spent: `on` is refused too, where it registered on
+  that server. Mend what was refused, then build another service and offer that one. A service manager
+  over a router you wrote yourself still registers one procedure at a time.
+- **Breaking:** on the TypeScript side, a notification asked for again with another payload is refused,
+  as `1/8 is already a notification of other payloads`: its own payload, its request's or its result's,
+  read by the codecs Bead makes. The first one's codecs were used, and nothing said so. A codec you
+  wrote yourself is compared with nothing. A protobuf message is told by its full name, and JSON is
+  one payload whatever its type. The C# side compares the result's type as well, and says it by the
+  same words.
+- **Breaking:** on the TypeScript side, a facade's `sessions` is a function or an object of defaults.
+  A program that gives one compiles as it did. One that reads the member of
+  `IWebSocketServerOptions`, `IHTTPServerOptions` or `IWorkerServerOptions` tells the two apart
+  first, by `typeof sessions === 'function'`.
 
 ### Fixed
 
-- A server you wrote yourself that gives no admission of a session, `RequireSession` null on the C# side
-  or `requireSession` undefined on the TypeScript side, is refused a service that asks for one. It took the
-  service, and every call reached the procedures that ask for a session and nothing else.
-- On the C# side, over a router you wrote yourself, what a resolver notifies to its subscribers in a call
-  that comes before its registration returns is sent. It was lost, with nothing reported.
 - On the C# side, an AMQP adapter's start stopped as its sessions begin fails with its stop. Its error
   sometimes named a session's end instead.
 - On the C# side, a broker participant's reconnection that a stop ends always names that stop as its
@@ -255,6 +273,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that session for good.
 - On the TypeScript side, an HTTP/2 session in clear, a gateway's among them, whose client reads
   nothing more ends as one under TLS does. Its socket stayed open until its client went.
+- On the C# side, a trailer that holds an octet past ASCII no longer answers its exchange 500, and one
+  that holds a NUL is answered 400. A gateway told its application an error for each.
+- On the C# side, a gateway mounted under ASP.NET Core's test server answers its routes. It answered 404
+  to each, since that server gives no raw target.
+- On the C# side, a cookie that holds an octet that is no UTF-8 no longer ends the HTTP/2 session, with
+  every other request on it.
+- On the C# side, a `Connection` that lists a control character or an octet past ASCII beside `close`,
+  `keep-alive` or `upgrade` is answered 400, as on the TypeScript and Rust sides.
+- On the C# side, a connection whose session opens while its message is still being taken stays open past
+  the server's own `ConnectionInactivityTimeout`. A loaded server could close it there, with its calls,
+  though its session was live.
+- On the C# side, a connection whose session one thread ends as another stores it closes past the
+  server's own `ConnectionInactivityTimeout`. A silent one could stay open for good.
+- A server you wrote yourself that gives no admission of a session, `RequireSession` null on the C# side
+  or `requireSession` undefined on the TypeScript side, is refused a service that asks for one. It took the
+  service, and every call reached the procedures that ask for a session and nothing else.
+- On the C# side, over a router you wrote yourself, what a resolver notifies to its subscribers in a call
+  that comes before its registration returns is sent. It was lost, with nothing reported.
 
 ## [0.21.0] - 2026-12-27
 

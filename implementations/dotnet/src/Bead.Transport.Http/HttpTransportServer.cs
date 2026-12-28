@@ -214,17 +214,14 @@ public sealed record HttpTransportServerOptions
     private readonly TimeSpan _headersTimeout = ServerBounds.HeadersTimeout;
 
     /// <summary>
-    /// How long a TLS handshake or a request's head may take to come whole, and a socket or an
-    /// HTTP/2 session may go with no head and no answer under way: 30 seconds by default (spec
-    /// 15.12). A head is Kestrel's <c>RequestHeadersTimeout</c>, which holds it and answers 408,
-    /// unmarked, on its heartbeat, up to 2 seconds past it and later as the heartbeat runs late, or
-    /// before it on a kept connection once a heartbeat is held over a second; an idle socket
-    /// Kestrel's <c>KeepAliveTimeout</c>, which closes it without a word on the same
-    /// heartbeat; a handshake Kestrel's <c>HandshakeTimeout</c>; an HTTP/2 session a timer of the
-    /// transport's own, counted from its handshake's end and again in full from its last answer's
-    /// end, a PING moving nothing, which ends it by a GOAWAY. From 1 to
-    /// <see cref="Clocks.LongestTimer"/> milliseconds, rounded to the nearest whole one; zero and
-    /// infinite are refused. On the real clock, as the platform's parser holds it.
+    /// How long a TLS handshake or a request's head may take to come whole, and a socket may go from
+    /// its open with no head: 30 seconds by default (spec 15.12). A head is Kestrel's
+    /// <c>RequestHeadersTimeout</c>, which holds it and answers 408, unmarked, on its heartbeat, up
+    /// to 2 seconds past it and later as the heartbeat runs late, or before it on a kept connection
+    /// once a heartbeat is held over a second; a handshake Kestrel's <c>HandshakeTimeout</c>; a
+    /// socket silent from its open a timer of the transport's own, which closes it without a word.
+    /// From 1 to <see cref="Clocks.LongestTimer"/> milliseconds, rounded to the nearest whole one;
+    /// zero and infinite are refused. On the real clock, as the platform's parser holds it.
     /// </summary>
     public TimeSpan HeadersTimeout
     {
@@ -238,6 +235,17 @@ public sealed record HttpTransportServerOptions
             _given |= HttpPolicyMembers.HeadersTimeout;
         }
     }
+
+    /// <summary>
+    /// How long a socket may go past its last answer with no head, and an HTTP/2 session with no
+    /// answer under way, past which it is closed: <see cref="HeadersTimeout"/>, given or not, by
+    /// default (spec 15.12). A socket is Kestrel's <c>KeepAliveTimeout</c>, which closes it without a
+    /// word on its heartbeat; an HTTP/2 session a timer of the transport's own, counted from its
+    /// handshake's end and again in full from its last answer's end, a PING moving nothing, which
+    /// ends it by a GOAWAY. Held as <see cref="HeadersTimeout"/> is; a time longer than its clients,
+    /// or the proxy before it, keep an idle socket saves a request from crossing its close.
+    /// </summary>
+    public TimeSpan? KeepAliveTimeout { get; init; }
 
     private readonly int _minimumBodyBytesPerSecond = ServerBounds.MinimumBodyBytesPerSecond;
 
@@ -479,6 +487,7 @@ public sealed record HttpTransportServerOptions
             BodyBytesBudget = HttpPolicy.Taken(nameof(BodyBytesBudget), (BodyBytesBudget, IsGiven(HttpPolicyMembers.BodyBytesBudget), policy.BodyBytesBudget)),
             MaximumBodyBytes = HttpPolicy.Taken(nameof(MaximumBodyBytes), (MaximumBodyBytes, IsGiven(HttpPolicyMembers.MaximumBodyBytes), policy.MaximumBodyBytes)),
             HeadersTimeout = HttpPolicy.Taken(nameof(HeadersTimeout), (HeadersTimeout, IsGiven(HttpPolicyMembers.HeadersTimeout), policy.HeadersTimeout)),
+            KeepAliveTimeout = HttpPolicy.Taken(nameof(KeepAliveTimeout), (KeepAliveTimeout, policy.KeepAliveTimeout)),
             MinimumBodyBytesPerSecond = HttpPolicy.Taken(nameof(MinimumBodyBytesPerSecond), (MinimumBodyBytesPerSecond, IsGiven(HttpPolicyMembers.MinimumBodyBytesPerSecond), policy.MinimumBodyBytesPerSecond)),
             BodyGracePeriod = HttpPolicy.Taken(nameof(BodyGracePeriod), (BodyGracePeriod, IsGiven(HttpPolicyMembers.BodyGracePeriod), policy.BodyGracePeriod)),
             MinimumSendBytesPerSecond = HttpPolicy.Taken(nameof(MinimumSendBytesPerSecond), (MinimumSendBytesPerSecond, IsGiven(HttpPolicyMembers.MinimumSendBytesPerSecond), policy.MinimumSendBytesPerSecond)),
@@ -556,6 +565,8 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     // stop's grace
     private readonly TimeProvider _platform;
     private readonly TimeProvider _clock;
+    // its options' KeepAliveTimeout, or their HeadersTimeout where none is given
+    private readonly TimeSpan _keepAliveTimeout;
 
     // the networks of the proxies it believes X-Forwarded-For from
     private readonly ProxyTrust _proxyTrust;
@@ -632,6 +643,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         // ever (spec 15.12)
         var sendGracePeriod = Clocks.AssertHeldFinite((nameof(HttpTransportServerOptions.SendGracePeriod), nameof(HttpTransportServerOptions.SendGracePeriod)), given.SendGracePeriod);
         var headersTimeout = Clocks.AssertHeldFinite((nameof(HttpTransportServerOptions.HeadersTimeout), nameof(HttpTransportServerOptions.HeadersTimeout)), given.HeadersTimeout);
+        var keepAliveTimeout = Clocks.AssertHeldFinite((nameof(HttpTransportServerOptions.KeepAliveTimeout), nameof(HttpTransportServerOptions.KeepAliveTimeout)), given.KeepAliveTimeout ?? headersTimeout);
         var bodyGracePeriod = Clocks.AssertHeldFinite((nameof(HttpTransportServerOptions.BodyGracePeriod), nameof(HttpTransportServerOptions.BodyGracePeriod)), given.BodyGracePeriod);
 
         _options = given with
@@ -641,8 +653,10 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             MaximumWait = maximumWait,
             SendGracePeriod = sendGracePeriod,
             HeadersTimeout = headersTimeout,
+            KeepAliveTimeout = keepAliveTimeout,
             BodyGracePeriod = bodyGracePeriod,
         };
+        _keepAliveTimeout = keepAliveTimeout;
         _isSecure = _options.Secure ?? _options.Certificate is not null;
 #pragma warning disable RS0030 // the platform's clock, read where the stack starts and held there
         _platform = _options.Platform ?? TimeProvider.System;
@@ -964,6 +978,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             builder.WebHost.ConfigureKestrel((kestrel) =>
             {
                 kestrel.AddServerHeader = false;
+                kestrel.RequestHeaderEncodingSelector = RequestFields.EncodingOf;
 
                 // * an origin server MUST take an absolute-form target's authority over its Host (RFC
                 // 9112 §3.2.2), where Kestrel refuses 400 a Host that differs from it by default
@@ -982,10 +997,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
                 // 15.12, docs/support.md)
                 kestrel.Limits.RequestHeadersTimeout = _options.HeadersTimeout;
 
-                // * a socket with no answer under way reads a head whole within HeadersTimeout, or
-                // is closed without a word (spec 15.12): Kestrel times it from its open and from
-                // each answer's end to a head's first byte, RequestHeadersTimeout from there
-                kestrel.Limits.KeepAliveTimeout = _options.HeadersTimeout;
+                // * a socket kept past an answer is closed without a word (spec 15.12): Kestrel times
+                // it from that answer's end to a head's first byte, RequestHeadersTimeout from there
+                kestrel.Limits.KeepAliveTimeout = _keepAliveTimeout;
                 foreach (var address in listening.Addresses)
                 {
                     kestrel.Listen(address, listening.Port, (listen) =>
@@ -1003,8 +1017,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
                             Securing?.Invoke(https);
                             listen.Protocols = HttpProtocols.Http1AndHttp2;
                             listen.UseHttps(https);
-                            listen.Use(Idling);
                         }
+
+                        listen.Use(Idling);
                     });
                 }
             });
@@ -1489,17 +1504,17 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     {
         var request = context.Request;
 
-        // * a field HTTP would call malformed before anything else is judged (spec 15.12): Kestrel
-        // refuses 400 an octet that is no UTF-8, and decodes the rest, a character past ASCII among
-        // them, and takes a control character, or a value with a space or a tab at either end over
-        // HTTP/2 (RFC 9113 §8.2.1), which this refuses as HTTP refuses a malformed field — over
-        // HTTP/2 by resetting the stream, PROTOCOL_ERROR, as Kestrel resets one of its own; and so a
-        // target past visible ASCII, which Kestrel takes as it takes a control character in a field,
+        // * a field HTTP would call malformed before anything else is judged (spec 15.12): Kestrel,
+        // decoding a field as RequestFields.EncodingOf says, takes an octet past ASCII, which this
+        // refuses in a field Bead reads, and a control character, or a value with a space or a tab at
+        // either end over HTTP/2 (RFC 9113 §8.2.1), refused in any as HTTP refuses a malformed field,
+        // over HTTP/2 by resetting the stream, PROTOCOL_ERROR, as Kestrel resets one of its own; and so
+        // a target past visible ASCII, which Kestrel takes as it takes a control character in a field,
         // a Content-Length beside a Transfer-Encoding, or a Transfer-Encoding that lists a coding
         // before its chunked or anything after its first, or that an HTTP/1.0 request carries, its
         // connection closed behind it over HTTP/1.x, and a connection-specific field over HTTP/2,
         // which Kestrel hands on
-        if (!HttpServerFields.HasVisibleFields(request)
+        if (!HttpServerFields.HasTakenFields(request)
             || !HttpServerFields.IsVisibleTarget(context)
             || HttpServerFields.IsLengthBesideTransferEncoding(request)
             || !RequestFields.IsTransferEncodingFramed(request.Protocol, request.Headers.TransferEncoding)

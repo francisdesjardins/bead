@@ -34,10 +34,16 @@ public sealed record HttpPolicy
     public int? MaximumBodyBytes { get; private init; }
 
     /// <summary>
-    /// How long a TLS handshake or a request's head may take to come whole, and a socket or an
-    /// HTTP/2 session may go with no head and no answer under way (spec 15.12).
+    /// How long a TLS handshake or a request's head may take to come whole, and a socket may go from
+    /// its open with no head (spec 15.12).
     /// </summary>
     public TimeSpan? HeadersTimeout { get; private init; }
+
+    /// <summary>
+    /// How long a socket may go past its last answer, and an HTTP/2 session with no answer under way,
+    /// before its next head (spec 15.12): a listener's headers timeout where neither gives one.
+    /// </summary>
+    public TimeSpan? KeepAliveTimeout { get; private init; }
 
     /// <summary>The slowest a request's body may come once its grace passed, in bytes a second.</summary>
     public int? MinimumBodyBytesPerSecond { get; private init; }
@@ -100,6 +106,7 @@ public sealed record HttpPolicy
             BodyBytesBudget = given.BodyBytesBudget,
             MaximumBodyBytes = given.MaximumBodyBytes,
             HeadersTimeout = HeldOf((nameof(HttpPolicyOptions.HeadersTimeout), given.HeadersTimeout)),
+            KeepAliveTimeout = HeldOf((nameof(HttpPolicyOptions.KeepAliveTimeout), given.KeepAliveTimeout)),
             MinimumBodyBytesPerSecond = given.MinimumBodyBytesPerSecond,
             BodyGracePeriod = HeldOf((nameof(HttpPolicyOptions.BodyGracePeriod), given.BodyGracePeriod)),
             MinimumSendBytesPerSecond = given.MinimumSendBytesPerSecond,
@@ -145,6 +152,13 @@ public sealed record HttpPolicy
         }
 
         return given;
+    }
+
+    /// <summary>A listener's member that is a value or none, given where it is one.</summary>
+    internal static T? Taken<T>(string name, (T? Own, T? Policy) member)
+        where T : struct
+    {
+        return member.Policy is null ? member.Own : Taken(name, (member.Policy.Value, member.Own is not null, member.Policy));
     }
 
     private static TimeSpan? HeldOf((string Name, TimeSpan? Duration) given)
@@ -199,6 +213,9 @@ public sealed record HttpPolicyOptions
 
     /// <summary>As <see cref="HttpPolicy.HeadersTimeout"/>.</summary>
     public TimeSpan? HeadersTimeout { get; init; }
+
+    /// <summary>As <see cref="HttpPolicy.KeepAliveTimeout"/>.</summary>
+    public TimeSpan? KeepAliveTimeout { get; init; }
 
     /// <summary>As <see cref="HttpPolicy.MinimumBodyBytesPerSecond"/>.</summary>
     public int? MinimumBodyBytesPerSecond { get; init; }

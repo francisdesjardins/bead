@@ -131,9 +131,9 @@ under its delays, with no loop; every Bead client writes `bead-after` on every l
 §8.2.1), judged with the rest of
 [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md)'s field
 rule, before anything else of the request, on every field: over HTTP/2 every side resets its stream
-`PROTOCOL_ERROR`, as it does a character past ASCII. Over HTTP/1.1 and at a WebSocket's address the
-parsers strip that whitespace first, no part of the value (RFC 9110 §5.5), so the rule changes
-nothing there.
+`PROTOCOL_ERROR`, as it does an octet past ASCII in a field it reads. Over HTTP/1.1 and at a
+WebSocket's address the parsers strip that whitespace first, no part of the value (RFC 9110 §5.5),
+so the rule changes nothing there.
 
 **`Vary` stays `Origin` alone**: `cache-control: no-store` stands on every response on the path, so
 no cache stores a listen's answer for `Vary` to select among, and `bead-connection-token` already

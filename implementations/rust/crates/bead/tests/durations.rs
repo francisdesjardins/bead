@@ -56,7 +56,7 @@ const OTHER_TIMEOUT: Duration = Duration::from_secs(1);
 
 // the places this side plays, by the id the file keys them by; every other is ahead, with the
 // stage that brings it: its AMQP 1.0 binding
-const PLACES: [&str; 34] = [
+const PLACES: [&str; 35] = [
     "call.timeout",
     "serviceManager.defaultTimeout",
     "router.reservation",
@@ -77,6 +77,7 @@ const PLACES: [&str; 34] = [
     "httpTransportServer.maximumWait",
     "httpTransportServer.sendGracePeriod",
     "httpTransportServer.headersTimeout",
+    "httpTransportServer.keepAliveTimeout",
     "httpTransportServer.bodyGracePeriod",
     "webSocketTransport.closeTimeout",
     "webSocketTransportServer.headersTimeout",
@@ -131,6 +132,7 @@ fn ways_of(place: &str) -> &'static [&'static str] {
         }
         "httpTransportServer.sendGracePeriod"
         | "httpTransportServer.headersTimeout"
+        | "httpTransportServer.keepAliveTimeout"
         | "httpTransportServer.bodyGracePeriod" => &["options", "gateway", "policy"],
         "webSocketTransport.closeTimeout" | "webSocketTransport.heartbeat" => &["server", "client"],
         "httpTransport.exchangeTimeout" | "httpTransport.inactivityTimeout" => {
@@ -1692,6 +1694,7 @@ fn policy_way(member: &str, given: Option<Duration>) -> Played {
     match member {
         "sendGracePeriod" => options.send_grace_period = given,
         "headersTimeout" => options.headers_timeout = given,
+        "keepAliveTimeout" => options.keep_alive_timeout = given,
         "bodyGracePeriod" => options.body_grace_period = given,
         _ => return Err(format!("a policy has no member {member}")),
     }
@@ -1966,6 +1969,7 @@ fn http_server_way(member: &str, given: Option<Duration>) -> Played {
     match member {
         "sendGracePeriod" => options.send_grace_period = given,
         "headersTimeout" => options.headers_timeout = given,
+        "keepAliveTimeout" => options.keep_alive_timeout = given,
         "bodyGracePeriod" => options.body_grace_period = given,
         _ => {
             return Err(format!("an HTTP transport server has no member {member}"));
@@ -2609,6 +2613,9 @@ async fn play_way((place, way): (&str, &str), given: Option<Duration>) -> Played
         ("httpTransportServer.headersTimeout", "options") => {
             http_server_way("headersTimeout", given)
         }
+        ("httpTransportServer.keepAliveTimeout", "options") => {
+            http_server_way("keepAliveTimeout", given)
+        }
         ("httpTransportServer.bodyGracePeriod", "options") => {
             http_body_grace_period_by_options(given).await
         }
@@ -2622,9 +2629,13 @@ async fn play_way((place, way): (&str, &str), given: Option<Duration>) -> Played
             http_client_way(place, given).await
         }
         ("httpTransportServer.headersTimeout", "policy") => policy_way("headersTimeout", given),
+        ("httpTransportServer.keepAliveTimeout", "policy") => policy_way("keepAliveTimeout", given),
         ("httpTransportServer.bodyGracePeriod", "policy") => policy_way("bodyGracePeriod", given),
         ("httpTransportServer.sendGracePeriod", "gateway") => gateway_way("sendGracePeriod", given),
         ("httpTransportServer.headersTimeout", "gateway") => gateway_way("headersTimeout", given),
+        ("httpTransportServer.keepAliveTimeout", "gateway") => {
+            gateway_way("keepAliveTimeout", given)
+        }
         ("gateway.heartbeat", "options") => gateway_way("heartbeat", given),
         ("httpTransportServer.bodyGracePeriod", "gateway") => {
             gateway_due("bodyGracePeriod", given).await
@@ -2731,6 +2742,7 @@ fn gateway_way(member: &str, given: Option<Duration>) -> Played {
     match member {
         "sendGracePeriod" => options.send_grace_period = given,
         "headersTimeout" => options.headers_timeout = given,
+        "keepAliveTimeout" => options.keep_alive_timeout = given,
         "heartbeat" => options.heartbeat = given,
         _ => return Err(format!("a gateway has no member {member} played so")),
     }

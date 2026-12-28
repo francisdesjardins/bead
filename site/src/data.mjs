@@ -875,15 +875,16 @@ export const OFF_THE_PAGE = Object.freeze([
   'A client certificate and the authorities trusted over HTTP (`tls`)',
   "A server's tell of each refusal it judges of its own, and a client naming the one it reads",
   "An access a server refuses, told: its stage, its code, its reason, the name of the hook that refused it, what was called, the connection and the request's address and port, never the credential",
-  "A request's field values in visible ASCII, spaces and tabs, none at either end of a value, 400 unmarked or a stream reset otherwise",
+  "A request's fields: no control character but HTAB in any, visible ASCII alone in one a side reads, none padded, 400 unmarked or a stream reset otherwise",
   "A request's target in visible ASCII, its path's percent-decoding holding no NUL, 400 unmarked or a stream reset otherwise",
   'CORS over HTTP, to the origins a server names: its preflight, and every answer once the origin is judged naming it and exposing every field',
   "The client's address behind the proxies a server names, `trustedProxies`, and counts, `unnamedProxies`, over HTTP and over WebSocket, and the connections of each address on both",
   "What waits for a client's socket, held to `minimumSendBytesPerSecond` past `sendGracePeriod`, and at a WebSocket's address to `maximumUnsentBytes`, a client behind them dropped and reported",
   "A request's head held to `headersTimeout`, and a body to `minimumBodyBytesPerSecond` past `bodyGracePeriod`, each answered 408; an answer written before its body is whole closed in stages",
+  "An HTTP socket past an answer, and an HTTP/2 session with none under way, held to `keepAliveTimeout`, apart from a head's `headersTimeout`, which it follows when not given",
   "A WebSocket message held to `minimumBodyBytesPerSecond` past `bodyGracePeriod`, failed 1008; the messages partway to `messageBytesBudget`, charged byte by byte, a frame's head once whole; holders cast off with 1013, the most first, then the message begun first; a message failed 1009 at a frame's head past `maximumMessageBytes`, 1008 past `maximumMessageFrames`, and 1002 at a head RFC 6455 forbids",
   'An output of beadc that holds what it selects: `server`, `client`, `gateway`, each class over its own pick, and the procedures each transport of its server takes, `SERVED_PROCEDURES` and `ServedProcedures`, under the rules `SELECTOR_UNMATCHED`, `SELECTION_EMPTY` and `GATEWAY_EMPTY`',
-  "The HTTP transport's and a gateway's policy: one object of hosts, origins, proxies and bounds, built and checked once and frozen, which either takes, a member given in it and beside it refused, its three durations held as 1.4 states, a way of their places",
+  "The HTTP transport's and a gateway's policy: one object of hosts, origins, proxies and bounds, built and checked once and frozen, which either takes, a member given in it and beside it refused, its four durations held as 1.4 states, a way of their places",
   "Each side's public surface, pinned to its list with its members: what an application and generated code call, the envelope's codec and a router's core internal; an options object required exactly when a member of it is, at most two members required; no tuple taken or given, a parameter list and a map's entries aside; every public name mapped term for term, each with its kind ([0047](decisions/0047-every-side-shows-one-public-surface.md)). `tools/check-names.mjs` holds the three sides' lists to `tools/names.tsv`, its cases in `tools/__tests__/check-names.test.mjs`",
 ]);
 

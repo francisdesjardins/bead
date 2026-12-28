@@ -6378,10 +6378,10 @@ async fn answers_a_request_that_carries_close_with_its_own_answer_and_reads_noth
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_holds_an_octet_past_visible_ascii_protocol_error_nothing_written()
+async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_it_reads_holds_an_octet_past_visible_ascii_protocol_error_nothing_written()
  {
     // * its own listener under TLS, HTTP/2 by ALPN: a NUL percent-encoded in its path, a path no
-    // route matches among them, and a field past ASCII, each reset before its path is matched,
+    // route matches among them, and a field it reads past ASCII, each reset before its path is matched,
     // nothing drawn; what its target percent-encodes is no octet of it. A raw octet past ASCII in
     // its `:path` is the HTTP transport's wire's, which h2's client cannot send through
     // `http::Uri`: `http/transport_server/tests/over_tls.rs` writes its frames by hand
@@ -6397,7 +6397,7 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_hold
     let session = http2_session(port).await;
 
     // its status and body, or the reason its stream was reset with when none came
-    let answer_of = |(path, other): (&'static [u8], Option<&'static [u8]>)| {
+    let answer_of = |(path, field): (&'static [u8], Option<(&'static str, &'static [u8])>)| {
         let session = session.clone();
 
         async move {
@@ -6417,10 +6417,10 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_hold
                 .body(())
                 .expect("a request");
 
-            if let Some(other) = other {
+            if let Some((name, value)) = field {
                 request.headers_mut().insert(
-                    "x-other",
-                    http::HeaderValue::from_bytes(other).expect("a field value"),
+                    name,
+                    http::HeaderValue::from_bytes(value).expect("a field value"),
                 );
             }
 
@@ -6450,7 +6450,7 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_hold
     for asked in [
         (&b"/v1/books/a%00b"[..], None),
         (&b"/nowhere%00"[..], None),
-        (&b"/v1/books/2"[..], Some(&b"caf\xC3\xA9"[..])),
+        (&b"/v1/books/2"[..], Some(("accept", &b"caf\xC3\xA9"[..]))),
     ] {
         assert_eq!(
             answer_of(asked).await,
@@ -6460,6 +6460,11 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_hold
     }
 
     assert_eq!(drawn.count.load(Ordering::SeqCst), 0, "nothing drawn");
+    assert_eq!(
+        answer_of((b"/v1/books/2", Some(("cookie", b"city=Montr\xE9al")))).await,
+        Ok((200, "{\"name\":\"2\",\"title\":\"A tale\"}".to_owned())),
+        "a field it does not read holds opaque data"
+    );
     assert_eq!(
         answer_of((b"/v1/books/a%01b", None)).await,
         Ok((
@@ -8897,6 +8902,104 @@ async fn closes_a_kept_alive_socket_idle_past_headers_timeout_at_its_own_listene
     assert_idle_end(took, "kept alive, idle");
     assert!(came.is_empty(), "no second response");
 
+    fixture.dispose().await.expect("disposed");
+}
+
+// spec 15.12
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn holds_a_kept_alive_socket_at_its_own_listener_to_keep_alive_timeout_and_one_silent_from_its_open_to_headers_timeout()
+ {
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.headers_timeout = Some(Duration::from_secs(10));
+            options.keep_alive_timeout = Some(IDLE_TIMEOUT);
+        },
+        true,
+    ))
+    .await;
+    let port = fixture.port;
+    let mut silent = sent(port, b"").await;
+    let mut kept = sent(
+        port,
+        format!("GET /openapi.json HTTP/1.1\r\nhost: {HOST}:{port}\r\n\r\n").as_bytes(),
+    )
+    .await;
+    let (took, came) = idle_end_of(&mut kept, bead::testing::Instant::now()).await;
+
+    assert_idle_end(took, "kept alive");
+    assert_eq!(
+        String::from_utf8_lossy(&came).matches("HTTP/1.1 ").count(),
+        1,
+        "its document alone"
+    );
+    rest(Duration::from_millis(4_500)).await;
+
+    // the other, open past its keep-alive timeout, takes its first request
+    let ended = {
+        use tokio::io::AsyncWriteExt as _;
+
+        silent
+            .write_all(
+                format!(
+                    "GET /openapi.json HTTP/1.1\r\nhost: {HOST}:{port}\r\nconnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .expect("written");
+        idle_end_of(&mut silent, bead::testing::Instant::now())
+            .await
+            .1
+    };
+
+    assert!(ended.starts_with(b"HTTP/1.1 200"), "still open");
+    fixture.dispose().await.expect("disposed");
+}
+
+// spec 15.12
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gives_a_head_begun_behind_the_answer_to_a_call_with_a_body_its_headers_timeout_at_its_own_listener()
+ {
+    use tokio::io::AsyncWriteExt as _;
+
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.headers_timeout = Some(Duration::from_secs(6));
+            options.keep_alive_timeout = Some(IDLE_TIMEOUT);
+            options.timeout = Some(Duration::from_secs(1));
+        },
+        true,
+    ))
+    .await;
+    let port = fixture.port;
+    let mut socket = sent(
+        port,
+        format!(
+            "POST /api/Transcoding/hang HTTP/1.1\r\nhost: {HOST}:{port}\r\n{JSON}\r\ncontent-length: 2\r\n\r\n{{}}"
+        )
+        .as_bytes(),
+    )
+    .await;
+
+    until(|| fixture.counts.hanging.load(Ordering::SeqCst) == 1).await;
+    socket
+        .write_all(b"GET /v1/books/2 HTTP")
+        .await
+        .expect("written");
+    read_until(&mut socket, "HTTP/1.1 504").await;
+
+    let (took, came) = idle_end_of(&mut socket, bead::testing::Instant::now()).await;
+
+    assert!(
+        String::from_utf8_lossy(&came).contains("HTTP/1.1 408"),
+        "its head never whole: {:?}",
+        String::from_utf8_lossy(&came)
+    );
+    // past its keep-alive timeout, 15.12's 2 seconds, a platform's check and a second more
+    assert!(
+        took.is_some_and(|took| took > Duration::from_secs(5)),
+        "{took:?} in"
+    );
     fixture.dispose().await.expect("disposed");
 }
 

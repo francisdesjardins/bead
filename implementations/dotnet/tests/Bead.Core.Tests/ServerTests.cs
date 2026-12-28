@@ -551,6 +551,93 @@ public sealed class ServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Keeps_a_connection_whose_session_is_stored_as_its_message_is_taken_past_the_server_s_own_timeout()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, errors) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence, Intake = One });
+
+        transport.Open(Handle);
+        await Settle();
+
+        // as a turn of the router's does on its own thread, once the message was found to come in no session
+        transport.Pausing = () =>
+        {
+            transport.Pausing = null;
+            server.Sessions.Set(server.Sessions.Create(Handle));
+        };
+        transport.Deliver(Acting.RequestOf(1), Handle);
+        await Settle();
+        await Advance(Silence);
+        await Settle();
+
+        Assert.NotNull(server.Sessions.Get(Handle));
+        Assert.Empty(transport.Closed);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public async Task Closes_past_the_server_s_own_timeout_a_connection_whose_session_another_thread_ended_as_it_was_stored()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, errors) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence });
+        var storing = Task.CompletedTask;
+
+        transport.Open(Handle);
+        await Settle();
+
+        // the server's lock is held here: it hears of the session stored once it has heard of its end
+        transport.Gauging = () =>
+        {
+            storing = Task.Run(() =>
+            {
+                server.Sessions.Set(server.Sessions.Create(Handle));
+            });
+            Assert.True(SpinWait.SpinUntil(() => { return server.Sessions.Has(Handle); }, Patience));
+            Assert.True(server.Sessions.Delete(Handle));
+        };
+        await server.Gauges();
+        await storing;
+        await Settle();
+        Assert.Null(server.Sessions.Get(Handle));
+        await Advance(Silence);
+        await Settle();
+
+        Assert.Equal([Handle], transport.Closed);
+        Assert.Empty(errors);
+    }
+
+    // docs/support.md, the row on what a session operation has done as it returns
+    [Fact]
+    public async Task The_end_of_a_session_told_late_ends_the_subscription_made_in_the_session_another_thread_stored_since()
+    {
+        var deleting = Task.CompletedTask;
+
+        Start(Timeout.InfiniteTimeSpan);
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        await Settle();
+
+        // the server's lock is held here: it hears of the first session's end once a call subscribed in the next
+        _transport.Gauging = () =>
+        {
+            deleting = Task.Run(() =>
+            {
+                Server.Sessions.Delete(Handle);
+            });
+            Assert.True(SpinWait.SpinUntil(() => { return !Server.Sessions.Has(Handle); }, Patience));
+            Server.Sessions.Set(Server.Sessions.Create(Handle));
+            _transport.Deliver(EnvelopeCodec.WriteEnvelope(RequestOf(1, ("ticks", true))));
+            Assert.True(SpinWait.SpinUntil(() => { return _transport.Sent.Count > 0; }, Patience));
+        };
+        await Server.Gauges();
+        await deleting;
+        await Settle();
+
+        Assert.True(Server.Sessions.Has(Handle));
+        Assert.Equal(["RESULT", "FAILURE SessionRequired"], ReadByClient());
+    }
+
+    [Fact]
     public async Task Ignores_listens_outside_a_connection_and_unmatched_endings_without_changing_its_inactivity_deadline()
     {
         const string second = "type=WS;ip=127.0.0.1;port=50002;ordinal=2";
@@ -4114,6 +4201,9 @@ public sealed class ServerTests : IAsyncLifetime
         // the connections it says it holds, when it counts them; none, for a transport that counts nothing
         public IReadOnlySet<string>? Counted { get; set; }
 
+        // what runs as its gauges are read, under its server's lock
+        public Action? Gauging { get; set; }
+
         public int Shutdowns { get; private set; }
 
         // the handlers on its four events
@@ -4222,6 +4312,8 @@ public sealed class ServerTests : IAsyncLifetime
 
         public Gauges? Gauges()
         {
+            Gauging?.Invoke();
+
             return Counted is { } counted ? Bead.Gauges.Of(new Dictionary<string, long> { ["connections"] = counted.Count }, counted) : null;
         }
     }

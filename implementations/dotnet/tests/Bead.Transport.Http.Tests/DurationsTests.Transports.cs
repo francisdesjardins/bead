@@ -423,7 +423,8 @@ public sealed partial class DurationsTests
         return WebSocketServerBuilt(new WebSocketTransportServerOptions { CloseTimeout = Assert.NotNull(given) });
     }
 
-    // httpTransportServer.sendGracePeriod, httpTransportServer.headersTimeout
+    // httpTransportServer.sendGracePeriod, httpTransportServer.headersTimeout,
+    // httpTransportServer.keepAliveTimeout
 
     // the transport server's options, as it is built: taken or refused, on the real clock
     private static Task<Observed> SendGracePeriodByHttpOptions(TimeSpan? given)
@@ -434,6 +435,11 @@ public sealed partial class DurationsTests
     private static Task<Observed> HeadersTimeoutByHttpOptions(TimeSpan? given)
     {
         return HttpServerBuilt(new HttpTransportServerOptions { HeadersTimeout = Assert.NotNull(given) });
+    }
+
+    private static Task<Observed> KeepAliveTimeoutByHttpOptions(TimeSpan? given)
+    {
+        return HttpServerBuilt(new HttpTransportServerOptions { KeepAliveTimeout = Assert.NotNull(given) });
     }
 
     // an HTTP transport server built, taken or refused
@@ -490,7 +496,8 @@ public sealed partial class DurationsTests
         return dues;
     }
 
-    // httpTransportServer.sendGracePeriod, httpTransportServer.headersTimeout, a policy's
+    // httpTransportServer.sendGracePeriod, httpTransportServer.headersTimeout,
+    // httpTransportServer.keepAliveTimeout, a policy's
 
     // an HTTP policy's members, as it is made: taken by a transport server built on it, or refused,
     // on the real clock
@@ -502,6 +509,11 @@ public sealed partial class DurationsTests
     private static Task<Observed> HeadersTimeoutByPolicy(TimeSpan? given)
     {
         return HttpServerOnPolicy(new HttpPolicyOptions { HeadersTimeout = Assert.NotNull(given) });
+    }
+
+    private static Task<Observed> KeepAliveTimeoutByPolicy(TimeSpan? given)
+    {
+        return HttpServerOnPolicy(new HttpPolicyOptions { KeepAliveTimeout = Assert.NotNull(given) });
     }
 
     // a policy made of what is given, and an HTTP transport server built on it, taken or refused

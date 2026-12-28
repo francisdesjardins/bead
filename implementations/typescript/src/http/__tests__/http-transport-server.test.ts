@@ -4,6 +4,7 @@ import {
   type IncomingHttpHeaders,
   ClientRequest,
   type IncomingMessage,
+  type Server,
   type ServerResponse,
 } from 'node:http';
 import {
@@ -14,8 +15,10 @@ import {
 } from 'node:http2';
 import { Agent, request as requestHTTPS } from 'node:https';
 import { connect as connectTcp, type Socket } from 'node:net';
-import type { Readable } from 'node:stream';
+import type { Duplex, Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { gzipSync } from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import { WebSocketServer } from 'ws';
@@ -77,6 +80,7 @@ import {
   NO_LISTENING_ADDRESSES,
 } from '../../net/__tests__/addresses';
 import { createFakeHTTPServer } from './fake-http-server';
+import { httpPolicyOf } from '../../screening/http-policy';
 import { NO_HOST_FORMS } from '../../screening/__tests__/no-host-forms';
 import {
   bodyOctetsOf,
@@ -263,6 +267,40 @@ const platformFramingOf = async ({
 };
 
 // definition
+
+// what collects what this process no longer holds
+const createCollector = (): (() => void) => {
+  setFlagsFromString('--expose_gc');
+
+  const collect = runInNewContext('gc') as () => void;
+
+  setFlagsFromString('--no-expose_gc');
+
+  return collect;
+};
+
+// a server whose route answers at once, reads a part of its body and stops
+const createAbandoningServer = (): Server => {
+  return createServer((request, response) => {
+    response.end('taken');
+    request.once('data', () => {
+      request.pause();
+    });
+  });
+};
+
+// a request to that route, its body's last byte written once the route stopped reading
+const writeAbandoned = async (socket: Socket, read: { readonly text: string }): Promise<void> => {
+  socket.write(`POST /upload HTTP/1.1\r\nHost: ${host}\r\nContent-Length: 2\r\n\r\n`);
+  await expect
+    .poll(() => {
+      return statusesOf(read.text);
+    })
+    .toEqual(['200']);
+  socket.write('x');
+  await sleep(200);
+  socket.write('x');
+};
 
 test.describe('createHTTPTransportServer', () => {
   test.afterAll(async () => {
@@ -491,6 +529,496 @@ test.describe('createHTTPTransportServer', () => {
       expect(read.text.slice(answer.length).split('\r\n')[0]).toBe('HTTP/1.1 408 Request Timeout');
       // nothing of it handed on: the one connection is the first head's
       expect(started.server.clients).toHaveLength(1);
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  // spec 15.12
+  test('answers a head begun within keep-alive timeout and whole past it, within headers timeout', async () => {
+    await using started = await startTransport({ headersTimeout: 10_000, keepAliveTimeout: 1_000 });
+    const { read, socket } = await rawSocketOn(portOf(started.url));
+
+    try {
+      const head = rawConnectOf(host);
+
+      socket.write(head);
+      await expect
+        .poll(() => {
+          return statusesOf(read.text);
+        })
+        .toEqual(['201']);
+      socket.write(head.slice(0, 20));
+      // past keepAliveTimeout, spec 15.12's 2 seconds, a platform's second and half a second more
+      await sleep(4_500);
+      socket.write(head.slice(20));
+      await expect
+        .poll(() => {
+          return statusesOf(read.text);
+        })
+        .toEqual(['201', '201']);
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  // spec 15.12
+  test('answers 408 a head begun behind the answer under way that does not come whole', async () => {
+    await using started = await startTransport({ headersTimeout: 3_000, keepAliveTimeout: 1_000 });
+    const drawn = await post(started.url, { headers: { [LISTEN_HEADER]: '?1' } });
+    const connectionToken = drawn.headers.get(CONNECTION_TOKEN_HEADER) ?? '';
+    const { read, socket } = await rawSocketOn(portOf(started.url));
+
+    try {
+      socket.write(listenOf(connectionToken, 1_000));
+      await expect
+        .poll(() => {
+          return started.server.gauges().counts['listens'];
+        })
+        .toBe(1);
+      socket.write(rawConnectOf(host).slice(0, 20));
+      await expect
+        .poll(
+          () => {
+            return read.isClosed;
+          },
+          { timeout: 8_000 }
+        )
+        .toBe(true);
+      expect(statusesOf(read.text)).toEqual(['204', '408']);
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  // spec 15.12
+  test('gives a head begun behind the answer to a request with a body its headers timeout', async () => {
+    await using started = await startTransport({ headersTimeout: 8_000, keepAliveTimeout: 1_000 });
+    const { connectionHandle, connectionToken } = await connect(started.url, started.server);
+    const { read, socket } = await rawSocketOn(portOf(started.url));
+    const asked = envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 });
+
+    try {
+      socket.write(postHeadOf(connectionToken, asked.length));
+      socket.write(asked);
+      await expect
+        .poll(() => {
+          return namesOf(started.events, 'message').length;
+        })
+        .toBe(1);
+      socket.write(rawConnectOf(host).slice(0, 20));
+      await sleep(300);
+      await started.server.send(
+        { data: envelopeOf(ENVELOPE_KINDS.RESULT, { callId: 1 }) },
+        connectionHandle
+      );
+      await expect
+        .poll(() => {
+          return statusesOf(read.text);
+        })
+        .toEqual(['200']);
+      const answered = performance.now();
+
+      await closedAfter(socket, 12_000);
+      expect(statusesOf(read.text)).toEqual(['200', '408']);
+      // past its keep-alive timeout, 15.12's 2 seconds, a platform's check and a second more, where Node
+      // counts its headers timeout from the head's first byte, before that answer
+      expect(performance.now() - answered).toBeGreaterThan(5_000);
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  // spec 15.12, RFC 9112 §2.2: an empty line before a request line begins no head
+  test('closes a kept-alive socket that sends empty lines alone, without another response', async () => {
+    await using started = await startTransport({ headersTimeout: 1_000 });
+    const { read, socket } = await rawSocketOn(portOf(started.url));
+
+    try {
+      socket.write(rawConnectOf(host));
+      await expect
+        .poll(() => {
+          return statusesOf(read.text);
+        })
+        .toEqual(['201']);
+      const answer = read.text;
+      const from = performance.now();
+
+      while (!read.isClosed && performance.now() - from < 10_000) {
+        socket.write('\r\n');
+        await sleep(300);
+      }
+
+      expect(read.isClosed).toBe(true);
+      expect(read.text).toBe(answer);
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  // spec 15.12
+  test('holds a socket silent from its open to headers timeout, whatever its keep-alive timeout', async () => {
+    await using held = await startTransport({ headersTimeout: 1_000, keepAliveTimeout: 10_000 });
+    await using kept = await startTransport({ headersTimeout: 10_000, keepAliveTimeout: 1_000 });
+    const ended = await rawSocketOn(portOf(held.url));
+    const open = await rawSocketOn(portOf(kept.url));
+
+    try {
+      const staying = closedAfter(open.socket, 4_500);
+
+      expectIdleEnd(await closedAfter(ended.socket));
+      expect(await staying).toBeUndefined();
+    } finally {
+      ended.socket.destroy();
+      open.socket.destroy();
+    }
+  });
+
+  // spec 15.12
+  test("reads whole, at its address and its WebSocket's, a first head begun late in its socket's silence, within headers timeout of its first byte", async () => {
+    await using started = await startTransport({ headersTimeout: 3_000 });
+    const webSocket = createWebSocketTransportServer({ headersTimeout: 3_000, WebSocketServer });
+    const { port: webSocketPort } = await webSocket.start({ address: host, findOpenPort: true });
+    const statusOf = async (port: number, head: string): Promise<string[]> => {
+      const { read, socket } = await rawSocketOn(port);
+
+      try {
+        await sleep(2_000);
+        socket.write(head.slice(0, 1));
+        await sleep(2_000);
+        socket.write(head.slice(1));
+        await expect
+          .poll(() => {
+            return statusesOf(read.text);
+          })
+          .toHaveLength(1);
+
+        return statusesOf(read.text);
+      } finally {
+        socket.destroy();
+      }
+    };
+
+    try {
+      expect(
+        await Promise.all([
+          statusOf(portOf(started.url), rawConnectOf(host)),
+          // no upgrade, refused once its head is whole
+          statusOf(webSocketPort, `GET / HTTP/1.1\r\nHost: ${host}\r\n\r\n`),
+        ])
+      ).toEqual([['201'], ['426']]);
+    } finally {
+      await webSocket.stop();
+    }
+  });
+
+  // spec 15.12: what a socket idles on is its silence, never the request answered before it
+  test('keeps nothing of a request it answered while its socket idles', async () => {
+    const collect = createCollector();
+    const requests: WeakRef<object>[] = [];
+
+    await using started = await startTransport({
+      createServer: (listener) => {
+        return createServer((request, response) => {
+          requests.push(new WeakRef(request));
+          listener(request, response);
+        });
+      },
+    });
+    const { read, socket } = await rawSocketOn(portOf(started.url));
+
+    try {
+      socket.write(rawConnectOf(host));
+      await expect
+        .poll(() => {
+          return statusesOf(read.text);
+        })
+        .toEqual(['201']);
+      await expect
+        .poll(async () => {
+          collect();
+          await sleep(0);
+
+          return requests.map((request) => {
+            return request.deref() === undefined;
+          });
+        })
+        .toEqual([true]);
+      expect(read.isClosed).toBe(false);
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  // spec 15.12
+  test("reads on, past both timeouts, a body whose route of the application's own answered at once", async () => {
+    const body = { bytes: 0, isWhole: false };
+
+    await using started = await startTransport({
+      createServer: () => {
+        return createServer((request, response) => {
+          response.end('taken');
+          request.on('data', (chunk: Buffer) => {
+            body.bytes += chunk.length;
+          });
+          request.on('end', () => {
+            body.isWhole = true;
+          });
+        });
+      },
+      headersTimeout: 1_000,
+    });
+    const { read, socket } = await rawSocketOn(portOf(started.url));
+
+    try {
+      socket.write(`POST /upload HTTP/1.1\r\nHost: ${host}\r\nContent-Length: 12\r\n\r\n`);
+
+      // 6 s of it, past the 4 s that both timeouts and a check of each take
+      for (let index = 0; index < 12; index += 1) {
+        socket.write('x');
+        await sleep(500);
+      }
+
+      await expect
+        .poll(() => {
+          return body;
+        })
+        .toEqual({ bytes: 12, isWhole: true });
+      // its socket is kept from its end, and closes in its turn
+      expectIdleEnd(await closedAfter(socket));
+      expect(statusesOf(read.text)).toEqual(['200']);
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  // spec 15.12
+  test("holds to keep-alive timeout a socket whose route of the application's own answered at once and stops reading its body, empty lines or none", async () => {
+    await using started = await startTransport({
+      createServer: createAbandoningServer,
+      headersTimeout: 3_000,
+      keepAliveTimeout: 3_000,
+    });
+
+    const [silent, spoken] = await Promise.all(
+      [false, true].map(async (isSpeaking) => {
+        const { read, socket } = await rawSocketOn(portOf(started.url));
+
+        try {
+          await writeAbandoned(socket, read);
+          const whole = performance.now();
+
+          if (isSpeaking) {
+            await sleep(1_000);
+            socket.write('\r\n');
+            await sleep(3_000);
+            socket.write('\r\n');
+          }
+
+          await closedAfter(socket, 12_000);
+          expect(statusesOf(read.text)).toEqual(['200']);
+
+          return performance.now() - whole;
+        } finally {
+          socket.destroy();
+        }
+      })
+    );
+
+    // Node's own time would take 8 s, from the last line where there is one
+    expect(silent).toBeGreaterThan(3_000);
+    expect(silent).toBeLessThan(6_500);
+    expect(spoken).toBeLessThan(10_500);
+  });
+
+  // spec 15.12
+  test("gives a head begun just behind a body its route of the application's own stopped reading its headers timeout", async () => {
+    await using started = await startTransport({
+      createServer: createAbandoningServer,
+      headersTimeout: 8_000,
+      keepAliveTimeout: 1_000,
+    });
+    const { read, socket } = await rawSocketOn(portOf(started.url));
+
+    try {
+      await writeAbandoned(socket, read);
+      await sleep(50);
+      socket.write('GET /next HTTP/1.1\r\n');
+      // past its keep-alive timeout, a check and a second more
+      await sleep(4_000);
+      socket.write(`Host: ${host}\r\n\r\n`);
+      await expect
+        .poll(() => {
+          return statusesOf(read.text);
+        })
+        .toEqual(['200', '200']);
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  // docs/support.md, "An idle socket's close": Node reads no further than that buffer
+  test("leaves to Node's own time a socket whose route of the application's own stopped reading a body its request's buffer does not hold", async () => {
+    await using started = await startTransport({
+      createServer: createAbandoningServer,
+      headersTimeout: 1_000,
+    });
+    const { read, socket } = await rawSocketOn(portOf(started.url));
+
+    try {
+      const body = 'x'.repeat(1_000_000);
+
+      socket.write(
+        `POST /upload HTTP/1.1\r\nHost: ${host}\r\nContent-Length: ${String(body.length)}\r\n\r\n${body}`
+      );
+      const written = performance.now();
+
+      await closedAfter(socket, 8_000);
+      const elapsed = performance.now() - written;
+
+      expect(statusesOf(read.text)).toEqual(['200']);
+      // both times and 2 s; a body found whole has 2.5 s at most
+      expect(elapsed).toBeGreaterThan(3_000);
+      expect(elapsed).toBeLessThan(6_000);
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  test("keeps nothing of a request whose route of the application's own stopped reading its body once its socket is upgraded", async () => {
+    const collect = createCollector();
+    const taken: { request?: WeakRef<object>; upgraded?: Duplex } = {};
+
+    await using started = await startTransport({
+      createServer: () => {
+        const server = createAbandoningServer();
+
+        server.once('request', (request) => {
+          taken.request = new WeakRef(request);
+        });
+
+        return server.on('upgrade', (_request, socket) => {
+          taken.upgraded = socket;
+          socket.write(
+            'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: probe\r\n\r\n'
+          );
+        });
+      },
+      headersTimeout: 1_000,
+    });
+    const { read, socket } = await rawSocketOn(portOf(started.url));
+
+    try {
+      await writeAbandoned(socket, read);
+      socket.write(
+        `GET /socket HTTP/1.1\r\nHost: ${host}\r\nConnection: Upgrade\r\nUpgrade: probe\r\n\r\n`
+      );
+      await expect
+        .poll(() => {
+          return statusesOf(read.text);
+        })
+        .toEqual(['200', '101']);
+      await expect
+        .poll(async () => {
+          collect();
+          await sleep(0);
+
+          return taken.request?.deref() === undefined;
+        })
+        .toBe(true);
+      expect(taken.upgraded?.destroyed).toBe(false);
+    } finally {
+      taken.upgraded?.destroy();
+      socket.destroy();
+    }
+  });
+
+  // spec 15.12
+  test("holds to keep-alive timeout a socket whose last answer is an Expect listener's own, empty lines or none", async () => {
+    await using started = await startTransport({
+      createServer: (listener) => {
+        const server = createServer(listener);
+
+        server.on('checkContinue', (request, response) => {
+          response.writeContinue();
+          request.resume();
+          response.end('own');
+        });
+        server.on('checkExpectation', (request, response) => {
+          request.resume();
+          response.end('own');
+        });
+
+        return server;
+      },
+      headersTimeout: 5_000,
+      keepAliveTimeout: 1_000,
+    });
+
+    // how long a socket is kept past the answer to one `Expect`, `line` written to it meanwhile
+    const keptFor = async (expectation: string, line: string): Promise<number> => {
+      const { read, socket } = await rawSocketOn(portOf(started.url));
+
+      try {
+        socket.write(
+          `POST /own HTTP/1.1\r\nHost: ${host}\r\nExpect: ${expectation}\r\nContent-Length: 1\r\n\r\nx`
+        );
+        await expect
+          .poll(() => {
+            return statusesOf(read.text).at(-1);
+          })
+          .toBe('200');
+        const from = performance.now();
+
+        while (!read.isClosed && performance.now() - from < 14_000) {
+          socket.write(line);
+          await sleep(300);
+        }
+
+        expect(read.isClosed, expectation).toBe(true);
+
+        return performance.now() - from;
+      } finally {
+        socket.destroy();
+      }
+    };
+
+    const silent = ['100-continue', 'its-own'].map((expectation) => {
+      return keptFor(expectation, '');
+    });
+    const dribbling = ['100-continue', 'its-own'].map((expectation) => {
+      return keptFor(expectation, '\r\n');
+    });
+
+    // 15.12's 2 seconds past its time, where Node's own time would take 8 s
+    for (const took of await Promise.all(silent)) {
+      expect(took).toBeGreaterThan(900);
+      expect(took).toBeLessThanOrEqual(5_000);
+    }
+
+    // an empty line's `headersTimeout` and a check more, where nothing else would end it
+    for (const took of await Promise.all(dribbling)) {
+      expect(took).toBeGreaterThan(900);
+      expect(took).toBeLessThanOrEqual(10_000);
+    }
+  });
+
+  // spec 15.12
+  test("takes its policy's headersTimeout for a keepAliveTimeout neither gives", async () => {
+    await using started = await startTransport({
+      policy: httpPolicyOf({ headersTimeout: 1_000 }),
+    });
+    const { read, socket } = await rawSocketOn(portOf(started.url));
+
+    try {
+      socket.write(rawConnectOf(host));
+      await expect
+        .poll(() => {
+          return statusesOf(read.text);
+        })
+        .toEqual(['201']);
+      expect(await closedAfter(socket)).toBeLessThanOrEqual(5_000);
+      expect(statusesOf(read.text)).toEqual(['201']);
     } finally {
       socket.destroy();
     }
@@ -2903,6 +3431,67 @@ test.describe('createHTTPTransportServer, over TLS', () => {
   });
 
   // spec 15.12
+  test('holds an HTTP/1.1 socket to both timeouts as one in clear, a first head begun late among them', async () => {
+    test.setTimeout(20_000);
+
+    await using started = await startSecure({ headersTimeout: 5_000, keepAliveTimeout: 1_000 });
+    const socket = connectTestTLS({
+      ALPNProtocols: ['http/1.1'],
+      ca: TLS_FIXTURE.cert,
+      host,
+      port: started.port,
+      servername: 'localhost',
+    });
+    const read = { text: '' };
+
+    socket.on('error', () => {});
+    socket.on('data', (chunk: Buffer) => {
+      read.text += chunk.toString('latin1');
+    });
+    await once(socket, 'secureConnect');
+
+    const statusesPast = async (head: string): Promise<string[]> => {
+      const from = statusesOf(read.text).length;
+
+      socket.write(head.slice(0, 20));
+      await sleep(2_000);
+      socket.write(head.slice(20));
+      await expect
+        .poll(() => {
+          return statusesOf(read.text);
+        })
+        .toHaveLength(from + 1);
+
+      return statusesOf(read.text);
+    };
+
+    try {
+      await sleep(4_000);
+      expect(await statusesPast(rawConnectOf(host))).toEqual(['201']);
+      expect(await statusesPast(rawConnectOf(host))).toEqual(['201', '201']);
+
+      const answer = read.text;
+
+      expectIdleEnd(await closedAfter(socket));
+      expect(read.text).toBe(answer);
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  // spec 15.12
+  test('holds an HTTP/2 session to keep-alive timeout, whatever its headers timeout', async () => {
+    await using held = await startSecure({ headersTimeout: 10_000, keepAliveTimeout: 1_000 });
+    await using kept = await startSecure({ headersTimeout: 1_000, keepAliveTimeout: 10_000 });
+    const staying = sleep(4_500);
+
+    // from its handshake's end, no head read yet
+    expectIdleEnd(await closedAfter(held.session));
+    await staying;
+    expect(await drawnOverHTTP2(kept.session)).not.toBe('');
+  });
+
+  // spec 15.12
   test("ends an HTTP/2 session that reads no request's head within headers timeout, its preface, its settings or its head never whole", async () => {
     await using started = await startSecure({ headersTimeout: 1_000 });
     const ends = await idleEndsOverHTTP2(started.port, [
@@ -3479,7 +4068,7 @@ test.describe('createHTTPTransportServer, over TLS', () => {
     expect(told).toEqual([]);
   });
 
-  test('resets over HTTP/2 the stream of a request with a field holding an octet past ASCII, PROTOCOL_ERROR, and tells nothing', async () => {
+  test('resets over HTTP/2 the stream of a request with an octet past ASCII in a field it reads, PROTOCOL_ERROR, and tells nothing', async () => {
     await using started = await startSecure();
     const { server, session } = started;
     const told: unknown[] = [];
@@ -3490,10 +4079,13 @@ test.describe('createHTTPTransportServer, over TLS', () => {
 
     expect(
       await Promise.all([
-        resetOf(session, { 'x-other': 'café' }),
+        resetOf(session, { accept: 'café' }),
         resetOf(session, { origin: 'http://café.example' }),
       ])
     ).toEqual([PROTOCOL_ERROR, PROTOCOL_ERROR]);
+    expect(await rawResetOverHTTP2(started.port, [['content-length', '0\u00e9']])).toBe(
+      PROTOCOL_ERROR
+    );
     expect(told).toEqual([]);
     // a tab is taken
     expect(await answerOverHTTP2(session, { 'x-other': 'a\tb' })).toEqual([201, undefined]);
@@ -3509,6 +4101,47 @@ test.describe('createHTTPTransportServer, over TLS', () => {
         JSON.stringify({ pathname, target })
       ).toEqual([status, refusal ?? undefined]);
     }
+  });
+
+  test('takes over HTTP/2 a request with an octet past ASCII in a field it does not read, its session kept', async () => {
+    await using started = await startSecure();
+    const { session } = started;
+
+    expect(await answerOverHTTP2(session, { cookie: 'city=Montréal' })).toEqual([201, undefined]);
+    expect(await answerOverHTTP2(session, {})).toEqual([201, undefined]);
+  });
+
+  // Node's own (docs/support.md, "Differences"): nghttp2 drops a field that holds a
+  // control character, where the other sides end the session
+  test("answers over HTTP/2 an exchange whose trailer holds a control character as one without it, as Node's parser does, and one whose trailer holds an octet past ASCII", async () => {
+    await using started = await startSecure();
+    const token = await drawnOverHTTP2(started.session);
+    await using raw = await rawSessionOverHTTP2(started.port);
+    const values = ['\u00e9', 'a\u0000b', 'a\u0001b', 'a\u007fb'];
+
+    for (const [index, value] of values.entries()) {
+      const stream = 2 * index + 1;
+
+      raw.request(stream, {
+        body: envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 5 }),
+        fields: [
+          ['content-type', BEAD_MEDIA_TYPE],
+          [CONNECTION_TOKEN_HEADER, token],
+        ],
+        isOpen: true,
+        path: '/bead',
+      });
+      raw.trailers(stream, [['x-other', value]]);
+      await raw.until((frames) => {
+        return streamEndOf(frames, stream).isWhole;
+      }, 10_000);
+    }
+
+    expect(
+      values.map((_, index) => {
+        return streamEndOf(raw.frames, 2 * index + 1).status;
+      })
+    ).toEqual([204, 204, 204, 204]);
   });
 
   test('resets over HTTP/2 the stream of a request whose target holds a control character, a space, DEL or an octet past ASCII, PROTOCOL_ERROR, and tells nothing', async () => {
@@ -4008,6 +4641,35 @@ test.describe('createHTTPTransportServer, over TLS', () => {
 });
 
 test.describe('createHTTPTransportServer, its edges', () => {
+  // Node's own (docs/support.md, "Differences"): the other sides take the same trailer
+  test("answers 400 unmarked a chunked request whose trailer names a Content-Length or a Transfer-Encoding, as Node's parser does, and its connection closes", async () => {
+    await using started = await startTransport();
+    const cancel = Buffer.from(envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 5 })).toString('latin1');
+
+    // a connection for each, which a request cut before its end closes
+    for (const trailer of ['Content-Length: 8', 'Transfer-Encoding: chunked']) {
+      const { connectionToken } = await connect(started.url, started.server);
+      const { read, socket } = await rawSocketOn(portOf(started.url));
+
+      socket.write(
+        `POST /bead HTTP/1.1\r\nHost: ${host}\r\nContent-Type: ${BEAD_MEDIA_TYPE}\r\n` +
+          `${CONNECTION_TOKEN_HEADER}: ${connectionToken}\r\nTransfer-Encoding: chunked\r\n\r\n` +
+          `${cancel.length.toString(16)}\r\n${cancel}\r\n0\r\n${trailer}\r\n\r\n`,
+        'latin1'
+      );
+      await expect
+        .poll(() => {
+          return read.isClosed;
+        })
+        .toBe(true);
+
+      expect(read.text).toMatch(/^HTTP\/1\.1 400 /u);
+      expect(read.text.toLowerCase()).not.toContain(REFUSAL_HEADER);
+    }
+
+    expect(namesOf(started.events, 'message')).toEqual([]);
+  });
+
   // spec 15.12
   test('refuses 400 unmarked a Content-Length beside a Transfer-Encoding, in either order, over HTTP/1.0 too, and closes its connection before a request smuggled behind it is read', async () => {
     await using started = await startTransport();
@@ -6284,7 +6946,7 @@ test.describe('createHTTPTransportServer, the refusals it tells', () => {
 
       // what HTTP refuses of its own, told by none: two hosts, an octet past ASCII
       fake.exchange({ headers: { host: ['bead.test', 'bead.test'] }, socket });
-      fake.exchange({ headers: { host: 'bead.test', 'x-other': 'café' }, socket });
+      fake.exchange({ headers: { host: 'bead.test', accept: 'café' }, socket });
       // nor what is no refusal: a connect drawn, a DELETE
       fake.exchange({
         headers: { [CONNECTION_TOKEN_HEADER]: connectionToken },

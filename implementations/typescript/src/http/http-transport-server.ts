@@ -37,7 +37,7 @@ import {
   assertHosts,
   assertListeningAddress,
   assertOrigins,
-  hasVisibleFields,
+  hasTakenFields,
   isListedOrigin,
   isTakenHost,
   isTakenOrigin,
@@ -53,6 +53,7 @@ import {
   assertCount,
   boundHandshakeOf,
   boundHeadOf,
+  boundKeptOf,
   boundSessionOf,
   createSendPace,
   droppedOf,
@@ -370,6 +371,8 @@ export const createHTTPTransportServer = (
     headersTimeout: givenHeadersTimeout = HEADERS_TIMEOUT,
     hosts,
     inactivityTimeout: givenInactivityTimeout = INACTIVITY_TIMEOUT,
+    // * an application that bounds the head alone keeps the one time it had for both
+    keepAliveTimeout: givenKeepAliveTimeout = givenHeadersTimeout,
     maximumBodyBytes = MAXIMUM_BODY_BYTES,
     maximumConnections = MAXIMUM_CONNECTIONS,
     maximumConnectionsPerAddress = MAXIMUM_CONNECTIONS_PER_ADDRESS,
@@ -402,6 +405,7 @@ export const createHTTPTransportServer = (
   const maximumWait = assertHeldFinite('maximumWait', givenMaximumWait);
   assertCount('maximumWaitingExchanges', { value: maximumWaitingExchanges });
   const headersTimeout = assertHeldFinite('headersTimeout', givenHeadersTimeout);
+  const keepAliveTimeout = assertHeldFinite('keepAliveTimeout', givenKeepAliveTimeout);
   assertCount('minimumBodyBytesPerSecond', { value: minimumBodyBytesPerSecond });
   const bodyGracePeriod = assertHeldFinite('bodyGracePeriod', givenBodyGracePeriod);
   const pace: ISendPaceOptions = {
@@ -1062,11 +1066,11 @@ export const createHTTPTransportServer = (
         // * over HTTP/2, a stream whose answer is written before its body ended is reset behind it
         resetOn(response, { clock: platform });
 
-        // * a field or a target past visible ASCII, or a target holding a #, before anything else:
+        // * a field or a target it does not take, a # in one among them, before anything else:
         // Node's parser answers a control character itself and hands a # on, nghttp2 in :path too,
         // and drops a padded field over HTTP/2 unless `strictFieldWhitespaceValidation` is false
         if (
-          !hasVisibleFields(request.rawHeaders) ||
+          !hasTakenFields(request.rawHeaders) ||
           !isVisibleTarget(request.url) ||
           // and a Transfer-Encoding section 15.12 refuses, which Node hands on over HTTP/1.0, or one
           // beside a Content-Length, which it hands on under `insecureHTTPParser`, and a
@@ -1223,10 +1227,12 @@ export const createHTTPTransportServer = (
             // * no 100 before the transport judged a request's head (spec 15.12)
             routeExpectations(instance);
 
-            // * its head within `headersTimeout`, judged each second, its 408 the server's own; a
-            // kept-alive socket, an HTTP/2 session and a TLS handshake idle no longer than that; no
-            // time for the whole request, which a body's rate holds instead (spec 15.12)
-            boundHeadOf(instance, headersTimeout);
+            // * its head and its TLS handshake within `headersTimeout`, judged each second, a head's
+            // 408 the server's own; a kept-alive socket and an HTTP/2 session idle no longer than
+            // `keepAliveTimeout`; no time for the whole request, which a body's rate holds instead
+            // (spec 15.12)
+            boundHeadOf(instance, { headersTimeout, keepAliveTimeout });
+            boundKeptOf(instance, { headersTimeout, keepAliveTimeout, platform });
             const socketOf = boundHandshakeOf(instance, { headersTimeout, platform });
             answerBeforeClose(instance);
 
@@ -1242,7 +1248,7 @@ export const createHTTPTransportServer = (
               entry.onError(error);
             });
             entry.instance.on('session', (session) => {
-              boundSessionOf(session, { headersTimeout, platform, socketOf });
+              boundSessionOf(session, { keepAliveTimeout, platform, socketOf });
               sessions.add(session);
               session.once('close', () => {
                 sessions.delete(session);
