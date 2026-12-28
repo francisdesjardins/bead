@@ -50,6 +50,10 @@ disallowed-methods = [
   { path = "bead::runtime::clock::SystemClock::on", reason = "the platform's clock is built where a stack starts, and handed down (decision 0011)" },
   { path = "bead::runtime::clock::SystemClock::current", reason = "the platform's clock is built where a stack starts, and handed down (decision 0011)" },
   { path = "std::thread::spawn", reason = "no thread of Bead's own" },
+  { path = "std::thread::Builder::spawn", reason = "no thread of Bead's own" },
+  { path = "std::thread::Builder::spawn_scoped", reason = "no thread of Bead's own" },
+  { path = "std::thread::scope", reason = "no thread of Bead's own" },
+  { path = "std::thread::Scope::spawn", reason = "no thread of Bead's own" },
   { path = "std::thread::sleep", reason = "a turn awaits nothing" },
 ]
 disallowed-types = [
