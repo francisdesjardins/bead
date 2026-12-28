@@ -5,6 +5,7 @@
        beside them, which a builder test holds equal to it. -->
   <PropertyGroup>
     <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
 
   <ItemGroup>
@@ -20,9 +21,12 @@
     <ProjectReference Include="../../src/Bead.Transport.Amqp/Bead.Transport.Amqp.csproj" />
     <ProjectReference Include="../../src/Bead.Transcoding.Http/Bead.Transcoding.Http.csproj" />
     <PackageReference Include="Google.Protobuf" />
+    <!-- The two selections compile independently because they contain some of the same C# types. -->
+    <ProjectReference Include="Procedure/Bead.Goldens.SelectedProcedure.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="Service/Bead.Goldens.SelectedService.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="../../../../builder/test/golden/csharp/**/*.cs" Link="Golden/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="../../../../builder/test/golden/csharp/**/*.cs" Exclude="../../../../builder/test/golden/csharp/selected-*/**/*.cs" Link="Golden/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

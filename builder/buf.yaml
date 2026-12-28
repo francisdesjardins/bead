@@ -26,6 +26,11 @@ modules:
       use: [STANDARD]
       # as test/fixtures: bead.Raw, bead.Text and bead.Json serve many rpcs
       except: [RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME, RPC_REQUEST_RESPONSE_UNIQUE]
+  - path: test/message-selection
+    lint:
+      use: [STANDARD]
+      # the two services read the same Record
+      except: [RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME, RPC_REQUEST_RESPONSE_UNIQUE]
   # the earlier of beadc breaking's .proto cases, each current one edit of it
   - path: test/breaking/proto/earlier/proto
     lint:

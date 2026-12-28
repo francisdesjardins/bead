@@ -190,6 +190,8 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
           name.endsWith('.cs') &&
           !name.startsWith(HTTP_GOLDEN) &&
           !name.startsWith(SUBSETS_GOLDEN) &&
+          !name.startsWith('selected-service/') &&
+          !name.startsWith('selected-procedure/') &&
           !name.startsWith('keyword-wiring/') &&
           !name.startsWith(WIRING_GOLDEN) &&
           (protoc || name.endsWith('Bead.cs'))

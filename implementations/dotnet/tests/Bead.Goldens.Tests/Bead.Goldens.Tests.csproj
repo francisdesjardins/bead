@@ -53,7 +53,7 @@
 
   <ItemGroup>
     <!-- the goldens and their consumer, read as text and compiled by the test, never by this project -->
-    <Content Include="../../../../builder/test/golden/csharp/**/*.cs" Link="Golden/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../builder/test/golden/csharp/**/*.cs" Exclude="../../../../builder/test/golden/csharp/selected-*/**/*.cs" Link="Golden/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../../builder/test/consumer/UseDeprecated.cs" Link="Consumer/UseDeprecated.cs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
