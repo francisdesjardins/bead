@@ -865,6 +865,10 @@ where
 }
 
 // `run` on a thread of 2 MiB, a test thread's stack
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test measures the codec on a thread with a fixed stack size"
+)]
 fn on_a_thread_of_2_mib(run: fn()) {
     std::thread::Builder::new()
         .stack_size(2 << 20)
@@ -1367,6 +1371,10 @@ fn refuses_a_message_whose_generator_left_a_repeated_closed_enum_closed() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test checks the nesting bound on a thread with a 2 MiB stack"
+)]
 fn refuses_a_value_10000_deep_before_its_library_writes_any_of_it() {
     #[expect(
         clippy::mem_forget,
