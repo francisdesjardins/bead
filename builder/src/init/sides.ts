@@ -1,10 +1,11 @@
 // ── Sides ─────────────────────────────────────────────────────────────────────
 
-// What each language's printer of `init` reads of a project alike: the services each side holds, and
-// the transports each is given.
+// What each language's printer of `init` reads of a project alike: the services each side holds, the
+// transports each is given, and the resolvers init leaves to write.
 
 // dependencies
 
+import type { IProcedureEntry } from '../model/blueprint.ts';
 import type { IWiredTransport, TransportKind } from '../model/selection.ts';
 import type { IPlannedService, IProject } from './init.ts';
 
@@ -52,5 +53,17 @@ export const sidesOf = (project: IProject): ISides => {
 export const holds = (side: readonly IWiredTransport[], kind: TransportKind): boolean => {
   return side.some((transport) => {
     return transport.kind === kind;
+  });
+};
+
+/** Whether init writes the resolver of `procedure` whole: its own contract's `echo` alone. */
+export const isWritten = (project: IProject, procedure: IProcedureEntry): boolean => {
+  return project.own && procedure.procedureName === 'echo';
+};
+
+/** Whether init leaves a resolver of `procedures` to write. */
+export const leavesOf = (project: IProject, procedures: readonly IProcedureEntry[]): boolean => {
+  return procedures.some((procedure) => {
+    return !isWritten(project, procedure);
   });
 };
