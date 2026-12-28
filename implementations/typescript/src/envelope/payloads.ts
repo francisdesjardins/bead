@@ -123,6 +123,35 @@ const LETTER_T = 0x74;
 
 // helpers
 
+// ! kept by the function, not by the codec: a serializer is given a codec's functions, never the codec
+const payloads = new WeakMap<object, unknown>();
+
+/**
+ * Marks the two functions of a codec Bead makes with what they read and write: an encoding's name,
+ * or a protobuf message's schema. An application's own codec is marked with nothing.
+ */
+export const markPayload = <Codec extends IPayloadCodec<unknown, never>>(
+  codec: Codec,
+  payload: unknown
+): Codec => {
+  payloads.set(codec.decode, payload);
+  payloads.set(codec.encode, payload);
+
+  return codec;
+};
+
+/**
+ * Whether `known` and `asked`, each a function of a codec, are known to read or write two payloads:
+ * two encodings, or two messages. An application's own function is known by nothing, and differs
+ * from none.
+ */
+export const isOtherPayload = (known: object, asked: object): boolean => {
+  const held = payloads.get(known);
+  const given = payloads.get(asked);
+
+  return held !== undefined && given !== undefined && held !== given;
+};
+
 /** The index of the quotation mark that closes the string opening at `index`; the length when none does. */
 const endOfString = (text: string, index: number): number => {
   // * found by indexOf, not read character by character: a quote closes the string unless an odd
@@ -707,6 +736,10 @@ export const PAYLOAD_CODECS: Readonly<{
   raw: Object.freeze({ decode: passBytes, encode: passBytes }),
   text: Object.freeze({ decode: readText, encode: writeText }),
 });
+
+for (const [encoding, codec] of Object.entries(PAYLOAD_CODECS)) {
+  markPayload(codec, encoding);
+}
 
 /**
  * A codec of `codec`'s two functions, frozen: an encoding of a project's own, or a protobuf

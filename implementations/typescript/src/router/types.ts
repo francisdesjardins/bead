@@ -1,6 +1,7 @@
 // dependencies
 
 import type { IClock } from '../runtime/clock';
+import type { IJournal } from '../runtime/journal';
 import type {
   Data,
   EmitterListener,
@@ -598,6 +599,8 @@ export interface IRouterCore<Handle extends string> {
    * more goes out and nothing more waits.
    */
   readonly isDisposed: boolean;
+  /** What takes back each resolver registered, those of one service kept together. */
+  readonly journal: IJournal;
   /** What it reads, writes and holds by: its options', {@link LIMIT_DEFAULTS}' where they say nothing. */
   readonly limits: IRouterLimits;
 

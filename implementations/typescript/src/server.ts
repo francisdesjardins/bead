@@ -37,7 +37,7 @@ import type {
 } from './transport/server-types';
 import { assertHeld, clockOf, guardedClock, runEach, type TimeoutId } from './runtime/clock';
 import { CLOSE_EVENT, CONNECTION_EVENT, LISTEN_EVENT, MESSAGE_EVENT } from './transport/constants';
-import { toError } from './transport/errors';
+import { ProgrammerError, toError } from './transport/errors';
 import { gaugesOf } from './transport/gauges';
 import type { ITransportMessage } from './transport/types';
 import { healthOf, layerGaugesOf, type ServerGauges } from './health';
@@ -169,13 +169,19 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
   const {
     router: createRouter = createRouterServer,
     services: createServices = createServiceManager,
-    sessions: createSessions = createSessionManager<Data>,
+    sessions: createSessions,
     transport,
   }: IServerLayersInternal<Transport, Data> = layers;
   const clock = clockOf(
     { beneath: transport.clock, given: options?.clock },
     { below: 'its transport', layer: 'a server' }
   );
+
+  // ! never passed over: the defaults would reach none of the sessions the layer builds
+  if (createSessions !== undefined && options?.sessions !== undefined) {
+    throw new ProgrammerError("a server's sessions are its layer's or its options', not both");
+  }
+
   // held as it is built, as a transfer's inactivity is, rather than refused as a timer is armed
   const connectionInactivityTimeout = assertHeld(
     "a connection's inactivity timeout",
@@ -185,7 +191,10 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
   // its router's too: what its sessions tell of a message and of a close is told within it
   // (spec 9.0; decision 0045)
   const telling = createTelling();
-  const sessions = createSessions({ clock });
+  const sessions =
+    createSessions === undefined
+      ? createSessionManager<Data>({ ...options?.sessions, clock })
+      : createSessions({ clock });
 
   // sessions a builder made on another clock come apart, refused
   try {

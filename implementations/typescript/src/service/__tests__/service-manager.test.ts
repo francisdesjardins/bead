@@ -1,3 +1,4 @@
+import { DurationSchema, TimestampSchema } from '@bufbuild/protobuf/wkt';
 import { expect, test } from '@playwright/test';
 import { createClient } from '../../client';
 import type { IClient } from '../../client-types';
@@ -9,6 +10,8 @@ import type { TransportServerConnectionHandle } from '../../transport/server-typ
 import { createTestClock } from '../../transport/__tests__/fixtures';
 import { PLATFORM_CLOCK } from '../../runtime/clock';
 import { createSessionManager } from '../../credentials/session-manager';
+import { type IPayloadCodec, PAYLOAD_CODECS } from '../../envelope/payloads';
+import { protoCodecOf } from '../../proto/codec';
 import { judgeRules } from '../../proto/validate';
 import { CredentialScheme, EnvelopeKind } from '../../envelope/constants';
 import {
@@ -1235,6 +1238,76 @@ test.describe('createServiceManager', () => {
           )
         );
       }
+    });
+
+    test("refuses a notification asked for again with another payload, its request's, its result's or its own, and gives the same at the same", () => {
+      const manager = createServiceManager(createFakeRouter('client').router);
+      const { json, text } = PAYLOAD_CODECS;
+      const serializerOf = (codecs: {
+        notification?: IPayloadCodec<unknown, never>;
+        request?: IPayloadCodec<unknown, never>;
+        result?: IPayloadCodec<unknown, never>;
+      }) => {
+        const { notification = json, request = json, result = json } = codecs;
+
+        return {
+          decode: result.decode,
+          decodeNotification: notification.decode,
+          encode: request.encode as (value: unknown) => Uint8Array,
+        };
+      };
+      const known = manager.getNotification(echo, { serializer: serializerOf({}) });
+
+      for (const other of [{ notification: text }, { request: text }, { result: text }]) {
+        expect(() => {
+          manager.getNotification(echo, { serializer: serializerOf(other) });
+        }, Object.keys(other)[0]).toThrow(
+          new ProgrammerError('2/1 is already a notification of other payloads')
+        );
+      }
+
+      expect(manager.getNotification(echo, { serializer: serializerOf({}) })).toBe(known);
+    });
+
+    test("compares a message's payload by its schema, and an application's own codec by nothing", () => {
+      const manager = createServiceManager(createFakeRouter('client').router);
+      const askWith = (procedureId: number, codec: IPayloadCodec<unknown, never>) => {
+        return manager.getNotification(
+          { ...echo, procedureId },
+          {
+            serializer: {
+              decode: codec.decode,
+              decodeNotification: codec.decode,
+              encode: codec.encode as (value: unknown) => Uint8Array,
+            },
+          }
+        );
+      };
+      const own = (): IPayloadCodec<unknown> => {
+        return {
+          decode: (bytes) => {
+            return bytes.length;
+          },
+          encode: () => {
+            return new Uint8Array();
+          },
+        };
+      };
+
+      // two copies of a generated file, each with a codec of its own over the one schema
+      expect(askWith(1, protoCodecOf(TimestampSchema))).toBe(
+        askWith(1, protoCodecOf(TimestampSchema))
+      );
+      expect(() => {
+        askWith(1, protoCodecOf(DurationSchema));
+      }).toThrow(new ProgrammerError('2/1 is already a notification of other payloads'));
+      expect(() => {
+        askWith(1, PAYLOAD_CODECS.raw);
+      }).toThrow(new ProgrammerError('2/1 is already a notification of other payloads'));
+
+      // * a serializer written in place, new at each ask of one component
+      expect(askWith(9, own())).toBe(askWith(9, own()));
+      expect(askWith(9, own())).toBe(askWith(9, PAYLOAD_CODECS.json));
     });
 
     test("refuses a procedure off section 16 before its own reason, a notification's asked for otherwise", () => {

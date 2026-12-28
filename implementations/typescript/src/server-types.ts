@@ -4,6 +4,7 @@ import type {
   IRelayOptions,
   IRouterServerOptions,
   ISessionManager,
+  ISessionManagerOptions,
   PacingLimitsOptions,
 } from './router/server-types';
 import type { IRouterServer, IRouterServerTransportLike } from './router/router-server';
@@ -197,6 +198,31 @@ export interface IServerOptions {
    * requester's session is.
    */
   relay?: IRelayOptions | undefined;
+  /**
+   * How its sessions are built: what one stored without its timeouts takes, on the server's clock.
+   * Given beside a layer `sessions`, which builds them itself, it is a {@link ProgrammerError}.
+   */
+  sessions?: Omit<ISessionManagerOptions, 'clock'> | undefined;
+}
+
+/** What builds a server's sessions, on the clock it is given, or what the server's own are built with. */
+export type ServerSessionsGiven<Data = unknown> =
+  | NonNullable<IServerLayers<never, Data>['sessions']>
+  | NonNullable<IServerOptions['sessions']>;
+
+/**
+ * What a server over one transport takes beside its transport's options: a server's options, its
+ * clock its transport's, and one `sessions` for the two a server has, a layer's and an option's.
+ */
+export interface IFacadeServerOptions<Data = unknown> extends Omit<
+  IServerOptions,
+  'clock' | 'sessions'
+> {
+  /**
+   * How its sessions are built: what one stored without its timeouts takes, or a function that
+   * builds them on the clock it is given, as {@link IServerLayers} takes one.
+   */
+  sessions?: ServerSessionsGiven<Data> | undefined;
 }
 
 /**

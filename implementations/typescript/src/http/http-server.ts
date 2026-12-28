@@ -11,7 +11,8 @@ import {
   type IHTTPTransportServerOptions,
 } from './http-transport-server';
 import { createServer } from '../server';
-import type { IServer, IServerLayers, IServerOptions } from '../server-types';
+import { splitSessions } from '../facade-sessions';
+import type { IFacadeServerOptions, IServer } from '../server-types';
 
 export * from '../server';
 export { BEAD_MEDIA_TYPE, CONNECTION_TOKEN_HEADER } from './http-transport-server';
@@ -26,10 +27,7 @@ export type {
 /**
  * An HTTP server's layers and options: the transport's options, and the rest as a server takes them.
  */
-export interface IHTTPServerOptions<Data = unknown>
-  extends
-    Omit<IServerLayers<HTTPTransportServer, Data>, 'transport'>,
-    Omit<IServerOptions, 'clock'> {
+export interface IHTTPServerOptions<Data = unknown> extends IFacadeServerOptions<Data> {
   /**
    * The transport's options; the largest body is the limits' envelope, which they set, the requests
    * waiting on one connection their `maximumAnsweringCalls` unless given, an outbox two envelopes
@@ -78,9 +76,13 @@ export const createHTTPServer = <Data = unknown>(
     assertLimitsHoldJwt(limits);
   }
 
+  const { options: serverOptions, sessions } = splitSessions<Data, IHTTPServerOptions<Data>>(
+    options
+  );
+
   return createServer<HTTPTransportServer, Data>(
     {
-      sessions: options.sessions,
+      sessions,
       transport: createHTTPTransportServer({
         ...options.transport,
         maximumBodyBytes: limits.maximumEnvelopeBytes,
@@ -94,7 +96,7 @@ export const createHTTPServer = <Data = unknown>(
       }),
     },
     {
-      ...options,
+      ...serverOptions,
       connectionInactivityTimeout:
         options.connectionInactivityTimeout ?? CONNECTION_INACTIVITY_TIMEOUT,
       limits,
