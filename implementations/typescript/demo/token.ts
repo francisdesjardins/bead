@@ -155,7 +155,7 @@ export const secretOf = async (given: string | undefined): Promise<Uint8Array<Ar
 /** What the demo's servers verify its tokens with: its key as a JWK, under its issuer, and its audience. */
 export const credentialsOf = (secret: Uint8Array): ICredentials => {
   return Object.freeze({
-    audience: AUDIENCE,
+    audiences: [AUDIENCE],
     keys: [
       {
         algorithm: JwtAlgorithm.HS256,

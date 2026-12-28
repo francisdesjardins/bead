@@ -15,6 +15,7 @@ use crate::envelope::constants::{
 use crate::failures::errors::ProgrammerError;
 use crate::failures::failure::{Failure, byte_count_of};
 
+pub(crate) mod authenticate;
 pub(crate) mod constants;
 pub(crate) mod payloads;
 #[cfg(test)]
@@ -1358,10 +1359,13 @@ pub fn write_header(
 
     match header {
         EnvelopeHeader::Request(request) => {
-            assert_field(
-                "serviceId",
-                (u64::from(request.service_id), u64::from(u16::MAX)),
-            )?;
+            // service 0 is written with a procedure section 16.3 defines alone
+            if (request.service_id, request.procedure_id) != (0, 1) {
+                assert_field(
+                    "serviceId",
+                    (u64::from(request.service_id), u64::from(u16::MAX)),
+                )?;
+            }
             assert_field(
                 "procedureId",
                 (u64::from(request.procedure_id), u64::from(u16::MAX)),

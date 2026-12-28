@@ -743,6 +743,7 @@ export const PARTS = Object.freeze([
       'Transfers under credit',
       "A connection's session",
       "A request's credential, resolved to its call's session",
+      "A connection authenticated by an access token, at its first call, before its end and after a refusal. Its server takes the verifier's claims and audiences, and keeps the token out of its trace.",
       "A `JWT`'s verification, its keys and its key set",
       "A credential's session, its end, and an `ELSEWHERE`'s verifier",
       "The client's credential, its withdrawal, and a call failed before it goes",
@@ -768,8 +769,8 @@ export const PARTS = Object.freeze([
         sides: ['TypeScript', 'C#'],
         ahead: [],
         says: [
-          "The routers, the services, sessions and JWTs, a payload's rules, subscriptions, transfers, relays, debugging and metrics",
-          "Les routeurs, les services, les sessions et les JWT, les règles d'une charge, les abonnements, les transferts, les relais, le débogage et les métriques",
+          "The routers, the services, sessions and access tokens, a payload's rules, subscriptions, transfers, relays, debugging and metrics",
+          "Les routeurs, les services, les sessions et les jetons d\'accès, les règles d'une charge, les abonnements, les transferts, les relais, le débogage et les métriques",
         ],
       },
       {

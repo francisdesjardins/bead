@@ -31,6 +31,7 @@ public sealed class Client<TTransport> : IClient<TTransport>, IClientLife
         Router = new RouterClient(transport, new RouterClientOptions
         {
             Credential = options?.Credential,
+            AccessToken = options?.AccessToken,
             Credentials = options?.Credentials,
             Limits = options?.Limits,
             MetricsRegistry = options?.MetricsRegistry,

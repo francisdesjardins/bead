@@ -127,9 +127,9 @@ public static class InteropHandlers
 
         return members.Keys.Order(StringComparer.Ordinal).ToList() switch
         {
-            ["issuer", "sub"] => new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = StringOf("issuer"), Sub = StringOf("sub") },
-            ["issuer", "sid"] => new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = StringOf("issuer"), Sid = StringOf("sid") },
-            ["id"] => new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = StringOf("id") },
+            ["issuer", "sub"] => new SessionIdentifier { Issuer = StringOf("issuer"), Sub = StringOf("sub") },
+            ["issuer", "sid"] => new SessionIdentifier { Issuer = StringOf("issuer"), Sid = StringOf("sid") },
+            ["id"] => new SessionIdentifier { Id = StringOf("id") },
             _ => throw new ArgumentException("endSession names a credential's session by {issuer, sub}, {issuer, sid} or {id}", nameof(request)),
         };
     }

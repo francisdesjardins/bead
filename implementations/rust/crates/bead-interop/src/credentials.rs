@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use bead::internal::JWT_LIMIT_BYTES;
 use bead::{
-    BoxFuture, Credentials, ElsewhereSession, ElsewhereVerdict, ElsewhereVerifier, JwtAlgorithm,
-    JwtKey, JwtKeySet, JwtSetKey, KeySetAnswer, KeySetAsk, LIMIT_DEFAULTS, ProgrammerError,
-    RouterLimitsOptions, Schedule, SharedClock,
+    AccessTokenVerifier, BoxFuture, Credentials, ElsewhereSession, ElsewhereVerdict,
+    ElsewhereVerifier, JwtAlgorithm, JwtKey, JwtKeySet, JwtSetKey, KeySetAnswer, KeySetAsk,
+    LIMIT_DEFAULTS, ProgrammerError, RouterLimitsOptions, Schedule, SharedClock,
 };
 use serde_json::{Map, Value};
 use tokio::sync::oneshot;
@@ -222,12 +222,142 @@ pub fn interop_verifier_of(clock: &SharedClock) -> ElsewhereVerifier {
     )
 }
 
+// an optional `.name-` and what `read` takes of what follows it
+fn token_part_of<'text, T>(
+    text: &'text str,
+    (name, read): (&str, impl FnOnce(&'text str) -> Option<(T, &'text str)>),
+) -> Option<(Option<T>, &'text str)> {
+    let prefix = format!(".{name}-");
+
+    text.strip_prefix(prefix.as_str())
+        .map_or(Some((None, text)), |rest| {
+            read(rest).map(|(value, rest)| (Some(value), rest))
+        })
+}
+
+// a run of 1 to 32 letters, `a` to `z`, and what follows it
+fn letters_of(text: &str) -> Option<(&str, &str)> {
+    let end = text
+        .bytes()
+        .position(|byte| !byte.is_ascii_lowercase())
+        .unwrap_or(text.len());
+
+    (1..=32).contains(&end).then(|| text.split_at(end))
+}
+
+/// What an access token the interop verifier reads says: a holding one's claims and its delay, or a
+/// failing one's delay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TokenWords {
+    Holding {
+        sub: String,
+        after: Option<u64>,
+        exp: Option<u64>,
+        aud: Option<String>,
+        sid: Option<String>,
+        role: Option<String>,
+    },
+    Failing {
+        after: Option<u64>,
+    },
+}
+
+fn token_words_of(token: &str) -> Option<TokenWords> {
+    if let Some(rest) = token.strip_prefix("FAIL") {
+        let (after, rest) = token_part_of(rest, ("after", |rest| digits_of(rest, 10)))?;
+
+        return rest.is_empty().then_some(TokenWords::Failing { after });
+    }
+
+    let (sub, rest) = letters_of(token)?;
+    let (after, rest) = token_part_of(rest, ("after", |rest| digits_of(rest, 10)))?;
+    let (exp, rest) = token_part_of(rest, ("exp", |rest| digits_of(rest, 10)))?;
+    let (aud, rest) = token_part_of(rest, ("aud", letters_of))?;
+    let (sid, rest) = token_part_of(rest, ("sid", letters_of))?;
+    let (role, rest) = token_part_of(rest, ("role", letters_of))?;
+
+    rest.is_empty().then(|| TokenWords::Holding {
+        sub: sub.to_owned(),
+        after,
+        exp,
+        aud: aud.map(str::to_owned),
+        sid: sid.map(str::to_owned),
+        role: role.map(str::to_owned),
+    })
+}
+
+/// The interop service's verifier of access tokens, on `clock`, as `credentials.accessToken` words
+/// it.
+#[must_use]
+fn interop_access_token_verifier_of(clock: &SharedClock, issuer: String) -> AccessTokenVerifier {
+    let clock = Arc::clone(clock);
+
+    AccessTokenVerifier::new(move |token: String, _signal| {
+        let clock = Arc::clone(&clock);
+        let issuer = issuer.clone();
+
+        async move {
+            match token_words_of(&token) {
+                Some(TokenWords::Holding { after, .. } | TokenWords::Failing { after })
+                    if after.unwrap_or(0) > LONGEST_AFTER =>
+                {
+                    Ok(None)
+                }
+                None => Ok(None),
+                Some(TokenWords::Failing { after }) => {
+                    after_on(&clock, (after, ())).await?;
+
+                    Err("this verifier fails, on purpose".into())
+                }
+                Some(TokenWords::Holding {
+                    sub,
+                    after,
+                    exp,
+                    aud,
+                    sid,
+                    role,
+                }) => {
+                    after_on(&clock, (after, ())).await?;
+
+                    let now = clock
+                        .wall()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |since| since.as_secs());
+                    // a claim its token does not word is left out
+                    let claims: Map<String, Value> = [
+                        ("aud", aud.map(Value::from)),
+                        (
+                            "exp",
+                            Some(Value::from(
+                                exp.unwrap_or_else(|| now.saturating_add(3_600)),
+                            )),
+                        ),
+                        ("iss", Some(Value::from(issuer))),
+                        ("roles", role.map(|role| Value::from(vec![role]))),
+                        ("sid", sid.map(Value::from)),
+                        ("sub", Some(Value::from(sub))),
+                    ]
+                    .into_iter()
+                    .filter_map(|(name, value)| Some((name.to_owned(), value?)))
+                    .collect();
+
+                    Ok(Some(Value::Object(claims)))
+                }
+            }
+        }
+    })
+}
+
 /// The interop credentials, on `clock`, under `limits`: none of a `JWT` under limits that hold
 /// none.
 ///
 /// # Errors
 ///
 /// A [`ProgrammerError`] for a `spec/interop-service.json` that does not read.
+#[expect(
+    clippy::too_many_lines,
+    reason = "each credential of the interop's file, in the file's order"
+)]
 pub fn interop_credentials_of(
     clock: &SharedClock,
     limits: &RouterLimitsOptions,
@@ -242,7 +372,18 @@ pub fn interop_credentials_of(
         .unwrap_or(LIMIT_DEFAULTS.maximum_envelope_bytes);
     let mut credentials = Credentials::default();
 
+    let access_token_issuer = object_at(&service, &["credentials", "accessToken"])
+        .and_then(|access_token| access_token.get("issuer"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ProgrammerError::new("spec/interop-service.json names its token's issuer")
+        })?;
+
     credentials.verify = Some(interop_verifier_of(clock));
+    credentials.verify_access_token = Some(interop_access_token_verifier_of(
+        clock,
+        access_token_issuer.to_owned(),
+    ));
 
     if chunk_bytes < JWT_LIMIT_BYTES || maximum_envelope_bytes < JWT_LIMIT_BYTES {
         return Ok(credentials);
@@ -331,10 +472,12 @@ pub fn interop_credentials_of(
         Box::pin(async move { Ok(answering.await?) })
     });
 
-    credentials.audience = jwt
+    credentials.audiences = jwt
         .get("audience")
         .and_then(Value::as_str)
-        .map(str::to_owned);
+        .map(str::to_owned)
+        .into_iter()
+        .collect();
     credentials.keys = keys;
     credentials.key_set = Some(JwtKeySet {
         ask,

@@ -35,12 +35,21 @@ use crate::broker::transport_client::{
     BrokerTransportClient, BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
 };
 use crate::broker::transport_server::{BrokerTransportServer, BrokerTransportServerOptions};
+use crate::client::{Client, ClientOptions};
+use crate::credentials::authenticating::AccessTokenProvider;
+use crate::credentials::{AccessTokenVerifier, Credentials};
 use crate::debug::DebugDirection;
 use crate::debug::participant::{ParcelVerdict, ParticipantDebugEvent};
+use crate::envelope::payloads::TextCodec;
 use crate::failures::errors::{ProgrammerError, Refusal, TransportError};
-use crate::router::types::{ConnectionHandle, RouterError, TransportMessage};
+use crate::router::types::{
+    ConnectionHandle, RequestCredential, ResolvedRequestOptions, RouterError, RouterLimitsOptions,
+    RouterRequest, TransportMessage,
+};
 use crate::runtime::clock::SharedClock;
 use crate::runtime::duration::{DurationRefusal, NEVER};
+use crate::server::{Server, ServerOptions};
+use crate::service::manager::RequestResolverDependencies;
 use crate::testing::SteppingClock;
 use crate::transport::{
     ClientListener, ClientTransport, ReadyState, RouterClientTransport, ServerListener,
@@ -3661,6 +3670,139 @@ async fn reports_what_reaches_a_name_but_a_parcel_and_an_open_that_does_not_read
         "nothing else"
     );
     pair.stop().await;
+}
+
+// spec 15.22
+#[tokio::test]
+async fn gives_every_part_of_an_authentication_the_life_of_a_credential_and_none_to_a_call_that_carries_none()
+ {
+    for (size, parts) in [(100, 1), (1_800, 2), (9_000, 13)] {
+        let broker = MemoryBroker::new(&MemoryBrokerOptions {
+            maximum_message_bytes: Some(1_024),
+            ..MemoryBrokerOptions::default()
+        })
+        .expect("a broker");
+        let recording = Arc::new(Calling::of(adapter_of(&broker, "client")));
+        let adapter: Arc<dyn BrokerAdapter> = Arc::<Calling>::clone(&recording);
+        let start = crate::testing::instants::new_year();
+        let clock: SharedClock = SteppingClock::new(start);
+        let options = BrokerParticipantOptions {
+            clock: Some(clock),
+            heartbeat: Some(Duration::from_secs(30)),
+            ..BrokerParticipantOptions::default()
+        };
+        let participant = BrokerParticipant::new(adapter, &options).expect("the participant");
+        let serving = BrokerParticipant::new(Arc::new(adapter_of(&broker, "server")), &options)
+            .expect("the serving participant");
+        let transport = serving
+            .server(&BrokerTransportServerOptions::new(["interop"]))
+            .expect("the transport");
+        let limits = RouterLimitsOptions {
+            chunk_bytes: Some(2_048),
+            ..RouterLimitsOptions::default()
+        };
+        let verified = Arc::new(AtomicUsize::new(0));
+        let verifying = Arc::clone(&verified);
+        let end = crate::runtime::clock::milliseconds_since_epoch(start) / 1000 + 600;
+        let credentials = Credentials {
+            audiences: vec!["api".to_owned()],
+            verify_access_token: Some(AccessTokenVerifier::new(move |token, _| {
+                verifying.store(token.len(), Ordering::Relaxed);
+
+                async move {
+                    Ok(Some(serde_json::json!({
+                        "aud": "api", "exp": end, "iss": "https://issuer.example", "sub": "ada"
+                    })))
+                }
+            })),
+            ..Credentials::default()
+        };
+        let server = Server::new(
+            Arc::new(transport.clone()),
+            &ServerOptions {
+                credentials: Some(credentials),
+                limits: Some(limits.clone()),
+                ..ServerOptions::default()
+            },
+        )
+        .expect("the server");
+        let procedure = crate::testing::pair::echo();
+        server
+            .services()
+            .get_request_resolver(
+                &procedure,
+                RequestResolverDependencies::new(TextCodec, TextCodec),
+            )
+            .expect("the resolver")
+            .on(Arc::new(|request, response| {
+                response.answer(request.payload)
+            }))
+            .expect("the procedure");
+        transport.start().await.expect("started");
+
+        let client = Client::new(
+            Arc::new(
+                participant
+                    .client(&BrokerTransportClientOptions::default())
+                    .expect("the client transport"),
+            ),
+            &ClientOptions {
+                access_token: Some(AccessTokenProvider::new(move |_| async move {
+                    Ok(core::iter::repeat_n('a', size).collect::<String>())
+                })),
+                limits: Some(limits),
+                ..ClientOptions::default()
+            },
+        )
+        .expect("the client");
+        client
+            .connect(&BrokerTransportClientConnectOptions::new("interop"))
+            .await
+            .expect("connected");
+        let data_lives = || {
+            locked(&recording.lives)
+                .iter()
+                .filter(|(kind, _)| matches!(*kind, "data" | "credential"))
+                .map(|(_, life)| *life)
+                .collect::<Vec<_>>()
+        };
+        let request = |credential| {
+            let options = ResolvedRequestOptions {
+                credential,
+                ..ResolvedRequestOptions::new(Duration::from_secs(5))
+            };
+            client
+                .router()
+                .request(
+                    Bytes::from_static(b"x"),
+                    RouterRequest::new(procedure.clone(), &options),
+                )
+                .expect("sent")
+        };
+
+        let before = data_lives().len();
+        assert_eq!(request(None).await.expect("answered").payload, "x");
+        assert_eq!(verified.load(Ordering::Relaxed), size);
+        let measured = data_lives();
+        let mut expected = vec![Some(Duration::from_secs(60)); parts];
+
+        expected.push(None);
+        assert_eq!(measured[before..], expected);
+
+        assert_eq!(
+            request(Some(RequestCredential::None))
+                .await
+                .expect("answered")
+                .payload,
+            "x"
+        );
+        assert_eq!(data_lives()[measured.len()..], [None]);
+
+        client.dispose().await.expect("client disposed");
+        server.dispose().await.expect("server disposed");
+        participant.stop().await;
+        serving.stop().await;
+    }
 }
 
 #[tokio::test]

@@ -772,6 +772,12 @@ fn on_owner<T: Send + 'static, J: FnOnce(&mut ServerState) -> T + Send + 'static
     Box::pin(async move { pending.await.unwrap_or(otherwise) })
 }
 
+fn kept_by_its_token() -> CallError {
+    CallError::Refused(ProgrammerError::new(
+        "the connection authenticated by an access token keeps the session that token gave it: end_session ends it",
+    ))
+}
+
 impl SessionManager {
     // runs `job` on the sessions in their owner's turn, then tells what happened to them;
     // `otherwise` once they are gone
@@ -780,7 +786,27 @@ impl SessionManager {
         T: Send + 'static,
         J: FnOnce(&mut SessionState, (&dyn Arming, &mut Vec<SessionEvent>)) -> T + Send + 'static,
     {
+        self.on_unauthenticated((None, job), otherwise)
+    }
+
+    // ! as `on_sessions`, but refused on a connection that authenticated: it has its token's session,
+    // ended or not, and none beside it
+    fn on_unauthenticated<T, J>(
+        &self,
+        (refused, job): (Option<(ConnectionHandle, T)>, J),
+        otherwise: T,
+    ) -> BoxFuture<T>
+    where
+        T: Send + 'static,
+        J: FnOnce(&mut SessionState, (&dyn Arming, &mut Vec<SessionEvent>)) -> T + Send + 'static,
+    {
         let pending = self.router.owner().run(move |state: &mut ServerState| {
+            if let Some((handle, refusal)) = refused
+                && state.authenticated.contains_key(&handle)
+            {
+                return Some(refusal);
+            }
+
             let arming = arming_of(state);
             let mut events = Vec::new();
             let done = state
@@ -875,12 +901,17 @@ impl SessionManager {
             hold("an inactivity timeout", timeout)?;
         }
 
-        Ok(self.on_sessions((
-            move |sessions, taken| sessions.set(session, taken),
+        let refused = Some((
+            Arc::clone(&session.connection_handle),
+            Err(kept_by_its_token()),
+        ));
+
+        Ok(self.on_unauthenticated(
+            (refused, move |sessions, taken| sessions.set(session, taken)),
             Err(CallError::Disconnected(
                 "the sessions were disposed".to_owned(),
             )),
-        )))
+        ))
     }
 
     /// The session of `connection_handle`, stored first, its activity now, when it has none.
@@ -892,20 +923,36 @@ impl SessionManager {
         &self,
         connection_handle: ConnectionHandle,
     ) -> BoxFuture<Result<Session, CallError>> {
-        self.on_sessions((
-            move |sessions, taken| sessions.get_or_else_set(&connection_handle, taken),
+        let refused = Some((Arc::clone(&connection_handle), Err(kept_by_its_token())));
+
+        self.on_unauthenticated(
+            (refused, move |sessions, taken| {
+                sessions.get_or_else_set(&connection_handle, taken)
+            }),
             Err(CallError::Disconnected(
                 "the sessions were disposed".to_owned(),
             )),
-        ))
+        )
     }
 
     /// Deletes the session of `connection_handle`; whether there was one.
-    pub fn delete(&self, connection_handle: ConnectionHandle) -> BoxFuture<bool> {
-        self.on_sessions((
-            move |sessions, (_, events)| sessions.delete(&connection_handle, events),
-            false,
-        ))
+    ///
+    /// # Errors
+    ///
+    /// [`CallError::Refused`] on a connection that authenticated by an access token, which keeps the
+    /// session that token gave it.
+    pub fn delete(
+        &self,
+        connection_handle: ConnectionHandle,
+    ) -> BoxFuture<Result<bool, CallError>> {
+        let refused = Some((Arc::clone(&connection_handle), Err(kept_by_its_token())));
+
+        self.on_unauthenticated(
+            (refused, move |sessions, (_, events)| {
+                Ok(sessions.delete(&connection_handle, events))
+            }),
+            Ok(false),
+        )
     }
 
     /// Stamps the activity of `connection_handle`'s session now, restarting its timers.

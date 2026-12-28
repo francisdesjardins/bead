@@ -3,7 +3,6 @@ import { expect, test } from '@playwright/test';
 import type { TransportServerConnectionHandle } from '../../transport/server-types';
 import { createTestClock, delaysOn } from '../../transport/__tests__/fixtures';
 import { LONGEST_TIMER } from '../../runtime/clock';
-import { CredentialScheme } from '../../envelope/constants';
 import { createMetricsRegistry, type IMetricsRegistryInternal } from '../../debug/metrics-registry';
 import type { ICredentialSession, SessionIdentifier } from '../../router/types';
 import { createCredentialSessions } from '../credential-sessions';
@@ -21,7 +20,7 @@ const other = { procedureId: 6, serviceId: 2 };
 
 const GRACE: SessionIdentifier = Object.freeze({
   issuer: 'https://issuer.example',
-  scheme: CredentialScheme.JWT,
+
   sub: 'grace',
 });
 
@@ -30,7 +29,7 @@ const GRACE: SessionIdentifier = Object.freeze({
 /** Credential sessions over a manager of their own, on a test clock, each end they told recorded. */
 const createSessions = () => {
   const clock = createTestClock(NOW);
-  const ended: Required<ISubscriptionPlace>[] = [];
+  const ended: ISubscriptionPlace[] = [];
   const sessions = createCredentialSessions({
     clock,
     notifications: createNotificationManager(),
@@ -85,7 +84,7 @@ test.describe('createCredentialSessions', () => {
     const { clock, ended, sessions: created } = createSessions();
     using sessions = created;
     const { notifications } = sessions;
-    const identifier: SessionIdentifier = { id: 'ada', scheme: CredentialScheme.ELSEWHERE };
+    const identifier: SessionIdentifier = { id: 'ada' };
 
     notifications.register(news, {
       callId: 1,
@@ -114,25 +113,37 @@ test.describe('createCredentialSessions', () => {
       presented: presentedOf(identifier),
     });
 
-    expect(sessions.gauges().counts).toEqual({ credentialSessions: 2, timedCredentialSessions: 1 });
+    expect(sessions.gauges().counts).toEqual({
+      authenticatedSessions: 0,
+      credentialSessions: 2,
+      timedCredentialSessions: 1,
+    });
     expect(delaysOn(clock)).toEqual([3_000]);
     expect(
       sessions.resolved(
         { data: 'ada', end: NOW + 1_500, identifier },
-        { connectionHandle: first, number: 2 }
+        { by: 'jwt', connectionHandle: first, number: 2, sub: 'grace' }
       ).session.end
     ).toBeUndefined();
 
     sessions.clear(first);
     sessions.clear(first);
 
-    expect(sessions.gauges().counts).toEqual({ credentialSessions: 1, timedCredentialSessions: 1 });
+    expect(sessions.gauges().counts).toEqual({
+      authenticatedSessions: 0,
+      credentialSessions: 1,
+      timedCredentialSessions: 1,
+    });
     expect([...sessions.gauges().connectionHandles]).toEqual([second]);
     await clock.tickAsync(2_000);
 
     expect(ended).toEqual([{ connectionHandle: second, identifier }]);
     expect(delaysOn(clock)).toEqual([]);
-    expect(sessions.gauges().counts).toEqual({ credentialSessions: 0, timedCredentialSessions: 0 });
+    expect(sessions.gauges().counts).toEqual({
+      authenticatedSessions: 0,
+      credentialSessions: 0,
+      timedCredentialSessions: 0,
+    });
   });
 
   test("keeps a credential's session from its first subscription on a connection to its last, timing its end meanwhile; its connection's session it never keeps", () => {
@@ -157,7 +168,11 @@ test.describe('createCredentialSessions', () => {
     });
 
     expect(delaysOn(clock)).toEqual([3_660_000]);
-    expect(sessions.gauges().counts).toEqual({ credentialSessions: 1, timedCredentialSessions: 1 });
+    expect(sessions.gauges().counts).toEqual({
+      authenticatedSessions: 0,
+      credentialSessions: 1,
+      timedCredentialSessions: 1,
+    });
 
     notifications.unregister(3, first);
 
@@ -166,10 +181,19 @@ test.describe('createCredentialSessions', () => {
     notifications.unregister(5, first);
 
     expect(delaysOn(clock)).toEqual([]);
-    expect(sessions.gauges().counts).toEqual({ credentialSessions: 0, timedCredentialSessions: 0 });
+    expect(sessions.gauges().counts).toEqual({
+      authenticatedSessions: 0,
+      credentialSessions: 0,
+      timedCredentialSessions: 0,
+    });
     // a call resolving to a session not kept runs with its own end
     expect(
-      sessions.resolved(sessionOf(NOW + 1_000), { connectionHandle: first, number: 2 }).session
+      sessions.resolved(sessionOf(NOW + 1_000), {
+        by: 'jwt',
+        connectionHandle: first,
+        number: 2,
+        sub: 'grace',
+      }).session
     ).toEqual(sessionOf(NOW + 1_000));
   });
 
@@ -233,7 +257,11 @@ test.describe('createCredentialSessions', () => {
     // one whose answer did not go out, its subscription gone, keeps nothing
     sessions.held({ callId: 9, connectionHandle: second, presented: presentedOf(GRACE) });
 
-    expect(sessions.gauges().counts).toEqual({ credentialSessions: 0, timedCredentialSessions: 0 });
+    expect(sessions.gauges().counts).toEqual({
+      authenticatedSessions: 0,
+      credentialSessions: 0,
+      timedCredentialSessions: 0,
+    });
   });
 
   test('ends nothing in the turn after its end was reached for a session forgotten or renewed meanwhile', async () => {
@@ -257,7 +285,12 @@ test.describe('createCredentialSessions', () => {
       connectionHandle: first,
       presented: presentedOf(GRACE, { end: NOW }),
     });
-    sessions.resolved(sessionOf(NOW + 60_000), { connectionHandle: first, number: 2 });
+    sessions.resolved(sessionOf(NOW + 60_000), {
+      by: 'jwt',
+      connectionHandle: first,
+      number: 2,
+      sub: 'grace',
+    });
     await sleep(0);
 
     expect(ended).toEqual([]);
@@ -274,17 +307,32 @@ test.describe('createCredentialSessions', () => {
     });
 
     expect(
-      sessions.resolved(sessionOf(NOW + 7_260_000), { connectionHandle: first, number: 2 }).session
+      sessions.resolved(sessionOf(NOW + 7_260_000), {
+        by: 'jwt',
+        connectionHandle: first,
+        number: 2,
+        sub: 'grace',
+      }).session
     ).toEqual(sessionOf(NOW + 7_260_000));
     expect(delaysOn(clock)).toEqual([7_260_000]);
     // an older token resolving after the renewal moves nothing back, and runs with the later end
     expect(
-      sessions.resolved(sessionOf(NOW + 3_660_000), { connectionHandle: first, number: 2 }).session
+      sessions.resolved(sessionOf(NOW + 3_660_000), {
+        by: 'jwt',
+        connectionHandle: first,
+        number: 2,
+        sub: 'grace',
+      }).session
     ).toEqual(sessionOf(NOW + 7_260_000));
     expect(delaysOn(clock)).toEqual([7_260_000]);
     // another connection keeps nothing of it
     expect(
-      sessions.resolved(sessionOf(NOW + 60_000), { connectionHandle: second, number: 2 }).session
+      sessions.resolved(sessionOf(NOW + 60_000), {
+        by: 'elsewhere',
+        connectionHandle: second,
+        number: 2,
+        sub: undefined,
+      }).session
     ).toEqual(sessionOf(NOW + 60_000));
   });
 
@@ -304,7 +352,12 @@ test.describe('createCredentialSessions', () => {
       connectionHandle: first,
       presented: presentedOf(GRACE, { data: 'opening', end: NOW + 60_000 }),
     });
-    sessions.resolved(sessionOf(NOW + 120_000), { connectionHandle: first, number: 2 });
+    sessions.resolved(sessionOf(NOW + 120_000), {
+      by: 'jwt',
+      connectionHandle: first,
+      number: 2,
+      sub: 'grace',
+    });
 
     const held = { ...subscription, ...other, callId: 3, identifier: GRACE };
 
@@ -327,7 +380,7 @@ test.describe('createCredentialSessions', () => {
     const { clock, ended, sessions } = createSessions();
     const { notifications } = sessions;
     const end = NOW + 3_660_000;
-    const bob: SessionIdentifier = { id: 'bob', scheme: CredentialScheme.ELSEWHERE };
+    const bob: SessionIdentifier = { id: 'bob' };
 
     notifications.register(news, {
       callId: 1,
@@ -362,7 +415,11 @@ test.describe('createCredentialSessions', () => {
     await sessions.end(bob);
 
     expect(ended).toHaveLength(2);
-    expect(sessions.gauges().counts).toEqual({ credentialSessions: 0, timedCredentialSessions: 0 });
+    expect(sessions.gauges().counts).toEqual({
+      authenticatedSessions: 0,
+      credentialSessions: 0,
+      timedCredentialSessions: 0,
+    });
   });
 
   test("ends every session of an issuer by that issuer on every connection, sid and sub alike, and never an ELSEWHERE's", async () => {
@@ -370,9 +427,9 @@ test.describe('createCredentialSessions', () => {
     const { notifications } = sessions;
     const end = NOW + 3_660_000;
     const { issuer } = GRACE as { issuer: string };
-    const one: SessionIdentifier = { issuer, scheme: CredentialScheme.JWT, sid: 'one' };
+    const one: SessionIdentifier = { issuer, sid: 'one' };
     const another: SessionIdentifier = { ...GRACE, issuer: 'https://other.example' };
-    const named: SessionIdentifier = { id: issuer, scheme: CredentialScheme.ELSEWHERE };
+    const named: SessionIdentifier = { id: issuer };
 
     notifications.register(news, {
       callId: 1,
@@ -414,6 +471,10 @@ test.describe('createCredentialSessions', () => {
     await sessions.endSessionsOf('https://unnamed.example');
 
     expect(ended).toHaveLength(3);
-    expect(sessions.gauges().counts).toEqual({ credentialSessions: 2, timedCredentialSessions: 1 });
+    expect(sessions.gauges().counts).toEqual({
+      authenticatedSessions: 0,
+      credentialSessions: 2,
+      timedCredentialSessions: 1,
+    });
   });
 });

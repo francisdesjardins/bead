@@ -17,6 +17,8 @@ HTTP's `Via` lists the intermediaries a message crossed (RFC 9110 §7.6.3).
 
 ## Decision
 
+A relay handles service 0 on the leg that received the request and forwards none of its procedures. A relay whose client authenticates leg B makes a call of its own before it can lend the session there ([0064](0064-a-client-authenticates-its-connection-by-the-protocols-own-procedure.md), spec 14.7).
+
 **A relay terminates each leg**, as a gateway does for what stands behind it. A request that names a
 destination is asked the relay's admission on its header, then whether its destination exists, then
 the smaller of both legs' limits; every refusal falls on the opening, and a requester not admitted

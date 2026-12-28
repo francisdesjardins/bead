@@ -624,7 +624,7 @@ impl Offering<'_> {
                 .as_ref()
                 .and_then(|session| session.identifier.as_ref())
             {
-                Some(SessionIdentifier::Elsewhere { id }) => id.clone(),
+                Some(SessionIdentifier::Id { id }) => id.clone(),
                 _ => String::new(),
             };
 

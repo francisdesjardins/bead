@@ -44,7 +44,7 @@ async fn refuses_as_it_is_built_a_key_set_whose_maximum_waiting_calls_is_not_a_w
  {
     let fixture = Fixture::new(vec![]);
     let mut credentials = Credentials {
-        audience: Some(AUDIENCE.to_owned()),
+        audiences: vec![AUDIENCE.to_owned()],
         key_set: Some(key_set(&fixture)),
         ..Credentials::default()
     };
@@ -92,7 +92,7 @@ async fn refuses_as_it_is_built_a_key_set_given_no_issuer_or_one_that_is_no_stri
     let mut set = key_set(&fixture);
     set.issuers.clear();
     let mut credentials = Credentials {
-        audience: Some(AUDIENCE.to_owned()),
+        audiences: vec![AUDIENCE.to_owned()],
         key_set: Some(set),
         ..Credentials::default()
     };
@@ -216,7 +216,7 @@ async fn asks_the_elsewhere_verifier_once_with_exactly_what_its_transport_carrie
     assert!(
         matches!(actual, Ok(Resolved::Session(session)) if session == CallSession {
             data: Some(json!({"sub": "ada"})), end: None,
-            identifier: Some(SessionIdentifier::Elsewhere { id: "ada".to_owned() }),
+            identifier: Some(SessionIdentifier::Id { id: "ada".to_owned() }),
         })
     );
     assert!(matches!(
@@ -240,13 +240,13 @@ async fn refuses_as_it_is_built_a_key_not_shaped_for_its_algorithm_and_an_audien
         json!(crate::runtime::base64url::encode(&[1; 31])),
     );
     let bad = Credentials {
-        audience: Some(AUDIENCE.to_owned()),
+        audiences: vec![AUDIENCE.to_owned()],
         keys: vec![key],
         ..Credentials::default()
     };
     configured(&fixture, &bad).expect_err("a 31-byte HS256 key is refused at construction");
     let good = Credentials {
-        audience: Some(AUDIENCE.to_owned()),
+        audiences: vec![AUDIENCE.to_owned()],
         keys: vec![application(ISSUER, (1, None))],
         ..Credentials::default()
     };

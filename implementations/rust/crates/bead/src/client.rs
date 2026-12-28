@@ -33,6 +33,8 @@ pub struct ClientOptions {
     pub runtime: Option<Handle>,
     /// The credential every call presents but one that gives its own.
     pub credential: Option<RequestCredential>,
+    /// Gives the access token its connection authenticates with (spec 13.14).
+    pub access_token: Option<crate::credentials::authenticating::AccessTokenProvider>,
     /// What resolves a command's `JWT` and `ELSEWHERE`.
     pub credentials: Option<Credentials>,
     /// Its router's limits.
@@ -114,6 +116,7 @@ impl<T: ClientTransport> Client<T> {
             clock: Some(transport.clock()),
             runtime: options.runtime.clone(),
             credential: options.credential.clone(),
+            access_token: options.access_token.clone(),
             credentials: options.credentials.clone(),
             limits: options.limits.clone(),
             metrics_registry: options.metrics_registry.clone(),

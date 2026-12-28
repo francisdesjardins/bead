@@ -16,6 +16,7 @@ import type {
   SessionIdentifier,
   SessionToken,
 } from '../router/types';
+import type { IPresented } from '../router/server-types';
 
 // constants
 
@@ -44,6 +45,28 @@ export const credentialSchemesDetailOf = (schemes: Iterable<number>): string => 
     .join(', ');
 };
 
+/** Whether `identifier` names the session `presented` brought: its own, or its person's by their `sub`. */
+export const isNamedBy = (
+  { session: { identifier: own }, sub }: Pick<IPresented, 'session' | 'sub'>,
+  identifier: SessionIdentifier
+): boolean => {
+  return 'sub' in identifier
+    ? 'issuer' in own && own.issuer === identifier.issuer && sub === identifier.sub
+    : sessionKeyOf(own) === sessionKeyOf(identifier);
+};
+
+/** Whether two credentials are one person's: their issuer and `sub`, or their identifier with no `sub`. */
+export const isSamePerson = (
+  one: Pick<IPresented, 'session' | 'sub'>,
+  other: Pick<IPresented, 'session' | 'sub'>
+): boolean => {
+  const { identifier } = one.session;
+
+  return one.sub !== undefined && other.sub !== undefined && 'issuer' in identifier
+    ? isNamedBy(other, { issuer: identifier.issuer, sub: one.sub })
+    : sessionKeyOf(identifier) === sessionKeyOf(other.session.identifier);
+};
+
 /**
  * The key a session is held under, per connection (spec 11.3, 13.10): `''` for its connection's
  * session, which a call presenting none runs in; for a credential's, its identifier's scheme, claim
@@ -56,12 +79,12 @@ export const sessionKeyOf = (identifier: SessionIdentifier | undefined): string 
   }
 
   if ('id' in identifier) {
-    return JSON.stringify([identifier.scheme, 'id', identifier.id]);
+    return JSON.stringify(['id', identifier.id]);
   }
 
   return 'sid' in identifier
-    ? JSON.stringify([identifier.scheme, 'sid', identifier.issuer, identifier.sid])
-    : JSON.stringify([identifier.scheme, 'sub', identifier.issuer, identifier.sub]);
+    ? JSON.stringify(['sid', identifier.issuer, identifier.sid])
+    : JSON.stringify(['sub', identifier.issuer, identifier.sub]);
 };
 
 /**

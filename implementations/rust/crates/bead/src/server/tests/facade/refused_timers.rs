@@ -246,7 +246,8 @@ async fn closes_a_connection_whose_timer_its_clock_refuses_as_its_session_ends_t
             .server
             .sessions()
             .delete(refused.first())
-            .await,
+            .await
+            .expect("an own session"),
         "the delete returns"
     );
     refused.fixture.clock.settle().await;

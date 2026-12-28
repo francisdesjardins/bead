@@ -195,7 +195,7 @@ public sealed partial class RouterClientTests
         });
         Assert.Throws<ArgumentException>(() =>
         {
-            return new ScriptedRouter(new RouterClientOptions { Credentials = new Credentials { Audience = "bead-interop", Keys = [key] }, Limits = limits });
+            return new ScriptedRouter(new RouterClientOptions { Credentials = new Credentials { Audiences = ["bead-interop"], Keys = [key] }, Limits = limits });
         });
 
         using var scripted = new ScriptedRouter(new RouterClientOptions { Credential = Credential.Elsewhere("Interop sub=ada"), Limits = limits });
@@ -237,7 +237,7 @@ public sealed partial class RouterClientTests
             });
 
             // a client relays nothing: given its audience, it is built
-            using var scripted = new ScriptedRouter(new RouterClientOptions { Credentials = credentials with { Audience = "bead-interop" } });
+            using var scripted = new ScriptedRouter(new RouterClientOptions { Credentials = credentials with { Audiences = ["bead-interop"] } });
 
             Assert.Null(scripted.Router.Credential);
         }
@@ -702,7 +702,7 @@ public sealed partial class RouterClientTests
 
         Assert.Equal(4u, callId);
         Assert.Equal(
-            ((object?)"its data", (SessionIdentifier?)new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "server" }, (long?)null),
+            ((object?)"its data", (SessionIdentifier?)new SessionIdentifier { Id = "server" }, (long?)null),
             (session?.Data, session?.Identifier, session?.End));
     }
 

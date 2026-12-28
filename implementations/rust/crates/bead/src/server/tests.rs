@@ -73,7 +73,10 @@ async fn keeps_a_session_per_connection_its_token_drawn_as_it_is_first_stored() 
         "by its connection"
     );
     assert!(
-        sessions.delete(Arc::clone(&pair.connection_handle)).await,
+        sessions
+            .delete(Arc::clone(&pair.connection_handle))
+            .await
+            .expect("an own session"),
         "deleted"
     );
     assert!(
@@ -81,7 +84,10 @@ async fn keeps_a_session_per_connection_its_token_drawn_as_it_is_first_stored() 
         "no longer kept"
     );
     assert!(
-        !sessions.delete(Arc::clone(&pair.connection_handle)).await,
+        !sessions
+            .delete(Arc::clone(&pair.connection_handle))
+            .await
+            .expect("an own session"),
         "none to delete again"
     );
 }
@@ -380,7 +386,13 @@ async fn count_the_sessions_and_the_connections_timed() {
         "its connection"
     );
     assert_eq!(counts_of(&gauges), (Some(1), Some(1)), "one, timed");
-    assert!(sessions.delete(Arc::clone(&handle)).await, "deleted");
+    assert!(
+        sessions
+            .delete(Arc::clone(&handle))
+            .await
+            .expect("an own session"),
+        "deleted"
+    );
 
     let gauges = sessions.gauges().await.expect("distinct counts");
 

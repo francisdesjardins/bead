@@ -196,23 +196,23 @@ public sealed class CallSessionTests
     }
 
     [Fact]
-    public void Keys_a_session_by_its_scheme_its_claim_and_its_values_one_sub_under_two_issuers_sid_and_sub_and_the_connection_s_session_apart()
+    public void Keys_a_session_by_its_claim_and_its_values_one_sub_under_two_issuers_sid_and_sub_and_the_connection_s_session_apart()
     {
-        var grace = new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = "https://a.example", Sub = "grace" };
+        var grace = new SessionIdentifier { Issuer = "https://a.example", Sub = "grace" };
 
-        Assert.Equal(grace, new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = "https://a.example", Sub = "grace" });
+        Assert.Equal(grace, new SessionIdentifier { Issuer = "https://a.example", Sub = "grace" });
         Assert.NotEqual(grace, grace with { Issuer = "https://b.example" });
-        Assert.NotEqual(grace, new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = "https://a.example", Sid = "grace" });
-        Assert.NotEqual(grace, new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "grace" });
+        Assert.NotEqual(grace, new SessionIdentifier { Issuer = "https://a.example", Sid = "grace" });
+        Assert.NotEqual(grace, new SessionIdentifier { Id = "grace" });
 
         var keys = new SessionIdentifier?[]
         {
             null, grace, grace with { Issuer = "https://b.example" },
-            new() { Scheme = CredentialScheme.Jwt, Issuer = "https://a.example", Sid = "grace" },
-            new() { Scheme = CredentialScheme.Elsewhere, Id = "grace" },
+            new() { Issuer = "https://a.example", Sid = "grace" },
+            new() { Id = "grace" },
             grace with { Sub = "Grace" },
-            new() { Scheme = CredentialScheme.Elsewhere, Id = "é" },
-            new() { Scheme = CredentialScheme.Elsewhere, Id = "é" },
+            new() { Id = "é" },
+            new() { Id = "é" },
         };
 
         Assert.Equal(keys.Length, keys.ToHashSet().Count);
@@ -220,8 +220,8 @@ public sealed class CallSessionTests
         // octet for octet: a case or a normal form of its own is another
         Assert.NotEqual(grace, grace with { Sub = "Grace" });
         Assert.NotEqual(
-            new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "é" },
-            new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "é" });
+            new SessionIdentifier { Id = "é" },
+            new SessionIdentifier { Id = "é" });
 
         // where a subscription is held: the connection's session apart from every credential's
         Assert.NotEqual(new SubscriptionPlace { ConnectionHandle = "first" }, new SubscriptionPlace { ConnectionHandle = "first", Identifier = grace });

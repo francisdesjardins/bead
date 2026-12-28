@@ -1402,6 +1402,11 @@
 
 <section id="sessions" data-toc="Sessions">
   <h2 id="sessions-h">Sessions</h2>
+  <p>
+    A client can authenticate its connection with an access token from its identity provider. The
+    server verifies it, opens the connection's session and tells the client how long it lasts.
+    The client renews the session before it ends, on the same connection (spec 13.13 and 13.14).
+  </p>
   <p class="gist">
     A session is what a call runs in: an identifier, data the admission and the procedure read, and
     an end. Each call runs in the session its credential leads it to (§13).
@@ -1414,7 +1419,7 @@
   </p>
   <p>
     The server announces the connection's session in the CREDENTIAL block of a RESULT or a FAILURE,
-    and only when it changes: OPAQUE and its token when it opens, NONE when it ends. The client
+    when it changes and in each authentication's answer. OPAQUE carries its token, and NONE tells its end. The client
     presents it only on the call that asks for it. When a session ends and the connection stays,
     each subscription it bounded receives <code>SESSION_REQUIRED</code>.
   </p>

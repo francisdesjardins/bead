@@ -596,7 +596,10 @@ internal static partial class EnvelopeCodec
         switch (header)
         {
             case RequestHeader request:
-                AssertField("serviceId", request.ServiceId, ushort.MaxValue);
+                if (request.ServiceId != Authentication.Procedure.ServiceId || request.ProcedureId != Authentication.Procedure.ProcedureId)
+                {
+                    AssertField("serviceId", request.ServiceId, ushort.MaxValue);
+                }
                 AssertField("procedureId", request.ProcedureId, ushort.MaxValue);
 
                 if (request.DestinationId is { } destinationId)

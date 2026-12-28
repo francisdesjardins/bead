@@ -56,6 +56,8 @@ NULL that every other platform refuses, and three platforms take a forgery under
 
 ## Decision
 
+A client that holds an outside issuer's access token authenticates by the protocol's own procedure ([0064](0064-a-client-authenticates-its-connection-by-the-protocols-own-procedure.md)). A credential's session is identified by issuer and `sub`, issuer and `sid`, or an `id`. Ending by `sub` ends the person's sessions, including those a `sid` identifies. A `sid` ends the one it identifies. An authenticated session is the connection's. The tokens used by an individual call move only the sessions those credentials open. A side's audience list names the audiences it takes.
+
 ### The block and its schemes
 
 **The CREDENTIAL block carries a credential of a scheme, and it is the header's last block.**

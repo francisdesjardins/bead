@@ -96,7 +96,7 @@ async fn ends_every_session_of_an_issuer_by_that_issuer_on_every_connection_sid_
         .owner()
         .run(|state| {
             let end = Some(NOW + 3_660_000);
-            let one = SessionIdentifier::JwtSid {
+            let one = SessionIdentifier::Sid {
                 issuer: "https://issuer.example".to_owned(),
                 sid: "one".to_owned(),
             };
@@ -110,7 +110,7 @@ async fn ends_every_session_of_an_issuer_by_that_issuer_on_every_connection_sid_
                     second(),
                     6,
                     end,
-                    Some(SessionIdentifier::JwtSub {
+                    Some(SessionIdentifier::Sub {
                         issuer: "https://other.example".to_owned(),
                         sub: "grace".to_owned(),
                     }),
@@ -123,7 +123,7 @@ async fn ends_every_session_of_an_issuer_by_that_issuer_on_every_connection_sid_
                     second(),
                     5,
                     None,
-                    Some(SessionIdentifier::Elsewhere {
+                    Some(SessionIdentifier::Id {
                         id: "https://issuer.example".to_owned(),
                     }),
                 ),
@@ -160,7 +160,7 @@ async fn ends_every_session_of_an_issuer_by_that_issuer_on_every_connection_sid_
                     (
                         second(),
                         3,
-                        Some(SessionIdentifier::JwtSub {
+                        Some(SessionIdentifier::Sub {
                             issuer: "https://other.example".to_owned(),
                             sub: "grace".to_owned()
                         })
@@ -168,7 +168,7 @@ async fn ends_every_session_of_an_issuer_by_that_issuer_on_every_connection_sid_
                     (
                         second(),
                         5,
-                        Some(SessionIdentifier::Elsewhere {
+                        Some(SessionIdentifier::Id {
                             id: "https://issuer.example".to_owned()
                         })
                     ),
@@ -187,7 +187,7 @@ fn second() -> ConnectionHandle {
     handle_of(2)
 }
 fn grace() -> SessionIdentifier {
-    SessionIdentifier::JwtSub {
+    SessionIdentifier::Sub {
         issuer: "https://issuer.example".to_owned(),
         sub: "grace".to_owned(),
     }
@@ -206,6 +206,8 @@ fn resolving(
     (session, handle): (CallSession, &ConnectionHandle),
 ) -> CallSession {
     let presented = PresentedSession {
+        is_authentication: false,
+        learned_sub: None,
         own_end: session.end,
         session: Arc::new(session),
         number: 2,
@@ -379,7 +381,7 @@ async fn keeps_the_latest_credential_end_across_subscriptions_and_clears_its_tim
     kept.router
         .owner()
         .run(|state| {
-            let ada = Some(SessionIdentifier::Elsewhere {
+            let ada = Some(SessionIdentifier::Id {
                 id: "ada".to_owned(),
             });
             register(state, (1, first(), 5, Some(NOW + 1_000), ada.clone()));
@@ -398,7 +400,7 @@ async fn keeps_the_latest_credential_end_across_subscriptions_and_clears_its_tim
         .owner()
         .run(|state| {
             unregister_tracked(state, (1, &first())).expect("first subscription gone");
-            let identifier = SessionIdentifier::Elsewhere {
+            let identifier = SessionIdentifier::Id {
                 id: "ada".to_owned(),
             };
             register(state, (5, first(), 5, None, Some(identifier.clone())));
@@ -563,7 +565,7 @@ async fn ends_a_session_by_its_identifier_on_every_connection_that_keeps_it_and_
                     second(),
                     6,
                     None,
-                    Some(SessionIdentifier::Elsewhere {
+                    Some(SessionIdentifier::Id {
                         id: "bob".to_owned(),
                     }),
                 ),
@@ -585,7 +587,7 @@ async fn ends_a_session_by_its_identifier_on_every_connection_that_keeps_it_and_
         .await
         .expect("second cleared");
     kept.router
-        .end_session(SessionIdentifier::Elsewhere {
+        .end_session(SessionIdentifier::Id {
             id: "bob".to_owned(),
         })
         .await;

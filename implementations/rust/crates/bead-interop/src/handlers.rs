@@ -260,12 +260,12 @@ pub fn identifier_of(request: &Value) -> Result<SessionIdentifier, ProgrammerErr
         text("id"),
     ) {
         (["issuer", "sub"], Some(issuer), Some(sub), _, _) => {
-            Ok(SessionIdentifier::JwtSub { issuer, sub })
+            Ok(SessionIdentifier::Sub { issuer, sub })
         }
         (["issuer", "sid"], Some(issuer), _, Some(sid), _) => {
-            Ok(SessionIdentifier::JwtSid { issuer, sid })
+            Ok(SessionIdentifier::Sid { issuer, sid })
         }
-        (["id"], _, _, _, Some(id)) => Ok(SessionIdentifier::Elsewhere { id }),
+        (["id"], _, _, _, Some(id)) => Ok(SessionIdentifier::Id { id }),
         _ => Err(ProgrammerError::new(
             "endSession names a session by {\"issuer\",\"sub\"}, {\"issuer\",\"sid\"} or {\"id\"} alone",
         )),
@@ -737,7 +737,7 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                             .await;
                     }
 
-                    sessions.delete(Arc::clone(&request.connection_handle)).await;
+                    sessions.delete(Arc::clone(&request.connection_handle)).await.map_err(ResolverError::other)?;
 
                     response.answer(Value::Null).await
                 })

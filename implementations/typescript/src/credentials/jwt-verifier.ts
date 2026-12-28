@@ -408,6 +408,47 @@ export const namesAudience = (aud: unknown, audiences: readonly string[]): boole
   });
 };
 
+/**
+ * What an access token's claims, as its verifier gives them, open: a session's identifier and its
+ * end; `undefined` for another audience. Throws a {@link ProgrammerError} for claims that open none,
+ * the verifier's fault, never the token's (spec 13.11).
+ */
+export const readAccessTokenClaims = (
+  claims: Record<string, unknown>,
+  audiences: readonly string[] | undefined
+): { end: number; identifier: JwtSessionIdentifier } | undefined => {
+  const issuer = stringOf(claims, 'iss');
+  const sid = stringOf(claims, 'sid');
+  const sub = stringOf(claims, 'sub');
+  const end = millisecondsOf(claims['exp']);
+
+  if (
+    issuer === undefined ||
+    end === undefined ||
+    (sid === undefined && (claims['sid'] !== undefined || sub === undefined))
+  ) {
+    throw new ProgrammerError(
+      'verifyAccessToken gives claims that hold an iss, a sid or a sub, and an exp in seconds'
+    );
+  }
+
+  // ! never by its member's presence: a claim an application maps from an answer that lacks it is
+  // undefined
+  if (claims['aud'] !== undefined) {
+    if (audiences === undefined) {
+      throw new ProgrammerError(
+        'an access token names an audience, and credentials.audiences is not given'
+      );
+    }
+
+    if (!namesAudience(claims['aud'], audiences)) {
+      return undefined;
+    }
+  }
+
+  return { end, identifier: sid === undefined ? { issuer, sub: sub ?? '' } : { issuer, sid } };
+};
+
 /** Steps 8 to 13 of section 13.8, on a token whose signature verified under `key`. */
 const verdictOf = (
   claims: Record<string, unknown>,

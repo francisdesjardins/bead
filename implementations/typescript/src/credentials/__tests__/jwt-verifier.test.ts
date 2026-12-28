@@ -6,6 +6,7 @@ import {
   audiencesOf,
   type IJwtKey,
   type JwtAlgorithm,
+  readAccessTokenClaims,
   readJwt,
   verifyJwt,
 } from '../jwt-verifier';
@@ -268,6 +269,23 @@ test.describe('verifyJwt', () => {
     }
   });
 
+  test("takes a JWT that names any of its side's audiences, and an empty list as none (spec 13.8)", async () => {
+    const vector = VECTORS.jwtVerdicts.find(({ name }) => {
+      return name === 'aud an array naming one of a set of audiences';
+    })!;
+    const { audience, keys, now, token, verdict } = vector;
+    const reading = readingOf(now);
+
+    expect(await verifyJwt(token, { audience, keys, now: reading })).toEqual(verdict);
+    expect(
+      await verifyJwt(token, { audience: ['https://bead.example'], keys, now: reading })
+    ).toEqual({ holds: false, reason: 'aud' });
+    expect(await verifyJwt(token, { audience: [], keys, now: reading })).toEqual({
+      holds: false,
+      reason: 'aud',
+    });
+  });
+
   for (const { audience, keys, name, now, token, verdict } of VECTORS.jwtVerdicts) {
     test(`gives each JWT its verdict: ${name}`, async () => {
       expect(await verifyJwt(token, { audience, keys, now: readingOf(now) })).toEqual(verdict);
@@ -421,5 +439,42 @@ test.describe('verifyJwt', () => {
       reason: 'signature',
     });
     expect(readings).toHaveLength(1);
+  });
+});
+
+test("reads each access token's claims of spec/vectors.json", () => {
+  for (const {
+    audiences,
+    claims,
+    end,
+    fails,
+    identifier,
+    name,
+    refused,
+  } of VECTORS.accessTokenClaims) {
+    if (fails) {
+      expect(() => {
+        return readAccessTokenClaims(claims, audiences);
+      }, name).toThrow();
+    } else {
+      expect(readAccessTokenClaims(claims, audiences), name).toEqual(
+        refused === undefined ? { end, identifier } : undefined
+      );
+    }
+  }
+});
+
+test('reads a claim given as undefined as absent (spec 13.11)', () => {
+  const claims = {
+    aud: undefined,
+    exp: 1,
+    iss: 'https://issuer.example',
+    sid: undefined,
+    sub: 'ada',
+  };
+
+  expect(readAccessTokenClaims(claims, undefined)).toEqual({
+    end: 1_000,
+    identifier: { issuer: 'https://issuer.example', sub: 'ada' },
   });
 });

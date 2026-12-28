@@ -123,7 +123,7 @@ async fn hands_the_filter_one_subscriber_its_connection_and_its_session_its_data
                 session: Some(Arc::new(CallSession {
                     data: Some(json!({"name": "ada"})),
                     end: Some(end * 1_000),
-                    identifier: Some(SessionIdentifier::Elsewhere {
+                    identifier: Some(SessionIdentifier::Id {
                         id: "ada".to_owned()
                     }),
                 }))
@@ -173,7 +173,7 @@ async fn holds_one_subscription_a_procedure_per_session_of_a_connection_its_conn
     for _ in 0..2 {
         served
             .router
-            .end_session(SessionIdentifier::Elsewhere {
+            .end_session(SessionIdentifier::Id {
                 id: "bob".to_owned(),
             })
             .await;
@@ -204,7 +204,7 @@ async fn holds_one_subscription_a_procedure_per_session_of_a_connection_its_conn
                     (1, None),
                     (
                         3,
-                        Some(SessionIdentifier::Elsewhere {
+                        Some(SessionIdentifier::Id {
                             id: "ada".to_owned()
                         })
                     ),
@@ -335,13 +335,14 @@ impl Reading {
         let routing = Arc::clone(&routed);
         let served = Served::new(&RouterServerOptions {
             credentials: Some(Credentials {
-                audience: Some(AUDIENCE.to_owned()),
+                audiences: vec![AUDIENCE.to_owned()],
                 keys: vec![JwtKey {
                     algorithm: JwtAlgorithm::Hs256,
                     issuer: ISSUER.to_owned(),
                     jwk: jwk(),
                 }],
                 key_set: Some(key_set),
+                verify_access_token: None,
                 verify: Some(Arc::new(move |carried, _| {
                     let (settle, settled) = oneshot::channel();
 
@@ -590,7 +591,7 @@ fn milliseconds_of(seconds: i64) -> f64 {
 }
 
 fn grace() -> SessionIdentifier {
-    SessionIdentifier::JwtSub {
+    SessionIdentifier::Sub {
         issuer: ISSUER.to_owned(),
         sub: "grace".to_owned(),
     }
@@ -903,7 +904,7 @@ async fn hands_the_filter_an_elsewhere_s_session_with_no_data_once_the_credentia
         [Some(CallSession {
             data: None,
             end: Some(seconds_past(480).saturating_mul(1_000)),
-            identifier: Some(SessionIdentifier::Elsewhere {
+            identifier: Some(SessionIdentifier::Id {
                 id: "ada".to_owned()
             }),
         })]
@@ -1123,7 +1124,7 @@ async fn leaves_out_a_role_withdrawn_while_its_token_still_holds_once_the_hook_a
  {
     let served = Served::new(&RouterServerOptions {
         credentials: Some(Credentials {
-            audience: Some(AUDIENCE.to_owned()),
+            audiences: vec![AUDIENCE.to_owned()],
             keys: vec![JwtKey {
                 algorithm: JwtAlgorithm::Hs256,
                 issuer: ISSUER.to_owned(),

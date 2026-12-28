@@ -351,7 +351,7 @@ public sealed record CommandOptions
 
 /// <summary>
 /// What a registration takes, the options of the request that subscribes: what it leaves out is the
-/// manager's. It names no credential: its subscription is the connection's.
+/// manager's.
 /// </summary>
 public sealed record RegistrationOptions
 {
@@ -360,6 +360,13 @@ public sealed record RegistrationOptions
 
     /// <summary>What the request is for behind the peer; the peer itself when none.</summary>
     public uint? DestinationId { get; init; }
+
+    /// <summary>
+    /// <see cref="Bead.Credential.None"/>, so that it subscribes in no session, as an anonymous
+    /// caller; any other is an <see cref="ArgumentException"/>. None by default, and its
+    /// subscription is its connection's.
+    /// </summary>
+    public Credential? Credential { get; init; }
 
     /// <summary>What cancels the request.</summary>
     public CancellationToken CancellationToken { get; init; }
@@ -409,6 +416,7 @@ public sealed record RouterRequest(Procedure Procedure, ResolvedRequestOptions O
     /// (spec/debugging.md 9.6).
     /// </summary>
     public Failure? Refusal { get; init; }
+
 }
 
 /// <summary>A request a router's core sends: where, for which procedure, and how.</summary>
@@ -446,6 +454,12 @@ internal sealed record CoreRequest
     /// counted, nothing sent — a client's default credential withdrawn (spec 13.4).
     /// </summary>
     internal Failure? Refusal { get; init; }
+
+    /// <summary>
+    /// What it waits for before it goes, in a place of its own: given how long it may wait, the
+    /// credential it presents once it goes. None, and it goes in this turn (spec 13.14).
+    /// </summary>
+    internal Func<TimeSpan, Task<Credential?>>? Ready { get; init; }
 }
 
 /// <summary>What a router did: sent or took a request, a response, or a notification.</summary>

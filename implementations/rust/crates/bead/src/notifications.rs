@@ -11,7 +11,7 @@ use crate::debug::metrics::NotificationSeries;
 use crate::failures::errors::ProgrammerError;
 use crate::failures::failure::ProcedureAddress;
 use crate::router::types::{
-    ConnectionHandle, Gauges, PresentedSession, Recipients, SessionIdentifier, session_key_of,
+    ConnectionHandle, Gauges, PresentedSession, Recipients, SessionIdentifier,
 };
 use crate::runtime::ordered::Ordered;
 
@@ -210,6 +210,8 @@ pub(crate) struct Subscription {
     pub(crate) connection_handle: ConnectionHandle,
     pub(crate) procedure: ProcedureAddress,
     pub(crate) identifier: Option<SessionIdentifier>,
+    // the key its session is held under: empty for its connection's
+    pub(crate) session_key: String,
 }
 
 /// A call that subscribes: where, what it presented for a credential's session, none for its
@@ -224,10 +226,14 @@ pub(crate) struct SubscribingCall {
 }
 
 impl SubscribingCall {
-    /// The identifier of the credential's session it subscribes in; none for its connection's.
-    pub(crate) fn identifier(&self) -> Option<&SessionIdentifier> {
-        identifier_of(self.presented.as_ref())
+    /// The key of the session it subscribes in: empty for its connection's.
+    pub(crate) fn session_key(&self) -> String {
+        session_key_by(self.presented.as_ref())
     }
+}
+
+fn session_key_by(presented: Option<&PresentedSession>) -> String {
+    presented.map_or_default(PresentedSession::key)
 }
 
 fn identifier_of(presented: Option<&PresentedSession>) -> Option<&SessionIdentifier> {
@@ -307,12 +313,12 @@ impl NotificationManager {
     pub(crate) fn subscription_of(
         &self,
         procedure: ProcedureAddress,
-        (handle, identifier): (&ConnectionHandle, Option<&SessionIdentifier>),
+        (handle, session_key): (&ConnectionHandle, &str),
     ) -> Option<u32> {
         self.candidates
             .get(&procedure)
             .and_then(|connections| connections.get(handle))
-            .and_then(|sessions| sessions.get(&session_key_of(identifier)))
+            .and_then(|sessions| sessions.get(&session_key.to_owned()))
             .copied()
     }
 
@@ -362,6 +368,7 @@ impl NotificationManager {
             connection_handle: Arc::clone(handle),
             procedure,
             identifier: identifier_of(self.presented_of(call_id, handle)).cloned(),
+            session_key: session_key_by(self.presented_of(call_id, handle)),
         })
     }
 
@@ -373,7 +380,7 @@ impl NotificationManager {
     ) -> Result<u32, ProgrammerError> {
         let handle = &call.connection_handle;
 
-        if let Some(holder) = self.subscription_of(procedure, (handle, call.identifier())) {
+        if let Some(holder) = self.subscription_of(procedure, (handle, &call.session_key())) {
             return Err(ProgrammerError::new(format!(
                 "{handle} is subscribed to {}/{} in that session under call {holder} already",
                 procedure.service_id, procedure.procedure_id
@@ -387,7 +394,7 @@ impl NotificationManager {
             )));
         }
 
-        let session_key = session_key_of(call.identifier());
+        let session_key = call.session_key();
 
         let limits = self.limits;
 
@@ -456,6 +463,7 @@ impl NotificationManager {
             connection_handle: Arc::clone(handle),
             procedure: target.procedure,
             identifier: identifier_of(target.presented.as_ref()).cloned(),
+            session_key: target.session_key,
         })
     }
 
@@ -470,6 +478,7 @@ impl NotificationManager {
                     connection_handle: Arc::clone(held),
                     procedure: target.procedure,
                     identifier: identifier_of(target.presented.as_ref()).cloned(),
+                    session_key: target.session_key.clone(),
                 })
             })
             .collect()

@@ -1557,6 +1557,22 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
     });
 
     test.describe('WebSocketTransportClient #reconnect', () => {
+      test('says whether it is open, through its connect, its reconnection and its close', async () => {
+        const reconnecting: boolean[] = [];
+        client.on('reconnect', () => {
+          reconnecting.push(client.isOpen());
+        });
+
+        expect(client.isOpen()).toBe(false);
+        await client.connect({ host, port });
+        expect(client.isOpen()).toBe(true);
+        await client.reconnect();
+        expect(client.isOpen()).toBe(true);
+        expect(reconnecting).toEqual([false]);
+        await client.disconnect();
+        expect(client.isOpen()).toBe(false);
+      });
+
       test('reconnects after a disconnect', async () => {
         await client.connect({ host, port });
         await client.disconnect();

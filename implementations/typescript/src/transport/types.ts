@@ -150,6 +150,8 @@ export interface ITransportMessage {
   readonly address?: string | undefined;
   /** None when nothing was carried: an empty field carries none. */
   readonly credential?: string | undefined;
+  /** Whether the envelope holds a credential in its payload (spec 15.22). */
+  readonly isCredential?: boolean | undefined;
   /**
    * The envelope. Its bytes given to a send are the transport's from that call on, and are not
    * changed after it.
