@@ -492,12 +492,12 @@
         groupes. Ils tiennent les octets des en-têtes, des enveloppes et des échecs, et ce qu'un
         lecteur en refuse ; le détail d'un échec tel que chaque côté l'échappe dans le message de
         son erreur ; le chemin qu'un transport écrit d'un <code>pathname</code>, et chaque
-        <code>pathname</code> qu'il refuse ; l'hôte auquel un client se connecte, tel qu'il le lit,
-        et chaque hôte ou port qu'il refuse ; les verdicts d'un JWT et les justificatifs refusés ;
-        les parcelles d'un courtier ; la PUBLISH de MQTT 5 et le message d'AMQP 1.0 qui portent une
-        parcelle, comptés à l'octet ; les drapeaux et les propriétés d'un CONNECT de MQTT 5 ; le
-        premier octet de chaque paquet MQTT 5 qu'un client lit ou refuse ; et les Reason Codes que
-        nomme chaque accusé de MQTT 5.</li>
+        <code>pathname</code> qu'il refuse ; la cible de requête que l'URL d'un courtier
+        écrit sur WebSocket ; l'hôte auquel un client se connecte, tel qu'il le lit, et chaque hôte ou port qu'il refuse ; les verdicts
+        d'un JWT et les justificatifs refusés ; les parcelles d'un courtier ; la PUBLISH de MQTT 5
+        et le message d'AMQP 1.0 qui portent une parcelle, comptés à l'octet ; les drapeaux et les
+        propriétés d'un CONNECT de MQTT 5 ; le premier octet de chaque paquet MQTT 5 qu'un client
+        lit ou refuse ; et les Reason Codes que nomme chaque accusé de MQTT 5.</li>
       <li><strong>Les conversations</strong> : {{fact of="conversations"}}, chacune un script entre
         des clients et le serveur d'interop, relais compris.</li>
       <li><strong>Les cas des transports</strong> : {{fact of="transportCases"}}, chacun au bord

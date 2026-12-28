@@ -586,13 +586,15 @@ async fn takes_the_forms_of_a_base_url_that_its_platform_s_parser_takes() {
     assert_eq!(taken, ["http://%31%32%37.0.0.1/"], "an escaped host alone");
 }
 
-// docs/support.md
+// transcoding 12.2; spec 15.40
 #[tokio::test]
-async fn writes_a_base_url_s_path_as_its_platform_s_parser_does() {
+async fn writes_a_base_url_s_path_as_spec_15_40_writes_one_its_final_slashes_kept() {
     for (path, written) in [
-        ("/api%41|x/./b/", "/api%41|x/b"),
-        ("/é/", "/é"),
-        ("/\"{}/", "/\"{}"),
+        ("/api%41|x/./b/", "/api%41%7Cx/b/"),
+        ("/a[b]%", "/a%5Bb%5D%25/"),
+        ("/a//", "/a//"),
+        ("/%2e%2E/c", "/c/"),
+        ("/é\"{}", "/%C3%A9%22%7B%7D/"),
     ] {
         let scripted = Scripted::new(vec![whole_answer_of(
             ("200 OK", "application/json"),
@@ -606,7 +608,7 @@ async fn writes_a_base_url_s_path_as_its_platform_s_parser_does() {
             .expect("null");
         assert!(
             scripted.requests()[0]
-                .starts_with(&format!("POST {written}/api/Transcoding/json HTTP/1.1\r\n")),
+                .starts_with(&format!("POST {written}api/Transcoding/json HTTP/1.1\r\n")),
             "{}",
             scripted.requests()[0]
         );
@@ -1596,6 +1598,68 @@ fn json_routed(templates: Vec<bead::HttpRouteTemplate>) -> bead::HttpRoute {
         routes: templates,
     })
     .expect("a route")
+}
+
+// transcoding 12.2; RFC 3986 §5.2
+#[tokio::test]
+async fn resolves_a_default_route_against_its_base_as_rfc_3986_does_and_refuses_one_off_its_origin()
+{
+    let json = &TranscodingProcedures::get().expect("its procedures").json;
+    let generated = route_named("json").routes()[0].clone();
+    let routed = |reference: &str| {
+        let mut template = generated.clone();
+
+        template.template = reference.to_owned();
+        json_routed(vec![template])
+    };
+
+    for (reference, called) in [
+        ("/a.B/C", "/api%41/a.B/C"),
+        ("/../C", "/C"),
+        ("//C", "/C"),
+        ("/{origin}/C", "/C"),
+    ] {
+        let scripted = Scripted::new(vec![whole_answer_of(
+            ("200 OK", "application/json"),
+            "null",
+        )])
+        .await;
+        let caller = HttpCaller::new(
+            &format!("{}/api%41/", scripted.url()),
+            &HttpCallerOptions::default(),
+        )
+        .expect("the caller");
+        let requester = caller
+            .requester_of(
+                &routed(&reference.replace("{origin}", &scripted.url())),
+                json,
+            )
+            .expect("a requester on its origin");
+
+        settled(requester.call(&Value::Null, &HttpCallOptions::default()))
+            .await
+            .expect("null");
+        assert!(
+            scripted.requests()[0].starts_with(&format!("POST {called} HTTP/1.1\r\n")),
+            "{reference}: {}",
+            scripted.requests()[0]
+        );
+    }
+
+    let caller = HttpCaller::new("http://localhost/api%41/", &HttpCallerOptions::default())
+        .expect("the caller");
+
+    for reference in ["///elsewhere.example/C", "https://elsewhere.example/C"] {
+        let refused = caller
+            .requester_of(&routed(reference), json)
+            .expect_err("off its origin");
+
+        assert_eq!(
+            refused.message(),
+            "an HTTP route stays on its gateway origin",
+            "{reference}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

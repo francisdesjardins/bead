@@ -2402,12 +2402,12 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
       <li><strong>The units</strong>: 438 for the specification,
         197 for debugging and 193 for
         transcoding, each held by the sha256 fingerprint of its text.</li>
-      <li><strong>The vectors</strong>: 714, in 27
-        groups. They hold the bytes of headers, envelopes and failures, and what a reader refuses
-        of them; a failure's detail as each side escapes it into its error's message; the path a
-        transport writes of a <code>pathname</code>, and each <code>pathname</code> it refuses;
-        the host a client connects to, as it reads it, and each host or port it refuses; a
-        JWT's verdicts and the credentials refused; a broker's parcels; the MQTT 5 PUBLISH and the
+      <li><strong>The vectors</strong>: 749, in 28 groups.
+        They hold the bytes of headers, envelopes and failures, and what a reader refuses of them; a
+        failure's detail as each side escapes it into its error's message; the path a transport
+        writes of a <code>pathname</code>, and each <code>pathname</code> it refuses; the
+        request target a broker's URL writes over WebSocket; the host a client connects to, as it
+        reads it, and each host or port it refuses; a JWT's verdicts and the credentials refused; a broker's parcels; the MQTT 5 PUBLISH and the
         AMQP 1.0 message that carry a parcel, counted to the byte; an MQTT 5 CONNECT's flags and
         properties; the first byte of each MQTT 5 packet a client reads or refuses; and the Reason
         Codes each MQTT 5 acknowledgement names.</li>
@@ -4857,16 +4857,16 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
       <li><strong>Les unités</strong> : 438 pour la spécification,
         197 pour le débogage et 193 pour le
         transcodage, chacune tenue par l'empreinte sha256 de son texte.</li>
-      <li><strong>Les vecteurs</strong> : 714, en 27
+      <li><strong>Les vecteurs</strong> : 749, en 28
         groupes. Ils tiennent les octets des en-têtes, des enveloppes et des échecs, et ce qu'un
         lecteur en refuse ; le détail d'un échec tel que chaque côté l'échappe dans le message de
         son erreur ; le chemin qu'un transport écrit d'un <code>pathname</code>, et chaque
-        <code>pathname</code> qu'il refuse ; l'hôte auquel un client se connecte, tel qu'il le lit,
-        et chaque hôte ou port qu'il refuse ; les verdicts d'un JWT et les justificatifs refusés ;
-        les parcelles d'un courtier ; la PUBLISH de MQTT 5 et le message d'AMQP 1.0 qui portent une
-        parcelle, comptés à l'octet ; les drapeaux et les propriétés d'un CONNECT de MQTT 5 ; le
-        premier octet de chaque paquet MQTT 5 qu'un client lit ou refuse ; et les Reason Codes que
-        nomme chaque accusé de MQTT 5.</li>
+        <code>pathname</code> qu'il refuse ; la cible de requête que l'URL d'un courtier
+        écrit sur WebSocket ; l'hôte auquel un client se connecte, tel qu'il le lit, et chaque hôte ou port qu'il refuse ; les verdicts
+        d'un JWT et les justificatifs refusés ; les parcelles d'un courtier ; la PUBLISH de MQTT 5
+        et le message d'AMQP 1.0 qui portent une parcelle, comptés à l'octet ; les drapeaux et les
+        propriétés d'un CONNECT de MQTT 5 ; le premier octet de chaque paquet MQTT 5 qu'un client
+        lit ou refuse ; et les Reason Codes que nomme chaque accusé de MQTT 5.</li>
       <li><strong>Les conversations</strong> : 260, chacune un script entre
         des clients et le serveur d'interop, relais compris.</li>
       <li><strong>Les cas des transports</strong> : 342, chacun au bord

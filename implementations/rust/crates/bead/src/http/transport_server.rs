@@ -180,8 +180,9 @@ pub struct HttpTransportServerOptions {
     /// The origins it answers, and answers CORS to, besides its own (spec 15.12). None when none.
     pub origins: Option<Vec<String>>,
     /// The path it answers on, written as spec 15.40 writes it: the URL Standard's `pathname`
-    /// setter, `|` as `%7C`. [`PATHNAME`] when none. One whose path holds `%00` is refused as
-    /// the server is built.
+    /// setter, held to RFC 3986, an escape as given. [`PATHNAME`] when none. A request at any other
+    /// path is 404, compared octet for octet. One whose path holds `%00` is refused as the server is
+    /// built.
     pub pathname: Option<String>,
     /// Whether its connections stay off the machine's clear, as its application says of what
     /// stands in front of it (spec 13.4): by the address it listens on when none, the loopback
@@ -929,6 +930,8 @@ impl ServerInner {
             );
         }
 
+        // ! octet for octet: were the target normalized here, /b%65ad would pass a filter in front that
+        // keeps /bead
         if path_of(&target) != Some(self.settings.pathname.as_str()) {
             return self.finished(
                 (&facts, Answering::of(None, flow)),

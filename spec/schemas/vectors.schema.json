@@ -17,6 +17,7 @@
     "escapedDetails",
     "pathnames",
     "pathnameRefusals",
+    "brokerTargets",
     "connectTargets",
     "connectTargetRefusals",
     "jwtVerdicts",
@@ -210,6 +211,22 @@
           "name": { "$ref": "common.schema.json#/$defs/name" },
           "clauses": { "$ref": "common.schema.json#/$defs/clauses" },
           "pathname": { "type": "string" }
+        }
+      }
+    },
+    "brokerTargets": {
+      "description": "An MQTT 5 broker's URL and the request target every side writes of it, which its link's upgrade asks over a WebSocket (section 15.26).",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "clauses", "url", "target"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/name" },
+          "clauses": { "$ref": "common.schema.json#/$defs/clauses" },
+          "url": { "type": "string" },
+          "target": { "type": "string", "pattern": "^/[\\x21-\\x7e]*$" }
         }
       }
     },

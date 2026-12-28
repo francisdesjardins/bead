@@ -20,22 +20,43 @@ mod listens;
 mod over_tls;
 mod tls_wire;
 
-// spec 15.40
+// what a server answers: its status, and its refusal where it is one
+type Answered = (u16, Option<&'static str>);
+
+const PATH_UNKNOWN: Answered = (404, Some(HTTP_REFUSALS.path));
+
+// a pathname, a target's path, and what its server answers there, as every side's twin plays it
+const PATHS_ANSWERED: [(&str, &str, Answered); 18] = [
+    ("/bead path", "/bead%20path", (201, None)),
+    ("a/../bead", "/bead", (201, None)),
+    ("bead|path", "/bead%7Cpath", (201, None)),
+    ("bead|path", "/bead|path", PATH_UNKNOWN),
+    ("bead[path]", "/bead%5Bpath%5D", (201, None)),
+    ("bead[path]", "/bead[path]", PATH_UNKNOWN),
+    ("bead[path]", "/bead%5bpath%5d", PATH_UNKNOWN),
+    ("bead%", "/bead%25", (201, None)),
+    ("bead%", "/bead%", PATH_UNKNOWN),
+    ("bead%", "/bead%2525", PATH_UNKNOWN),
+    ("bead%zz", "/bead%zz", PATH_UNKNOWN),
+    ("/bead", "/b%65ad", PATH_UNKNOWN),
+    ("/bead%41path", "/bead%41path", (201, None)),
+    ("/bead%41path", "/beadApath", PATH_UNKNOWN),
+    ("/bead%7cpath", "/bead%7cpath", (201, None)),
+    ("/bead%7cpath", "/bead%7Cpath", PATH_UNKNOWN),
+    ("/a%2fb", "/a/b", PATH_UNKNOWN),
+    ("/b", "/a/%2e%2e/b", PATH_UNKNOWN),
+];
+
+// * hyper cuts a target at its #, so a raw one never reaches a path that writes %23
+const FRAGMENTS_ANSWERED: [(&str, &str, Answered); 2] = [
+    ("/a#b", "/a%23b", (201, None)),
+    ("/a#b", "/a#b", PATH_UNKNOWN),
+];
+
+// spec 15.40; RFC 3986 §6.2.1
 #[tokio::test]
 async fn answers_at_the_path_its_pathname_writes_octet_for_octet() {
-    let unknown = Some(HTTP_REFUSALS.path.to_owned());
-
-    for (pathname, target, answer) in [
-        ("/bead path", "/bead%20path", (201, None)),
-        ("a/../bead", "/bead", (201, None)),
-        ("/bead%41path", "/bead%41path", (201, None)),
-        ("/bead%41path", "/beadApath", (404, unknown.clone())),
-        ("bead|path", "/bead%7Cpath", (201, None)),
-        ("bead|path", "/bead|path", (404, unknown.clone())),
-        // * hyper cuts a target at its #, so a raw one never reaches a path that writes %23
-        ("/a#b", "/a%23b", (201, None)),
-        ("/a#b", "/a#b", (404, unknown.clone())),
-    ] {
+    for (pathname, target, answer) in PATHS_ANSWERED.into_iter().chain(FRAGMENTS_ANSWERED) {
         let started = started(&HttpTransportServerOptions {
             pathname: Some(pathname.to_owned()),
             ..HttpTransportServerOptions::default()
@@ -54,7 +75,7 @@ async fn answers_at_the_path_its_pathname_writes_octet_for_octet() {
         let answered = raw_answer_of(started.port, request.as_bytes()).await;
 
         assert_eq!(
-            (answered.status, answered.refusal),
+            (answered.status, answered.refusal.as_deref()),
             answer,
             "{pathname:?}, {target:?}"
         );

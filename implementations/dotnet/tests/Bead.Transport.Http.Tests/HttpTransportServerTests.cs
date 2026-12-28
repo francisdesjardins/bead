@@ -30,22 +30,36 @@ namespace Bead.Transport.Http.Tests;
 /// </summary>
 public sealed partial class HttpTransportServerTests : IAsyncLifetime
 {
+    // a pathname, a target's path, and what its server answers there, as every side's twin plays it
+    private static readonly (string Pathname, string Target, int Status, string? Refusal)[] PathsAnswered =
+    [
+        ("/bead path", "/bead%20path", 201, null),
+        ("a/../bead", "/bead", 201, null),
+        ("bead|path", "/bead%7Cpath", 201, null),
+        ("bead|path", "/bead|path", 404, HttpRefusals.Path),
+        ("bead[path]", "/bead%5Bpath%5D", 201, null),
+        ("bead[path]", "/bead[path]", 404, HttpRefusals.Path),
+        ("bead[path]", "/bead%5bpath%5d", 404, HttpRefusals.Path),
+        ("bead%", "/bead%25", 201, null),
+        ("bead%", "/bead%", 404, HttpRefusals.Path),
+        ("bead%", "/bead%2525", 404, HttpRefusals.Path),
+        ("bead%zz", "/bead%zz", 404, HttpRefusals.Path),
+        ("/bead", "/b%65ad", 404, HttpRefusals.Path),
+        ("/bead%41path", "/bead%41path", 201, null),
+        ("/bead%41path", "/beadApath", 404, HttpRefusals.Path),
+        ("/bead%7cpath", "/bead%7cpath", 201, null),
+        ("/bead%7cpath", "/bead%7Cpath", 404, HttpRefusals.Path),
+        ("/a%2fb", "/a/b", 404, HttpRefusals.Path),
+        ("/b", "/a/%2e%2e/b", 404, HttpRefusals.Path),
+    ];
+
     // spec 15.40; RFC 3986 §6.2.1
     [Fact]
     public async Task Answers_at_the_path_its_pathname_writes_octet_for_octet()
     {
-        (string Pathname, string Target, int Status, string? Refusal)[] cases =
-        [
-            ("/bead path", "/bead%20path", 201, null),
-            ("a/../bead", "/bead", 201, null),
-            ("/bead%41path", "/bead%41path", 201, null),
-            ("/bead%41path", "/beadApath", 404, HttpRefusals.Path),
-            ("bead|path", "/bead%7Cpath", 201, null),
-            ("bead|path", "/bead|path", 404, HttpRefusals.Path),
-        ];
         var observed = new List<(string Pathname, string Target, int Status, string? Refusal)>();
 
-        foreach (var (pathname, target, _, _) in cases)
+        foreach (var (pathname, target, _, _) in PathsAnswered)
         {
             await Start(new HttpTransportServerOptions { Pathname = pathname });
             using var wire = await Wire.Open(_port);
@@ -57,7 +71,21 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
             observed.Add((pathname, target, head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader)));
         }
 
-        Assert.Equal(cases, observed);
+        Assert.Equal(PathsAnswered, observed);
+    }
+
+    // spec 15.40; RFC 3986 §6.2.1; RFC 9113 §8.3.1
+    [Fact]
+    public async Task Answers_over_HTTP_2_at_the_path_its_pathname_writes_octet_for_octet()
+    {
+        foreach (var (pathname, target, status, refusal) in PathsAnswered)
+        {
+            await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, Pathname = pathname });
+
+            var answered = await Http2Of((":path", target), (":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType));
+
+            Assert.Equal((pathname, target, new TlsAnswer(status, refusal, null)), (pathname, target, answered));
+        }
     }
 
     // spec 15.40, 7.7

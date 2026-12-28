@@ -619,20 +619,25 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         await StoppedOver((adapter, upgraded));
     }
 
-    [Fact]
-    public async Task Sends_a_WebSocket_request_target_as_its_side_does()
+    // spec 15.26
+    [Theory]
+    [InlineData("/a%2fb/%41[c]?token=a|b'c[d]{e}", "/a%2fb/%41%5Bc%5D?token=a%7Cb%27c%5Bd%5D%7Be%7D")]
+    [InlineData("/a/../é%zz?t=%#f", "/%C3%A9%25zz?t=%25")]
+    [InlineData("/a%00b?", "/a%00b?")]
+    [InlineData("?%7e", "/?%7e")]
+    public async Task Sends_the_request_target_its_URL_writes_in_its_upgrade(string given, string target)
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var adapter = WebSocketAdapterOf(listener, (options) =>
         {
-            return options with { Uri = new Uri(options.Uri.OriginalString.Replace("/mqtt", "/a%2fb/%41[c]?token=a|b'c[d]{e}", StringComparison.Ordinal)) };
+            return options with { Uri = new Uri(options.Uri.OriginalString.Replace("/mqtt", given, StringComparison.Ordinal)) };
         });
         await using var adapterEnd = AdapterEnd.Of(adapter);
         var starting = adapter.Start();
         using var upgraded = await UpgradedOf(listener);
 
-        Assert.StartsWith("GET /a%2fb/A[c]?token=a%7Cb'c[d]%7Be%7D HTTP/1.1\r\n", upgraded.Head, StringComparison.Ordinal);
+        Assert.StartsWith($"GET {target} HTTP/1.1\r\n", upgraded.Head, StringComparison.Ordinal);
         await ConnectReadOf(upgraded.Broker);
         await upgraded.Broker.SendAsync(EncodedOf(ScriptedLink.ConnAck()), System.Net.WebSockets.WebSocketMessageType.Binary, true, Cancelled);
         await starting.WaitAsync(Patience, Cancelled);

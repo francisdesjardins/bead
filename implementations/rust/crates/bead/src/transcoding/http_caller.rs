@@ -40,6 +40,7 @@ use crate::net::racing::{RacingOptions, Resolve};
 use crate::net::security::is_secure;
 use crate::net::tls::ClientTls;
 use crate::net::url_host::{is_host_name, url_host_of};
+use crate::net::url_path::written_path_of;
 use crate::router::types::BoxFuture;
 use crate::runtime::clock::{HyperTimer, SystemClock};
 use crate::runtime::platform::{self, Handle};
@@ -219,13 +220,20 @@ fn base_of(url: &str) -> Option<(String, String, String)> {
     // on, `foo.123` among them, or reads outside a host name, `-a.example`, is refused as it is
     // built
     let authority = authority_of(authority)?;
+
+    // ! a URL that ends in a space or a C0 control is still refused: written, it would be taken as `%20`
+    if path.ends_with(|character: char| character <= ' ') {
+        return None;
+    }
+
+    let path = written_path_of(path);
     // ! the whole URL as http reads it: a host it holds, its characters a URI's
     let uri = Uri::try_from(format!("{scheme}://{authority}{path}")).ok()?;
 
     uri.host()?;
 
     let path = if path.ends_with('/') {
-        path.to_owned()
+        path
     } else {
         format!("{path}/")
     };

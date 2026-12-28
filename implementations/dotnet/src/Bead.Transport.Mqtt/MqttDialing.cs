@@ -550,7 +550,8 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
 
             try
             {
-                await socket.ConnectAsync(new Uri(options.Uri), invoker, cancellationToken).ConfigureAwait(false);
+                // ! sent as written: a Uri that canonicalizes would decode %41
+                await socket.ConnectAsync(new Uri(options.Uri, new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true }), invoker, cancellationToken).ConfigureAwait(false);
             }
             // * its platform's own refusal of an answer that names another, in every side's words
             catch (WebSocketException reason) when (upgrade.Subprotocols is { } answered && !IsNamed(answered))

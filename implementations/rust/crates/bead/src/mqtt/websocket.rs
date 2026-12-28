@@ -263,7 +263,7 @@ pub(crate) async fn open(
     (address, mut socket): (&Address, ClientSocket),
 ) -> io::Result<(ClientSocket, BytesMut)> {
     let key = generate_key();
-    let request = request_of(address, &key)?;
+    let request = request_of(address, &key);
     let accept = derive_accept_key(key.as_bytes());
     let mut buffer = BytesMut::with_capacity(READ_BYTES);
 
@@ -290,27 +290,19 @@ pub(crate) async fn open(
 
 /// The upgrade asked of `address`, under `key` (RFC 6455 §4.1): its subprotocol `mqtt`, no
 /// extension offered.
-pub(crate) fn request_of(address: &Address, key: &str) -> io::Result<String> {
-    // ! a target written as it came: a byte past visible ASCII would split the request
-    if !address.path.bytes().all(|byte| byte.is_ascii_graphic()) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "its broker's URL holds a path that is no request target",
-        ));
-    }
-
+pub(crate) fn request_of(address: &Address, key: &str) -> String {
     let host = if address.port == address.scheme.port() {
         address.host.clone()
     } else {
         format!("{}:{}", address.host, address.port)
     };
 
-    Ok(format!(
+    format!(
         "GET {} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
          Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\
          Sec-WebSocket-Protocol: {SUBPROTOCOL}\r\n\r\n",
         address.path
-    ))
+    )
 }
 
 /// The answer's head in `bytes` judged as RFC 6455 §4.1 has a client judge one, `accept` the

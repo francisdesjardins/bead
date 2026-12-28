@@ -154,8 +154,8 @@ pub struct HttpTransportClientConnectOptions {
     /// The server's port.
     pub port: u16,
     /// The path the server answers on, written as spec 15.40 writes it: the URL Standard's
-    /// `pathname` setter, `|` as `%7C`. `/bead` when none. One whose path holds `%00` is refused
-    /// at the connect.
+    /// `pathname` setter, held to RFC 3986, an escape as given. `/bead` when none. One whose path
+    /// holds `%00` is refused at the connect.
     pub pathname: Option<String>,
     /// Whether its exchanges go over TLS, `https`: `false` when none.
     pub secured: Option<bool>,

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { VECTORS } from '../../envelope/__tests__/vectors';
-import { pathnameOf, pathnameRefusalOf } from '../url-path';
+import { brokerTargetOf, pathnameOf, pathnameRefusalOf } from '../url-path';
 
 // definition
 
@@ -21,6 +21,15 @@ test('the pathname refusals', () => {
   );
 });
 
+// spec 15.26
+test('the broker targets', () => {
+  for (const { name, target, url } of VECTORS.brokerTargets) {
+    expect(brokerTargetOf(url), name).toBe(target);
+    expect(brokerTargetOf(`ws://broker.test${target}`), name).toBe(target);
+  }
+});
+
 test("writes a lone surrogate in a pathname as U+FFFD's octets", () => {
   expect(pathnameOf('bead\uD800')).toBe('/bead%EF%BF%BD');
+  expect(brokerTargetOf('ws://broker.test/\uD800?\uDC00')).toBe('/%EF%BF%BD?%EF%BF%BD');
 });

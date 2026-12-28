@@ -128,10 +128,10 @@ const interopTokenOf = (sub: string): string => {
 /** How long a stream waits for its place, in milliseconds: the gateway keeps one stream an address. */
 const PATIENCE = 10_000;
 
-// the server's pathname, and the client's, which writes the same path, `/bead%20path/%C3%A9%7Cx`
-// (spec 15.40)
-const SERVED_PATHNAME = '/bead path/é|x';
-const CONNECTED_PATHNAME = 'bead path/é|x';
+// the server's pathname, and the client's, which writes the same path,
+// `/bead%20path/%C3%A9%7C%5Bx%5D%25` (spec 15.40)
+const SERVED_PATHNAME = '/bead path/é|[x]%';
+const CONNECTED_PATHNAME = 'bead path/é|[x]%';
 
 /** Whether the interop must run: a path to the other side gone wrong then fails, not skips. */
 const REQUIRED = process.env['BEAD_INTEROP_REQUIRED'] === '1';

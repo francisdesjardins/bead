@@ -115,7 +115,8 @@ test('sends the path its pathname writes, octet for octet, in its upgrade', asyn
         ['bead path ', '/bead%20path%20'],
         ['bead%41path', '/bead%41path'],
         ['bead|path', '/bead%7Cpath'],
-        ['bead%zzpath', '/bead%zzpath'],
+        ['bead%zzpath', '/bead%25zzpath'],
+        ['bead[path]%', '/bead%5Bpath%5D%25'],
         ['//bead', '//bead'],
         ['beadé"path', '/bead%C3%A9%22path'],
         ['a/../bead\\x', '/bead/x'],
@@ -5936,7 +5937,7 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
       negotiated.push(socket.alpnProtocol);
     });
     secured.on('stream', (stream, headers) => {
-      asked.push([headers[':method'], headers[':protocol']]);
+      asked.push([headers[':method'], headers[':protocol'], headers[':path']]);
       stream.on('error', () => {});
       stream.respond({ ':status': 200 });
       // its client's close, answered 1000 in a frame of its own (RFC 6455 §5.5.1)
@@ -5954,6 +5955,7 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
 
         await client.connect({
           host: named,
+          pathname: 'bead[path]%',
           port: (secured.address() as AddressInfo).port,
           secured: true,
         });
@@ -5964,8 +5966,8 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
       expect([negotiated, asked]).toEqual([
         ['h2', 'h2'],
         [
-          ['CONNECT', 'websocket'],
-          ['CONNECT', 'websocket'],
+          ['CONNECT', 'websocket', '/bead%5Bpath%5D%25'],
+          ['CONNECT', 'websocket', '/bead%5Bpath%5D%25'],
         ],
       ]);
     } finally {

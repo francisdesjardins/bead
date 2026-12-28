@@ -22,10 +22,10 @@ public sealed class HttpInteropTests(InteropTests.TypeScriptServer server, Inter
     private const string TypeScript = "TypeScript";
     private const string Rust = "Rust";
 
-    // the server's pathname, and the client's, which writes the same path, /bead%20path/%C3%A9%7Cx
-    // (spec 15.40)
-    private const string ServedPathname = "/bead path/é|x";
-    private const string ConnectedPathname = "bead path/é|x";
+    // the server's pathname, and the client's, which writes the same path,
+    // /bead%20path/%C3%A9%7C%5Bx%5D%25 (spec 15.40)
+    private const string ServedPathname = "/bead path/é|[x]%";
+    private const string ConnectedPathname = "bead path/é|[x]%";
 
     /// <summary>How long a stream waits for its place: the gateway keeps one stream an address.</summary>
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);

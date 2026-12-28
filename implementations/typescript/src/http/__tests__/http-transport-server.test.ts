@@ -136,16 +136,31 @@ interface IRead {
   text: string;
 }
 
+/** A `pathname`, a target's path, and what its server answers there, as every side's twin plays it. */
+const PATHS_ANSWERED = [
+  ['/bead path', '/bead%20path', [201, null]],
+  ['a/../bead', '/bead', [201, null]],
+  ['bead|path', '/bead%7Cpath', [201, null]],
+  ['bead|path', '/bead|path', [404, HTTP_REFUSALS.PATH]],
+  ['bead[path]', '/bead%5Bpath%5D', [201, null]],
+  ['bead[path]', '/bead[path]', [404, HTTP_REFUSALS.PATH]],
+  ['bead[path]', '/bead%5bpath%5d', [404, HTTP_REFUSALS.PATH]],
+  ['bead%', '/bead%25', [201, null]],
+  ['bead%', '/bead%', [404, HTTP_REFUSALS.PATH]],
+  ['bead%', '/bead%2525', [404, HTTP_REFUSALS.PATH]],
+  ['bead%zz', '/bead%zz', [404, HTTP_REFUSALS.PATH]],
+  ['/bead', '/b%65ad', [404, HTTP_REFUSALS.PATH]],
+  ['/bead%41path', '/bead%41path', [201, null]],
+  ['/bead%41path', '/beadApath', [404, HTTP_REFUSALS.PATH]],
+  ['/bead%7cpath', '/bead%7cpath', [201, null]],
+  ['/bead%7cpath', '/bead%7Cpath', [404, HTTP_REFUSALS.PATH]],
+  ['/a%2fb', '/a/b', [404, HTTP_REFUSALS.PATH]],
+  ['/b', '/a/%2e%2e/b', [404, HTTP_REFUSALS.PATH]],
+] as const;
+
 // spec 15.40; RFC 3986 §6.2.1
 test('answers at the path its pathname writes, octet for octet', async () => {
-  for (const [pathname, target, answer] of [
-    ['/bead path', '/bead%20path', [201, null]],
-    ['a/../bead', '/bead', [201, null]],
-    ['/bead%41path', '/bead%41path', [201, null]],
-    ['/bead%41path', '/beadApath', [404, HTTP_REFUSALS.PATH]],
-    ['bead|path', '/bead%7Cpath', [201, null]],
-    ['bead|path', '/bead|path', [404, HTTP_REFUSALS.PATH]],
-  ] as const) {
+  for (const [pathname, target, answer] of PATHS_ANSWERED) {
     await using server = createHTTPTransportServer({ createServer, pathname });
     const { port } = await server.start({ address: host, findOpenPort: true });
     const response = await rawAnswerOf(
@@ -3492,6 +3507,18 @@ test.describe('createHTTPTransportServer, over TLS', () => {
     expect(told).toEqual([]);
     // a tab is taken
     expect(await answerOverHTTP2(session, { 'x-other': 'a\tb' })).toEqual([201, undefined]);
+  });
+
+  // spec 15.40; RFC 3986 §6.2.1; RFC 9113 §8.3.1
+  test('answers over HTTP/2 at the path its pathname writes, octet for octet', async () => {
+    for (const [pathname, target, [status, refusal]] of PATHS_ANSWERED) {
+      await using started = await startSecure({ pathname });
+
+      expect(
+        await answerOverHTTP2(started.session, { ':path': target }),
+        JSON.stringify({ pathname, target })
+      ).toEqual([status, refusal ?? undefined]);
+    }
   });
 
   test('resets over HTTP/2 the stream of a request whose target holds a control character, a space, DEL or an octet past ASCII, PROTOCOL_ERROR, and tells nothing', async () => {

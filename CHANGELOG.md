@@ -59,6 +59,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   else writes either `rpc_*` family into your exposition. DevTools 0.22 tells a page of an earlier
   release that it does not read its metrics; DevTools 0.21 shows a page of 0.22 one row with no name
   and false counts, so update the extension first.
+- **Breaking:** a `pathname` is written in RFC 3986's grammar: `[` as `%5B`, `]` as `%5D`, and a `%`
+  that opens no escape as `%25` (spec 15.40). An escape is kept as given. Over HTTP, a client of
+  0.21 and a server of 0.22 given such a `pathname` no longer meet, nor do a client of 0.22 and a
+  server of 0.21, so no order of upgrade avoids it. To cross, spell the escape yourself at both
+  ends, `bead%5Bpath%5D` or `bead%25`, which both releases take. On 0.21 that is another path than
+  `bead[path]`, so changing one end first breaks them too. With no stop, start a second server at
+  the new spelling, move the clients to it, stop the first, then upgrade in any order. An nginx
+  that rewrites the path, by `proxy_pass http://up/` or `rewrite … break`, hands the brackets on
+  raw, and a server of 0.22 answers that path 404, however it is spelled: name the path without
+  brackets, or use a `proxy_pass` with no URI. Over a WebSocket the two ends still meet, and a proxy
+  or a `connection` listener that compares the request's path sees the new spelling.
+- **Breaking:** an MQTT 5 broker reached over a WebSocket is sent one request target on every side,
+  written from its URL's text in RFC 3986's grammar (spec 15.26). On the C# and Rust sides `'` in a
+  query is now `%27`. On the C# side `[` and `]` are percent-encoded, `%41` is kept, where it was
+  sent as `A`, and a tab is removed, where it was sent as `%09`. On the Rust side the dot segments
+  are resolved, what the grammar leaves out is percent-encoded, and a URL holding a space or a
+  character past ASCII is taken, where its start failed. On the TypeScript side a `%` that opens no
+  escape is `%25`, and a `?` with nothing after it is kept. HiveMQ CE compares the whole target with
+  its listener's path, so `ws://broker/mqtt?`, which linked there from the TypeScript side, no
+  longer does: leave that `?` out. Compare the target with what your broker or its gateway signs or routes on.
+- **Breaking:** a gateway's caller writes the path of its base URL in RFC 3986's grammar on every
+  side (transcoding 12.2): `|`, `[`, `]` and a `%` that opens no escape are percent-encoded, and
+  every final slash is kept. On the C# side `%41` is kept, where it was sent as `A`, and a base that
+  ends in `//`, which it read as one slash, now calls `//api/…`, which a Bead gateway answers 404:
+  drop the second slash. On the Rust side `%2e` is resolved, and a
+  character past ASCII is percent-encoded.
 - **Breaking:** a call that opens a subscription, answered once its connection's session
   ended, gets its answer and then the failure `SESSION_REQUIRED` that ends the subscription
   (spec 13.6).

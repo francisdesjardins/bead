@@ -1096,6 +1096,8 @@ export const createHTTPTransportServer = (
           return (finish(exchange, { reason: HTTP_REFUSALS.HOST, status: 403 }), undefined);
         }
 
+        // ! octet for octet: were the target normalized here, `/b%65ad` would pass a filter in front that
+        // keeps `/bead`
         if (targetOf(request)?.path !== pathname) {
           return (finish(exchange, { reason: HTTP_REFUSALS.PATH, status: 404 }), undefined);
         }

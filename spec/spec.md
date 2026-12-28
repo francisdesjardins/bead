@@ -3155,7 +3155,7 @@ leaves the process, so it is secure.
 
 ### MQTT 5
 
-_Vectors: `mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttFirstBytes`, `mqttConnect`._
+_Vectors: `mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttFirstBytes`, `mqttConnect`, `brokerTargets`._
 
 15.25. A broker of MQTT 5.0
 ([OASIS MQTT 5.0](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)) carries a
@@ -3357,6 +3357,19 @@ for `mqtts` ([MQTT 5.0 §4.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt
 for `ws` and 443 for `wss` ([RFC 6455 §3](https://www.rfc-editor.org/rfc/rfc6455#section-3)). Then
 its scheme, and its host read once as section 13.4 reads a client's. No refusal of its URL names
 anything of it, nor carries a reading of it as its cause.
+
+Over a WebSocket, its upgrade's target is written from that text, past its authority and up to its
+first `#`, in the grammar of [RFC 3986 §3.3](https://www.rfc-editor.org/rfc/rfc3986#section-3.3) and
+[§3.4](https://www.rfc-editor.org/rfc/rfc3986#section-3.4). Its path, up to the first `?`, is written
+as section 15.40 writes a `pathname`, an empty one as `/`. A `%00` in it goes as it is written, since
+what a path may hold is its broker's to say. Its query follows its `?`. A lone surrogate in it is
+written as U+FFFD, then each code point of the
+[special-query percent-encode set](https://url.spec.whatwg.org/#special-query-percent-encode-set) as
+the percent-encoding of its UTF-8 octets, in upper case: the C0 controls, the space, `"`, `#`, `'`,
+`<`, `>`, and every code point past `~`. `[`, `]`, `^`, `` ` ``, `{`, `|`, `}` and a `%` that opens
+no escape are percent-encoded as well, since RFC 3986 §3.4 has none of them. An escape is kept as
+given, in its path and in its query, and so is a `?` with nothing after it
+([RFC 3986 §6.2.3](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.3)).
 
 15.27. A participant subscribes each topic in a SUBSCRIBE of its own, at QoS 1, No Local 0, Retain
 As Published 0 and Retain Handling 2, with no Subscription Identifier. A subscription is held once
@@ -3761,27 +3774,39 @@ client takes none.
 _Vectors: `pathnames`, `pathnameRefusals`._
 
 15.40. A transport client's `pathname`, over HTTP and over a WebSocket, and an HTTP transport
-server's `pathname` are written alike on every side, once, as the
+server's `pathname` are written alike on every side, once, as a path of
+[RFC 3986 §3.3](https://www.rfc-editor.org/rfc/rfc3986#section-3.3): as the
 [URL Standard's `pathname` setter](https://url.spec.whatwg.org/#dom-url-pathname) writes a special
-URL's path, but for `|`. First, a lone surrogate is written as U+FFFD and ASCII tabs and newlines
-are removed. A first `/` or `\` starts the path, and a `/` is put there when there is none. Every
-other `\` reads as `/`. A segment `.` or `..`, with `%2e` in any ASCII case among its spellings, is
-resolved: a `..` above the root is dropped, and a final `.` or `..` leaves the path ending in `/`.
-Each code point of the
+URL's path, with what that path leaves outside the RFC's grammar percent-encoded too. First, a lone
+surrogate is written as U+FFFD and ASCII tabs and newlines are removed. A first `/` or `\` starts
+the path, and a `/` is put there when there is none. Every other `\` reads as `/`. A segment `.`
+or `..`, with `%2e` in any ASCII case among its spellings, is resolved: a `..` above the root is
+dropped, and a final `.` or `..` leaves the path ending in `/`. Each code point of the
 [path percent-encode set](https://url.spec.whatwg.org/#path-percent-encode-set) is written as the
 percent-encoding of its UTF-8 octets, in upper case
 ([RFC 3986 §2.1](https://www.rfc-editor.org/rfc/rfc3986#section-2.1)): the C0 controls, the space,
 `"`, `#`, `<`, `>`, `?`, `^`, `` ` ``, `{`, `}`, and every code point past `~`.
 
-`|` is written `%7C` as well, at a client and at a server. The URL Standard keeps it, but a Chromium
-page's fetch and WebSocket write it `%7C` whatever they are given, so a server that kept it would be
-reached by no Chromium page ([`docs/support.md`](../docs/support.md), "Leveled down"). Every other
-character is kept as given, a `%` among them: `%2520` stays `%2520`, `%41` stays `%41` and `%7c`
-stays `%7c`.
+The visible characters the URL Standard keeps and RFC 3986 §3.3 does not are percent-encoded as
+well: `[` as `%5B`, `]` as `%5D`, `|` as `%7C`, and as `%25` a `%` that opens no escape, one that
+two of `0` to `9`, `A` to `F` and `a` to `f` do not follow. Every other character is kept as given,
+an escape among them, in its own case: `%2520` stays `%2520`, `%41` stays `%41` and `%7c` stays
+`%7c`. A path so written, written again, is itself.
 
 A client sends the path so written as the target of each of its requests, or of its upgrade. A
 server takes a request at its path when the path of its target is the one its `pathname` writes,
-octet for octet ([RFC 3986 §6.2.1](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.1)).
+octet for octet ([RFC 3986 §6.2.1](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.1)). It
+normalizes no target, as a gateway normalizes none ([`transcoding.md`](transcoding.md) 3.6): a filter
+in front of it may have let that target by for its text, so a server at `/bead` is at no `/b%65ad`.
+It corrects none either ([RFC 9112 §3.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2)): a
+server at `bead[path]` is at no raw `/bead[path]`.
+
+A proxy on the way may normalize the path it hands on
+([RFC 9110 §4.2.3](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.3)). A `pathname` that crosses
+such a proxy is given with its escapes in upper case
+([RFC 3986 §6.2.2.1](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.2.1)) and its unreserved
+characters unescaped ([§6.2.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.2.2)): behind it a
+server at `beadA%7C` is reached, and one at `bead%41%7c` is not.
 
 Every Bead server takes a path so written (section 15.12), unless it holds `%00`, whose
 percent-decoding holds NUL. The written path is what is judged: a NUL in a segment that a dot
