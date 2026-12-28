@@ -606,6 +606,37 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Empty(errors);
     }
 
+    // docs/support.md, the row on what a session operation has done as it returns
+    [Fact]
+    public async Task The_end_of_a_session_told_late_ends_the_subscription_made_in_the_session_another_thread_stored_since()
+    {
+        var deleting = Task.CompletedTask;
+
+        Start(Timeout.InfiniteTimeSpan);
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        await Settle();
+
+        // the server's lock is held here: it hears of the first session's end once a call subscribed in the next
+        _transport.Gauging = () =>
+        {
+            deleting = Task.Run(() =>
+            {
+                Server.Sessions.Delete(Handle);
+            });
+            Assert.True(SpinWait.SpinUntil(() => { return !Server.Sessions.Has(Handle); }, Patience));
+            Server.Sessions.Set(Server.Sessions.Create(Handle));
+            _transport.Deliver(EnvelopeCodec.WriteEnvelope(RequestOf(1, ("ticks", true))));
+            Assert.True(SpinWait.SpinUntil(() => { return _transport.Sent.Count > 0; }, Patience));
+        };
+        await Server.Gauges();
+        await deleting;
+        await Settle();
+
+        Assert.True(Server.Sessions.Has(Handle));
+        Assert.Equal(["RESULT", "FAILURE SessionRequired"], ReadByClient());
+    }
+
     [Fact]
     public async Task Ignores_listens_outside_a_connection_and_unmatched_endings_without_changing_its_inactivity_deadline()
     {
@@ -4170,6 +4201,9 @@ public sealed class ServerTests : IAsyncLifetime
         // the connections it says it holds, when it counts them; none, for a transport that counts nothing
         public IReadOnlySet<string>? Counted { get; set; }
 
+        // what runs as its gauges are read, under its server's lock
+        public Action? Gauging { get; set; }
+
         public int Shutdowns { get; private set; }
 
         // the handlers on its four events
@@ -4278,6 +4312,8 @@ public sealed class ServerTests : IAsyncLifetime
 
         public Gauges? Gauges()
         {
+            Gauging?.Invoke();
+
             return Counted is { } counted ? Bead.Gauges.Of(new Dictionary<string, long> { ["connections"] = counted.Count }, counted) : null;
         }
     }
