@@ -538,6 +538,32 @@ export const statusesOf = (text: string): string[] => {
   });
 };
 
+/**
+ * The statuses `read` holds once it holds `count`, or once none came for 5 s: a loaded machine
+ * answers thousands of pipelined requests at its own pace.
+ */
+export const answeredOn = async (
+  read: { readonly text: string },
+  count: number
+): Promise<string[]> => {
+  let statuses = statusesOf(read.text);
+  let cameAt = performance.now();
+
+  while (statuses.length < count && performance.now() - cameAt < 5_000) {
+    await sleep(20);
+
+    const now = statusesOf(read.text);
+
+    if (now.length > statuses.length) {
+      cameAt = performance.now();
+    }
+
+    statuses = now;
+  }
+
+  return statuses;
+};
+
 /** A raw socket on `port`, what it reads kept as text, and whether it closed. */
 export const rawSocketOn = async (port: number) => {
   const socket = connectTcp(port, host);
