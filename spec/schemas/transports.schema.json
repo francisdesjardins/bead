@@ -2,7 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Bead's transports' cases, spec/transports.json",
   "type": "object",
-  "required": ["$comment", "specVersion", "wallClock", "defaults", "responses", "cases", "brokers"],
+  "required": [
+    "$comment",
+    "specVersion",
+    "wallClock",
+    "defaults",
+    "responses",
+    "cases",
+    "brokers",
+    "readFields"
+  ],
   "additionalProperties": false,
   "properties": {
     "$schema": { "const": "schemas/transports.schema.json" },
@@ -38,6 +47,15 @@
         "heldBytesBudget"
       ],
       "unevaluatedProperties": false
+    },
+    "readFields": {
+      "type": "object",
+      "required": ["names", "prefixes"],
+      "additionalProperties": false,
+      "properties": {
+        "names": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+        "prefixes": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
+      }
     },
     "responses": {
       "description": "Responses as a server may cut them across reads, several on one socket among them, which every side's reader reads alike.",

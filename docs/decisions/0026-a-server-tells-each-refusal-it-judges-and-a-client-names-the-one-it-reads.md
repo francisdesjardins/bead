@@ -1,4 +1,4 @@
-# 0026 — A server tells each refusal it judges of its own, a client names the one it reads, and a request's fields are visible ASCII
+# 0026 — A server tells each refusal it judges of its own, a client names the one it reads, and a request's field is visible ASCII where a side reads it
 
 - **Status**: accepted
 - **Scope**: the protocol, and every implementation's server transports and clients, over HTTP and
@@ -51,22 +51,30 @@ its bound, a request dropped mid-body, the application's close and a stop each a
 a held listen that 404, marked, on both servers, measured; both HTTP clients read it as gone, never
 as refused. The WebSocket transport tells the same lifecycle by `close` alone.
 
-**The two HTTP servers mirror each other on a field's octets**, on every field, the ones a transport
-never reads among them, over HTTP and at a WebSocket's address, each byte sent as itself:
+**Three HTTP servers read a field's octets three ways**, on every field, the ones a transport never
+reads among them, over HTTP and at a WebSocket's address, each octet sent as itself:
 
-| A field value holding                                     | Node's parser (TypeScript side) | Kestrel (C# side)                             |
-| --------------------------------------------------------- | ------------------------------- | --------------------------------------------- |
-| ESC, BS, BEL or DEL, in a field no transport reads        | 400, unmarked                   | taken: 201, or 101 at a WebSocket's address   |
-| the same, in `Origin`                                     | 400, unmarked                   | 403 `origin-refused`, the bytes in the origin |
-| an octet past ASCII (0xE9), in a field no transport reads | taken                           | 400, unmarked                                 |
-| the same, in `Origin`                                     | 403 `origin-refused`            | 400, unmarked                                 |
-| either, in `Host`                                         | 400, unmarked                   | 400, unmarked, by 15.12's grammar             |
-| HTAB inside `Origin`                                      | 403 `origin-refused`            | 403 `origin-refused`                          |
+| A field value holding                        | Node's parser (TypeScript side)   | Kestrel (C# side)                                                                                                                               | httparse and h2 (Rust side) |
+| -------------------------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| a control character but HTAB, DEL among them | refused                           | handed on, but NUL                                                                                                                              | refused                     |
+| an octet past ASCII                          | handed on, a character of Latin-1 | by default decoded as UTF-8, one that is none refused; under an encoding its `RequestHeaderEncodingSelector` gives, as that encoding decodes it | handed on, the octet        |
+| HTAB inside                                  | handed on                         | handed on                                                                                                                                       | handed on                   |
+
+Kestrel reads two fields itself, before an application does. A `Content-Length` goes by another path
+once an encoding is given for it, whichever: Kestrel 10.0.16 then takes a VT, a FF or a NUL beside the
+digits, hands on the number alone, and cuts the connection past twenty octets. A `Connection` that
+names one option it knows, `close`, `keep-alive` or `upgrade`, in all its lines is written again as
+that option, and what else the list held is gone before the application reads it.
+
+A page sends such octets without its author asking. Chromium writes
+`document.cookie = 'city=Montréal'` as UTF-8, on every exchange and upgrade of its origin, and a proxy
+that adds a visitor's city to a request writes the same.
 
 [RFC 9110 §5.5](https://www.rfc-editor.org/rfc/rfc9110#section-5.5): a recipient MUST reject a field
 value holding CR, LF or NUL, or replace them; the other control characters are "also invalid", and
-MAY be retained "within a safe context"; an octet past ASCII, `obs-text`, is still allowed, opaque
-data, and newly defined fields SHOULD keep to visible US-ASCII.
+MAY be retained "within a safe context"; an octet past ASCII, `obs-text`, is still allowed, and a
+recipient SHOULD treat it as opaque data. That newly defined fields SHOULD keep to visible US-ASCII
+is for who defines one.
 [RFC 6454 §6.2](https://www.rfc-editor.org/rfc/rfc6454#section-6.2): a serialized origin is ASCII.
 No browser sends either in a field it writes. A host or an origin a request wrote is the client's
 text, which a listener may write to a log (CWE-117, CWE-150).
@@ -130,20 +138,48 @@ event's argument `as string`; the C# `Error` carries `null` for a `Refusal` list
 throw alone, never for the server's own failure; the Rust side catches a listener's panic and
 reports it on `on_error` with no handle, `a listener panicked: …`.
 
-**A request's field values are visible ASCII, spaces and tabs, and none at either end of a value**
-(spec 15.12; [RFC 9113 §8.2.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.2.1)): one that
-holds a control character other than HTAB, DEL among them, or an octet past ASCII is answered 400
-unmarked over HTTP/1.1, its stream reset over HTTP/2, before the transport judges anything else of
-it, at both transports; one that starts or ends with a space or a tab has its stream reset over
-HTTP/2 alike, HTTP/1.1's parsers stripping that whitespace first
-([0029](0029-a-listen-names-its-cursor-and-its-wait-in-fields-of-its-own.md)). Under
-[0004](0004-one-behaviour-in-every-language.md)'s rule, where one side takes Y and the other Y and
-Z, every one takes Y: Y is what every server takes. Each side writes the 400 its server does not,
-the C# side for a control character Kestrel takes, the TypeScript side for an octet past ASCII Node
-takes, the Rust side for an octet past ASCII httparse takes, under hyper and in its own read of a
-WebSocket's head, as its server writes its own, with none of the fields every response on the path
-carries ([0027](0027-an-http-server-answers-cors-to-the-origins-it-names-and-to-no-other.md)). So
-every string a refusal carries is printable, and the same on every side.
+**A request's field holds no control character, and one a side reads holds visible ASCII alone**
+(spec 15.12). A field value that holds a control character other than HTAB, 0x00 to 0x1F or 0x7F, in
+any field, or an octet past ASCII in a field a side reads, is answered 400 unmarked over HTTP/1.1, its
+stream reset over HTTP/2, before the transport judges anything else of it, at both transports and at a
+gateway. One that starts or ends with a space or a tab has its stream reset over HTTP/2 alike
+([RFC 9113 §8.2.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.2.1)), HTTP/1.1's parsers
+stripping that whitespace first
+([0029](0029-a-listen-names-its-cursor-and-its-wait-in-fields-of-its-own.md)). In any other field an
+octet past ASCII is opaque data, taken, 0x80 to 0x9F among them: read as Latin-1 those are control
+characters to each language's own predicate, and the UTF-8 of half the accented letters holds one.
+
+The fields a side reads are a list, `readFields` of `spec/transports.json`: 26 names, and every name
+that starts with `bead-`. Each side's test holds its own list to that one, and a conformance step
+sends the octet in each. On the TypeScript side the readers of a field take the type `ReadField`, and
+on the Rust side the enum of that name, so a field read off the list does not compile. The C# side
+reads its fields through ASP.NET Core's own accessors, which no type narrows: a comment on the list
+asks its reader to add the name.
+
+Each side writes the 400 its server does not. The C# side refuses the control character Kestrel hands
+on. Each side refuses the octet past ASCII its server hands on, in a field it reads, with none of the
+fields every response on the path carries
+([0027](0027-an-http-server-answers-cors-to-the-origins-it-names-and-to-no-other.md)). On its own
+listeners the C# side gives Kestrel a `RequestHeaderEncodingSelector`, `RequestFields.EncodingOf`:
+
+- none for `Content-Length`, which Kestrel then reads by its own path, as it does by default;
+- for `Connection`, an encoding of Bead's own, which gives a value that holds an octet past ASCII or a
+  control character as `U+0001, close, keep-alive`. The walk of the fields refuses the first, and the
+  two options after it keep Kestrel from writing the list again as the one it knows. It never throws,
+  so a trailer named `Connection` fails nothing;
+- Latin-1 for every other, one character an octet, as Node reads one.
+
+A gateway mounted in an application changes nothing of that application's Kestrel, whose fields the
+application reads too: what it decodes is its own, a platform row of `docs/support.md`, and
+`MapBeadGateway`'s documentation asks a selector to give none for `Content-Length`.
+
+A trailer decides nothing of its request, and an octet past ASCII in one is taken. A trailer that holds
+a NUL is answered 400 unmarked on every side. Kestrel throws on one as the body is read, which the C#
+side answers as HTTP's own refusal of a body, the request's connection lost with it as for any body
+cut short. What else a platform refuses of a trailer is a platform row of `docs/support.md`.
+
+A refusal carries the host and the origin, both read, so every string it carries is printable, and
+the same on every side.
 
 **A request's target is visible ASCII, and its path's percent-decoding holds no NUL** (spec 15.12):
 one that holds a control character, HTAB and a bare CR among them, a space, DEL or an octet past
@@ -151,28 +187,28 @@ US-ASCII, in its path or its query, in origin-form or absolute-form, or a path t
 `%00`, is answered 400 unmarked over HTTP/1.1 and its stream reset `PROTOCOL_ERROR` over HTTP/2,
 before anything else of it is judged, at both transports and at a gateway
 ([0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md),
-transcoding 3.6), and told by none. A target holds a URI's characters
-([RFC 9112 §3.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2),
-[RFC 9113 §8.3.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.3.1)), which are visible ASCII
-([RFC 3986 §2](https://www.rfc-editor.org/rfc/rfc3986#section-2)), and a request-line that holds
-another is invalid ([RFC 9112 §3](https://www.rfc-editor.org/rfc/rfc9112#section-3), a bare CR
-among them by [§2.2](https://www.rfc-editor.org/rfc/rfc9112#section-2.2)). Node's parser answers
-every such octet over HTTP/1.1, and nghttp2 resets a control character, a space or DEL in `:path`;
-Kestrel takes a control character, HTAB, a bare CR and DEL in an HTTP/1.1 target, and each but NUL,
-an octet past ASCII in UTF-8 among them, in `:path`; httparse answers a control character in an
-HTTP/1.1 target, and h2 resets a control character, a space, DEL or NUL in `:path`. Each side writes
-what its server does not: the C# side through `HostsAndOrigins.IsVisibleTarget`, over every
-protocol, beside its fields' predicate, the TypeScript side through `isVisibleTarget`, beside
-`hasVisibleFields`, the Rust side through `is_visible_target`, beside `has_visible_fields`, over
-HTTP and at a WebSocket's address. A NUL percent-encoded in a path is the one encoded octet refused,
-since Kestrel refuses it before an application runs and RFC 3986 §2.1 allows it: every side keeps to
-Kestrel's, a row of `docs/support.md`'s "Leveled down"; `%00` in a query, and every other octet
-percent-encoded, are taken. Of the visible characters a URI leaves out, what a page's browser always
-percent-encodes where it stands, `"`, `<` and `>` in a path or a query, and `^`, `` ` ``, `{` and
-`}` in a path, is answered 400 unmarked, and a target that holds a `#` anywhere is answered alike.
-`\` and `|` in a path or a query, and `^`, `` ` ``, `{` and `}` in a query, are taken as they came.
-A page sends each of them unencoded in a query; in a path it sends no `\`, and a Chromium page
-sends `|` as `%7C`, as every Bead client writes it
+transcoding 3.6), and told by none. A target holds a URI's characters ([RFC 9112
+§3.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2), [RFC 9113
+§8.3.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.3.1)), which are visible ASCII ([RFC 3986
+§2](https://www.rfc-editor.org/rfc/rfc3986#section-2)), and a request-line that holds another is
+invalid ([RFC 9112 §3](https://www.rfc-editor.org/rfc/rfc9112#section-3), a bare CR among them by
+[§2.2](https://www.rfc-editor.org/rfc/rfc9112#section-2.2)). Node's parser answers every such octet
+over HTTP/1.1, and nghttp2 resets a control character, a space or DEL in `:path`; Kestrel takes a
+control character, HTAB, a bare CR and DEL in an HTTP/1.1 target, and each but NUL, an octet past
+ASCII among them, in `:path`; httparse answers a control character in an HTTP/1.1 target, and h2
+resets a control character, a space, DEL or NUL in `:path`. Each side writes what its server does
+not: the C# side through `HostsAndOrigins.IsVisibleTarget`, over every protocol, beside its fields'
+predicate, the TypeScript side through `isVisibleTarget`, beside `hasTakenFields`, the Rust side
+through `is_visible_target`, beside `is_taken_field`, over HTTP and at a WebSocket's address. A NUL
+percent-encoded in a path is the one encoded octet refused, since Kestrel refuses it before an
+application runs and RFC 3986 §2.1 allows it: every side keeps to Kestrel's, a row of
+`docs/support.md`'s "Leveled down"; `%00` in a query, and every other octet percent-encoded, are
+taken. Of the visible characters a URI leaves out, what a page's browser always percent-encodes
+where it stands, `"`, `<` and `>` in a path or a query, and `^`, `` ` ``, `{` and `}` in a path, is
+answered 400 unmarked, and a target that holds a `#` anywhere is answered alike. `\` and `|` in a
+path or a query, and `^`, `` ` ``, `{` and `}` in a query, are taken as they came. A page sends each
+of them unencoded in a query; in a path it sends no `\`, and a Chromium page sends `|` as `%7C`, as
+every Bead client writes it
 ([0049](0049-the-rust-sides-sockets-are-features-of-its-core-and-a-target-is-read-as-a-pages-browser-writes-it.md)).
 The Rust side's HTTP address and its gateway serve a target that holds a `#` cut at it, hyper's
 `http::Uri` cutting it before the transport or the gateway reads it: a platform row of
@@ -325,26 +361,32 @@ global `WebSocket` it reads nothing past its close 1006, a platform row of `docs
 **`spec/transports.json` checks each marked refusal's tell**: every marked `expect` holds `told`,
 computed by its generator from the request its step sent, its port `{port}`, which each runner fills
 with the local port of the socket the step sent from; the 404 a close writes is told by none, a case
-holding a listen and then sending `DELETE`; and two cases, over HTTP and at a WebSocket's address,
-send each octet past the rule in `Origin` and in a field no transport reads, answered 400 unmarked
-and told by none, a tab taken.
+holding a listen and then sending `DELETE`. Over HTTP and at a WebSocket's address, cases send a
+control character in `Origin` and in a field no transport reads, an octet past ASCII in each field a
+side reads, a `Connection` in one line and in two and a `Content-Length` beside its digits, each
+answered 400 unmarked and told by none, and a lone octet, one of 0x80 to 0x9F and the UTF-8 of `é` and
+of `É` in fields no transport reads, each taken. An exchange of `spec/transcoding.json` does the same
+at a gateway.
 
 **A scanner's every probe is an event**, its rate the listener's to bound. After a restart, each
 client that listened comes back once with a token no longer held, a burst of arrival 404s, told,
 since a token guessed is a request refused; the operator reads the restart's echo by its reason.
 
-**A request holding a control character in a field, or an octet past ASCII, is refused 400 on every
-side**, each side writing the 400 its platform does not: the C# side for a control character Kestrel
-takes, the TypeScript side for an octet past ASCII Node takes, the Rust side for an octet past ASCII
-httparse takes, which refuses a control character first.
+**A page whose cookie holds an accent is served, on every side.** A request with an octet past ASCII in
+a field no side reads keeps its answer over HTTP/1.1, its upgrade at a WebSocket's address, and its
+session over HTTP/2, with every other stream on it. An application that wants such a field refused
+judges it in front of Bead.
+
+**A new read of a field costs a name on every side**, `spec/transports.json` first, whose generator
+then writes its step.
 
 **A target past visible ASCII is refused on every side alike**: two cases of `spec/transports.json`,
 over HTTP and at a WebSocket's address, send the octets the rule names in a path and in a query, in
 absolute-form and from a host not taken, and `%00` in a path, each answered 400 unmarked and told by
 none, one percent-encoded taken; an exchange of `spec/transcoding.json` pins it at a gateway, a path
-no route matches answered 400, not 404. Over HTTP/2, Kestrel ends the session on NUL or on a lone
-octet that is no UTF-8 in `:path`, as on a field, and h2 on such a lone octet, where Node resets the
-stream: the platform row of `docs/support.md` names each.
+no route matches answered 400, not 404. Over HTTP/2, Kestrel ends the session on NUL in `:path`, and
+h2 on a lone octet that is no UTF-8, where Node resets the stream: the platform row of
+`docs/support.md` names each.
 
 **A `Content-Length` past 2⁶³ − 1 is answered alike on every side**: two cases of
 `spec/transports.json`, over HTTP and at a WebSocket's address, and an exchange of
@@ -367,12 +409,11 @@ has content at step 6, refused `malformed`.
 HTTP/2 parser, nghttp2, drops a field whose value holds a control character, so the TypeScript
 side's transport judges the request without it, where the C# side's resets the stream, and so does
 it drop a value padded at either end unless the application's `createServer` is given
-`strictFieldWhitespaceValidation: false`; Kestrel ends the session, `GOAWAY`, on an octet that is no
-UTF-8, where the TypeScript side's transport resets the stream; and h2 ends the session, `GOAWAY`,
-on a field holding a control character but a tab, as it decodes the head, where the C# side's
-transport resets the stream. A platform row of `docs/support.md` names each; none takes a request
-past what one without the field would be. Each side's own test holds its answer, and a step over
-HTTP/2 in the conformance files is ahead, by a round of its own.
+`strictFieldWhitespaceValidation: false`; and h2 ends the session, `GOAWAY`, on a field holding a
+control character but a tab, as it decodes the head, where the C# side's transport resets the
+stream. A platform row of `docs/support.md` names each; none takes a request past what one without
+the field would be. Each side's own test holds its answer, and a step over HTTP/2 in the conformance
+files is ahead, by a round of its own.
 
 **A method's case is held by two cases of `spec/transports.json`**, each refusal told: over HTTP,
 `get`, a `post` of Bead's type that would draw a connection were the method folded, and `BEAD`,
@@ -414,23 +455,25 @@ HTTP address from a `#` among them; twins by the same sentence
 server's `tells each refusal it judges of its own, its status, its reason, the request's authority
 and origin and the client's address and port, and nothing of HTTP's own` and its `tells no refusal
 of the 404 that ends an exchange or a listen as its connection closes, …`; each WebSocket transport
-server's sentence at its address; each side's field predicate, `isVisibleField`, `IsVisibleField`
-and `is_visible_field`, over one table, and its target predicate, `isVisibleTarget`,
-`IsVisibleTarget` and `is_visible_target`, over another; each HTTP transport server's `resets over
-HTTP/2 the stream of a request whose target holds a control character, a space, DEL or an octet past
-ASCII, PROTOCOL_ERROR, and tells nothing`, each WebSocket handshake's `refuses first, unmarked, a
-target holding an octet other than visible ASCII or a path whose percent-decoding holds NUL, …`, and
-each gateway's `resets over HTTP/2 the stream of a request whose target or a field holds an octet
-past visible ASCII, PROTOCOL_ERROR, nothing written`; each transport server's `refuses as it would
-though a refusal listener throws, the throw reported with no connection`; each WebSocket client's
-`names the status and the reason of an upgrade refused`, and each HTTP client's connect named with
-its reason. `docs/support.md` names them. A chunk size past what a server holds is held by the case
-`a chunk size past 2⁶⁴ − 1 is answered 400 unmarked and its connection closed, never a 2xx` of
-`spec/transports.json` and the exchange `a chunk size past 2⁶⁴ − 1 is answered 400 unmarked at the
-gateway and its connection closed` of `spec/transcoding.json`, whose `expect` of `end` reads that
-its socket ended, as the transports' file's does; and below 2⁶⁴ − 1, on the C# side, by
-`Answers_400_unmarked_and_closes_a_chunk_size_past_what_Kestrel_holds`, the row `A chunk size past
-2³¹ − 1 over HTTP/1.1` of `docs/support.md`.
+server's sentence at its address; each side's field predicates, `isVisibleField`, `isOpaqueField`
+and `isTakenField` and their names on the C# and Rust sides, over one table, its list of the fields
+it reads, held to the file's, and its target predicate, `isVisibleTarget`, `IsVisibleTarget` and
+`is_visible_target`, over another; each HTTP transport server's `resets over HTTP/2 the stream of a
+request whose target holds a control character, a space, DEL or an octet past ASCII, PROTOCOL_ERROR,
+and tells nothing`, each WebSocket handshake's `refuses first, unmarked, a target holding an octet
+other than visible ASCII or a path whose percent-decoding holds NUL, …`, and each gateway's `resets
+over HTTP/2 the stream of a request whose target or a field it reads holds an octet past visible
+ASCII, PROTOCOL_ERROR, nothing written`; each HTTP transport server's `takes over HTTP/2 a request
+with an octet past ASCII in a field it does not read, its session kept`; each transport server's
+`refuses as it would though a refusal listener throws, the throw reported with no connection`; each
+WebSocket client's `names the status and the reason of an upgrade refused`, and each HTTP client's
+connect named with its reason. `docs/support.md` names them. A chunk size past what a server holds
+is held by the case `a chunk size past 2⁶⁴ − 1 is answered 400 unmarked and its connection closed,
+never a 2xx` of `spec/transports.json` and the exchange `a chunk size past 2⁶⁴ − 1 is answered 400
+unmarked at the gateway and its connection closed` of `spec/transcoding.json`, whose `expect` of
+`end` reads that its socket ended, as the transports' file's does; and below 2⁶⁴ − 1, on the C#
+side, by `Answers_400_unmarked_and_closes_a_chunk_size_past_what_Kestrel_holds`, the row `A chunk
+size past 2³¹ − 1 over HTTP/1.1` of `docs/support.md`.
 
 ## The Tenth Man
 
@@ -464,8 +507,9 @@ xhigh effort: eleven objections in the first, eight accepted and three in part, 
 second, eleven accepted and one in part, and twenty in the third, fifteen accepted and five in part;
 and 15.12's `Expect` leveling met it in two rounds at xhigh effort shared with
 [0024](0024-a-server-takes-the-loopbacks-names-ip-literals-and-the-hosts-it-is-told.md), which keeps
-their other objections: one objection in each, accepted. Its objections, each with the answer that
-holds:
+their other objections: one objection in each, accepted. An octet past ASCII in a request's field met
+it in a round of its own, at xhigh effort: twelve objections, ten accepted and two in part. Its
+objections, each with the answer that holds:
 
 ### On a refusal told and the default listening address
 
@@ -701,3 +745,29 @@ round is shared. The dissent: Opus 5.5 (`claude-opus-5-5`), effort xhigh.
 
 Judged: the same files as record 0024's second round on an empty authority over HTTP/2, with which
 this round is shared. The dissent: Opus 5.5 (`claude-opus-5-5`), effort xhigh.
+
+### On an octet past ASCII in a field
+
+The proposal: an octet past ASCII in a field a side does not read is taken as opaque data on every
+side, Kestrel's `RequestHeaderEncodingSelector` decoding a field as Latin-1; or, if Kestrel does not
+allow it, the leveling kept.
+
+| Objection                                                                                                                                                                                                                                             | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kestrel does not block the lift. The encoding given for `Content-Length` cuts the connection, since Kestrel decodes that field into twenty characters, and the case that failed on a trailer was wrong itself: the TypeScript side failed it too (T1) | Accepted. The logs of both sides fail that case at the same step, and Kestrel 10.0.16's source holds the twenty characters. The C# side plays every case of `spec/transports.json` but the one a row of `docs/support.md` excuses it from                                                                                                                                                                                                    |
+| A selector that gives any encoding for `Content-Length` makes Kestrel serve a length that holds a VT, a FF or a NUL, hand on the number alone, and cut a connection past twenty characters (T2)                                                       | Accepted. `RequestFields.EncodingOf` gives none for that name, under an alert. Cases of `spec/transports.json` over HTTP and at a WebSocket's address, and an exchange of `spec/transcoding.json`, send the four values, and a C# test sends them and 23 digits over HTTP/2. Under Latin-1 for every field, ten of the C# side's HTTP tests fail                                                                                             |
+| Keeping the leveling keeps a 500 to a lone octet in a trailer, a row that says "in any field" where `Connection: close, é` is served, and an HTTP/2 session that ends, with every stream on it, for one octet in a cookie (T3)                        | Accepted. The leveling is lifted. The trailer is answered as one without it, the `Connection` 400, and the session goes on, each held by a case or a test of each side                                                                                                                                                                                                                                                                       |
+| A gateway mounted in an application cannot be held to the rule, and an application that copies a selector changes what its own middleware reads (T4)                                                                                                  | Accepted. A platform row of `docs/support.md` states it, and a C# test holds it. `MapBeadGateway`'s documentation and the C# side's README say that a selector gives `null` for `Content-Length`                                                                                                                                                                                                                                             |
+| Strict ASCII for `Connection` turns a trailer taken before into a 500, and the catch written for it loses the Bead connection, with a listen held on it. A decoder that never throws avoids both, and the gateway alone then needs a catch (T5)       | Accepted in part. The decoder is `ConnectionEncoding`. Its mark alone is lost when `Connection` comes in two lines and one names an option Kestrel knows, so the mark carries two such options after it, and cases send the two lines. The transport keeps a catch of its own too: a trailer that holds a NUL still throws in Kestrel, answered 500 without it. It is answered 400, its connection lost, as on the TypeScript and Rust sides |
+| "A gateway hands such a field to its context without changing its octets" has no object, since no gateway hands a field to anything. The spec says that Bead neither reads, hands on nor shows such a value (T6)                                      | Accepted in part. The clause goes. The spec does not say that nothing is handed on: over HTTP, a transport's `connection` event gives its platform's own request, whose fields are the platform's to give. It says that a side decides nothing by such a value                                                                                                                                                                               |
+| The fallback, if one is needed, judges each field by its name and gives Kestrel no selector: a character in UTF-8 is then taken, and a lone octet is refused (T7)                                                                                     | Accepted. The whole lift holds, so nothing falls back. A mounted gateway at its Kestrel's defaults behaves so                                                                                                                                                                                                                                                                                                                                |
+| The trailer cases written for the change send é as UTF-8, never a lone octet, so they pass with the 500 there (T8)                                                                                                                                    | Accepted. The case writes `E9` and `C3 A9` in hexadecimal, in a field and in a `Connection`. It fails on the C# side without the change                                                                                                                                                                                                                                                                                                      |
+| "A control character" does not say whether 0x80 to 0x9F count, and the UTF-8 of `É` holds one: a side that takes `Montréal` and refuses `Évry` passes every example (T9)                                                                              | Accepted. 15.12 writes 0x00 to 0x1F and 0x7F, the predicates compare codes under an alert, and the cases send `C3 89` and a lone `9B`                                                                                                                                                                                                                                                                                                        |
+| "A field it does not read" needs a list that something holds (T10)                                                                                                                                                                                    | Accepted. `readFields` of `spec/transports.json` is that list, each name sent by a step, and each side's test holds its own to it. The readers of the TypeScript and Rust sides take a type of those names. Nothing narrows the C# side's, which this record says                                                                                                                                                                            |
+| 15.12 leans on a sentence of RFC 9110 meant for those who define a field, where the RFC asks a recipient to treat `obs-text` as opaque data, and other rows move with the lift (T11)                                                                  | Accepted. 15.12 and 15.2 are written again on that sentence. The rows on HTTP/2's fields and `:path`, and on a `host` beside `:authority`, state what a C# server answers under the change, the second played with a lone octet                                                                                                                                                                                                              |
+| The demo's relay writes an upgrade's fields as UTF-8, so each octet past ASCII reaches the server as two (T12)                                                                                                                                        | Accepted. It writes Latin-1, held by `passes each octet of an upgrade's fields on as it came, those past ASCII among them`                                                                                                                                                                                                                                                                                                                   |
+
+Judged: the row on `obs-text` of `docs/support.md`'s "Leveled down", `spec/spec.md` (15.12, 15.2),
+`spec/transports.json`, each side's screening of a request's fields, its HTTP and WebSocket servers
+and its gateway, and the demo's relay, at `3b75c8e1`. The dissent: Opus 5.6 (`claude-opus-5-6`),
+effort xhigh.

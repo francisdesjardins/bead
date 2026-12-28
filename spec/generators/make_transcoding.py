@@ -4317,6 +4317,41 @@ EXCHANGES = [
                            {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None},
                                        'body': ''}, 'on': on})],
              differs=[{'row': 'A signed `Content-Length`', 'language': 'C#'}]),
+    # spec 15.12: a field no gateway reads is opaque, a lone octet and the UTF-8 of é and É taken; one it
+    # reads is ASCII. A Connection beside the one option it knows, whose list a platform's HTTP writes
+    # again before the gateway reads it
+    exchange("an octet past ASCII in a field the gateway does not read, a cookie's among them, is taken; one in a "
+             "field it reads is refused as HTTP refuses it, unmarked, its body empty",
+             ['10.1', '10.1.1', 'spec:15.12'],
+             [*[step for on, field in (('a', 'x-other: caf\xe9'), ('b', 'cookie: city=Montr\xc3\xa9al'),
+                                       ('c', 'cookie: city=\xc3\x89vry'))
+                for step in (send('GET', '/v1/books/a%23b', [field], on=on),
+                             answered(result('Book', {'name': 'a#b', 'title': 'A tale'}), on=on))],
+              *[step for on, field in (('d', 'accept: \xe9'), ('e', 'authorization: Bearer \xe9'),
+                                       ('f', 'if-none-match: \xe9'), ('g', 'connection: close, \xc3\xa9'))
+                for step in (send('GET', '/v1/books/a%23b', [field], on=on, close=False),
+                             {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None},
+                                         'body': ''}, 'on': on})]]),
+    # spec 15.12: a trailer decides nothing of its call, but one that holds a NUL (RFC 9110 §5.5)
+    exchange("a body whose trailer holds an octet past ASCII, in a Connection among them, is read as one without it; "
+             "one whose trailer holds a NUL is refused as HTTP refuses it, unmarked, its body empty",
+             ['10.1', '10.1.1', 'spec:15.12'],
+             [*[step for on, trailer in (('a', b'x-other: \xe9'), ('b', b'x-other: \xc3\xa9'),
+                                         ('c', b'connection: \xe9'))
+                for step in (framed_by([('transfer-encoding', 'chunked')], on=on,
+                                       body=b'2\r\n{}\r\n0\r\n' + trailer + b'\r\n\r\n'),
+                             answered('{}', on=on))],
+              framed_by([('transfer-encoding', 'chunked')], on='d', body=b'2\r\n{}\r\n0\r\nx-other: a\0b\r\n\r\n'),
+              {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None}, 'body': ''},
+               'on': 'd'}]),
+    # spec 15.12, RFC 9112 §6.3: none of the octets beside the digits is whitespace a parser strips
+    exchange("a body whose Content-Length holds a VT, a FF or a NUL beside its digits, refused as HTTP refuses it, "
+             "unmarked, its body empty",
+             ['10.1', '10.1.1', 'spec:15.12'],
+             [step for on, length in (('a', '\x0b2'), ('b', '2\x0c'), ('c', '2\0'))
+              for step in (framed_by([length], on=on),
+                           {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None},
+                                       'body': ''}, 'on': on})]),
     exchange("what HTTP refuses of its own, unmarked, its body empty", ['7.7', '10.1', '10.1.1'],
              [send('GET', '/v1/books/2', ['host: {host}', 'host: {host}']),
               {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None}, 'body': ''},

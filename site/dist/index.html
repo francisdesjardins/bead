@@ -2413,7 +2413,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
         Codes each MQTT 5 acknowledgement names.</li>
       <li><strong>The conversations</strong>: 260, each a script between
         clients and the interop server, relays included.</li>
-      <li><strong>The transports' cases</strong>: 342, each at a
+      <li><strong>The transports' cases</strong>: 354, each at a
         transport's edge, over HTTP, over WebSocket and over a broker, written byte by byte.</li>
       <li><strong>The durations</strong>: 36 places that take a duration,
         and what each makes of 19 inputs.</li>
@@ -2429,7 +2429,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
       <li><strong>Transcoding</strong>: 26 templates, 197
         readings, 78 writings, 66 bindings,
         45 failures, 10 event streams and
-        114 exchanges.</li>
+        117 exchanges.</li>
       <li><strong>The identities</strong>: 31 procedure names, each taken
         or refused by its reason.</li>
       <li><strong>The clocks</strong>: 9 cases of what every side's test clock
@@ -3973,7 +3973,8 @@ message CountDownRequest {
       server answers 408, unmarked, before the transport reads anything. A socket or an HTTP/2 session with
       nothing under way, or a TLS handshake, closes past the same 30 s. A body must come at 240 bytes a second at least, past a grace of 5 s, or it
       receives 408 <code>too-slow</code>. A field that holds a control character other than a tab,
-      or a byte past ASCII, is refused before anything else, 400 unmarked over HTTP/1.1 (§15.12).
+      or a byte past ASCII where the server reads that field, is refused before anything else, 400
+      unmarked over HTTP/1.1 (§15.12).
     </p>
     <p>
       WebSocket's handshake is an HTTP request. The WebSocket server judges it by its own
@@ -4869,7 +4870,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
         lit ou refuse ; et les Reason Codes que nomme chaque accusé de MQTT 5.</li>
       <li><strong>Les conversations</strong> : 260, chacune un script entre
         des clients et le serveur d'interop, relais compris.</li>
-      <li><strong>Les cas des transports</strong> : 342, chacun au bord
+      <li><strong>Les cas des transports</strong> : 354, chacun au bord
         d'un transport, sur HTTP, sur WebSocket et sur un courtier, écrit octet par octet.</li>
       <li><strong>Les durées</strong> : 36 endroits qui prennent une
         durée, et ce que chacun fait de 19 entrées.</li>
@@ -4885,7 +4886,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
       <li><strong>Le transcodage</strong> : 26 gabarits,
         197 lectures, 78 écritures,
         66 liaisons, 45 échecs,
-        10 flux d'évènements et 114 échanges.</li>
+        10 flux d'évènements et 117 échanges.</li>
       <li><strong>Les identités</strong> : 31 noms de procédure, chacun
         pris ou refusé pour sa raison.</li>
       <li><strong>Les horloges</strong> : 9 cas de ce que fait l'horloge de test
@@ -6485,8 +6486,8 @@ message CountDownRequest {
       serveur HTTP répond 408, non marqué, avant que le transport en lise quoi que ce soit. Un socket ou une session HTTP/2
       sans rien en cours, ou une poignée de main TLS, se ferme passé les mêmes 30 s. Un corps doit venir à 240 octets par seconde au moins, passé un délai de
       grâce de 5 s, sinon il reçoit 408 <code>too-slow</code>. Un champ qui porte un caractère de
-      contrôle autre qu'une tabulation, ou un octet au-delà de l'ASCII, est refusé avant tout le
-      reste, 400 non marqué sur HTTP/1.1 (§15.12).
+      contrôle autre qu'une tabulation, ou un octet au-delà de l'ASCII là où le serveur lit ce champ,
+      est refusé avant tout le reste, 400 non marqué sur HTTP/1.1 (§15.12).
     </p>
     <p>
       La poignée de main de WebSocket est une requête HTTP. Le serveur WebSocket la juge par ses
