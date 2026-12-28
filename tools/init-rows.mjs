@@ -8,7 +8,8 @@
 // row that covers the most of them, a client alone not yet served counting half a pair less, the
 // first in the input's order on a tie. A client alone is served when each of its transports is held,
 // on its contract, by a row that holds a server; a set that leaves one unserved is refused. Each row
-// then takes the step that lands it, from the input's `steps`.
+// takes the step that lands it, from the input's `steps`. Required rows outside the draw come
+// after it, so a shape that pairwise coverage does not demand keeps the numbers of the drawn rows.
 //
 //   node tools/init-rows.mjs           writes the rows drawn into tools/init-rows.json
 //   node tools/init-rows.mjs --check   exits 1 where the committed rows are not the ones drawn
@@ -229,6 +230,22 @@ export const draw = (input) => {
       left.delete(key);
     }
     picked.push(rowOf(best, input));
+  }
+
+  for (const required of input.required ?? []) {
+    const row = rowOf(required, input);
+    const broken = brokenOf(row, input);
+
+    if (broken.length > 0) {
+      throw new Error(`a required row breaks ${broken.join('; ')}`);
+    }
+    if (
+      !picked.some((each) => {
+        return isDeepStrictEqual(each, row);
+      })
+    ) {
+      picked.push(row);
+    }
   }
 
   const unserved = picked.findIndex((row) => {

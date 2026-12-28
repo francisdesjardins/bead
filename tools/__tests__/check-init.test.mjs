@@ -152,8 +152,8 @@ describe('the rows', () => {
 
   test('refuses a row unknown, and a row whose step has not landed', () => {
     assert.throws(() => {
-      return selectedOf(INPUT, [14]);
-    }, /tools\/init-rows\.json holds no row 14/u);
+      return selectedOf(INPUT, [15]);
+    }, /tools\/init-rows\.json holds no row 15/u);
     assert.throws(() => {
       return selectedOf(STEP_4, [1, 12]);
     }, /row 12 lands at step 5; the rows landed are step 4's and those before/u);

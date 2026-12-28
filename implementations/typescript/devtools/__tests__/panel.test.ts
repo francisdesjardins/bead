@@ -15,7 +15,7 @@ import {
 import type { ActivityRecord, BackgroundMessage } from '../messages';
 import type { ILog } from '../model/log';
 import { assertBuilt, EXTENSION } from './fixtures';
-import { IDS, REFUSED_INVALID, T0, TRAFFIC, TRAFFIC_HEARD_LATE } from './traffic';
+import { IDS, PEER_FAILURE, REFUSED_INVALID, T0, TRAFFIC, TRAFFIC_HEARD_LATE } from './traffic';
 
 // interfaces
 
@@ -1704,6 +1704,18 @@ test.describe('the panel', () => {
     await rowOf(page, 'counter').click();
     await page.click('[data-detail="diff"]');
     await expect(page.locator('#detail .diff .added').first()).toHaveText('+   "value": 47');
+  });
+
+  test('shows a peer failure and its call without raw formatting controls', async ({ page }) => {
+    await openWithTraffic(page);
+    await deliver(page, { dropped: 0, records: [...PEER_FAILURE], type: 'records' });
+
+    const row = rowOf(page, String.raw`check\u202e\u2066\ntext`);
+    await expect(row).toHaveAttribute('title', /on link\\u202e\\u2066\\nend/u);
+    await row.click();
+    await expect(page.locator('#detail .outcome-box')).toContainText(
+      String.raw`first\u202e\u2066\nsecond`
+    );
   });
 
   test("tables the violations of a call its client's validates refused before it went, wide and narrow", async ({

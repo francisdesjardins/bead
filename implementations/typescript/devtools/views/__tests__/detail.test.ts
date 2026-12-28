@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { build } from 'esbuild';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { REFUSED_INVALID, TRAFFIC } from '../../__tests__/traffic';
+import { PEER_FAILURE, REFUSED_INVALID, TRAFFIC } from '../../__tests__/traffic';
 import { createCallBook } from '../../model/calls';
 import type { detailOf } from '../detail';
 
@@ -20,7 +20,7 @@ let styles = '';
 
 const book = createCallBook();
 
-for (const record of [...TRAFFIC, ...REFUSED_INVALID]) {
+for (const record of [...TRAFFIC, ...REFUSED_INVALID, ...PEER_FAILURE]) {
   book.take(record);
 }
 
@@ -182,7 +182,16 @@ test.describe('detailOf', () => {
     ]);
   });
 
-  test('keeps the raw text of a detail of another form, as it reads', async ({ page }) => {
+  test('escapes a failure detail and connection handle in Overview', async ({ page }) => {
+    await drawOverview(page, { name: 'check\u202e\u2066\ntext' });
+
+    await expect(page.locator('#detail .outcome-box')).toContainText(
+      String.raw`first\u202e\u2066\nsecond`
+    );
+    await expect(page.locator('#detail')).toContainText(String.raw`link\u202e\u2066\nend`);
+  });
+
+  test('shows the text of a detail of another form', async ({ page }) => {
     await drawOverview(page, { name: 'submit text' });
 
     await expect(page.locator('#detail table.violations')).toHaveCount(0);
