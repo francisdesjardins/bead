@@ -2677,6 +2677,52 @@ public sealed class BrokerParticipantTests
         Assert.Equal(["a message to the inbox of client is no parcel: 1 byte, under a parcel's 28"], heard);
     }
 
+    // debugging 13.6
+    [Fact]
+    public async Task Tells_what_a_debug_listener_throws_by_its_own_error_alone_and_what_it_reports_by_its_servers_transport_after_it()
+    {
+        await using var pair = await BrokerPair.Of();
+        var tester = pair.Broker.Adapter(new MemoryBrokerAdapterOptions { Id = "tester" });
+        var heard = new ConcurrentQueue<string>();
+        var thrown = 0;
+
+        pair.Server.Error += (reason, _) =>
+        {
+            heard.Enqueue($"server: {reason.Message}");
+        };
+        pair.ServerParticipant.Error += (reason) =>
+        {
+            heard.Enqueue($"participant: {reason.Message}");
+        };
+        pair.ServerParticipant.Debug += (_) =>
+        {
+            if (Interlocked.Exchange(ref thrown, 1) == 0)
+            {
+                throw new InvalidOperationException("a debug listener that throws");
+            }
+        };
+        await tester.Start();
+        await tester.Publish(new BrokerPublication { Topic = ["bead", "i", "server"], Payload = (byte[])[0xB1] });
+        await BrokerPair.Until(
+            () =>
+            {
+                return heard.Any((line) =>
+                {
+                    return line.StartsWith("server: a message", StringComparison.Ordinal);
+                });
+            },
+            "its report, by its server's transport");
+        await pair.Scheduler.WhenIdle();
+
+        Assert.Equal(
+            [
+                "participant: a debug listener that throws",
+                "participant: a message to the inbox of server is no parcel: 1 byte, under a parcel's 28",
+                "server: a message to the inbox of server is no parcel: 1 byte, under a parcel's 28",
+            ],
+            heard);
+    }
+
     // spec 15.12.17, 15.23.5
     [Fact]
     public async Task Holds_what_comes_for_a_paused_connection_in_order_and_loses_it_alone_past_maximumHeldEnvelopeBytes()
@@ -5268,6 +5314,82 @@ public sealed class BrokerParticipantTests
                 Topic = ["bead", "i", "ada"],
                 Payload = BrokerParcels.Write(fields with { Opener = _pair.Opener, Acceptor = _pair.Acceptor, Sequence = isReset ? 0 : _sequence }),
             });
+        }
+    }
+
+    // spec 15.22
+    [Theory]
+    [InlineData(100, 1)]
+    [InlineData(1_800, 2)]
+    [InlineData(9_000, 13)]
+    public async Task Gives_every_part_of_an_authentication_the_life_of_a_credential_and_none_to_a_call_that_carries_none(int size, int parts)
+    {
+        var broker = new MemoryBroker(new MemoryBrokerOptions { MaximumMessageBytes = 1_024 });
+        var recording = new RecordingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "client" }));
+        await using var participant = new BrokerParticipant(recording, new BrokerParticipantOptions { Heartbeat = TimeSpan.FromSeconds(30) });
+        await using var serving = new BrokerParticipant(
+            broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }),
+            new BrokerParticipantOptions { Heartbeat = TimeSpan.FromSeconds(30) });
+        var transport = serving.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var limits = new RouterLimits { ChunkBytes = 2_048 };
+        var verified = 0;
+        await using var server = new Server<string>(transport, new ServerOptions
+        {
+            Limits = limits,
+            Credentials = new Credentials
+            {
+                Audiences = ["api"],
+                VerifyAccessToken = (token, _) =>
+                {
+                    Volatile.Write(ref verified, token.Length);
+                    return ValueTask.FromResult<System.Text.Json.JsonElement?>(
+                        System.Text.Json.JsonSerializer.SerializeToElement(new
+                        {
+                            aud = "api",
+                            exp = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 600,
+                            iss = "https://issuer.example",
+                            sub = "ada",
+                        }));
+                },
+            },
+        });
+        var procedure = GreeterProcedures.Login;
+        var service = new ServiceServer<GreeterProcedures>([procedure]);
+        service.On(procedure, (request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+        service.Offer(server);
+        await transport.Start();
+
+        await using var client = new Client<BrokerTransportClient>(participant.Client(), new ClientOptions
+        {
+            Limits = limits,
+            AccessToken = (_) =>
+            {
+                return ValueTask.FromResult<string?>(new string('a', size));
+            },
+        });
+        await client.Transport.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+
+        var request = new ServiceClient<GreeterProcedures>([procedure], client).RequesterOf(procedure);
+        var before = DataLives().Count;
+        Assert.Equal("x", await request("x").WaitAsync(BrokerPair.Patience, Cancelled));
+        Assert.Equal(size, Volatile.Read(ref verified));
+        var measured = DataLives();
+        Assert.Equal(Enumerable.Repeat<TimeSpan?>(TimeSpan.FromSeconds(60), parts).Append(null), measured.Skip(before));
+
+        Assert.Equal("x", await request("x", new RequestOptions { Credential = Credential.None }).WaitAsync(BrokerPair.Patience, Cancelled));
+        Assert.Equal([null], DataLives().Skip(measured.Count));
+
+        List<TimeSpan?> DataLives()
+        {
+            return [.. recording.Publications.Zip(recording.Lives)
+                .Where((pair) =>
+                {
+                    return BrokerParcels.Read(pair.First.Payload).Parcel is { Kind: BrokerParcelKinds.Data };
+                })
+                .Select((pair) => { return pair.Second.ExpiresAfter; })];
         }
     }
 

@@ -98,12 +98,12 @@ public sealed record Credentials
     public IReadOnlyList<JwtKey> Keys { get; init; } = [];
 
     /// <summary>
-    /// The audience a <see cref="CredentialScheme.Jwt"/>'s <c>aud</c> names, the receiver's: given
+    /// The audiences a <see cref="CredentialScheme.Jwt"/>'s <c>aud</c> names one of, the receiver's: given
     /// with keys or a key set, or they are an <see cref="ArgumentException"/> as the side is built,
     /// whatever its relay does; a relay that verifies holds a token it forwards to its destinations'
     /// audiences instead (spec 13.8, 14.3).
     /// </summary>
-    public string? Audience { get; init; }
+    public IReadOnlyList<string> Audiences { get; init; } = [];
 
     /// <summary>
     /// The key set, asked for an issuer it names once a minute at most: for a token of that issuer
@@ -124,6 +124,12 @@ public sealed record Credentials
     /// call, PROCEDURE_FAILED, and is reported.
     /// </summary>
     public Func<string, CancellationToken, ValueTask<ElsewhereSession?>>? Verify { get; init; }
+
+    /// <summary>
+    /// Verifies an access token (spec 13.11): it settles with its claims, or with none when the token
+    /// does not hold.
+    /// </summary>
+    public Func<string, CancellationToken, ValueTask<JsonElement?>>? VerifyAccessToken { get; init; }
 
     /// <summary>Whether they take a <see cref="CredentialScheme.Jwt"/>: keys, or a key set.</summary>
     internal bool TakesJwt

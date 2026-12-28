@@ -19,6 +19,13 @@ import type {
  * socket; its `listening` and its `error` are what the test scripts, as `ws` forwards them.
  */
 
+interface IFakeWebSocketServerEvents {
+  connection: [socket: IServerSocketLike, request: IIncomingMessageLike];
+  error: [error: Error];
+  listening: [];
+  wsClientError: [error: Error, socket: object, request: IIncomingMessageLike];
+}
+
 export interface IFakeSocket extends IServerSocketLike {
   closeCodes: number[];
   /** What the peer sends, or does: `message`, `pong`, `close`. */
@@ -91,7 +98,7 @@ export const createFakeWebSocketServer = (options?: {
   address?: { address: string; port: number } | string | null;
 }) => {
   // each instance keeps the options it was built with
-  const instances: (EventEmitter & {
+  const instances: (EventEmitter<IFakeWebSocketServerEvents> & {
     closeCount: number;
     listened: unknown[] | undefined;
     options: unknown;
@@ -104,7 +111,7 @@ export const createFakeWebSocketServer = (options?: {
   // a function rather than an arrow, since the transport calls it with `new`; it forwards the
   // `error` of the server it is given, as `ws` does, its `listening` the test's to tell
   const FakeWebSocketServer = function (serverOptions: unknown) {
-    const emitter = Object.assign(new EventEmitter(), {
+    const emitter = Object.assign(new EventEmitter<IFakeWebSocketServerEvents>(), {
       closeCount: 0,
       listened: undefined as unknown[] | undefined,
       options: serverOptions,

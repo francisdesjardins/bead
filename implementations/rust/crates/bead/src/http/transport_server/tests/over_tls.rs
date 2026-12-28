@@ -1248,6 +1248,7 @@ async fn serves_http_2_and_http_1_1_on_one_port_a_call_over_each_and_closes_its_
                     credential: None,
                     address: None,
                     port: None,
+                    is_credential: false,
                     may_overtake: false,
                     is_text: false,
                 },
@@ -2001,6 +2002,7 @@ async fn answered(started: &Started, ask: &Ask) {
     .unwrap();
 
     let message = TransportMessage {
+        is_credential: false,
         data: Bytes::from(envelope_of(RESULT, (1, ask.extra))),
         credential: None,
         address: None,
@@ -2202,6 +2204,7 @@ async fn request_heard(
 // `envelope` sent to `ask`'s connection, its send's outcome to come
 fn send_of(started: &Started, (ask, envelope): (&Ask, Vec<u8>)) -> JoinHandle<bool> {
     let message = TransportMessage {
+        is_credential: false,
         data: Bytes::from(envelope),
         credential: None,
         address: None,

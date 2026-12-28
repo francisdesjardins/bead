@@ -56,10 +56,10 @@ public sealed class EnvelopeFuzzTests
     [Fact]
     public void Finds_the_vectors_bytes()
     {
-        Assert.Equal(290, Seeds.Count);
+        Assert.Equal(314, Seeds.Count);
 
         // * the seeds in their order, as every side holds them
-        Assert.Equal("3d82fb389ccb4a85237fc33362fc33c805d158fe1fef3108ec921c06acdcb862", Mutations.DigestOf(Seeds));
+        Assert.Equal("b16861a617cf0db45051b8e1cff4b662d17c432ad0cbd118f6c87adcc4825644", Mutations.DigestOf(Seeds));
     }
 
     /// <summary>The generator draws what the other sides' draw for a seed, so a seed replays alike on every side.</summary>
@@ -74,7 +74,7 @@ public sealed class EnvelopeFuzzTests
         }));
 
         // * the first eight inputs of a seed of 1, as every side draws them
-        Assert.Equal("76eaf1d7aa6dce8a329846b6e856d74ac037820bbac8207b8f890021de6562de", Mutations.DigestOf(Mutations.FirstInputs(Seeds, (8, 1))));
+        Assert.Equal("cf4d330462722e34c85c86c6a6ec33f02161c1aaa39c04970c93071079ef989c", Mutations.DigestOf(Mutations.FirstInputs(Seeds, (8, 1))));
     }
 
     /// <summary>The readers return or refuse with a failure for every mutation of a vector.</summary>

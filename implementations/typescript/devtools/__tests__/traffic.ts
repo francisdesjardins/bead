@@ -548,3 +548,12 @@ export const REFUSED_INVALID: readonly ActivityRecord[] = Object.freeze(
     ];
   })
 );
+
+/** The traffic from the counter's first notification on, as a panel opened or cleared then hears it. */
+export const TRAFFIC_HEARD_LATE: readonly ActivityRecord[] = Object.freeze(
+  TRAFFIC.slice(
+    TRAFFIC.findIndex((record) => {
+      return record.kind === 'envelope' && record.header['kind'] === EnvelopeKind.NOTIFICATION;
+    })
+  )
+);

@@ -2,6 +2,10 @@
 
 import { expect, test } from '@playwright/test';
 import type { Packet } from 'mqtt-packet';
+import { createClient } from '../../client';
+import { createServer } from '../../server';
+import { CredentialScheme } from '../../envelope/constants';
+import { PAYLOAD_CODECS } from '../../envelope/payloads';
 import { hexadecimalOf } from '../../router/__tests__/expected-envelope';
 import {
   encodeParcel,
@@ -2197,6 +2201,47 @@ test.describe('broker participant', () => {
     await participant.stop();
   });
 
+  // debugging 13.6
+  test("tells what a debug listener throws by its own error alone, and what it reports by its server's transport after it", async () => {
+    const broker = createMemoryBroker();
+    const peer = await peerOf(broker, { id: 'peer', isServing: false });
+    const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
+    const heard: string[] = [];
+    const server = participant.server({ names: ['interop'] });
+
+    server.on('error', ({ message }) => {
+      heard.push(`server: ${message}`);
+    });
+    participant.on('error', ({ message }) => {
+      heard.push(`participant: ${message}`);
+    });
+    let hasThrown = false;
+
+    participant.on('debug', () => {
+      if (!hasThrown) {
+        hasThrown = true;
+        throw new Error('a debug listener that throws');
+      }
+    });
+    await server.start();
+    await peer.adapter.publish({ payload: Uint8Array.of(0xb1), topic: ['bead', 'i', 'ada'] });
+    await expect
+      .poll(() => {
+        return heard.some((line) => {
+          return line.startsWith('server: a message');
+        });
+      })
+      .toBe(true);
+    await server.stop();
+    await participant.stop();
+
+    expect(heard).toEqual([
+      'participant: a debug listener that throws',
+      "participant: a message to the inbox of ada is no parcel: 1 byte, under a parcel's 28",
+      "server: a message to the inbox of ada is no parcel: 1 byte, under a parcel's 28",
+    ]);
+  });
+
   test('lets a listener go, fails a connect awaiting its answer as it stops, and stops once', async () => {
     const broker = createMemoryBroker();
     const silent = await peerOf(broker, { id: 'silent', isServing: true });
@@ -4280,6 +4325,85 @@ test.describe('broker participant', () => {
     expect(verdicts).toEqual(['no-parcel']);
 
     await participant.stop();
+  });
+
+  test('gives every part of an authentication the life of a credential, and none to a call that carries none (spec 15.22)', async () => {
+    const procedure = { serviceId: 1, serviceRevision: 1, procedureId: 2, procedureName: 'echo' };
+    const limits = { chunkBytes: 2_048 };
+    for (const [size, parts] of [
+      [100, 1],
+      [1_800, 2],
+      [9_000, 13],
+    ] as const) {
+      const broker = createMemoryBroker({ maximumMessageBytes: 1_024 });
+      const adapter = broker.adapter({ id: 'client' });
+      const lives: (number | undefined)[] = [];
+      const recording = Object.assign(Object.create(adapter) as IBrokerAdapter, {
+        publish: (publication: Parameters<IBrokerAdapter['publish']>[0]) => {
+          const read = readParcel(publication.payload);
+          if ('parcel' in read && read.parcel.kind === ParcelKind.DATA) {
+            lives.push(publication.expiresAfter);
+          }
+
+          return adapter.publish(publication);
+        },
+      });
+      await using participant = createBrokerParticipant({ adapter: recording, heartbeat: 30_000 });
+      await using serving = createBrokerParticipant({
+        adapter: broker.adapter({ id: 'server' }),
+        heartbeat: 30_000,
+      });
+      const transport = serving.server({ names: ['interop'] });
+      let verified = 0;
+      await using server = createServer(
+        { transport },
+        {
+          limits,
+          credentials: {
+            audiences: ['api'],
+            verifyAccessToken: (token) => {
+              verified = token.length;
+
+              return {
+                aud: 'api',
+                exp: Date.now() / 1000 + 600,
+                iss: 'https://issuer.example',
+                sub: 'ada',
+              };
+            },
+          },
+        }
+      );
+      await using client = createClient(
+        { transport: participant.client() },
+        {
+          limits,
+          accessToken: () => {
+            return 'a'.repeat(size);
+          },
+        }
+      );
+      server.services.getRequestResolver(procedure, { serializer: PAYLOAD_CODECS.raw })(
+        (request, response) => {
+          return response(request.payload);
+        }
+      );
+      await transport.start();
+      await client.connect({ server: 'interop' });
+      lives.length = 0;
+
+      const request = client.services.getRequest(procedure, { serializer: PAYLOAD_CODECS.raw });
+      const input = Uint8Array.of(42);
+      await expect(request(input)).resolves.toEqual(input);
+      expect(verified).toBe(size);
+      expect(lives).toEqual([...Array<number>(parts).fill(60_000), undefined]);
+
+      lives.length = 0;
+      await expect(
+        request(input, { credential: { scheme: CredentialScheme.NONE } })
+      ).resolves.toEqual(input);
+      expect(lives).toEqual([undefined]);
+    }
   });
 
   test('gives no life to a publication of an adapter that offers none', async () => {

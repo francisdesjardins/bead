@@ -334,10 +334,10 @@ describe('the seeds', () => {
     const vectors = hexUnder(specOf('vectors.json'), ['bytes', 'record']);
 
     // * the count and the digest every side's envelope fuzz test asserts of its seeds
-    assert.equal(vectors.length, 290);
+    assert.equal(vectors.length, 314);
     assert.equal(
       digestOf(inSeedOrder(vectors)),
-      '3d82fb389ccb4a85237fc33362fc33c805d158fe1fef3108ec921c06acdcb862'
+      'b16861a617cf0db45051b8e1cff4b662d17c432ad0cbd118f6c87adcc4825644'
     );
     assert.deepEqual(SEEDS.envelope.slice(0, vectors.length), vectors);
   });

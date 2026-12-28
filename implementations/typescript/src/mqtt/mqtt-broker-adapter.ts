@@ -65,6 +65,7 @@ import {
   loopbackSentenceOf,
   raceLoopback,
 } from '../net/loopbacks';
+import type { Listened } from '../runtime/listened';
 import { noop } from '../runtime/noop';
 import {
   holdsUserInformation,
@@ -630,8 +631,16 @@ interface INetLike {
   isIP(host: string): number;
 }
 
+/** What a stream of MQTT.js's tells that the adapter hears: its types take any event name. */
+interface IStreamEvents {
+  end: [];
+  error: [error: Error];
+}
+
 interface ITlsConnectLike {
-  connect(options: object): IStream & { readonly authorized: boolean };
+  connect(
+    options: object
+  ): Listened<IStream & { readonly authorized: boolean }, IStreamEvents & { secureConnect: [] }>;
 }
 
 /** The URL's destination and WebSocket target, read before MQTT.js builds its link. */
@@ -2029,12 +2038,14 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         }
 
         // MQTT.js forwards only selected stream errors to its client.
-        client.stream.on('error', (error: Error) => {
+        const stream: Listened<IStream, IStreamEvents> = client.stream;
+
+        stream.on('error', (error) => {
           lastError = error;
         });
         // ! its broker's end as it is read: MQTT.js tells it by its stream's `close`, which waits for
         // that stream's own writes, and its broker may never read them
-        client.stream.once('end', () => {
+        stream.once('end', () => {
           if (held.isRetired) {
             cutShort(held);
           } else if (held.isLinked || held.ending !== undefined) {
@@ -2241,18 +2252,8 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         }) ?? 0
       );
     },
-    off: (
-      event: 'down' | 'message',
-      listener: ((down: IBrokerDown) => void) | ((message: IBrokerMessage) => void)
-    ) => {
-      emitter.off(event, listener as never);
-    },
-    on: (
-      event: 'down' | 'message',
-      listener: ((down: IBrokerDown) => void) | ((message: IBrokerMessage) => void)
-    ) => {
-      emitter.on(event, listener as never);
-    },
+    off: emitter.off,
+    on: emitter.on,
     publish: (publication: IBrokerPublication) => {
       const { expiresAfter, payload, signal, topic } = publication;
 

@@ -832,9 +832,9 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
                 (_router, dependencies),
                 (async (payload, call) =>
                 {
-                    // resolved as a request's, from the registration's own: no credential, no connection
+                    // resolved as a request's, from the registration's own: no connection
                     var options = _requester.OptionsOf(call.Options is { } asked
-                        ? new RequestOptions { CancellationToken = asked.CancellationToken, DestinationId = asked.DestinationId, Timeout = asked.Timeout }
+                        ? new RequestOptions { CancellationToken = asked.CancellationToken, Credential = asked.Credential, DestinationId = asked.DestinationId, Timeout = asked.Timeout }
                         : null);
 
                     return await _requester.CallOf(payload, (procedure, dependencies.Serializer, options, (DebugType.Request, call.Subscribes, series)));

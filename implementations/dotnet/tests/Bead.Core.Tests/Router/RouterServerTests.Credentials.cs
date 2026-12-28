@@ -33,7 +33,7 @@ public sealed partial class RouterServerTests
     // the roles of a token that names one
     private static readonly string[] Admin = ["admin"];
 
-    private static readonly SessionIdentifier Grace = new() { Scheme = CredentialScheme.Jwt, Issuer = Issuer, Sub = "grace" };
+    private static readonly SessionIdentifier Grace = new() { Issuer = Issuer, Sub = "grace" };
 
     // an HS256 key of 32 bytes, and its JWK, which names it by the kid "first"
     private static readonly byte[] Secret = [.. Enumerable.Repeat((byte)1, 32)];
@@ -86,7 +86,7 @@ public sealed partial class RouterServerTests
         {
             Credentials = new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 KeySet = new JwtKeySet
                 {
                     Issuers = [Issuer],
@@ -212,7 +212,7 @@ public sealed partial class RouterServerTests
     private async Task ReachedAtKeep()
     {
         var now = _time.GetUtcNow().ToUnixTimeMilliseconds();
-        var identifier = new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "ada" };
+        var identifier = new SessionIdentifier { Id = "ada" };
 
         Start(new RouterServerOptions
         {
@@ -491,7 +491,7 @@ public sealed partial class RouterServerTests
                 new Subscriber
                 {
                     ConnectionHandle = First,
-                    Session = new CallSession { Data = "ada's", End = end, Identifier = new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "ada" } },
+                    Session = new CallSession { Data = "ada's", End = end, Identifier = new SessionIdentifier { Id = "ada" } },
                 },
             ],
             seen);
@@ -702,7 +702,7 @@ public sealed partial class RouterServerTests
                 new CallSession
                 {
                     End = reading.EndOf(480),
-                    Identifier = new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "ada" },
+                    Identifier = new SessionIdentifier { Id = "ada" },
                 },
             ],
             await reading.SessionsRead(News));
@@ -846,7 +846,7 @@ public sealed partial class RouterServerTests
 
         Start(new RouterServerOptions
         {
-            Credentials = new Credentials { Audience = Audience, Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
+            Credentials = new Credentials { Audiences = [Audience], Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
         });
         _transport.Open(First);
 
@@ -911,7 +911,7 @@ public sealed partial class RouterServerTests
     [Fact]
     public async Task Holds_one_subscription_a_procedure_per_session_of_a_connection_its_connection_s_and_each_credential_s_each_notified_alone_and_ends_a_credential_s_by_its_identifier()
     {
-        var bob = new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "bob" };
+        var bob = new SessionIdentifier { Id = "bob" };
 
         StartVerifying((carried, _) =>
         {
@@ -1122,12 +1122,12 @@ public sealed partial class RouterServerTests
         await Settle();
         SentSince();
 
-        await Router.EndSession(new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "ada" }).WaitAsync(Patience, Cancelled);
+        await Router.EndSession(new SessionIdentifier { Id = "ada" }).WaitAsync(Patience, Cancelled);
         await Settle();
         Assert.Equal(["first failure 1 SessionRequired", "second failure 1 SessionRequired"], SentSince().Order(StringComparer.Ordinal));
 
         // an identifier none keeps ends nothing; what was kept ends no more at its end
-        await Router.EndSession(new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "cyd" }).WaitAsync(Patience, Cancelled);
+        await Router.EndSession(new SessionIdentifier { Id = "cyd" }).WaitAsync(Patience, Cancelled);
         await AdvanceBy(1_000);
         Assert.Equal(["first failure 3 SessionRequired"], SentSince());
         Assert.Empty(Reported());
@@ -1417,7 +1417,7 @@ public sealed partial class RouterServerTests
         var small = RouterLimits.Default with { ChunkBytes = 512, MaximumEnvelopeBytes = 1_024 };
         var keys = new Credentials
         {
-            Audience = "bead-interop",
+            Audiences = ["bead-interop"],
             KeySet = new JwtKeySet
             {
                 Issuers = ["https://keys.example"],
@@ -1490,6 +1490,428 @@ public sealed partial class RouterServerTests
         }
     }
 
+    // spec 13.13.3
+    [Fact]
+    public async Task Ends_an_authentications_subscriptions_at_a_sooner_end_whose_timer_its_clock_refuses()
+    {
+        var clock = new RefusingSoonerEnd(_time);
+        var exp = clock.GetUtcNow().ToUnixTimeSeconds();
+
+        Start(new RouterServerOptions
+        {
+            Clock = clock,
+            Credentials = new Credentials
+            {
+                Audiences = [Audience],
+                VerifyAccessToken = (token, _) =>
+                {
+                    return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
+                    {
+                        aud = Audience,
+                        exp = exp + (token == "initial" ? 600 : 60),
+                        iss = Issuer,
+                        sub = "ada",
+                    }));
+                },
+            },
+        });
+        var notify = NotifierOf((_, response) =>
+        {
+            return response.Answer("ok");
+        });
+        _transport.Open(First);
+
+        Deliver(First, AuthenticationOf(1, "initial"));
+        await Settle();
+        Assert.IsType<ResultHeader>(Assert.Single(_transport.Sent).Envelope.Header);
+        SentSince();
+        Deliver(First, SubscribingOf(3));
+        await Settle();
+        Assert.Equal(["first result 3 ok"], SentSince());
+
+        Deliver(First, AuthenticationOf(5, "shorter"));
+        await Settle();
+        Assert.Contains("first failure 3 SessionRequired", SentSince());
+        Assert.Equal(0, (await Router.Gauges()).Counts["authenticatedSessions"]);
+
+        await notify.Notify("later");
+        Assert.Empty(SentSince());
+    }
+
+    private sealed class RefusingSoonerEnd(FakeTimeProvider time) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow()
+        {
+            return time.GetUtcNow();
+        }
+
+        public override long GetTimestamp()
+        {
+            return time.GetTimestamp();
+        }
+
+        public override long TimestampFrequency
+        {
+            get
+            {
+                return time.TimestampFrequency;
+            }
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (dueTime == TimeSpan.FromMinutes(1))
+            {
+                throw new InvalidOperationException("the clock refuses the sooner end");
+            }
+
+            return time.CreateTimer(callback, state, dueTime, period);
+        }
+    }
+
+
+    [Fact]
+    public async Task Counts_the_sessions_its_connections_authenticated_apart_from_those_a_call_s_own_credential_opened()
+    {
+        var now = _time.GetUtcNow();
+        Start(new RouterServerOptions
+        {
+            Credentials = new Credentials
+            {
+                Audiences = [Audience],
+                Verify = (carried, _) =>
+                {
+                    return ValueTask.FromResult<ElsewhereSession?>(new ElsewhereSession
+                    {
+                        Data = new { sub = carried },
+                        End = now.ToUnixTimeMilliseconds() + 300_000,
+                        Id = carried,
+                    });
+                },
+                VerifyAccessToken = (token, _) =>
+                {
+                    var claims = new Dictionary<string, object>
+                    {
+                        ["aud"] = Audience,
+                        ["exp"] = now.ToUnixTimeSeconds() + 600,
+                        ["iss"] = Issuer,
+                        ["sub"] = "ada",
+                    };
+                    if (token == "sid")
+                    {
+                        claims.Add("sid", "one");
+                    }
+
+                    return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(claims));
+                },
+            },
+        });
+        var notify = NotifierOf((_, response) =>
+        {
+            return response.Answer("ok");
+        });
+        _transport.Open(First);
+        _transport.Open(Second);
+        Deliver(First, AuthenticationOf(1, "sid"));
+        Deliver(Second, AuthenticationOf(1, "sub"));
+        await Settle();
+        Assert.Equal(2, (await Router.Gauges()).Counts["authenticatedSessions"]);
+        SentSince();
+        Deliver(First, SubscribingOf(3));
+        _transport.Carrying(First, (EnvelopeCodec.WriteEnvelope(Presenting(SubscribingOf(5), Credential.Elsewhere())), "ada"));
+        await Settle();
+        Assert.Equal(["first result 3 ok", "first result 5 ok"], SentSince());
+        var counts = await SessionCounts();
+        Assert.Equal([2, 1, 1], counts);
+
+        await Router.EndSession(new SessionIdentifier { Issuer = Issuer, Sub = "ada" });
+        await Settle();
+        counts = await SessionCounts();
+        Assert.Equal([0, 1, 1], counts);
+        Assert.Equal(["first failure 3 SessionRequired"], SentSince());
+        await notify.Notify("still subscribed");
+        await Settle();
+        Assert.Equal(["first notification 5 still subscribed"], SentSince());
+
+        await Router.EndSession(new SessionIdentifier { Id = "ada" });
+        await Settle();
+        Assert.Equal(["first failure 5 SessionRequired"], SentSince());
+        counts = await SessionCounts();
+        Assert.Equal([0, 0, 0], counts);
+
+        async Task<long[]> SessionCounts()
+        {
+            var gauges = (await Router.Gauges()).Counts;
+
+            return [gauges["authenticatedSessions"], gauges["credentialSessions"], gauges["timedCredentialSessions"]];
+        }
+    }
+
+
+    // spec 13.10
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Keeps_an_application_s_own_session_to_the_later_end_whatever_identifier_it_gives(bool identifiesByIssuer)
+    {
+        var now = _time.GetUtcNow().ToUnixTimeMilliseconds();
+        var identifier = identifiesByIssuer
+            ? new SessionIdentifier { Issuer = Issuer, Sub = "ada" }
+            : new SessionIdentifier { Id = "ada" };
+
+        Start(new RouterServerOptions
+        {
+            SessionOf = (request, _) =>
+            {
+                return ValueTask.FromResult<CallSession?>(new CallSession
+                {
+                    End = now + (request.Header.CallId == 3 ? 10_000 : 5_000),
+                    Identifier = identifier,
+                });
+            },
+        });
+        _transport.Open(First);
+        foreach (var (callId, procedure) in new[] { (1u, News), (3u, Other) })
+        {
+            NotifierOf((_, response) =>
+            {
+                return response.Answer("registered");
+            }, procedure);
+            Deliver(First, SubscribingOf(callId, procedure: procedure));
+            await Settle();
+            Assert.Equal([$"first result {callId} registered"], SentSince());
+        }
+
+        await AdvanceBy(9_999);
+        Assert.Empty(SentSince());
+        await AdvanceBy(1);
+        Assert.Equal(["first failure 1 SessionRequired", "first failure 3 SessionRequired"], SentSince().Order(StringComparer.Ordinal));
+        await AdvanceBy(4_000);
+        Assert.Empty(SentSince());
+    }
+
+
+    // spec 13.11
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Gives_a_Bearer_credential_to_verifyAccessToken_and_any_other_to_verify_and_no_payload_to_verify(bool hasAccessVerifier)
+    {
+        var checkedTokens = new List<string>();
+        var expires = _time.GetUtcNow().ToUnixTimeSeconds() + 600;
+        Start(new RouterServerOptions
+        {
+            Credentials = new Credentials
+            {
+                Audiences = [Audience],
+                Verify = (carried, _) =>
+                {
+                    checkedTokens.Add($"elsewhere {carried}");
+
+                    return ValueTask.FromResult<ElsewhereSession?>(new ElsewhereSession { Id = "ada" });
+                },
+                VerifyAccessToken = hasAccessVerifier
+                    ? (token, _) =>
+                    {
+                        checkedTokens.Add($"access {token}");
+
+                        return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
+                        {
+                            aud = Audience,
+                            exp = expires,
+                            iss = Issuer,
+                            sub = "ada",
+                        }));
+                    }
+                : null,
+            },
+        });
+        EchoOf((request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+        _transport.Open(First);
+
+        foreach (var (callId, carried) in new[] { (1u, "bEaReR here"), (3u, "Interop other") })
+        {
+            var request = Presenting(RequestOf(callId, payload: "body"), Credential.Elsewhere());
+
+            _transport.Carrying(First, (EnvelopeCodec.WriteEnvelope(request), carried));
+            await Settle();
+            Assert.Equal([$"first result {callId} body"], SentSince());
+        }
+        if (!hasAccessVerifier)
+        {
+            Deliver(First, AuthenticationOf(5, "in-body"));
+            await Settle();
+            Assert.Equal(["first failure 5 ServiceUnknown"], SentSince());
+        }
+
+        Assert.Equal([hasAccessVerifier ? "access here" : "elsewhere bEaReR here", "elsewhere Interop other"], checkedTokens);
+    }
+
+
+    // spec 13.13.5
+    [Theory]
+    [InlineData("sid")]
+    [InlineData("sub")]
+    [InlineData("issuer")]
+    public async Task Ends_with_a_connection_s_session_what_was_subscribed_before_it_authenticated_paced_or_in_flight(string by)
+    {
+        var exp = _time.GetUtcNow().ToUnixTimeSeconds() + 600;
+        Start(new RouterServerOptions
+        {
+            Credentials = new Credentials
+            {
+                Audiences = [Audience],
+                VerifyAccessToken = (_, _) =>
+                {
+                    return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
+                    {
+                        aud = Audience,
+                        exp,
+                        iss = Issuer,
+                        sid = "one",
+                        sub = "ada",
+                    }));
+                },
+            },
+        });
+        var resolver = NotifierOf(async (request, response) =>
+        {
+            await response.RegisterNotification();
+            if (request.Payload == "hold")
+            {
+                await _released.Task;
+            }
+
+            await response.Answer("ok");
+        });
+        _transport.Open(First);
+        _transport.Open(Second);
+        Deliver(First, PacedOf(1));
+        Deliver(Second, SubscribingOf(3, "hold"));
+        Deliver(Second, SubscribingOf(5));
+        await Settle();
+        Assert.Equal(["first result 1 ok", "second result 5 ok"], SentSince());
+        foreach (var word in new[] { "a", "b", "c" })
+        {
+            await resolver.Notify(word, new NotifyOptions
+            {
+                Filter = (subscriber) =>
+                {
+                    return subscriber.ConnectionHandle == First;
+                },
+            });
+        }
+        Assert.Equal(["first notification 1 a"], SentSince());
+        await HasPending(0);
+
+        Deliver(First, AuthenticationOf(7, "ada"));
+        Deliver(Second, AuthenticationOf(7, "ada"));
+        await Settle();
+        Assert.Equal(2, _transport.Sent.Count);
+        Assert.All(_transport.Sent, (entry) =>
+        {
+            Assert.IsType<ResultHeader>(entry.Envelope.Header);
+            Assert.Equal(7u, entry.Envelope.Header.CallId);
+        });
+        SentSince();
+        await HasPending(2);
+
+        await resolver.Notify("during", new NotifyOptions
+        {
+            Filter = (subscriber) =>
+            {
+                return subscriber.ConnectionHandle == Second && Authenticated(subscriber.Session);
+            },
+        });
+        Assert.Equal(["second notification 3 during"], SentSince());
+        Deliver(Second, CancelOf(3));
+        _released.SetResult();
+        await Settle();
+        await resolver.Notify("after", new NotifyOptions
+        {
+            Filter = (subscriber) =>
+            {
+                return Authenticated(subscriber.Session);
+            },
+        });
+        Assert.Equal(["second notification 5 after"], SentSince());
+        Deliver(First, PacedCreditOf(1, 4));
+        await Settle();
+        Assert.Equal(["first notification 1 b", "first notification 1 c", "first notification 1 after"], SentSince());
+        await AdvanceBy(4_000);
+        Assert.Empty(SentSince());
+
+        if (by == "issuer")
+        {
+            await Router.EndSessionsOf(Issuer);
+        }
+        else
+        {
+            await Router.EndSession(by == "sid"
+                ? new SessionIdentifier { Issuer = Issuer, Sid = "one" }
+                : new SessionIdentifier { Issuer = Issuer, Sub = "ada" });
+        }
+        await Settle();
+        Assert.Equal(["first failure 1 SessionRequired", "second failure 5 SessionRequired"], SentSince().Order(StringComparer.Ordinal));
+        await resolver.Notify("past end");
+        await AdvanceBy(4_000);
+        Assert.Empty(SentSince());
+
+        async Task HasPending(int authentications)
+        {
+            var counts = (await Router.Gauges()).Counts;
+            Assert.Equal(authentications, counts["authenticatedSessions"]);
+            Assert.Equal(2, counts["queuedNotifications"]);
+            Assert.Equal(1, counts["subscriptionsInFlight"]);
+            Assert.Equal(1, counts["subscriptionsWaiting"]);
+        }
+
+        static bool Authenticated(CallSession? session)
+        {
+            return session?.Data is JsonElement data && data.GetProperty("sub").GetString() == "ada";
+        }
+    }
+
+
+    // spec 9.2
+    [Fact]
+    public async Task Answers_ACCESS_DENIED_where_a_resolver_gives_SESSION_REQUIRED_to_a_call_that_presented_a_credential()
+    {
+        Start(new RouterServerOptions
+        {
+            SessionOf = (request, _) =>
+            {
+                return ValueTask.FromResult(CallSession.ConnectionSessionOf(request.Header.Credential, (Token, "leg A")));
+            },
+        });
+        var raw = Echo with { ProcedureId = 6, ProcedureName = "raw" };
+        var refusal = Failure.OfProtocol(ProtocolCode.SessionRequired, "sign in first");
+        EchoOf((_, response) =>
+        {
+            return response.Fail(refusal);
+        });
+        Router.RegisterResolver(new RawResolver(raw, (request) =>
+        {
+            return Router.Respond(RouterAnswer.OfFailure(refusal), new AnswerTarget(request.ConnectionHandle, request.Header));
+        }));
+        _transport.Open(First);
+
+        Deliver(First, RequestOf(1));
+        Deliver(First, Presenting(RequestOf(3), Token));
+        Deliver(First, Presenting(RequestOf(5, raw), Token));
+        await Settle();
+
+        var sent = _transport.Sent
+            .OrderBy((entry) => { return entry.Envelope.Header.CallId; })
+            .Select((entry) => { return (entry.Envelope.Header.CallId, entry.Envelope.Failure); });
+        var denied = refusal with { Code = (ushort)ProtocolCode.AccessDenied };
+        Assert.Equal([(1u, refusal), (3u, denied), (5u, denied)], sent);
+    }
+
+
     [Fact]
     public async Task Answers_an_admission_s_SESSION_REQUIRED_to_a_call_that_presented_a_credential_ACCESS_DENIED_and_to_one_that_presented_none_SESSION_REQUIRED()
     {
@@ -1497,7 +1919,7 @@ public sealed partial class RouterServerTests
         {
             Credentials = new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }],
                 Verify = (_, _) =>
                 {
@@ -1565,7 +1987,7 @@ public sealed partial class RouterServerTests
         {
             Credentials = new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 Keys = [new JwtKey { Algorithm = JwtAlgorithm.Es256, Issuer = Issuer, Jwk = JsonSerializer.SerializeToElement(new Dictionary<string, string> { ["crv"] = "P-256", ["kty"] = "EC", ["x"] = ones, ["y"] = ones }) }],
             },
         });
@@ -1606,7 +2028,7 @@ public sealed partial class RouterServerTests
 
         Assert.Throws<ArgumentException>(() =>
         {
-            Start(new RouterServerOptions { Credentials = new Credentials { Audience = Audience, KeySet = new JwtKeySet { Issuers = [], Ask = ask } } });
+            Start(new RouterServerOptions { Credentials = new Credentials { Audiences = [Audience], KeySet = new JwtKeySet { Issuers = [], Ask = ask } } });
         });
 
         // an ELSEWHERE's verifier needs none
@@ -1648,7 +2070,7 @@ public sealed partial class RouterServerTests
 
         Start(new RouterServerOptions
         {
-            Credentials = new Credentials { Audience = Audience, Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
+            Credentials = new Credentials { Audiences = [Audience], Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
         });
         _transport.Peer = clientEnd;
         _transport.Open(First);
@@ -1776,7 +2198,7 @@ public sealed partial class RouterServerTests
         {
             Credentials = new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 KeySet = new JwtKeySet
                 {
                     Issuers = [Issuer],
@@ -1851,7 +2273,7 @@ public sealed partial class RouterServerTests
 
         Start(new RouterServerOptions
         {
-            Credentials = new Credentials { Audience = Audience, Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
+            Credentials = new Credentials { Audiences = [Audience], Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
         });
         _transport.Open(First);
 
@@ -1896,7 +2318,7 @@ public sealed partial class RouterServerTests
         {
             Credentials = new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 Keys =
                 [
                     new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk },
@@ -1957,7 +2379,7 @@ public sealed partial class RouterServerTests
     {
         Start(new RouterServerOptions
         {
-            Credentials = new Credentials { Audience = Audience, Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
+            Credentials = new Credentials { Audiences = [Audience], Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
         });
         _transport.Open(First);
         NotifierOf(async (_, response) =>
@@ -2045,7 +2467,7 @@ public sealed partial class RouterServerTests
             {
                 Credentials = new Credentials
                 {
-                    Audience = Audience,
+                    Audiences = [Audience],
                     Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }],
                     KeySet = new JwtKeySet
                     {

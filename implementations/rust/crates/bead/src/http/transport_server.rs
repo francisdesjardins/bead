@@ -2078,6 +2078,7 @@ impl ServerInner {
                 credential: exchange.credential.clone().filter(|_| is_request),
                 address: exchange.facts.address.clone(),
                 port: Some(exchange.facts.port),
+                is_credential: false,
                 may_overtake: false,
                 is_text: false,
             };

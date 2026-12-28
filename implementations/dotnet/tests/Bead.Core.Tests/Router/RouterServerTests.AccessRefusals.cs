@@ -86,7 +86,7 @@ public sealed partial class RouterServerTests
         {
             Credentials = new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }],
             },
             SessionOf = (request, _) =>
@@ -180,7 +180,7 @@ public sealed partial class RouterServerTests
             Relay = isSet ? Admitting with { Verifies = true } : null,
             Credentials = new Credentials
             {
-                Audience = isSet ? audience[0].GetString() : audience.GetString(),
+                Audiences = [(isSet ? audience[0] : audience).GetString()!],
                 Keys = [.. vector.GetProperty("keys").EnumerateArray().Select((key) =>
                 {
                     return new JwtKey
@@ -231,6 +231,14 @@ public sealed partial class RouterServerTests
     {
         var entry = Vectors.Of("credentialRefusals", name);
         var situation = entry.GetProperty("situation").GetString();
+
+        if (situation?.StartsWith("authentication-", StringComparison.Ordinal) == true)
+        {
+            await RefusedAuthentication(entry, situation);
+
+            return;
+        }
+
         var scheme = entry.GetProperty("scheme") is { ValueKind: JsonValueKind.Number } number
             ? (CredentialScheme)number.GetUInt16()
             : Enum.Parse<CredentialScheme>(entry.GetProperty("scheme").GetString()!, ignoreCase: true);
@@ -296,6 +304,67 @@ public sealed partial class RouterServerTests
             Assert.Single(told));
     }
 
+    private async Task RefusedAuthentication(JsonElement entry, string situation)
+    {
+        var exp = _time.GetUtcNow().ToUnixTimeSeconds();
+
+        Start(new RouterServerOptions
+        {
+            Credentials = new Credentials
+            {
+                Audiences = [Audience],
+                VerifyAccessToken = (token, _) =>
+                {
+                    return ValueTask.FromResult<JsonElement?>(situation == "authentication-makes-none"
+                        ? null
+                        : JsonSerializer.SerializeToElement(new
+                        {
+                            iss = Issuer,
+                            sub = token,
+                            aud = situation == "authentication-other-audience" ? "another" : Audience,
+                            exp = situation == "authentication-end-come" ? exp : exp + 60,
+                        }));
+                },
+            },
+            SessionTokenOf = (_) =>
+            {
+                return situation == "authentication-application-session" ? Token : null;
+            },
+        });
+        _transport.Open(First);
+        var told = Told();
+
+        if (situation == "authentication-as-another")
+        {
+            DeliverFrom(First, AuthenticationOf(3, "grace"));
+            await Settle();
+
+            Assert.IsType<ResultHeader>(Assert.Single(_transport.Sent).Envelope.Header);
+        }
+
+        DeliverFrom(First, AuthenticationOf(1, "ada"));
+        await Settle();
+
+        var code = (ProtocolCode)entry.GetProperty("code").GetUInt16();
+        var answer = _transport.Sent.Last().Envelope;
+
+        Assert.Equal(((ushort)code, 1u), (answer.Failure!.Code, answer.Header.CallId));
+        Assert.Equal(
+            RefusalOf((AccessRefusalStage.Credential, code, entry.GetProperty("reason").GetString()), null)
+                with
+            { ServiceId = 0, ProcedureId = 1 },
+            Assert.Single(told));
+    }
+
+    private static Envelope AuthenticationOf(uint callId, string token)
+    {
+        return new Envelope
+        {
+            Header = new RequestHeader { CallId = callId, ServiceId = 0, ProcedureId = 1 },
+            Payload = Authentication.PayloadOf(token),
+        };
+    }
+
     [Fact]
     public async Task Tells_nothing_of_a_verifier_or_an_admission_that_fails_or_of_a_call_past_those_let_wait_for_an_issuer()
     {
@@ -308,7 +377,7 @@ public sealed partial class RouterServerTests
         {
             Credentials = new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 KeySet = new JwtKeySet
                 {
                     Issuers = [Issuer],

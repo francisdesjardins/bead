@@ -435,18 +435,8 @@ export const createMemoryBroker = (options?: IMemoryBrokerOptions): IMemoryBroke
         maximumPayloadBytes: () => {
           return maximumMessageBytes;
         },
-        off: (
-          event: 'down' | 'message',
-          listener: ((down: IBrokerDown) => void) | ((message: IBrokerMessage) => void)
-        ) => {
-          emitter.off(event, listener as never);
-        },
-        on: (
-          event: 'down' | 'message',
-          listener: ((down: IBrokerDown) => void) | ((message: IBrokerMessage) => void)
-        ) => {
-          emitter.on(event, listener as never);
-        },
+        off: emitter.off,
+        on: emitter.on,
         publish: (publication) => {
           return publishing({ ...publication, isRetained: false });
         },

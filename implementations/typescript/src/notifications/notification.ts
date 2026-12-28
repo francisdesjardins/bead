@@ -6,7 +6,7 @@ import { createEmitter } from '../runtime/emitter';
 import { ProgrammerError, toError } from '../transport/errors';
 import { noop } from '../runtime/noop';
 import { writtenOf } from '../runtime/written-of';
-import { TRIGGER_EVENT } from '../envelope/constants';
+import { CredentialScheme, TRIGGER_EVENT } from '../envelope/constants';
 import { DisconnectError, FailureError } from '../failures/errors';
 import type {
   CallId,
@@ -104,9 +104,15 @@ export const createNotification = <RequestPayload, ResponsePayload, Notification
     // same read as the answer, before anything waiting on the answer runs
     try {
       await router.registerNotification(notification);
-      // a notification's own request names no connection and presents no credential: its
-      // subscription is the connection's
+      const credential: { scheme: unknown } | undefined = options?.credential;
+
+      if (credential !== undefined && credential.scheme !== CredentialScheme.NONE) {
+        throw new ProgrammerError('a registration gives no credential, or none in writing');
+      }
+
+      // a notification's own request names no connection: its subscription is the connection's
       const { callId, payload } = await requester(requestPayload, {
+        credential: options?.credential,
         destinationId: options?.destinationId,
         signal: options?.signal,
         timeout: options?.timeout,

@@ -207,6 +207,34 @@ async fn fails_a_connect_refused_or_past_its_time_or_cancelled_and_refuses_what_
 }
 
 #[tokio::test]
+async fn says_whether_it_is_open_through_its_connect_its_reconnection_and_its_close() {
+    let pair = BrokerPair::of(&BrokerPairOptions::default()).await;
+    let client = pair
+        .client_participant
+        .client(&BrokerTransportClientOptions::default())
+        .unwrap();
+
+    assert!(!client.is_open());
+    client
+        .connect(&BrokerTransportClientConnectOptions::new("interop"))
+        .await
+        .unwrap();
+    assert!(client.is_open());
+    client
+        .reconnect(&TransportClientReconnectOptions::default())
+        .unwrap()
+        .await
+        .unwrap();
+    assert!(client.is_open());
+    client
+        .disconnect(&TransportClientDisconnectOptions::default())
+        .unwrap()
+        .await;
+    assert!(!client.is_open());
+    pair.stop().await;
+}
+
+#[tokio::test]
 async fn reconnects_through_the_name_it_serves_a_pair_drawn_anew() {
     let pair = BrokerPair::of(&BrokerPairOptions::default()).await;
     let client = pair.connect().await;

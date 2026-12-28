@@ -2,15 +2,8 @@
 
 // dependencies
 
-import rhea, {
-  type Connection,
-  type ConnectionOptions,
-  type Delivery,
-  type EventContext,
-  type Receiver,
-  type Sender,
-  type Session,
-} from 'rhea';
+import rhea, { type ConnectionOptions, type Delivery, type EventContext } from 'rhea';
+import type { Connection, Container, Receiver, Sender, Session } from './endpoints';
 import {
   answerDetach,
   bindInbox,
@@ -425,13 +418,13 @@ const abandon = (connection: Connection): void => {
   setImmediate(() => {
     const { abort_socket: abort, socket } = connection as unknown as {
       abort_socket?: (socket: unknown) => void;
-      socket?: unknown;
+      socket?: { on?: (event: 'error', listener: () => void) => void };
     };
 
     if (socket !== undefined) {
       abort?.call(connection, socket);
       // ! rhea lets go of its socket's errors as it aborts it: a write still under way fails unheard
-      (socket as { on?: (event: string, listener: () => void) => void }).on?.('error', () => {
+      socket.on?.('error', () => {
         // the connection is abandoned
       });
     }
@@ -633,7 +626,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     noSubscriber: !isAtMostOnce,
   });
   // * a container of its own, whose errors no endpoint heard are its own: none reaches the process
-  const container = rhea.create_container({ id });
+  const container: Container = rhea.create_container({ id });
 
   container.on('error', () => {
     // each endpoint's end is heard where it is held
@@ -881,7 +874,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
   // a session to begin at once, counted until rhea freed its channel
   const sessionOf = (incarnation: IIncarnation, { isName }: { isName: boolean }): Session => {
     const { channels, connection, nameChannels } = incarnation;
-    const session = connection.create_session();
+    const session: Session = connection.create_session();
 
     channels.add(session);
 
@@ -1070,7 +1063,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         return !sending.isEnded;
       },
       use: (session) => {
-        const sender = session.open_sender({
+        const sender: Sender = session.open_sender({
           rcv_settle_mode: 0,
           snd_settle_mode: isAtMostOnce ? 1 : 0,
           target: {},
@@ -1185,7 +1178,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     return new Promise<void>((resolve, reject) => {
       let isHeld = false;
       let isEnded = false;
-      const receiver = session.open_receiver({
+      const receiver: Receiver = session.open_receiver({
         autoaccept: false,
         credit_window: 0,
         rcv_settle_mode: 0,
@@ -1768,7 +1761,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         ? { username: id, ...(secret === undefined ? {} : { password: secret }) }
         : {}),
     };
-    const connection = container.connect(connectionOptions);
+    const connection: Connection = container.connect(connectionOptions);
     const held: IIncarnation = {
       channelMax: 65_535,
       channels: new Set(),
@@ -1950,18 +1943,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
       return largestPayload(exchangeAddressOf(topic), bound) ?? 0;
     },
-    off: (
-      event: 'down' | 'message',
-      listener: ((down: IBrokerDown) => void) | ((message: IBrokerMessage) => void)
-    ) => {
-      emitter.off(event, listener as never);
-    },
-    on: (
-      event: 'down' | 'message',
-      listener: ((down: IBrokerDown) => void) | ((message: IBrokerMessage) => void)
-    ) => {
-      emitter.on(event, listener as never);
-    },
+    off: emitter.off,
+    on: emitter.on,
     publish: (publication: IBrokerPublication) => {
       const { expiresAfter, payload, signal, topic } = publication;
 

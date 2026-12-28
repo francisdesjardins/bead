@@ -4,6 +4,7 @@ import { createSecureServer } from 'node:http2';
 import type { AddressInfo, Socket } from 'node:net';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { expect, test } from '@playwright/test';
+import type { HTTP2TestServer } from './http-transport-server-fixtures';
 import {
   createHTTPTransportServer,
   ENVELOPE_KINDS,
@@ -362,6 +363,24 @@ test('refuses a connect while its close is under way, and connects again once cl
   await connecting;
   expect(client.isOpen()).toBe(true);
   expect(fake.calls).toHaveLength(3);
+});
+
+test('says whether it is open, through its connect, its reconnection and its close', async () => {
+  await using started = await startServer();
+  await using client = createHTTPTransportClient({ isListening: false });
+  const reconnecting: boolean[] = [];
+  client.on('reconnect', () => {
+    reconnecting.push(client.isOpen());
+  });
+
+  expect(client.isOpen()).toBe(false);
+  await client.connect({ host, port: started.port });
+  expect(client.isOpen()).toBe(true);
+  await client.reconnect();
+  expect(client.isOpen()).toBe(true);
+  expect(reconnecting).toEqual([false]);
+  await client.disconnect();
+  expect(client.isOpen()).toBe(false);
 });
 
 test('reconnects after a close', async () => {
@@ -4467,8 +4486,9 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
         });
         response.end();
       }
-    );
-    server.on('connection', (socket: Socket) => {
+    ) as HTTP2TestServer;
+
+    server.on('connection', (socket) => {
       sockets.add(socket);
     });
     server.listen(0, '127.0.0.1');
@@ -4746,9 +4766,9 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
         );
         response.end();
       }
-    );
+    ) as HTTP2TestServer;
 
-    h2.on('connection', (socket: Socket) => {
+    h2.on('connection', (socket) => {
       sockets.add(socket);
     });
     h2.listen(0, '127.0.0.1');

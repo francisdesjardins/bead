@@ -24,6 +24,7 @@ import { CancelError, ConnectError, GenericError } from '../../transport/errors'
 import { nextTask } from '../../runtime/later-task';
 import { noop } from '../../runtime/noop';
 import {
+  nodeBufferOf,
   allClosed,
   createTestClock,
   duesOn,
@@ -6120,8 +6121,8 @@ test('refuses a text message before it goes, its connection kept (spec 15.2)', a
   const refusal = new ProgrammerError('a WebSocket connection carries envelopes, as bytes');
 
   try {
-    socket.on('message', (data: Buffer, isBinary) => {
-      heard.resolve([[...data], isBinary]);
+    socket.on('message', (data, isBinary) => {
+      heard.resolve([[...nodeBufferOf(data)], isBinary]);
     });
     await once(socket, 'open');
     await expect

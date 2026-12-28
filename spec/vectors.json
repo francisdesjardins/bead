@@ -15,7 +15,9 @@
     "An entry's differs names the rows of docs/support.md it crosses, each with the side it excuses: that side's player plays what its row states.",
     "clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.",
     "A JWT verdict gives a token, the keys, each a JWK with its issuer and its algorithm, the receiver's audience, or the set of them a relay that verifies holds, an array, any of which aud may name, and now, the wall clock's reading, which a test gives as W; then whether the token holds, with its session's identifier, its claims set and its end, in milliseconds since the epoch, or why it does not: the step of section 13.8 that refused it.",
-    "A credential refusal gives the scheme a request presents, by its name or, to come, its number, and the situation a test sets up on a server of its own before it: another-connections-session, an OPAQUE of the session another connection holds; no-session, an OPAQUE no session holds; nothing-carried, an ELSEWHERE whose transport carried nothing; verifier-makes-none, an ELSEWHERE its verifier settles with no session of; end-come, an ELSEWHERE whose end the wall clock has reached as its verifier settles; scheme-to-come; no-verifier, an ELSEWHERE to a server given no verifier; no-keys, a JWT to a server given no keys and no key set. Then the code the request is answered with, and the one word the server tells the access it refused with (section 13.12); a JWT's reasons are its verdicts', the step of section 13.8 that refused it.",
+    "A credential refusal gives the scheme a request presents, by its name or, to come, its number, and the situation a test sets up on a server of its own before it: another-connections-session, an OPAQUE of the session another connection holds; no-session, an OPAQUE no session holds; nothing-carried, an ELSEWHERE whose transport carried nothing; verifier-makes-none, an ELSEWHERE its verifier settles with no session of; end-come, an ELSEWHERE whose end the wall clock has reached as its verifier settles; scheme-to-come; no-verifier, an ELSEWHERE to a server given no verifier; no-keys, a JWT to a server given no keys and no key set; authentication-makes-none, authentication-end-come, authentication-other-audience and authentication-as-another, an authentication its verifier settles with no claims of, or with claims whose exp the wall clock has reached, whose aud names another audience, or of another person than its connection's; authentication-application-session, one on a connection its application gave a session. Then the code the request is answered with, and the one word the server tells the access it refused with (section 13.12); a JWT's reasons are its verdicts', the step of section 13.8 that refused it.",
+    "An authentication is the payload of the protocol's authenticate (section 13.13): bytes, and the token a server reads of them, which a client writes back unless written is false, null where they are no bearer token; its answer, bytes for a session that ends endsIn milliseconds past the wall clock's reading, or bytes marked refused, which are no time left to a client.",
+    "An access token's claims are what a server's verifier gives, and what the server reads of them, given its audiences or none: a session's identifier and its end, the one word it refuses them with, or fails, where it holds that the verifier failed (section 13.11).",
     "A parcel is a broker's message, read to its fields and written back to its bytes (section 15.17): its layout, 177 for 0xB1; its kind, OPEN 1, ACCEPT 2, REFUSE 3, DATA 4, PING 5, PONG 6, CLOSE 7, RESET 8, GONE 9, 128 to 255 advisory; its flags, MORE 1, CREDENTIAL 2 and SECURE 4 together; its opener's half and its acceptor's, 8 bytes each in hexadecimal; its sequence; then its body's fields: an OPEN's and an ACCEPT's id, a character a byte, incarnation, in hexadecimal, and bound, its receive bound; a REFUSE's status, and layouts, those it reads, on a 426; a DATA's credential, a character a byte, where it carries one, and carried, the envelope or the part it carries, in hexadecimal; a PONG's answers, the sequence of the PING it answers; a CLOSE's code; a GONE's incarnation and id. A field a parcel's kind has no part for is left out.",
     "written false marks a parcel a reader reads and no writer writes, which a side reads alone: an advisory kind, read to its prefix — layout, kind, halves and sequence — whatever its flags, its kept byte and its body, to be taken in its order and skipped; an OPEN of a layout to come, read to its prefix and its id, which its acceptor refuses 426; a REFUSE of a layout to come, read whole, which every layout keeps; and an OPEN whose receive bound is under 1,024, which its acceptor refuses 400 (section 15.18).",
     "A parcel refusal is what a side makes of a message that does not read as a parcel: no-parcel, under 28 bytes or of a first byte outside 0xB1 to 0xBF, which it drops in silence and reports; or does-not-read, a parcel that does not read, of layout 0xB1 or, for an OPEN's id, of any layout, which closes its connection with 1002, reported; an OPEN that does not read names no connection, and is dropped and reported (section 15.17).",
@@ -497,6 +499,21 @@
       }
     },
     {
+      "name": "an authentication, to the protocol's own service",
+      "clauses": [
+        "4.7",
+        "4.10",
+        "16.3.1"
+      ],
+      "bytes": "A1 10 00 03  00 00 00 03  00 00 00 01",
+      "header": {
+        "callId": 3,
+        "kind": 16,
+        "procedureId": 1,
+        "serviceId": 0
+      }
+    },
+    {
       "name": "a credit of notifications",
       "clauses": [
         "3.1.6",
@@ -593,16 +610,17 @@
       }
     },
     {
-      "name": "a request to service 0, for routing to refuse",
+      "name": "a request to a procedure of service 0 no section defines, for routing to refuse",
       "clauses": [
-        "4.7"
+        "4.7",
+        "4.10"
       ],
       "side": "server",
-      "bytes": "A1 10 00 03  00 00 00 03  00 00 00 01",
+      "bytes": "A1 10 00 03  00 00 00 03  00 00 00 02",
       "header": {
         "callId": 3,
         "kind": 16,
-        "procedureId": 1,
+        "procedureId": 2,
         "serviceId": 0
       }
     },
@@ -5952,6 +5970,588 @@
       "situation": "no-keys",
       "code": 36,
       "reason": "scheme"
+    },
+    {
+      "name": "an authentication its verifier makes no session of",
+      "clauses": [
+        "13.12",
+        "13.13.1"
+      ],
+      "scheme": "NONE",
+      "situation": "authentication-makes-none",
+      "code": 32,
+      "reason": "verifier"
+    },
+    {
+      "name": "an authentication whose end the wall clock has reached as its verifier settles",
+      "clauses": [
+        "13.12",
+        "13.13.1"
+      ],
+      "scheme": "NONE",
+      "situation": "authentication-end-come",
+      "code": 32,
+      "reason": "end"
+    },
+    {
+      "name": "an authentication of another person than its connection's",
+      "clauses": [
+        "13.12",
+        "13.13.2"
+      ],
+      "scheme": "NONE",
+      "situation": "authentication-as-another",
+      "code": 33,
+      "reason": "identifier"
+    },
+    {
+      "name": "an authentication of another audience than its server's",
+      "clauses": [
+        "13.11",
+        "13.12",
+        "13.13.1"
+      ],
+      "scheme": "NONE",
+      "situation": "authentication-other-audience",
+      "code": 32,
+      "reason": "audience"
+    },
+    {
+      "name": "an authentication on a connection its application gave a session",
+      "clauses": [
+        "13.12",
+        "13.13.2"
+      ],
+      "scheme": "NONE",
+      "situation": "authentication-application-session",
+      "code": 33,
+      "reason": "session"
+    }
+  ],
+  "authentications": [
+    {
+      "name": "RFC 6750's own token",
+      "clauses": [
+        "13.13",
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 6D 46 5F 39 2E 42 35 66 2D 34 2E 31 4A 71 4D",
+      "token": "mF_9.B5f-4.1JqM"
+    },
+    {
+      "name": "RFC 7628's own token, padded",
+      "clauses": [
+        "13.13",
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 76 46 39 64 66 74 34 71 6D 54 63 32 4E 76 62 33 52 6C 63 6B 42 68 62 48 52 68 64 6D 6C 7A 64 47 45 75 59 32 39 74 43 67 3D 3D",
+      "token": "vF9dft4qmTc2Nvb3RlckBhbHRhdmlzdGEuY29tCg=="
+    },
+    {
+      "name": "its scheme in another case, read alone",
+      "clauses": [
+        "13.13",
+        "13.13.1"
+      ],
+      "bytes": "62 45 41 52 45 52 20 78",
+      "token": "x",
+      "written": false
+    },
+    {
+      "name": "no bearer token: nothing",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "",
+      "token": null
+    },
+    {
+      "name": "no bearer token: no token",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20",
+      "token": null
+    },
+    {
+      "name": "no bearer token: no space",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72",
+      "token": null
+    },
+    {
+      "name": "no bearer token: two spaces",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 20 78",
+      "token": null
+    },
+    {
+      "name": "no bearer token: a space last",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 78 20",
+      "token": null
+    },
+    {
+      "name": "no bearer token: a space first",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "20 42 65 61 72 65 72 20 78",
+      "token": null
+    },
+    {
+      "name": "no bearer token: a line break",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 78 0D 0A 79",
+      "token": null
+    },
+    {
+      "name": "no bearer token: a NUL",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 78 00",
+      "token": null
+    },
+    {
+      "name": "no bearer token: an octet past ASCII",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 C3 A9",
+      "token": null
+    },
+    {
+      "name": "no bearer token: padding alone",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 3D 3D",
+      "token": null
+    },
+    {
+      "name": "no bearer token: padding within",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 78 3D 79",
+      "token": null
+    },
+    {
+      "name": "no bearer token: another scheme",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "49 6E 74 65 72 6F 70 20 73 75 62 3D 61 64 61",
+      "token": null
+    }
+  ],
+  "accessTokenClaims": [
+    {
+      "name": "its issuer and its sub",
+      "clauses": [
+        "13.11.1"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000
+      },
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sub": "ada"
+      },
+      "end": 1800000000000
+    },
+    {
+      "name": "its sid before its sub",
+      "clauses": [
+        "13.11.1"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "sid": "s1"
+      },
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sid": "s1"
+      },
+      "end": 1800000000000
+    },
+    {
+      "name": "its sid alone",
+      "clauses": [
+        "13.11.1"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "exp": 1800000000,
+        "sid": "s1"
+      },
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sid": "s1"
+      },
+      "end": 1800000000000
+    },
+    {
+      "name": "an exp with a fraction, rounded up to a millisecond",
+      "clauses": [
+        "13.11.2"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000.0005
+      },
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sub": "ada"
+      },
+      "end": 1800000000001
+    },
+    {
+      "name": "an aud that names the side",
+      "clauses": [
+        "13.11.3"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "aud": "api"
+      },
+      "audiences": [
+        "api"
+      ],
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sub": "ada"
+      },
+      "end": 1800000000000
+    },
+    {
+      "name": "an aud of several, the side among them",
+      "clauses": [
+        "13.11.3"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "aud": [
+          "other",
+          "api"
+        ]
+      },
+      "audiences": [
+        "api"
+      ],
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sub": "ada"
+      },
+      "end": 1800000000000
+    },
+    {
+      "name": "an aud of the side's second audience",
+      "clauses": [
+        "13.11.3"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "aud": "reports"
+      },
+      "audiences": [
+        "api",
+        "reports"
+      ],
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sub": "ada"
+      },
+      "end": 1800000000000
+    },
+    {
+      "name": "no aud, on a side given an audience",
+      "clauses": [
+        "13.11.3"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000
+      },
+      "audiences": [
+        "api"
+      ],
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sub": "ada"
+      },
+      "end": 1800000000000
+    },
+    {
+      "name": "an aud of another",
+      "clauses": [
+        "13.11.3"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "aud": "other"
+      },
+      "audiences": [
+        "api"
+      ],
+      "refused": "audience"
+    },
+    {
+      "name": "an aud of others",
+      "clauses": [
+        "13.11.3"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "aud": [
+          "other",
+          "another"
+        ]
+      },
+      "audiences": [
+        "api"
+      ],
+      "refused": "audience"
+    },
+    {
+      "name": "an aud that differs by its case",
+      "clauses": [
+        "13.11.3"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "aud": "API"
+      },
+      "audiences": [
+        "api"
+      ],
+      "refused": "audience"
+    },
+    {
+      "name": "an aud of another type",
+      "clauses": [
+        "13.11.3"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "aud": 7
+      },
+      "audiences": [
+        "api"
+      ],
+      "refused": "audience"
+    },
+    {
+      "name": "an aud, on a side given none",
+      "clauses": [
+        "13.11.3",
+        "13.11.4"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "aud": "api"
+      },
+      "fails": true
+    },
+    {
+      "name": "no iss",
+      "clauses": [
+        "13.11.4"
+      ],
+      "claims": {
+        "sub": "ada",
+        "exp": 1800000000
+      },
+      "fails": true
+    },
+    {
+      "name": "neither a sid nor a sub",
+      "clauses": [
+        "13.11.4"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "exp": 1800000000
+      },
+      "fails": true
+    },
+    {
+      "name": "a sid of another type, beside a sub",
+      "clauses": [
+        "13.11.4"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "sid": 7
+      },
+      "fails": true
+    },
+    {
+      "name": "a sub of another type, beside a sid",
+      "clauses": [
+        "13.11.4"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": 7,
+        "exp": 1800000000,
+        "sid": "s1"
+      },
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sid": "s1"
+      },
+      "end": 1800000000000
+    },
+    {
+      "name": "no exp",
+      "clauses": [
+        "13.11.4"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada"
+      },
+      "fails": true
+    },
+    {
+      "name": "an exp that is a string",
+      "clauses": [
+        "13.11.4"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": "1800000000"
+      },
+      "fails": true
+    },
+    {
+      "name": "an exp past 2⁵³ − 1 milliseconds",
+      "clauses": [
+        "13.11.4"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 9007199254741
+      },
+      "fails": true
+    }
+  ],
+  "authenticationAnswers": [
+    {
+      "name": "an hour left",
+      "clauses": [
+        "13.13.4"
+      ],
+      "endsIn": 3600000,
+      "bytes": "00 36 EE 80"
+    },
+    {
+      "name": "a millisecond left",
+      "clauses": [
+        "13.13.4"
+      ],
+      "endsIn": 1,
+      "bytes": "00 00 00 01"
+    },
+    {
+      "name": "an end reached as it is answered",
+      "clauses": [
+        "13.13.4"
+      ],
+      "endsIn": 0,
+      "bytes": "00 00 00 00"
+    },
+    {
+      "name": "an end passed as it is answered",
+      "clauses": [
+        "13.13.4"
+      ],
+      "endsIn": -5,
+      "bytes": "00 00 00 00"
+    },
+    {
+      "name": "the most a timer holds",
+      "clauses": [
+        "13.13.4"
+      ],
+      "endsIn": 2147483647,
+      "bytes": "7F FF FF FF"
+    },
+    {
+      "name": "past the most a timer holds",
+      "clauses": [
+        "13.13.4"
+      ],
+      "endsIn": 2147483648,
+      "bytes": "7F FF FF FF"
+    },
+    {
+      "name": "no time left: no byte",
+      "clauses": [
+        "13.13.4"
+      ],
+      "bytes": "",
+      "refused": true
+    },
+    {
+      "name": "no time left: one byte",
+      "clauses": [
+        "13.13.4"
+      ],
+      "bytes": "00",
+      "refused": true
+    },
+    {
+      "name": "no time left: five bytes",
+      "clauses": [
+        "13.13.4"
+      ],
+      "bytes": "00 00 00 00 01",
+      "refused": true
+    },
+    {
+      "name": "no time left: past 2³¹ − 1",
+      "clauses": [
+        "13.13.4"
+      ],
+      "bytes": "80 00 00 00",
+      "refused": true
     }
   ],
   "parcels": [

@@ -689,6 +689,7 @@ async fn answers_an_answer_sent_as_its_request_is_handed_on_in_one_go() {
                 credential: None,
                 address: None,
                 port: None,
+                is_credential: false,
                 may_overtake: false,
                 is_text: false,
             };
@@ -759,6 +760,7 @@ async fn hands_a_request_on_with_its_authorization_whole_and_any_other_envelope_
                     credential: Some(BEARER.to_owned()),
                     address: None,
                     port: None,
+                    is_credential: false,
                     may_overtake: false,
                     is_text: false,
                 };
@@ -3543,6 +3545,7 @@ async fn keeps_a_connection_whose_refused_exchange_lost_its_socket_and_closes_on
         credential: None,
         address: None,
         port: None,
+        is_credential: false,
         may_overtake: false,
         is_text: false,
     };
@@ -4196,6 +4199,7 @@ async fn loses_an_answer_whose_client_reads_slower_than_minimum_send_bytes_per_s
         credential: None,
         address: None,
         port: None,
+        is_credential: false,
         may_overtake: false,
         is_text: false,
     };
@@ -4563,6 +4567,7 @@ async fn answers_a_request_whole_when_its_answer_comes_before_40_ms_passed_from_
                 credential: None,
                 address: None,
                 port: None,
+                is_credential: false,
                 may_overtake: false,
                 is_text: false,
             };

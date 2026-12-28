@@ -17,6 +17,7 @@ import {
   raceLoopback,
   type UndiciConnector,
 } from '../loopbacks';
+import type { TestTlsServer } from './tls-front';
 import { TLS_FIXTURE } from './tls-fixture';
 import { closedPort, PROBE, replaceResolver } from './loopbacks-fixtures';
 
@@ -486,12 +487,15 @@ test.describe('loopback', () => {
     // * the name each handshake sent, false for none, and each connection's close
     const named: (string | false | null)[] = [];
     const closes: Promise<unknown>[] = [];
-    const server = createTlsServer({ cert: TLS_FIXTURE.cert, key: TLS_FIXTURE.key }, (socket) => {
-      named.push(socket.servername);
-      socket.end();
-    });
+    const server: TestTlsServer = createTlsServer(
+      { cert: TLS_FIXTURE.cert, key: TLS_FIXTURE.key },
+      (socket) => {
+        named.push(socket.servername);
+        socket.end();
+      }
+    );
 
-    server.on('connection', (socket: Socket) => {
+    server.on('connection', (socket) => {
       closes.push(once(socket, 'close'));
     });
     server.listen(0, '127.0.0.1');

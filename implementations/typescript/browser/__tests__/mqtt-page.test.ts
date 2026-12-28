@@ -22,6 +22,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { build } from 'esbuild';
 import { type Packet, parser } from 'mqtt-packet';
 import { WebSocketServer } from 'ws';
+import { nodeBufferOf } from '../../src/transport/__tests__/fixtures';
 import { createFrameRelay, unwholeOf } from '../../src/mqtt/__tests__/frame-relay';
 import type { IMqttPageReport, IMqttPageTarget } from '../mqtt-page';
 import { createNamedFront, PAGE_SERVER_NAMES } from './named-front';
@@ -507,8 +508,8 @@ test.describe('a page over MQTT 5, its own', () => {
 
         await once(broker, 'listening');
         broker.on('connection', (socket) => {
-          socket.on('message', (data: Buffer) => {
-            const type = (data[0] ?? 0) >> 4;
+          socket.on('message', (data) => {
+            const type = (nodeBufferOf(data)[0] ?? 0) >> 4;
 
             packets.push(type);
 

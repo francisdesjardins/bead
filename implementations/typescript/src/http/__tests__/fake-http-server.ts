@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import type { Listened } from '../../runtime/listened';
 import type {
   HTTPRequestListener,
   IHTTPRequestLike,
@@ -12,6 +13,15 @@ import type {
  * listening, one before it, an address that is no port, a response that closes before it is
  * written, a body that comes a piece at a time while the test acts in between.
  */
+
+interface IFakeResponseEvents {
+  close: [];
+  finish: [];
+}
+
+interface IFakeServerEvents {
+  error: [error: Error];
+}
 
 export interface IFakeResponse extends IHTTPResponseLike {
   /** What it wrote, all together; none until it writes. */
@@ -38,7 +48,7 @@ const joined = (body: Uint8Array | undefined, data: Uint8Array): Uint8Array => {
 };
 
 const createFakeResponse = (): IFakeResponse => {
-  const emitter = new EventEmitter();
+  const emitter: Listened<EventEmitter, IFakeResponseEvents> = new EventEmitter();
   const set: Record<string, string> = {};
   const response: IFakeResponse = {
     body: undefined,
@@ -113,10 +123,11 @@ export const createFakeHTTPServer = (options?: {
     listener = handler;
     servers.push(emitter);
 
+    const binding: Listened<EventEmitter, IFakeServerEvents> = emitter;
     // a bind that fails never calls back: its listen is no longer pending
     let pending: (() => void) | undefined;
 
-    emitter.on('error', () => {
+    binding.on('error', () => {
       if (listening !== undefined && listening === pending) {
         listening = undefined;
       }

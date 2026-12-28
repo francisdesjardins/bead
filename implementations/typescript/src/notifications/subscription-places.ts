@@ -7,7 +7,7 @@ import { entriesOf, gaugesOf } from '../transport/gauges';
 import type { IGauges } from '../transport/types';
 import { sessionKeyOf } from '../credentials/call-session';
 import type { INotifyingSeries } from '../debug/metrics-registry';
-import type { CallId, ICallAddress, IProcedureAddress, SessionIdentifier } from '../router/types';
+import type { CallId, ICallAddress, IProcedureAddress } from '../router/types';
 import type {
   INotificationManager,
   IPresented,
@@ -235,13 +235,13 @@ export const createSubscriptionPlaces = ({
     },
     drop: ({ connectionHandle, identifier }) => {
       const sessionKey = sessionKeyOf(identifier);
-      const isOfSession = (held: SessionIdentifier | undefined): boolean => {
-        return sessionKeyOf(held) === sessionKey;
+      const isOfSession = (held: Omit<ISubscriptionPlace, 'connectionHandle'>): boolean => {
+        return sessionKeyOf(held.identifier) === sessionKey;
       };
       // a call waiting on one in flight already believes it is subscribed: it ends as one that is
       const calls = waiting.get(connectionHandle);
       const successors = [...(calls?.entries() ?? [])].filter(([, successor]) => {
-        return isOfSession(successor.presented?.session.identifier);
+        return isOfSession(placeOf({ connectionHandle, presented: successor.presented }));
       });
 
       for (const [holder] of successors) {
@@ -256,9 +256,7 @@ export const createSubscriptionPlaces = ({
         ...notifications
           .subscriptions(connectionHandle)
           .filter((held) => {
-            return (
-              isOfSession(held.identifier) && !isInFlight({ callId: held.callId, connectionHandle })
-            );
+            return isOfSession(held) && !isInFlight({ callId: held.callId, connectionHandle });
           })
           .map(({ callId }) => {
             return { callId, series: notifications.seriesOf(callId, connectionHandle) };

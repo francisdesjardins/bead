@@ -5,8 +5,7 @@
 import { type IClock, LONGEST_TIMER, type TimeoutId } from '../runtime/clock';
 import { entriesOf, gaugesOf } from '../transport/gauges';
 import type { IGauges } from '../transport/types';
-import { sessionKeyOf } from './call-session';
-import { CredentialScheme } from '../envelope/constants';
+import { isNamedBy, sessionKeyOf } from './call-session';
 import type { TransportServerConnectionHandle } from '../transport/server-types';
 import type { CallId, ICallSession, ICredentialSession, SessionIdentifier } from '../router/types';
 import type {
@@ -29,7 +28,6 @@ interface IKept {
   readonly calls: Set<CallId>;
   readonly connectionHandle: TransportServerConnectionHandle;
   end: number | undefined;
-  readonly identifier: SessionIdentifier;
   presented: IPresented;
   timer: TimeoutId | undefined;
   timing: number;
@@ -50,6 +48,8 @@ export interface ICredentialSessions {
    * settles once each ended what it bounded; one no connection keeps ends nothing.
    */
   end(identifier: SessionIdentifier): Promise<void>;
+  /** Ends the session the connection authenticated, should its end have come and its timer not yet. */
+  endPast(connectionHandle: TransportServerConnectionHandle): void;
   /**
    * Ends every `JWT`'s session whose identifier's issuer is `issuer`, octet for octet, its `sid`'s
    * and its `sub`'s alike, on every connection that keeps one, and settles once each ended what it
@@ -79,7 +79,9 @@ export interface ICredentialSessions {
    */
   resolved(
     session: ICredentialSession,
-    call: { connectionHandle: TransportServerConnectionHandle; number: number }
+    call: Pick<IPresented, 'by' | 'number' | 'sub'> & {
+      connectionHandle: TransportServerConnectionHandle;
+    }
   ): IPresented;
   /** Stops every timer and forgets every session, as the router is disposed. */
   [Symbol.dispose](): void;
@@ -92,12 +94,18 @@ const laterOf = (first: number | undefined, second: number | undefined): number 
   return first === undefined || second === undefined ? undefined : Math.max(first, second);
 };
 
+/** Whether its credential is a token of an issuer's, a `JWT` or an access token, which states its end. */
+const statesItsEnd = ({ session: { identifier } }: IPresented): boolean => {
+  return 'issuer' in identifier;
+};
+
 /**
- * Whether `next` gives a session its data in place of `held`: of two `JWT`s, the one that ends last,
- * and the one taken last of two that end together; of two `ELSEWHERE`s, the one taken last.
+ * Whether `next` gives a session its data in place of `held`, both of its identifier: of two tokens
+ * of an issuer's, the one that ends last, and the one taken last of two that end together; of two
+ * others, the one taken last (spec 13.10).
  */
 const isDataOf = (next: IPresented, held: IPresented): boolean => {
-  return next.session.identifier.scheme !== CredentialScheme.JWT || next.ownEnd === held.ownEnd
+  return !statesItsEnd(next) || next.ownEnd === held.ownEnd
     ? next.number > held.number
     : laterOf(next.ownEnd, held.ownEnd) === next.ownEnd;
 };
@@ -123,7 +131,7 @@ export const createCredentialSessions = ({
   clock: IClock;
   notifications: INotificationManager;
   /** Ends what a credential's session bounds on its connection: it ended. */
-  onEnd: (place: Required<ISubscriptionPlace>) => Promise<void>;
+  onEnd: (place: ISubscriptionPlace) => Promise<void>;
   /** Hears what the clock refused a session's timer with. */
   onUnarmed: (reason: unknown, connectionHandle: TransportServerConnectionHandle) => void;
 }): ICredentialSessions => {
@@ -131,12 +139,20 @@ export const createCredentialSessions = ({
   const kept = new Map<TransportServerConnectionHandle, Map<string, IKept>>();
 
   const keptOf = (
-    identifier: SessionIdentifier | undefined,
+    { identifier }: Omit<ISubscriptionPlace, 'connectionHandle'>,
     connectionHandle: TransportServerConnectionHandle
   ): IKept | undefined => {
-    return identifier === undefined
-      ? undefined
-      : kept.get(connectionHandle)?.get(sessionKeyOf(identifier));
+    return kept.get(connectionHandle)?.get(sessionKeyOf(identifier));
+  };
+
+  // ! the session a connection authenticated is its connection's, whatever its identifier: it bounds
+  // what no call's own credential does, whenever it was subscribed (spec 13.13, item 5)
+  const placeOf = ({ by, session }: IPresented): Omit<ISubscriptionPlace, 'connectionHandle'> => {
+    return by === 'authentication' ? {} : { identifier: session.identifier };
+  };
+
+  const keyOf = (presented: IPresented): string => {
+    return sessionKeyOf(placeOf(presented).identifier);
   };
 
   const forget = (session: IKept): void => {
@@ -144,7 +160,7 @@ export const createCredentialSessions = ({
 
     clock.clearTimeout(session.timer);
     session.timer = undefined;
-    sessions?.delete(sessionKeyOf(session.identifier));
+    sessions?.delete(keyOf(session.presented));
 
     if (sessions?.size === 0) {
       kept.delete(session.connectionHandle);
@@ -153,11 +169,11 @@ export const createCredentialSessions = ({
 
   // ends a session kept: forgotten first, so what its end takes away finds nothing to release
   const end = (session: IKept): Promise<void> => {
-    const { connectionHandle, identifier } = session;
+    const { connectionHandle } = session;
 
     forget(session);
 
-    return onEnd({ connectionHandle, identifier });
+    return onEnd({ connectionHandle, ...placeOf(session.presented) });
   };
 
   // * the wall clock read again, never counted down: the time left to `next` ends the session, or
@@ -170,7 +186,7 @@ export const createCredentialSessions = ({
     const isCurrent = (): boolean => {
       return (
         session.timing === timing &&
-        keptOf(session.identifier, session.connectionHandle) === session
+        keptOf(placeOf(session.presented), session.connectionHandle) === session
       );
     };
     let timer: TimeoutId | undefined;
@@ -190,7 +206,11 @@ export const createCredentialSessions = ({
       } catch (reason) {
         onUnarmed(reason, session.connectionHandle);
 
-        if (next !== session.end) {
+        // ! an authentication's sooner end is never left to the timer of the later one
+        if (
+          next !== session.end &&
+          !(session.presented.by === 'authentication' && (next ?? 0) < (session.end ?? Infinity))
+        ) {
           return false;
         }
       }
@@ -217,31 +237,45 @@ export const createCredentialSessions = ({
 
   // what a call presented, brought to the session kept, whatever the order resolutions settle in
   const bring = (session: IKept, presented: IPresented): void => {
+    // * an authentication's session is its last one's, end and data (spec 13.13)
+    if (presented.by === 'authentication') {
+      if (presented.number > session.presented.number && time(session, presented.ownEnd)) {
+        session.presented = presented;
+      } else {
+        session.presented = { ...session.presented, sub: presented.sub };
+      }
+
+      return;
+    }
+
     const moved = laterOf(session.end, presented.ownEnd);
     const isTaken = moved === session.end || time(session, moved);
 
     // ! a `JWT`'s data is that of the token whose end the session keeps (spec 13.10): one whose end
     // it did not take gives it none
-    if (
-      isDataOf(presented, session.presented) &&
-      (isTaken || presented.session.identifier.scheme !== CredentialScheme.JWT)
-    ) {
+    if (isDataOf(presented, session.presented) && (isTaken || !statesItsEnd(presented))) {
       session.presented = presented;
     }
   };
 
   // a subscription of a session, kept from its first. ! It opens at its credential's own end: the end
   // its call ran with may be that of a session kept before, and ended since
+  // * an authentication's is kept from the turn it is taken, whatever it holds: `callId` is none
   const keep = ({
     callId,
     connectionHandle,
     presented,
-  }: Parameters<ICredentialSessions['held']>[0]): void => {
-    const { identifier } = presented.session;
-    const session = keptOf(identifier, connectionHandle);
+  }: Omit<Parameters<ICredentialSessions['held']>[0], 'callId'> & {
+    callId?: CallId;
+  }): void => {
+    const calls = callId === undefined ? [] : [callId];
+    const session = keptOf(placeOf(presented), connectionHandle);
 
     if (session !== undefined) {
-      session.calls.add(callId);
+      for (const each of calls) {
+        session.calls.add(each);
+      }
+
       bring(session, presented);
 
       return;
@@ -249,30 +283,29 @@ export const createCredentialSessions = ({
 
     const sessions = kept.get(connectionHandle) ?? new Map<string, IKept>();
     const created: IKept = {
-      calls: new Set([callId]),
+      calls: new Set(calls),
       connectionHandle,
       end: presented.ownEnd,
-      identifier,
       presented,
       timer: undefined,
       timing: 0,
     };
 
-    sessions.set(sessionKeyOf(identifier), created);
+    sessions.set(keyOf(presented), created);
     kept.set(connectionHandle, sessions);
     time(created, created.end);
   };
 
   // a subscription gone: its session, once it holds none, is kept no more
   const release = (
-    { callId, identifier }: { callId: CallId; identifier?: SessionIdentifier | undefined },
+    { callId, ...place }: Omit<ISubscriptionPlace, 'connectionHandle'> & { callId: CallId },
     connectionHandle: TransportServerConnectionHandle
   ): void => {
-    const session = keptOf(identifier, connectionHandle);
+    const session = keptOf(place, connectionHandle);
 
     session?.calls.delete(callId);
 
-    if (session?.calls.size === 0) {
+    if (session?.calls.size === 0 && session.presented.by !== 'authentication') {
       forget(session);
     }
   };
@@ -348,15 +381,22 @@ export const createCredentialSessions = ({
     end: async (identifier) => {
       const ending = kept
         .values()
-        .map((sessions) => {
-          return sessions.get(sessionKeyOf(identifier));
+        .flatMap((sessions) => {
+          return sessions.values();
         })
-        .filter((session) => {
-          return session !== undefined;
+        .filter(({ presented }) => {
+          return isNamedBy(presented, identifier);
         })
         .toArray();
 
       await Promise.all(ending.map(end));
+    },
+    endPast: (connectionHandle) => {
+      const session = keptOf({}, connectionHandle);
+
+      if (session?.end !== undefined && session.end <= Math.floor(clock.Date.now())) {
+        void end(session);
+      }
     },
     endSessionsOf: async (issuer) => {
       const ending = kept
@@ -364,16 +404,21 @@ export const createCredentialSessions = ({
         .flatMap((sessions) => {
           return sessions.values();
         })
-        .filter(({ identifier }) => {
-          return identifier.scheme === CredentialScheme.JWT && identifier.issuer === issuer;
-        })
+        .filter(
+          ({
+            presented: {
+              session: { identifier },
+            },
+          }) => {
+            return 'issuer' in identifier && identifier.issuer === issuer;
+          }
+        )
         .toArray();
 
       await Promise.all(ending.map(end));
     },
     held: (call) => {
       const { callId, connectionHandle } = call;
-      const { identifier } = call.presented.session;
       const subscription = notifications.subscriptions(connectionHandle).find((each) => {
         return each.callId === callId;
       });
@@ -382,8 +427,8 @@ export const createCredentialSessions = ({
       // nothing
       if (
         subscription === undefined ||
-        sessionKeyOf(subscription.identifier) !== sessionKeyOf(identifier) ||
-        keptOf(identifier, connectionHandle)?.calls.has(callId) === true
+        sessionKeyOf(subscription.identifier) !== keyOf(call.presented) ||
+        keptOf(placeOf(call.presented), connectionHandle)?.calls.has(callId) === true
       ) {
         return;
       }
@@ -391,21 +436,31 @@ export const createCredentialSessions = ({
       keep(call);
     },
     gauges: () => {
+      let authenticated = 0;
       let timed = 0;
 
       for (const sessions of kept.values()) {
-        for (const { timer } of sessions.values()) {
-          timed += timer === undefined ? 0 : 1;
+        for (const { presented, timer } of sessions.values()) {
+          if (presented.by === 'authentication') {
+            authenticated += 1;
+          } else {
+            timed += timer === undefined ? 0 : 1;
+          }
         }
       }
 
       return gaugesOf({
         connectionHandles: kept.keys(),
-        counts: { credentialSessions: entriesOf(kept), timedCredentialSessions: timed },
+        counts: {
+          authenticatedSessions: authenticated,
+          credentialSessions: entriesOf(kept) - authenticated,
+          timedCredentialSessions: timed,
+        },
       });
     },
-    readBy: ({ callId, connectionHandle, identifier }) => {
-      const session = keptOf(identifier, connectionHandle);
+    readBy: (subscription) => {
+      const { callId, connectionHandle } = subscription;
+      const session = keptOf(subscription, connectionHandle);
       const presented = session?.presented ?? notifications.presentedOf(callId, connectionHandle);
 
       if (presented === undefined) {
@@ -421,9 +476,16 @@ export const createCredentialSessions = ({
         identifier: read.identifier,
       });
     },
-    resolved: (session, { connectionHandle, number }) => {
-      const presented = { number, ownEnd: session.end, session };
-      const held = keptOf(session.identifier, connectionHandle);
+    resolved: (session, { by, connectionHandle, number, sub }) => {
+      const presented = { by, number, ownEnd: session.end, session, sub };
+
+      if (by === 'authentication') {
+        keep({ connectionHandle, presented });
+
+        return presented;
+      }
+
+      const held = keptOf(placeOf(presented), connectionHandle);
 
       if (held === undefined) {
         return presented;

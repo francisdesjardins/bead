@@ -9,7 +9,8 @@
 
 import { once } from 'node:events';
 import { createServer } from 'node:https';
-import type { AddressInfo, Socket } from 'node:net';
+import type { AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
 import { PKI } from '../../src/net/__tests__/tls-front';
 
@@ -37,7 +38,7 @@ const TOKEN_HEADER = 'bead-connection-token';
 export const createNamedFront = async () => {
   const serverNames: string[] = [];
   const hosts: string[] = [];
-  const sockets = new Set<Socket>();
+  const sockets = new Set<Duplex>();
   const server = createServer(
     {
       cert: PKI.namedServer,
@@ -73,11 +74,11 @@ export const createNamedFront = async () => {
     noServer: true,
   });
 
-  server.on('connection', (socket: Socket) => {
+  server.on('connection', (socket) => {
     sockets.add(socket);
   });
   // oxlint-disable-next-line bead/options-last -- the 'upgrade' event's own shape, which Node calls
-  server.on('upgrade', (request, socket: Socket, head) => {
+  server.on('upgrade', (request, socket, head) => {
     hosts.push(request.headers.host ?? '');
     upgrades.handleUpgrade(request, socket, head, (opened) => {
       if (opened.protocol === 'mqtt') {

@@ -29,6 +29,14 @@ export const DISPOSE_FAILURE: unique symbol = Symbol('bead.dispose-failure');
 export const REPORT_TO: unique symbol = Symbol('bead.report-to');
 
 /**
+ * The key of the functions by which a router tells its server, and that server its session manager,
+ * whether a connection authenticated. No entry of the package exports it.
+ *
+ * @internal
+ */
+export const HAS_AUTHENTICATED: unique symbol = Symbol('bead.has-authenticated');
+
+/**
  * The key of the function by which a session manager gives its server a session's data for
  * notifications' filters. No entry of the package exports it.
  *

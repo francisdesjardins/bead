@@ -11,7 +11,6 @@ import {
   type OutgoingHttpHeaders,
 } from 'node:http';
 import {
-  connect as connectHTTP2,
   constants as http2Constants,
   createSecureServer,
   createServer as createHTTP2Server,
@@ -30,7 +29,7 @@ import { httpPolicyOf } from '../../screening/http-policy';
 import { createMemoryTransportServer } from '../../memory/memory-transport-server';
 import { LINGER_MILLISECONDS } from '../../transport/server-bounds';
 import type { IHTTPRequestLike, IHTTPResponseLike } from '../../transport/server-types';
-import { createTestClock } from '../../transport/__tests__/fixtures';
+import { testProcess, createTestClock } from '../../transport/__tests__/fixtures';
 import type { IClock } from '../../runtime/clock';
 import { CancelError, GenericError, ProgrammerError } from '../../transport/errors';
 import { nextTask } from '../../runtime/later-task';
@@ -41,6 +40,8 @@ import { TranscodingProcedures } from './generated/transcoding_bead';
 import { EdgesSchema, TickSchema } from './generated/transcoding_pb';
 import { NeedsSchema } from './generated/transcoding-required_pb';
 import {
+  type HTTP2TestServer,
+  connectHTTP2,
   closedAfter,
   closingAnswerOf,
   continuedOn,
@@ -55,6 +56,7 @@ import {
   takenUntilStalled,
   expectingListenerOf,
 } from '../../http/__tests__/http-transport-server-fixtures';
+import type { TestTcpSocket } from '../../net/__tests__/loopbacks-fixtures';
 import { drawnNonEphemeral, holdIPv6Listen, isFreeOn } from '../../net/__tests__/addresses';
 import { createFakeHTTPServer } from '../../http/__tests__/fake-http-server';
 import { NO_HOST_FORMS } from '../../screening/__tests__/no-host-forms';
@@ -296,7 +298,7 @@ const exchanged = (
 };
 
 /** Reads `socket` until what came holds `end`, and gives what came; fails as it closes before. */
-const readUntil = (socket: Socket, end: string): Promise<string> => {
+const readUntil = (socket: TestTcpSocket, end: string): Promise<string> => {
   const chunks: Buffer[] = [];
 
   return new Promise((resolve, reject) => {
@@ -1573,7 +1575,7 @@ test('ends an exchange whose host throws as its head is written, reported, and a
     unhandled.push(reason);
   };
 
-  process.on('unhandledRejection', onUnhandled);
+  testProcess.on('unhandledRejection', onUnhandled);
 
   try {
     // its host fails a refusal's head once, its 500 then answered, or each time, its response then
@@ -1673,7 +1675,7 @@ test('ends an exchange whose host throws as its head is written, reported, and a
 
     expect(unhandled).toEqual([]);
   } finally {
-    process.off('unhandledRejection', onUnhandled);
+    testProcess.off('unhandledRejection', onUnhandled);
   }
 });
 
@@ -5137,9 +5139,9 @@ test("ends an HTTP/2 session at its own listener whose socket takes nothing more
     createServer: (listener) => {
       const server = createSecureServer(TLS_FIXTURE, (request, response) => {
         listener(request, response);
-      });
+      }) as HTTP2TestServer;
 
-      server.on('connection', (socket: Socket) => {
+      server.on('connection', (socket) => {
         sockets.add(socket);
         socket.once('close', () => {
           sockets.delete(socket);
@@ -5619,7 +5621,7 @@ test('stops a stream when its response write throws', async () => {
     unhandled.push(reason);
   };
 
-  process.on('unhandledRejection', onUnhandled);
+  testProcess.on('unhandledRejection', onUnhandled);
 
   try {
     await using fixture = await startTranscoding({
@@ -5687,7 +5689,7 @@ test('stops a stream when its response write throws', async () => {
       socket.destroy();
     }
   } finally {
-    process.off('unhandledRejection', onUnhandled);
+    testProcess.off('unhandledRejection', onUnhandled);
   }
 });
 

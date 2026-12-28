@@ -40,7 +40,7 @@ const createAnnouncing = () => {
 
   // what an answer announces of the session: its token, its end, `undefined` for nothing said
   const told = (envelope: OutgoingEnvelope, connectionHandle = 'a') => {
-    const announced = announcements.announce(envelope, connectionHandle);
+    const announced = announcements.announce(envelope, { connectionHandle });
 
     return {
       credential: (announced.envelope.header as { credential?: Announcement }).credential,
@@ -81,7 +81,7 @@ test.describe('createAnnouncements', () => {
 
     session.current = TOKEN;
 
-    expect(announcements.announce(request, 'a').envelope).toBe(request);
+    expect(announcements.announce(request, { connectionHandle: 'a' }).envelope).toBe(request);
     expect(told(resultOf(3)).credential).toEqual(OPAQUE);
   });
 
@@ -89,7 +89,7 @@ test.describe('createAnnouncements', () => {
     const announcements = createAnnouncements<string>({});
     const result = resultOf(1);
 
-    expect(announcements.announce(result, 'a').envelope).toBe(result);
+    expect(announcements.announce(result, { connectionHandle: 'a' }).envelope).toBe(result);
   });
 
   test('restore undoes an announcement, unless another was recorded since, or the connection forgotten', () => {

@@ -71,7 +71,7 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
         {
             foreach (var (holder, successor) in waiting.ToList())
             {
-                if (successor.Presented?.Session.Identifier == place.Identifier)
+                if ((successor.Presented?.PlaceOn(connectionHandle) ?? new SubscriptionPlace { ConnectionHandle = connectionHandle }) == place)
                 {
                     waiting.Remove(holder);
                     successors.Add(successor);
@@ -88,7 +88,7 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
         [
             .. notifications.Subscriptions(connectionHandle).Where((subscription) =>
             {
-                return subscription.Session == place.Identifier && !IsInFlight(new CallAddress(subscription.CallId, connectionHandle));
+                return subscription.Place == place && !IsInFlight(new CallAddress(subscription.CallId, connectionHandle));
             }).Select((subscription) =>
             {
                 return (subscription.CallId, subscription.Procedure);

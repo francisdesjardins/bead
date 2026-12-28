@@ -1872,4 +1872,5 @@ mod intake {
         );
     }
 }
+mod authentication_sessions;
 mod cancellation_payload;

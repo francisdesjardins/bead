@@ -1,3 +1,4 @@
+import type { AccessTokenProvider } from '../credentials/authenticating';
 // ── Interop ───────────────────────────────────────────────────────────────────
 
 // Bead's TypeScript client against the C# and Rust servers of the interop service, over WebSocket,
@@ -179,8 +180,8 @@ const TRANSPORTS = [
     connect: (client: InteropTransportClient, server: IInteropServer): Promise<void> => {
       return (client as WebSocketClient).connect({ host: HOST, port: server.portsOf().port });
     },
-    create: (): InteropTransportClient => {
-      return createWebSocketClient();
+    create: (accessToken?: AccessTokenProvider): InteropTransportClient => {
+      return createWebSocketClient({ accessToken });
     },
     label: 'WebSocket',
     skipped: undefined,
@@ -190,8 +191,8 @@ const TRANSPORTS = [
     connect: (client: InteropTransportClient, server: IInteropServer): Promise<void> => {
       return (client as HTTPClient).connect({ host: HOST, port: server.portsOf().httpPort });
     },
-    create: (): InteropTransportClient => {
-      return createHTTPClient({ transport: { fetch: fetchInOrder() } });
+    create: (accessToken?: AccessTokenProvider): InteropTransportClient => {
+      return createHTTPClient({ accessToken, transport: { fetch: fetchInOrder() } });
     },
     label: 'HTTP',
     skipped: undefined,
@@ -201,8 +202,11 @@ const TRANSPORTS = [
     connect: (client: InteropTransportClient, server: IInteropServer): Promise<void> => {
       return (client as IClient<BrokerTransportClient>).connect({ server: server.name });
     },
-    create: (): InteropTransportClient => {
-      return createClient({ transport: brokerLinkOf('MQTT 5').participant.client() });
+    create: (accessToken?: AccessTokenProvider): InteropTransportClient => {
+      return createClient(
+        { transport: brokerLinkOf('MQTT 5').participant.client() },
+        { accessToken }
+      );
     },
     label: 'MQTT 5',
     skipped: MQTT_URL === undefined && !IS_MQTT_REQUIRED ? NO_BROKER : undefined,
@@ -212,8 +216,11 @@ const TRANSPORTS = [
     connect: (client: InteropTransportClient, server: IInteropServer): Promise<void> => {
       return (client as IClient<BrokerTransportClient>).connect({ server: server.name });
     },
-    create: (): InteropTransportClient => {
-      return createClient({ transport: brokerLinkOf('AMQP 1.0').participant.client() });
+    create: (accessToken?: AccessTokenProvider): InteropTransportClient => {
+      return createClient(
+        { transport: brokerLinkOf('AMQP 1.0').participant.client() },
+        { accessToken }
+      );
     },
     label: 'AMQP 1.0',
     skipped: AMQP_URL === undefined && !IS_AMQP_REQUIRED ? NO_AMQP_BROKER : undefined,
@@ -692,6 +699,55 @@ const describeOver = (
         })
         .toEqual([1, 2]);
       await registration.unregister();
+    });
+
+    test('authenticates by an access token, renews it before its end with its subscription kept, and authenticates again on a reconnection', async () => {
+      test.setTimeout(35_000);
+      const person = `typescript${server.name}${label}`.toLowerCase().replaceAll(/[^a-z]/gu, '');
+      const heard: unknown[] = [];
+      const lost = Promise.withResolvers<number | undefined>();
+      const asked: boolean[] = [];
+      await using authenticated = create(({ refresh }) => {
+        const expiration = Math.floor(Date.now() / 1_000) + 6;
+        const sid = String.fromCharCode(97 + (asked.length % 26));
+
+        asked.push(refresh);
+
+        return `${person}.exp-${String(expiration)}.sid-${sid}`;
+      });
+      await connect(authenticated, server);
+      const api = new InteropClient(authenticated);
+      authenticated.services.on('dropped', (_procedure, failure) => {
+        lost.resolve(failure?.code);
+      });
+
+      await expect(api.whoami(null)).resolves.toBe(person);
+      const subscription = await api.notifications.ticks(null, (value) => {
+        heard.push(value);
+      });
+      await api.tick({ value: 1 });
+      await expect
+        .poll(() => {
+          return heard;
+        })
+        .toEqual([1]);
+
+      await sleep(10_500);
+      expect(asked).toContain(true);
+      await api.tick({ value: 2 });
+      await expect
+        .poll(() => {
+          return heard;
+        })
+        .toEqual([1, 2]);
+      await api.endSession({ issuer: 'https://access.interop.bead.example', sub: person });
+      await expect(lost.promise).resolves.toBe(ProtocolCode.SESSION_REQUIRED);
+      await subscription.unregister();
+
+      const calls = asked.length;
+      await authenticated.reconnect();
+      await expect(api.whoami(null)).resolves.toBe(person);
+      expect(asked.length).toBeGreaterThan(calls);
     });
 
     test('learns a session opened from its answer, and its end too', async () => {

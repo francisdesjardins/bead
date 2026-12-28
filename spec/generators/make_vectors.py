@@ -8,7 +8,7 @@ import re
 import string
 
 import amqp_messages
-from conformance import hexadecimal, nested, text, write_json
+from conformance import hexadecimal, nested, text, word, write_json
 from details import escaped
 from jws import base64url, compact, part, signed, unbase64url
 from mqtt_packets import (LARGEST_PACKET, MAXIMUM_PACKET_SIZE, largest_payload, publish_bytes, remaining_length,
@@ -137,6 +137,8 @@ headers = [
     ('the last chunk', ['3.1.5', '4.9'], 'A1 14 00 04  00 00 00 07  00 00 00 00 01 3F FE BC',
      {'callId': 7, 'isLast': True, 'kind': 20, 'offset': 20971196}),
     ('a credit', ['3.1.6'], 'A1 15 00 04  00 00 00 07  00 00 00 00 00 4F FF EC', {'callId': 7, 'creditEnd': 5242860, 'kind': 21}),
+    ('an authentication, to the protocol\'s own service', ['4.7', '4.10', '16.3.1'], 'A1 10 00 03  00 00 00 03  00 00 00 01',
+     {'callId': 3, 'kind': 16, 'procedureId': 1, 'serviceId': 0}),
     ('a credit of notifications', ['3.1.6', '4.8'], 'A1 15 20 04  00 00 00 05  00 00 00 00 00 00 00 03',
      {'callId': 5, 'creditEnd': 3, 'kind': 21, 'paced': True}),
     # the call ids past 2^31, unsigned, and the largest of each 64-bit field
@@ -155,8 +157,8 @@ reads = [
      {'callId': 3, 'kind': 16, 'procedureId': 1, 'serviceId': 2, 'total': 41943040}),
     ('a result opening a transfer of nothing, read by a client', ['4.6'], 'client', 'A1 11 04 04  00 00 00 02  00 00 00 00 00 00 00 00',
      {'callId': 2, 'kind': 17, 'total': 0}),
-    ('a request to service 0, for routing to refuse', ['4.7'], 'server', 'A1 10 00 03  00 00 00 03  00 00 00 01',
-     {'callId': 3, 'kind': 16, 'procedureId': 1, 'serviceId': 0}),
+    ('a request to a procedure of service 0 no section defines, for routing to refuse', ['4.7', '4.10'], 'server',
+     'A1 10 00 03  00 00 00 03  00 00 00 02', {'callId': 3, 'kind': 16, 'procedureId': 2, 'serviceId': 0}),
     ('an advisory kind, skipped', ['3.4', '5.1.4'], 'server', 'A1 80 00 02  00 00 00 03', None),
     ('the last advisory kind, skipped whatever follows', ['3.4', '5.1', '5.1.4'], 'server', 'A1 FF FF FF  00 00 00 00', None),
 ]
@@ -1082,6 +1084,8 @@ SESSION_REQUIRED, CREDENTIAL_UNSUPPORTED = 32, 36
 # each credential a server refuses as it resolves, but a JWT's verdicts, which jwtVerdicts give: the
 # scheme it presents, the situation both sides' tests set up, the code answered, and the one word an
 # access refused is told with
+ACCESS_DENIED = 33
+
 credential_refusals = [
     ('an OPAQUE of a session another connection holds', ['9.2.6', '13.2', '13.12'], 'OPAQUE', 'another-connections-session',
      SESSION_REQUIRED, 'session'),
@@ -1096,6 +1100,72 @@ credential_refusals = [
     ('an ELSEWHERE to a server given no verifier', ['9.2.6', '13.11', '13.12'], 'ELSEWHERE', 'no-verifier',
      CREDENTIAL_UNSUPPORTED, 'scheme'),
     ('a JWT to a server given no keys', ['9.2.6', '13.12'], 'JWT', 'no-keys', CREDENTIAL_UNSUPPORTED, 'scheme'),
+    ('an authentication its verifier makes no session of', ['13.12', '13.13.1'], 'NONE', 'authentication-makes-none',
+     SESSION_REQUIRED, 'verifier'),
+    ('an authentication whose end the wall clock has reached as its verifier settles', ['13.12', '13.13.1'], 'NONE',
+     'authentication-end-come', SESSION_REQUIRED, 'end'),
+    ('an authentication of another person than its connection\'s', ['13.12', '13.13.2'], 'NONE', 'authentication-as-another',
+     ACCESS_DENIED, 'identifier'),
+    ('an authentication of another audience than its server\'s', ['13.11', '13.12', '13.13.1'], 'NONE', 'authentication-other-audience',
+     SESSION_REQUIRED, 'audience'),
+    ('an authentication on a connection its application gave a session', ['13.12', '13.13.2'], 'NONE', 'authentication-application-session',
+     ACCESS_DENIED, 'session'),
+]
+
+# an authentication's payload read to its token, null for no bearer token, and written back (13.13)
+# but where it is read alone; the tokens are RFC 6750's and RFC 7628's own
+authentications = [
+    ('RFC 6750\'s own token', 'Bearer mF_9.B5f-4.1JqM', 'mF_9.B5f-4.1JqM', True),
+    ('RFC 7628\'s own token, padded', 'Bearer vF9dft4qmTc2Nvb3RlckBhbHRhdmlzdGEuY29tCg==', 'vF9dft4qmTc2Nvb3RlckBhbHRhdmlzdGEuY29tCg==', True),
+    ('its scheme in another case, read alone', 'bEARER x', 'x', False),
+]
+authentications_refused = [
+    ('nothing', b''), ('no token', b'Bearer '), ('no space', b'Bearer'), ('two spaces', b'Bearer  x'), ('a space last', b'Bearer x '),
+    ('a space first', b' Bearer x'), ('a line break', b'Bearer x\r\ny'), ('a NUL', b'Bearer x\0'), ('an octet past ASCII', b'Bearer \xC3\xA9'),
+    ('padding alone', b'Bearer =='), ('padding within', b'Bearer x=y'), ('another scheme', b'Interop sub=ada'),
+]
+
+# an authentication's answer: the milliseconds its session has left, by its end and the wall clock's reading
+MOST_LEFT = 2 ** 31 - 1
+authentication_answers = [
+    ('an hour left', 3_600_000, 3_600_000), ('a millisecond left', 1, 1), ('an end reached as it is answered', 0, 0),
+    ('an end passed as it is answered', -5, 0), ('the most a timer holds', MOST_LEFT, MOST_LEFT),
+    ('past the most a timer holds', MOST_LEFT + 1, MOST_LEFT),
+]
+# an access token's claims, as its verifier gives them, read to a session, on a side given an audience or
+# none, its end not judged (13.11)
+ACCESS = 'https://issuer.example'
+def claims_of(**changed):
+    whole = {'iss': ACCESS, 'sub': 'ada', 'exp': 1_800_000_000, **changed}
+    return {name: value for name, value in whole.items() if value is not ...}
+def read_as(end=1_800_000_000_000, **claim):
+    return {'identifier': {'issuer': ACCESS, **(claim or {'sub': 'ada'})}, 'end': end}
+AUDIENCE_REFUSED, FAILS = {'refused': 'audience'}, {'fails': True}
+access_token_claims = [
+    ('its issuer and its sub', ['13.11.1'], claims_of(), None, read_as()),
+    ('its sid before its sub', ['13.11.1'], claims_of(sid='s1'), None, read_as(sid='s1')),
+    ('its sid alone', ['13.11.1'], claims_of(sid='s1', sub=...), None, read_as(sid='s1')),
+    ('an exp with a fraction, rounded up to a millisecond', ['13.11.2'], claims_of(exp=1_800_000_000.0005), None, read_as(1_800_000_000_001)),
+    ('an aud that names the side', ['13.11.3'], claims_of(aud='api'), ['api'], read_as()),
+    ('an aud of several, the side among them', ['13.11.3'], claims_of(aud=['other', 'api']), ['api'], read_as()),
+    ('an aud of the side\'s second audience', ['13.11.3'], claims_of(aud='reports'), ['api', 'reports'], read_as()),
+    ('no aud, on a side given an audience', ['13.11.3'], claims_of(), ['api'], read_as()),
+    ('an aud of another', ['13.11.3'], claims_of(aud='other'), ['api'], AUDIENCE_REFUSED),
+    ('an aud of others', ['13.11.3'], claims_of(aud=['other', 'another']), ['api'], AUDIENCE_REFUSED),
+    ('an aud that differs by its case', ['13.11.3'], claims_of(aud='API'), ['api'], AUDIENCE_REFUSED),
+    ('an aud of another type', ['13.11.3'], claims_of(aud=7), ['api'], AUDIENCE_REFUSED),
+    ('an aud, on a side given none', ['13.11.3', '13.11.4'], claims_of(aud='api'), None, FAILS),
+    ('no iss', ['13.11.4'], claims_of(iss=...), None, FAILS),
+    ('neither a sid nor a sub', ['13.11.4'], claims_of(sub=...), None, FAILS),
+    ('a sid of another type, beside a sub', ['13.11.4'], claims_of(sid=7), None, FAILS),
+    ('a sub of another type, beside a sid', ['13.11.4'], claims_of(sid='s1', sub=7), None, read_as(sid='s1')),
+    ('no exp', ['13.11.4'], claims_of(exp=...), None, FAILS),
+    ('an exp that is a string', ['13.11.4'], claims_of(exp='1800000000'), None, FAILS),
+    ('an exp past 2⁵³ − 1 milliseconds', ['13.11.4'], claims_of(exp=9_007_199_254_741), None, FAILS),
+]
+# what a client reads no time left of, which no server writes
+authentication_answers_refused = [
+    ('no byte', ''), ('one byte', '00'), ('five bytes', '00 00 00 00 01'), ('past 2³¹ − 1', word(MOST_LEFT + 1, 4)),
 ]
 
 
@@ -1526,7 +1596,9 @@ document = {
         "An entry's differs names the rows of docs/support.md it crosses, each with the side it excuses: that side's player plays what its row states.",
         'clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.',
         "A JWT verdict gives a token, the keys, each a JWK with its issuer and its algorithm, the receiver's audience, or the set of them a relay that verifies holds, an array, any of which aud may name, and now, the wall clock's reading, which a test gives as W; then whether the token holds, with its session's identifier, its claims set and its end, in milliseconds since the epoch, or why it does not: the step of section 13.8 that refused it.",
-        "A credential refusal gives the scheme a request presents, by its name or, to come, its number, and the situation a test sets up on a server of its own before it: another-connections-session, an OPAQUE of the session another connection holds; no-session, an OPAQUE no session holds; nothing-carried, an ELSEWHERE whose transport carried nothing; verifier-makes-none, an ELSEWHERE its verifier settles with no session of; end-come, an ELSEWHERE whose end the wall clock has reached as its verifier settles; scheme-to-come; no-verifier, an ELSEWHERE to a server given no verifier; no-keys, a JWT to a server given no keys and no key set. Then the code the request is answered with, and the one word the server tells the access it refused with (section 13.12); a JWT's reasons are its verdicts', the step of section 13.8 that refused it.",
+        "A credential refusal gives the scheme a request presents, by its name or, to come, its number, and the situation a test sets up on a server of its own before it: another-connections-session, an OPAQUE of the session another connection holds; no-session, an OPAQUE no session holds; nothing-carried, an ELSEWHERE whose transport carried nothing; verifier-makes-none, an ELSEWHERE its verifier settles with no session of; end-come, an ELSEWHERE whose end the wall clock has reached as its verifier settles; scheme-to-come; no-verifier, an ELSEWHERE to a server given no verifier; no-keys, a JWT to a server given no keys and no key set; authentication-makes-none, authentication-end-come, authentication-other-audience and authentication-as-another, an authentication its verifier settles with no claims of, or with claims whose exp the wall clock has reached, whose aud names another audience, or of another person than its connection's; authentication-application-session, one on a connection its application gave a session. Then the code the request is answered with, and the one word the server tells the access it refused with (section 13.12); a JWT's reasons are its verdicts', the step of section 13.8 that refused it.",
+        "An authentication is the payload of the protocol's authenticate (section 13.13): bytes, and the token a server reads of them, which a client writes back unless written is false, null where they are no bearer token; its answer, bytes for a session that ends endsIn milliseconds past the wall clock's reading, or bytes marked refused, which are no time left to a client.",
+        "An access token's claims are what a server's verifier gives, and what the server reads of them, given its audiences or none: a session's identifier and its end, the one word it refuses them with, or fails, where it holds that the verifier failed (section 13.11).",
         "A parcel is a broker's message, read to its fields and written back to its bytes (section 15.17): its layout, 177 for 0xB1; its kind, OPEN 1, ACCEPT 2, REFUSE 3, DATA 4, PING 5, PONG 6, CLOSE 7, RESET 8, GONE 9, 128 to 255 advisory; its flags, MORE 1, CREDENTIAL 2 and SECURE 4 together; its opener's half and its acceptor's, 8 bytes each in hexadecimal; its sequence; then its body's fields: an OPEN's and an ACCEPT's id, a character a byte, incarnation, in hexadecimal, and bound, its receive bound; a REFUSE's status, and layouts, those it reads, on a 426; a DATA's credential, a character a byte, where it carries one, and carried, the envelope or the part it carries, in hexadecimal; a PONG's answers, the sequence of the PING it answers; a CLOSE's code; a GONE's incarnation and id. A field a parcel's kind has no part for is left out.",
         "written false marks a parcel a reader reads and no writer writes, which a side reads alone: an advisory kind, read to its prefix — layout, kind, halves and sequence — whatever its flags, its kept byte and its body, to be taken in its order and skipped; an OPEN of a layout to come, read to its prefix and its id, which its acceptor refuses 426; a REFUSE of a layout to come, read whole, which every layout keeps; and an OPEN whose receive bound is under 1,024, which its acceptor refuses 400 (section 15.18).",
         "A parcel refusal is what a side makes of a message that does not read as a parcel: no-parcel, under 28 bytes or of a first byte outside 0xB1 to 0xBF, which it drops in silence and reports; or does-not-read, a parcel that does not read, of layout 0xB1 or, for an OPEN's id, of any layout, which closes its connection with 1002, reported; an OPEN that does not read names no connection, and is dropped and reported (section 15.17).",
@@ -1574,6 +1646,16 @@ document = {
     'credentialRefusals': [{'name': name, 'clauses': clauses, 'scheme': scheme, 'situation': situation, 'code': code,
                             'reason': reason}
                            for name, clauses, scheme, situation, code, reason in credential_refusals],
+    'authentications': [*[{'name': name, 'clauses': ['13.13', '13.13.1'], 'bytes': text(payload), 'token': token,
+                           **({} if written else {'written': False})} for name, payload, token, written in authentications],
+                        *[{'name': f'no bearer token: {name}', 'clauses': ['13.13.1'], 'bytes': hexadecimal(data), 'token': None}
+                          for name, data in authentications_refused]],
+    'accessTokenClaims': [{'name': name, 'clauses': clauses, 'claims': claims, **({} if side is None else {'audiences': side}), **read}
+                          for name, clauses, claims, side, read in access_token_claims],
+    'authenticationAnswers': [*[{'name': name, 'clauses': ['13.13.4'], 'endsIn': ends, 'bytes': word(left, 4)}
+                                for name, ends, left in authentication_answers],
+                              *[{'name': f'no time left: {name}', 'clauses': ['13.13.4'], 'bytes': data, 'refused': True}
+                                for name, data in authentication_answers_refused]],
     'parcels': [{'name': name, 'clauses': clauses, 'bytes': data, 'parcel': parcel, **({} if written else {'written': False})}
                 for name, clauses, data, parcel, written in parcels],
     'parcelRefusals': [{'name': name, 'clauses': clauses, 'bytes': data, 'refused': refused}

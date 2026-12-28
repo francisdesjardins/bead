@@ -33,8 +33,40 @@ use crate::runtime::clock::SharedClock;
 use crate::runtime::duration::{NEVER, hold};
 use crate::transport::caught;
 
+/// The protocol's own service (spec 16.3).
+pub(crate) const PROTOCOL_SERVICE: u16 = 0;
+
 /// A side's own step on its state as a call's id is drawn.
 pub(crate) type OnDrawn<S> = Box<dyn FnOnce(&mut S, u32) + Send>;
+
+/// What a call that waited goes with: the credential it presents, and the time it has left.
+#[derive(Debug, Clone)]
+pub(crate) struct Going {
+    pub(crate) credential: Option<Credential>,
+    pub(crate) timeout: Duration,
+}
+
+/// What a call that waited goes on by, or fails with.
+pub(crate) type Goes<S> = Box<dyn FnOnce(&mut S, Result<Going, CallError>) + Send>;
+
+/// A call that waits before it goes: how long it may, its signal, and what it goes on by.
+pub(crate) struct Wait<S> {
+    pub(crate) go: Goes<S>,
+    pub(crate) signal: Option<CancellationToken>,
+    pub(crate) timeout: Duration,
+}
+
+/// What a call waits for before it goes, in a place of its own.
+pub(crate) type Waits<S> = Box<dyn FnOnce(&mut S, Wait<S>) + Send>;
+
+// a call as it goes, in the turn it was made or once it waited
+struct Leaving<S> {
+    payload: Bytes,
+    reply: MadeReply,
+    request: CoreRequest<S>,
+    signal: Option<CallSignal>,
+    timeout: Duration,
+}
 
 /// A call this side makes, as its router hands it to its core.
 pub(crate) struct CoreRequest<S> {
@@ -55,6 +87,8 @@ pub(crate) struct CoreRequest<S> {
     // its options' signal, held since the call was made; none, held as its turn starts
     pub(crate) signal: Option<CallSignal>,
     pub(crate) transport_credential: Option<String>,
+    // none, and it goes in this turn (spec 13.14)
+    pub(crate) waits: Option<Waits<S>>,
 }
 
 impl<S> core::fmt::Debug for CoreRequest<S> {
@@ -411,6 +445,7 @@ pub(crate) fn send_request_chunk<S: Side>(
     let is_last = chunk.is_last;
     let (handed, settled) = (call.clone(), call.clone());
 
+    options.is_credential = state.core().authentication.as_ref() == Some(&(call.clone(), id));
     options.on_hand_off = Some(Box::new(move |state: &mut S| {
         if is_last {
             // the last one handed off, the call waits on its timeout — unless a result opened as it
@@ -493,18 +528,16 @@ fn on_request_refused<S: Side>(state: &mut S, (call, id, error): (&CallAddress, 
 /// Makes a call: it settles as its answer, its timer, its signal or its connection does.
 #[expect(
     clippy::too_many_lines,
-    reason = "a call made through each step of spec 9.1 in its order"
+    reason = "a call judged through each step of spec 9.1 in its order, before it waits or goes"
 )]
 pub(crate) fn request<S: Side>(
     state: &mut S,
-    (payload, request, reply): (Bytes, CoreRequest<S>, CallReply),
+    (payload, mut request, reply): (Bytes, CoreRequest<S>, CallReply),
 ) {
     let core = state.core();
     let procedure = request.procedure;
     let destination_id = request.options.destination_id;
     let handle = Arc::clone(&request.connection_handle);
-    let fail =
-        |failure: Failure| CallError::Failure(failure.of_call(Some(procedure), destination_id));
 
     // what no call can take draws nothing, and is no call: it is not counted
     if request.maximum_payload_bytes == Some(0) {
@@ -524,7 +557,7 @@ pub(crate) fn request<S: Side>(
         return reply(Err(CallError::Refused(error)));
     }
 
-    let signal = request.signal.or_else(|| {
+    let signal = request.signal.take().or_else(|| {
         request
             .options
             .signal
@@ -570,19 +603,104 @@ pub(crate) fn request<S: Side>(
         return reply.settle(Err(refusal));
     }
 
+    let is_protocols = procedure.service_id == PROTOCOL_SERVICE;
     let core = state.core();
+    // ! a call that waits for an authentication has its place already, and the authentication takes
+    // one only while no call waits for it (spec 13.14)
+    let authenticating = u64::from(
+        core.authentication
+            .as_ref()
+            .is_some_and(|(call, id)| core.pending.is(call, *id)),
+    );
+    let waiting = if is_protocols {
+        0
+    } else {
+        core.waiting.saturating_sub(authenticating)
+    };
 
     // ! past the calls its peer answers at once, it fails before it goes, drawing no call id
-    if core.pending.count_on(&handle) >= core.limits.maximum_answering_calls {
+    if core.pending.count_on(&handle).saturating_add(waiting) >= core.limits.maximum_answering_calls
+    {
         let failure = core
             .failure(ProtocolCode::CAPACITY_EXCEEDED)
             .saying(format!(
                 "the calls waiting on {handle} are {} at most",
                 core.limits.maximum_answering_calls
-            ));
+            ))
+            .of_call(Some(procedure), destination_id);
 
-        return reply.settle(Err(fail(failure)));
+        return reply.settle(Err(CallError::Failure(failure)));
     }
+
+    let Some(waits) = request.waits.take() else {
+        return go(
+            state,
+            Leaving {
+                payload,
+                reply,
+                request,
+                signal,
+                timeout,
+            },
+        );
+    };
+    let token = signal.as_ref().map(|signal| signal.token().clone());
+
+    core.waiting = core.waiting.saturating_add(1);
+    waits(
+        state,
+        Wait {
+            timeout,
+            signal: token,
+            go: Box::new(move |state: &mut S, waited| {
+                let core = state.core();
+
+                core.waiting = core.waiting.saturating_sub(1);
+
+                match waited {
+                    Ok(Going {
+                        credential,
+                        timeout,
+                    }) => {
+                        request.credential = credential;
+                        go(
+                            state,
+                            Leaving {
+                                payload,
+                                reply,
+                                request,
+                                signal,
+                                timeout,
+                            },
+                        );
+                    }
+                    Err(reason) => reply.settle(Err(reason)),
+                }
+            }),
+        },
+    );
+}
+
+// what a call goes out as, in the place it has: in the turn it was made, or once it waited
+#[expect(
+    clippy::too_many_lines,
+    reason = "a call made through each step of spec 9.1 in its order"
+)]
+fn go<S: Side>(
+    state: &mut S,
+    Leaving {
+        payload,
+        reply,
+        request,
+        signal,
+        timeout,
+    }: Leaving<S>,
+) {
+    let procedure = request.procedure;
+    let destination_id = request.options.destination_id;
+    let handle = Arc::clone(&request.connection_handle);
+    let fail =
+        |failure: Failure| CallError::Failure(failure.of_call(Some(procedure), destination_id));
 
     let Some(call_id) = draw_call_id(state, &handle) else {
         let failure = state
@@ -657,6 +775,10 @@ pub(crate) fn request<S: Side>(
         watch_signal(state, ((token, watched), (call.clone(), id)));
     }
 
+    if procedure.service_id == PROTOCOL_SERVICE {
+        state.core().authentication = Some((call.clone(), id));
+    }
+
     // * its side's own step, within the turn: a subscription's call bound anew cancels the call
     // bound before ahead of its own request, as the other sides' facades do (decision 0045)
     if let Some(on_drawn) = request.on_drawn {
@@ -695,6 +817,7 @@ pub(crate) fn request<S: Side>(
     let (handed, refused) = (call.clone(), call);
 
     options.credential = transport_credential;
+    options.is_credential = header.service_id == PROTOCOL_SERVICE;
     options.on_hand_off = Some(Box::new(move |state: &mut S| {
         on_request_hand_off(state, (&handed, id));
     }));
@@ -819,6 +942,7 @@ fn send_request<S: Side>(
     let (handed, refused) = (call.clone(), call.clone());
 
     options.credential = transport_credential;
+    options.is_credential = header.service_id == PROTOCOL_SERVICE;
     options.on_hand_off = Some(Box::new(move |state: &mut S| {
         on_request_hand_off(state, (&handed, id));
     }));

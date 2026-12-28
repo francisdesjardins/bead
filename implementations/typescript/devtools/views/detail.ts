@@ -17,6 +17,7 @@ import {
   destinationOf,
   errorOf,
   type IPayload,
+  isSeenOpen,
   outcomeOf,
   presentedOf,
   requestPayloadOf,
@@ -432,14 +433,17 @@ const overviewOf = (call: ICall, context: IDetailContext): Node[] => {
 
 const payloadOf = (call: ICall, context: IDetailContext): Node[] => {
   const status = statusOf(call);
+  const isUnheard = !isSeenOpen(call);
   const missing =
-    status === 'failed'
-      ? 'None: it failed, as Overview says.'
-      : status === 'ended'
-        ? `None: ${outcomeOf(call)}.`
-        : status === 'flight'
-          ? 'None yet.'
-          : 'None.';
+    status === 'open' && isUnheard && call.answer === undefined
+      ? 'Not heard: it came before the panel listened.'
+      : status === 'failed'
+        ? 'None: it failed, as Overview says.'
+        : status === 'ended'
+          ? `None: ${outcomeOf(call)}.`
+          : status === 'flight'
+            ? 'None yet.'
+            : 'None.';
   const latest = call.notifications.at(-1)?.step;
   const [first, second] = call.isIncoming
     ? ['Request, from the server', 'Answer, from this page']
@@ -452,7 +456,7 @@ const payloadOf = (call: ICall, context: IDetailContext): Node[] => {
       ? []
       : payloadBlockOf(first, {
           copy: context.copy,
-          missing: 'None.',
+          missing: isUnheard ? 'Not heard: it went before the panel listened.' : 'None.',
           payload: requestPayloadOf(call),
         })),
     ...payloadBlockOf(second, { copy: context.copy, missing, payload: answerPayloadOf(call) }),

@@ -147,6 +147,15 @@ public sealed class MemoryTransportClient : IClientTransport<MemoryTransportClie
     }
 
     /// <summary>Where it is in its life: Uninitialized until its first connect.</summary>
+    public bool IsOpen
+    {
+        get
+        {
+            return _readyState == ReadyState.Open;
+        }
+    }
+
+    /// <summary>Its state.</summary>
     public ReadyState ReadyState
     {
         get

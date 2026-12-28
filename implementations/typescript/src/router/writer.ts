@@ -27,6 +27,10 @@ export interface IRouterWriter<Handle extends string> {
     options: {
       connectionHandle: Handle;
       credential?: string | undefined;
+      /** Whether it announces its connection's session, changed or not: an authentication's answer. */
+      isAnnouncing?: boolean | undefined;
+      /** Whether its payload holds a credential, which a broker keeps no longer than one beside it. */
+      isCredential?: boolean | undefined;
       onHandOff?: (() => void) | undefined;
     }
   ) => Promise<void>;
@@ -82,10 +86,16 @@ export const createRouterWriter = <Handle extends string>(
     {
       connectionHandle,
       credential,
+      isAnnouncing = false,
+      isCredential = false,
       onHandOff,
     }: {
       connectionHandle: Handle;
       credential?: string | undefined;
+      /** Whether it announces its connection's session, changed or not: an authentication's answer. */
+      isAnnouncing?: boolean | undefined;
+      /** Whether its payload holds a credential, which a broker keeps no longer than one beside it. */
+      isCredential?: boolean | undefined;
       onHandOff?: (() => void) | undefined;
     }
   ): Promise<void> => {
@@ -106,7 +116,10 @@ export const createRouterWriter = <Handle extends string>(
       });
     }
 
-    const { envelope, restore } = announcements.announce(outgoing, connectionHandle);
+    const { envelope, restore } = announcements.announce(outgoing, {
+      connectionHandle,
+      isAlways: isAnnouncing,
+    });
     let sending: Promise<unknown>;
 
     try {
@@ -129,7 +142,11 @@ export const createRouterWriter = <Handle extends string>(
       }
 
       sending = port.send(
-        credential === undefined ? { data: bytes } : { credential, data: bytes },
+        {
+          ...(credential === undefined ? {} : { credential }),
+          data: bytes,
+          ...(isCredential ? { isCredential } : {}),
+        },
         connectionHandle
       );
     } catch (reason) {

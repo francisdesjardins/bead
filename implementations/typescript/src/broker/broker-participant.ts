@@ -568,11 +568,15 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       params: [event],
     });
   };
+  const relays = new Set<(error: Error) => void>();
   const report = (error: Error): void => {
     if (isDebugging()) {
       debug({ event: 'report', report: error.message });
     }
     tellError(emitter, [error]);
+    for (const relay of relays) {
+      relay(error);
+    }
   };
   const traceParcel = (
     parcel: IParcelPrefix | undefined,
@@ -1411,6 +1415,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
           }
 
           const credential = sendOptions?.credential;
+          const isCredential = sendOptions?.isCredential === true;
           const room = Math.min(peer.bound, adapter.maximumPayloadBytes(peerInbox));
           let pieces: Uint8Array[];
 
@@ -1433,7 +1438,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
                 flags: index < pieces.length - 1 ? ParcelFlag.MORE : 0,
                 kind: ParcelKind.DATA,
               },
-              isCarrying ? { expiresAfter: credentialLife } : {}
+              isCarrying || isCredential ? { expiresAfter: credentialLife } : {}
             );
           }
 
@@ -2637,6 +2642,13 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     // failure reported once already (spec 15.21)
     release,
     isLeft,
+    relay: (listener) => {
+      relays.add(listener);
+
+      return () => {
+        relays.delete(listener);
+      };
+    },
     report,
     reset: ({ acceptor, opener, peer }) => {
       resetEach([{ acceptor, opener, peer: peer.id }]);

@@ -35,6 +35,10 @@ assert CREDENTIAL_SESSION_ENDED == detail_of('endSessionsOf', 'answers')
 SCHEMES_TAKEN = 'OPAQUE, JWT, ELSEWHERE'
 NO_CREDENTIAL = 'no credential came'
 DOES_NOT_HOLD = 'the credential does not hold'
+# the spec's words, 13.13
+NOT_A_BEARER_TOKEN = 'not a bearer token'
+AUTHENTICATED_AS_ANOTHER = 'the connection is authenticated as another'
+APPLICATIONS_SESSION = 'the connection has a session its application gave it'
 CREDENTIAL_ALONE, NAMED_SCHEMES, held, came, refused = re.findall(r'detail "([^"]*)"', SERVICE['relay']['admits'])
 assert NAMED_SCHEMES == SCHEMES_TAKEN
 assert held == DOES_NOT_HOLD and came == NO_CREDENTIAL and refused == CALL_IN_NO_SESSION

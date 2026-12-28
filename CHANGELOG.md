@@ -7,6 +7,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- DevTools: the columns of the Calls and Envelopes lists take the width you drag them to, and keep it.
+  A double click on a column's edge, or Enter on it, fits the column to its widest cell. The arrows
+  move it too, and a column never goes under its heading's width.
+- A client authenticates its connection with an access token from an OAuth 2.0 or OpenID Connect
+  issuer over any Bead transport. The client supplies `accessToken`, and the server supplies
+  `verifyAccessToken` and the audiences it accepts. Calls run in the connection's session until it
+  ends. A relay authenticates its own leg. A call through it still presents its destination's
+  credential (spec 13.13, 13.14).
+- A notification registration can explicitly present `NONE` so it can go while an authentication
+  waits (spec 13.14).
+- The metrics count authentications as `0/authenticate`. The server's gauges count the sessions they
+  opened as `authenticatedSessions`.
+
 ### Changed
 
 - **Breaking:** the metrics take OpenTelemetry's names for RPC. The durations are
@@ -70,6 +85,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   server transport that has it, no longer by the participant and its other transports.
 - The spec asks a deployment's MQTT 5 broker to keep the link as it refuses a subscription or a
   publication (spec 15.31). The matrix gives the setting of each broker measured.
+- **Breaking** A session identifier uses issuer and `sub`, issuer and `sid`, or `id`. Ending by
+  issuer and `sub` ends every session of that person. Ending by issuer and `sid` ends the one it
+  identifies. The verifier decides which tokens can open another session (spec 13.10).
+- **Breaking** `credentials.audiences` takes the list of audiences a side accepts. A token naming one
+  of them is taken.
+- **Breaking** A resolver that gives `SESSION_REQUIRED` to a call that presented a credential has
+  its failure rewritten as `ACCESS_DENIED`, like an admission's refusal.
+- **Breaking** Service 0 defines `authenticate`. A side that takes access tokens answers another
+  procedure of that service with `PROCEDURE_UNKNOWN`.
+- **Breaking** Deleting a session on the Rust side gives a `Result`. A connection that authenticated
+  refuses an application session deletion.
 - An HTTP answer that waits past its deadline takes with it each other answer its connection still
   writes (spec 15.7, 15.12): each `send` fails then, and each HTTP/2 stream is reset with
   `INTERNAL_ERROR`. Each waited for a deadline of its own before, on a connection already closed. An
@@ -85,6 +111,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The DevTools extension keeps a subscription's notifications in its one row of Calls after Clear, or
+  when the panel opens after the page. Each notification took a row of its own, and the subscription
+  read as a request still waiting.
 - On the C# side, over MQTT 5 and AMQP 1.0, a server's start made as its broker closes the link no
   longer fails. Its names are asked at the next link.
 - On the C# side, a stop called once an MQTT 5 broker's CONNACK is read sends its DISCONNECT, so that
@@ -97,6 +126,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   throws is dropped, as on the Rust side.
 - On the TypeScript side, a name refused as its group returns under `maximumConnections` is told as a
   `report` on the participant's trace.
+- On the TypeScript side, a broker's server transport no longer repeats on its `error` what a listener of its
+  participant's `debug` throws, and the participant's own `error` listeners hear each report before the
+  transport's do, as on the C# and Rust sides.
 - On the Rust side, a gateway's response dropped past `maximumUnsentBytes` at an HTTP/2 window of
   exactly 0 gives back its place and its Bead connection. A gateway that stops ends the HTTP/2 session or
   the HTTP/1.1 connection of a response it still writes and its client leaves unread. Each was held until

@@ -62,6 +62,12 @@ internal sealed partial class RouterCore
         private readonly SendingTransfers _sendings;
         private readonly PendingCalls _pendingCalls;
 
+        private static readonly TimeSpan ShortestTimeout = TimeSpan.FromMilliseconds(1);
+
+        // the calls that wait for their connection to authenticate, and the last authentication that went
+        private int _waiting;
+        private (CallAddress Call, PendingRequest Pending)? _authentication;
+
         internal RouterRequester(IRouterRequesterPort port, Options options)
         {
             _port = port;
@@ -308,6 +314,86 @@ internal sealed partial class RouterCore
             return (presented, carried);
         }
 
+        // * a refusal its router judged before the call came goes first, then the connection's state,
+        // then the credential's, whose transport is asked of no connection that is gone
+        private void AssertGoes(CoreRequest request)
+        {
+            if (request.Refusal is { } judged)
+            {
+                throw new FailureException(judged, new FailureException.Raised(FailureOrigin.Local, _side))
+                {
+                    DestinationId = request.Options.DestinationId,
+                    ProcedureAddress = request.Procedure.Address,
+                };
+            }
+
+            // a call to a connection not open fails as one whose connection closes: one race with a close
+            if (!_port.IsOpen(request.ConnectionHandle))
+            {
+                throw new DisconnectException($"{request.ConnectionHandle} is not an open connection");
+            }
+        }
+
+        private bool IsAuthenticating
+        {
+            get
+            {
+                return _authentication is { } authentication && ReferenceEquals(_pendingCalls.Get(authentication.Call), authentication.Pending);
+            }
+        }
+
+        // ! as many calls waiting as its peer answers at once: one more would be refused, so it
+        // fails before it goes, drawing no call id, as an HTTP/2 endpoint never passes the streams
+        // its peer lets it open (spec 9.1; RFC 9113 §5.1.2)
+        private void AssertPlace(CoreRequest request)
+        {
+            // ! a call that waits for an authentication has its place already, and the authentication
+            // takes one only while no call waits for it (spec 13.14)
+            var waiting = request.Procedure.ServiceId == Authentication.ProtocolService ? 0 : Math.Max(_waiting - (IsAuthenticating ? 1 : 0), 0);
+
+            if (_pendingCalls.CountOn(request.ConnectionHandle) + waiting >= _limits.MaximumAnsweringCalls)
+            {
+                throw new FailureException(
+                    ProtocolFailureOf(
+                        ProtocolCode.CapacityExceeded,
+                        string.Create(CultureInfo.InvariantCulture, $"the calls waiting on {request.ConnectionHandle} are {_limits.MaximumAnsweringCalls} at most")),
+                    new FailureException.Raised(FailureOrigin.Local, _side))
+                {
+                    DestinationId = request.Options.DestinationId,
+                    ProcedureAddress = request.Procedure.Address,
+                };
+            }
+        }
+
+        // waits for its connection to authenticate, in a place of its own: the credential it presents
+        // then, and how long it still has
+        private async Task<ResolvedRequestOptions> WaitedOptionsOf(CoreRequest request, Func<TimeSpan, Task<Credential?>> ready)
+        {
+            AssertGoes(request);
+            AssertPlace(request);
+
+            var options = request.Options;
+            var from = _clock.GetTimestamp();
+
+            _waiting += 1;
+
+            try
+            {
+                var credential = await ready(options.Timeout);
+                var left = options.Timeout - _clock.GetElapsedTime(from);
+
+                return options with
+                {
+                    Credential = credential,
+                    Timeout = !IsTimeout(options.Timeout) ? options.Timeout : left > ShortestTimeout ? left : ShortestTimeout,
+                };
+            }
+            finally
+            {
+                _waiting -= 1;
+            }
+        }
+
         // what a request of the side's own goes out as, or why it does not, before it goes: a
         // connection not open, its credential, as many calls waiting as its peer answers, no call id
         // free, its payload past its limit, or a transfer its opening's header leaves no room
@@ -319,39 +405,14 @@ internal sealed partial class RouterCore
             var options = request.Options;
             var procedure = request.Procedure;
 
-            // * a refusal its router judged before the call came goes first, then the connection's state,
-            // then the credential's, whose transport is asked of no connection that is gone
-            if (request.Refusal is { } judged)
-            {
-                throw new FailureException(judged, new FailureException.Raised(FailureOrigin.Local, _side))
-                {
-                    DestinationId = options.DestinationId,
-                    ProcedureAddress = procedure.Address,
-                };
-            }
-
-            // a call to a connection not open fails as one whose connection closes: one race with a close
-            if (!_port.IsOpen(request.ConnectionHandle))
-            {
-                throw new DisconnectException($"{request.ConnectionHandle} is not an open connection");
-            }
+            AssertGoes(request);
 
             var (credential, carried) = PresentedOf(request);
 
-            // ! as many calls waiting as its peer answers at once: one more would be refused, so it
-            // fails before it goes, drawing no call id, as an HTTP/2 endpoint never passes the streams
-            // its peer lets it open (spec 9.1; RFC 9113 §5.1.2)
-            if (_pendingCalls.CountOn(request.ConnectionHandle) >= _limits.MaximumAnsweringCalls)
+            // one that waited has its place already
+            if (request.Ready is null)
             {
-                throw new FailureException(
-                    ProtocolFailureOf(
-                        ProtocolCode.CapacityExceeded,
-                        string.Create(CultureInfo.InvariantCulture, $"the calls waiting on {request.ConnectionHandle} are {_limits.MaximumAnsweringCalls} at most")),
-                    new FailureException.Raised(FailureOrigin.Local, _side))
-                {
-                    DestinationId = options.DestinationId,
-                    ProcedureAddress = procedure.Address,
-                };
+                AssertPlace(request);
             }
 
             var callId = _pendingCalls.Draw(request.ConnectionHandle)
@@ -450,6 +511,13 @@ internal sealed partial class RouterCore
 
             try
             {
+                if (request.Ready is { } ready)
+                {
+                    request = request with { Options = await WaitedOptionsOf(request, ready) };
+                    options = request.Options;
+                    timeout = options.Timeout;
+                }
+
                 (header, outgoing, carried) = HeaderOf(payload, (request, maximumPayloadBytes));
             }
             catch (Exception reason)
@@ -473,6 +541,11 @@ internal sealed partial class RouterCore
             var call = new CallAddress(callId, request.ConnectionHandle);
 
             _pendingCalls.Add(call, pendingRequest);
+
+            if (procedure.ServiceId == Authentication.ProtocolService)
+            {
+                _authentication = (call, pendingRequest);
+            }
 
             try
             {
@@ -556,7 +629,7 @@ internal sealed partial class RouterCore
 
             try
             {
-                await _writer.Carrying(envelope, (call.ConnectionHandle, pendingRequest.Carried, HandedOff, null));
+                await _writer.Carrying(envelope, (call.ConnectionHandle, (pendingRequest.Carried, ((RequestHeader)envelope.Header).ServiceId == Authentication.ProtocolService), HandedOff, null));
 
                 if (((RequestHeader)envelope.Header).Total is null)
                 {
@@ -610,7 +683,7 @@ internal sealed partial class RouterCore
             {
                 try
                 {
-                    await _writer.Deliver(PayloadPlacement.ChunkEnvelopeOf(call.CallId, chunk), (call.ConnectionHandle, chunk.IsLast ? Sent : Progress));
+                    await _writer.Carrying(PayloadPlacement.ChunkEnvelopeOf(call.CallId, chunk), (call.ConnectionHandle, (null, header.ServiceId == Authentication.ProtocolService), chunk.IsLast ? Sent : Progress, null));
                 }
                 catch (Exception reason)
                 {
