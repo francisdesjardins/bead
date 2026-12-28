@@ -464,7 +464,8 @@ internal static class HostsAndOrigins
     /// </summary>
     /// <remarks>
     /// ! No type holds a read to this set, as one does on the TypeScript and Rust sides: a new read
-    /// of a request's field adds its name here, on every side.
+    /// of a request's field adds its name here, on every side. <c>X-Content-Length</c> stays out: it is
+    /// read for its presence alone, as Kestrel's note of a <c>Content-Length</c> it moved.
     /// </remarks>
     public static readonly FrozenSet<string> ReadFields = FrozenSet.ToFrozenSet(
         [

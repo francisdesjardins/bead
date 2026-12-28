@@ -28,6 +28,9 @@ public sealed class RequestFieldsTests
         }
 
         Assert.False(HostsAndOrigins.IsTakenField("connection", connection.GetString(lone)));
+
+        // a NUL stays Kestrel's to refuse, a trailer's among them
+        Assert.Equal("\0", connection.GetString("close, a\0b"u8));
     }
 
     // spec 15.12; RFC 9110 §8.6

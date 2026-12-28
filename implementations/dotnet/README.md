@@ -584,6 +584,11 @@ procedure, how long it took, and what went out or came in. A router's `Debug` te
 participant's each parcel. Of a credential, they show the scheme alone. While nobody listens, each call, envelope
 or parcel costs one check.
 
+ASP.NET Core's own diagnostics, which OpenTelemetry's instrumentation reads, show a request of Bead's own
+listeners as Kestrel decoded it. Each octet of a field is one Latin-1 character, so `Montréal` sent in UTF-8
+reads `MontrÃ©al`. A `Connection` refused for an octet it holds reads `U+0001, close, keep-alive`, whatever its
+client sent.
+
 `DebugFilters` wraps a listener so it hears part of it, in the words of
 [`spec/debugging.md`, section 6](../../spec/debugging.md#6-the-filter). A `MetricsRegistry`, given to a client
 or a server in its options, counts calls, notifications and durations, and the

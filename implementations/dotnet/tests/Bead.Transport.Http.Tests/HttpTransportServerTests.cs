@@ -4559,6 +4559,35 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Equal(new TlsAnswer(201, null, null), await session.AskNext([.. connect, ("cookie", "city=Montréal")]));
     }
 
+    // Kestrel's own (docs/support.md, "Differences")
+    [Fact]
+    public async Task Ends_over_HTTP_2_the_session_of_an_exchange_whose_trailer_holds_a_NUL_GOAWAY_PROTOCOL_ERROR_as_Kestrel_does_and_answers_one_whose_trailer_holds_another_control_character_or_an_octet_past_ASCII()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        using var http = SecureClient();
+        using var drew = await Fetch(http, Over(PostOf(SecureUrl, (null, null)), HttpVersion.Version20));
+        var token = HeaderOf(drew, HttpTransport.ConnectionTokenHeader)!;
+
+        async Task<TlsAnswer> TrailedBy(string value)
+        {
+            await using var session = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+
+            await session.Withhold([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, token)]);
+            await session.Send(EnvelopeOf(EnvelopeKind.Cancel, 5), false);
+
+            return await session.EndWithTrailers([("x-other", value)]);
+        }
+
+        foreach (var value in (string[])["é", "a\u0001b", "a\u007fb"])
+        {
+            Assert.Equal((value, new TlsAnswer(204, null, null)), (value, await TrailedBy(value)));
+        }
+
+        Assert.Equal(new TlsAnswer(null, null, null, 0x1), await TrailedBy("a\0b"));
+        Assert.Empty(_refusals);
+    }
+
     // spec 15.12; Kestrel's own: RequestFields.EncodingOf leaves it the field
     [Fact]
     public async Task Counts_over_HTTP_2_a_Content_Length_of_more_than_twenty_digits_and_ends_the_session_of_one_that_holds_a_control_character_as_Kestrel_does()

@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -1035,7 +1036,7 @@ public sealed class HttpGateway : IAsyncDisposable
                 {
                     result = await coming;
                 }
-                catch (InvalidOperationException)
+                catch (InvalidOperationException) when (IsTrailerKestrels(context.Request, reader))
                 {
                     // ! an application's own Kestrel, which decodes a trailer as its options say, throws
                     // here on one it cannot, by default an octet that is no UTF-8: the request's fault
@@ -2024,6 +2025,16 @@ public sealed class HttpGateway : IAsyncDisposable
         }
 
         return context.Features.Get<IHttpMaxRequestBodySizeFeature>()?.IsReadOnly == true;
+    }
+
+    // whether a read that fails may fail by the request's trailer: a chunked body's, through Kestrel's
+    // own reader
+    // ! a middleware's stream in the body's place is read through another, and throws the same type for
+    // the application's own faults, a synchronous read say: those are told, and answered 500. So is a
+    // trailer Kestrel cannot decode under such a stream, since nothing tells the two apart
+    private static bool IsTrailerKestrels(HttpRequest request, PipeReader reader)
+    {
+        return request.Headers.TransferEncoding.Count > 0 && reader.GetType().Assembly == typeof(KestrelServerOptions).Assembly;
     }
 
     private static bool HasBody(HttpRequest request)

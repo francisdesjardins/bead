@@ -4178,6 +4178,39 @@ public sealed class HttpGatewayTests
         Assert.Equal((StatusCodes.Status404NotFound, "path-unknown"), (asked.Response.StatusCode, asked.Response.Headers["bead-refusal"].ToString()));
     }
 
+    // transcoding 7.6; the last is a trailer Kestrel cannot decode under a middleware's stream, which
+    // nothing tells from a fault of the application's
+    [Fact]
+    public async Task Answers_500_and_reports_a_fault_of_the_stream_a_middleware_puts_in_the_body_s_place_never_400()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var told = new ConcurrentQueue<Exception>();
+
+        gateway.Error += (reason) => { told.Enqueue(reason); };
+
+        var (application, port) = await MountedBehindReader(gateway);
+
+        await using (application)
+        {
+            foreach (var sent in (string[][])
+                [
+                    ["synchronous", "content-length: 2", "{}"],
+                    ["synchronous", "transfer-encoding: chunked", "2\r\n{}\r\n0\r\n\r\n"],
+                    ["buffering", "transfer-encoding: chunked", "2\r\n{}\r\n0\r\nx-other: a\0b\r\n\r\n"],
+                ])
+            {
+                using var socket = await Opened(port, EchoOctetsOf(port, (["connection: close", $"x-reader: {sent[0]}", sent[1]], sent[2])));
+                var head = await new Exchanges.Reader(socket).ReadHead().WaitAsync(Patience, Cancelled);
+
+                Assert.Equal((sent[0], sent[1], 500), (sent[0], sent[1], head.Status));
+                Assert.True(told.TryDequeue(out var reason) && reason is InvalidOperationException && told.IsEmpty);
+            }
+
+            await application.StopAsync(Cancelled);
+        }
+    }
+
     // spec 15.12; Kestrel's own (docs/support.md, "Differences"): an application's decodes a request's
     // fields as UTF-8 by default
     [Fact]
@@ -6959,8 +6992,8 @@ public sealed class HttpGatewayTests
 
     // a request's body read before the gateway takes it, by its x-reader: taken whole, two bytes
     // peeked, its reader completed, its first read examined and left, or buffered and read whole,
-    // in part or through its reader, copied into a stream of the middleware's own, or its next read
-    // cancelled; any other, untouched
+    // in part, through its reader or not at all, copied into a stream of the middleware's own, one that
+    // reads it synchronously put in its place, or its next read cancelled; any other, untouched
     private static async Task ReadBefore(HttpContext context, RequestDelegate next)
     {
         var request = context.Request;
@@ -7002,6 +7035,12 @@ public sealed class HttpGatewayTests
 
                     break;
                 }
+            case "buffering":
+                {
+                    request.EnableBuffering();
+
+                    break;
+                }
             case "buffered-partial":
                 {
                     request.EnableBuffering();
@@ -7022,6 +7061,12 @@ public sealed class HttpGatewayTests
 
                     await request.Body.CopyToAsync(copy, aborted);
                     request.Body = copy;
+
+                    break;
+                }
+            case "synchronous":
+                {
+                    request.Body = new SynchronousBody(request.Body);
 
                     break;
                 }
@@ -7129,6 +7174,21 @@ public sealed class HttpGatewayTests
         public string Body { get; init; } = "";
 
         public string? Reason { get; init; }
+    }
+
+    // a middleware's stream over the server's that overrides Read alone, which Kestrel refuses of its
+    // own body with an InvalidOperationException
+    private sealed class SynchronousBody(Stream body) : MemoryStream
+    {
+        public override bool CanSeek
+        {
+            get { return false; }
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            return ValueTask.FromResult(body.Read(buffer.Span));
+        }
     }
 
     // a clock whose time breaks as it is read
