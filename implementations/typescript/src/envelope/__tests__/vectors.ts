@@ -209,6 +209,7 @@ export interface IConnectTargetRefusalVector {
 }
 
 export interface IVectors {
+  subprotocolLists: { name: string; protocols: string[]; taken: boolean }[];
   amqpMessages: IAmqpMessageVector[];
   amqpPublishBounds: IAmqpPublishBoundVector[];
   connectTargetRefusals: IConnectTargetRefusalVector[];

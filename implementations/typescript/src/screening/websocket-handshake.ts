@@ -160,6 +160,35 @@ const HOST_MALFORMED: IHandshakeRefusal = Object.freeze({
   status: 400,
 });
 
+/** Whether a client offers these tokens, each distinct in any ASCII case (spec 15.2). */
+export const isOfferedList = (protocols: unknown): boolean => {
+  if (protocols === undefined) {
+    return true;
+  }
+
+  if (!Array.isArray(protocols)) {
+    return false;
+  }
+
+  const seen = new Set<string>();
+
+  for (const protocol of protocols) {
+    if (typeof protocol !== 'string' || !TOKEN.test(protocol)) {
+      return false;
+    }
+
+    const key = protocol.toLowerCase();
+
+    if (seen.has(key)) {
+      return false;
+    }
+
+    seen.add(key);
+  }
+
+  return true;
+};
+
 // whether a list of subprotocols is of distinct tokens (RFC 6455 §4.1 item 10), none empty
 const isProtocolList = (lines: readonly string[]): boolean => {
   const elements = elementsOf(lines);

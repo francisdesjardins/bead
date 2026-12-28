@@ -43,6 +43,7 @@ import { noop } from '../runtime/noop';
 import { connectWordsOf } from '../net/connect-failure';
 import { connectTargetOf, type IConnectTarget } from '../net/connect-target';
 import { isFieldValue } from '../transport/field-value';
+import { isOfferedList } from '../screening/websocket-handshake';
 import {
   createUndiciDialer,
   isConnectFailure,
@@ -412,8 +413,6 @@ export const createWebSocketTransportClient = (
           return isSecure;
         },
 
-        // * a credential crosses the upgrade, so one the upgrade cannot carry as given is refused
-        // before anything moves
         assertConnect: (connectOptions) => {
           const {
             credential,
@@ -429,11 +428,17 @@ export const createWebSocketTransportClient = (
           }
 
           // * in spec 15.15's order, before anything moves: its port, its host (13.4), its path
-          // (15.40), then its credential, judged on the host it read
+          // (15.40), its subprotocols, then its credential, judged on the host it read
           const target = connectTargetOf(host, port);
 
           if (pathnameOf(pathname) === undefined) {
             throw new ConnectError(pathnameRefusalOf(pathname));
+          }
+
+          if (!isOfferedList(connectOptions.protocols)) {
+            throw new ProgrammerError(
+              "a connect's subprotocols are tokens, no two alike in any ASCII case"
+            );
           }
 
           if (credential !== undefined) {

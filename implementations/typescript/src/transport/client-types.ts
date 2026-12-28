@@ -491,7 +491,11 @@ export interface IWebSocketTransportClientConnectOptions extends ITransportClien
    * {@link ConnectError} at its connect, before anything moves.
    */
   pathname?: string | undefined;
-  /** The subprotocols offered in the handshake. */
+  /**
+   * The subprotocols offered in the handshake, in the given order. Each is a token and no two
+   * are alike in any ASCII case. An invalid list is a {@link ProgrammerError} at its connect,
+   * before anything moves (spec 15.2, 15.15).
+   */
   protocols?: string[] | undefined;
   /** `wss` rather than `ws`. */
   secured?: boolean | undefined;
