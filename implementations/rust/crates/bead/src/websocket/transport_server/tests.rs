@@ -2873,11 +2873,11 @@ async fn answers_a_request_without_a_host_with_two_or_with_one_that_is_no_host_4
 }
 
 #[tokio::test]
-async fn answers_400_unmarked_with_none_of_the_path_s_fields_a_field_holding_a_control_character_other_than_htab_or_an_octet_past_ascii_and_tells_nothing()
+async fn answers_400_unmarked_with_none_of_the_path_s_fields_a_control_character_other_than_htab_in_any_field_or_an_octet_past_ascii_in_one_it_reads_and_tells_nothing()
  {
     let (server, recorder, port) = started(&judging(&["bead.test"], &[])).await;
 
-    for change in ["X-Note: a\u{1}b", "X-Note: caf\u{e9}", "X-Note: a\u{7f}b"] {
+    for change in ["X-Note: a\u{1}b", "accept: caf\u{e9}", "X-Note: a\u{7f}b"] {
         let request: Vec<u8> = request_of("GET / HTTP/1.1", &[change])
             .chars()
             .map(|character| u8::try_from(u32::from(character)).unwrap())
@@ -5193,7 +5193,7 @@ async fn closes_in_stages_a_refusal_of_an_upgrade_whose_body_is_still_coming_its
 }
 
 #[tokio::test]
-async fn reads_a_head_whole_its_method_its_target_and_its_fields_as_they_came_an_octet_past_ascii_refused_400_unmarked()
+async fn reads_a_head_whole_its_method_its_target_and_its_fields_as_they_came_an_octet_past_ascii_in_one_it_reads_refused_400_unmarked()
  {
     let (server, recorder, port) = started(&judging(&["bead.test"], &[])).await;
     let request = request_of("GET /bead?x=1 HTTP/1.1", &["X-Other:  caf\t"]);
@@ -5216,7 +5216,7 @@ async fn reads_a_head_whole_its_method_its_target_and_its_fields_as_they_came_an
     assert!(!answer.to_ascii_lowercase().contains("bead-refusal:"));
     recorder.connections(1).await;
 
-    let request: Vec<u8> = request_of("GET / HTTP/1.1", &["X-Other: caf\u{e9}"])
+    let request: Vec<u8> = request_of("GET / HTTP/1.1", &["accept: caf\u{e9}"])
         .chars()
         .map(|character| u8::try_from(u32::from(character)).unwrap())
         .collect();

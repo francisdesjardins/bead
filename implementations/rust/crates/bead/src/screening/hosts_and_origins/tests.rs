@@ -3,11 +3,11 @@
 //! by their rows.
 
 use super::{
-    EVERY_HOST, HOST_REFUSAL, ORIGIN_REFUSAL, RequestTarget, TakenOrigins, assert_hosts,
-    assert_listening_address, assert_origins, credential_of, has_visible_fields, is_counted_length,
-    is_ip_address, is_ipv4_address, is_listed_origin, is_taken_host, is_taken_origin,
-    is_transfer_encoding_framed, is_visible_field, is_visible_target, is_well_formed_host,
-    origin_of, own_authority_of, request_target_of,
+    EVERY_HOST, HOST_REFUSAL, ORIGIN_REFUSAL, READ_FIELDS, RequestTarget, TakenOrigins,
+    assert_hosts, assert_listening_address, assert_origins, credential_of, has_taken_fields,
+    is_counted_length, is_ip_address, is_ipv4_address, is_listed_origin, is_opaque_field,
+    is_taken_field, is_taken_host, is_taken_origin, is_transfer_encoding_framed, is_visible_field,
+    is_visible_target, is_well_formed_host, origin_of, own_authority_of, request_target_of,
 };
 
 // what every server takes, by its host on any port
@@ -898,23 +898,87 @@ fn is_visible_field_takes_htab_sp_and_visible_ascii_and_refuses_each_other_contr
         "none other"
     );
     assert_eq!(others.len(), 31 + 129, "each counted");
-    // a request's fields as they came, each name before its value: the values alone are read
-    assert!(
-        has_visible_fields(&["Host", "bead.test", "Origin", "http://a.example\tb"]),
-        "visible"
+}
+
+#[cfg(feature = "testing")]
+#[test]
+fn names_the_fields_it_reads_as_spec_transports_json_does() {
+    use serde_json::{Map, Value, json};
+
+    let file: Map<String, Value> =
+        crate::testing::files::read("transports.json").expect("spec/transports.json");
+    // the prefix covers each it names of `bead-`
+    let names: Vec<&str> = READ_FIELDS
+        .iter()
+        .copied()
+        .filter(|name| !name.starts_with("bead-"))
+        .collect();
+
+    assert_eq!(
+        file.get("readFields"),
+        Some(&json!({"names": names, "prefixes": ["bead-"]}))
     );
-    assert!(
-        !has_visible_fields(&["Host", "bead.test", "x-other", "caf\u{e9}"]),
-        "past ASCII"
-    );
-    assert!(
-        !has_visible_fields(&["Host", "bead.test", "x-other", "a\u{7}b"]),
-        "a control"
-    );
-    assert!(
-        !has_visible_fields(&["Host", "bead.test", "bead-after", "0 "]),
-        "padded"
-    );
+}
+
+#[test]
+fn is_opaque_field_takes_htab_sp_visible_ascii_and_what_is_past_it_and_refuses_each_other_control_character_and_del_and_a_space_or_a_tab_at_either_end()
+ {
+    let refused: Vec<u8> = (0..=0xFF)
+        .filter(|&octet| !is_opaque_field(&[b'a', octet, b'b']))
+        .collect();
+    let controls: Vec<u8> = (0..0x20)
+        .filter(|&octet| octet != b'\t')
+        .chain([0x7F])
+        .collect();
+
+    assert_eq!(refused, controls);
+    assert!(is_opaque_field(b""), "empty");
+    assert!(is_opaque_field(b"\xE9"), "alone");
+
+    for padded in [&b" \xE9"[..], b"\xE9 ", b"\t\xE9", b"\xE9\t", b" ", b"\t"] {
+        assert!(!is_opaque_field(padded), "{padded:?}");
+    }
+}
+
+#[test]
+fn is_taken_field_refuses_an_octet_past_ascii_in_a_field_a_server_reads_and_takes_it_in_any_other_their_names_in_any_case()
+ {
+    let octet = b"\xE9";
+
+    for name in READ_FIELDS
+        .iter()
+        .copied()
+        .chain(["bead-of-no-one", "Origin", "BEAD-After"])
+    {
+        assert!(is_taken_field(name, b"a"), "{name}");
+        assert!(!is_taken_field(name, octet), "{name}");
+    }
+
+    // a name that only starts or ends as one read does
+    for name in [
+        "cookie",
+        "User-Agent",
+        "x-origin",
+        "accept-language",
+        "bead",
+    ] {
+        assert!(is_taken_field(name, octet), "{name}");
+        assert!(!is_taken_field(name, b"a\x07b"), "{name}");
+    }
+
+    // a request's fields as they came, each name before its value
+    for (fields, is_taken) in [
+        (["Host", "bead.test", "Cookie", "city=Montréal"], true),
+        (["Host", "bead.test", "Origin", "http://a.example\tb"], true),
+        (
+            ["Cookie", "city=Montréal", "Origin", "http://é.example"],
+            false,
+        ),
+        (["Host", "bead.test", "x-other", "a\u{7}b"], false),
+        (["Host", "bead.test", "bead-after", "0 "], false),
+    ] {
+        assert_eq!(has_taken_fields(&fields), is_taken, "{fields:?}");
+    }
 }
 
 #[expect(

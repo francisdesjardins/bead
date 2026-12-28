@@ -290,15 +290,16 @@ internal static class WebSocketHandshake
 
     /// <summary>
     /// What the server answers a request at its WebSocket's address, or none when it upgrades it:
-    /// what HTTP refuses of its own, a field value that holds a control character but HTAB or a
-    /// character past ASCII, a target that holds an octet other than visible ASCII or a path whose
-    /// percent-decoding holds NUL, a <c>Host</c> missing or repeated, an authority that is no host,
-    /// a <c>Content-Length</c> other than one line of digits alone, one whose number passes 2⁶³ − 1,
-    /// one beside a <c>Transfer-Encoding</c>, or a <c>Transfer-Encoding</c> whose final coding is not
-    /// <c>chunked</c>, that lists a coding before its <c>chunked</c> or anything after its first, or
-    /// one an HTTP/1.0 request carries, 400 unmarked; a host not taken, 403; a method but GET or HEAD, 405; a request that asks no WebSocket, 426;
-    /// a version but 13, 426, and one in two field lines, 400; a malformed upgrade, two
-    /// <c>Authorization</c> lines and content, a <c>Content-Length</c> past 0 or a
+    /// what HTTP refuses of its own, a field value that holds a control character but HTAB, or a
+    /// character past ASCII in a field it reads, a target that holds an octet other than visible
+    /// ASCII or a path whose percent-decoding holds NUL, a <c>Host</c> missing or repeated, an
+    /// authority that is no host, a <c>Content-Length</c> other than one line of digits alone, one
+    /// whose number passes 2⁶³ − 1, one beside a <c>Transfer-Encoding</c>, or a
+    /// <c>Transfer-Encoding</c> whose final coding is not <c>chunked</c>, that lists a coding before
+    /// its <c>chunked</c> or anything after its first, or one an HTTP/1.0 request carries, 400
+    /// unmarked; a host not taken, 403; a method but GET or HEAD, 405; a request that asks no
+    /// WebSocket, 426; a version but 13, 426, and one in two field lines, 400; a malformed upgrade,
+    /// two <c>Authorization</c> lines and content, a <c>Content-Length</c> past 0 or a
     /// <c>Transfer-Encoding</c>, among it, 400; an origin not taken, 403.
     /// </summary>
     public static HandshakeRefusal? RefusalOf(HttpRequest request, WebSocketTransportServerOptions options)
@@ -308,15 +309,15 @@ internal static class WebSocketHandshake
 
         var headers = request.Headers;
 
-        // * a field HTTP would call malformed before anything else is judged (spec 15.12): Kestrel
-        // refuses 400 an octet that is no UTF-8, and decodes the rest, a character past ASCII among
-        // them, and takes a control character, which this refuses as HTTP refuses a malformed field;
-        // and so a target past visible ASCII, which Kestrel takes alike, over every protocol
+        // * a field HTTP would call malformed before anything else is judged (spec 15.12): Kestrel,
+        // decoding a field as RequestFields.EncodingOf says, takes an octet past ASCII, which this
+        // refuses in a field Bead reads, and a control character, refused in any; and so a target
+        // past visible ASCII, which Kestrel takes alike, over every protocol
         var isVisible = HostsAndOrigins.IsVisibleTarget(request.HttpContext.Features.Get<IHttpRequestFeature>()?.RawTarget) && headers.All((field) =>
         {
             return field.Value.All((value) =>
             {
-                return HostsAndOrigins.IsVisibleField(value ?? "");
+                return HostsAndOrigins.IsTakenField(field.Key, value ?? "");
             });
         });
 

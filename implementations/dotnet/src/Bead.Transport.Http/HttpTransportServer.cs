@@ -964,6 +964,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             builder.WebHost.ConfigureKestrel((kestrel) =>
             {
                 kestrel.AddServerHeader = false;
+                kestrel.RequestHeaderEncodingSelector = RequestFields.EncodingOf;
 
                 // * an origin server MUST take an absolute-form target's authority over its Host (RFC
                 // 9112 §3.2.2), where Kestrel refuses 400 a Host that differs from it by default
@@ -1489,17 +1490,17 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     {
         var request = context.Request;
 
-        // * a field HTTP would call malformed before anything else is judged (spec 15.12): Kestrel
-        // refuses 400 an octet that is no UTF-8, and decodes the rest, a character past ASCII among
-        // them, and takes a control character, or a value with a space or a tab at either end over
-        // HTTP/2 (RFC 9113 §8.2.1), which this refuses as HTTP refuses a malformed field — over
-        // HTTP/2 by resetting the stream, PROTOCOL_ERROR, as Kestrel resets one of its own; and so a
-        // target past visible ASCII, which Kestrel takes as it takes a control character in a field,
+        // * a field HTTP would call malformed before anything else is judged (spec 15.12): Kestrel,
+        // decoding a field as RequestFields.EncodingOf says, takes an octet past ASCII, which this
+        // refuses in a field Bead reads, and a control character, or a value with a space or a tab at
+        // either end over HTTP/2 (RFC 9113 §8.2.1), refused in any as HTTP refuses a malformed field,
+        // over HTTP/2 by resetting the stream, PROTOCOL_ERROR, as Kestrel resets one of its own; and so
+        // a target past visible ASCII, which Kestrel takes as it takes a control character in a field,
         // a Content-Length beside a Transfer-Encoding, or a Transfer-Encoding that lists a coding
         // before its chunked or anything after its first, or that an HTTP/1.0 request carries, its
         // connection closed behind it over HTTP/1.x, and a connection-specific field over HTTP/2,
         // which Kestrel hands on
-        if (!HttpServerFields.HasVisibleFields(request)
+        if (!HttpServerFields.HasTakenFields(request)
             || !HttpServerFields.IsVisibleTarget(context)
             || HttpServerFields.IsLengthBesideTransferEncoding(request)
             || !RequestFields.IsTransferEncodingFramed(request.Protocol, request.Headers.TransferEncoding)

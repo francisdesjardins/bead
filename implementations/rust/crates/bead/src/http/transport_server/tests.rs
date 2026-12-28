@@ -11,6 +11,7 @@ use super::*;
 use crate::envelope::constants::{EnvelopeKind, RESERVATION};
 use crate::http::peer::Told as Heard;
 use crate::http::peer::*;
+use crate::http::server_fields::{AFTER_HEADER, WAIT_HEADER};
 use crate::router::types::LIMIT_DEFAULTS;
 use crate::testing::wire::{ResponseReader, text_of_latin1};
 use crate::testing::{Instant, SteppingClock, patience, rest};
@@ -4058,7 +4059,7 @@ async fn tells_each_refusal_it_judges_of_its_own_its_status_its_reason_the_reque
     for head in [
         "POST /bead HTTP/1.1\r\nHost: localhost:\r\nContent-Length: 0\r\n\r\n",
         "POST /bead HTTP/1.1\r\nHost: a.test\r\nHost: b.test\r\nContent-Length: 0\r\n\r\n",
-        "POST /bead HTTP/1.1\r\nHost: bead.test\r\nX-Other: caf\u{e9}\r\nContent-Length: 0\r\n\r\n",
+        "POST /bead HTTP/1.1\r\nHost: bead.test\r\naccept: caf\u{e9}\r\nContent-Length: 0\r\n\r\n",
     ] {
         let answer = raw_answer_of(port, &crate::testing::wire::latin1_of(head).unwrap()).await;
 

@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Frozen;
 
 namespace Bead;
 
@@ -458,13 +459,63 @@ internal static class HostsAndOrigins
     }
 
     /// <summary>
+    /// The request's fields a server reads (spec 15.12), beside each whose name starts with
+    /// <c>bead-</c>: <c>readFields</c> of <c>spec/transports.json</c>.
+    /// </summary>
+    /// <remarks>
+    /// ! No type holds a read to this set, as one does on the TypeScript and Rust sides: a new read
+    /// of a request's field adds its name here, on every side. <c>X-Content-Length</c> stays out: it is
+    /// read for its presence alone, as Kestrel's note of a <c>Content-Length</c> it moved.
+    /// </remarks>
+    public static readonly FrozenSet<string> ReadFields = FrozenSet.ToFrozenSet(
+        [
+            "host",
+            "origin",
+            "authorization",
+            "connection",
+            "upgrade",
+            "keep-alive",
+            "proxy-connection",
+            "content-length",
+            "transfer-encoding",
+            "te",
+            "expect",
+            "content-type",
+            "content-encoding",
+            "accept",
+            "if-none-match",
+            "last-event-id",
+            "x-forwarded-for",
+            "access-control-request-method",
+            "access-control-request-headers",
+            "sec-fetch-site",
+            "sec-fetch-mode",
+            "sec-fetch-dest",
+            "sec-websocket-key",
+            "sec-websocket-version",
+            "sec-websocket-protocol",
+            "sec-websocket-extensions",
+        ],
+        StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Whether a field's value is one a server reads (spec 15.12): HTAB, SP and visible ASCII alone,
     /// so never a control character but HTAB, DEL among them, which RFC 9110 §5.5 calls invalid, nor
-    /// a character past ASCII, which it keeps out of every field defined since, and which no origin
-    /// holds (RFC 6454 §6.2); and neither SP nor HTAB at either end, which RFC 9113 §8.2.1 calls
-    /// malformed, and which HTTP/1.1's parser strips before (RFC 9110 §5.5).
+    /// a character past ASCII, which no origin holds (RFC 6454 §6.2); and neither SP nor HTAB at
+    /// either end, which RFC 9113 §8.2.1 calls malformed, and which HTTP/1.1's parser strips before
+    /// (RFC 9110 §5.5).
     /// </summary>
     public static bool IsVisibleField(string value)
+    {
+        return IsOpaqueField(value) && value.All(char.IsAscii);
+    }
+
+    /// <summary>
+    /// Whether a field's value is one a server takes in a field it does not read (spec 15.12): what
+    /// <see cref="IsVisibleField"/> takes, and any character past ASCII, opaque data to a recipient
+    /// (RFC 9110 §5.5).
+    /// </summary>
+    public static bool IsOpaqueField(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
 
@@ -473,10 +524,24 @@ internal static class HostsAndOrigins
             return false;
         }
 
+        // ! by code, never by char.IsControl, which is true of 0x80 to 0x9F: half of UTF-8's accented
+        // letters hold one of these octets
         return value.All((character) =>
         {
-            return character == '\t' || character is >= ' ' and <= '~';
+            return character == '\t' || character is >= ' ' and not '\u007f';
         });
+    }
+
+    /// <summary>
+    /// Whether a server takes a request's field (spec 15.12): visible ASCII in one it reads, and any
+    /// character past ASCII besides in one it does not.
+    /// </summary>
+    public static bool IsTakenField(string name, string value)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+
+        return IsVisibleField(value)
+            || (!ReadFields.Contains(name) && !name.StartsWith("bead-", StringComparison.OrdinalIgnoreCase) && IsOpaqueField(value));
     }
 
     /// <summary>

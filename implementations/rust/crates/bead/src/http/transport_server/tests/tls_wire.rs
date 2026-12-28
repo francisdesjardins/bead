@@ -315,6 +315,42 @@ impl TlsWire {
     /// but one the fields given name, its stream ended with its head: its status and its mark, or
     /// the code its stream was reset with, or its session ended with before any answer.
     pub(super) async fn ask(&mut self, fields: &[(&str, &str)]) -> TlsAnswer {
+        let stream = self.head(fields, END_STREAM | END_HEADERS).await;
+
+        self.answer_on(stream).await
+    }
+
+    /// One `POST` over HTTP/2 as [`Self::ask`] sends it, then `body`, its stream ended by a
+    /// trailer section of `trailers` (RFC 9113 §8.1): what it was answered, or reset or ended with.
+    pub(super) async fn ask_trailed(
+        &mut self,
+        fields: &[(&str, &str)],
+        (body, trailers): (&[u8], &[(&str, &str)]),
+    ) -> TlsAnswer {
+        let stream = self.head(fields, END_HEADERS).await;
+
+        for (kind, flags, payload) in [
+            (DATA, 0, body.to_vec()),
+            (HEADERS, END_STREAM | END_HEADERS, block_of(trailers)),
+        ] {
+            let head = FrameHead {
+                kind,
+                flags,
+                stream,
+            };
+
+            self.stream
+                .write_all(&frame_of(&head, &payload))
+                .await
+                .unwrap();
+        }
+
+        self.answer_on(stream).await
+    }
+
+    // a `POST`'s HEADERS of `fields` on the next stream, its flags `flags`, the session begun before
+    // its first: its stream
+    async fn head(&mut self, fields: &[(&str, &str)], flags: u8) -> u32 {
         if !self.is_open {
             let mut settings = HEADER_TABLE_SIZE.to_be_bytes().to_vec();
 
@@ -380,7 +416,7 @@ impl TlsWire {
             .write_all(&frame_of(
                 &FrameHead {
                     kind: HEADERS,
-                    flags: END_STREAM | END_HEADERS,
+                    flags,
                     stream: stream_id,
                 },
                 &block_of(&request),
@@ -388,6 +424,11 @@ impl TlsWire {
             .await
             .unwrap();
 
+        stream_id
+    }
+
+    // what came of the stream given next: its head, its reset, or its session's end
+    async fn answer_on(&mut self, stream_id: u32) -> TlsAnswer {
         loop {
             let (kind, flags, stream, payload) = self.frame().await;
 

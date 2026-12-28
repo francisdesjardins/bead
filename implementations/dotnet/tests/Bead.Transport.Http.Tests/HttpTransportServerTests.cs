@@ -3783,7 +3783,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     // spec 15.12: the row "A `host` beside HTTP/2's `:authority` that a platform resets, drops or
     // hides" of docs/support.md
     [Fact]
-    public async Task Serves_over_HTTP_2_a_request_whose_host_beside_its_authority_starts_or_ends_with_a_space_or_holds_a_character_past_ASCII_in_UTF_8_as_Kestrel_hides_it()
+    public async Task Serves_over_HTTP_2_a_request_whose_host_beside_its_authority_starts_or_ends_with_a_space_or_holds_a_character_past_ASCII_as_Kestrel_hides_it()
     {
         await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
 
@@ -3791,8 +3791,9 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         var bead = ("content-type", HttpTransport.MediaType);
 
         // ! Kestrel writes the :authority over the Host, so the field rule never sees that host:
-        // padded, or é in UTF-8, each of its two octets one character, each served by its :authority
-        foreach (var host in (string[])[" localhost", "localhost ", Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("bé.test"))])
+        // padded, é alone or in UTF-8, each of its two octets one character, each served by its
+        // :authority
+        foreach (var host in (string[])[" localhost", "localhost ", "bé.test", Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("bé.test"))])
         {
             Assert.Equal((host, new TlsAnswer(201, null, null)), (host, await Http2Of(own, ("host", host), bead)));
         }
@@ -4362,7 +4363,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         foreach (var head in new[]
         {
             "POST /bead HTTP/1.1\r\nHost: bead.test\r\nHost: bead.test\r\nContent-Length: 0\r\n\r\n",
-            "POST /bead HTTP/1.1\r\nHost: bead.test\r\nX-Other: café\r\nContent-Length: 0\r\n\r\n",
+            "POST /bead HTTP/1.1\r\nHost: bead.test\r\naccept: café\r\nContent-Length: 0\r\n\r\n",
         })
         {
             var unmarked = await Asked(head);
@@ -4525,23 +4526,86 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Resets_over_HTTP_2_the_stream_of_a_request_with_a_field_holding_an_octet_past_ASCII_PROTOCOL_ERROR_and_tells_nothing()
+    public async Task Resets_over_HTTP_2_the_stream_of_a_request_with_an_octet_past_ASCII_in_a_field_it_reads_PROTOCOL_ERROR_and_tells_nothing()
     {
         await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
 
         var own = (":authority", $"{Host}:{_port}");
         var bead = ("content-type", HttpTransport.MediaType);
 
-        // é in UTF-8, each of its two octets one character, which Kestrel decodes and the transport
-        // refuses: PROTOCOL_ERROR (RFC 9113 §8.1.1), nothing written
+        // é in UTF-8, each of its two octets one character, and alone, the one octet 0xE9:
+        // PROTOCOL_ERROR (RFC 9113 §8.1.1), nothing written
         var cafe = Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("café"));
 
-        Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of(own, bead, ("x-other", cafe)));
+        Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of(own, bead, ("accept", cafe)));
+        Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of(own, bead, ("accept", "café")));
         Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of(own, bead, ("origin", $"http://{cafe}.example")));
         Assert.Empty(_refusals);
 
         // a tab is taken
         Assert.Equal(new TlsAnswer(201, null, null), await Http2Of(own, bead, ("x-other", "a\tb")));
+    }
+
+    [Fact]
+    public async Task Takes_over_HTTP_2_a_request_with_an_octet_past_ASCII_in_a_field_it_does_not_read_its_session_kept()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        (string, string)[] connect = [(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType)];
+        await using var session = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+
+        // one refused resets its stream alone, so both come on the one session
+        Assert.Equal(new TlsAnswer(null, null, 0x1), await session.Ask([.. connect, ("accept", "é")]));
+        Assert.Equal(new TlsAnswer(201, null, null), await session.AskNext([.. connect, ("cookie", "city=Montréal")]));
+    }
+
+    // Kestrel's own (docs/support.md, "Differences")
+    [Fact]
+    public async Task Ends_over_HTTP_2_the_session_of_an_exchange_whose_trailer_holds_a_NUL_GOAWAY_PROTOCOL_ERROR_as_Kestrel_does_and_answers_one_whose_trailer_holds_another_control_character_or_an_octet_past_ASCII()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        using var http = SecureClient();
+        using var drew = await Fetch(http, Over(PostOf(SecureUrl, (null, null)), HttpVersion.Version20));
+        var token = HeaderOf(drew, HttpTransport.ConnectionTokenHeader)!;
+
+        async Task<TlsAnswer> TrailedBy(string value)
+        {
+            await using var session = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+
+            await session.Withhold([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, token)]);
+            await session.Send(EnvelopeOf(EnvelopeKind.Cancel, 5), false);
+
+            return await session.EndWithTrailers([("x-other", value)]);
+        }
+
+        foreach (var value in (string[])["é", "a\u0001b", "a\u007fb"])
+        {
+            Assert.Equal((value, new TlsAnswer(204, null, null)), (value, await TrailedBy(value)));
+        }
+
+        Assert.Equal(new TlsAnswer(null, null, null, 0x1), await TrailedBy("a\0b"));
+        Assert.Empty(_refusals);
+    }
+
+    // spec 15.12; Kestrel's own: RequestFields.EncodingOf leaves it the field
+    [Fact]
+    public async Task Counts_over_HTTP_2_a_Content_Length_of_more_than_twenty_digits_and_ends_the_session_of_one_that_holds_a_control_character_as_Kestrel_does()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        var own = (":authority", $"{Host}:{_port}");
+        var bead = ("content-type", HttpTransport.MediaType);
+
+        Assert.Equal(new TlsAnswer(201, null, null), await Http2Of(own, bead, ("content-length", new string('0', 23))));
+
+        foreach (var length in (string[])["0\v", "\v0", "0\0", "0é"])
+        {
+            Assert.Equal((length, new TlsAnswer(null, null, null, 0x1)), (length, await Http2Of(own, bead, ("content-length", length))));
+        }
+
+        Assert.Single(_connections);
+        Assert.Empty(_refusals);
     }
 
     [Fact]
@@ -4552,20 +4616,19 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         var own = (":authority", $"{Host}:{_port}");
         var bead = ("content-type", HttpTransport.MediaType);
 
-        // é in UTF-8, each of its two octets one character, which Kestrel decodes; a control
+        // é in UTF-8, each of its two octets one character, and alone, the one octet 0xE9; a control
         // character, a space and DEL Kestrel takes in :path, and the transport resets the stream of
         // each, PROTOCOL_ERROR (RFC 9113 §8.1.1), nothing written; a NUL percent-encoded in its path
         // Kestrel resets of its own
         var cafe = Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("é"));
 
-        foreach (var path in (string[])["/be\u0001ad", "/bead?a\u0001b", "/bead?a\tb", "/bead?a b", "/bead?a\u007fb", $"/bead?{cafe}", "/be%00ad"])
+        foreach (var path in (string[])["/be\u0001ad", "/bead?a\u0001b", "/bead?a\tb", "/bead?a b", "/bead?a\u007fb", $"/bead?{cafe}", "/bead?é", "/be%00ad"])
         {
             Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of((":path", path), own, bead));
         }
 
-        // ! NUL, and a lone 0xE9, no UTF-8, Kestrel refuses of its own, ending the session, PROTOCOL_ERROR
+        // ! NUL Kestrel refuses of its own, ending the session, PROTOCOL_ERROR
         Assert.Equal(new TlsAnswer(null, null, null, 0x1), await Http2Of((":path", "/be\u0000ad"), own, bead));
-        Assert.Equal(new TlsAnswer(null, null, null, 0x1), await Http2Of((":path", "/bead?é"), own, bead));
         Assert.Empty(_refusals);
         Assert.Empty(_connections);
 
@@ -4748,7 +4811,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Resets_over_HTTP_2_the_stream_of_a_request_with_a_field_holding_a_control_character_but_a_tab_or_whose_value_starts_or_ends_with_a_space_or_a_tab_and_Kestrel_ends_the_session_of_an_octet_that_is_no_UTF_8()
+    public async Task Resets_over_HTTP_2_the_stream_of_a_request_with_a_field_holding_a_control_character_but_a_tab_or_whose_value_starts_or_ends_with_a_space_or_a_tab()
     {
         await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
 
@@ -4765,8 +4828,6 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of(own, bead, ("x-other", " a")));
         Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of(own, bead, ("x-other", "a\t")));
 
-        // ! a lone 0xE9, no UTF-8, Kestrel refuses of its own, ending the session, PROTOCOL_ERROR
-        Assert.Equal(new TlsAnswer(null, null, null, 0x1), await Http2Of(own, bead, ("x-other", "café")));
         Assert.Empty(_refusals);
         Assert.Empty(_connections);
     }

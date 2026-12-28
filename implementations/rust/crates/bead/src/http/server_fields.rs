@@ -8,8 +8,8 @@ use ::http::header::HeaderMap;
 use ::http::uri::Uri;
 
 use crate::screening::hosts_and_origins::{
-    Authority, HOST_REFUSAL, HostRequest, ORIGIN_REFUSAL, RequestTarget, authority_of,
-    has_visible_fields, is_authority, is_counted_length, is_transfer_encoding_framed,
+    Authority, HOST_REFUSAL, HostRequest, ORIGIN_REFUSAL, ReadField, RequestTarget, authority_of,
+    is_authority, is_counted_length, is_taken_field, is_transfer_encoding_framed,
     is_visible_target, request_target_of,
 };
 use crate::screening::structured_fields::{BareItem, parse_item};
@@ -183,14 +183,21 @@ impl Request<'_> {
     /// The value of the first line of the field `name`, when it carries one; none for one that is
     /// not visible ASCII, which the transport refused before. Read for a field's presence and for
     /// what HTTP holds to one line, never for a field spec 15.12 joins.
-    pub(crate) fn first_line_of(&self, name: &str) -> Option<&str> {
-        self.headers.get(name).and_then(|value| value.to_str().ok())
+    pub(crate) fn first_line_of(&self, name: ReadField) -> Option<&str> {
+        self.headers
+            .get(name.name())
+            .and_then(|value| value.to_str().ok())
+    }
+
+    /// Whether it carries the field `name`, whatever its value.
+    pub(crate) fn has(&self, name: ReadField) -> bool {
+        self.headers.contains_key(name.name())
     }
 
     /// The values of every line of the field `name`, as they came, in their order.
-    pub(crate) fn lines_of(&self, name: &str) -> Vec<&str> {
+    pub(crate) fn lines_of(&self, name: ReadField) -> Vec<&str> {
         self.headers
-            .get_all(name)
+            .get_all(name.name())
             .iter()
             .filter_map(|value| value.to_str().ok())
             .collect()
@@ -198,7 +205,7 @@ impl Request<'_> {
 
     /// The field `name` with its lines joined in their order by `, `, as RFC 9110 §5.3 lets a
     /// recipient combine them and spec 15.12 reads them; none when it carries no line.
-    pub(crate) fn joined_of(&self, name: &str) -> Option<String> {
+    pub(crate) fn joined_of(&self, name: ReadField) -> Option<String> {
         let lines = self.lines_of(name);
 
         (!lines.is_empty()).then(|| lines.join(", "))
@@ -209,7 +216,7 @@ impl Request<'_> {
     /// whitespace, an empty one ignored (RFC 9110 §5.6.1.2), so an absent field and an empty one
     /// list nothing.
     pub(crate) fn is_unencoded(&self) -> bool {
-        let lines = self.lines_of("content-encoding");
+        let lines = self.lines_of(ReadField::ContentEncoding);
         let mut codings = lines
             .iter()
             .flat_map(|line| line.split(','))
@@ -232,7 +239,7 @@ impl Request<'_> {
             return false;
         }
 
-        let Some(joined) = self.joined_of("expect") else {
+        let Some(joined) = self.joined_of(ReadField::Expect) else {
             return false;
         };
         let holds_member = joined
@@ -243,19 +250,6 @@ impl Request<'_> {
             && !joined
                 .trim_matches([' ', '\t'])
                 .eq_ignore_ascii_case("100-continue")
-    }
-
-    /// Its fields, each name then its value, as `has_visible_fields` reads them; none when a value
-    /// holds an octet that is not visible ASCII, SP or HTAB.
-    pub(crate) fn raw_fields(&self) -> Option<Vec<&str>> {
-        let mut raw = Vec::new();
-
-        for (name, value) in self.headers {
-            raw.push(name.as_str());
-            raw.push(value.to_str().ok()?);
-        }
-
-        Some(raw)
     }
 
     /// Its target as hyper keeps it, its `#` and what follows cut, its scheme in lower case: over
@@ -279,11 +273,12 @@ impl Request<'_> {
     }
 
     /// Whether HTTP reads it, its authority aside, `target` its target as [`Self::target`] gives it:
-    /// its fields and its target visible ASCII, its target in a form it takes, and its body framed
-    /// (spec 15.12).
+    /// its fields ones a server takes, its target visible ASCII and in a form it takes, and its body
+    /// framed (spec 15.12).
     pub(crate) fn is_well_formed(&self, target: &str) -> bool {
-        self.raw_fields()
-            .is_some_and(|raw| has_visible_fields(&raw))
+        self.headers
+            .iter()
+            .all(|(name, value)| is_taken_field(name.as_str(), value.as_bytes()))
             && is_visible_target(Some(target))
             && self.has_formed_target()
             && self.has_one_length()
@@ -311,9 +306,9 @@ impl Request<'_> {
     /// Whether it says it has a body: a length above 0, as RFC 9110 §8.6 reads its digits, or a
     /// transfer coding.
     pub(crate) fn has_body(&self) -> bool {
-        self.first_line_of("content-length")
+        self.first_line_of(ReadField::ContentLength)
             .is_some_and(|length| length.trim().parse::<u64>().map_or(true, |count| count > 0))
-            || self.headers.contains_key("transfer-encoding")
+            || self.has(ReadField::TransferEncoding)
     }
 
     /// Whether its `Content-Length` comes in one line at most (spec 15.12): one that names one
@@ -323,7 +318,7 @@ impl Request<'_> {
         // drops the others before the transport reads the request, the row "A `Content-Length`
         // naming one number in several lines, over HTTP/1.1" of docs/support.md
         self.headers
-            .get_all("content-length")
+            .get_all(ReadField::ContentLength.name())
             .iter()
             .nth(1)
             .is_none()
@@ -334,11 +329,14 @@ impl Request<'_> {
     pub(crate) fn has_counted_length(&self) -> bool {
         // ! hyper counts to 2⁶⁴ − 3 over HTTP/1.1 and hands on what lies between 2⁶³ and that;
         // h2 hands on what 19 digits hold over HTTP/2
-        self.headers.get_all("content-length").iter().all(|value| {
-            value
-                .to_str()
-                .is_ok_and(|line| is_counted_length(line.trim_matches([' ', '\t'])))
-        })
+        self.headers
+            .get_all(ReadField::ContentLength.name())
+            .iter()
+            .all(|value| {
+                value
+                    .to_str()
+                    .is_ok_and(|line| is_counted_length(line.trim_matches([' ', '\t'])))
+            })
     }
 
     /// Whether its `Transfer-Encoding`, across its lines, frames its body as spec 15.12 takes it:
@@ -353,12 +351,12 @@ impl Request<'_> {
         // ! hyper refuses one over HTTP/1.0 itself, and `chunked,` with it, before the transport
         // reads the request; it hands on another `chunked` after the first, its body read by the
         // last, and a coding before `chunked`, its body still coded
-        is_transfer_encoding_framed(version, &self.lines_of("transfer-encoding"))
+        is_transfer_encoding_framed(version, &self.lines_of(ReadField::TransferEncoding))
     }
 
     /// The length its `Content-Length` declares, when it declares one.
     pub(crate) fn declared_length(&self) -> Option<u64> {
-        self.first_line_of("content-length")
+        self.first_line_of(ReadField::ContentLength)
             .and_then(|length| length.trim().parse::<u64>().ok())
     }
 
@@ -366,7 +364,7 @@ impl Request<'_> {
     /// it is (spec 15.12).
     pub(crate) fn is_bead_body(&self) -> bool {
         // ! a singleton field (RFC 9110 §8.3): two Content-Type lines are no type, whatever the first
-        let [line] = self.lines_of("content-type")[..] else {
+        let [line] = self.lines_of(ReadField::ContentType)[..] else {
             return false;
         };
         let media_type = line
@@ -391,7 +389,7 @@ impl Request<'_> {
                 .authority()
                 .map(::http::uri::Authority::as_str)
                 // ! a `host` is no list (RFC 9110 §7.2): two lines name no host, whatever the first
-                .or_else(|| match self.lines_of("host").as_slice() {
+                .or_else(|| match self.lines_of(ReadField::Host).as_slice() {
                     [line] => Some(*line),
                     _ => None,
                 })
@@ -404,7 +402,7 @@ impl Request<'_> {
         }
 
         authority_of(
-            &self.lines_of("host"),
+            &self.lines_of(ReadField::Host),
             &HostRequest::new(self.is_http11, request_target_of(Some(target))),
         )
     }
@@ -412,7 +410,7 @@ impl Request<'_> {
     /// A field read as an Item of RFC 9651, its lines joined by `, ` first (§4.2, RFC 9110 §5.3):
     /// its bare item, its parameters ignored (§2.3); `Absent` when it carries none, `Unread` when it
     /// does not parse.
-    fn bare_item_of(&self, name: &str) -> Field {
+    fn bare_item_of(&self, name: ReadField) -> Field {
         let lines = self.lines_of(name);
 
         if lines.is_empty() {
@@ -424,7 +422,7 @@ impl Request<'_> {
 
     /// A count a listen gives (spec 15.9): an Integer of 0 or more, anything else none; left out, 0,
     /// or none where it `is_required`.
-    pub(crate) fn count_of(&self, (name, is_required): (&str, bool)) -> Option<u64> {
+    pub(crate) fn count_of(&self, (name, is_required): (ReadField, bool)) -> Option<u64> {
         match self.bare_item_of(name) {
             Field::Absent => (!is_required).then_some(0),
             Field::Read(BareItem::Integer(value)) => u64::try_from(value).ok(),
@@ -435,7 +433,7 @@ impl Request<'_> {
     /// Whether a connect says its client listens: a Boolean, absent being false; anything else is
     /// none.
     pub(crate) fn listening(&self) -> Option<bool> {
-        match self.bare_item_of(LISTEN_HEADER) {
+        match self.bare_item_of(ReadField::BeadListen) {
             Field::Absent => Some(false),
             Field::Read(BareItem::Boolean(value)) => Some(value),
             Field::Read(_) | Field::Unread => None,
@@ -446,7 +444,9 @@ impl Request<'_> {
     /// wildcard covers (Fetch §4.8); the names asked, for a browser that caches names and no
     /// wildcard; then `*`. No `Vary`: no cache stores an answer to `OPTIONS` (RFC 9110 §9.3.7).
     pub(crate) fn preflight(&self) -> End {
-        let asked = self.lines_of("access-control-request-headers").join(", ");
+        let asked = self
+            .lines_of(ReadField::AccessControlRequestHeaders)
+            .join(", ");
         let mut allowed = vec!["authorization"];
 
         if !asked.is_empty() {

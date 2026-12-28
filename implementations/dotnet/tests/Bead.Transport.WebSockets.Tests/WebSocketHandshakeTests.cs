@@ -285,18 +285,18 @@ public sealed class WebSocketHandshakeTests
     }
 
     [Fact]
-    public void Refuses_first_unmarked_a_field_holding_a_control_character_but_a_tab_or_an_octet_past_ASCII_or_whose_value_starts_or_ends_with_a_space_or_a_tab_whatever_else_the_request_holds()
+    public void Refuses_first_unmarked_a_field_holding_a_control_character_but_a_tab_one_it_reads_holding_an_octet_past_ASCII_or_one_whose_value_starts_or_ends_with_a_space_or_a_tab_whatever_else_the_request_holds()
     {
         // in Origin, in a field it never reads, in its Host; from a host it does not take, under
         // another method, with no upgrade
         (string Start, string[] Fields)[] requests =
         [
             ("GET / HTTP/1.1", ["Origin: http://café.example"]),
-            ("GET / HTTP/1.1", ["X-Other: café"]),
+            ("GET / HTTP/1.1", ["accept: café"]),
             ("GET / HTTP/1.1", ["X-Other: a\u0007b"]),
             ("GET / HTTP/1.1", ["X-Other: a\u007fb"]),
             ("GET / HTTP/1.1", ["Host: béad.test", "Origin: https://elsewhere.test"]),
-            ("POST / HTTP/1.1", ["X-Other: café", "Upgrade"]),
+            ("POST / HTTP/1.1", ["accept: café", "Upgrade"]),
 
             // padded, which HTTP/1.1's parser strips before any request reaches the transport
             ("GET / HTTP/1.1", ["Sec-WebSocket-Key:  dGhlIHNhbXBsZSBub25jZQ==\t"]),

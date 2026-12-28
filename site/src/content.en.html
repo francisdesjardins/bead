@@ -1870,7 +1870,8 @@
       server answers 408, unmarked, before the transport reads anything. A socket or an HTTP/2 session with
       nothing under way, or a TLS handshake, closes past the same 30 s. A body must come at 240 bytes a second at least, past a grace of 5 s, or it
       receives 408 <code>too-slow</code>. A field that holds a control character other than a tab,
-      or a byte past ASCII, is refused before anything else, 400 unmarked over HTTP/1.1 (§15.12).
+      or a byte past ASCII where the server reads that field, is refused before anything else, 400
+      unmarked over HTTP/1.1 (§15.12).
     </p>
     <p>
       WebSocket's handshake is an HTTP request. The WebSocket server judges it by its own

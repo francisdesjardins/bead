@@ -574,7 +574,10 @@ The gateway takes the hosts, origins, proxies and bounds an HTTP server takes. B
 
 To answer on your own ASP.NET Core application, map it with `endpoints.MapBeadGateway(gateway)` in place of
 `Start`. It is the application's fallback, and answers 404 to a path that is not its own. A middleware that
-reads the body before the gateway must buffer it with `EnableBuffering`, or the call is answered 500. Mounting
+reads the body before the gateway must buffer it with `EnableBuffering`, or the call is answered 500. Your
+application's Kestrel decodes a request's fields, and by default answers 400 to one that is not UTF-8. If you
+give it a `RequestHeaderEncodingSelector`, return `null` for `Content-Length`: with an encoding given for that
+field, Kestrel takes a control character beside its digits. Mounting
 the WebSocket or HTTP server in an application of yours is ahead.
 
 The generated `<Service>HttpClient` calls a gateway through `HttpClient`, on the default routes. Each procedure
@@ -587,6 +590,13 @@ same `FailureException` and never reconnects. [`spec/transcoding.md`](../../spec
 procedure, how long it took, and what went out or came in. A router's `Debug` tells each envelope, and a broker
 participant's each parcel. Of a credential, they show the scheme alone. While nobody listens, each call, envelope
 or parcel costs one check.
+
+ASP.NET Core's own diagnostics, which OpenTelemetry's instrumentation reads, show a request of Bead's own
+listeners as Kestrel decoded it. Each octet of a field is one Latin-1 character, so `Montréal` sent in UTF-8
+reads `MontrÃ©al`. A `Connection` that holds a control character or an octet past ASCII reads
+`U+0001, close, keep-alive`, whatever its client sent, in a head Bead refuses and in a trailer it takes. Kestrel
+itself refuses a head whose field holds a NUL, and an observer gets its `BadRequest` event alone, without the
+request's fields.
 
 `DebugFilters` wraps a listener so it hears part of it, in the words of
 [`spec/debugging.md`, section 6](../../spec/debugging.md#6-the-filter). A `MetricsRegistry`, given to a client
