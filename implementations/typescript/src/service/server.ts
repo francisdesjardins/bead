@@ -6,6 +6,7 @@
 // dependencies
 
 import { assertAdmission, rulesOf } from './descriptors';
+import { areOneName, checkDeclaration } from './identity';
 import { resolversTaken } from './resolver-set';
 import { hookAdmissionOf, inOrder } from '../credentials/admission';
 import type { IServer } from '../server-types';
@@ -234,13 +235,20 @@ const sessionOf = (server: OfferedServer): IServer['requireSession'] => {
   return requireSession;
 };
 
+// * past the types a name may be left out, which is told as off its form
+const nameOf = ({ procedureName }: Partial<IProcedure>): string => {
+  return procedureName ?? '';
+};
+
 /**
  * Refuses, with a {@link ProgrammerError}, one of `procedures` whose admission is no rule, whoever
- * made its descriptor, and the second of two at one address, a service id and a procedure id,
- * whatever their names and their kinds, and one descriptor given twice.
+ * made its descriptor; the second of two at one address, a service id and a procedure id, whatever
+ * their names and their kinds, and one descriptor given twice; one of another service id than the
+ * first's; and one of a name another holds (spec 16.6, 16.7). The first at fault is told, in the
+ * order the record gives them.
  */
 export const checkProcedures = (procedures: ServiceProcedures): void => {
-  const held = new Map<string, string>();
+  const held = new Map<string, IProcedure>();
 
   for (const descriptor of Object.values(procedures) as readonly (
     | IServiceDescriptor
@@ -253,17 +261,37 @@ export const checkProcedures = (procedures: ServiceProcedures): void => {
 
     assertAdmission(descriptor);
 
-    const { procedureId, procedureName, serviceId } = descriptor.procedure;
+    const { procedure } = descriptor;
+    const { procedureId, procedureName, serviceId } = procedure;
     const address = `${String(serviceId)}/${String(procedureId)}`;
     const holder = held.get(address);
 
     if (holder !== undefined) {
       throw new ProgrammerError(
-        `${procedureName} is at ${address}, where the service holds ${holder} already`
+        `${procedureName} is at ${address}, where the service holds ${holder.procedureName} already`
       );
     }
 
-    held.set(address, procedureName);
+    const clash = [...held].find(([, other]) => {
+      return other.serviceId !== serviceId || areOneName(nameOf(other), nameOf(procedure));
+    });
+
+    if (clash !== undefined) {
+      const [otherAddress, other] = clash;
+      const rule =
+        other.serviceId === serviceId ? 'a name has one address' : 'a service has one id';
+
+      // ! an identity at fault is told by its own reason (spec 16.10): service 0 is no second service
+      for (const declared of [...held.values(), procedure]) {
+        checkDeclaration(declared);
+      }
+
+      throw new ProgrammerError(
+        `${procedureName} is at ${address}, where the service holds ${other.procedureName} at ${otherAddress}: ${rule}`
+      );
+    }
+
+    held.set(address, procedure);
   }
 };
 
@@ -383,8 +411,9 @@ export const judgingOf = (
  * command's requester there; `notify` notifies a procedure's subscribers, and `to`, `toEach` and
  * `toOthers` name the connections it goes to, `to` giving the commands too. Each requester and
  * resolver is declared once, as it is made, and the router checks each against its kind (spec
- * 16.10). An admission that is no rule, two procedures at one address, a hook a procedure names that the options lack, or one they
- * give that no procedure names, is a {@link ProgrammerError}.
+ * 16.10). An admission that is no rule, two procedures at one address, of two service ids or of one
+ * name (spec 16.6), a hook a procedure names that the options lack, or one they give that no
+ * procedure names, is a {@link ProgrammerError}.
  *
  * @example
  * import {

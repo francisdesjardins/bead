@@ -238,6 +238,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the document may not describe the message its `@type` names.
 - `openapi.out` leaves a service that holds commands alone out of its title, its version and its tags, as a
   gateway's document does. A contract with no route keeps every service there (transcoding 11.2).
+- **Breaking:** a service server or a service client whose list holds a second service id, or one name
+  at two addresses, is refused as it is built, on every side, before a hook or a window is judged:
+  `report is at 10/1, where the service holds hello at 9/1: a service has one id`, and
+  `getHttpStatus is at 9/2, where the service holds getHTTPStatus at 9/1: a name has one address`. Two
+  names are one when only the case of ASCII letters tells them apart (spec 16.6). A side that counts
+  its calls refused the second name already, a service server at its `offer`. Only a service written by
+  hand can meet this: beadc refuses such a definition. Give each service its own list, with a service
+  server and a client side of its own, and do the same for a name you keep at two addresses. Two
+  service servers are two offers: the first stands when the second is refused. Each takes only the
+  hooks its own procedures name.
 
 ### Fixed
 

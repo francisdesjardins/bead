@@ -162,6 +162,12 @@ public sealed class MeetingProcedures : IServiceWindows<MeetingProcedures>
     /// <summary>Services two of whose procedures are at 9/1, each with the refusal it is given as it is built.</summary>
     public static IReadOnlyList<(IReadOnlyList<IServiceProcedure<MeetingProcedures>> Procedures, string Refusal)> SharedAddresses { get; } = SharedAddressesOf();
 
+    /// <summary>
+    /// Services that hold a second service id, or one name at two addresses, each with the refusal it
+    /// is given as it is built.
+    /// </summary>
+    public static IReadOnlyList<(IReadOnlyList<IServiceProcedure<MeetingProcedures>> Procedures, string Refusal)> RefusedLists { get; } = RefusedListsOf();
+
     /// <summary>A request.</summary>
     public static RequestProcedure<MeetingProcedures, string, string, NoFailure> Request(ProcedureAddress address, string name)
     {
@@ -212,6 +218,44 @@ public sealed class MeetingProcedures : IServiceWindows<MeetingProcedures>
             ([greet, greet], GreetIs),
             ([greet, Command(address, "greet")], GreetIs),
             ([Notifying(address, "greet"), Notifying(address, "wave")], WaveIs),
+        ];
+    }
+
+    private static List<(IReadOnlyList<IServiceProcedure<MeetingProcedures>> Procedures, string Refusal)> RefusedListsOf()
+    {
+        const string AskIs = "ask is at 9/2, where the service holds ask at 9/1: a name has one address";
+        const string OutOfItsRange = "is out of its range: a service and a procedure are from 1 to 65535, a revision from 1 to 2147483647 (spec 16.2)";
+
+        var (one, two) = (new ProcedureAddress(9, 1), new ProcedureAddress(9, 2));
+        var ask = Request(one, "ask");
+        var report = Request(new ProcedureAddress(10, 1), "report");
+        var zero = Request(new ProcedureAddress(0, 1), "zero");
+        var unrevised = new RequestProcedure<MeetingProcedures, string, string, NoFailure>(
+            ProcedureOf(two, "unrevised") with { ServiceRevision = 0 },
+            Open);
+
+        return
+        [
+            // * the first of the list is named, whatever its address
+            ([Request(two, "hello"), ask, report], "report is at 10/1, where the service holds hello at 9/2: a service has one id"),
+            (
+                [Request(one, "getHTTPStatus"), Request(two, "getHttpStatus")],
+                "getHttpStatus is at 9/2, where the service holds getHTTPStatus at 9/1: a name has one address"),
+            ([ask, Command(two, "ask")], AskIs),
+
+            // * its address, or its service's id, is told before its name
+            ([ask, Request(two, "ask"), report], AskIs),
+            ([ask, Request(two, "other"), Request(two, "ask")], "ask is at 9/2, where the service holds other already"),
+            ([ask, Request(new ProcedureAddress(10, 1), "ask")], "ask is at 10/1, where the service holds ask at 9/1: a service has one id"),
+
+            // * a procedure whose own identity is at fault is told of that, the first one of the list
+            ([ask, zero], $"\"zero\" at 0/1, revision 1, {OutOfItsRange}"),
+            ([zero, ask], $"\"zero\" at 0/1, revision 1, {OutOfItsRange}"),
+            ([ask, unrevised, zero], $"\"unrevised\" at 9/2, revision 0, {OutOfItsRange}"),
+            ([Request(one, "Ask"), Request(two, "ask")], "\"Ask\" at 9/1 is off its form: a procedure's name is a lower-case ASCII letter, then up to 62 ASCII letters or digits (spec 16.4)"),
+
+            // * one after the procedure refused is not read
+            ([ask, report, zero], "report is at 10/1, where the service holds ask at 9/1: a service has one id"),
         ];
     }
 

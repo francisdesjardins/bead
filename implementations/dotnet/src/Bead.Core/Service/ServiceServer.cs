@@ -123,9 +123,10 @@ public sealed class ServiceServer<TService>
     private OfferedOn? _offeredOn;
 
     /// <summary>
-    /// The server side of <paramref name="procedures"/>: two at one address, one the service layer
-    /// did not describe, a hook a procedure names that the options lack, one they give that no
-    /// procedure names, and one that is no hook, are an <see cref="ArgumentException"/>.
+    /// The server side of <paramref name="procedures"/>: two at one address, of two service ids or
+    /// of one name (spec 16.6), one the service layer did not describe, a hook a procedure names that
+    /// the options lack, one they give that no procedure names, and one that is no hook, are an
+    /// <see cref="ArgumentException"/>.
     /// </summary>
     public ServiceServer(IReadOnlyList<IServiceProcedure<TService>> procedures, ServiceServerOptions<TService> options)
         : this(procedures, (HooksOf(options), new RequesterJudging { FailFast = options.FailFast, Validates = options.Validates }))
@@ -608,8 +609,9 @@ public sealed class ServiceConnections<TNotifiers>
 internal static class ServiceLayer
 {
     /// <summary>
-    /// Holds a descriptor by its address: one the service layer did not describe, and a second at
-    /// one address, whatever its name and its kind, are an <see cref="ArgumentException"/>.
+    /// Holds a descriptor by its address: one the service layer did not describe, a second at one
+    /// address, whatever its name and its kind, one of another service id than those held, and one of
+    /// a name another holds (spec 16.6, 16.7), are an <see cref="ArgumentException"/>.
     /// </summary>
     public static void Hold<TService>(Dictionary<ProcedureAddress, IServiceProcedure<TService>> procedures, IServiceProcedure<TService> procedure)
     {
@@ -622,17 +624,48 @@ internal static class ServiceLayer
                 nameof(procedure));
         }
 
-        var address = procedure.Procedure.Address;
+        var given = procedure.Procedure;
+        var address = given.Address;
 
+        // ! each refusal below names the constructors' parameter, the list at fault, whose name this
+        // one bears
         if (!procedures.TryAdd(address, procedure))
         {
-            // ! names the constructors' parameter, the list at fault, whose name this one bears
             throw new ArgumentException(
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{procedure.Procedure.ProcedureName} is at {address.ServiceId}/{address.ProcedureId}, where the service holds {procedures[address].Procedure.ProcedureName} already"),
+                    $"{given.ProcedureName} is at {address.ServiceId}/{address.ProcedureId}, where the service holds {procedures[address].Procedure.ProcedureName} already"),
                 nameof(procedures));
         }
+
+        var declared = procedures.Values.Select((held) =>
+        {
+            return held.Procedure;
+        });
+        var other = declared.FirstOrDefault((held) =>
+        {
+            return held.ServiceId != given.ServiceId
+                || (held.ProcedureId != given.ProcedureId && Identity.AreOneName(held.ProcedureName, given.ProcedureName));
+        });
+
+        if (other is null)
+        {
+            return;
+        }
+
+        // ! an identity at fault is told by its own reason (spec 16.10): service 0 is no second service
+        foreach (var held in declared)
+        {
+            Identity.Check(held, nameof(procedures));
+        }
+
+        var rule = other.ServiceId == given.ServiceId ? "a name has one address" : "a service has one id";
+
+        throw new ArgumentException(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"{given.ProcedureName} is at {address.ServiceId}/{address.ProcedureId}, where the service holds {other.ProcedureName} at {other.ServiceId}/{other.ProcedureId}: {rule}"),
+            nameof(procedures));
     }
 
     /// <summary>
