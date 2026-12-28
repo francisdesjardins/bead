@@ -41,7 +41,7 @@ export interface ITransportClientConnectOptions {
 export interface ITransportClientAddressOptions extends ITransportClientConnectOptions {
   /** The host to reach. */
   host: string;
-  /** The port to reach it on. */
+  /** The port to reach it on, a whole number from 1 to 65,535. */
   port: number;
 }
 
@@ -491,7 +491,11 @@ export interface IWebSocketTransportClientConnectOptions extends ITransportClien
    * `%00` is a {@link ConnectError} at its connect, before anything moves.
    */
   pathname?: string | undefined;
-  /** The subprotocols offered in the handshake. */
+  /**
+   * The subprotocols offered in the handshake, in the given order. Each is a token and no two
+   * are alike in any ASCII case. An invalid list is a {@link ProgrammerError} at its connect,
+   * before anything moves (spec 15.2, 15.15).
+   */
   protocols?: string[] | undefined;
   /** `wss` rather than `ws`. */
   secured?: boolean | undefined;

@@ -723,6 +723,16 @@ not serve. To answer on a server of yours, mount `gateway.listener` there: it re
 that is not its own. Put it before anything that reads a body, such as Express's body parsers, or call it
 from Fastify's `onRequest`. A body already read is answered 500.
 
+Call `routeExpectations(server)` from `@francisdesjardins/bead/http-gateway` on the server you mount
+the gateway on. It lets the gateway judge `Expect` as on its own listener. The call can come before
+or after the server listens.
+
+```ts
+import { routeExpectations } from '@francisdesjardins/bead/http-gateway';
+
+routeExpectations(server);
+```
+
 The generated `<Service>HttpClient` calls a gateway through `fetch`, on the default routes. Each procedure
 is a method, and one that notifies has a `subscribe…` method that you read with `for await`. It throws the
 same `FailureError` and never reconnects. [`spec/transcoding.md`](../../spec/transcoding.md) states all of

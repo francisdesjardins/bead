@@ -26,9 +26,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   an earlier beadc refuses as `FEATURE_UNKNOWN`. Its generated service file names contract 13.
 - An access refusal tells the hook name from the contract. beadc checks repeated admission rules
   with `ADMISSION_UNIQUE` and compares their order with `PROCEDURE_SAME_ADMISSION_ORDER`.
+- The TypeScript side exports `routeExpectations` from `./http-gateway`. Call it once on the
+  server that mounts the gateway to have the gateway judge `Expect` as on its own listener.
 
 ### Changed
 
+- **Breaking:** a WebSocket client refuses its connect before anything moves if a subprotocol
+  is not a token or two are alike in any ASCII case (spec 15.2, 15.15). The programmer's error
+  names none of the subprotocols.
+- **Breaking:** a connect over HTTP or WebSocket and a gateway caller refuse port 0, as a
+  broker's URL does (spec 15.15, transcoding 12.2). Give a custom `fetch` or handler a port in
+  the same range. In memory, 0 is still a port.
 - `beadc init` writes a TypeScript project that takes Bead by its release's address: `npm install`
   is the whole step, in a clone, a CI job or an image as well. The project's `.npmrc` holds
   `allow-remote=root`, which npm 12 asks for. A project written before keeps its `file:` dependency
@@ -161,6 +169,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On the C# side, the HTTP transport and gateway send no 100 to an HTTP/2 request whose
+  `Content-Length` is 0, even while its stream stays open (spec 15.12).
 - The DevTools extension keeps a subscription's notifications in its one row of Calls after Clear, or
   when the panel opens after the page. Each notification took a row of its own, and the subscription
   read as a request still waiting.

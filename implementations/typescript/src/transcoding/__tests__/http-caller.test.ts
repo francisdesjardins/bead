@@ -126,6 +126,8 @@ test('refuses a URL whose host is no host name as it is built, as -a.example', (
 // transcoding 12.2 (RFC 3986 §3.2.3; the URL Standard's port)
 test('refuses a URL whose port is none, or whose IP literal is followed by no port, as it is built', () => {
   for (const url of [
+    'http://h:0/',
+    'http://h:00/',
     'http://127.0.0.1:65536',
     'http://127.0.0.1:65616',
     'http://127.0.0.1:99999/api',

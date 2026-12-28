@@ -20,6 +20,7 @@
     "brokerTargets",
     "connectTargets",
     "connectTargetRefusals",
+    "subprotocolLists",
     "jwtVerdicts",
     "credentialRefusals",
     "authentications",
@@ -251,7 +252,7 @@
           "name": { "$ref": "common.schema.json#/$defs/name" },
           "clauses": { "$ref": "common.schema.json#/$defs/clauses" },
           "host": { "type": "string" },
-          "port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
           "read": { "type": "string", "minLength": 1 },
           "loopback": { "type": "boolean" },
           "localhostName": { "type": "boolean" },
@@ -275,6 +276,22 @@
           "port": { "type": "number" },
           "refused": { "enum": ["host", "port"] },
           "differs": { "$ref": "common.schema.json#/$defs/differs" }
+        }
+      }
+    },
+    "subprotocolLists": {
+      "description": "A list of subprotocols taken or refused at a WebSocket client's connect (sections 15.2 and 15.15).",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "clauses", "protocols", "taken"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/name" },
+          "clauses": { "$ref": "common.schema.json#/$defs/clauses" },
+          "protocols": { "type": "array", "items": { "type": "string" } },
+          "taken": { "type": "boolean" }
         }
       }
     },

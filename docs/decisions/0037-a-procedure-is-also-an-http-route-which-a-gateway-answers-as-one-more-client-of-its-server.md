@@ -162,7 +162,8 @@ its host owns what HTTP refuses of its own (step 1), its head's bounds and timeo
 write deadline, a path its own router answers first, and whatever reads the body before it
 (7.6.26). On the TypeScript side the handler is the gateway's `listener`, which always behaves as
 mounted: it answers `false` for a path the gateway does not serve, and its host answers that
-request, whether or not the gateway was given `createServer`. The listener `start` opens is built by
+request. The application calls `routeExpectations` from `./http-gateway` once on its server so the
+gateway judges `Expect` as on its own listener. The listener `start` opens is built by
 `createServer`, or by `node:http`'s when none is given, and answers every path, its 404 included.
 
 **A body read before it, a gateway refuses** (transcoding 7.6, 10.1). One that the server it

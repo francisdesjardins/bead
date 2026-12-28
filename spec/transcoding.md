@@ -51,7 +51,7 @@ with the hash of its text. The why of each rule is in the decisions:
 - [0049](../docs/decisions/0049-the-rust-sides-sockets-are-features-of-its-core-and-a-target-is-read-as-a-pages-browser-writes-it.md):
   a request's target, read raw and refused as a page's browser writes it (3.6).
 
-**Version: 0.13.0**. Its conformance file repeats it as its `transcodingVersion`, and follows its
+**Version: 0.14.0**. Its conformance file repeats it as its `transcodingVersion`, and follows its
 schema in [`schemas/`](schemas/). It moves by `spec.md`'s rule, under a version of its own
 ([0008](../docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)): the minor
 when a gateway that conforms to its last version must change to conform to this one, the patch when
@@ -834,8 +834,10 @@ procedure's name, `subscribeCountDown`. The names `<Service>HttpClient` and `sub
 in a target's case, are a target's own, which beadc keeps a blueprint's names from (its rule
 `NAME_TARGET`).
 
-12.2. Its URL is HTTP's or HTTPS's, with no user information, no query and no fragment; it may end
-in a path, a prefix under which each route resolves as [RFC 3986
+12.2. Its URL is HTTP's or HTTPS's, with no user information, no query and no fragment. Its port,
+where it names one, is ASCII digits naming 1 to 65,535
+([RFC 3986 §3.2.3](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.3)). Its URL may end in a
+path, a prefix under which each route resolves as [RFC 3986
 §5.2](https://www.rfc-editor.org/rfc/rfc3986#section-5.2) resolves a reference against a base
 whose path ends in `/`, on its origin. That path is written as section 15.40 of `spec.md` writes
 one, but `%00` is sent as given, and a `/` is added where it does not end in one.

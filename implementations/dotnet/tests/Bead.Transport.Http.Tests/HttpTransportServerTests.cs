@@ -5733,7 +5733,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
 
     // spec 15.12; RFC 9110 §10.1.1; docs/support.md, the platform row "A 100 over HTTP/2"
     [Fact]
-    public async Task Sends_100_over_HTTP_2_to_an_admitted_request_that_expects_it_in_any_case_before_its_body_comes_and_to_one_whose_content_length_is_0_until_its_stream_ends()
+    public async Task Sends_100_over_HTTP_2_to_an_admitted_request_that_expects_it_in_any_case_before_its_body_comes_and_none_to_one_whose_content_length_is_0()
     {
         // ! a bodyGracePeriod of 5 seconds given here, whatever the default: the 100 owed goes as the
         // body is awaited, at once, and no 408 comes before the client's own bound of 10 seconds
@@ -5747,7 +5747,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         {
             using var drew = await Fetch(http, Over(PostOf(SecureUrl, (null, null)), HttpVersion.Version20));
 
-            return HeaderOf(drew, HttpTransport.ConnectionTokenHeader)!;
+            return HeaderOf(drew, HttpTransport.ConnectionTokenHeader) ?? throw new InvalidOperationException("the connection drew a token");
         }
 
         // its body withheld, its stream left open: a 100 read, in any case of the expectation
@@ -5775,15 +5775,19 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
                 ((int)answered.StatusCode, Convert.ToHexString(await answered.Content.ReadAsByteArrayAsync(bound.Token))));
         }
 
-        // ! a content-length of 0, its stream open: Kestrel awaits the stream's end as a body, so a
-        // 100 goes first, where spec 15.12 says such a request declares no body and is sent none;
-        // its refusal comes once the stream ends
+        // a stream left open with a length of 0: silence until its end, then the refusal
         await using (var wire = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2)))
         {
-            var answer = await wire.AskOpen([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, await Drawn()), ("content-length", "0"), ("expect", "100-continue")]);
-            var ended = await wire.EndOpen();
+            await wire.Withhold([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, await Drawn()), ("content-length", "0"), ("expect", "100-continue")]);
+            var answer = wire.Next();
+            await Assert.ThrowsAsync<TimeoutException>(() =>
+            {
+                return answer.WaitAsync(TimeSpan.FromMilliseconds(1_500), Cancelled);
+            });
 
-            Assert.Equal((new TlsAnswer(100, null, null), new TlsAnswer(400, HttpRefusals.Malformed, null)), (answer, ended));
+            await wire.Send([], isLast: true);
+
+            Assert.Equal(new TlsAnswer(400, HttpRefusals.Malformed, null), await answer);
         }
 
         // its stream ended with its head: its refusal the first response, no 100 before it

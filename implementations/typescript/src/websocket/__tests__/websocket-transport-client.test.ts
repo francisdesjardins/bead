@@ -331,6 +331,8 @@ const BEARER = 'Bearer mF_9.B5f-4.1JqM';
 // the words of a host's refusal, which name nothing of it (spec 13.4)
 const NO_HOST = 'the host given is no host name a client dials';
 
+const SUBPROTOCOL_REFUSAL = "a connect's subprotocols are tokens, no two alike in any ASCII case";
+
 // the connect target refusals of the vectors this side plays: those no row excuses it from
 const CONNECT_TARGET_REFUSALS = VECTORS.connectTargetRefusals.filter(({ differs }) => {
   return !(
@@ -343,7 +345,7 @@ const CONNECT_TARGET_REFUSALS = VECTORS.connectTargetRefusals.filter(({ differs 
 /** The class and the words a connect target refusal of the vectors is refused with (spec 15.15). */
 const connectRefusalOf = ({ port, refused }: { port: number; refused: 'host' | 'port' }) => {
   return refused === 'port'
-    ? [ProgrammerError, `a connect's port is a whole number from 0 to 65535, not ${String(port)}`]
+    ? [ProgrammerError, `a connect's port is a whole number from 1 to 65535, not ${String(port)}`]
     : [ConnectError, NO_HOST];
 };
 
@@ -1012,12 +1014,21 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
       });
 
       test('offers its protocols in the handshake', async () => {
-        const offered = Promise.withResolvers<string | string[] | undefined>();
+        const offered = Promise.withResolvers<string[]>();
+        const name = 'sec-websocket-protocol';
         let answer: ((taken: boolean) => void) | undefined;
         const held = await startServer({
           verifyClient: (info, done) => {
             answer = done;
-            offered.resolve(info.req.headers['sec-websocket-protocol']);
+            const fields = info.req.rawHeaders;
+            offered.resolve(
+              fields.flatMap((field, index) => {
+                const value = fields[index + 1];
+                return index % 2 === 0 && field.toLowerCase() === name && value !== undefined
+                  ? [value]
+                  : [];
+              })
+            );
           },
         });
         const controller = new AbortController();
@@ -1025,12 +1036,18 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
           const connecting = client.connect({
             host,
             port: portOf(held),
-            protocols: ['echo'],
+            protocols: ['v2.echo', 'echo'],
             signal: controller.signal,
           });
           const cancelled = expect(connecting).rejects.toBeInstanceOf(CancelError);
 
-          expect(await offered.promise).toBe('echo');
+          const lines = await offered.promise;
+          expect(lines).toHaveLength(1);
+          expect(
+            lines[0]?.split(',').map((token) => {
+              return token.trim();
+            })
+          ).toEqual(['v2.echo', 'echo']);
           controller.abort();
           await cancelled;
           expect(client.isClosed()).toBe(true);
@@ -5550,10 +5567,32 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
     expect([client.isUninitialized(), client.isSecure, handed]).toEqual([true, false, []]);
   });
 
+  // spec 15.2, 15.15
+  test('refuses a list of subprotocols that is not tokens, no two alike, at its connect, after its path and before its credential, naming nothing of it and before anything moves', async () => {
+    for (const [implementation, WebSocket] of IMPLEMENTATIONS) {
+      const { handed, Spied } = constructionsOf(WebSocket);
+
+      for (const { name, protocols, taken } of VECTORS.subprotocolLists) {
+        if (!taken) {
+          await using client = createWebSocketTransportClient({ WebSocket: Spied });
+          const refused = (await settledOf(() => {
+            return client.connect({ host, port: 8_080, protocols });
+          })) as Error;
+
+          expect(
+            [refused.constructor, refused.message, refused.cause, client.isUninitialized(), handed],
+            name + ' over ' + implementation
+          ).toEqual([ProgrammerError, SUBPROTOCOL_REFUSAL, undefined, true, []]);
+        }
+      }
+    }
+  });
+
   // spec 15.15
   test("refuses what a connect is given in 15.15's order, the first that fails", async () => {
     const ws = constructionsOf(WsClient);
     const platform = constructionsOf(WebSocket);
+    const badProtocols = ['a b'];
     const IN_THE_CLEAR =
       'a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback';
 
@@ -5568,15 +5607,27 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
       [
         { host: 'x y', port: 65_536 },
         ws.Spied,
-        "a connect's port is a whole number from 0 to 65535, not 65536",
+        "a connect's port is a whole number from 1 to 65535, not 65536",
       ],
       // its host before its path
       [{ host: 'x y', pathname: 'bead%00path', port: 8_080 }, ws.Spied, NO_HOST],
-      // its path before a credential in the clear
+      // its path before its subprotocols
       [
-        { credential: BEARER, host: 'evil.example', pathname: 'bead%00path', port: 8_080 },
+        {
+          credential: BEARER,
+          host: 'evil.example',
+          pathname: 'bead%00path',
+          port: 8_080,
+          protocols: badProtocols,
+        },
         ws.Spied,
         'the pathname "bead%00path" writes a path that holds %00, which no Bead server takes',
+      ],
+      // its subprotocols before its credential
+      [
+        { credential: 'a\nb', host: 'evil.example', port: 8_080, protocols: badProtocols },
+        ws.Spied,
+        SUBPROTOCOL_REFUSAL,
       ],
       // its host before its credential, which a host refused leaves unjudged
       [{ credential: BEARER, host: 'x y', port: 8_080 }, ws.Spied, NO_HOST],

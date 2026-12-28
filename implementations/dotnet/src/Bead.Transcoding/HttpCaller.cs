@@ -102,7 +102,7 @@ public sealed class HttpCaller : IDisposable
         ArgumentNullException.ThrowIfNull(routes);
         ArgumentNullException.ThrowIfNull(url);
 
-        if (!url.IsAbsoluteUri || (url.Scheme != "http" && url.Scheme != "https") || url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0 || !IsLiteralEnded(url))
+        if (!url.IsAbsoluteUri || (url.Scheme != "http" && url.Scheme != "https") || url.Port == 0 || url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0 || !IsLiteralEnded(url))
         {
             throw new ArgumentException(UrlRefused, nameof(url));
         }

@@ -392,19 +392,25 @@ internal static class ClientContract
         var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var continuations = new HeldContinuations((ClientBench.Patience, Cancelled));
         CancellationTokenRegistration registered = default;
-        var connecting = continuations.Begin(() =>
+        Task connecting;
+
+        // ! answered once the call returned: a connect answered within it opens with no turn to hold
+        using (bench.Hold())
         {
-            var begun = bench.Connect(source.Token);
-
-            // ! registered last on the connect's thread, so cancellation runs this callback first
-            registered = source.Token.UnsafeRegister((_) =>
+            connecting = continuations.Begin(() =>
             {
-                held.TrySetResult();
-                released.Wait(ClientBench.Patience);
-            }, null);
+                var begun = bench.Connect(source.Token);
 
-            return begun;
-        });
+                // ! registered last on the connect's thread, so cancellation runs this callback first
+                registered = source.Token.UnsafeRegister((_) =>
+                {
+                    held.TrySetResult();
+                    released.Wait(ClientBench.Patience);
+                }, null);
+
+                return begun;
+            });
+        }
 
         for (var turn = 0; turn < before; turn += 1)
         {

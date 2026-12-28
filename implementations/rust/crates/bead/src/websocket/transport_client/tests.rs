@@ -35,6 +35,8 @@ const PATIENCE: Duration = Duration::from_secs(10);
 const BEARER: &str = "Bearer mF_9.B5f-4.1JqM";
 // the words of every host's refusal, which name nothing of it (spec 13.4)
 const NO_HOST: &str = "the host given is no host name a client dials";
+const SUBPROTOCOL_REFUSAL: &str =
+    "a connect's subprotocols are tokens, no two alike in any ASCII case";
 
 // the refusals a server answers an upgrade with: one of the transport's own, marked, and one
 // unmarked
@@ -661,10 +663,16 @@ async fn refuses_each_connect_target_refusal_of_the_vectors_before_anything_move
         }))
         .await;
 
-        assert!(
-            matches!(&refused, Err(TransportError::Connect(error)) if error.message() == NO_HOST && Error::source(error).is_none()),
-            "{name}: {refused:?}"
-        );
+        let matches = match (vector.refused.as_str(), &refused) {
+            ("host", Err(TransportError::Connect(error))) => {
+                error.message() == NO_HOST && Error::source(error).is_none()
+            }
+            ("port", Err(TransportError::Refused(error))) => {
+                error.to_string() == "a connect's port is a whole number from 1 to 65535, not 0"
+            }
+            _ => false,
+        };
+        assert!(matches, "{name}: {refused:?}");
         assert!(
             is_state(&client, ReadyState::Uninitialized),
             "{name}: as it was"
@@ -712,7 +720,40 @@ async fn refuses_a_connect_whose_signal_has_already_ended_before_anything_moves_
     client.dispose().await.expect("disposed");
 }
 
-// spec 15.15: a port, a u16, is none to refuse
+// spec 15.2, 15.15
+#[tokio::test]
+async fn refuses_a_list_of_subprotocols_that_is_not_tokens_no_two_alike_at_its_connect_after_its_path_and_before_its_credential_naming_nothing_of_it_and_before_anything_moves()
+ {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let lists: Vec<vectors::SubprotocolListVector> =
+        vectors::of("subprotocolLists").expect("the subprotocol lists");
+
+    for list in lists.into_iter().filter(|entry| !entry.taken) {
+        let client = client();
+        let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
+            credential: Some(counting(&asked).into()),
+            protocols: Some(list.protocols),
+            ..to(8_080)
+        }))
+        .await;
+
+        assert!(
+            matches!(refused, Err(TransportError::Refused(ref error)) if error.to_string() == SUBPROTOCOL_REFUSAL && Error::source(error).is_none()),
+            "{}: {refused:?}",
+            list.name
+        );
+        assert_eq!(
+            client.ready_state(),
+            ReadyState::Uninitialized,
+            "{}",
+            list.name
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "{}", list.name);
+        client.inner.drop_all();
+    }
+}
+
+// spec 15.15
 #[tokio::test]
 async fn refuses_what_a_connect_is_given_in_15_15s_order_the_first_that_fails() {
     const IN_THE_CLEAR: &str = "a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback";
@@ -725,13 +766,18 @@ async fn refuses_what_a_connect_is_given_in_15_15s_order_the_first_that_fails() 
     let to = WebSocketTransportClientConnectOptions::new;
 
     for (given, words) in [
-        // its timeout before its host
+        // its timeout before its port
         (
             WebSocketTransportClientConnectOptions {
                 timeout: Some(Duration::ZERO),
-                ..to("x y", 8_080)
+                ..to("x y", 0)
             },
             out_of_bounds.as_str(),
+        ),
+        // its port before its host
+        (
+            to("x y", 0),
+            "a connect's port is a whole number from 1 to 65535, not 0",
         ),
         // its host before its path
         (
@@ -741,14 +787,24 @@ async fn refuses_what_a_connect_is_given_in_15_15s_order_the_first_that_fails() 
             },
             NO_HOST,
         ),
-        // its path before a credential in the clear
+        // its path before its subprotocols
         (
             WebSocketTransportClientConnectOptions {
                 pathname: Some("bead%00path".to_owned()),
+                protocols: Some(vec!["a b".to_owned()]),
                 credential: Some(BEARER.into()),
                 ..to("evil.example", 8_080)
             },
             HOLDING_00,
+        ),
+        // its subprotocols before its credential
+        (
+            WebSocketTransportClientConnectOptions {
+                protocols: Some(vec!["a b".to_owned()]),
+                credential: Some(format!(" {BEARER}").into()),
+                ..to("evil.example", 8_080)
+            },
+            SUBPROTOCOL_REFUSAL,
         ),
         // its host before its credential, which a host refused leaves unjudged
         (
@@ -5203,7 +5259,7 @@ async fn offers_its_protocols_in_the_handshake() {
     let client = client();
     let signal = CancellationToken::new();
     let connecting = client.connect(&WebSocketTransportClientConnectOptions {
-        protocols: Some(vec!["echo".to_owned()]),
+        protocols: Some(vec!["v2.echo".to_owned(), "echo".to_owned()]),
         signal: Some(signal.clone()),
         ..to(held.port)
     });
@@ -5213,7 +5269,7 @@ async fn offers_its_protocols_in_the_handshake() {
         String::from_utf8(request_head)
             .unwrap()
             .to_ascii_lowercase()
-            .contains("\r\nsec-websocket-protocol: echo\r\n"),
+            .contains("\r\nsec-websocket-protocol: v2.echo, echo\r\n"),
         "the actual offer before any handshake answer"
     );
     signal.cancel();

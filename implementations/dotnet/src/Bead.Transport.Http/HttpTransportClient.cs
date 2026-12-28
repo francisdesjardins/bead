@@ -97,7 +97,7 @@ public sealed record HttpTransportClientConnectOptions
     public required string Host { get; init; }
 
     /// <summary>
-    /// The server's port, a whole number from 0 to 65,535; another is an
+    /// The server's port, a whole number from 1 to 65,535; another is an
     /// <see cref="ArgumentOutOfRangeException"/> at its connect, before anything moves.
     /// </summary>
     public required int Port { get; init; }
@@ -349,7 +349,7 @@ public sealed class HttpTransportClient : IClientTransport<HttpTransportClientCo
     /// an <see cref="ObjectDisposedException"/> once disposed, its state kept, before anything else
     /// (spec 15.15); then with an <see cref="ArgumentOutOfRangeException"/> for a timeout
     /// <see cref="HttpTransportClientConnectOptions.Timeout"/> does not take, zero among them, then
-    /// for a port outside 0 to 65,535; with a <see cref="ConnectException"/> for a host the URL
+    /// for a port outside 1 to 65,535; with a <see cref="ConnectException"/> for a host the URL
     /// Standard's host parser fails on or reads outside a host name, in words that name nothing of it
     /// (spec 13.4), then for a pathname whose written path holds <c>%00</c> (spec
     /// 15.40), before any socket opens, each of which leaves the state, its security, and the target

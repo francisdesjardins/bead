@@ -165,6 +165,7 @@
   TIMEOUT	src/transcoding/http-gateway.ts
   WINDOW	src/transcoding/http-gateway.ts
   createHTTPGateway	src/transcoding/http-gateway.ts
+  routeExpectations	src/http/server-fields.ts
 ./http-server
   AccessRefusalStage	src/router/types.ts
   AdmissionFailure	src/router/types.ts
@@ -1788,6 +1789,8 @@ src/http/server-fields.ts ENVELOPE_PREFIX
   const ENVELOPE_PREFIX: Readonly<{bytes: 8; firstLayout: 161; lastLayout: 175}>
 src/http/server-fields.ts HTTP_REFUSALS
   const HTTP_REFUSALS: Readonly<{BUSY: "busy"; CALL_WAITING: "call-waiting"; CONNECTION_UNKNOWN: "connection-unknown"; HOST: "host-refused"; LISTEN_UNDECLARED: "listen-undeclared"; MALFORMED: "malformed"; METHOD: "method-refused"; ORIGIN: "origin-refused"; PATH: "path-unknown"; TOO_LARGE: "too-large"; TOO_SLOW: "too-slow"; TYPE: "type-refused"}>
+src/http/server-fields.ts routeExpectations
+  const routeExpectations(instance: IHTTPServerLike): void
 src/memory/memory-transport-client.ts CONNECT_DEFAULTS
   const CONNECT_DEFAULTS: Readonly<{address: string; timeout: number}>
 src/memory/memory-transport-client.ts createMemoryTransportClient

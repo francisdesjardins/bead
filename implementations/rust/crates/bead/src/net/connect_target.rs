@@ -4,12 +4,12 @@
 //! Its host is read as the URL Standard's host parser reads a special scheme's host. A host that
 //! holds a `:` and does not open with `[` is an IPv6 address, read in brackets as a URL writes one
 //! (RFC 3986 §3.2.2). A host read outside a host name is refused as one the parser fails on. Its
-//! port is a `u16`, which holds every port from 0 to 65,535 and no other, so no port is refused
-//! here. The client then judges its security, writes the URL it hands on, picks its dialer and
-//! names its target from what this reads, and never reads the host given again. The other sides
-//! read alike: the TypeScript side's `connectTargetOf` and the C# side's `ConnectTarget.Of`.
+//! port is from 1 to 65,535. Zero is refused before the host. The client then judges its security,
+//! writes the URL it hands on, picks its dialer and names its target from what this reads, and
+//! never reads the host given again. The other sides read alike: the TypeScript side's
+//! `connectTargetOf` and the C# side's `ConnectTarget.Of`.
 
-use crate::failures::errors::{ConnectError, TransportError};
+use crate::failures::errors::{ConnectError, ProgrammerError, TransportError};
 use crate::net::security::{is_localhost_read, is_loopback_read};
 use crate::net::url_host::{is_host_name, url_host_of};
 
@@ -42,7 +42,14 @@ pub struct ConnectTarget {
 ///
 /// [`TransportError::Connect`] for a host the URL Standard's host parser fails on, or reads outside
 /// a host name, in words that name nothing of it and with no cause.
+/// A zero port gives `TransportError::Refused`.
 pub fn connect_target_of(host: &str, port: u16) -> Result<ConnectTarget, TransportError> {
+    if port == 0 {
+        return Err(TransportError::Refused(ProgrammerError::new(
+            "a connect's port is a whole number from 1 to 65535, not 0",
+        )));
+    }
+
     let bracketed = if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]")
     } else {

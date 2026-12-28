@@ -21,7 +21,7 @@ export interface IConnectTarget {
   readonly isLoopback: boolean;
   /** Whether the host is a localhost name, which its dialer connects to the loopback itself. */
   readonly isLocalhostName: boolean;
-  /** The port, a whole number from 0 to 65,535. */
+  /** The port, a whole number from 1 to 65,535. */
   readonly port: number;
 }
 
@@ -37,7 +37,7 @@ const HIGHEST_PORT = 65_535;
 // definition
 
 /**
- * The target a connect reaches, read once: first its port, a whole number from 0 to 65,535, then its
+ * The target a connect reaches, read once: first its port, a whole number from 1 to 65,535, then its
  * host, read as the WHATWG URL Standard's host parser reads a special scheme's host (spec 13.4). A
  * host that holds `:` and does not open with `[` is an IPv6 address, read in brackets (RFC 3986
  * §3.2.2). A port out of that range or not whole is a {@link ProgrammerError}, as a connect's
@@ -46,9 +46,9 @@ const HIGHEST_PORT = 65_535;
  * browser may write among them.
  */
 export const connectTargetOf = (host: string, port: number): IConnectTarget => {
-  if (!Number.isInteger(port) || port < 0 || port > HIGHEST_PORT) {
+  if (!Number.isInteger(port) || port < 1 || port > HIGHEST_PORT) {
     throw new ProgrammerError(
-      `a connect's port is a whole number from 0 to ${String(HIGHEST_PORT)}, not ${writtenOf(port)}`
+      `a connect's port is a whole number from 1 to ${String(HIGHEST_PORT)}, not ${writtenOf(port)}`
     );
   }
 

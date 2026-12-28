@@ -33,7 +33,7 @@ internal sealed class ConnectTarget
     /// <summary>The host as <see cref="Host"/> writes it, an IPv6 address out of its brackets.</summary>
     public string Bare { get; }
 
-    /// <summary>The port, a whole number from 0 to 65,535.</summary>
+    /// <summary>The port, a whole number from 1 to 65,535.</summary>
     public int Port { get; }
 
     /// <summary>Whether the host is on the loopback, judged as without TLS (spec 13.4).</summary>
@@ -43,7 +43,7 @@ internal sealed class ConnectTarget
     public bool IsLocalhostName { get; }
 
     /// <summary>
-    /// The target a connect reaches, read once: first its port, a whole number from 0 to 65,535,
+    /// The target a connect reaches, read once: first its port, a whole number from 1 to 65,535,
     /// then its host, read as the WHATWG URL Standard's host parser reads a special scheme's host
     /// (spec 13.4), one that holds a <c>:</c> and does not open with <c>[</c> read in brackets as an
     /// IPv6 address (RFC 3986 §3.2.2). A port out of that range is an
@@ -59,9 +59,9 @@ internal sealed class ConnectTarget
     {
         ArgumentNullException.ThrowIfNull(host);
 
-        if (port is < 0 or > HighestPort)
+        if (port is < 1 or > HighestPort)
         {
-            throw new ArgumentOutOfRangeException(nameof(Port), string.Create(CultureInfo.InvariantCulture, $"a connect's port is a whole number from 0 to {HighestPort}, not {port}"));
+            throw new ArgumentOutOfRangeException(nameof(Port), string.Create(CultureInfo.InvariantCulture, $"a connect's port is a whole number from 1 to {HighestPort}, not {port}"));
         }
 
         // ! a fresh refusal, never the reading's: an ArgumentException that named the host would

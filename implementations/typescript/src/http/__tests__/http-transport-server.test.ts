@@ -7751,7 +7751,7 @@ test.describe("createHTTPTransportServer, on a request's Expect", () => {
 
   // spec 15.12; RFC 9110 §10.1.1
   test('sends 100 over HTTP/2 to an admitted request that expects it, in any case, before its body comes, and none to one whose content-length is 0', async () => {
-    await using over = await startOverHTTP2();
+    await using over = await startOverHTTP2({ bodyGracePeriod: 5_000 });
     const { session } = over;
     const connectionToken = await drawnOverHTTP2(session);
 
@@ -7783,6 +7783,8 @@ test.describe("createHTTPTransportServer, on a request's Expect", () => {
       await once(empty.stream, 'ready');
     }
 
+    await sleep(1_500);
+    expect(empty.heard).toEqual([]);
     empty.stream.end();
     await empty.until(1);
     expect(empty.heard).toEqual(['400']);

@@ -11,8 +11,9 @@ use bytes::{Bytes, BytesMut};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 
 use crate::mqtt::websocket::{MqttFrameEvent, MqttFrameReader, binary_of, close_of, pong_of};
+use crate::net::connect_target::{ConnectTarget, connect_target_of};
 use crate::net::dial::{ClientSocket, dial};
-use crate::net::racing::{RacingOptions, host_of};
+use crate::net::racing::RacingOptions;
 use crate::net::security::is_secure;
 use crate::net::tls::{ClientTls, config_of, http1_config_of};
 use crate::net::url_path::broker_target_of;
@@ -112,7 +113,7 @@ pub(crate) fn address_of(url: &str) -> Option<Address> {
         None | Some("") => scheme.port(),
         Some(port) => port.parse::<u16>().ok().filter(|port| *port != 0)?,
     };
-    let (host, bare) = host_of(&host).ok()?;
+    let ConnectTarget { host, bare, .. } = connect_target_of(&host, port).ok()?;
 
     Some(Address {
         scheme,
