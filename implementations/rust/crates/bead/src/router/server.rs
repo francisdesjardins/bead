@@ -25,7 +25,9 @@ use crate::credentials::session_token::SessionToken;
 use crate::credentials::{
     CredentialRequest, CredentialResolver, Credentials, assert_limits_hold_jwt, takes_jwt,
 };
-use crate::debug::metrics::{MetricsRegistry, NotificationSeries, ProcedureSeries, RouterMetrics};
+use crate::debug::metrics::{
+    DeclaredSeries, MetricsRegistry, NotificationSeries, ProcedureSeries, RouterMetrics,
+};
 use crate::debug::{DebugDirection, TracedEnvelope};
 use crate::envelope::constants::{CredentialScheme, ProtocolCode, RouterSide, SESSION_TOKEN_BYTES};
 use crate::envelope::{
@@ -38,9 +40,9 @@ use crate::notifications::{
     Subscription, pacing_limits_of,
 };
 use crate::router::core::{
-    BeforeAnswer, CallAnswer, CallSignal, Core, Dispatch, Disposal, Handler, Resolution, Resolved,
-    Resolvers, Responded, SessionRequest as CoreSessionRequest, Side, Undo, Unresolved,
-    answer_in_place, is_answering, reported, reported_call,
+    Batch, BeforeAnswer, CallAnswer, CallSignal, Core, Dispatch, Disposal, Handler, Registration,
+    Resolution, Resolved, Resolvers, Responded, SessionRequest as CoreSessionRequest, Side, Undo,
+    Unresolved, answer_in_place, is_answering, reported, reported_call,
 };
 use crate::router::intake::Intake;
 use crate::router::requester::CoreRequest;
@@ -2587,6 +2589,49 @@ impl RouterServer {
         }
 
         Ok(())
+    }
+
+    /// Registers a batch whole or not at all, each procedure's identity and kind checked as its
+    /// maker made it, and gives the series of each command it declares.
+    pub(crate) fn register_all(
+        &self,
+        batch: &Batch,
+    ) -> Result<Vec<Option<ProcedureSeries>>, ProgrammerError> {
+        let declared = crate::router::core::register_all(
+            &self.shared.resolvers,
+            (batch, (self.shared.metrics.as_ref(), &self.shared.disposal)),
+        )?;
+        let is_counted = declared.is_some();
+        let DeclaredSeries {
+            requesters,
+            resolvers,
+        } = declared.unwrap_or_default();
+
+        {
+            let mut notifyings = locked(&self.shared.notifyings);
+
+            for (Registration { procedure, .. }, series) in
+                batch.registrations.iter().zip(resolvers)
+            {
+                if let Some(notifying) = series.notifying {
+                    notifyings.insert(procedure.address(), notifying);
+                }
+            }
+        }
+
+        let commands = if is_counted {
+            requesters.into_iter().map(Some).collect()
+        } else {
+            vec![None; batch.requesters.len()]
+        };
+        #[cfg(test)]
+        if let Some(probe) = self.requester_probe() {
+            for (procedure, series) in batch.requesters.iter().zip(&commands) {
+                (probe.declared)(procedure, series.as_ref());
+            }
+        }
+
+        Ok(commands)
     }
 
     /// Makes a call of the server's own to the connection its options name, sent as it is made.

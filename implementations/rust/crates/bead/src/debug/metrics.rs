@@ -494,6 +494,25 @@ enum Group {
     Notifications,
 }
 
+impl Group {
+    // the groups a resolver counts against, one that notifies as the side that notifies too
+    const fn of_resolver(notifies: bool) -> &'static [Self] {
+        if notifies {
+            &[Self::Answered, Self::Notifications]
+        } else {
+            &[Self::Answered]
+        }
+    }
+}
+
+// what one declaration added to its registry, so that a batch refused after it takes it back
+#[derive(Debug)]
+struct Admission {
+    key: (u16, u16),
+    groups: Vec<Group>,
+    is_new: bool,
+}
+
 impl State {
     fn keys_of(&mut self, group: Group) -> &mut HashSet<(u16, u16)> {
         match group {
@@ -508,7 +527,7 @@ impl State {
         &mut self,
         procedure: &Procedure,
         groups: &[Group],
-    ) -> Result<(u16, u16), ProgrammerError> {
+    ) -> Result<Admission, ProgrammerError> {
         let key = (procedure.service_id, procedure.procedure_id);
         let at = format!("{}/{}", procedure.service_id, procedure.procedure_id);
         let quoted = |name: &str| serde_json::to_string(name).unwrap_or_default();
@@ -557,11 +576,14 @@ impl State {
             }
         }
 
-        for &group in groups {
-            self.keys_of(group).insert(key);
-        }
+        let added = groups
+            .iter()
+            .copied()
+            .filter(|&group| self.keys_of(group).insert(key))
+            .collect();
+        let is_new = !self.entries.contains_key(&key);
 
-        if !self.entries.contains_key(&key) {
+        if is_new {
             self.names
                 .entry(procedure.service_id)
                 .or_default()
@@ -575,7 +597,66 @@ impl State {
             );
         }
 
-        Ok(key)
+        Ok(Admission {
+            key,
+            groups: added,
+            is_new,
+        })
+    }
+
+    // takes back what `admission` added: its places under the ceiling, and its name
+    fn withdraw(&mut self, admission: &Admission) {
+        let (service_id, procedure_id) = admission.key;
+
+        for &group in &admission.groups {
+            self.keys_of(group).remove(&admission.key);
+        }
+
+        if admission.is_new {
+            self.entries.remove(&admission.key);
+
+            if let Some(named) = self.names.get_mut(&service_id) {
+                named.retain(|(_, held)| *held != procedure_id);
+            }
+        }
+    }
+
+    // the place of the series of the calls made to the procedure at `key`, made at 0 as its first
+    // requester is
+    fn made_at(&mut self, key: (u16, u16)) -> usize {
+        let known = self.entries.get(&key).and_then(|entry| entry.made);
+
+        known.unwrap_or_else(|| {
+            let at = self.new_calls(Layout::Made);
+
+            if let Some(entry) = self.entries.get_mut(&key) {
+                entry.made = Some(at);
+            }
+
+            at
+        })
+    }
+
+    // the places of the series of a resolver of the procedure at `key`: its calls answered, and its
+    // notifications sent when it notifies
+    fn answered_at(&mut self, key: (u16, u16), notifies: bool) -> (usize, Option<usize>) {
+        let known = self.entries.get(&key).and_then(|entry| entry.answered);
+        let at = known.unwrap_or_else(|| {
+            let at = self.new_calls(Layout::Answered);
+
+            if let Some(entry) = self.entries.get_mut(&key) {
+                entry.answered = Some(at);
+            }
+
+            at
+        });
+        let notifying = notifies.then(|| self.notified_at(key));
+
+        if let Some(series) = notifying.and_then(|at| self.notifications.get_mut(at)) {
+            series.sent.get_or_insert((0, 0));
+        }
+
+        (at, notifying)
     }
 
     fn new_calls(&mut self, layout: Layout) -> usize {
@@ -801,24 +882,12 @@ impl RouterMetrics {
         procedure: &Procedure,
     ) -> Result<ProcedureSeries, ProgrammerError> {
         let mut state = locked(&self.registry.state);
-        let key = state.admit(procedure, &[Group::Made])?;
-        let known = state.entries.get(&key).and_then(|entry| entry.made);
-        let at = known.unwrap_or_else(|| {
-            let at = state.new_calls(Layout::Made);
-
-            if let Some(entry) = state.entries.get_mut(&key) {
-                entry.made = Some(at);
-            }
-
-            at
-        });
+        let key = state.admit(procedure, &[Group::Made])?.key;
+        let at = state.made_at(key);
 
         drop(state);
 
-        Ok(ProcedureSeries {
-            state: Arc::clone(&self.registry.state),
-            at,
-        })
+        Ok(self.calls_at(at))
     }
 
     /// A resolver registered, its series in the families of the calls its side answers; and, when
@@ -833,42 +902,40 @@ impl RouterMetrics {
         notifies: bool,
     ) -> Result<ResolverSeries, ProgrammerError> {
         let mut state = locked(&self.registry.state);
-        let groups: &[Group] = if notifies {
-            &[Group::Answered, Group::Notifications]
-        } else {
-            &[Group::Answered]
-        };
-        let key = state.admit(procedure, groups)?;
-        let known = state.entries.get(&key).and_then(|entry| entry.answered);
-        let at = known.unwrap_or_else(|| {
-            let at = state.new_calls(Layout::Answered);
-
-            if let Some(entry) = state.entries.get_mut(&key) {
-                entry.answered = Some(at);
-            }
-
-            at
-        });
-
-        let notifying = notifies.then(|| state.notified_at(key));
-
-        if let Some(series) = notifying.and_then(|at| state.notifications.get_mut(at)) {
-            series.sent.get_or_insert((0, 0));
-        }
+        let key = state.admit(procedure, Group::of_resolver(notifies))?.key;
+        let places = state.answered_at(key, notifies);
 
         drop(state);
 
-        Ok(ResolverSeries {
-            calls: ProcedureSeries {
-                state: Arc::clone(&self.registry.state),
-                at,
-            },
+        Ok(self.resolver_at(places))
+    }
+
+    /// What declares several at once, all or none.
+    pub(crate) fn declaring(&self) -> Declaring<'_> {
+        Declaring {
+            state: locked(&self.registry.state),
+            metrics: self,
+            requesters: Vec::new(),
+            resolvers: Vec::new(),
+        }
+    }
+
+    fn calls_at(&self, at: usize) -> ProcedureSeries {
+        ProcedureSeries {
+            state: Arc::clone(&self.registry.state),
+            at,
+        }
+    }
+
+    fn resolver_at(&self, (at, notifying): (usize, Option<usize>)) -> ResolverSeries {
+        ResolverSeries {
+            calls: self.calls_at(at),
             notifying: notifying.map(|at| NotificationSeries {
                 state: Arc::clone(&self.registry.state),
                 at,
                 end: 1,
             }),
-        })
+        }
     }
 
     /// A notification registered, on the side that hears.
@@ -881,7 +948,7 @@ impl RouterMetrics {
         procedure: &Procedure,
     ) -> Result<NotificationSeries, ProgrammerError> {
         let mut state = locked(&self.registry.state);
-        let key = state.admit(procedure, &[Group::Notifications])?;
+        let key = state.admit(procedure, &[Group::Notifications])?.key;
         let at = state.notified_at(key);
 
         if let Some(series) = state.notifications.get_mut(at) {
@@ -895,6 +962,79 @@ impl RouterMetrics {
             at,
             end: 0,
         })
+    }
+}
+
+/// Several declarations of one router, all kept or none. Its registry is held until they are kept,
+/// so nothing else reads one refused; dropped before, it takes back each it admitted.
+#[derive(Debug)]
+pub(crate) struct Declaring<'registry> {
+    state: MutexGuard<'registry, State>,
+    metrics: &'registry RouterMetrics,
+    requesters: Vec<Admission>,
+    resolvers: Vec<(Admission, bool)>,
+}
+
+/// The series of a batch kept, each list in the order its declarations came.
+#[derive(Debug, Default)]
+pub(crate) struct DeclaredSeries {
+    pub(crate) requesters: Vec<ProcedureSeries>,
+    pub(crate) resolvers: Vec<ResolverSeries>,
+}
+
+impl Declaring<'_> {
+    /// As [`RouterMetrics::declare_requester`], its series given once the batch is kept.
+    pub(crate) fn requester(&mut self, procedure: &Procedure) -> Result<(), ProgrammerError> {
+        self.requesters
+            .push(self.state.admit(procedure, &[Group::Made])?);
+
+        Ok(())
+    }
+
+    /// As [`RouterMetrics::declare_resolver`], its series given once the batch is kept.
+    pub(crate) fn resolver(
+        &mut self,
+        procedure: &Procedure,
+        notifies: bool,
+    ) -> Result<(), ProgrammerError> {
+        let admission = self.state.admit(procedure, Group::of_resolver(notifies))?;
+
+        self.resolvers.push((admission, notifies));
+
+        Ok(())
+    }
+
+    /// Keeps them all, each series made.
+    pub(crate) fn keep(mut self) -> DeclaredSeries {
+        let requesters = core::mem::take(&mut self.requesters);
+        let resolvers = core::mem::take(&mut self.resolvers);
+
+        DeclaredSeries {
+            requesters: requesters
+                .into_iter()
+                .map(|admission| self.metrics.calls_at(self.state.made_at(admission.key)))
+                .collect(),
+            resolvers: resolvers
+                .into_iter()
+                .map(|(admission, notifies)| {
+                    let places = self.state.answered_at(admission.key, notifies);
+
+                    self.metrics.resolver_at(places)
+                })
+                .collect(),
+        }
+    }
+}
+
+impl Drop for Declaring<'_> {
+    fn drop(&mut self) {
+        for (admission, _) in self.resolvers.iter().rev() {
+            self.state.withdraw(admission);
+        }
+
+        for admission in self.requesters.iter().rev() {
+            self.state.withdraw(admission);
+        }
     }
 }
 

@@ -182,6 +182,34 @@ fn duration_of(name: &str, given: Option<&Value>) -> Result<Option<Duration>, Pr
     given.map(|given| held_of(name, given)).transpose()
 }
 
+// the destination `register` names: an integer from 1 to 2³² − 1, however its JSON writes it
+fn destination_of(payload: &Value) -> Result<u32, ProgrammerError> {
+    let given = payload.get("destination").unwrap_or(&Value::Null);
+
+    given
+        .as_u64()
+        .and_then(|given| u32::try_from(given).ok())
+        .filter(|given| *given > 0)
+        .ok_or_else(|| {
+            ProgrammerError::new(format!(
+                "destination is an integer from 1 to 4294967295, not {given}"
+            ))
+        })
+}
+
+// the audience `register` gives, a string, none when not given
+fn audience_of(payload: &Value) -> Result<Option<String>, ProgrammerError> {
+    payload
+        .get("audience")
+        .map(|given| {
+            given
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| ProgrammerError::new(format!("audience is a string, not {given}")))
+        })
+        .transpose()
+}
+
 // `slow`'s pause, which it requires
 fn pause_of(payload: &Value) -> Result<Duration, ProgrammerError> {
     let given = payload.get("milliseconds").ok_or_else(|| {
@@ -831,19 +859,8 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
 
                 Box::pin(async move {
                     let payload = &request.payload;
-                    let audience = payload
-                        .get("audience")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned);
-                    let destination = payload
-                        .get("destination")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0);
-                    let destination = u32::try_from(destination).map_err(|_overflow| {
-                        failed(ProgrammerError::new(format!(
-                            "a destination is an integer from 1 to 4294967295, not {destination}"
-                        )))
-                    })?;
+                    let destination = destination_of(payload).map_err(failed)?;
+                    let audience = audience_of(payload).map_err(failed)?;
                     let timeout = duration_of("timeout", payload.get("timeout")).map_err(failed)?;
                     let is_registered = router
                         .destinations()
