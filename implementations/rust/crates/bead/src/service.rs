@@ -962,11 +962,13 @@ impl ServiceServer {
 
             (server.clone(), inner.bound.clone())
         };
-        let (registration, notifier) = binder(&server, &bound)?;
+        let (registration, mut notifier) = binder(&server, &bound)?;
         let batch = Batch {
             registrations: vec![registration],
             ..Batch::default()
         };
+        // ! the notifier of a resolver refused is dropped with this lock let go of, as the batch is:
+        // its codec's drop is the application's code, which may ask this service
         let registered = {
             let mut inner = locked(&self.inner);
 
@@ -974,7 +976,7 @@ impl ServiceServer {
             server.router().register_all(&batch).map(|_series| {
                 inner.binders.push((address, None));
 
-                if let Some(notifier) = notifier {
+                if let Some(notifier) = notifier.take() {
                     inner.notifiers.insert(address, notifier);
                 }
             })

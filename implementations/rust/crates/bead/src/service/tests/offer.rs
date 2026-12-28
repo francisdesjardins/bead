@@ -6,7 +6,8 @@
 )]
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Barrier, Mutex};
+use std::sync::{Arc, Barrier, Mutex, mpsc};
+use std::time::Duration;
 
 use bytes::Bytes;
 
@@ -20,7 +21,7 @@ use crate::server::ServerOptions;
 use crate::service::manager::{CommandOptions, RequestResolverDependencies};
 use crate::service::{
     AdmissionRule, Bound, Descriptor, DescriptorInit, ServiceProcedure, ServiceServer,
-    ServiceServerOptions, admission_of, command_of, request_of,
+    ServiceServerOptions, admission_of, command_of, notifying_of, request_of,
 };
 use crate::testing::pair::{Pair, PairOptions};
 
@@ -407,6 +408,203 @@ async fn a_resolver_given_as_its_service_is_being_offered_joins_the_offer() {
             is_refused.then_some(ProtocolCode::PROCEDURE_UNKNOWN)
         );
     }
+}
+
+// a request of the application's own codec, whose copy, as it is offered, calls `called`
+fn copied(called: &Called) -> Descriptor<Copied, TextCodec> {
+    let DescriptorInit {
+        procedure, result, ..
+    } = init((1, "first"), AdmissionRule::None);
+
+    request_of(DescriptorInit {
+        procedure,
+        admission: AdmissionRule::None,
+        failures: vec![],
+        request: Copied(Calling(Arc::clone(called))),
+        result,
+        validate: None,
+    })
+    .expect("a request")
+}
+
+#[tokio::test]
+async fn an_offer_made_as_another_is_under_way_stands_whatever_the_other_s_end() {
+    for is_refused in [false, true] {
+        let registry = registry_of(10);
+        let (pair, elsewhere) = (counted(&registry).await, counted(&registry).await);
+        let called = Called::default();
+        let (first, after) = (copied(&called), described(2, "after"));
+        let (mine, other) = (described(3, "mine"), described(4, "other"));
+        let service = ServiceServer::new(
+            vec![
+                ServiceProcedure::from(&first),
+                ServiceProcedure::from(&after),
+            ],
+            &ServiceServerOptions::default(),
+        )
+        .expect("a service");
+
+        service
+            .on(
+                &first,
+                Arc::new(|request, response| response.answer(request.payload)),
+            )
+            .expect("its resolver");
+        service.on(&after, answer()).expect("its resolver");
+
+        if is_refused {
+            service_of(core::slice::from_ref(&after))
+                .offer(&pair.server)
+                .expect("offered");
+        }
+
+        let (servers, all) = (
+            [pair.server.clone(), elsewhere.server.clone()],
+            [mine.clone(), other.clone()],
+        );
+
+        *locked(&called) = Some(Box::new(move || {
+            for (server, descriptor) in servers.iter().zip(&all) {
+                service_of(core::slice::from_ref(descriptor))
+                    .offer(server)
+                    .expect("offered within the other");
+            }
+        }));
+
+        assert_eq!(service.offer(&pair.server).is_err(), is_refused);
+        assert_eq!(failure_of(&pair, &mine).await, None);
+        assert_eq!(failure_of(&elsewhere, &other).await, None);
+
+        // counted, on either server
+        for name in ["7/mine", "7/other"] {
+            assert!(
+                registry.exposition().text.contains(&format!(
+                    "bead_server_call_started_total{{rpc_method=\"{name}\"}} 1"
+                )),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_resolver_another_thread_gives_as_its_service_is_being_offered_joins_the_offer_which_may_wait_for_it()
+ {
+    let pair = pair().await;
+    let called = Called::default();
+    let (first, late) = (copied(&called), described(2, "late"));
+    let service = ServiceServer::new(
+        vec![
+            ServiceProcedure::from(&first),
+            ServiceProcedure::from(&late),
+        ],
+        &ServiceServerOptions::default(),
+    )
+    .expect("a service");
+
+    service
+        .on(
+            &first,
+            Arc::new(|request, response| response.answer(request.payload)),
+        )
+        .expect("its resolver");
+
+    let (giving, joining) = (service.clone(), late.clone());
+
+    *locked(&called) = Some(Box::new(move || {
+        std::thread::spawn(move || giving.on(&joining, answer()))
+            .join()
+            .expect("no panic")
+            .expect("its resolver");
+    }));
+
+    service.offer(&pair.server).expect("offered");
+    assert_eq!(failure_of(&pair, &late).await, None);
+}
+
+// a text codec of the application's, whose drop asks something once it is armed
+#[derive(Clone)]
+struct Asking(Called);
+
+impl core::fmt::Debug for Asking {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.debug_struct("Asking").finish_non_exhaustive()
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        let called = locked(&self.0).take();
+
+        if let Some(call) = called {
+            call();
+        }
+    }
+}
+
+impl PayloadCodec for Asking {
+    type Value = String;
+
+    fn decode(&self, bytes: &Bytes) -> Result<String, CodecRefusal> {
+        TextCodec.decode(bytes)
+    }
+
+    fn encode(&self, value: &String) -> Result<Bytes, CodecRefusal> {
+        TextCodec.encode(value)
+    }
+
+    fn encoding(&self) -> &'static str {
+        TextCodec.encoding()
+    }
+}
+
+#[test]
+fn a_codec_that_asks_its_service_as_it_drops_waits_on_no_lock_when_its_resolver_is_refused() {
+    let (ended, ending) = mpsc::channel();
+
+    std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(async {
+                let pair = pair().await;
+                let called = Called::default();
+                let news = notifying_of(
+                    init((1, "news"), AdmissionRule::None),
+                    Asking(Arc::clone(&called)),
+                )
+                .expect("a procedure that notifies");
+                let service = ServiceServer::new(
+                    vec![ServiceProcedure::from(&news)],
+                    &ServiceServerOptions::default(),
+                )
+                .expect("a service");
+
+                service_of(&[described(1, "taken")])
+                    .offer(&pair.server)
+                    .expect("offered");
+                service.offer(&pair.server).expect("offered");
+
+                let (asked, told) = (service.clone(), ended.clone());
+
+                *locked(&called) = Some(Box::new(move || {
+                    told.send(asked.procedures_without_resolver().len()).ok();
+                }));
+                service
+                    .on_notifying(
+                        &news,
+                        Arc::new(|request, response| response.answer(request.payload)),
+                    )
+                    .expect_err("its address is taken");
+            });
+    });
+
+    assert_eq!(
+        ending.recv_timeout(Duration::from_secs(10)),
+        Ok(1),
+        "asked as it dropped, the lock let go of"
+    );
 }
 
 #[tokio::test]
