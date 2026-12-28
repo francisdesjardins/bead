@@ -31,6 +31,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     // constants
 
     private const string Host = "127.0.0.1";
+    private const string SubprotocolRefusal = "a connect's subprotocols are tokens, no two alike in any ASCII case";
 
     // a bearer credential, RFC 6750's own example, its auth-scheme included
     private const string Bearer = "Bearer mF_9.B5f-4.1JqM";
@@ -1667,12 +1668,12 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     {
         using var listener = new Listener(IPAddress.Loopback);
         using var source = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
-        var connecting = _client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = listener.Port, Protocols = ["echo"], CancellationToken = source.Token });
+        var connecting = _client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = listener.Port, Protocols = ["v2.echo", "echo"], CancellationToken = source.Token });
         var (peer, head) = await listener.Next();
 
         using (peer)
         {
-            Assert.Contains("\r\nSec-WebSocket-Protocol: echo\r\n", Encoding.ASCII.GetString(head), StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("\r\nSec-WebSocket-Protocol: v2.echo, echo\r\n", Encoding.ASCII.GetString(head), StringComparison.OrdinalIgnoreCase);
 
             // the listener never answers: the connect ends by its token
             await source.CancelAsync();
@@ -1834,6 +1835,32 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         Assert.Equal((ReadyState.Uninitialized, false, 0), (client.ReadyState, client.IsSecure, observed.Uris.Count));
     }
 
+    // spec 15.2, 15.15
+    [Fact]
+    public async Task Refuses_a_list_of_subprotocols_that_is_not_tokens_no_two_alike_at_its_connect_after_its_path_and_before_its_credential_naming_nothing_of_it_and_before_anything_moves()
+    {
+        foreach (var name in Vectors.NamesOf("subprotocolLists"))
+        {
+            var entry = Vectors.Of("subprotocolLists", name.Data);
+            if (entry.GetProperty("taken").GetBoolean())
+            {
+                continue;
+            }
+
+            using var observed = new ObservedRequests(true);
+            await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Handler = observed });
+            var refused = await Assert.ThrowsAsync<ArgumentException>("given", () =>
+            {
+                return client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = 8_080, Protocols = WebSocketHandshakeTests.ProtocolsOf(entry), CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            });
+
+            Assert.Equal(new ArgumentException(SubprotocolRefusal, "given").Message, refused.Message);
+            Assert.Null(refused.InnerException);
+            Assert.Equal(ReadyState.Uninitialized, client.ReadyState);
+            Assert.Empty(observed.Uris);
+        }
+    }
+
     // spec 15.15
     [Fact]
     public async Task Refuses_what_a_connect_is_given_in_15_15_s_order_the_first_that_fails()
@@ -1848,7 +1875,8 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             ("its timeout before its port", new() { Host = "localhost", Port = 65_536, Timeout = TimeSpan.Zero }, "a connect's timeout is a number of milliseconds from 1 to 2147483647, or infinite for never, not 0"),
             ("its port before its host", new() { Host = "x y", Port = 65_536 }, "a connect's port is a whole number from 0 to 65535, not 65536"),
             ("its host before its path", new() { Host = "x y", Port = 8_080, Pathname = "bead%00path" }, NoHost),
-            ("its path before a credential in the clear", new() { Host = "evil.example", Port = 8_080, Pathname = "bead%00path", Credential = Bearer }, "the pathname \"bead%00path\" writes a path that holds %00, which no Bead server takes"),
+            ("its path before its subprotocols", new() { Host = "evil.example", Port = 8_080, Pathname = "bead%00path", Protocols = ["a b"], Credential = Bearer }, "the pathname \"bead%00path\" writes a path that holds %00, which no Bead server takes"),
+            ("its subprotocols before its credential", new() { Host = "evil.example", Port = 8_080, Protocols = ["a b"], Credential = $" {Bearer}" }, SubprotocolRefusal),
             ("its host before its credential, which a host refused leaves unjudged", new() { Host = "x y", Port = 8_080, Credential = Bearer }, NoHost),
             ("a credential that is no field value before a credential in the clear", new() { Host = "evil.example", Port = 8_080, Credential = $" {Bearer}" }, "a credential holds visible ASCII, spaces and tabs alone, none first or last"),
             ("a credential in the clear", new() { Host = "evil.example", Port = 8_080, Credential = Bearer }, InTheClear),

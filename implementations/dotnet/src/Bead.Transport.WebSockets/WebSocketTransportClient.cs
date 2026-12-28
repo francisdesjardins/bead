@@ -115,7 +115,11 @@ public sealed record WebSocketTransportClientConnectOptions
     /// </summary>
     public string Pathname { get; init; } = "/";
 
-    /// <summary>The subprotocols offered in the handshake; none when not given.</summary>
+    /// <summary>
+    /// The subprotocols offered in the handshake in the given order. Each is a token and no two
+    /// are alike in any ASCII case. An invalid list is an <see cref="ArgumentException"/> at its
+    /// connect, before anything moves (spec 15.2, 15.15).
+    /// </summary>
     public IReadOnlyList<string>? Protocols { get; init; }
 
     /// <summary>
@@ -380,7 +384,8 @@ public sealed class WebSocketTransportClient : IClientTransport<WebSocketTranspo
     /// then for a port outside 0 to 65,535; with a <see cref="ConnectException"/> for a host the URL
     /// Standard's host parser fails on or reads outside a host name, in words that name nothing of
     /// it (spec 13.4), then for a pathname whose written path holds <c>%00</c> (spec
-    /// 15.40); then with an <see cref="ArgumentException"/> for a credential
+    /// 15.40); then with an <see cref="ArgumentException"/> for an invalid list of subprotocols
+    /// (spec 15.2) or for a credential
     /// <see cref="WebSocketTransportClientConnectOptions.Credential"/> does not take, judged on the
     /// host it read; before any socket opens, each of which leaves the state, its security, and the
     /// target a reconnection replays, as they were; with an <see cref="InvalidOperationException"/> unless
@@ -1022,10 +1027,15 @@ public sealed class WebSocketTransportClient : IClientTransport<WebSocketTranspo
         ArgumentNullException.ThrowIfNull(given);
 
         // * refused in spec 15.15's order, before anything moves: its timeout, its port and its host,
-        // read once, its path, then its credential, judged on the target read
+        // read once, its path, its subprotocols, then its credential, judged on the target read
         var held = Clocks.AssertHeld(("a connect's timeout", nameof(WebSocketTransportClientConnectOptions.Timeout)), given.Timeout);
         var target = ConnectTarget.Of(given.Host, given.Port);
         var path = PathOf(given);
+
+        if (!WebSocketHandshake.IsOfferedList(given.Protocols))
+        {
+            throw new ArgumentException("a connect's subprotocols are tokens, no two alike in any ASCII case", nameof(given));
+        }
 
         AssertCredential(given, target);
 
