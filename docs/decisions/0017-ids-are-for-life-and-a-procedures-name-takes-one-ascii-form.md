@@ -292,12 +292,12 @@ holds a service or a procedure on its connection, which the server's transport m
 `SERVICE_UNKNOWN` or `PROCEDURE_UNKNOWN` (9.2, step 5; 9.11). Never a name, a revision or a
 reservation.
 
-| Identity             | On the wire | A side holds it                                                   | `beadc` holds it                                         |
-| -------------------- | ----------- | ----------------------------------------------------------------- | -------------------------------------------------------- |
-| A service's id       | yes         | its range, at every declaration                                   | its range; unique in a blueprint; reservations; for life |
-| A procedure's id     | yes         | its range, at every declaration                                   | its range; unique in its service; reservations; for life |
-| A procedure's name   | no          | its form, at every declaration; folded uniqueness where it counts | the same, reservations, for life                         |
-| A service's revision | no          | its range, at every declaration                                   | its range; `breaking` its moves                          |
+| Identity             | On the wire | A side holds it                                                                            | `beadc` holds it                                         |
+| -------------------- | ----------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| A service's id       | yes         | its range, at every declaration                                                            | its range; unique in a blueprint; reservations; for life |
+| A procedure's id     | yes         | its range, at every declaration                                                            | its range; unique in its service; reservations; for life |
+| A procedure's name   | no          | its form, at every declaration; folded uniqueness where it counts, and in a service's list | the same, reservations, for life                         |
+| A service's revision | no          | its range, at every declaration                                                            | its range; `breaking` its moves                          |
 
 **`spec/identities.json` pins what a router refuses with no memory**, under its schema, its
 generator `make_identities.py` from the standard library alone
@@ -320,7 +320,9 @@ second revision counts into.
 **A hand-written side declares under the rules a generated one does.** A name off the form, a
 revision of 0 or a service 0 fail as the side declares it, on every side alike: a client side's
 requesters as it is built and its commands' resolvers as `on` registers them, a service server's
-resolvers and commands as it is offered, or as a resolver is registered after.
+resolvers and commands as it is offered, or as a resolver is registered after. A service whose list
+is refused for a second service id or a second address of a name tells such a fault first, as it is
+built ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
 
 **A declaration pays a scan of its name, and a call that makes no requester pays nothing.** The
 service manager declares a requester at each `getRequest` (`service/requester.ts`), and the demo
@@ -329,12 +331,11 @@ with no allocation and no lock. A registry's fold compares character by characte
 a folded string, and takes a name held at its address exactly as it is, unfolded
 (`MetricsRegistry.cs`).
 
-**Two names at one address are refused where a side counts, in a blueprint, and within one list of
-the service layer; one name at two addresses, where a side counts and in a blueprint.** A side given
-no registry takes `1/1 echo` and `1/2 echo` both and serves each at its own address; its trace then
-shows the two. A side
-that counts takes a service at two revisions, two generated copies of it in one process say, and
-counts both into one series, its trace telling each call's revision.
+**Two names at one address, and one name at two addresses, are refused where a side counts, in a
+blueprint, and within one list of the service layer.** A side given no registry takes `1/1 echo` and
+`1/2 echo` both from two service servers and serves each at its own address; its trace then shows the
+two. A side that counts takes a service at two revisions, two generated copies of it in one process
+say, and counts both into one series, its trace telling each call's revision.
 
 **A filter word reaches a name in every service.** `echo` in two services is two procedures that one
 `echo` pattern keeps, as debugging 6.5 has it; a qualifier of service in a filter is the companion's
