@@ -5109,6 +5109,88 @@ test("resets over HTTP/2 the response left unread past its deadline, and keeps o
   ]);
 });
 
+// spec 15.12; RFC 9113 §8.1.1
+test('sends no 100 over HTTP/2 to a request whose content-length is 0, answers it once its stream ends, and makes no call for one whose octets come', async () => {
+  test.setTimeout(20_000);
+  await using fixture = await startTranscoding({
+    bodyGracePeriod: 5_000,
+    createServer: (listener) => {
+      return createHTTP2Server((request, response) => {
+        listener(request, response);
+      });
+    },
+  });
+  let connections = 0;
+  fixture.memory.on('connection', () => {
+    connections += 1;
+  });
+
+  for (const body of [Buffer.alloc(0), Buffer.from('hello')]) {
+    await using raw = await rawSessionOverHTTP2(fixture.port, { cleartext: true });
+    raw.request(1, {
+      fields: [
+        ['content-type', 'application/octet-stream'],
+        ['content-length', '0'],
+        ['expect', '100-continue'],
+      ],
+      isOpen: true,
+      path: '/api/Transcoding/raw',
+    });
+
+    if (body.length === 0) {
+      await sleep(1_500);
+      expect(raw.frames).toEqual([]);
+      expect(connections).toBe(0);
+    }
+
+    raw.data(1, { body });
+
+    if (body.length === 0) {
+      await raw.until((frames) => {
+        return streamEndOf(frames, 1).isWhole;
+      }, 10_000);
+      expect(
+        raw.frames.flatMap(({ status }) => {
+          return status === undefined ? [] : [status];
+        })
+      ).toEqual([200]);
+    } else {
+      await expect
+        .poll(
+          () => {
+            return raw.frames.map(({ type, code }) => {
+              return [type, code];
+            });
+          },
+          { timeout: 5_000 }
+        )
+        .toContainEqual(['GOAWAY', http2Constants.NGHTTP2_INTERNAL_ERROR]);
+      await expect
+        .poll(() => {
+          return raw.isClosed;
+        })
+        .toBe(true);
+      await sleep(1_500);
+      expect(
+        raw.frames
+          .filter(({ type }) => {
+            return type === 'GOAWAY';
+          })
+          .map(({ code }) => {
+            return code;
+          })
+      ).toEqual([http2Constants.NGHTTP2_INTERNAL_ERROR]);
+      expect(
+        raw.frames.filter(({ type }) => {
+          return type === 'HEADERS';
+        })
+      ).toEqual([]);
+    }
+
+    expect(connections).toBe(1);
+  }
+});
+
 // spec 15.12; transcoding 10.2; RFC 9113 §6.9.1, §9.1
 test('ends an HTTP/2 session at its own listener whose client never gives its window back within 2 seconds of headers timeout past a response it read whole', async () => {
   // ! the response fills its session's window, 65,535 octets, which its client never gives back
