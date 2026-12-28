@@ -3346,6 +3346,42 @@ public sealed class HttpGatewayTests
         }
     }
 
+    // spec 15.12
+    [Fact]
+    public async Task Holds_a_kept_alive_socket_at_its_own_listener_to_keep_alive_timeout_and_one_silent_from_its_open_to_headers_timeout()
+    {
+        var started = await Started((options) =>
+        {
+            return options with { HeadersTimeout = TimeSpan.FromSeconds(10), KeepAliveTimeout = TimeSpan.FromSeconds(1) };
+        });
+
+        try
+        {
+            var asked = Encoding.ASCII.GetBytes($"GET /v1/books/2 HTTP/1.1\r\nhost: 127.0.0.1:{started.Port}\r\n\r\n");
+            using var silent = await Opened(started.Port, []);
+            using var kept = await Opened(started.Port, asked);
+            var reader = new Exchanges.Reader(kept);
+            var head = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+
+            await reader.ReadBody(head).WaitAsync(Patience, Cancelled);
+            var idle = Stopwatch.StartNew();
+
+            Assert.Equal(200, head.Status);
+            Assert.Empty(await reader.UntilEnd().WaitAsync(Patience, Cancelled));
+            Assert.InRange(idle.Elapsed, TimeSpan.FromMilliseconds(900), TimeSpan.FromMilliseconds(5000));
+
+            // the other, open past its keep-alive timeout, spec 15.12's 2 seconds, Kestrel's
+            // heartbeat and half a second more, takes its first request
+            await Task.Delay(TimeSpan.FromMilliseconds(4500), Cancelled);
+            await silent.SendAsync(asked, Cancelled);
+            Assert.Equal(200, (await new Exchanges.Reader(silent).ReadHead().WaitAsync(Patience, Cancelled)).Status);
+        }
+        finally
+        {
+            await Stopped(started);
+        }
+    }
+
     // spec 15.12; transcoding 10.1: the row "A signed `Content-Length`" of docs/support.md
     [Fact]
     public async Task Serves_a_body_under_a_signed_Content_Length_plus_2_as_Kestrel_does()

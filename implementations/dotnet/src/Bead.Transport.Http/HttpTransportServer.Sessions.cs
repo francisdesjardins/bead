@@ -11,27 +11,30 @@ public sealed partial class HttpTransportServer
     // the HTTP/2 sessions it times, by their connection's id, which each exchange's context carries
     private readonly ConcurrentDictionary<string, Session> _sessions = new(StringComparer.Ordinal);
 
-    // * an HTTP/2 session with no answer under way reads a head whole within HeadersTimeout, or ends
-    // (spec 15.12): Kestrel's KeepAliveTimeout ends one silent, but a PING keeps it alive, so the
-    // transport times each of its own, from its handshake's end and again in full from its last
-    // answer's end, and ends it by RequestClose(), Kestrel's GOAWAY, its socket 2 seconds later
-    // whether or not that went. No frame is read; HTTP/1.1 stays KeepAliveTimeout's
+    // * an HTTP/2 session with no answer under way reads a head whole within KeepAliveTimeout, or
+    // ends (spec 15.12): Kestrel's own ends one silent, but a PING keeps it alive, so the transport
+    // times each of its own, from its handshake's end and again in full from its last answer's end,
+    // and ends it by RequestClose(), Kestrel's GOAWAY, its socket 2 seconds later whether or not that
+    // went. No frame is read; an HTTP/1.1 socket is Kestrel's once its first head begins
     private ConnectionDelegate Idling(ConnectionDelegate next)
     {
         return async (connection) =>
         {
             if (!IsHttp2(connection))
             {
-                await next(connection);
+                if (await FirstHead.HasBegun(connection, (_platform, _options.HeadersTimeout)))
+                {
+                    await next(connection);
+                }
 
                 return;
             }
 
-            using var session = new Session((_platform, _options.HeadersTimeout), (isLingering) =>
+            using var session = new Session((_platform, _keepAliveTimeout), (isLingering) =>
             {
                 if (isLingering)
                 {
-                    connection.Abort(new ConnectionAbortedException("the session is idle past HeadersTimeout"));
+                    connection.Abort(new ConnectionAbortedException("the session is idle past KeepAliveTimeout"));
                 }
                 else
                 {
@@ -88,7 +91,7 @@ public sealed partial class HttpTransportServer
     }
 
     // an HTTP/2 session's idle span: its answers under way, and the timer that ends it once none
-    // has been for HeadersTimeout, armed as it opens, then lets its socket go 2 seconds later
+    // has been for KeepAliveTimeout, armed as it opens, then lets its socket go 2 seconds later
     private sealed class Session : IDisposable
     {
         private readonly Lock _gate = new();

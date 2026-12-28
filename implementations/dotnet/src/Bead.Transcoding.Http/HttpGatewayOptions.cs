@@ -219,8 +219,8 @@ public sealed record HttpGatewayOptions
     private readonly TimeSpan _headersTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// How long a request's head may take to come whole, and a socket of its own listener may go
-    /// with no head and no answer under way, closed without a word past it (spec 15.12).
+    /// How long a request's head may take to come whole, and a socket of its own listener may go from
+    /// its open with no head, closed without a word past it: 30 seconds by default (spec 15.12).
     /// </summary>
     public TimeSpan HeadersTimeout
     {
@@ -234,6 +234,13 @@ public sealed record HttpGatewayOptions
             _given |= HttpPolicyMembers.HeadersTimeout;
         }
     }
+
+    /// <summary>
+    /// How long a socket of its own listener may go past its last answer with no head, closed without
+    /// a word past it: <see cref="HeadersTimeout"/>, given or not, by default (spec 15.12). A gateway
+    /// an application mounts leaves its sockets to that application's server.
+    /// </summary>
+    public TimeSpan? KeepAliveTimeout { get; init; }
 
     private readonly int _minimumBodyBytesPerSecond = 240;
 

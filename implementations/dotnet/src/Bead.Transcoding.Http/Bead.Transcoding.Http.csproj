@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <!-- each server that builds a host leaves the process's signals to its application -->
+    <Compile Include="../FirstHead.cs" />
     <Compile Include="../QuietHostLifetime.cs" />
   </ItemGroup>
 

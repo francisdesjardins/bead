@@ -1,2 +1,4 @@
 #nullable enable
 Bead.Transport.Http.HttpTransportClient.IsOpen.get -> bool
+Bead.Transport.Http.HttpTransportServerOptions.KeepAliveTimeout.get -> System.TimeSpan?
+Bead.Transport.Http.HttpTransportServerOptions.KeepAliveTimeout.init -> void

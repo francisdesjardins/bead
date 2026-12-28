@@ -8,6 +8,7 @@ using Bead.Protobuf;
 using Google.Protobuf;
 using Google.Protobuf.Reflection;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -65,6 +66,8 @@ public sealed class HttpGateway : IAsyncDisposable
     private static readonly TimeSpan StopGrace = TimeSpan.FromSeconds(1);
 
     private readonly HttpGatewayOptions _options;
+    // its options' KeepAliveTimeout, or their HeadersTimeout where none is given
+    private readonly TimeSpan _keepAliveTimeout;
     // the router limits of each exchange's client, judged as it is built
     private readonly RouterLimits _limits;
     private readonly ProxyTrust _proxyTrust;
@@ -130,11 +133,15 @@ public sealed class HttpGateway : IAsyncDisposable
         ServerBounds.AssertCount((nameof(HttpGatewayOptions.MaximumConnectionsPerAddress), applied.MaximumConnectionsPerAddress));
         ServerBounds.AssertCount((nameof(HttpGatewayOptions.MinimumBodyBytesPerSecond), applied.MinimumBodyBytesPerSecond));
         ServerBounds.AssertCountOrNone((nameof(HttpGatewayOptions.MinimumSendBytesPerSecond), applied.MinimumSendBytesPerSecond));
+
+        var headersTimeout = Clocks.AssertHeldFinite((nameof(HttpGatewayOptions.HeadersTimeout), nameof(HttpGatewayOptions.HeadersTimeout)), applied.HeadersTimeout);
+
+        _keepAliveTimeout = Clocks.AssertHeldFinite((nameof(HttpGatewayOptions.KeepAliveTimeout), nameof(HttpGatewayOptions.KeepAliveTimeout)), applied.KeepAliveTimeout ?? headersTimeout);
         _options = applied with
         {
             Hosts = applied.Hosts is { } hosts ? [.. hosts] : null,
             Origins = [.. applied.Origins ?? []],
-            HeadersTimeout = Clocks.AssertHeldFinite((nameof(HttpGatewayOptions.HeadersTimeout), nameof(HttpGatewayOptions.HeadersTimeout)), applied.HeadersTimeout),
+            HeadersTimeout = headersTimeout,
             BodyGracePeriod = Clocks.AssertHeldFinite((nameof(HttpGatewayOptions.BodyGracePeriod), nameof(HttpGatewayOptions.BodyGracePeriod)), applied.BodyGracePeriod),
             SendGracePeriod = Clocks.AssertHeldFinite((nameof(HttpGatewayOptions.SendGracePeriod), nameof(HttpGatewayOptions.SendGracePeriod)), applied.SendGracePeriod),
         };
@@ -2109,12 +2116,27 @@ public sealed class HttpGateway : IAsyncDisposable
             BodyBytesBudget = HttpPolicy.Taken(nameof(HttpGatewayOptions.BodyBytesBudget), (options.BodyBytesBudget, options.IsGiven(HttpPolicyMembers.BodyBytesBudget), policy.BodyBytesBudget)),
             MaximumBodyBytes = HttpPolicy.Taken(nameof(HttpGatewayOptions.MaximumBodyBytes), (options.MaximumBodyBytes, options.IsGiven(HttpPolicyMembers.MaximumBodyBytes), policy.MaximumBodyBytes)),
             HeadersTimeout = HttpPolicy.Taken(nameof(HttpGatewayOptions.HeadersTimeout), (options.HeadersTimeout, options.IsGiven(HttpPolicyMembers.HeadersTimeout), policy.HeadersTimeout)),
+            KeepAliveTimeout = HttpPolicy.Taken(nameof(HttpGatewayOptions.KeepAliveTimeout), (options.KeepAliveTimeout, policy.KeepAliveTimeout)),
             MinimumBodyBytesPerSecond = HttpPolicy.Taken(nameof(HttpGatewayOptions.MinimumBodyBytesPerSecond), (options.MinimumBodyBytesPerSecond, options.IsGiven(HttpPolicyMembers.MinimumBodyBytesPerSecond), policy.MinimumBodyBytesPerSecond)),
             BodyGracePeriod = HttpPolicy.Taken(nameof(HttpGatewayOptions.BodyGracePeriod), (options.BodyGracePeriod, options.IsGiven(HttpPolicyMembers.BodyGracePeriod), policy.BodyGracePeriod)),
             MinimumSendBytesPerSecond = HttpPolicy.Taken(nameof(HttpGatewayOptions.MinimumSendBytesPerSecond), (options.MinimumSendBytesPerSecond, options.IsGiven(HttpPolicyMembers.MinimumSendBytesPerSecond), policy.MinimumSendBytesPerSecond)),
             SendGracePeriod = HttpPolicy.Taken(nameof(HttpGatewayOptions.SendGracePeriod), (options.SendGracePeriod, options.IsGiven(HttpPolicyMembers.SendGracePeriod), policy.SendGracePeriod)),
             MaximumConnections = HttpPolicy.Taken(nameof(HttpGatewayOptions.MaximumConnections), (options.MaximumConnections, options.IsGiven(HttpPolicyMembers.MaximumConnections), policy.MaximumConnections)),
             MaximumConnectionsPerAddress = HttpPolicy.Taken(nameof(HttpGatewayOptions.MaximumConnectionsPerAddress), (options.MaximumConnectionsPerAddress, options.IsGiven(HttpPolicyMembers.MaximumConnectionsPerAddress), policy.MaximumConnectionsPerAddress)),
+        };
+    }
+
+    // hands Kestrel a socket of its own listener once its first head begins (spec 15.12)
+    private ConnectionDelegate AwaitingHead(ConnectionDelegate next)
+    {
+        return async (connection) =>
+        {
+#pragma warning disable RS0030 // the platform's clock, as Kestrel's own limits run on it
+            if (await FirstHead.HasBegun(connection, (TimeProvider.System, _options.HeadersTimeout)))
+#pragma warning restore RS0030
+            {
+                await next(connection);
+            }
         };
     }
 
@@ -2147,13 +2169,15 @@ public sealed class HttpGateway : IAsyncDisposable
                 kestrel.Limits.MinResponseDataRate = null;
                 kestrel.Limits.RequestHeadersTimeout = _options.HeadersTimeout;
 
-                // * a socket with no answer under way reads a head whole within it, or is closed
-                // without a word (spec 15.12)
-                kestrel.Limits.KeepAliveTimeout = _options.HeadersTimeout;
+                // * a socket kept past an answer is closed without a word (spec 15.12)
+                kestrel.Limits.KeepAliveTimeout = _keepAliveTimeout;
 
                 foreach (var address in listening.Addresses)
                 {
-                    kestrel.Listen(address, listening.Port);
+                    kestrel.Listen(address, listening.Port, (listen) =>
+                    {
+                        listen.Use(AwaitingHead);
+                    });
                 }
             });
             application = builder.Build();

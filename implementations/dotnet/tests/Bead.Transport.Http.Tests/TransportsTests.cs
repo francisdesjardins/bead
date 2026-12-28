@@ -176,6 +176,7 @@ public sealed class TransportsTests
                 "minimumSendBytesPerSecond" => options with { MinimumSendBytesPerSecond = value.GetInt32() },
                 "sendGracePeriod" => options with { SendGracePeriod = TimeOf(value) },
                 "headersTimeout" => options with { HeadersTimeout = TimeOf(value) },
+                "keepAliveTimeout" => options with { KeepAliveTimeout = TimeOf(value) },
                 "minimumBodyBytesPerSecond" => options with { MinimumBodyBytesPerSecond = value.GetInt32() },
                 "bodyGracePeriod" => options with { BodyGracePeriod = TimeOf(value) },
 
