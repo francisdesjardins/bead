@@ -13,7 +13,8 @@
 // `Start` starts each part in that order; `Stop` disposes each part, whatever an earlier one did,
 // then throws the first exception, and `DisposeAsync` is the stop. A shaping function a broker
 // kind's transport or the gateway takes is applied first, the wiring's own members set again over
-// what it gives. Every decision is an option. Its services and transports are sealed classes of
+// what it gives. Every decision is an option. Its `Report`, where main gives one, hears each part
+// that reports; without it, nothing listens. Its services and transports are sealed classes of
 // `required` members, so a transport or a resolver added to the contract stops `Program.cs`
 // compiling until it is given (CS9035).
 
@@ -31,6 +32,7 @@ import {
   upperFirst,
 } from '../names.ts';
 import { DEPRECATION_ID } from '../target.ts';
+import { clientPartOf, participantPartOf, reportDocOf } from '../wiring-reports.ts';
 
 // types
 
@@ -215,6 +217,12 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
               },
             ]
           : []),
+        {
+          summary: reportDocOf(model)
+            .join(' ')
+            .replaceAll(/`([^`]+)`/gu, '<c>$1</c>'),
+          declaration: 'public global::System.Action<global::Bead.Report>? Report { get; init; }',
+        },
         {
           summary: 'Each service, by its name.',
           declaration: `public required ${typeOf('Services')}${data} Services { get; init; }`,
@@ -948,6 +956,32 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     );
   }
 
+  // * the reports, each part's listened to once, where main hears them. ! A broker's server
+  // participant is no part of its own: its server's transport repeats each of its reports
+  const reporting = [
+    ...(model.gateway ? [['Gateway', 'gateway']] : []),
+    ...clients.flatMap(({ key }) => {
+      return [
+        [`${key}Client.Router`, clientPartOf(key)],
+        [`${key}Client.Transport`, clientPartOf(key)],
+      ];
+    }),
+    ...model.brokerClients.map(({ kind }) => {
+      return [`${kind}ClientParticipant`, participantPartOf(kind)];
+    }),
+  ];
+
+  constructor.push(
+    '',
+    'if (options.Report is { } report)',
+    '{',
+    ...(serving ? [`${INDENT}global::Bead.Reporter.Attach(Server, report);`] : []),
+    ...reporting.map(([source, part]) => {
+      return `${INDENT}${source}.Error += global::Bead.Reporter.Of("${part}", report);`;
+    }),
+    '}'
+  );
+
   // * the start, in its order: each transport that listens in key order, each broker kind's one
   // transport, the in-memory one and the gateway over it, then each client in key order
   const start: string[] = [
@@ -1107,7 +1141,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
     'file static class GeneratedCodeContract',
     '{',
-    '    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion12;',
+    '    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion14;',
     '}',
     ''
   );

@@ -33,6 +33,7 @@ import {
   serverVariablesOf,
 } from './environment.ts';
 import type { IPlannedService, IProject } from './init.ts';
+import { REPORT_LINES } from './reports.ts';
 import { holds, sidesOf } from './sides.ts';
 import { CSHARP_VERSIONS } from './versions.ts';
 
@@ -568,6 +569,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
           : []),
         `var wiring = new ${wiring}${data}(new ${wiring}Options${data}`,
         '{',
+        ...indented('    ', REPORT_LINES.csharp),
         `    Services = new ${wiring}Services${data}`,
         '    {',
         ...project.services.flatMap((service) => {
@@ -706,63 +708,6 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
         '    },',
         '});',
         '',
-        ...client.flatMap((transport) => {
-          return [
-            `wiring.Clients.${upperFirst(transport.key)}.Client.Router.Error += (reason) =>`,
-            '{',
-            `    Console.Error.Write($"${transport.key}: {ErrorLine.Of(reason)}\\n");`,
-            '};',
-            '',
-          ];
-        }),
-        ...client.flatMap((transport) => {
-          return [
-            `wiring.Clients.${upperFirst(transport.key)}.Client.Transport.Error += (reason) =>`,
-            '{',
-            `    Console.Error.Write($"${transport.key}: {ErrorLine.Of(reason)}\\n");`,
-            '};',
-            '',
-          ];
-        }),
-        ...brokers
-          .filter((kind) => {
-            return holds(client, kind);
-          })
-          .flatMap((kind) => {
-            return [
-              `wiring.Participants.${kind === 'mqtt' ? 'Mqtt' : 'Amqp'}.Client.Error += (reason) =>`,
-              '{',
-              `    Console.Error.Write($"${kind} client participant: {ErrorLine.Of(reason)}\\n");`,
-              '};',
-              '',
-            ];
-          }),
-        ...(server.length > 0
-          ? [
-              "// * the server's router reports, its transport's errors and refusals, and the gateway's",
-              'wiring.Server.Router.Error += (reason, connectionHandle) =>',
-              '{',
-              '    Console.Error.Write($"{connectionHandle ?? "no connection"}: {ErrorLine.Of(reason)}\\n");',
-              '};',
-              'wiring.Server.Transport.Error += (reason, connectionHandle) =>',
-              '{',
-              '    Console.Error.Write($"{connectionHandle ?? "no connection"}: {ErrorLine.Of(reason)}\\n");',
-              '};',
-              'wiring.Server.Transport.Refusal += (refusal) =>',
-              '{',
-              '    Console.Error.Write($"refused {refusal.Status} {refusal.Reason}\\n");',
-              '};',
-              ...(project.gateway
-                ? [
-                    'wiring.Gateway.Error += (reason) =>',
-                    '{',
-                    '    Console.Error.Write($"gateway: {ErrorLine.Of(reason)}\\n");',
-                    '};',
-                  ]
-                : []),
-              '',
-            ]
-          : []),
         ...(server.length > 0
           ? [
               '// * served until SIGINT or SIGTERM, each heard from here on, the start and the calls among it',

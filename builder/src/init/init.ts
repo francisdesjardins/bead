@@ -54,7 +54,7 @@ import { checkContract } from '../config-files.ts';
 import { hasError, InputError } from '../diagnostics.ts';
 import { ErrorFormat, formatDiagnostic } from '../format-diagnostic.ts';
 import { EDITOR_COPY, planOf, TARGETS, ungeneratedOf, writeEditorCopy } from '../generate.ts';
-import type { IProcedureEntry } from '../model/blueprint.ts';
+import { compareVersions, type IProcedureEntry } from '../model/blueprint.ts';
 import {
   cutOf,
   type ISides,
@@ -84,6 +84,7 @@ import {
   type Layout,
   recordText,
 } from './record.ts';
+import { REPORT_SINCE } from './reports.ts';
 import { stagingOf, sweepStaging } from './staging.ts';
 import { TODO_FILE, todoText } from './todo.ts';
 
@@ -1097,6 +1098,9 @@ export const initProject = async (
       gateway: project.gateway,
       brokers: brokerKindsOf(project),
       additions,
+      ...(held?.init !== undefined && compareVersions(held.init.beadc, REPORT_SINCE) < 0
+        ? { unreported: held.init.beadc }
+        : {}),
     });
 
     planned.set(TODO_FILE, { text: todo, replaces: true });

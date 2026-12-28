@@ -357,8 +357,8 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
     );
   }
 
-  // * the wiring names the runtime's contract 12, the service's file its 11
-  expect(contentOf(written, 'BeadWiring.cs')).toContain('GeneratedCode.SupportsVersion12;');
+  // * the wiring names the runtime's contract 14, the service's file its 11
+  expect(contentOf(written, 'BeadWiring.cs')).toContain('GeneratedCode.SupportsVersion14;');
   expect(contentOf(written, 'StationBead.cs')).toContain('GeneratedCode.SupportsVersion11;');
 });
 

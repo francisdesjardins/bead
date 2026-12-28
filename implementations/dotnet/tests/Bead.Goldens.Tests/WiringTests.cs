@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Text.Json;
+using System.Threading.Channels;
 using Bead.Stations.V1;
 using Bead.Transcoding.Http;
 using Bead.Transport.Amqp;
@@ -24,7 +27,8 @@ namespace Bead.Goldens.Tests;
 /// <c>bead-goldens</c>' <c>wiring.rs</c> and of the TypeScript target's <c>wiring.test.ts</c>. And the
 /// keyword output's wiring, <c>keyword-wiring/</c>, run over one WebSocket transport with the
 /// server's options given or left out: its verifier and its registry, then its limits raised beside
-/// the transports' bounds; and what each service offers, asked once its server is made.
+/// the transports' bounds; what each service offers, asked once its server is made; and what its
+/// report hears, once a report, and what it throws.
 /// </summary>
 public sealed class WiringTests
 {
@@ -67,6 +71,12 @@ public sealed class WiringTests
 
         // what the service Async offers, one that answers its request's length by default
         public Func<IBeadServer<object>, Keyword.BeadWiringAsyncOffer>? Async { get; init; }
+
+        // the client's answer to To's command, its request's text by default
+        public ServiceResolverCallback<string, string, NoFailure>? Notify { get; init; }
+
+        // what hears each part's reports, nothing by default
+        public Action<Report>? Report { get; init; }
     }
 
     // what the resolver that signs its caller in is given
@@ -82,6 +92,10 @@ public sealed class WiringTests
 
     // what the keyword output's client carries on its upgrade, which a run's verifier accepts
     private const string Carried = "Bearer wired";
+
+    // a page the server lists no origin for, and what a side's resolver throws
+    private const string Page = "https://page.example";
+    private const string TwoLines = "one line\nand another";
 
     // 32 MiB and 64 MiB: the bounds a run raises past the defaults
     private const int RaisedBytes = 33_554_432;
@@ -367,6 +381,60 @@ public sealed class WiringTests
         return response.Answer(request.Payload);
     }
 
+    // Async, whose report throws over two lines
+    private static Keyword.BeadWiringAsyncOffer Throwing(IBeadServer<object> server)
+    {
+        _ = server;
+
+        return new Keyword.BeadWiringAsyncOffer
+        {
+            Options = new ServiceServerOptions<Keyword.AsyncProcedures>(),
+            Resolvers = (_) =>
+            {
+                return new Keyword.AsyncResolvers
+                {
+                    Report = (_, _) =>
+                    {
+                        throw new InvalidOperationException(TwoLines);
+                    },
+                };
+            },
+        };
+    }
+
+    // the status an upgrade is refused with: a page's, whose origin the server does not list
+    private static async Task<HttpStatusCode> RefusalOf(int port)
+    {
+        using var page = new ClientWebSocket();
+
+        page.Options.CollectHttpResponseDetails = true;
+        page.Options.SetRequestHeader("Origin", Page);
+
+        await Assert.ThrowsAsync<WebSocketException>(() =>
+        {
+            return page.ConnectAsync(new Uri($"ws://{Loopback}:{port}"), TestContext.Current.CancellationToken);
+        });
+
+        return page.HttpStatusCode;
+    }
+
+    // a call of Async's report that its server fails
+    private static async Task Fails(Keyword.BeadWiring<object> wiring)
+    {
+        var failed = await Assert.ThrowsAsync<FailureException>(() =>
+        {
+            return wiring.Clients.WebSocket.Async.Report(JsonSerializer.SerializeToElement("ada"), new RequestOptions { CancellationToken = TestContext.Current.CancellationToken });
+        });
+
+        Assert.Equal((ushort)ProtocolCode.ProcedureFailed, failed.Code);
+    }
+
+    // the reports a wiring tells, each read as it comes
+    private static async Task<Report> Next(ChannelReader<Report> told)
+    {
+        return await told.ReadAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+    }
+
     // the keyword output's wiring options: each service's report answering its request's length,
     // its server transport on the loopback at its port, and its client connecting there
     private static Keyword.BeadWiringOptions<object> KeywordOptionsOf(KeywordRun run)
@@ -374,6 +442,7 @@ public sealed class WiringTests
         return new Keyword.BeadWiringOptions<object>
         {
             Server = run.Server,
+            Report = run.Report,
             Services = new Keyword.BeadWiringServices<object>
             {
                 Class = new Keyword.BeadWiringClassService<object>
@@ -475,7 +544,7 @@ public sealed class WiringTests
                     },
                     Commands = (_) =>
                     {
-                        return new Keyword.ToCommandResolvers { Notify = AnswerCommand };
+                        return new Keyword.ToCommandResolvers { Notify = run.Notify ?? AnswerCommand };
                     },
                 },
                 Mqtt = new Keyword.BeadWiringMqttService<object>
@@ -653,6 +722,103 @@ public sealed class WiringTests
         }));
         // * asked once, whatever ran since
         Assert.Equal(2, asked.Count);
+    }
+
+    [Fact]
+    public async Task A_wirings_report_hears_each_report_once_as_one_line_beside_a_listener_of_the_applications_own()
+    {
+        var port = PortOf();
+        var reports = Channel.CreateUnbounded<Report>();
+        var own = new ConcurrentQueue<string>();
+
+        await using var wiring = new Keyword.BeadWiring<object>(KeywordOptionsOf(new KeywordRun
+        {
+            Port = port,
+            Async = Throwing,
+            Notify = (_, _) =>
+            {
+                throw new InvalidOperationException(TwoLines);
+            },
+            Report = (report) =>
+            {
+                Assert.True(reports.Writer.TryWrite(report));
+            },
+        }));
+
+        wiring.Server.Router.Error += (reason, _) =>
+        {
+            own.Enqueue(reason.Message);
+        };
+
+        await wiring.Start();
+
+        // * its server's router
+        await Fails(wiring);
+
+        var failed = await Next(reports.Reader);
+        var connectionHandle = Assert.IsType<string>(failed.ConnectionHandle);
+
+        Assert.Equal((connectionHandle + ": one line\\nand another", "server"), (failed.Line, failed.Part));
+        Assert.Equal(TwoLines, failed.Error?.Message);
+        Assert.Null(failed.Refusal);
+
+        // * its server's transport
+        Assert.Equal(HttpStatusCode.Forbidden, await RefusalOf(port));
+
+        var refused = await Next(reports.Reader);
+
+        Assert.Equal(("refused 403 origin-refused", "server"), (refused.Line, refused.Part));
+        Assert.Equal(Page, refused.Refusal?.Origin);
+        Assert.Null(refused.Error);
+
+        // * its client's router, under its key
+        await Assert.ThrowsAsync<FailureException>(() =>
+        {
+            return wiring.Services.To.To(connectionHandle).Command.Notify("ada", new CommandOptions { CancellationToken = TestContext.Current.CancellationToken });
+        });
+
+        var client = await Next(reports.Reader);
+
+        Assert.Equal(("webSocket client: one line\\nand another", "webSocket client"), (client.Line, client.Part));
+
+        // * once each: a second told after its stop would be read here
+        await wiring.Stop();
+        Assert.False(reports.Reader.TryRead(out _));
+        Assert.Equal([TwoLines], own);
+    }
+
+    [Fact]
+    public async Task A_wirings_report_that_throws_is_told_no_more_than_a_refusals_own_throw_and_the_wiring_goes_on()
+    {
+        var port = PortOf();
+        var reports = Channel.CreateUnbounded<Report>();
+
+        await using var wiring = new Keyword.BeadWiring<object>(KeywordOptionsOf(new KeywordRun
+        {
+            Port = port,
+            Async = Throwing,
+            Report = (report) =>
+            {
+                Assert.True(reports.Writer.TryWrite(report));
+
+                throw new InvalidOperationException("its own");
+            },
+        }));
+
+        await wiring.Start();
+
+        // * thrown on an error, dropped; on a refusal, told once more as an error of no connection
+        await Fails(wiring);
+        Assert.NotNull((await Next(reports.Reader)).ConnectionHandle);
+        Assert.Equal(HttpStatusCode.Forbidden, await RefusalOf(port));
+        Assert.Equal("refused 403 origin-refused", (await Next(reports.Reader)).Line);
+        Assert.Equal("no connection: its own", (await Next(reports.Reader)).Line);
+
+        // * the call after them is answered as the first was
+        await Fails(wiring);
+        Assert.NotNull((await Next(reports.Reader)).ConnectionHandle);
+        await wiring.Stop();
+        Assert.False(reports.Reader.TryRead(out _));
     }
 
     [Fact]

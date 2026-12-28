@@ -12,6 +12,7 @@
 // its command resolvers registered from its record. `start` starts each part in that order; `stop`
 // disposes each part, whatever an earlier one did, then rejects with the first error. Every
 // decision is an option: no port, host, TLS, credential, name or limit is the wiring's. Its
+// `report`, where main gives one, hears each part that reports; without it, nothing listens. Its
 // services and transports are records whose every member is required, so a transport or a resolver
 // added to the contract stops `main` compiling until it is given (TS2741).
 
@@ -24,6 +25,7 @@ import type { IServiceEntry } from '../../model/blueprint.ts';
 import { type BrokerKind, isBrokerKind, type SocketKind } from '../../model/selection.ts';
 import type { IWiringModel } from '../../model/wiring.ts';
 import { typescriptServiceKeyOf, upperFirst } from '../names.ts';
+import { clientPartOf, participantPartOf, reportDocOf } from '../wiring-reports.ts';
 import { CONTRACT_DIRECTIVE } from './templates.ts';
 
 // types
@@ -321,6 +323,12 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       ", 'clock'>;"
     );
   }
+  f.print(f.jsDoc(reportDocOf(model).join('\n'), '  '));
+  f.print(
+    '  readonly report?: (report: ',
+    fromPackage('IReport', 'service', { typeOnly: true }),
+    ') => void;'
+  );
   f.print(f.jsDoc('Each service, by its name.', '  '));
   f.print('  readonly services: {');
 
@@ -680,7 +688,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       ? ` = <Data = unknown>(options: IWiringOptions${offering ? '<Data>' : ''}): IWiring<Data> => {`
       : ' = (options: IWiringOptions): IWiring => {'
   );
-  f.print('  const { services, transports } = options;');
+  f.print('  const { report, services, transports } = options;');
 
   for (const transport of model.sockets) {
     const socket = SOCKETS[transport.kind];
@@ -863,6 +871,34 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     }
   }
 
+  // * the reports, each part's listened to once, where main hears them. ! A broker's server
+  // participant is no part of its own: its server's transport repeats each of its reports
+  const reporting = [
+    ...(model.gateway ? [['gateway', 'gateway']] : []),
+    ...clients.flatMap(({ key }) => {
+      return [
+        [`${key}Client.router`, clientPartOf(key)],
+        [`${key}Client.transport`, clientPartOf(key)],
+      ];
+    }),
+    ...model.brokerClients.map(({ kind }) => {
+      return [`${kind}ClientParticipant`, participantPartOf(kind)];
+    }),
+  ];
+
+  f.print();
+  f.print('  if (report !== undefined) {');
+
+  if (serving) {
+    f.print('    ', f.import('attachReporter', runtime), '(server, report);');
+  }
+
+  for (const [source, part] of reporting) {
+    f.print(`    ${source}.on('error', `, f.import('reporterOf', runtime), `('${part}', report));`);
+  }
+
+  f.print('  }');
+
   // * the start, in its order: each transport that listens in key order, each broker kind's one
   // transport, the in-memory one and the gateway over it, then each client in key order
   f.print();
@@ -1017,5 +1053,5 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here'
   );
   f.print(CONTRACT_DIRECTIVE);
-  f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_11', runtime), ';');
+  f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_14', runtime), ';');
 };

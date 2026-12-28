@@ -14,6 +14,9 @@ public sealed class BeadWiringOptions<TData>
     /// <summary>The server's options: its credentials, its limits, its registry and its timeouts among them. Its limits bound its router alone. Each socket transport's message, body, outbox and unsent bounds, the exchanges an HTTP connection may hold waiting, and the gateway's limits, body bound and unsent bound are that part's own options, which main sets beside them. A clock given must be its transports'.</summary>
     public global::Bead.ServerOptions? Server { get; init; }
 
+    /// <summary>Hears each report of these parts once: <c>server</c>, <c>webSocket client</c>. Without it, a report no listener of its part's own hears is lost. It is called, never waited for, so an async one catches its own errors.</summary>
+    public global::System.Action<global::Bead.Report>? Report { get; init; }
+
     /// <summary>Each service, by its name.</summary>
     public required BeadWiringServices<TData> Services { get; init; }
 
@@ -463,6 +466,13 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
                 Mqtt = webSocketMqttService,
             },
         };
+
+        if (options.Report is { } report)
+        {
+            global::Bead.Reporter.Attach(Server, report);
+            webSocketClient.Router.Error += global::Bead.Reporter.Of("webSocket client", report);
+            webSocketClient.Transport.Error += global::Bead.Reporter.Of("webSocket client", report);
+        }
     }
 
     /// <summary>The server, over its transports joined.</summary>
@@ -522,5 +532,5 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 file static class GeneratedCodeContract
 {
-    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion12;
+    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion14;
 }

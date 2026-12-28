@@ -9,6 +9,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The wiring beadc writes takes `report`, one function that hears each report of its server, its gateway, its
+  clients and its brokers' client participants, once each, as a record: the report on one line, the part it
+  comes from, and the error, the connection or the refusal. The mains `beadc init` writes give it in place of a
+  listener for each part, and a client's line now begins with `webSocket client:` where it began with
+  `webSocket:`. A main written before it keeps its own listeners. To move it, give the wiring a `report` and
+  take those listeners out, or each report is told twice; `BEADC-TODO.md` says so when an `init` adds a part.
+- `attachReporter` and `reporterOf` on the TypeScript side, `Reporter.Attach` and `Reporter.Of` on the C# side,
+  `attach_reporter` and `reporter_of` on the Rust side give one function what a server and any other part
+  report. A generated wiring calls them and names the contract 14, so it needs a library of this version.
 - DevTools: the columns of the Calls and Envelopes lists take the width you drag them to, and keep it.
   A double click on a column's edge, or Enter on it, fits the column to its widest cell. The arrows
   move it too, and a column never goes under its heading's width.

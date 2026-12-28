@@ -287,158 +287,55 @@ test('writes a service that compiles and whose generate --check passes, in each 
   }
 });
 
-test('writes each client report listener before start', async () => {
-  for (const language of LANGUAGES) {
-    const keys = ['webSocket', 'http', 'mqtt', ...(language === 'rust' ? [] : ['amqp'])];
-    const participants = ['mqtt', ...(language === 'rust' ? [] : ['amqp'])];
-    const kinds = language === 'rust' ? 'websocket,http,mqtt' : 'websocket,http,mqtt,amqp';
-    const upper = (name: string): string => {
-      return `${name[0]?.toUpperCase() ?? ''}${name.slice(1)}`;
-    };
+test('gives its wiring one report, which prints each line, and listens to no part itself', async () => {
+  const given = {
+    typescript: ['  report: ({ line }) => {', '    process.stderr.write(`${line}\\n`);', '  },'],
+    csharp: [
+      '    Report = (report) =>',
+      '    {',
+      '        Console.Error.Write($"{report.Line}\\n");',
+      '    },',
+    ],
+    rust: ['options.report = Some(Arc::new(|report| eprintln!("{}", report.line)));'],
+  };
 
-    for (const side of ['client', 'both']) {
-      const folder = folderOf(`${language}-${side}`);
+  for (const language of LANGUAGES) {
+    const kinds = language === 'rust' ? 'websocket,http,mqtt' : 'websocket,http,mqtt,amqp';
+
+    for (const side of ['client', 'server', 'both']) {
+      const label = `${language}-${side}`;
+      const folder = folderOf(label);
 
       await initProject('demo', {
         folder,
         version: beadcVersion(),
         flags: {
           language: [language],
-          client: [kinds],
-          ...(side === 'both' ? { server: [kinds] } : {}),
+          ...(side === 'server' ? {} : { client: [kinds] }),
+          ...(side === 'client' ? {} : { server: [kinds] }),
         },
       });
 
       const path =
         language === 'csharp' ? 'Program.cs' : `src/main.${language === 'rust' ? 'rs' : 'ts'}`;
-      const main = readFileSync(join(folder, path), 'utf8');
-      const start =
-        language === 'csharp'
-          ? 'await wiring.Start()'
-          : language === 'rust'
-            ? 'wiring.start().await'
-            : 'await wiring.start()';
-      const server =
-        language === 'csharp'
-          ? 'wiring.Server.Router.Error +='
-          : language === 'rust'
-            ? 'wiring.server().router().on_error('
-            : "wiring.server.router.on('error',";
-      // where each subscription is, written once
-      const placeOf = (subscription: string, label: string): number => {
-        expect(main.split(subscription), label).toHaveLength(2);
+      const main = readFileSync(join(folder, path), 'utf8')
+        .split('\n')
+        .map((line) => {
+          return line.trimStart();
+        })
+        .join('\n');
+      const lines = given[language]
+        .map((line) => {
+          return line.trimStart();
+        })
+        .join('\n');
 
-        return main.indexOf(subscription);
-      };
-      const routers: number[] = [];
-      const transports: number[] = [];
-
-      for (const key of keys) {
-        const label = `${language}-${side}-${key}`;
-        const member = key === 'webSocket' ? 'web_socket' : key;
-        const router =
-          language === 'csharp'
-            ? `wiring.Clients.${upper(key)}.Client.Router.Error += (reason) =>`
-            : language === 'rust'
-              ? `wiring.clients().${member}.client.router().on_error(Arc::new(|error: &RouterError| {`
-              : `wiring.clients.${key}.client.router.on('error', (error) => {`;
-        const transport =
-          language === 'csharp'
-            ? `wiring.Clients.${upper(key)}.Client.Transport.Error += (reason) =>`
-            : language === 'rust'
-              ? `wiring.clients().${member}.client.transport().listen(Arc::new(ClientReports("${key}")));`
-              : `wiring.clients.${key}.client.transport.on('error', (error) => {`;
-        const message =
-          language === 'csharp'
-            ? `Console.Error.Write($"${key}: {ErrorLine.Of(reason)}\\n");`
-            : language === 'rust'
-              ? `eprintln!("${key}: {}", bead::error_line_of(error));`
-              : `process.stderr.write(\`${key}: \${errorLineOf(error)}\\n\`);`;
-
-        routers.push(placeOf(router, label));
-        transports.push(placeOf(transport, label));
-        // * the router's line and the transport's are one text, under the key; Rust's transport
-        // writes its key through its listener
-        expect(main.split(message), label).toHaveLength(language === 'rust' ? 2 : 3);
-      }
-
-      const lastRouter = Math.max(...routers);
-      const lastTransport = Math.max(...transports);
-
-      expect(Math.min(...transports)).toBeGreaterThan(lastRouter);
-
-      for (const kind of participants) {
-        const label = `${language}-${side}-${kind}`;
-        const subscription =
-          language === 'csharp'
-            ? `wiring.Participants.${upper(kind)}.Client.Error += (reason) =>`
-            : language === 'rust'
-              ? `wiring.participants().${kind}.client.on_error(`
-              : `wiring.participants.${kind}.client.on('error', (error) => {`;
-        const message =
-          language === 'csharp'
-            ? `Console.Error.Write($"${kind} client participant: {ErrorLine.Of(reason)}\\n");`
-            : language === 'rust'
-              ? `eprintln!("${kind} client participant: {}", bead::error_line_of(error))`
-              : `process.stderr.write(\`${kind} client participant: \${errorLineOf(error)}\\n\`);`;
-        const place = placeOf(subscription, label);
-
-        expect(main.split(message), label).toHaveLength(2);
-        expect(place, label).toBeGreaterThan(lastTransport);
-        expect(place, label).toBeLessThan(main.indexOf(start));
-
-        if (side === 'both') {
-          expect(place, label).toBeLessThan(main.indexOf(server));
-        }
-      }
-
-      expect(lastTransport).toBeLessThan(main.indexOf(start));
-
-      if (language === 'rust') {
-        expect(main).toContain(
-          [
-            "struct ClientReports(&'static str);",
-            '',
-            'impl ClientListener for ClientReports {',
-            '    fn on_error(&self, error: &RouterError) {',
-            '        eprintln!("{}: {}", self.0, bead::error_line_of(error));',
-            '    }',
-            '}',
-          ].join('\n')
-        );
-      }
-
-      if (language === 'rust' && side === 'both') {
-        // * the server transport's refusals, and its errors as the router's
-        expect(main).toContain(
-          [
-            'impl ServerListener for ServerReports {',
-            '    fn on_refusal(&self, refusal: &TransportServerRefusal) {',
-            '        eprintln!("refused {} {}", refusal.status, refusal.reason);',
-            '    }',
-            '',
-            '    fn on_error(&self, error: &RouterError, connection_handle: Option<&ConnectionHandle>) {',
-            '        report(error, connection_handle);',
-            '    }',
-            '}',
-          ].join('\n')
-        );
-        expect(
-          placeOf('wiring.server().transport().listen(Arc::new(ServerReports));', 'rust')
-        ).toBeLessThan(main.indexOf(start));
-      }
-
-      if (language === 'rust' && side === 'client') {
-        expect(main).toContain('use std::sync::Arc;');
-        expect(main).toContain('RouterError');
-        expect(main).not.toContain('ConnectionHandle');
-        expect(main).not.toContain('ServerReports');
-      }
+      expect(main.split(lines), label).toHaveLength(2);
+      expect(main, label).not.toMatch(/\.on\('(?:error|refusal)'|\.(?:Error|Refusal) \+=|on_error/);
     }
   }
 
-  // * Rust's main imports what its listeners name, and no transport trait its calls resolve
-  // without
+  // * Rust's main imports what its options name, and nothing a report needs
   for (const [name, flags] of [
     ['rust-mqtt', { client: ['mqtt'] }],
     ['rust-websocket', { server: ['websocket'], client: ['websocket'] }],
@@ -459,8 +356,8 @@ test('writes each client report listener before start', async () => {
 
     expect(uses, name).toEqual([
       name === 'rust-mqtt'
-        ? 'use bead::{BrokerParticipantOptions, BrokerTransportClientConnectOptions, BrokerTransportClientOptions, ClientListener, ClientOptions, MqttBrokerAdapterOptions, RouterError};'
-        : 'use bead::{ClientListener, ConnectionHandle, RouterClientTransport, RouterError, ServerListener, TransportServerRefusal, TransportServerStartOptions, WebSocketClientOptions, WebSocketTransportClientConnectOptions, WebSocketTransportServerOptions};',
+        ? 'use bead::{BrokerParticipantOptions, BrokerTransportClientConnectOptions, BrokerTransportClientOptions, ClientOptions, MqttBrokerAdapterOptions};'
+        : 'use bead::{TransportServerStartOptions, WebSocketClientOptions, WebSocketTransportClientConnectOptions, WebSocketTransportServerOptions};',
     ]);
   }
 });
@@ -483,38 +380,25 @@ const writeRuntime = (folder: string): void => {
   );
 };
 
-test('prints each client report before calls', async () => {
+test('prints each report of its wiring from its start on', async () => {
   const folder = folderOf();
-  const keys = ['webSocket', 'http', 'mqtt', 'amqp'];
-  const kinds = ['mqtt', 'amqp'];
 
   await initProject('demo', {
     folder,
     version: beadcVersion(),
-    flags: { language: ['typescript'], client: ['websocket,http,mqtt,amqp'] },
+    flags: { language: ['typescript'], client: ['websocket'] },
   });
 
-  // * each router, each transport and each client participant reports during start, before any
-  // call, without opening a transport
+  // * a wiring that reports during its start, before any call, without opening a transport
   writeFileSync(
     join(folder, 'generated', 'bead_wiring.ts'),
     [
-      'export const createWiring = () => {',
-      '  const reports = [];',
-      '  const on = (from) => {',
-      '    return (_event, listener) => { reports.push(() => { listener(new Error(`report from ${from}`)); }); };',
+      'export const createWiring = ({ report }) => {',
+      '  return {',
+      '    clients: { webSocket: { demo: {} } },',
+      "    start: async () => { report({ line: 'webSocket client: no route', part: 'webSocket client' }); },",
+      '    [Symbol.asyncDispose]: async () => {},',
       '  };',
-      '  const clients = Object.fromEntries([',
-      ...keys.map((key) => {
-        return `    ['${key}', { demo: {}, client: { router: { on: on('${key}\\'s router') }, transport: { on: on('${key}\\'s transport') } } }],`;
-      }),
-      '  ]);',
-      '  const participants = Object.fromEntries([',
-      ...kinds.map((kind) => {
-        return `    ['${kind}', { client: { on: on('${kind}\\'s participant') } }],`;
-      }),
-      '  ]);',
-      '  return { clients, participants, start: async () => { for (const report of reports) { report(); } }, [Symbol.asyncDispose]: async () => {} };',
       '};',
       '',
     ].join('\n')
@@ -522,26 +406,9 @@ test('prints each client report before calls', async () => {
   writeFileSync(join(folder, 'src', 'calls.ts'), 'export const callDemo = async () => {};\n');
   writeRuntime(folder);
 
-  const run = spawnSync(process.execPath, [join(folder, 'src', 'main.ts')], {
-    encoding: 'utf8',
-    env: { ...process.env, BEAD_MQTT_CLIENT_PASSWORD: 'test', BEAD_AMQP_CLIENT_PASSWORD: 'test' },
-  });
+  const run = spawnSync(process.execPath, [join(folder, 'src', 'main.ts')], { encoding: 'utf8' });
 
-  // * in subscription order: each router, each transport, then each participant
-  expect(run.stderr).toBe(
-    [
-      ...keys.map((key) => {
-        return `${key}: report from ${key}'s router\n`;
-      }),
-      ...keys.map((key) => {
-        return `${key}: report from ${key}'s transport\n`;
-      }),
-      ...kinds.map((kind) => {
-        return `${kind} client participant: report from ${kind}'s participant\n`;
-      }),
-    ].join('')
-  );
-  expect(run.status).toBe(0);
+  expect([run.stderr, run.status]).toEqual(['webSocket client: no route\n', 0]);
 });
 
 test("stops its wiring after a start that failed, and says why before the stop's own error", async () => {
@@ -555,12 +422,8 @@ test("stops its wiring after a start that failed, and says why before the stop's
   writeFileSync(
     join(folder, 'generated', 'bead_wiring.ts'),
     [
-      'const on = () => {};',
-      'const part = { on, router: { on }, transport: { on } };',
       'export const createWiring = () => {',
       '  return {',
-      '    server: part,',
-      '    gateway: part,',
       "    start: async () => { throw new Error('the port is taken'); },",
       "    [Symbol.asyncDispose]: async () => { process.stdout.write('stopped\\n'); throw new Error('no stop'); },",
       '  };',
@@ -591,16 +454,12 @@ test('hears a signal until its wiring has stopped, and leaves the next to the pl
   writeFileSync(
     join(folder, 'generated', 'bead_wiring.ts'),
     [
-      'const on = () => {};',
-      'const part = { on, router: { on }, transport: { on } };',
       'const heard = (when) => {',
       "  const counts = ['SIGINT', 'SIGTERM'].map((name) => { return process.listenerCount(name); });",
       "  process.stdout.write(`${when}: ${counts.join(' and ')}\\n`);",
       '};',
       'export const createWiring = () => {',
       '  return {',
-      '    server: part,',
-      '    gateway: part,',
       "    start: () => { setImmediate(() => { process.emit('SIGINT'); }); return new Promise(() => {}); },",
       "    [Symbol.asyncDispose]: async () => { heard('stopping'); },",
       '  };',
@@ -1949,6 +1808,41 @@ test('the TypeScript todo checks types before starting on the first and second i
 
     if (server.length > 1) {
       expect(todo).toContain('`npm run check` names each option main still lacks.');
+    }
+  }
+});
+
+test("a second init says to give the wiring a report where an older beadc wrote main, and not over this one's", async () => {
+  for (const language of LANGUAGES) {
+    for (const [first, isSaid] of [
+      ['0.21.0', true],
+      ['0.22.0', false],
+    ] as const) {
+      const label = `${language}, ${first}`;
+      const folder = folderOf(label);
+
+      await initProject('demo', {
+        folder,
+        version: first,
+        flags: { language: [language], server: ['websocket'] },
+      });
+      expect(readFileSync(join(folder, 'BEADC-TODO.md'), 'utf8'), label).not.toContain('`report`');
+      // * the project moves to this beadc by its wrappers, as `beadc wrapper` prints them
+      for (const wrapper of WRAPPERS) {
+        writeFileSync(join(folder, wrapper), wrapperText(wrapper, { version: '0.22.0' }));
+      }
+
+      await initProject('demo', {
+        folder,
+        version: '0.22.0',
+        flags: { language: [language], server: ['websocket,http'] },
+      });
+
+      const todo = readFileSync(join(folder, 'BEADC-TODO.md'), 'utf8');
+
+      expect(todo.includes('beadc 0.21.0 wrote `main`'), label).toBe(isSaid);
+      expect(todo.includes("`main`'s own listeners"), label).toBe(isSaid);
+      expect(todo.includes('// * what each part reports, a line each'), label).toBe(isSaid);
     }
   }
 });

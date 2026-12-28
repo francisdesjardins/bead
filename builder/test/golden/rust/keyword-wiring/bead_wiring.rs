@@ -3,7 +3,7 @@
 
 /// What the wiring of `Class`, `Client`, `Options`, `Async`, `Object`, `Server`, `To`, `Mqtt` is given: what each service offers, and each transport's
 /// options (decision 0058).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct WiringOptions {
     /// The server's options: its credentials, its limits, its registry and its timeouts among them.
@@ -15,6 +15,10 @@ pub struct WiringOptions {
     /// Where a gateway is wired, that is the runtime `Wiring::new` runs on, since its in-memory
     /// transport takes that one.
     pub server: ::core::option::Option<::bead::ServerOptions>,
+    /// Hears each report of these parts once: `server`, `webSocket client`.
+    /// Without it, a report no listener of its part's own hears is lost.
+    /// It is called, never waited for, so an async one catches its own errors.
+    pub report: ::core::option::Option<::bead::ReportListener>,
     /// Each service, by its name.
     pub services: WiringServices,
     /// Each transport, by the key `beadc.yaml` gives it; each broker kind's links, and the gateway.
@@ -25,7 +29,18 @@ impl WiringOptions {
     /// The options of a wiring of `services` over `transports`.
     #[must_use]
     pub const fn new(services: WiringServices, transports: WiringTransports) -> Self {
-        Self { server: None, services, transports }
+        Self { server: None, report: None, services, transports }
+    }
+}
+
+impl ::core::fmt::Debug for WiringOptions {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter
+            .debug_struct("WiringOptions")
+            .field("server", &self.server)
+            .field("services", &self.services)
+            .field("transports", &self.transports)
+            .finish_non_exhaustive()
     }
 }
 
@@ -564,7 +579,7 @@ impl Wiring {
         let web_socket_mqtt_service_commands = (options.services.mqtt.commands)(&web_socket_mqtt_service);
         web_socket_mqtt_service.on(web_socket_mqtt_service_commands)?;
 
-        Ok(Self {
+        let wiring = Self {
             server,
             services: WiringServers {
                 class: class_service,
@@ -591,7 +606,22 @@ impl Wiring {
             },
             web_socket_transport,
             options: transports.clone(),
-        })
+        };
+
+        if let Some(report) = &options.report {
+            wiring.report_to(report);
+        }
+
+        Ok(wiring)
+    }
+
+    // each report of each part, told to `report` once
+    fn report_to(&self, report: &::bead::ReportListener) {
+        let of = |part| ::bead::reporter_of(part, report);
+
+        ::bead::attach_reporter(&self.server, report);
+        self.clients.web_socket.client.router().on_error(of("webSocket client").listener());
+        ::bead::RouterClientTransport::listen(self.clients.web_socket.client.transport(), ::std::sync::Arc::new(of("webSocket client")));
     }
 
     /// The server, over its transports joined.
@@ -654,4 +684,4 @@ impl Wiring {
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
-const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;
+const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_14;
