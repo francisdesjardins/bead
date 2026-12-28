@@ -1323,7 +1323,6 @@ src/amqp/amqp-broker-adapter.ts IAmqpBrokerAdapter
     unsubscribe(topic: BrokerTopic): Promise<void>
 src/amqp/amqp-broker-adapter.ts IAmqpBrokerAdapterOptions
   interface IAmqpBrokerAdapterOptions
-    readonly [PLATFORM]?: IClock | undefined
     connectTimeout?: number | undefined
     delivery?: BrokerDelivery | undefined
     id: string
@@ -1336,6 +1335,7 @@ src/amqp/amqp-broker-adapter.ts IAmqpBrokerAdapterOptions
     tls?: ITlsOptions | undefined
     url: string
     virtualHost?: string | undefined
+    readonly [PLATFORM]?: IClock | undefined
 src/amqp/amqp-broker-adapter.ts IDLE_TIMEOUT
   const IDLE_TIMEOUT: 30000
 src/amqp/amqp-broker-adapter.ts LINK_CREDIT
@@ -1368,7 +1368,6 @@ src/broker/broker-participant.ts IBrokerParticipant
     [Symbol.asyncDispose](): Promise<void>
 src/broker/broker-participant.ts IBrokerParticipantOptions
   interface IBrokerParticipantOptions
-    readonly [PLATFORM]?: IClock | undefined
     adapter: IBrokerAdapter
     devtools?: boolean | undefined
     bodyGracePeriod?: number | undefined
@@ -1382,6 +1381,7 @@ src/broker/broker-participant.ts IBrokerParticipantOptions
     reconnects?: boolean | undefined
     requireDelivery?: BrokerDelivery | undefined
     root?: string | undefined
+    readonly [PLATFORM]?: IClock | undefined
 src/broker/broker-participant.ts MAXIMUM_ENVELOPE_PARTS_BYTES
   const MAXIMUM_ENVELOPE_PARTS_BYTES: 16778240
 src/broker/broker-participant.ts MINIMUM_BODY_BYTES_PER_SECOND
@@ -1547,8 +1547,8 @@ src/debug/metrics-registry.ts IMetricsExposition
     readonly text: string
 src/debug/metrics-registry.ts IMetricsRegistry
   interface IMetricsRegistry
-    readonly [metricsRegistryBrand]: 'MetricsRegistry'
     exposition(): IMetricsExposition
+    readonly [metricsRegistryBrand]: 'MetricsRegistry'
 src/debug/metrics-registry.ts IMetricsRegistryOptions
   interface IMetricsRegistryOptions
     maximumProcedures?: number | undefined
@@ -1820,7 +1820,6 @@ src/mqtt/mqtt-broker-adapter.ts IMqttBrokerAdapter
     unsubscribe(topic: BrokerTopic): Promise<void>
 src/mqtt/mqtt-broker-adapter.ts IMqttBrokerAdapterOptions
   interface IMqttBrokerAdapterOptions
-    readonly [PLATFORM]?: IClock | undefined
     connectTimeout?: number | undefined
     delivery?: BrokerDelivery | undefined
     groups?: boolean | undefined
@@ -1832,6 +1831,7 @@ src/mqtt/mqtt-broker-adapter.ts IMqttBrokerAdapterOptions
     securedElsewhere?: boolean | undefined
     tls?: ITlsOptions | undefined
     url: string
+    readonly [PLATFORM]?: IClock | undefined
 src/mqtt/mqtt-broker-adapter.ts KEEP_ALIVE
   const KEEP_ALIVE: 30000
 src/mqtt/mqtt-broker-adapter.ts createMqttBrokerAdapter
@@ -2017,7 +2017,6 @@ src/router/server-types.ts IRouterServer
     dropSubscriptions(connectionHandle: TransportServerConnectionHandle, failure: IFailure): Promise<void>
     endSession(identifier: SessionIdentifier): Promise<void>
     endSessionsOf(issuer: string): Promise<void>
-    [HAS_AUTHENTICATED]?(connectionHandle: TransportServerConnectionHandle): boolean
     events<K extends ROUTER_SERVER_EVENTS>(event: K, options?: IEventIteratorOptions): AsyncIterableIterator<RouterServerEventMap[K], undefined>
     gauges(): IGauges<TransportServerConnectionHandle>
     off<K extends ROUTER_SERVER_EVENTS>(event: K, listener: EmitterListener<RouterServerEventMap[K]>): this
@@ -2026,6 +2025,7 @@ src/router/server-types.ts IRouterServer
     registerDestination(target: RelayTarget, options?: IDestinationOptions): IDestinationRegistration
     request(payload: Uint8Array, request: IRouterRequest): Promise<IRouterResult>
     unsubscribe(subscription: ICallAddress<TransportServerConnectionHandle>): boolean
+    [HAS_AUTHENTICATED]?(connectionHandle: TransportServerConnectionHandle): boolean
     [DISPOSE_FAILURE]?(): Error | undefined
     [Symbol.dispose](): void
     readonly clock: IClock
@@ -2047,7 +2047,6 @@ src/router/server-types.ts IRouterServerDebugInfo
     header: RedactedHeader
 src/router/server-types.ts IRouterServerOptions
   interface IRouterServerOptions
-    [TELLING]?: ITelling | undefined
     clock?: IClock | undefined
     limits?: RouterLimitsOptions | undefined
     credentials?: ICredentials | undefined
@@ -2056,10 +2055,11 @@ src/router/server-types.ts IRouterServerOptions
     pacing?: PacingLimitsOptions | undefined
     relay?: IRelayOptions | undefined
     sessionOf?: SessionOf<TransportServerConnectionHandle> | undefined
+    sessionTokenOf?: | ((connectionHandle: TransportServerConnectionHandle) => SessionToken | undefined) | undefined
+    [TELLING]?: ITelling | undefined
     [CONNECTION_SESSION_OF]?: | ((connectionHandle: TransportServerConnectionHandle) => () => ICallSession | undefined) | undefined
     [SESSION_CAME_IN]?: (() => SessionCameIn | undefined) | undefined
     [HAS_SESSION_ENDED]?: ((session: ICallSession) => boolean) | undefined
-    sessionTokenOf?: | ((connectionHandle: TransportServerConnectionHandle) => SessionToken | undefined) | undefined
 src/router/server-types.ts IRouterServerTransportLike
   interface IRouterServerTransportLike
     readonly clock: IClock
@@ -2224,13 +2224,13 @@ src/router/types.ts ICommandOptions
 src/router/types.ts ICommandRequester
   interface ICommandRequester<RequestPayload, ResponsePayload, Handle extends string = ConnectionHandle> extends IProcedure
     to: (connectionHandle: Handle) => ICommand<RequestPayload, ResponsePayload>
-    procedureId: ProcedureId
-    serviceId: ServiceId
     deprecation?: {message?: string | undefined} | undefined
     maximumPayloadBytes?: number | undefined
     procedureKind?: ProcedureKind | undefined
     procedureName: string
     serviceRevision: ServiceRevision
+    procedureId: ProcedureId
+    serviceId: ServiceId
 src/router/types.ts ICredentialRefused
   interface ICredentialRefused
     readonly refused: string
@@ -2312,8 +2312,6 @@ src/router/types.ts IJwtSetKey
 src/router/types.ts INotification
   interface INotification<RequestPayload, NotificationPayload> extends INotificationLike
     (requestPayload: RequestPayload, callback: (notification: NotificationPayload) => unknown, options?: IRegistrationOptions): Promise<INotificationRegistration>
-    procedureId: ProcedureId
-    serviceId: ServiceId
     readonly window?: number | undefined
     drop?: ((failure?: IReceivedFailure) => void) | undefined
     trigger: (payload: Uint8Array) => Promise<PromiseSettledResult<unknown>[]>
@@ -2322,6 +2320,8 @@ src/router/types.ts INotification
     procedureKind?: ProcedureKind | undefined
     procedureName: string
     serviceRevision: ServiceRevision
+    procedureId: ProcedureId
+    serviceId: ServiceId
 src/router/types.ts INotificationDependencies
   interface INotificationDependencies<RequestPayload, ResponsePayload, NotificationPayload> extends IValidateDependencies<RequestPayload>
     serializer: INotificationSerializerClient<RequestPayload, ResponsePayload, NotificationPayload>
@@ -2338,13 +2338,13 @@ src/router/types.ts INotificationLike
     readonly window?: number | undefined
     drop?: ((failure?: IReceivedFailure) => void) | undefined
     trigger: (payload: Uint8Array) => Promise<PromiseSettledResult<unknown>[]>
-    procedureId: ProcedureId
-    serviceId: ServiceId
     deprecation?: {message?: string | undefined} | undefined
     maximumPayloadBytes?: number | undefined
     procedureKind?: ProcedureKind | undefined
     procedureName: string
     serviceRevision: ServiceRevision
+    procedureId: ProcedureId
+    serviceId: ServiceId
 src/router/types.ts INotificationRegistration
   interface INotificationRegistration
     unregister(): Promise<void>
@@ -2355,14 +2355,14 @@ src/router/types.ts INotificationResolver
     to: (connectionHandle: Handle) => INotifier<NotificationPayload, Handle>
     toEach: (connectionHandles: Iterable<Handle>) => INotifier<NotificationPayload, Handle>
     toOthers: (connectionHandle: Handle) => INotifier<NotificationPayload, Handle>
-    procedureId: ProcedureId
-    serviceId: ServiceId
     admit?(request: IAdmissionRequest<Handle>): IFailure | undefined
     maximumPayloadBytes?: number | undefined
     deprecation?: {message?: string | undefined} | undefined
     procedureKind?: ProcedureKind | undefined
     procedureName: string
     serviceRevision: ServiceRevision
+    procedureId: ProcedureId
+    serviceId: ServiceId
 src/router/types.ts INotificationResolverDependencies
   interface INotificationResolverDependencies<RequestPayload, ResponsePayload, NotificationPayload, Handle extends string = ConnectionHandle> extends IRequestResolverDependencies<RequestPayload, ResponsePayload, Handle>
     serializer: INotificationSerializerServer<RequestPayload, ResponsePayload, NotificationPayload>
@@ -2424,13 +2424,13 @@ src/router/types.ts IRegistrationOptions
 src/router/types.ts IRequest
   interface IRequest<RequestPayload, ResponsePayload> extends IProcedure
     (requestPayload: RequestPayload, options?: IRequestOptions): Promise<ResponsePayload>
-    procedureId: ProcedureId
-    serviceId: ServiceId
     deprecation?: {message?: string | undefined} | undefined
     maximumPayloadBytes?: number | undefined
     procedureKind?: ProcedureKind | undefined
     procedureName: string
     serviceRevision: ServiceRevision
+    procedureId: ProcedureId
+    serviceId: ServiceId
 src/router/types.ts IRequestDependencies
   interface IRequestDependencies<RequestPayload, ResponsePayload> extends IValidateDependencies<RequestPayload>
     serializer: IRequestSerializerClient<RequestPayload, ResponsePayload>
@@ -2462,14 +2462,14 @@ src/router/types.ts IRequestProps
     signal: AbortSignal
 src/router/types.ts IRequestResolver
   interface IRequestResolver<Handle extends string = ConnectionHandle> extends IRequestHandler<Handle>, IProcedure
-    procedureId: ProcedureId
-    serviceId: ServiceId
     admit?(request: IAdmissionRequest<Handle>): IFailure | undefined
     maximumPayloadBytes?: number | undefined
     deprecation?: {message?: string | undefined} | undefined
     procedureKind?: ProcedureKind | undefined
     procedureName: string
     serviceRevision: ServiceRevision
+    procedureId: ProcedureId
+    serviceId: ServiceId
 src/router/types.ts IRequestResolverDependencies
   interface IRequestResolverDependencies<RequestPayload, ResponsePayload, Handle extends string = ConnectionHandle> extends IValidateDependencies<RequestPayload>
     beforeRequest?: IBeforeRequest<Handle> | undefined
@@ -2839,12 +2839,12 @@ src/service/descriptors.ts IRequestInit
 src/service/descriptors.ts IServiceDescriptor
   interface IServiceDescriptor extends IRequestInit
     readonly procedure: IProcedure & {readonly procedureKind: ProcedureKind}
+    readonly notification?: IPayloadCodec<unknown, never> | undefined
     readonly admission: AdmissionRule
     readonly failures: Readonly<Record<string, number>>
     readonly request: IPayloadCodec<unknown, never>
     readonly result: IPayloadCodec<unknown, never>
     readonly validate?: ((request: unknown, options?: IValidateOptions) => IJudged) | undefined
-    readonly notification?: IPayloadCodec<unknown, never> | undefined
 src/service/descriptors.ts ListedAdmissionRule
   type ListedAdmissionRule<Hook extends string = string> = | 'session' | {readonly allOf?: undefined; readonly hook: Hook}
 src/service/descriptors.ts NotifyingName
@@ -3151,13 +3151,12 @@ src/transport/client-types.ts IHTTPTransportClientConnectOptions
   interface IHTTPTransportClientConnectOptions extends ITransportClientAddressOptions
     pathname?: string | undefined
     secured?: boolean | undefined
-    signal?: AbortSignal | undefined
-    timeout?: number | undefined
     host: string
     port: number
+    signal?: AbortSignal | undefined
+    timeout?: number | undefined
 src/transport/client-types.ts IHTTPTransportClientOptions
   interface IHTTPTransportClientOptions extends ITransportClientOptions
-    readonly [PLATFORM]?: IClock | undefined
     exchangeTimeout?: number | undefined
     fetch?: FetchLike | undefined
     inactivityTimeout?: number | undefined
@@ -3166,6 +3165,7 @@ src/transport/client-types.ts IHTTPTransportClientOptions
     pause?: number | undefined
     tls?: ITlsOptions | undefined
     wait?: number | undefined
+    readonly [PLATFORM]?: IClock | undefined
     clock?: IClock | undefined
 src/transport/client-types.ts IMemoryTransportClientConnectOptions
   interface IMemoryTransportClientConnectOptions extends ITransportClientConnectOptions
@@ -3268,13 +3268,12 @@ src/transport/client-types.ts IWebSocketTransportClientConnectOptions
     pathname?: string | undefined
     protocols?: string[] | undefined
     secured?: boolean | undefined
-    signal?: AbortSignal | undefined
-    timeout?: number | undefined
     host: string
     port: number
+    signal?: AbortSignal | undefined
+    timeout?: number | undefined
 src/transport/client-types.ts IWebSocketTransportClientOptions
   interface IWebSocketTransportClientOptions extends ITransportClientOptions
-    readonly [PLATFORM]?: IClock | undefined
     binaryType?: 'arraybuffer' | 'blob' | 'nodebuffer' | undefined
     closeTimeout?: number | undefined
     heartbeat?: number | undefined
@@ -3282,6 +3281,7 @@ src/transport/client-types.ts IWebSocketTransportClientOptions
     maximumMessageFrames?: number | undefined
     tls?: ITlsOptions | undefined
     WebSocket?: IWebSocketConstructor | undefined
+    readonly [PLATFORM]?: IClock | undefined
     clock?: IClock | undefined
 src/transport/client-types.ts IWorkerChannelLike
   interface IWorkerChannelLike
@@ -3511,7 +3511,6 @@ src/transport/server-types.ts IHTTPServerLike
     requestTimeout?: number | undefined
 src/transport/server-types.ts IHTTPTransportServerOptions
   interface IHTTPTransportServerOptions extends ITransportServerOptions, IHTTPPolicyOption
-    readonly [PLATFORM]?: IClock | undefined
     bodyBytesBudget?: number | undefined
     bodyGracePeriod?: number | undefined
     createServer?: | ((listener: HTTPRequestListener, options: {address: string}) => IHTTPServerLike) | undefined
@@ -3533,9 +3532,10 @@ src/transport/server-types.ts IHTTPTransportServerOptions
     sendGracePeriod?: number | undefined
     trustedProxies?: readonly string[] | undefined
     unnamedProxies?: number | undefined
-    readonly policy?: IHTTPPolicy | undefined
+    readonly [PLATFORM]?: IClock | undefined
     clock?: IClock | undefined
     procedures?: readonly IProcedureAddress[] | undefined
+    readonly policy?: IHTTPPolicy | undefined
 src/transport/server-types.ts IIncomingMessageLike
   interface IIncomingMessageLike
     readonly headers: Readonly<Record<string, string | string[] | undefined>>
@@ -3677,8 +3677,6 @@ src/transport/server-types.ts IWebSocketServerLike
     on(event: 'wsClientError', listener: (error: Error, socket: IUpgradeSocketLike, request: IIncomingMessageLike) => void): unknown
 src/transport/server-types.ts IWebSocketTransportServerOptions
   interface IWebSocketTransportServerOptions extends ITransportServerOptions
-    readonly [PLATFORM]?: IClock | undefined
-    readonly [WS_IMPORT]?: (() => Promise<unknown>) | undefined
     binaryType?: 'arraybuffer' | 'blob' | 'nodebuffer' | undefined
     bodyGracePeriod?: number | undefined
     closeTimeout?: number | undefined
@@ -3699,6 +3697,8 @@ src/transport/server-types.ts IWebSocketTransportServerOptions
     trustedProxies?: readonly string[] | undefined
     unnamedProxies?: number | undefined
     WebSocketServer?: IWebSocketServerConstructor | undefined
+    readonly [PLATFORM]?: IClock | undefined
+    readonly [WS_IMPORT]?: (() => Promise<unknown>) | undefined
     clock?: IClock | undefined
     procedures?: readonly IProcedureAddress[] | undefined
 src/transport/server-types.ts IWorkerScopeLike

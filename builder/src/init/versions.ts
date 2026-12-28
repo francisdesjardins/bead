@@ -12,7 +12,7 @@
 /** The TypeScript side's floors, as `package.json` writes a range. */
 export const TYPESCRIPT_VERSIONS = Object.freeze({
   /** The side's `typescript-7` alias's range. */
-  typescript: '^7.0.2',
+  typescript: '^7.1.2',
   /** The side's devDependency `@types/node`. */
   nodeTypes: '^24.19.5',
   /** The side's peer `@bufbuild/protobuf`, for a `proto` binding. */

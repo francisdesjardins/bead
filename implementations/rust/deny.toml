@@ -46,6 +46,9 @@ skip = [
     { crate = "syn@2", reason = "Buffa's generator and the platform verifier's jni macros, Android's, bring it at build time, beside bead-house's syn 3" },
     # hashbrown 0.15 beside h2's, through indexmap: Buffa's runtime takes 0.15
     { crate = "hashbrown@0.15", reason = "Buffa's runtime alone takes 0.15, beside h2's indexmap 0.17" },
+    # windows-link 0.2 beside tokio's 0.101: windows-sys 0.61 and the platform verifier's jni take 0.2,
+    # a macro that links a Windows import, no code of its own
+    { crate = "windows-link@0.2", reason = "windows-sys 0.61 and the platform verifier's jni take 0.2, beside tokio's 0.101" },
 ]
 
 [sources]
