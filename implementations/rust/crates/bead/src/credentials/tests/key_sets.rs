@@ -131,7 +131,7 @@ impl Fixture {
             }),
         };
         let credentials = Credentials {
-            audience: Some(AUDIENCE.to_owned()),
+            audiences: vec![AUDIENCE.to_owned()],
             keys,
             key_set: Some(key_set),
             ..Credentials::default()
@@ -222,7 +222,7 @@ fn assert_session(outcome: Result<Resolved, Unresolved>, issuer: &str) -> CallSe
     };
     assert_eq!(
         session.identifier,
-        Some(SessionIdentifier::JwtSub {
+        Some(SessionIdentifier::Sub {
             issuer: issuer.to_owned(),
             sub: "grace".to_owned()
         })
@@ -277,7 +277,7 @@ async fn takes_a_jwt_once_given_keys_or_a_key_set_an_elsewhere_once_given_its_ve
         (Credentials::default(), vec![], false),
         (
             Credentials {
-                audience: Some(AUDIENCE.to_owned()),
+                audiences: vec![AUDIENCE.to_owned()],
                 ..Credentials::default()
             },
             vec![],
@@ -285,7 +285,7 @@ async fn takes_a_jwt_once_given_keys_or_a_key_set_an_elsewhere_once_given_its_ve
         ),
         (
             Credentials {
-                audience: Some(AUDIENCE.to_owned()),
+                audiences: vec![AUDIENCE.to_owned()],
                 keys: vec![application(ISSUER, (1, None))],
                 ..Credentials::default()
             },
@@ -294,7 +294,7 @@ async fn takes_a_jwt_once_given_keys_or_a_key_set_an_elsewhere_once_given_its_ve
         ),
         (
             Credentials {
-                audience: Some(AUDIENCE.to_owned()),
+                audiences: vec![AUDIENCE.to_owned()],
                 key_set: Some(JwtKeySet {
                     ask: set,
                     issuers: vec![SET_ISSUER.to_owned()],
@@ -307,7 +307,7 @@ async fn takes_a_jwt_once_given_keys_or_a_key_set_an_elsewhere_once_given_its_ve
         ),
         (
             Credentials {
-                audience: Some(AUDIENCE.to_owned()),
+                audiences: vec![AUDIENCE.to_owned()],
                 keys: vec![application(ISSUER, (1, None))],
                 verify: Some(Arc::new(|_, _| Box::pin(async { Ok(None) }))),
                 ..Credentials::default()
@@ -324,7 +324,7 @@ async fn takes_a_jwt_once_given_keys_or_a_key_set_an_elsewhere_once_given_its_ve
 }
 
 #[tokio::test]
-async fn resolves_a_jwt_that_verifies_to_its_credentials_session_its_claims_its_identifier_with_its_scheme_its_end_exp_plus_60_s_and_one_that_does_not_to_none()
+async fn resolves_a_jwt_that_verifies_to_its_credentials_session_its_claims_its_identifier_its_end_exp_plus_60_s_and_one_that_does_not_to_none()
  {
     let fixture = Fixture::new(vec![application(ISSUER, (1, None))]);
     let claims = claims(ISSUER);

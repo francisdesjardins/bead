@@ -84,6 +84,12 @@ internal readonly record struct CredentialResolution(CallSession? Session, strin
     /// call runs in its session, and a session kept here takes nothing of it (spec 13.10).
     /// </summary>
     public bool IsForDestination { get; init; }
+
+    /// <summary>Whether it is the session its connection authenticated (spec 13.13).</summary>
+    public bool IsAuthentication { get; init; }
+
+    /// <summary>How long that session lasts; none for any other.</summary>
+    public SessionLife? Life { get; init; }
 }
 
 /// <summary>

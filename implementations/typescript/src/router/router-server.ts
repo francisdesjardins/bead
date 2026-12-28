@@ -13,7 +13,12 @@ import { CLOSE_EVENT, CONNECTION_EVENT, MESSAGE_EVENT } from '../transport/const
 import { gaugesOf, mergeGauges } from '../transport/gauges';
 import { createEventMethods } from '../transport/lifecycle';
 import type { ITransportMessage } from '../transport/types';
-import { presentedCredentialOf, uncarriedOf } from '../credentials/call-session';
+import {
+  connectionSessionOf,
+  presentedCredentialOf,
+  isNamedBy,
+  uncarriedOf,
+} from '../credentials/call-session';
 import { CredentialScheme, EnvelopeKind, SERVER_FAILURES } from '../envelope/constants';
 import {
   assertLimitsHoldJwt,
@@ -30,11 +35,19 @@ import { limitsOf } from './limits';
 import { DISPOSED } from './writer';
 import { createCallSignals } from './call-signals';
 import { createTelling, toldOf } from './telling';
+import {
+  accessTokenOf,
+  AUTHENTICATE,
+  PROTOCOL_SERVICE,
+  timeLeftBytesOf,
+} from '../envelope/authenticate';
 import type {
   ICallAddress,
   ICallSession,
+  ICredentialSession,
   IFailure,
   IHandedRequestHeader,
+  IRequestResolverProps,
   ISessionRequest,
   ITransportCarried,
   RouterActivity,
@@ -44,6 +57,7 @@ import {
   CONNECTION_SESSION_ENDED,
   CONNECTION_SESSION_OF,
   DISPOSE_FAILURE,
+  HAS_AUTHENTICATED,
   HAS_SESSION_ENDED,
   SESSION_CAME_IN,
   TELLING,
@@ -52,6 +66,7 @@ import { createCredentialSessions } from '../credentials/credential-sessions';
 import { createNotificationManager } from '../notifications/manager';
 import { createRelay } from './relay';
 import { createSubscriptionPlaces, type ISubscribed } from '../notifications/subscription-places';
+import { createAuthentications } from '../credentials/authentications';
 import type {
   IPacing,
   IPresented,
@@ -250,6 +265,10 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     clock: timing,
     notifications: createNotificationManager({ pacing: options?.pacing }),
     onEnd: (subscriber) => {
+      if (subscriber.identifier === undefined) {
+        authentications.ended(subscriber.connectionHandle);
+      }
+
       return endSession(subscriber, {
         ...SERVER_FAILURES.sessionRequired,
         detail: CREDENTIAL_SESSION_ENDED,
@@ -260,14 +279,17 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     },
   });
   const { notifications } = credentialSessions;
+  // the session each connection authenticated (spec 13.13)
+  const authentications = createAuthentications({ clock: timing });
   // the audience a JWT names to move a session kept here (spec 13.10)
-  const ownAudiences =
-    options?.credentials?.audience === undefined ? [] : [options.credentials.audience];
+  const ownAudiences = options?.credentials?.audiences ?? [];
   // what each call presented, by the session it runs in: ! the very object its resolver and its answer
   // are handed
   const presentedBy = new WeakMap<ICallSession, IPresented>();
   // how many requests that present a credential were taken
   let taken = 0;
+  // ! each authentication's number, drawn as its request opened, by the header its resolver is handed
+  const openings = new WeakMap<IHandedRequestHeader, number>();
   // the request of each paced subscription its resolver subscribed in flight, so one whose queue
   // goes past its bounds before the answer is answered with that failure; gone with the pacing
   const requests = new WeakMap<IPacing, IHandedRequestHeader>();
@@ -309,7 +331,16 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     return series === undefined ? UNCOUNTED : { series };
   };
 
-  // what a subscribing call presented, in a credential's session; nothing in its connection's. A
+  // the `sub` of what a credential Bead resolved claims: its session's data, for one that names its
+  // issuer (spec 13.8, 13.11)
+  const subOf = ({ data, identifier }: ICredentialSession): string | undefined => {
+    const sub = 'issuer' in identifier ? (data as { sub?: unknown }).sub : undefined;
+
+    return typeof sub === 'string' ? sub : undefined;
+  };
+
+  // what a subscribing call presented, in a credential's session; nothing in its connection's, the one
+  // it authenticated among them. A
   // session given to `subscribe` that this router did not resolve counts as taken before any other
   const subscribingOf = (
     session: ICallSession | undefined
@@ -319,12 +350,19 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     }
 
     const { end, identifier } = session;
+    const known = presentedBy.get(session);
+
+    if (known?.by === 'authentication') {
+      return {};
+    }
 
     return {
-      presented: presentedBy.get(session) ?? {
+      presented: known ?? {
+        by: 'elsewhere',
         number: 0,
         ownEnd: end,
         session: { ...session, identifier },
+        sub: 'sub' in identifier ? identifier.sub : undefined,
       },
     };
   };
@@ -343,6 +381,20 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     };
   };
 
+  // the session a connection authenticated, for a call that presents none or its token
+  const authenticatedOf = (
+    connectionHandle: TransportServerConnectionHandle,
+    credential: Parameters<typeof connectionSessionOf>[0]
+  ): ICallSession | undefined => {
+    const presented = authentications.held(connectionHandle);
+
+    return presented !== undefined &&
+      connectionSessionOf(credential, { token: authentications.tokenOf(connectionHandle) }) !==
+        undefined
+      ? presented.session
+      : undefined;
+  };
+
   // the call's session: none and OPAQUE as the options say, handed nothing its transport carried;
   // a JWT or an ELSEWHERE by the router's credentials, to a destination against its relay's
   // audiences, a session kept taking the later end
@@ -357,8 +409,16 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
       credential?.scheme !== CredentialScheme.JWT &&
       credential?.scheme !== CredentialScheme.ELSEWHERE
     ) {
-      const session =
-        sessionCameIn === undefined
+      // ! the protocol's own calls run in no session: a sign-in opens one, whatever ended before it
+      if (header.serviceId === PROTOCOL_SERVICE) {
+        return undefined;
+      }
+
+      // * once its connection authenticated, that session is the connection's, and none once it
+      // ended: one its application sets beside is its own store (spec 13.13)
+      const session = authentications.has(connectionHandle)
+        ? authenticatedOf(connectionHandle, credential)
+        : sessionCameIn === undefined
           ? options?.sessionOf?.({ connectionHandle, header }, signal)
           : sessionCameIn(credential);
 
@@ -406,7 +466,12 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
           return session;
         }
 
-        const presented = credentialSessions.resolved(session, { connectionHandle, number });
+        const presented = credentialSessions.resolved(session, {
+          by: credential.scheme === CredentialScheme.JWT ? 'jwt' : 'elsewhere',
+          connectionHandle,
+          number,
+          sub: subOf(session),
+        });
 
         presentedBy.set(presented.session, presented);
 
@@ -476,7 +541,9 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
         );
       },
       hasSessionEnded: (session) => {
-        return options?.[HAS_SESSION_ENDED]?.(session) === true;
+        return (
+          authentications.hasEnded(session) || options?.[HAS_SESSION_ENDED]?.(session) === true
+        );
       },
       // an answer of a session that ended leaves no subscription: its failure goes right behind
       onAnsweredPastSession: ({ callId, connectionHandle }) => {
@@ -485,7 +552,12 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
         if (ended !== undefined) {
           void endSubscription(
             { ...ended, connectionHandle },
-            { ...SERVER_FAILURES.sessionRequired, detail: CONNECTION_SESSION_ENDED }
+            {
+              ...SERVER_FAILURES.sessionRequired,
+              detail: authentications.has(connectionHandle)
+                ? CREDENTIAL_SESSION_ENDED
+                : CONNECTION_SESSION_ENDED,
+            }
           );
         }
       },
@@ -516,7 +588,15 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
         return transport.send(message, connectionHandle);
       },
       sessionOf,
-      ...(options?.sessionTokenOf === undefined ? {} : { sessionTokenOf: options.sessionTokenOf }),
+      ...(options?.sessionTokenOf === undefined && !credentials.takesAccessTokens
+        ? {}
+        : {
+            sessionTokenOf: (connectionHandle) => {
+              return authentications.has(connectionHandle)
+                ? authentications.tokenOf(connectionHandle)
+                : options?.sessionTokenOf?.(connectionHandle);
+            },
+          }),
       isTellingRefusals: () => {
         return emitter.listenerCount('accessRefused') > 0;
       },
@@ -534,6 +614,114 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     },
     { clock: timing, intake: options?.intake, limits, metrics, telling }
   );
+
+  // * an authentication: its payload's token verified, its session its connection's from then on
+  // (spec 13.13)
+  if (credentials.takesAccessTokens) {
+    core.registerProtocolResolver(
+      Object.assign(
+        async ({
+          connectionHandle,
+          header,
+          payload,
+          signal,
+        }: IRequestResolverProps<TransportServerConnectionHandle>) => {
+          const number = openings.get(header) ?? 0;
+          const call = { connectionHandle, header };
+          const token = accessTokenOf(payload);
+          let refused = 'verifier';
+
+          if (token === undefined) {
+            return core.answerInPlace(
+              { ...SERVER_FAILURES.payloadUndecodable, detail: 'not a bearer token' },
+              call
+            );
+          }
+
+          const session = await credentials.resolveAccessToken(token, {
+            onRefused: (reason) => {
+              refused = reason;
+            },
+            signal,
+          });
+
+          if (signal.aborted) {
+            return undefined;
+          }
+
+          if (session === undefined) {
+            return core.refuseAccess(call, {
+              failure: {
+                ...SERVER_FAILURES.sessionRequired,
+                detail: 'the credential does not hold',
+              },
+              reason: refused,
+            });
+          }
+
+          const presented = {
+            by: 'authentication',
+            number,
+            ownEnd: session.end,
+            session,
+            sub: subOf(session),
+          } as const;
+
+          // ! one connection, one person, for as long as it lasts (spec 13.13)
+          if (!authentications.isOf(connectionHandle, presented)) {
+            return core.refuseAccess(call, {
+              failure: {
+                ...SERVER_FAILURES.accessDenied,
+                detail: 'the connection is authenticated as another',
+              },
+              reason: 'identifier',
+            });
+          }
+
+          // ! a connection its application gave a session keeps it: never two sessions for one connection
+          if (
+            !authentications.has(connectionHandle) &&
+            options?.sessionTokenOf?.(connectionHandle) !== undefined
+          ) {
+            return core.refuseAccess(call, {
+              failure: {
+                ...SERVER_FAILURES.accessDenied,
+                detail: 'the connection has a session its application gave it',
+              },
+              reason: 'session',
+            });
+          }
+
+          presentedBy.set(session, presented);
+          // ! a session past its end, its timer not come yet, ends first with what it holds (spec 13.13)
+          credentialSessions.endPast(connectionHandle);
+
+          const { sub } = authentications.take(presented, connectionHandle);
+
+          // ! one overtaken, whose connection's session ended since, opens none (spec 13.13)
+          if (authentications.held(connectionHandle) !== undefined) {
+            credentialSessions.resolved(session, { ...presented, connectionHandle, sub });
+          }
+
+          const end = authentications.held(connectionHandle)?.ownEnd ?? 0;
+
+          return core.respond(
+            { payload: timeLeftBytesOf(end, Math.floor(timing.Date.now())) },
+            call
+          );
+        },
+        {
+          ...AUTHENTICATE,
+          admit: ({ header }: { header: IHandedRequestHeader }) => {
+            taken += 1;
+            openings.set(header, taken);
+
+            return undefined;
+          },
+        }
+      )
+    );
+  }
 
   // what its disposes threw first, kept for its server, and its listeners still to take off
   const lettingGo = createLettingGo([
@@ -627,10 +815,10 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
   // identifier: each established subscription, and each call waiting, with a failure on its call id;
   // a call still in flight is left to its own answer, so no call is answered twice (spec 13.6)
   const endSession = async (
-    { connectionHandle, identifier }: ISubscriptionPlace,
+    { connectionHandle, ...session }: ISubscriptionPlace,
     failure: IFailure
   ): Promise<void> => {
-    const ending = places.drop({ connectionHandle, identifier }).map(({ callId, series }) => {
+    const ending = places.drop({ connectionHandle, ...session }).map(({ callId, series }) => {
       return endSubscription({ callId, connectionHandle, series }, failure);
     });
 
@@ -677,6 +865,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     // its destinations stay unreachable until each is registered anew, on another connection
     relay.closeConnection(connectionHandle);
     places.clear(connectionHandle);
+    authentications.clear(connectionHandle);
     notifications.clean(connectionHandle);
     core.rejectPending('the connection closed before the answer', connectionHandle);
   };
@@ -834,7 +1023,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
               connectionHandle,
               // read as the filter asks it: one that never does copies nothing
               get session() {
-                return identifier === undefined
+                return identifier === undefined && !authentications.has(connectionHandle)
                   ? sessionFound?.()
                   : credentialSessions.readBy(subscription);
               },
@@ -926,8 +1115,15 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
         return endSession({ connectionHandle }, failure);
       });
     },
+    [HAS_AUTHENTICATED]: (connectionHandle) => {
+      return authentications.has(connectionHandle);
+    },
     endSession: (identifier) => {
       return telling.later(() => {
+        authentications.end((held) => {
+          return isNamedBy(held, identifier);
+        });
+
         return credentialSessions.end(identifier);
       });
     },
@@ -939,6 +1135,10 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
       }
 
       return telling.later(() => {
+        authentications.end(({ session: { identifier } }) => {
+          return 'issuer' in identifier && identifier.issuer === issuer;
+        });
+
         return credentialSessions.endSessionsOf(issuer);
       });
     },

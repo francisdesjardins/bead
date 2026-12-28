@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { expect, test } from '@playwright/test';
+import type { Listened } from '../../runtime/listened';
 import { GenericError, ProgrammerError } from '../errors';
 import { createTestClock, delaysOn, hasRef } from './fixtures';
 import {
@@ -19,11 +20,17 @@ import {
   type SendQueue,
 } from '../server-bounds';
 
+interface ILingeringSocketEvents {
+  close: [];
+  end: [];
+  finish: [];
+}
+
 // helpers
 
 /** A socket as Node's closes one once its answer is written: its destroy armed on its `finish`. */
 const createLingeringSocket = () => {
-  const emitter = new EventEmitter();
+  const emitter: Listened<EventEmitter, ILingeringSocketEvents> = new EventEmitter();
   const socket = Object.assign(emitter, {
     destroyed: 0,
     destroy: () => {

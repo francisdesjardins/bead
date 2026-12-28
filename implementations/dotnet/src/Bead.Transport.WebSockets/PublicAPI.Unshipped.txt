@@ -1,1 +1,2 @@
 #nullable enable
+Bead.Transport.WebSockets.WebSocketTransportClient.IsOpen.get -> bool

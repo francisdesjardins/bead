@@ -467,7 +467,7 @@ export const createBrokerTransportClient = (
           current?.connection?.resume();
         },
 
-        send: ({ credential, data }) => {
+        send: ({ credential, data, isCredential }) => {
           const connection = current?.connection;
 
           if (!client.isOpen() || connection === undefined) {
@@ -490,6 +490,7 @@ export const createBrokerTransportClient = (
           // an empty credential carries none, as an empty field does
           return connection.send(new Uint8Array(bytes), {
             credential: credential === '' ? undefined : credential,
+            isCredential,
           });
         },
 

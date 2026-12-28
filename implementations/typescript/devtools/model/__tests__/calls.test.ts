@@ -199,6 +199,7 @@ test.describe('createCallBook', () => {
 
     expect(book.recordsOf()).toEqual(TRAFFIC);
     expect(book.nameOf({ procedureId: 20, serviceId: 1, source: 1 })).toBe('clock');
+    expect(book.nameOf({ procedureId: 1, serviceId: 0 })).toBe('authenticate');
     expect(book.nameOf({ procedureId: 99, serviceId: 1 })).toBeUndefined();
   });
 

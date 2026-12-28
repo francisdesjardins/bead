@@ -144,6 +144,8 @@ access tokens in a URI query parameter"
 
 ## Decision
 
+A client renews the session of a live connection by the protocol's own procedure ([0064](0064-a-client-authenticates-its-connection-by-the-protocols-own-procedure.md)). A transport credential provider is asked for every connect attempt (spec 15.2).
+
 **A WebSocket upgrade that carries no `Origin` carries one credential, toward its server alone**
 (spec 15.2): its `Authorization`, as it came, whole, its auth-scheme included, its surrounding
 whitespace removed, none when the field is empty or absent — the form 15.5 reads a `POST`'s in. The

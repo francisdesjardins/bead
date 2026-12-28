@@ -1,1 +1,2 @@
 #nullable enable
+Bead.Transport.Http.HttpTransportClient.IsOpen.get -> bool

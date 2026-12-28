@@ -3,6 +3,9 @@
 ACCEPT_TIMEOUT	ACCEPT_TIMEOUT [constant]	-	ACCEPT_TIMEOUT [constant]	same
 AccessRefusal	IAccessRefusal [record]	AccessRefusal [record]	AccessRefusal [record]	same
 AccessRefusalStage	AccessRefusalStage [choice]	AccessRefusalStage [choice]	AccessRefusalStage [choice]	same
+AccessTokenAsk	IAccessTokenAsk [record]	AccessTokenAsk [record]	AccessTokenAsk [record]	same
+AccessTokenProvider	AccessTokenProvider [function type]	-	AccessTokenProvider [record]	rendered: callable (0044)
+AccessTokenVerifier	-	-	AccessTokenVerifier [record]	own: the function's type the Rust side's credentials take, which the other sides write in place (0044)
 ActivityListener	-	-	ActivityListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 AdmissionFailure	AdmissionFailure [record]	AdmissionFailure [record]	-	same
 AdmissionHook	IAdmissionHook [record]	AdmissionHook [record]	AdmissionHook [record]	same

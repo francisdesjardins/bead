@@ -10,7 +10,13 @@ import { readFileSync } from 'node:fs';
 import { CredentialScheme, type EnvelopeKind, type ProtocolCode } from '../constants';
 import { toSessionToken } from '../identifiers';
 import type { IJwtKey, JwtVerdict } from '../../credentials/jwt-verifier';
-import type { Credential, EnvelopeHeader, IReceivedFailure, RouterSide } from '../../router/types';
+import type {
+  Credential,
+  EnvelopeHeader,
+  IReceivedFailure,
+  RouterSide,
+  SessionIdentifier,
+} from '../../router/types';
 
 // interfaces
 
@@ -81,7 +87,7 @@ export interface ICredentialRefusalVector {
   code: number;
   name: string;
   reason: string;
-  scheme: 'ELSEWHERE' | 'JWT' | 'OPAQUE' | number;
+  scheme: 'ELSEWHERE' | 'JWT' | 'NONE' | 'OPAQUE' | number;
   situation:
     | 'another-connections-session'
     | 'end-come'
@@ -90,7 +96,8 @@ export interface ICredentialRefusalVector {
     | 'no-verifier'
     | 'nothing-carried'
     | 'scheme-to-come'
-    | 'verifier-makes-none';
+    | 'verifier-makes-none'
+    | `authentication-${'application-session' | 'as-another' | 'end-come' | 'makes-none' | 'other-audience'}`;
 }
 
 /**
@@ -209,6 +216,17 @@ export interface IConnectTargetRefusalVector {
 }
 
 export interface IVectors {
+  accessTokenClaims: {
+    audiences?: string[];
+    claims: Record<string, unknown>;
+    end?: number;
+    identifier?: Exclude<SessionIdentifier, { id: string }>;
+    name: string;
+    refused?: 'audience';
+    fails?: true;
+  }[];
+  authenticationAnswers: (INamed & { endsIn?: number; refused?: boolean })[];
+  authentications: (INamed & { token: string | null; written?: false })[];
   amqpMessages: IAmqpMessageVector[];
   amqpPublishBounds: IAmqpPublishBoundVector[];
   connectTargetRefusals: IConnectTargetRefusalVector[];

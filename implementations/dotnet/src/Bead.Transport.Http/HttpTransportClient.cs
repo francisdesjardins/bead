@@ -377,6 +377,15 @@ public sealed class HttpTransportClient : IClientTransport<HttpTransportClientCo
         return HostsAndOrigins.IsVisibleField(credential);
     }
 
+    /// <summary>Whether its connection is open.</summary>
+    public bool IsOpen
+    {
+        get
+        {
+            return _readyState == ReadyState.Open;
+        }
+    }
+
     /// <summary>
     /// Whether it is secure, judged from the options of its last connect, never from what its host
     /// resolves to (spec 13.4): <c>https</c>, or a host on the loopback. None before its first connect.

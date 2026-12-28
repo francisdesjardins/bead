@@ -187,7 +187,7 @@ test.describe('writeHeader', () => {
     // each field at its bounds, and past them
     for (const value of [0, -1, 0x10000, 2 ** 31, 2 ** 32 - 1, 2 ** 32, 1.5, Number.NaN]) {
       expect(() => {
-        return writeHeader({ callId: 1, kind: 0x10, procedureId: 1, serviceId: value }, bytes);
+        return writeHeader({ callId: 1, kind: 0x10, procedureId: 2, serviceId: value }, bytes);
       }).toThrow(
         new ProgrammerError(`serviceId is an integer from 1 to 65535, got ${String(value)}`)
       );
@@ -596,7 +596,7 @@ test('refuses to write a header and writes nothing', () => {
       words: 'callId is an integer from 1 to 4294967295, got 0',
     },
     {
-      header: { ...request, serviceId: 0 },
+      header: { ...request, procedureId: 2, serviceId: 0 },
       words: 'serviceId is an integer from 1 to 65535, got 0',
     },
     {

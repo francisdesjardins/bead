@@ -96,6 +96,15 @@ public interface IRouterClientTransport
         }
     }
 
+    /// <summary>Whether its connection is open: a call over one that is not fails as its transport's does, no token asked. True by default.</summary>
+    bool IsOpen
+    {
+        get
+        {
+            return true;
+        }
+    }
+
     /// <summary>
     /// Closes its connection — its server has the router refuse its commands past the calls it
     /// answers and those its resolvers outlive (spec 9.2, step 3) — as
@@ -130,6 +139,9 @@ public sealed record RouterClientOptions
     /// would present it fails before it goes until it is given again, or none is.
     /// </summary>
     public Credential? Credential { get; init; }
+
+    /// <summary>Gives the access token its connection authenticates with (spec 13.14); none, and it stays anonymous.</summary>
+    public Func<AccessTokenAsk, ValueTask<string?>>? AccessToken { get; init; }
 
     /// <summary>
     /// What it resolves a command's <see cref="CredentialScheme.Jwt"/> and
@@ -213,6 +225,9 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
     // the session the server announced last, boxed, so a read from any thread sees it whole
     private volatile object? _sessionToken;
 
+    // what authenticates its connection; none without an access token
+    private readonly Authenticating? _authenticating;
+
     // what resolves a command's JWT and ELSEWHERE, from its credentials
     private readonly CredentialResolver _resolver;
 
@@ -264,6 +279,57 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
         // * what a key set's deadline does goes on the router's scheduler, as its other timers' work
         _resolver = new CredentialResolver(options?.Credentials, (_core.Timing, _core.Post));
         Credential = options?.Credential;
+
+        if (options?.AccessToken is { } accessToken)
+        {
+            if (options.Credential is not null)
+            {
+                throw new ArgumentException("a client is given an AccessToken or a default credential, never both", nameof(options));
+            }
+
+            // the series its authentications count into, declared before any goes
+            var series = _metrics is { } metrics ? new ProcedureSeries(metrics.DeclareRequester(Authentication.Procedure)) : null;
+
+            _authenticating = new Authenticating(accessToken, new Authenticating.Host
+            {
+                Clock = _core.Timing,
+                Post = _core.Post,
+                Report = (reason) =>
+                {
+                    ListenerGuard.TellError(Error, reason);
+                },
+                Lose = () =>
+                {
+                    // ! nothing runs in the session it leaves from this turn on, whenever its close is told
+                    _authenticating?.Closed("the connection closed before the answer");
+                    _sessionToken = null;
+                    _core.RejectPending("the connection closed before the answer");
+                    DropNotifications();
+                    _ = Reporting(Transport.CloseConnection(new TransportClientDisconnectOptions { IsClean = false }));
+                },
+                Refusal = (detail, cause) =>
+                {
+                    return new FailureException(
+                        Failure.OfProtocol(ProtocolCode.ServiceUnknown, detail),
+                        new FailureException.Raised(FailureOrigin.Local, RouterSide.Client),
+                        new FailureExceptionOptions { Cause = cause });
+                },
+                IsServers = IsServers,
+                Request = async (payload, signal) =>
+                {
+                    var answered = await _core.Request(payload, new CoreRequest
+                    {
+                        ConnectionHandle = ServerConnectionHandle,
+                        Options = new ResolvedRequestOptions { Timeout = Timeout.InfiniteTimeSpan, CancellationToken = signal },
+                        Procedure = Authentication.Procedure,
+                        Series = series,
+                    });
+
+                    return answered.Payload;
+                },
+            });
+        }
+
         _lettingGo = new LettingGo(
             () =>
             {
@@ -631,6 +697,14 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
         }, request.Options.CancellationToken);
     }
 
+    private const string InClear = "its transport leaves the machine in the clear, which a bearer credential never crosses";
+
+    // its server's own refusal, never a destination's behind a relay
+    private static bool IsServers(Exception reason, ProtocolCode code)
+    {
+        return reason is FailureException { Origin: not FailureOrigin.Local, Relays: 0, Scope: FailureScope.Protocol } failure && failure.Code == (ushort)code;
+    }
+
     // a request, in its turn: the credential it presents, as it is then, and the notification it
     // binds, which it reads there
     private Task<RouterResult> RequestOnLoop(ReadOnlyMemory<byte> payload, RouterRequest request)
@@ -647,7 +721,17 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             }
         }
 
-        var options = byDefault is null ? request.Options : request.Options with { Credential = byDefault };
+        // ! presents its connection's session, so that it runs in no other, whatever ended meanwhile
+        var authenticating = request.Options.Credential is null ? _authenticating : null;
+        var isAuthenticated = authenticating is not null;
+        var waits = authenticating is { Presents: null } && request.Refusal is null && Transport.IsOpen;
+        var isInClear = waits && !Transport.IsSecure;
+        var options = authenticating is { Presents: true }
+            ? request.Options with { Credential = Bead.Credential.Opaque() }
+            : byDefault is null ? request.Options : request.Options with { Credential = byDefault };
+
+        // the session it presents, should it present one
+        var presents = new SessionPresented { Token = _sessionToken };
         var core = new CoreRequest
         {
             ConnectionHandle = ServerConnectionHandle,
@@ -661,12 +745,25 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             // none, in silence; the call fails before it goes, counted once it starts, withdrawing
             // nothing, until one is given again (spec/debugging.md 9.3). A value its requester's
             // rules refused comes first: it was judged before the call came
-            Refusal = request.Refusal ?? (isWithdrawn ? Failure.OfProtocol(ProtocolCode.SessionRequired, "the default credential was withdrawn") : null),
+            Refusal = request.Refusal ?? (isInClear ? Failure.OfProtocol(ProtocolCode.DestinationUnreachable, InClear) : isWithdrawn ? Failure.OfProtocol(ProtocolCode.SessionRequired, "the default credential was withdrawn") : null),
+
+            // a call that gives no credential waits for its connection to authenticate (spec 13.14)
+            Ready = waits && !isInClear && authenticating is not null
+                ? async (timeout) =>
+                {
+                    await authenticating.Ready(timeout, request.Options.CancellationToken);
+                    presents.Token = _sessionToken;
+
+                    return authenticating.Presents is false ? null : Bead.Credential.Opaque();
+                }
+            : null,
         };
 
         if (request.Subscribes is not { } subscribes)
         {
-            return Withdrawing(_core.Request(payload, core), byDefault);
+            var going = _core.Request(payload, core);
+
+            return Withdrawing(isAuthenticated ? Ending(going, presents) : going, byDefault);
         }
 
         // only the notification held for the procedure is bound, or its notifications would reach
@@ -679,7 +776,30 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
                 byDefault);
         }
 
-        return Withdrawing(Subscribing(payload, (core, subscribes)), byDefault);
+        var subscribing = Subscribing(payload, (core, subscribes));
+
+        return Withdrawing(isAuthenticated ? Ending(subscribing, presents) : subscribing, byDefault);
+    }
+
+    private sealed class SessionPresented
+    {
+        public object? Token { get; set; }
+    }
+
+    // its server refused the session a call presented: the next authenticates first. ! Only that one:
+    // a refusal that comes once another was announced ends nothing
+    private async Task<RouterResult> Ending(Task<RouterResult> call, SessionPresented presents)
+    {
+        try
+        {
+            return await call;
+        }
+        catch (FailureException refused) when (IsServers(refused, ProtocolCode.SessionRequired) && Equals(presents.Token, _sessionToken))
+        {
+            _authenticating?.Ended();
+
+            throw;
+        }
     }
 
     // a call that presented the default, answered SESSION_REQUIRED whatever relays it crossed,
@@ -772,6 +892,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             {
                 _core.DisposeOnLoop(() =>
                 {
+                    _authenticating?.Closed(RouterCore.Disposed);
                     _sessionToken = null;
                     DropNotifications();
                 });
@@ -1086,6 +1207,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
     {
         _core.Post(() =>
         {
+            _authenticating?.Closed(reason);
             _sessionToken = null;
         });
         _core.RejectPending(reason);
@@ -1207,6 +1329,11 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             if (announced is { } credential)
             {
                 client._sessionToken = credential.SessionToken is { } token ? token : null;
+
+                if (client._sessionToken is null)
+                {
+                    client._authenticating?.Ended();
+                }
             }
         }
 

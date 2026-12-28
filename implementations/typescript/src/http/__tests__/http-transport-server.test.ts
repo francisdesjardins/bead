@@ -2,13 +2,11 @@ import { EventEmitter, once } from 'node:events';
 import {
   createServer,
   type IncomingHttpHeaders,
-  IncomingMessage,
+  ClientRequest,
+  type IncomingMessage,
   type ServerResponse,
 } from 'node:http';
 import {
-  type ClientHttp2Session,
-  type ClientHttp2Stream,
-  connect as connectHTTP2,
   constants as http2Constants,
   createSecureServer,
   createServer as createHTTP2Server,
@@ -17,7 +15,6 @@ import { Agent, request as requestHTTPS } from 'node:https';
 import { connect as connectTcp, type Socket } from 'node:net';
 import type { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { connect as connectTLS } from 'node:tls';
 import { gzipSync } from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import { WebSocketServer } from 'ws';
@@ -82,6 +79,7 @@ import { createFakeHTTPServer } from './fake-http-server';
 import { NO_HOST_FORMS } from '../../screening/__tests__/no-host-forms';
 import {
   bodyOctetsOf,
+  connectTestTLS,
   HEADERS_NEVER_WHOLE,
   idleEndsOverHTTP2,
   PING,
@@ -94,6 +92,8 @@ import {
 import { createSlowRelay } from './slow-relay';
 import { TLS_FIXTURE } from '../../net/__tests__/tls-fixture';
 import {
+  type HTTP2TestSession,
+  connectHTTP2,
   BEARER,
   PAGE,
   batchOf,
@@ -1881,10 +1881,7 @@ const postHTTPS = (
  * How the server ends a `POST` over HTTP/2 of `headers`: its status and its `bead-refusal`, or the
  * code its stream was reset with, nothing written.
  */
-const answerOverHTTP2 = (
-  session: ClientHttp2Session,
-  headers: Record<string, string | string[]>
-) => {
+const answerOverHTTP2 = (session: HTTP2TestSession, headers: Record<string, string | string[]>) => {
   return new Promise<[number | undefined, unknown] | number>((resolve) => {
     const stream = session.request({
       ':method': 'POST',
@@ -1907,7 +1904,7 @@ const answerOverHTTP2 = (
 };
 
 /** The code the server reset a `POST` over HTTP/2 of `headers` with; none when it answered it. */
-const resetOf = async (session: ClientHttp2Session, headers: Record<string, string>) => {
+const resetOf = async (session: HTTP2TestSession, headers: Record<string, string>) => {
   const answer = await answerOverHTTP2(session, headers);
 
   return typeof answer === 'number' ? answer : undefined;
@@ -1917,7 +1914,7 @@ const resetOf = async (session: ClientHttp2Session, headers: Record<string, stri
  * How the server meets a `POST` over HTTP/2 of `headers` whose body never comes, its HEADERS alone
  * with no END_STREAM: its status and its `bead-refusal`, or the code its stream was reset with.
  */
-const openAnswerOverHTTP2 = (session: ClientHttp2Session, headers: Record<string, string>) => {
+const openAnswerOverHTTP2 = (session: HTTP2TestSession, headers: Record<string, string>) => {
   return new Promise<[number | undefined, unknown] | number>((resolve) => {
     const stream = session.request(
       { ':method': 'POST', ':path': '/bead', 'content-type': BEAD_MEDIA_TYPE, ...headers },
@@ -1938,7 +1935,7 @@ const openAnswerOverHTTP2 = (session: ClientHttp2Session, headers: Record<string
 
 /** A connection drawn over HTTP/2 on `session`: its token. */
 const drawnOverHTTP2 = async (
-  session: ClientHttp2Session,
+  session: HTTP2TestSession,
   fields: Record<string, string> = {}
 ): Promise<string> => {
   const drawing = session.request({
@@ -1966,7 +1963,7 @@ const drawnOverHTTP2 = async (
  * head came: its stream, and its body once it ends.
  */
 const askedOverHTTP2 = async (
-  session: ClientHttp2Session,
+  session: HTTP2TestSession,
   { callId, token }: { callId: number; token: string }
 ) => {
   const request = envelopeOf(ENVELOPE_KINDS.REQUEST, { callId });
@@ -2545,13 +2542,15 @@ test.describe('createHTTPTransportServer, over TLS', () => {
           session?.request({ ':method': 'POST', ':path': '/bead', ...fields }) ??
           requestHTTPS(`${url}/bead`, { agent, headers: fields, method: 'POST' });
         const answered = new Promise<{ fields: IncomingHttpHeaders; from: Readable }>((resolve) => {
-          asking.once('response', (response: IncomingHttpHeaders | IncomingMessage) => {
-            resolve(
-              response instanceof IncomingMessage
-                ? { fields: response.headers, from: response }
-                : { fields: response, from: asking as ClientHttp2Stream }
-            );
-          });
+          if (asking instanceof ClientRequest) {
+            asking.once('response', (response) => {
+              resolve({ fields: response.headers, from: response });
+            });
+          } else {
+            asking.once('response', (headers) => {
+              resolve({ fields: headers, from: asking });
+            });
+          }
         });
 
         asking.on('error', () => {});
@@ -3616,7 +3615,7 @@ test.describe('createHTTPTransportServer, over TLS', () => {
     });
     const { port } = await server.start({ address: host, findOpenPort: true });
     const session = connectHTTP2(`https://${host}:${String(port)}`, { ca: TLS_FIXTURE.cert });
-    const sessionClosed = new Promise((resolve) => {
+    const sessionClosed = new Promise<void>((resolve) => {
       session.once('close', resolve);
     });
 
@@ -4368,7 +4367,7 @@ test.describe('createHTTPTransportServer, its edges', () => {
     await using started = await startSecure();
     const drawn = await postHTTPS(started.port, { headers: { [LISTEN_HEADER]: '?1' } });
     const connectionToken = String(drawn.headers[CONNECTION_TOKEN_HEADER] ?? '');
-    const socket = connectTLS({
+    const socket = connectTestTLS({
       ALPNProtocols: ['http/1.1'],
       ca: TLS_FIXTURE.cert,
       host,
@@ -7328,7 +7327,7 @@ test.describe("createHTTPTransportServer, on a request's Expect", () => {
   };
 
   /** The token of a connection drawn over HTTP/2. */
-  const drawnOverHTTP2 = async (session: ClientHttp2Session): Promise<string> => {
+  const drawnOverHTTP2 = async (session: HTTP2TestSession): Promise<string> => {
     const stream = session.request({
       ':method': 'POST',
       ':path': '/bead',
@@ -7337,7 +7336,7 @@ test.describe("createHTTPTransportServer, on a request's Expect", () => {
     });
     const [headers] = (await Promise.all([
       once(stream, 'response'),
-      new Promise((resolve) => {
+      new Promise<void>((resolve) => {
         stream.on('data', () => {});
         stream.once('close', resolve);
         stream.end();
@@ -7351,7 +7350,7 @@ test.describe("createHTTPTransportServer, on a request's Expect", () => {
    * An exchange over HTTP/2 that expects 100, its body withheld: each status heard in order, 100 for
    * a `continue`, and its stream's code once it closed.
    */
-  const expectingOverHTTP2 = (session: ClientHttp2Session, headers: Record<string, string>) => {
+  const expectingOverHTTP2 = (session: HTTP2TestSession, headers: Record<string, string>) => {
     const heard: string[] = [];
     const stream = session.request({
       ':method': 'POST',

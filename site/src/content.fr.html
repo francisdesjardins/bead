@@ -1462,6 +1462,11 @@
 
 <section id="sessions" data-toc="Les sessions">
   <h2 id="sessions-h">Les sessions</h2>
+  <p>
+    Un client peut authentifier sa connexion avec un jeton d'accès de son fournisseur d'identité.
+    Le serveur le vérifie, ouvre la session de la connexion et dit au client combien de temps
+    elle dure. Le client renouvelle la session avant sa fin, sur la même connexion (spec 13.13 et 13.14).
+  </p>
   <p class="gist">
     Une session est ce dans quoi un appel tourne : un identifiant, des données que l'admission et
     la procédure lisent, et une fin. Chaque appel tourne dans la session où son justificatif le

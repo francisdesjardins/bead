@@ -210,7 +210,7 @@ test('plays every limit case but those a row of the support matrix excuses this 
 
       await using transport = createMemoryTransportServer();
       using router = createRouterServer(transport, {
-        credentials: { audience: AUDIENCE, keys: [KEY] },
+        credentials: { audiences: [AUDIENCE], keys: [KEY] },
         limits,
       });
 

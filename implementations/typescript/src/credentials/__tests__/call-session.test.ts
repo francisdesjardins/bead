@@ -335,21 +335,19 @@ test.describe('uncarriedOf', () => {
 });
 
 test.describe('sessionKeyOf', () => {
-  test("keys a session by its scheme, its claim and its values: one sub under two issuers, sid and sub, and the connection's session apart", () => {
+  test("keys a session by its claim and its values: one sub under two issuers, sid and sub, and the connection's session apart", () => {
     const keys = [
       sessionKeyOf(undefined),
-      sessionKeyOf({ issuer: 'https://a.example', scheme: CredentialScheme.JWT, sub: 'grace' }),
-      sessionKeyOf({ issuer: 'https://b.example', scheme: CredentialScheme.JWT, sub: 'grace' }),
-      sessionKeyOf({ issuer: 'https://a.example', scheme: CredentialScheme.JWT, sid: 'grace' }),
-      sessionKeyOf({ id: 'grace', scheme: CredentialScheme.ELSEWHERE }),
-      sessionKeyOf({ issuer: 'https://a.example', scheme: CredentialScheme.JWT, sub: 'Grace' }),
-      sessionKeyOf({ id: 'é', scheme: CredentialScheme.ELSEWHERE }),
-      sessionKeyOf({ id: 'é', scheme: CredentialScheme.ELSEWHERE }),
+      sessionKeyOf({ issuer: 'https://a.example', sub: 'grace' }),
+      sessionKeyOf({ issuer: 'https://b.example', sub: 'grace' }),
+      sessionKeyOf({ issuer: 'https://a.example', sid: 'grace' }),
+      sessionKeyOf({ id: 'grace' }),
+      sessionKeyOf({ issuer: 'https://a.example', sub: 'Grace' }),
+      sessionKeyOf({ id: 'é' }),
+      sessionKeyOf({ id: 'é' }),
     ];
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(
-      sessionKeyOf({ issuer: 'https://a.example', scheme: CredentialScheme.JWT, sub: 'grace' })
-    ).toBe(keys[1]);
+    expect(sessionKeyOf({ issuer: 'https://a.example', sub: 'grace' })).toBe(keys[1]);
   });
 });

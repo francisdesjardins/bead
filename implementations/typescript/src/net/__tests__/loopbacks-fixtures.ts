@@ -12,6 +12,8 @@ import { connect, createServer as createTcpServer, type AddressInfo, type Socket
 import { getGlobalDispatcher, ProxyAgent, setGlobalDispatcher } from 'undici';
 import type { ITransportServer } from '../../transport/server-types';
 
+import type { Listened } from '../../runtime/listened';
+
 // interfaces
 
 // an address `dns.lookup` answers with, when it is asked for all of them
@@ -42,6 +44,15 @@ export interface IHeard {
   readonly host: string | undefined;
   readonly line: string;
 }
+
+interface ITestTcpSocketEvents {
+  close: [hadError: boolean];
+  data: [chunk: Buffer];
+  end: [];
+  error: [error: Error];
+}
+
+export type TestTcpSocket = Listened<Socket, ITestTcpSocketEvents>;
 
 // constants
 
@@ -328,7 +339,7 @@ export const startHeard = async (
     reply.end();
   });
 
-  server.on('upgrade', (request: IncomingMessage, socket: Socket) => {
+  server.on('upgrade', (request, socket) => {
     noted(request);
     socket.end('HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n');
   });

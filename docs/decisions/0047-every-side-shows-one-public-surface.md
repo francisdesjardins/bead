@@ -48,6 +48,8 @@ inside.
 
 ## Decision
 
+An access-token provider and verifier share their names and their options across the sides. The payload belongs to the envelope's modules, and the ask and the session belong to the credential modules.
+
 **The surface is one.** A name on one side is the same name on every other, in its language's
 case, and any language that can carry the protocol whole mirrors the surface almost name for name;
 each language's own mapping of terms is its implementation's record, as

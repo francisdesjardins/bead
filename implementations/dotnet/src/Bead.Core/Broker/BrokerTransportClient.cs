@@ -202,6 +202,15 @@ public sealed class BrokerTransportClient : IClientTransport<BrokerTransportClie
         }
     }
 
+    /// <summary>Whether its connection is open.</summary>
+    public bool IsOpen
+    {
+        get
+        {
+            return _readyState == ReadyState.Open;
+        }
+    }
+
     /// <summary>Whether it is secure: its own leg, and its server's as its ACCEPT said, read per call (spec 15.22).</summary>
     public bool IsSecure
     {
@@ -346,7 +355,7 @@ public sealed class BrokerTransportClient : IClientTransport<BrokerTransportClie
         }
 
         // * copied as it is sent: the sender's buffer stays its own
-        var copy = new TransportMessage(message.Bytes.ToArray(), false) { Credential = message.Credential };
+        var copy = new TransportMessage(message.Bytes.ToArray(), false) { Credential = message.Credential, IsCredential = message.IsCredential };
 
         _participant.Scheduler.Post(() =>
         {

@@ -1634,8 +1634,8 @@ impl ParticipantState {
     /// Sends an envelope in DATA parcels: whole where it fits the smaller of its peer's bound and
     /// what its adapter publishes to its peer's inbox, in parts otherwise, each as large as that
     /// bound lets it but the last, the credential on the first (spec 15.20); each held to what may
-    /// wait for its broker. The part that carries a credential lives in its broker twice its
-    /// heartbeat, none when its heartbeat is never (spec 15.22).
+    /// wait for its broker. The part that carries a credential, and each of an envelope whose
+    /// payload holds one, lives in its broker twice its heartbeat, none when its heartbeat is never (spec 15.22).
     pub(crate) fn send_on(&mut self, pair: Pair, message: &TransportMessage) {
         let Some(peer) = self
             .connections
@@ -1664,7 +1664,17 @@ impl ParticipantState {
             data.flags = Some(if is_more { flags::MORE } else { 0 });
             data.credential = if carries { credential.clone() } else { None };
             data.carried = Some(part);
-            self.publish_on(pair, (data, if carries { life } else { None }));
+            self.publish_on(
+                pair,
+                (
+                    data,
+                    if carries || message.is_credential {
+                        life
+                    } else {
+                        None
+                    },
+                ),
+            );
         }
     }
 

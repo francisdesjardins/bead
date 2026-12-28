@@ -80,6 +80,8 @@ write one namespace (CS0101, CS0433).
 
 ## Decision
 
+A transport that takes a list of procedures always passes service 0 to the router. The router declares `authenticate` when given an access-token verifier.
+
 **A server's transport takes the procedures it is given** (spec 9.11). Every server transport takes
 `procedures`, a list of addresses, a service id and a procedure id each: absent, it takes every
 procedure; empty, none. A broker's server transport also takes `proceduresByName`, a name it serves

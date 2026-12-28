@@ -267,8 +267,8 @@ refuse 0 with `ENVELOPE_MALFORMED`. An answer names its call alone, and carries 
 4.6. `TRANSFER`: the total of a payload sent in parts, which the envelope's own payload starts.
 Section 12 states the rest.
 
-4.7. A procedure id is never 0: a reader MUST refuse it with `ENVELOPE_MALFORMED`. A service id of 0
-is read, and refused by routing as `SERVICE_UNKNOWN`.
+4.7. A procedure id is never 0: a reader MUST refuse it with `ENVELOPE_MALFORMED`. A service id of
+0, the protocol's own (section 16.3), is read, and routed as any other.
 
 4.8. `SUBSCRIPTION` says the request opens a subscription. `PACED` on a request asks for its
 notifications at the client's pace, and MUST come with `SUBSCRIPTION`: a reader MUST refuse it alone
@@ -276,10 +276,11 @@ with `ENVELOPE_MALFORMED`. `PACED` on a credit says it counts notifications, not
 
 4.9. `MORE` on a chunk says more chunks follow it; without it, the chunk is the last.
 
-4.10. A writer MUST NOT write what a reader refuses: no call id, destination id, service id or
-procedure id of 0, no flag a kind does not take, no credential of a scheme its kind does not take —
-`NONE` on a request, any but `OPAQUE` and `NONE` on an answer — nor of a length not its scheme's, no
-`OPAQUE` of 16 zero bytes, and no header past 1,020 bytes.
+4.10. A writer MUST NOT write what a reader refuses: no call id, destination id or procedure id of
+0, no service id of 0 but with a procedure section 16.3 defines, no flag a kind does not take, no
+credential of a scheme its kind does not take — `NONE` on a request, any but `OPAQUE` and `NONE` on
+an answer — nor of a length not its scheme's, no `OPAQUE` of 16 zero bytes, and no header past 1,020
+bytes.
 
 ## 5. Reading an envelope
 
@@ -474,7 +475,8 @@ call before it goes, with `CAPACITY_EXCEEDED`. So does a requester whose calls w
 connection number `maximumAnsweringCalls` (section 12.2), drawing no call id, as an HTTP/2 endpoint
 never passes the streams its peer lets it open
 ([RFC 9113 §5.1.2](https://www.rfc-editor.org/rfc/rfc9113#section-5.1.2)): a call that waits counts
-from the turn it goes until its answer is wholly received, it is cancelled, or its connection
+from the turn it goes, or from the turn it is made where it waits for its connection to authenticate
+(section 13.14, item 2), until its answer is wholly received, it is cancelled, or its connection
 closes, a subscription once answered not among them. What this section says of a side receiving a
 request holds for a client receiving a command alike.
 
@@ -536,12 +538,13 @@ first that applies:
       nothing failed, and its requester withdraws nothing (section 8.2);
    3. its admission, synchronous, on the call's session: answered with the admission's failure —
       `SESSION_REQUIRED`, `ACCESS_DENIED`, or another of the admission's block; `PROCEDURE_FAILED`
-      when the admission itself fails. An admission never answers `SESSION_REQUIRED` to a call that
-      presented a credential: the receiver answers its `SESSION_REQUIRED` to such a call with
-      `ACCESS_DENIED`, since the credential may hold and its requester would withdraw it.
-      `SESSION_REQUIRED` stays for a credential that does not resolve, at the second step, and for
-      a call that presented none, as an invalid token is answered 401 and a token short of its
-      scope 403 ([RFC 6750 §3.1](https://www.rfc-editor.org/rfc/rfc6750#section-3.1)).
+      when the admission itself fails. Neither an admission nor a resolver answers
+      `SESSION_REQUIRED` to a call that presented a credential: the receiver answers theirs to such
+      a call with `ACCESS_DENIED`, its detail kept, since the credential may hold and its requester
+      would withdraw it. The refusal of a destination behind a relay goes on as it came (section
+      14.5). `SESSION_REQUIRED` stays for a credential that does not resolve, at the second step,
+      and for a call that presented none, as an invalid token is answered 401 and a token short of
+      its scope 403 ([RFC 6750 §3.1](https://www.rfc-editor.org/rfc/rfc6750#section-3.1)).
 7. A subscription opened on a connection that carries nothing back: `SUBSCRIPTION_UNSUPPORTED`.
 8. A payload, or the total a transfer declares, past the procedure's limit or the receiver's:
    `PAYLOAD_TOO_LARGE`. A transfer the receiver takes none of: the same.
@@ -616,24 +619,24 @@ on it whose call ended before is told by its call's signal as well, and the conn
 of section 9.2's step 3 end with it. What a verifier settles to then is dropped in silence
 (section 10.2).
 
-9.11. A server's transport MAY take only the procedures its application names, by their
-addresses — a service id and a procedure id each (section 16.7) — so that a connection it draws
-reaches no other, as an origin server that hides a resource answers 404
-([RFC 9110 §15.5.4](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.4)). A service is known
-on such a connection when its side registered a resolver of it whose address the transport
-takes; a request that names no destination reaches only those resolvers, and any other is
-answered at step 5 of section 9.2 as one to no resolver: `SERVICE_UNKNOWN` for a service not
-known there, `PROCEDURE_UNKNOWN` otherwise, with the detail that step gives, so that nothing of
-the answer tells a procedure left out from one absent, nor a service whose every procedure is
-left out from one absent. Such a request takes its place among the calls its connection has
-answered (step 3), and nothing of it is read past its header: its credential is not resolved,
-its admission not asked, its transfer given no credit, its payload not read, and the subscription
-it would open is not opened. A transport given no list takes every procedure; one given an
-empty list takes none. A transport over a broker MAY take its procedures per name it serves
-(section 15.16), each connection what the name its OPEN reached takes (section 15.18). A request
-that names a destination is its relay's (section 14.3), whatever its connection's transport
-takes. What a transport takes is no access: it grants none, withdraws no session, and each
-procedure it takes keeps its own admission (step 6).
+9.11. A server's transport MAY take only the procedures its application names, by their addresses —
+a service id and a procedure id each (section 16.7) — so that a connection it draws reaches no
+other, as an origin server that hides a resource answers 404
+([RFC 9110 §15.5.4](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.4)). A service is known on
+such a connection when its side registered a resolver of it whose address the transport takes; a
+request that names no destination reaches only those resolvers, and any other is answered at step 5
+of section 9.2 as one to no resolver: `SERVICE_UNKNOWN` for a service not known there,
+`PROCEDURE_UNKNOWN` otherwise, with the detail that step gives, so that nothing of the answer tells
+a procedure left out from one absent, nor a service whose every procedure is left out from one
+absent. Such a request takes its place among the calls its connection has answered (step 3), and
+nothing of it is read past its header: its credential is not resolved, its admission not asked, its
+transfer given no credit, its payload not read, and the subscription it would open is not opened. A
+transport given no list takes every procedure; one given an empty list takes none. A transport over
+a broker MAY take its procedures per name it serves (section 15.16), each connection what the name
+its OPEN reached takes (section 15.18). A request that names a destination is its relay's (section
+14.3), whatever its connection's transport takes. Service 0 is on no list: its procedures are the
+protocol's (section 16.3), and every transport takes them. What a transport takes is no access: it
+grants none, withdraws no session, and each procedure it takes keeps its own admission (step 6).
 
 9.12. A side MUST refuse, as a server's transport is built, an address outside section 16.2's
 ranges or of service 0 (section 16.3) among the procedures it takes, as section 16.10 refuses a
@@ -931,45 +934,52 @@ _Conversations: `spec/conversations.json`._
 
 13.1. A session is what a call runs in, and comes in two kinds. A _connection's session_ belongs to
 a server's connection: a request opens one — a procedure that checks credentials, say — and the
-server keeps it with what it needs: its token, its data, and its timeouts, and announces it
-(section 13.3). A _credential's session_ is what a verifier makes of a credential a request
-presents, `JWT` or `ELSEWHERE`: its identifier, its data and its end, never announced. A call runs
-in the session its credential resolves to (section 9.2, step 6), its _call's session_: a call
-presenting none, in its connection's session, in none when the connection has none; one presenting
-`OPAQUE`, in its connection's session, whose token it carries; one presenting `JWT` or `ELSEWHERE`,
-in a credential's, with its own credential's data. Its admission reads that session, and its
-resolver receives it, never a bearer credential it came with — what its transport carried, or a
-`JWT`'s token, of which its header says the scheme alone — which its side verifies (sections 13.8,
-13.11) and a relay forwards to leg B (section 14.2).
+server keeps it with what it needs: its token, its data, and its timeouts, and announces it (section
+13.3). A _credential's session_ is what a verifier makes of a credential a request presents, `JWT`
+or `ELSEWHERE`: its identifier, its data and its end, never announced. A connection that
+authenticates has for its session the one its access token resolves to, the connection's from then
+on: announced under a token of its own, with an identifier, data and an end, and bounding what any
+connection's session bounds (section 13.13). A call runs in the session its credential resolves to
+(section 9.2, step 6), its _call's session_: a call presenting none, in its connection's session, in
+none when the connection has none; one presenting `OPAQUE`, in its connection's session, whose token
+it carries; one presenting `JWT` or `ELSEWHERE`, in a credential's, with its own credential's data.
+Its admission reads that session, and its resolver receives it, never a bearer credential it came
+with — what its transport carried, or a `JWT`'s token, of which its header says the scheme alone —
+which its side verifies (sections 13.8, 13.11) and a relay forwards to leg B (section 14.2).
 
 13.2. A connection's session's token is 16 bytes, drawn from a cryptographic source, never all
 zero, and held by no other connection.
 
 13.3. A server announces a connection's session on the next answer — a result or a failure — that
 goes out after it changed, in its `CREDENTIAL` block: `OPAQUE`, its token, once it opened or was
-drawn anew; `NONE` once it ended. An answer announces no other scheme, and one that announces
-nothing carries no `CREDENTIAL` block. An answer that did not go out announced nothing.
+drawn anew; `NONE` once it ended. The answer that gives an authentication its time left announces
+its connection's session whether it changed or not (section 13.13, item 4): over HTTP an older
+answer's `NONE` may come after it (section 15.5), and its client would then count a session whose
+token it does not know. An answer announces no other scheme, and one that announces nothing carries
+no `CREDENTIAL` block. An answer that did not go out announced nothing.
 
 13.4. A client learns its connection's session from the answers, and presents it, `OPAQUE`, only on
-a call that asks for it, never by default: that call is bound to the session the client knows, so a
-call made in a session that ended, or that was opened anew under a new token, is refused rather than
-run in whatever session the connection holds. A call that asks for its session, `OPAQUE`, while the
-client knows none fails before it goes, with `SESSION_REQUIRED`, and withdraws nothing. A client MAY
-be given a credential to present by default: a `JWT`, or an `ELSEWHERE` with what its transport
-carries beside each request (section 15.1). Every call presents it but one that gives its own, or
-none: a call may present none, whatever the default. A default is withdrawn once a call that
-presented it is refused `SESSION_REQUIRED`, whatever relays the refusal crossed: from then on, until
-its application gives it a default again, or none, the client fails before it goes each call that
-would present it, with `SESSION_REQUIRED`, and withdraws nothing, as it fails a call that asks for a
-session it does not know; and it tells its application, by the credential's scheme alone. A call
-that presents its own credential, or none, goes: a call that needs no identity presents none, given,
-and so does the call that renews it. A refusal withdraws the default only while it is still the
-credential its call presented, the same scheme and the same bytes: a default given other bytes since
-is kept, and one set again to the same bytes is withdrawn with it; and a failure that ends a
-subscription its server had answered (section 13.6) withdraws nothing, even one that comes before
-that answer (section 15.9), since a session the application ended leaves a credential that may still
-hold. A client receiving a command resolves its credential as a server does (section 9.2, step 6),
-the session it learned standing for its connection's.
+a call that asks for it, never by default, unless it authenticates its connections (section 13.14):
+that call is bound to the session the client knows, so a call made in a session that ended, or that
+was opened anew under a new token, is refused rather than run in whatever session the connection
+holds. A call that asks for its session, `OPAQUE`, while the client knows none fails before it goes,
+with `SESSION_REQUIRED`, and withdraws nothing. A client MAY be given a credential to present by
+default: a `JWT`, or an `ELSEWHERE` with what its transport carries beside each request (section
+15.1), or, in its place and never beside it, a function that gives its access token (section 13.14).
+Every call presents its default but one that gives its own, or none: a call may present none,
+whatever the default. A default is withdrawn once a call that presented it is refused
+`SESSION_REQUIRED`, whatever relays the refusal crossed: from then on, until its application gives
+it a default again, or none, the client fails before it goes each call that would present it, with
+`SESSION_REQUIRED`, and withdraws nothing, as it fails a call that asks for a session it does not
+know; and it tells its application, by the credential's scheme alone. A call that presents its own
+credential, or none, goes: a call that needs no identity presents none, given, and so does the call
+that renews it. A refusal withdraws the default only while it is still the credential its call
+presented, the same scheme and the same bytes: a default given other bytes since is kept, and one
+set again to the same bytes is withdrawn with it; and a failure that ends a subscription its server
+had answered (section 13.6) withdraws nothing, even one that comes before that answer (section
+15.9), since a session the application ended leaves a credential that may still hold. A client
+receiving a command resolves its credential as a server does (section 9.2, step 6), the session it
+learned standing for its connection's.
 
 A call presents none, `NONE`, `OPAQUE`, a `JWT` with its token, or an `ELSEWHERE` with what its
 transport is to carry beside it. Any other — an `ELSEWHERE` that gives nothing to carry, a `JWT`
@@ -1091,30 +1101,29 @@ to open another session.
 
 13.7. A connection's session has two inactivity timeouts: past its session timeout, the session
 ends, and the connection stays; past its connection timeout, the connection is closed, and takes its
-session. A credential's session has none: no message, listen or silence moves its end, and it ends
-at its end, once the application ends it, or with its connection. A connection without a
-connection's session — none yet, or its session ended, whatever credentials its calls present — is
-closed once silent past the server's own connection timeout, when it has one, counted from its
-session's end for one that had one. Each of these timeouts may be without end, and is when neither
-the application nor its transport gives one: an HTTP server gives its own connection timeout, 30 s
-(section 15.12). A message of its connection starts every one anew, whatever session its call runs
-in; a session timeout counts messages alone. Over HTTP, a listen held is not silence: while one is
-held, no connection timeout runs, and silence counts anew from its end (section 15.9). Over a
-WebSocket and over a broker, a peer that only hears is silent: it speaks now and then, or is given
-a connection timeout without end. A connection that closes takes its sessions; a session opened for
-a connection already closed ends at once. A timer of one of these timeouts that the server restarts
-and its clock refuses is reported with the connection (section 9.0). Refused as a message comes, the
-connection stays, and a timer that ran before it runs on. Refused a connection timeout's timer as it
-opens, or as its session or its last listen ends, the connection is closed: nothing else would bound
-its silence.
+session. A credential's session has none, the one a connection authenticated among them: no message,
+listen or silence moves its end, and it ends at its end, once the application ends it, or with its
+connection. A connection without a session of its application's — none yet, one it authenticated, or
+its session ended, whatever credentials its calls present — is closed once silent past the server's
+own connection timeout, when it has one, counted from its session's end for one that had one. Each
+of these timeouts may be without end, and is when neither the application nor its transport gives
+one: an HTTP server gives its own connection timeout, 30 s (section 15.12). A message of its
+connection starts every one anew, whatever session its call runs in; a session timeout counts
+messages alone. Over HTTP, a listen held is not silence: while one is held, no connection timeout
+runs, and silence counts anew from its end (section 15.9). Over a WebSocket and over a broker, a
+peer that only hears is silent: it speaks now and then, or is given a connection timeout without
+end. A connection that closes takes its sessions; a session opened for a connection already closed
+ends at once. A timer of one of these timeouts that the server restarts and its clock refuses is
+reported with the connection (section 9.0). Refused as a message comes, the connection stays, and a
+timer that ran before it runs on. Refused a connection timeout's timer as it opens, or as its
+session or its last listen ends, the connection is closed: nothing else would bound its silence.
 
 13.8. A side verifies a `JWT` one way, as an access token of RFC 9068's profile in JWS Compact
-Serialization (RFC 7515), as RFC 8725 recommends. The application gives its keys, each a JWK
-(RFC 7517) with its issuer and its one algorithm, `ES256` or `HS256` (RFC 8725 §3.1), and its
-audience; a relay that verifies holds a token it forwards to the set of its destinations' audiences
-instead (section 14.3). Keys or a key set given without an audience are the application's fault,
-refused as the side is built, whatever its relay does: a request to the side itself, naming no
-destination, would hold its token to no audience, and refuse it. The side reads the wall clock,
+Serialization (RFC 7515), as RFC 8725 recommends. The application gives its keys, each a JWK (RFC 7517) with its issuer and its one algorithm, `ES256` or `HS256` (RFC 8725 §3.1), and its audiences,
+one or several; a relay that verifies holds a token it forwards to the set of its destinations'
+audiences instead (section 14.3). Keys or a key set given with no audience are the application's
+fault, refused as the side is built, whatever its relay does: a request to the side itself, naming
+no destination, would hold its token to no audience, and refuse it. The side reads the wall clock,
 _W_, a whole number of milliseconds since the epoch, once, as the token's signature has verified
 (step 7), so a verification that waits is judged as it ends. It takes these steps in this order, and
 the first that fails refuses the token for the reason it names:
@@ -1148,8 +1157,8 @@ the first that fails refuses the token for the reason it names:
    −(2⁵³ − 1) to 2⁵³ − 1 (section 1.2), and _W_ < _X_ + 60,000 (RFC 7519 §4.1.4);
 10. `nbf`: its `nbf`, when present, is a JSON number, _N_ = ⌈`nbf` × 1000⌉ is from −(2⁵³ − 1) to
     2⁵³ − 1, and _W_ ≥ _N_ − 60,000 (RFC 7519 §4.1.5);
-11. `aud`: its `aud` is a string, or an array of strings, that names the audience, or one of the
-    set (RFC 7519 §4.1.3);
+11. `aud`: its `aud` is a string, or an array of strings, that names one of the audiences (RFC 7519
+    §4.1.3);
 12. `sid`: its `sid`, when present, is a string;
 13. `sub`: without a `sid`, its `sub` is a string.
 
@@ -1244,45 +1253,54 @@ step, on the clock its side runs on (decision 0011):
    kept it, with no timer armed; otherwise it arms a timer of min(_R_, 2³¹ − 1) ms in place of the
    one before, so an end is never refused for its distance, and a wall clock set by hand takes
    effect at the next due. A timer the clock refuses is reported with the connection (section 9.0):
-   a renewal leaves the session the end, the timer and, for a `JWT`, the data it had, and a session
-   left with no timer ends as at _R_ ≤ 0;
+   a renewal leaves the session the end, the timer and, where its identifier names an issuer, the
+   data it had, and a session left with no timer ends as at _R_ ≤ 0, as does one an authentication
+   gives a sooner end (section 13.13);
 4. an `ELSEWHERE` whose end _W_ has reached when its verification settles does not hold:
    `SESSION_REQUIRED` (section 13.11).
 
 A side keeps a credential's session, per connection and identifier, only while it bounds a
 subscription (section 11.3): its end, the later of those its calls resolved to, its data, and the
-subscriptions it bounds. Two identifiers are one when their credential scheme, their claim's name
-and their values are equal, octet for octet — a `JWT`'s `{ issuer, sid }` or `{ issuer, sub }`, an
-`ELSEWHERE`'s verifier's `id` — so one `sub` under two issuers names two sessions. A call whose
-credential resolves to the identifier of a session its connection keeps moves that end to the later
-of the two, in whatever order resolutions settle, and runs with it: a credential renewed keeps its
-subscriptions. A `JWT` a relay verified for a destination (section 14.3, step 1), and whose `aud`
-([RFC 7519 §4.1.3](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.3)) does not name this side's
-audience as well, moves nothing of a session kept, neither its end nor its data, and its call runs
-with its own end. One whose `aud` does moves its session as if it were presented to this side, and
-so does an `ELSEWHERE` a relay verified, which names no audience. A call whose credential resolves
-to a session not kept runs with its own end, and keeps it once it subscribes. A session's data comes
-with a credential presented in it, the one that opened it or one that resolves while it is kept. A
-`JWT`'s is that of the token whose end the session keeps and, among tokens of one end, of the one
-whose request its connection took last. An `ELSEWHERE`'s is what its verifier made of the credential
-whose request its connection took last. Among them, the order their resolutions settle in counts for
-nothing. No data is read past the end of the credential it came with: a session that outlasts that
-end is read with no data until a call brings its own (section 13.11). A call runs with its own
-credential's data. The application ends a credential's session by its identifier: that session ends
-on every connection that keeps it, and the subscriptions it bounds with it, and nothing else. It
-ends every credential's session of an issuer alike, by that issuer, as when a key of that issuer's
-leaks: each `JWT`'s session whose identifier's issuer it is, octet for octet, whatever its `sid` or
-`sub`, on every connection that keeps one, and the subscriptions they bound with them, and nothing
-else — an `ELSEWHERE`'s identifier names no issuer. Ending a session refuses no credential, so a
-credential that still holds opens it anew — a call that resolved to it before it ended, and
-subscribes as it is answered after, among them (section 13.6), and a token a leaked key signed,
-while that key serves (section 13.8). A session opened anew ends with the credential that opens it,
-whatever end was kept before it was ended or its last subscription went. An application that
-withdraws what a token says before its end refuses that token by its own admission, then ends the
-session. A session that ends — at its end, by its identifier or its issuer, or with its connection —
-ends the subscriptions it bounds (section 13.6). A token under a subscription, its `exp` an hour
-past the reading that times its session, arms 3,660,000 ms; one 30 days past, 2,147,483,647 ms, then
-444,576,353.
+subscriptions it bounds. Two identifiers are one when their claims' names and their values are
+equal, octet for octet: `{ issuer, sid }` or `{ issuer, sub }` for a `JWT` and for an access token,
+`{ id }` for an `ELSEWHERE`'s verifier. One `sub` under two issuers names two sessions, and a token
+names one identifier, whichever way it came. The session a connection authenticated is kept apart
+from those its calls' credentials open, whatever their identifiers (section 13.13): no credential a
+call presents moves its end or its data. A call whose credential resolves to the identifier of a
+session its connection keeps moves that end to the later of the two, in whatever order resolutions
+settle, and runs with it: a credential renewed keeps its subscriptions. A `JWT` a relay verified for
+a destination (section 14.3, step 1), and whose `aud`
+([RFC 7519 §4.1.3](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.3)) names none of this side's
+audiences, moves nothing of a session kept, neither its end nor its data, and its call runs with its
+own end. One whose `aud` names one moves its session as if it were presented to this side, and so
+does an `ELSEWHERE`, which this side's own verifier took. A call whose credential resolves to a
+session not kept runs with its own end, and keeps it once it subscribes. A session's data comes with
+a credential presented in it, the one that opened it or one that resolves while it is kept. That of
+a session whose identifier names an issuer is of the token, a `JWT` or an access token, whose end
+the session keeps and, among tokens of one end, of the one whose request its connection took last.
+That of a session an `id` names is what its verifier made of the credential whose request its
+connection took last. Among them, the order their resolutions settle in counts for nothing. No data
+is read past the end of the credential it came with: a session that outlasts that end is read with
+no data until a call brings its own (section 13.11). A call runs with its own credential's data. The
+application ends a credential's session by its identifier: that session ends on every connection
+that keeps it, and the subscriptions it bounds with it, and nothing else. An identifier that names a
+`sub` names every session of its issuer whose credential claims that `sub`, whatever its `sid`, as a
+logout token with no `sid` ends every session of a user
+([OpenID Connect Back-Channel Logout 1.0 §2.4](https://openid.net/specs/openid-connect-backchannel-1_0.html#LogoutToken));
+one that names a `sid` names that session alone. It ends every credential's session of an issuer
+alike, by that issuer, as when a key of that issuer's leaks: each session whose identifier's issuer
+it is, octet for octet, whatever its `sid` or `sub`, on every connection that keeps one, and the
+subscriptions they bound with them, and nothing else: an `id` names no issuer. Ending a session
+refuses no credential, so a credential that still holds opens it anew — a call that resolved to it
+before it ended, and subscribes as it is answered after, among them (section 13.6), and a token a
+leaked key signed, while that key serves (section 13.8). A session opened anew ends with the
+credential that opens it, whatever end was kept before it was ended or its last subscription went.
+An application that withdraws what a token says before its end refuses that token first, by its own
+admission or its verifier of access tokens, then ends the session: a client that authenticates its
+connections would do so again with it, by itself (section 13.14). A session that ends — at its end,
+by its identifier or its issuer, or with its connection — ends the subscriptions it bounds (section
+13.6). A token under a subscription, its `exp` an hour past the reading that times its session, arms
+3,660,000 ms; one 30 days past, 2,147,483,647 ms, then 444,576,353.
 
 13.11. A side resolves an `ELSEWHERE` by its verifier, the application's: a side given none takes no
 `ELSEWHERE` (section 9.2, step 6). It asks the verifier once per request that presents one and whose
@@ -1291,32 +1309,166 @@ call's signal, aborted once the call ends while it resolves (sections 9.10, 10.2
 settles with is taken in a later turn. The verifier makes of the credential what the application
 trusts — a session service asked whether a token holds, a broker's word for the client it
 authenticated — and settles with a credential's session, or with none when the credential does not
-hold. The session gives its `id`, a string, its identifier being the record of `ELSEWHERE` and that
-`id`, two of which are one when their `id`s are equal, octet for octet; its data, which the call
-carries; and its end, in milliseconds since the epoch, or none for a session without one. The side
-holds that end rounded up to a whole millisecond, _E_, and reads the wall clock, _W_, as the
-verifier settles: a session whose end _W_ has reached, _W_ ≥ _E_, does not hold, `SESSION_REQUIRED`.
-A verifier that throws or rejects fails, `PROCEDURE_FAILED`, reported, as does one that settles with
-a session whose `id` is no string, or whose end is not a number from −(2⁵³ − 1) to 2⁵³ − 1 (section
+hold. The session gives its `id`, a string, its identifier; its data, which the call carries; and
+its end, in milliseconds since the epoch, or none for a session without one. The side holds that end
+rounded up to a whole millisecond, _E_, and reads the wall clock, _W_, as the verifier settles: a
+session whose end _W_ has reached, _W_ ≥ _E_, does not hold, `SESSION_REQUIRED`. A verifier that
+throws or rejects fails, `PROCEDURE_FAILED`, reported, as does one that settles with a session whose `id` is no string, or whose end is not a number from −(2⁵³ − 1) to 2⁵³ − 1 (section
 1.2): the application's fault, never the credential's.
+
+A side MAY be given a verifier of access tokens, beside that one or alone. An `ELSEWHERE` whose
+transport carried `Bearer`, compared in any ASCII case, spaces and a token of
+[RFC 6750 §2.1](https://www.rfc-editor.org/rfc/rfc6750#section-2.1)'s `b64token` goes to it, given
+the token alone; any other goes to the first, and does not hold where there is none. It settles with
+the token's claims as its application read them, or with none when the token does not hold. A
+verifier that throws failed: it says nothing of the token. The side reads four claims, named as
+[RFC 9068 §2.2](https://www.rfc-editor.org/rfc/rfc9068#section-2.2) and
+[RFC 7662 §2.2](https://www.rfc-editor.org/rfc/rfc7662#section-2.2) name them, as section 13.8 reads
+a `JWT`'s, and the session's data is the claims, whole:
+
+1. `iss`, a string, and `sid`, else `sub`, a string, are its identifier, as a `JWT`'s are;
+2. `exp`, in seconds since the epoch, is its end, in milliseconds rounded up, taken as it is. A
+   leeway a verifier's library allows decides whether the token holds, never its end: a verifier
+   that wants a later end gives a later `exp`;
+3. `aud`, where there is one, names one of the side's audiences, as section 13.8's step 11 has it. A
+   token of another audience does not hold, since a service that takes one lets any other service
+   its issuer serves act as the user
+   ([RFC 9068 §4](https://www.rfc-editor.org/rfc/rfc9068#section-4)). Claims with no `aud`, as an
+   introspection may give them, hold by the verifier's word;
+4. an `iss` or an `exp` missing or of another type, an `exp` whose milliseconds pass 2⁵³ − 1
+   (section 1.2), a `sid` of another type, neither a `sid` nor a `sub` that is a string, and an
+   `aud` where the side was given no audience, are a verifier that failed. An issuer that states no
+   end, which an introspection may leave out, is given one by the verifier: its `exp` is also how
+   long a revocation goes unseen on a connection that authenticated once, and a verifier MAY give a
+   sooner one than the token's own.
+
+_Vectors: `accessTokenClaims`._
 
 13.12. A server tells its application each call it refuses as its credential resolves or as it is
 admitted (section 9.2, step 6; section 14.3, step 1) — a scheme it takes none of, a credential that
 does not resolve, and an admission's refusal — as it answers the refusal: its stage, the code
-answered, why, the credential's scheme, what was called, the connection, and the address and port
-of the request as its transport handed them (section 15.1), none where it names none. Why is one
-word: for a `JWT`, the step of section 13.8 that refused it; for an `OPAQUE`, `session`; for an
-`ELSEWHERE`, `nothing-carried`, `verifier` or `end`; for a scheme it takes none of, `scheme`; for an
-admission, the name of the admission this specification gives that refused it (section 14.3),
-`no-before-route` for a relay that has none, and nothing for the application's own. It never tells
-the credential, any part of it, a claim of a token, or an admission's detail, as OWASP's ASVS has
-authentication and authorization failures logged without their secrets
+answered, why, the credential's scheme, what was called, the connection, and the address and port of
+the request as its transport handed them (section 15.1), none where it names none. Why is one word:
+for a `JWT`, the step of section 13.8 that refused it; for an `OPAQUE`, `session`; for an
+`ELSEWHERE`, `nothing-carried`, `verifier`, `audience` or `end`; for a request that authenticates,
+`verifier`, `audience`, `end`, `identifier` or `session` (section 13.13), its credential scheme
+none; for a scheme it takes none of, `scheme`; for an admission, the name of the admission this
+specification gives that refused it (section 14.3), `no-before-route` for a relay that has none, and
+nothing for the application's own. It never tells the credential, any part of it, a claim of a
+token, or an admission's detail, as OWASP's ASVS has authentication and authorization failures
+logged without their secrets
 ([ASVS 5.0 §16.3.1, §16.3.2](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x25-V16-Security-Logging-and-Error-Handling.md)).
-A verifier or an admission that fails is reported (section 9.0); a call refused as it would wait
-for its issuer's deadline is neither told nor reported; a call that resolves and is admitted is
-its application's to log. A client's router tells none.
+A verifier or an admission that fails is reported (section 9.0); a call refused as it would wait for
+its issuer's deadline is neither told nor reported; a call that resolves and is admitted is its
+application's to log. A client's router tells none.
 
 _Vectors: `credentialRefusals`._
+
+13.13. A client authenticates its connection by `authenticate`, a procedure of the protocol's own
+service (section 16.3): it hands its server an access token once, and the session that token
+resolves to is its connection's from then on (section 13.1). Its request presents no credential. Its
+payload is `Bearer`, a space and the token
+([RFC 6750 §2.1](https://www.rfc-editor.org/rfc/rfc6750#section-2.1)), the value SASL's
+`OAUTHBEARER` carries in a message of its own
+([RFC 7628 §3.1](https://www.rfc-editor.org/rfc/rfc7628#section-3.1)), 65,535 bytes at most, and
+goes as a transfer where its size needs one (section 12.1). Every transport carries it, since it is
+a payload, and none writes it in a URL
+([RFC 9700 §4.3.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.3.2)).
+
+1. Its server gives the token to its verifier of access tokens, once (section 13.11), and never to
+   its other verifier, whose credential its transport alone carries. A payload that is no such value
+   is answered with `PAYLOAD_UNDECODABLE`, its detail `not a bearer token`; a token that does not
+   hold, or whose end has come, with `SESSION_REQUIRED`, its detail `the credential does not hold`;
+   a verifier that fails, with `PROCEDURE_FAILED`, and reported. A request refused, or cancelled
+   before its answer, leaves its connection as it was.
+2. A connection is authenticated as one person for as long as it lasts: one `iss` and one `sub`, the
+   first that a token of its gave, which a later one that gives none leaves as it is. A token that
+   gives no `sub`, or that comes while none was given, is held to the identifier of the one that
+   counts. A token that resolves to another is refused with `ACCESS_DENIED`, its detail
+   `the connection is authenticated as another`, whether the session holds still or has ended:
+   another person takes another connection. A connection its application gave a session keeps it,
+   and refuses the authentication with `ACCESS_DENIED`, its detail
+   `the connection has a session its application gave it`.
+3. One that resolves to the same person, under another `sid` or not, renews the session in place, as
+   MQTT 5 re-authenticates a connection
+   ([MQTT 5 §4.12.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html#_Toc3901257)):
+   the session keeps its token and its subscriptions, and has the identifier, the end and the data
+   of the new one, sooner or later than its own. Among those whose resolutions settle in any order,
+   the one whose request its connection took last counts, a request that comes as a transfer taken
+   as its opening comes. Once the session ended, its timer come or not, what it held ends with it
+   and one opens anew, under a token of its own.
+4. It is answered with the milliseconds its session has left, on 4 bytes, the highest first: its end
+   less the wall clock's reading as it is answered, 0 at least and 2³¹ − 1 at most. A time left, as
+   OAuth's `expires_in` ([RFC 6749 §5.1](https://www.rfc-editor.org/rfc/rfc6749#section-5.1)), asks
+   no agreement of the two sides' clocks. That answer announces the session, changed or not (section
+   13.3).
+5. The session ends at its end, read on the wall clock as each request comes; as its application
+   ends it, by its identifier or its issuer (section 13.10); or with its connection. A connection
+   whose session ended has none until it authenticates again: a call that presents its token is
+   refused with `SESSION_REQUIRED`, and one that presents none runs in none. A subscription no
+   call's own credential bounds is its connection's, whenever it was made (section 11.3): one made
+   before the connection authenticated, or between two of its sessions, reads the session the
+   connection holds as each notification goes, and ends with it. One whose call ran in a session
+   that ended before its answer ends right behind that answer, another opened since or not (section
+   13.6). Its server tells no event of that session. Its application neither sets nor deletes a
+   session on a connection that authenticated, its session ended or not: that fails, and changes
+   nothing.
+
+13.14. A client given a function that gives its access token authenticates each connection it calls
+on, a reconnection's among them. It never reads the token
+([RFC 9068 §6](https://www.rfc-editor.org/rfc/rfc9068#section-6)), and no event, trace or report
+carries it.
+
+1. A call that gives no credential presents `OPAQUE`, its connection's session, so a call never runs
+   in another than the one it was made in. One that gives its own, or none, presents what it gives,
+   and waits for nothing. A notification's registration is such a call: it gives no credential, or
+   none, and no other, since its subscription outlives any one call.
+2. A call that would present a session the client does not hold waits for the authentication under
+   way, or starts one, within its own timeout and its own signal, then goes, once. It counts among
+   the calls that wait on its connection (section 9.1) from the turn it is made, and the
+   authentication counts there only while no call waits for it, so that calls that wait never keep
+   it from going. An authentication that fails fails the calls that wait for it with its own
+   failure: none of them went. The connection stays, and the next call starts another. One answered
+   `SERVICE_UNKNOWN` comes from a server that takes no access token (section 16.3): the calls that
+   wait, and every later one on that connection that would, fail with that code, its detail
+   `its server takes no access token`, and the function is asked no more there.
+3. The first such call on a connection starts its authentication. A connect and a reconnection
+   settle as their transport's do (section 15.15), waiting for none, and the function is not asked
+   on a connection no call is made on. On a connection that is not open, a call fails as it does
+   without the function, which is not asked, and so does one whose transport throws as it is asked
+   where it stands.
+4. The client counts the session's end on its own clock, from the moment its request left, so that
+   its count ends before the server's. A `NONE` announced ends it at once, and so does its server's
+   `SESSION_REQUIRED` to a call that presented the session the client still knows: that call ran
+   nowhere (section 9.2, step 6), it is not sent again, and the next one authenticates. A machine
+   that sleeps may stop the client's clock and not the server's: its first call after may be refused
+   so.
+5. It asks again 5 minutes before that end, or halfway to it where that is later. An ask that fails,
+   or that gives the token in force, which is not sent again, is followed by another a minute later,
+   or halfway to the end where that is sooner. No wait is under a second, and past the end none is
+   timed. A failure is reported, and the connection stays until its session ends, whose calls then
+   authenticate. A timer the clock refuses is reported, and arms no other.
+6. It asks as section 15.2 has a client ask a credential's provider, outside its application's call,
+   one ask at a time. An ask and its request have 10 seconds together, the function's signal then
+   ended, as it is once its connection closes. The function runs to its end all the same, and no
+   other ask starts before: a refresh token spent whose answer is dropped would cost the user their
+   sign-in ([RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)). It is told
+   whether a token it kept will do. None will for a renewal, nor for a call's ask on a connection
+   that authenticated before, or once its server refused the last; but a call's ask is told so once
+   a minute at most until an authentication is taken, so that a token refused each time has its
+   issuer asked for another once a minute, never once a call. A call's ask told so whose
+   function throws, or outlasts its time, is not counted there: the next one is told so again.
+7. A function that gives no token leaves the connection anonymous: its calls present none, and the
+   function is asked again on the next connection.
+8. A connection authenticated is let go of as one lost, its close unclean, as MQTT 5 closes one
+   whose re-authentication fails, for a token refused as another's (section 13.13, item 2) and for a
+   function that gives none any more: whoever calls next is not whom the connection speaks for. From
+   that turn on no call goes on it.
+9. Over a transport that leaves the machine in the clear, the function is not asked, and a call that
+   would wait fails with `DESTINATION_UNREACHABLE`, since a bearer token crosses only TLS off the
+   machine (section 13.4).
+
+_Vectors: `authentications`, `authenticationAnswers`._
 
 ## 14. Relays
 
@@ -1355,7 +1507,9 @@ transport carried beside a call that presents anything but `ELSEWHERE` stays at 
 
 14.3. A relay takes these steps on a request that names a destination, in this order, on its
 opening, before any of its payload crosses, in place of section 9.2's steps 4 to 8, its credential
-resolving as section 9.2 says:
+resolving as section 9.2 says. One to service 0 goes no further than its relay, whatever destination
+it names: it is answered with `SERVICE_UNKNOWN`, its detail `no service 0`, since a token forwarded
+would authenticate leg B for every requester. Any other:
 
 1. its credential, then its admission, `beforeRoute`, asked on its header, its destination
    included, before the destination is looked up, in this order, each refusal told as section
@@ -1455,7 +1609,10 @@ neither. Without such a check, a requester in any session of leg A's acts at eve
 with leg B's rights, as a deputy that lends its own authority
 ([CWE-441](https://cwe.mitre.org/data/definitions/441.html)). A requester that presents a `JWT`
 or an `ELSEWHERE` shares leg B's call ids and its transfers' capacity alike, and runs at the
-destination in the session its own credential resolves to there, which the destination verifies.
+destination in the session its own credential resolves to there, which the destination verifies. A
+relay's client that authenticates leg B does so for a call of its own alone, never for one it
+forwards (section 13.14, items 1 and 3): until such a call, after a reconnection, and once that
+session ended, a requester that shares leg B runs in no session at the destination.
 
 ## 15. Transports
 
@@ -1562,18 +1719,18 @@ scheme.
 15.2. Each envelope is one binary message ([RFC 6455](https://www.rfc-editor.org/rfc/rfc6455)), and
 each binary message one envelope. A text message is no envelope: its transport hands it on, and its
 router reports it as `ENVELOPE_MALFORMED`, as section 9.0 reports an error, and answers nothing; it
-counts as a message its router has not taken by the bytes it came as (section 15.12). No
-subprotocol is required. A server selects none: its 101 names no `Sec-WebSocket-Protocol` and no
+counts as a message its router has not taken by the bytes it came as (section 15.12). No subprotocol
+is required. A server selects none: its 101 names no `Sec-WebSocket-Protocol` and no
 `Sec-WebSocket-Extensions`, whatever its upgrade offers
 ([RFC 6455 §4.2.2](https://www.rfc-editor.org/rfc/rfc6455#section-4.2.2)). A client offers the
-subprotocols it is given, none otherwise. One that offered some fails an upgrade whose 101 does
-not carry `Sec-WebSocket-Protocol` in exactly one field line, its value one it offered, compared
-byte for byte ([WHATWG WebSockets §2.2](https://websockets.spec.whatwg.org/#websocket-opening-handshake);
+subprotocols it is given, none otherwise. One that offered some fails an upgrade whose 101 does not
+carry `Sec-WebSocket-Protocol` in exactly one field line, its value one it offered, compared byte
+for byte ([WHATWG WebSockets §2.2](https://websockets.spec.whatwg.org/#websocket-opening-handshake);
 [RFC 6455 §4.1](https://www.rfc-editor.org/rfc/rfc6455#section-4.1),
 [§4.3](https://www.rfc-editor.org/rfc/rfc6455#section-4.3),
-[§11.3.4](https://www.rfc-editor.org/rfc/rfc6455#section-11.3.4)); one that offered none fails a
-101 that carries the field at all, an empty one included. A page's `WebSocket` judges the 101 as
-its browser does, and a client over it fails besides a socket whose `protocol` is none it offered
+[§11.3.4](https://www.rfc-editor.org/rfc/rfc6455#section-11.3.4)); one that offered none fails a 101
+that carries the field at all, an empty one included. A page's `WebSocket` judges the 101 as its
+browser does, and a client over it fails besides a socket whose `protocol` is none it offered
 ([`docs/support.md`](../docs/support.md), "Differences"). A client offers no extension, and fails a
 101 that names one it did not offer
 ([RFC 6455 §4.1](https://www.rfc-editor.org/rfc/rfc6455#section-4.1), item 5), but over the
@@ -1587,30 +1744,30 @@ auth-scheme included — its surrounding whitespace removed, none when the field
 An upgrade that carries an `Origin` carries none, whatever its `Authorization`: it comes from a
 page, whose browser writes its own authentication on it as it sends its cookies
 ([Fetch](https://fetch.spec.whatwg.org/#http-network-or-cache-fetch), credentials mode `include`),
-so that a page of any origin the server takes would present its user's credential; a page presents
-a `JWT`. The server hands the credential to the router beside every envelope of that connection, as
-an HTTP server hands a `POST`'s beside its request (section 15.5): a request presenting `ELSEWHERE`
-stands for it, resolved once per request (section 13.11), so a credential that no longer holds, or
-whose end has come, is refused on the request that presents it, and the connection stays; a
-request that presents none, `OPAQUE` or a `JWT` resolves as its header says (section 15.1). One
-connection carries one credential: a client presents another by connecting again, or presents a
-`JWT`, which its envelope carries and a renewal moves without a new connection (section 13.10). An
-HTTP connection carries a credential per `POST`, so its connect's is read by no one (section 15.5);
-a WebSocket carries one per connection, so its upgrade's is the one read. Nothing is carried toward
-a client: a server's command that presents `ELSEWHERE` over a WebSocket fails before it goes,
-`DESTINATION_UNREACHABLE`. A client writes on each upgrade the credential it is given for it, as
-given, and none otherwise. A client asks its credential's provider outside its application's call
-that starts the connect, never within it. It asks for one credential at a time of each source, a
-provider known by its reference: an attempt whose source's earlier ask is unsettled waits for it,
-within its own time (section 15.15), then asks anew, that earlier answer serving no later attempt;
-another source is asked at once; an ask that never settles holds every later attempt that would ask
-its source, so a provider honours the signal it is asked with; it fails that upgrade before it goes
-for one that is no field value, as section 15.5 says, and for one over a WebSocket that leaves the
-machine in the clear (section 13.4), its upgrade being where it would cross. No server reads a
-credential from its target's query, which logs keep
-([RFC 6750 §2.3](https://www.rfc-editor.org/rfc/rfc6750#section-2.3)), from a cookie, which a page's
-browser sends on its own, or from a subprotocol. A client writes no `Origin` on its upgrade: a
-page's browser writes its own, which the server judges (step 7). A request at a WebSocket's
+so that a page of any origin the server takes would present its user's credential; a page presents a
+`JWT`, or authenticates its connection (section 13.13). The server hands the credential to the
+router beside every envelope of that connection, as an HTTP server hands a `POST`'s beside its
+request (section 15.5): a request presenting `ELSEWHERE` stands for it, resolved once per request
+(section 13.11), so a credential that no longer holds, or whose end has come, is refused on the
+request that presents it, and the connection stays; a request that presents none, `OPAQUE` or a
+`JWT` resolves as its header says (section 15.1). One connection carries one credential: a client
+presents another by connecting again, or presents a `JWT`, which its envelope carries and a renewal
+moves without a new connection (section 13.10). An HTTP connection carries a credential per `POST`,
+so its connect's is read by no one (section 15.5); a WebSocket carries one per connection, so its
+upgrade's is the one read. Nothing is carried toward a client: a server's command that presents
+`ELSEWHERE` over a WebSocket fails before it goes, `DESTINATION_UNREACHABLE`. A client writes on
+each upgrade the credential it is given for it, as given, and none otherwise. A client asks its
+credential's provider outside its application's call that starts the connect, never within it. It
+asks for one credential at a time of each source, a provider known by its reference: an attempt
+whose source's earlier ask is unsettled waits for it, within its own time (section 15.15), then asks
+anew, that earlier answer serving no later attempt; another source is asked at once; an ask that
+never settles holds every later attempt that would ask its source, so a provider honours the signal
+it is asked with; it fails that upgrade before it goes for one that is no field value, as section
+15.5 says, and for one over a WebSocket that leaves the machine in the clear (section 13.4), its
+upgrade being where it would cross. No server reads a credential from its target's query, which logs
+keep ([RFC 6750 §2.3](https://www.rfc-editor.org/rfc/rfc6750#section-2.3)), from a cookie, which a
+page's browser sends on its own, or from a subprotocol. A client writes no `Origin` on its upgrade:
+a page's browser writes its own, which the server judges (step 7). A request at a WebSocket's
 address is judged whatever its `Expect` holds, which is ignored: no 100 and no 417 is sent, whether
 it asks an upgrade or not, since every answer there is given from its head
 ([RFC 9110 §10.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1)). A server judges a
@@ -2919,19 +3076,20 @@ or its link is lost (section 15.34). A name let go at `maximumConnections` follo
 its group's return under that bound standing for the next start and its next fill for the stop after
 it (section 15.18).
 
-15.22. A client's transport over a broker carries the credential a request presents, any field
-value (section 15.5), on the first part of the DATA that carries the request, toward its server
-alone; where its adapter offers a message's life, that part lives in its broker twice `heartbeat`,
-none when `heartbeat` is without end, so that a credential waits there no longer than a live
-connection may be silent; a server's carries none, and a client closes with 1002 a connection whose
-server's DATA carries one. A request presenting `ELSEWHERE` stands for what its DATA carried
-(section 9.2, step 6), never for its broker's authentication of the participant that published it,
-which stands for no request. A broker's transport is secure while its own leg and its peer's are:
-its adapter's connection under TLS, its broker on the loopback, judged as section 13.4 judges a
-client's URL, or in memory, each end saying so of its own by the `SECURE` of its OPEN or ACCEPT; a
-server's application may say otherwise of its own (section 13.4). A deployment's broker lets a
-participant alone subscribe its inbox and its will alone publish to its departure, by the id it
-authenticates, and lets serve a name only the participants its server's application runs: a
+15.22. A client's transport over a broker carries the credential a request presents, any field value
+(section 15.5), on the first part of the DATA that carries the request, toward its server alone;
+where its adapter offers a message's life, that part lives in its broker twice `heartbeat`, none
+when `heartbeat` is without end, so that a credential waits there no longer than a live connection
+may be silent; a server's carries none, and a client closes with 1002 a connection whose server's
+DATA carries one. Every part of a DATA that carries an access token in its payload (section 13.13)
+has that life too, since each holds some of it. A request presenting `ELSEWHERE` stands for what its
+DATA carried (section 9.2, step 6), never for its broker's authentication of the participant that
+published it, which stands for no request. A broker's transport is secure while its own leg and its
+peer's are: its adapter's connection under TLS, its broker on the loopback, judged as section 13.4
+judges a client's URL, or in memory, each end saying so of its own by the `SECURE` of its OPEN or
+ACCEPT; a server's application may say otherwise of its own (section 13.4). A deployment's broker
+lets a participant alone subscribe its inbox and its will alone publish to its departure, by the id
+it authenticates, and lets serve a name only the participants its server's application runs: a
 participant serving a name receives the credentials its clients present.
 
 15.23. A broker paces no call: a subscription's notifications go to its subscriber's inbox, each on
@@ -3646,10 +3804,14 @@ reader reads every id section 4 lets it read.
 | A procedure's id     | 1 to 65,535        | in each request, on 2 bytes (section 3.1) |
 | A service's revision | 1 to 2,147,483,647 | never                                     |
 
-16.3. Service 0 is the protocol's. No procedure of it is defined, so a side declares none, a writer
-writes none (section 4.10), and a request that names it is refused by routing as `SERVICE_UNKNOWN`
-(section 4.7). A decision that defines one of its procedures gives this section a table of them,
-a row each, and section 4.10 then writes them.
+16.3. Service 0 is the protocol's, and its procedures are these, which a writer writes (section 4.10)
+and a side declares none of. A server given a verifier of access tokens answers `authenticate` over every
+transport, whatever the procedures its transport takes (section 9.11), and asks no admission of it. Any
+other side has no resolver for service 0, and answers it with `SERVICE_UNKNOWN` (section 9.2, step 5).
+
+| Procedure | Name           | Kind    | Its request                                | Its result                            |
+| --------- | -------------- | ------- | ------------------------------------------ | ------------------------------------- |
+| 1         | `authenticate` | request | a bearer token, as section 13.13 writes it | the milliseconds its session has left |
 
 16.4. A procedure's name is 1 to 63 characters of ASCII, in ABNF
 ([RFC 5234](https://www.rfc-editor.org/rfc/rfc5234)), each letter's case given by its range:

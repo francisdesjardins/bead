@@ -761,6 +761,7 @@ impl ServerInner {
             credential: peer.credential.clone(),
             address: Some(peer.address.clone()),
             port: Some(peer.port),
+            is_credential: false,
             may_overtake: false,
             is_text,
         };

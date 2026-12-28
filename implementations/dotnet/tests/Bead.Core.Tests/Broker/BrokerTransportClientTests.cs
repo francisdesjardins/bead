@@ -414,6 +414,25 @@ public sealed class BrokerTransportClientTests
     }
 
     [Fact]
+    public async Task Says_whether_it_is_open_through_its_connect_its_reconnection_and_its_close()
+    {
+        await using var pair = await BrokerPair.Of();
+        await using var client = pair.ClientParticipant.Client();
+        IRouterClientTransport transport = client;
+        var reconnecting = new List<bool>();
+        transport.Reconnect += () => { reconnecting.Add(transport.IsOpen); };
+
+        Assert.False(transport.IsOpen);
+        await client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+        Assert.True(transport.IsOpen);
+        await client.Reconnect(new TransportClientReconnectOptions { CancellationToken = Cancelled }).WaitAsync(BrokerPair.Patience, Cancelled);
+        Assert.True(transport.IsOpen);
+        Assert.Equal([false], reconnecting);
+        await client.CloseConnection();
+        Assert.False(transport.IsOpen);
+    }
+
+    [Fact]
     public async Task Reconnects_through_the_name_it_serves_a_pair_drawn_anew()
     {
         await using var pair = await BrokerPair.Of();

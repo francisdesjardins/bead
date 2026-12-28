@@ -10,6 +10,7 @@ import {
   DELETED_EVENT,
   DISPOSE_FAILURE,
   FILTERED_DATA_OF,
+  HAS_AUTHENTICATED,
   HAS_SESSION_ENDED,
   IS_ACTIVITY_HEARD,
   REPORT_TO,
@@ -227,7 +228,10 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
     connections.delete(connectionHandle);
     listens.delete(connectionHandle);
     stopWaiting(connectionHandle);
-    sessions.delete(connectionHandle);
+
+    if (sessions.has(connectionHandle)) {
+      sessions.delete(connectionHandle);
+    }
   };
 
   // a close that fails is the router's to report, with the connection; one the transport no longer
@@ -640,6 +644,10 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
       transport: layerGaugesOf(held, held.connectionHandles),
     });
   };
+
+  sessions[HAS_AUTHENTICATED]?.((connectionHandle) => {
+    return router[HAS_AUTHENTICATED]?.(connectionHandle) === true;
+  });
 
   // what the server does of its sessions' events, each as it happens
   const reactions = Object.freeze({

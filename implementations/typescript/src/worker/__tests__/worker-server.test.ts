@@ -256,7 +256,7 @@ test.describe('a server in a worker, and a client to it', () => {
   test('verify a JWT with the credentials it is given, and run its call in the session it resolves to', async () => {
     await using connected = await connectWorker({
       credentials: {
-        audience: 'worker',
+        audiences: ['worker'],
         keys: [
           {
             algorithm: 'HS256',

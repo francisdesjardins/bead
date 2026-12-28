@@ -56,6 +56,7 @@ fn refuses_to_write_a_header_and_writes_nothing() {
             "a service id of 0",
             EnvelopeHeader::Request(RequestHeader {
                 service_id: 0,
+                procedure_id: 2,
                 ..request(None)
             }),
             "serviceId is an integer from 1 to 65535, got 0",

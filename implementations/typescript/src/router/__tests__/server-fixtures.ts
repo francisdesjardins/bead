@@ -18,7 +18,13 @@ export const presentedOf = (
   identifier: SessionIdentifier,
   { data, end, number = 1 }: { data?: unknown; end?: number | undefined; number?: number } = {}
 ): IPresented => {
-  return { number, ownEnd: end, session: { data, end, identifier } };
+  return {
+    by: 'issuer' in identifier ? 'jwt' : 'elsewhere',
+    number,
+    ownEnd: end,
+    session: { data, end, identifier },
+    sub: 'sub' in identifier ? identifier.sub : undefined,
+  };
 };
 
 /** The subscriptions `router` keeps, which its public type leaves out. */

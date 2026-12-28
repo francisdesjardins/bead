@@ -1,6 +1,7 @@
 // dependencies
 
 import type { IMetricsRegistry } from './debug/metrics-registry';
+import type { AccessTokenProvider } from './credentials/authenticating';
 import type {
   IRouterClient,
   IRouterClientOptions,
@@ -69,6 +70,8 @@ export interface IClientLayers<Transport extends IClientTransportLike> {
 }
 
 export interface IClientOptions {
+  /** Gives the access token each of its connections signs in with (spec 13.13). */
+  accessToken?: AccessTokenProvider | undefined;
   /**
    * The credential every call presents by default, which its router keeps as its `credential`: a
    * `JWT`, or an `ELSEWHERE` with what its transport carries beside each request; none when not

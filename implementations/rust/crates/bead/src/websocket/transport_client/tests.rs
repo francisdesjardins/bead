@@ -3448,6 +3448,22 @@ async fn a_second_disconnect_rejected_leaves_the_first_for_a_drop_to_settle_with
 // ── Its reconnect ────────────────────────────────────────────────────────────────────────────
 
 #[tokio::test]
+async fn says_whether_it_is_open_through_its_connect_its_reconnection_and_its_close() {
+    let server = hearing(None).await;
+    let client = client();
+
+    assert!(!client.is_open());
+    settled(client.connect(&to(server.port))).await.unwrap();
+    assert!(client.is_open());
+    reconnected(&client, &TransportClientReconnectOptions::default())
+        .await
+        .unwrap();
+    assert!(client.is_open());
+    disconnected(&client).await.unwrap();
+    assert!(!client.is_open());
+}
+
+#[tokio::test]
 async fn reconnects_after_a_disconnect() {
     let server = hearing(None).await;
     let client = client();

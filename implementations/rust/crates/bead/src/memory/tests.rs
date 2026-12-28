@@ -1774,6 +1774,33 @@ async fn refuses_a_second_connect_or_reconnect_while_one_is_pending() {
     }
 }
 
+#[tokio::test]
+async fn says_whether_it_is_open_through_its_connect_its_reconnection_and_its_close() {
+    let ends = Ends::started().await;
+    let (client, _) = ends.client();
+
+    assert!(!client.is_open());
+    let connected = client.connect(&MemoryTransportClientConnectOptions::new(
+        ends.server.clone(),
+    ));
+    ends.clock.settle().await;
+    connected.await.unwrap();
+    assert!(client.is_open());
+    let reconnect = client
+        .reconnect(&TransportClientReconnectOptions::default())
+        .unwrap();
+    ends.clock.settle().await;
+    reconnect.await.unwrap();
+    assert!(client.is_open());
+    let close = client
+        .disconnect(&TransportClientDisconnectOptions::default())
+        .unwrap();
+    ends.clock.settle().await;
+    close.await;
+    assert!(!client.is_open());
+    ends.server.stop().await.unwrap();
+}
+
 // spec 15.13
 #[tokio::test]
 async fn reconnects_with_its_last_connect_s_options_replacing_its_connection_without_a_close() {

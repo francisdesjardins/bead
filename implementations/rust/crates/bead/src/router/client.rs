@@ -12,6 +12,7 @@ use bytes::Bytes;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
+use crate::credentials::authenticating::{self, AccessTokenProvider};
 use crate::credentials::call_session::{
     Carriage, connection_session_of, presented_credential_of, uncarried_of,
 };
@@ -35,7 +36,7 @@ use crate::router::core::{
 };
 use crate::router::intake::Intake;
 use crate::router::relay::{RelayLeg, RelayRouter};
-use crate::router::requester::{CoreRequest, OnDrawn};
+use crate::router::requester::{CoreRequest, OnDrawn, Wait, Waits};
 use crate::router::server::Call;
 use crate::router::types::{
     BoxFuture, CallAddress, ConnectionHandle, Gauges, IntakeLimitsOptions, RequestCredential,
@@ -104,6 +105,9 @@ pub struct RouterClientOptions {
     pub runtime: Option<Handle>,
     /// The credential every call presents but one that gives its own: a `JWT` or an `ELSEWHERE`.
     pub credential: Option<RequestCredential>,
+    /// Gives the access token its connection authenticates with (spec 13.14); none, and it stays
+    /// anonymous.
+    pub access_token: Option<AccessTokenProvider>,
     /// What resolves a command's `JWT` and `ELSEWHERE`.
     pub credentials: Option<Credentials>,
     /// How much it reads, writes and holds.
@@ -189,11 +193,11 @@ fn key_of(notification: &dyn NotificationLike) -> (u16, u16) {
 
 /// What a client's router holds, in its owner.
 pub(crate) struct ClientState {
-    core: Core<Self>,
+    pub(crate) core: Core<Self>,
     // ! its transport and its bridge held weakly: the transport holds the bridge, which holds the
     // owner, so a strong edge back would keep the owner of its own (decision 0044); the handle holds
     // the transport strongly, so it goes only once nothing holds the router
-    transport: Weak<dyn RouterClientTransport>,
+    pub(crate) transport: Weak<dyn RouterClientTransport>,
     listener: Option<Weak<dyn ClientListener>>,
     // what its transport handed it that no turn took yet, its bridge's count, which its end resumes
     // (decision 0046)
@@ -204,8 +208,10 @@ pub(crate) struct ClientState {
     // each subscription by the call id that opened it, and each notification's call id
     subscriptions: BTreeMap<u32, Bound>,
     call_ids: BTreeMap<(u16, u16), u32>,
-    session_token: Arc<Mutex<Option<SessionToken>>>,
+    pub(crate) session_token: Arc<Mutex<Option<SessionToken>>>,
     listeners: Arc<ClientListeners>,
+    // what authenticates its connection; none without an access token
+    pub(crate) authenticating: Option<authenticating::Authenticating>,
 }
 
 impl Drop for ClientState {
@@ -225,12 +231,12 @@ impl fmt::Debug for ClientState {
 
 const SERVER: &str = SERVER_CONNECTION_HANDLE;
 
-fn server_handle() -> ConnectionHandle {
+pub(crate) fn server_handle() -> ConnectionHandle {
     Arc::from(SERVER)
 }
 
 impl ClientState {
-    fn report_error(&self, error: &RouterError) {
+    pub(crate) fn report_error(&self, error: &RouterError) {
         self.listeners.report(error);
     }
 
@@ -242,6 +248,10 @@ impl ClientState {
         let unlistened = self.unlisten();
 
         self.core.disposal.keep(unlistened);
+        authenticating::end(
+            self,
+            &CallError::Disconnected(crate::router::core::DISPOSED.to_owned()),
+        );
         *locked(&self.session_token) = None;
         crate::router::core::dispose(self);
         self.drop_notifications();
@@ -355,7 +365,8 @@ impl ClientState {
         }
     }
 
-    fn on_close(&mut self, reason: &str) {
+    pub(crate) fn on_close(&mut self, reason: &str) {
+        authenticating::end(self, &CallError::Disconnected(reason.to_owned()));
         *locked(&self.session_token) = None;
         crate::router::core::reject_pending(self, (reason, None));
         self.drop_notifications();
@@ -534,6 +545,10 @@ impl Side for ClientState {
                 | Credential::Redacted { .. }
                 | Credential::ToCome { .. } => None,
             };
+
+            if locked(&self.session_token).is_none() {
+                authenticating::ended(self);
+            }
         }
     }
 
@@ -771,6 +786,7 @@ struct Shared {
     hearings: Arc<Mutex<BTreeMap<(u16, u16), NotificationSeries>>>,
     session_token: Arc<Mutex<Option<SessionToken>>>,
     default: Arc<Mutex<Default_>>,
+    authenticates: bool,
 }
 
 /// The client side of a router, over a transport client: a handle to its owner.
@@ -825,6 +841,10 @@ impl RouterClient {
     /// A [`ProgrammerError`] outside a tokio runtime or on one without its time driver, for a clock
     /// given that differs from its transport's, limits that do not hold together, credentials that
     /// do not hold, or a default credential that is no `JWT` or `ELSEWHERE`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a router built of each of its parts, in the order they need one another"
+    )]
     pub fn new(
         transport: Arc<dyn RouterClientTransport>,
         options: &RouterClientOptions,
@@ -854,11 +874,25 @@ impl RouterClient {
             (Arc::clone(&clock), runtime.clone()),
         )?;
 
+        if options.access_token.is_some() && options.credential.is_some() {
+            return Err(ProgrammerError::new(
+                "a client is given an access_token or a default credential, never both",
+            ));
+        }
+
         let default = default_credential_of(options.credential.clone(), &limits)?;
         let metrics = options
             .metrics_registry
             .as_ref()
             .map(MetricsRegistry::attach);
+        // the series its authentications count into, declared before any goes
+        let authentications = metrics
+            .as_ref()
+            .filter(|_| options.access_token.is_some())
+            .map(|metrics| {
+                metrics.declare_requester(&crate::envelope::authenticate::authenticate_procedure())
+            })
+            .transpose()?;
         let listeners = Arc::new(ClientListeners::default());
         let resolvers = Resolvers::default();
         let notifications = Arc::new(Mutex::new(BTreeMap::new()));
@@ -891,6 +925,9 @@ impl RouterClient {
                 call_ids: BTreeMap::new(),
                 session_token: Arc::clone(&session_token),
                 listeners: Arc::clone(&listeners),
+                authenticating: options.access_token.clone().map(|provider| {
+                    authenticating::Authenticating::new(provider, authentications.clone())
+                }),
             }
         });
         let listener: Arc<dyn ClientListener> = Arc::new(Bridge {
@@ -927,6 +964,7 @@ impl RouterClient {
                     credential: default,
                     is_withdrawn: false,
                 })),
+                authenticates: options.access_token.is_some(),
             }),
         })
     }
@@ -1308,7 +1346,52 @@ impl RouterClient {
         let listeners = Arc::clone(&shared.listeners);
         let timeout = options.timeout;
         let subscribing = subscribes.clone();
+        // a call that gives no credential waits for its connection to authenticate (spec 13.14)
+        let is_authenticated =
+            shared.authenticates && options.credential.is_none() && judged.is_none();
+        // ! posted as the call is made, whatever its future becomes: one that waits is held by the
+        // state, not by that future
         let posted = shared.owner.post(Box::new(move |state: &mut ClientState| {
+            let mut credential = presented.credential;
+            let mut refusal = judged.or(refusal);
+            let mut waits: Option<Waits<ClientState>> = None;
+            // the session it presents, should it present one
+            let presents = Arc::new(Mutex::new(*locked(&state.session_token)));
+
+            if is_authenticated {
+                match authenticating::standing_of(state) {
+                    authenticating::Standing::Goes(presenting) => credential = presenting,
+                    authenticating::Standing::Fails(reason) => {
+                        refusal = refusal.or(Some(reason));
+                    }
+                    authenticating::Standing::Waits => {
+                        let presents = Arc::clone(&presents);
+
+                        waits = Some(Box::new(
+                            move |state: &mut ClientState, waiting: Wait<ClientState>| {
+                                let Wait {
+                                    go,
+                                    signal,
+                                    timeout,
+                                } = waiting;
+
+                                authenticating::wait(
+                                    state,
+                                    Wait {
+                                        go: Box::new(move |state: &mut ClientState, going| {
+                                            *locked(&presents) = *locked(&state.session_token);
+                                            go(state, going);
+                                        }),
+                                        signal,
+                                        timeout,
+                                    },
+                                );
+                            },
+                        ));
+                    }
+                }
+            }
+
             let drawn: Arc<Mutex<Option<u32>>> = Arc::default();
             let told = Arc::clone(&drawn);
             let deferral = state.core.deferral.clone();
@@ -1337,7 +1420,7 @@ impl RouterClient {
                     payload,
                     CoreRequest {
                         connection_handle: server_handle(),
-                        credential: presented.credential,
+                        credential,
                         on_drawn,
                         on_call_id,
                         on_sent,
@@ -1347,13 +1430,18 @@ impl RouterClient {
                         procedure: address,
                         maximum_payload_bytes: procedure.maximum_payload_bytes,
                         // * its requester's refusal before the router's own
-                        refusal: judged.or(refusal),
+                        refusal,
                         series,
                         signal,
                         transport_credential: presented.carried,
+                        waits,
                     },
                     Box::new(move |outcome: Result<RouterResult, CallError>| {
                         let call_id = *locked(&drawn);
+                        let refused = is_authenticated
+                            && outcome.as_ref().is_err_and(|reason| {
+                                authenticating::is_servers(reason, ProtocolCode::SESSION_REQUIRED)
+                            });
                         // ! the call owns a result already received, even if a queued turn panics
                         // before its subscription's settlement; only that side effect waits
                         let reply = if outcome.is_ok() {
@@ -1365,6 +1453,12 @@ impl RouterClient {
                         // settled in a later turn than the one it came in: as its router ends
                         // too, with what ended it for its reason
                         deferral.offer(Box::new(move |state: &mut ClientState| {
+                            // ! only the session it presented: a refusal that comes once another
+                            // was announced ends nothing
+                            if refused && *locked(&presents) == *locked(&state.session_token) {
+                                authenticating::ended(state);
+                            }
+
                             settled(
                                 state,
                                 (

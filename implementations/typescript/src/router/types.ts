@@ -304,9 +304,9 @@ export type DestinationId = number;
  * `sub` under two issuers names two sessions.
  */
 export type SessionIdentifier =
-  | Readonly<{ id: string; scheme: typeof CredentialScheme.ELSEWHERE }>
-  | Readonly<{ issuer: string; scheme: typeof CredentialScheme.JWT; sid: string }>
-  | Readonly<{ issuer: string; scheme: typeof CredentialScheme.JWT; sub: string }>;
+  | Readonly<{ id: string }>
+  | Readonly<{ issuer: string; sid: string }>
+  | Readonly<{ issuer: string; sub: string }>;
 
 /**
  * An envelope as it was read: its kind, its header, and its payload — a failure's record, read,
@@ -669,6 +669,13 @@ export interface IRouterCore<Handle extends string> {
    * {@link ProgrammerError}, and nothing is registered.
    */
   registerResolver(resolver: IRequestResolver<Handle>): IResolverSeries | undefined;
+  /** Registers what answers a procedure of the protocol's own service (spec 16.3). */
+  registerProtocolResolver(resolver: IRequestResolver<Handle>): void;
+  /** Refuses a request this side dispatched as its credential resolves, told as an access refused (spec 13.12). */
+  refuseAccess(
+    request: { connectionHandle: Handle; header: IHandedRequestHeader },
+    refusal: { failure: IFailure; reason: string }
+  ): Promise<void>;
   /**
    * Rejects what waits for an answer — from `connectionHandle` only, when given — with a
    * {@link DisconnectError} saying `reason`, and forgets the calls the connection opened, the call
@@ -715,6 +722,13 @@ export interface IRouterCore<Handle extends string> {
       /** The series a counted call counts into: its requester's; `_OTHER`'s when none is given. */
       series?: IProcedureSeries | undefined;
       transportCredential?: string | undefined;
+      /**
+       * Holds the call, started and in its place, until its connection authenticated (spec 13.14):
+       * given its timeout, it gives what the call presents then, and the time it has left.
+       */
+      waits?:
+        | ((timeout: number) => Promise<{ credential: Credential | undefined; timeout: number }>)
+        | undefined;
     }
   ): Promise<IRouterResult>;
   /**
@@ -1229,12 +1243,12 @@ export interface IElsewhereSession {
  */
 export interface ICredentials {
   /**
-   * The audience a `JWT` names for this side (RFC 7519 §4.1.3); one that names none is refused.
-   * Given with keys or a key set, whatever the side's relay does: keys without one are a
-   * {@link ProgrammerError}, as the side is built, since a request to the side itself would hold its
-   * token to no audience.
+   * The audiences this side answers for: a `JWT` or an access token names one of them (RFC 7519
+   * §4.1.3), and one that names none is refused. An empty list is none. Given with keys or a key set,
+   * whatever the side's relay does: keys without one are a {@link ProgrammerError}, as the side is
+   * built, since a request to the side itself would hold its token to no audience.
    */
-  readonly audience?: string | undefined;
+  readonly audiences?: readonly string[] | undefined;
   /** The keys a `JWT` is verified with (spec 13.8), held for good. */
   readonly keys?: readonly IJwtKey[] | undefined;
   /** The key set the side asks for the keys of the issuers it names (spec 13.9). */
@@ -1251,6 +1265,13 @@ export interface ICredentials {
         carried: string,
         signal: AbortSignal
       ) => IElsewhereSession | undefined | PromiseLike<IElsewhereSession | undefined>)
+    | undefined;
+  /** The access token verifier: given the token of a `Bearer` credential, as `verify` is given any other. */
+  readonly verifyAccessToken?:
+    | ((
+        token: string,
+        signal: AbortSignal
+      ) => object | null | undefined | PromiseLike<object | null | undefined>)
     | undefined;
 }
 
@@ -1345,7 +1366,10 @@ export type Recipients<Handle extends string = ConnectionHandle> =
  * What a subscribing call takes: a timeout, a destination and a signal, and no credential, which it
  * never presents: its subscription is the connection's.
  */
-export type IRegistrationOptions = Pick<IRequestOptions, 'destinationId' | 'signal' | 'timeout'>;
+export type IRegistrationOptions = Pick<IRequestOptions, 'destinationId' | 'signal' | 'timeout'> & {
+  /** None in writing: its call waits for no authentication of its connection (spec 13.14). */
+  credential?: Readonly<{ scheme: typeof CredentialScheme.NONE }> | undefined;
+};
 
 /**
  * Which `debug` events a listener hears: those of a direction and a type among the ones given — any,

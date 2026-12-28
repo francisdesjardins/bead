@@ -172,7 +172,7 @@ async fn answers_a_command_presenting_elsewhere_whose_transport_carried_nothing_
             Some(CallSession {
                 data: Some(serde_json::json!({ "sub": "ada" })),
                 end: None,
-                identifier: Some(SessionIdentifier::Elsewhere {
+                identifier: Some(SessionIdentifier::Id {
                     id: "ada".to_owned()
                 }),
             })
