@@ -1002,6 +1002,10 @@ cases = [
            for step in (trailing(on, call_id, name, octets_), expect(on, 204))]]),
     ('a chunked request whose trailer holds a NUL is answered 400 unmarked',
      ['15.12'], None, [*drawn(), trailing('nul', 5, 'x-other', '61 00 62'), unmarked('nul')]),
+    # ! a connection of its own, since the refusal above lost the first; a Connection, which a side may decode
+    # its own way
+    ('a chunked request whose trailer is a Connection that holds a NUL is answered 400 unmarked',
+     ['15.12'], None, [*drawn(), trailing('nul', 5, 'connection', '61 00 62'), unmarked('nul')]),
     # ! two cases of their own, since a differs excuses a whole case
     (TRAILER_CONTROL_CASE, ['15.12'], None, [
         *drawn(), trailing('escape', 5, 'x-other', '61 1B 62'), unmarked('escape')]),

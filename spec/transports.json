@@ -7213,6 +7213,55 @@
       ]
     },
     {
+      "name": "a chunked request whose trailer is a Connection that holds a NUL is answered 400 unmarked",
+      "clauses": [
+        "15.12"
+      ],
+      "transport": "http",
+      "steps": [
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/prs.bead\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+          },
+          "on": "connect"
+        },
+        {
+          "expect": {
+            "status": 201,
+            "fields": {
+              "bead-connection-token": {
+                "capture": "token",
+                "shape": "token"
+              },
+              "bead-listen": null
+            }
+          },
+          "on": "connect"
+        },
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: {host}\r\nbead-connection-token: {token}\r\ncontent-type: application/prs.bead\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n",
+            "body": "38 0D 0A A1 16 00 02  00 00 00 05 0D 0A 30 0D 0A 63 6F 6E 6E 65 63 74 69 6F 6E 3A 20 61 00 62 0D 0A 0D 0A"
+          },
+          "on": "nul"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "nul"
+        }
+      ]
+    },
+    {
       "name": "a chunked request whose trailer holds a control character other than HTAB is answered 400 unmarked",
       "clauses": [
         "15.12"

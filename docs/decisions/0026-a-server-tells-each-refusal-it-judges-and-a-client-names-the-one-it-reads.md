@@ -154,7 +154,8 @@ that starts with `bead-`. Each side's test holds its own list to that one, and a
 sends the octet in each. On the TypeScript side the readers of a field take the type `ReadField`, and
 on the Rust side the enum of that name, so a field read off the list does not compile. The C# side
 reads its fields through ASP.NET Core's own accessors, which no type narrows: a comment on the list
-asks its reader to add the name.
+asks its reader to add the name. It reads one field off the list, `X-Content-Length`, for its presence
+alone: Kestrel notes there a `Content-Length` it moved, a row of `docs/support.md`.
 
 Each side writes the 400 its server does not. The C# side refuses the control character Kestrel hands
 on. Each side refuses the octet past ASCII its server hands on, in a field it reads, with none of the
@@ -164,19 +165,27 @@ listeners the C# side gives Kestrel a `RequestHeaderEncodingSelector`, `RequestF
 
 - none for `Content-Length`, which Kestrel then reads by its own path, as it does by default;
 - for `Connection`, an encoding of Bead's own, which gives a value that holds an octet past ASCII or a
-  control character as `U+0001, close, keep-alive`. The walk of the fields refuses the first, and the
-  two options after it keep Kestrel from writing the list again as the one it knows. It never throws,
-  so a trailer named `Connection` fails nothing;
+  control character but NUL as `U+0001, close, keep-alive`. The walk of the fields refuses the first,
+  and the two options after it keep Kestrel from writing the list again as the one it knows. A value
+  that holds a NUL it gives as a NUL, which Kestrel refuses itself, in a trailer too. It never throws,
+  so an octet past ASCII in a trailer named `Connection` fails nothing;
 - Latin-1 for every other, one character an octet, as Node reads one.
 
 A gateway mounted in an application changes nothing of that application's Kestrel, whose fields the
 application reads too: what it decodes is its own, a platform row of `docs/support.md`, and
 `MapBeadGateway`'s documentation asks a selector to give none for `Content-Length`.
 
-A trailer decides nothing of its request, and an octet past ASCII in one is taken. A trailer that holds
-a NUL is answered 400 unmarked on every side. Kestrel throws on one as the body is read, which the C#
-side answers as HTTP's own refusal of a body, the request's connection lost with it as for any body
-cut short. What else a platform refuses of a trailer is a platform row of `docs/support.md`.
+A trailer decides nothing of its request, and an octet past ASCII in one is taken, but in one that names
+how its body is framed, which [RFC 9110
+§6.5.1](https://www.rfc-editor.org/rfc/rfc9110#section-6.5.1) keeps out of a trailer. Over HTTP/1.1 a
+trailer that holds a NUL is answered 400 unmarked on every side. Kestrel throws on one as the body is
+read, which the C# side answers as HTTP's own refusal of a body, the request's connection lost with it as
+for any body cut short. What else a platform refuses of a trailer is a platform row of `docs/support.md`.
+
+A mounted C# gateway answers so only while it reads the body through Kestrel's own reader. A middleware
+may put a stream of its own in the body's place, as `EnableBuffering` does, and what it throws then has
+the type of a trailer Kestrel cannot decode. It is answered 500 and reported, as what no gate foresaw is
+(transcoding 7.6), and a bad trailer read through such a stream is answered alike.
 
 A refusal carries the host and the origin, both read, so every string it carries is printable, and
 the same on every side.
@@ -771,3 +780,20 @@ Judged: the row on `obs-text` of `docs/support.md`'s "Leveled down", `spec/spec.
 `spec/transports.json`, each side's screening of a request's fields, its HTTP and WebSocket servers
 and its gateway, and the demo's relay, at `3b75c8e1`. The dissent: Opus 5.6 (`claude-opus-5-6`),
 effort xhigh.
+
+### On an octet past ASCII in a field, a second round
+
+| Objection                                                                                                                                                                                                                                                                | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The gateway's catch answers 400, and tells nobody, any `InvalidOperationException` a read of the body throws, though a middleware's stream throws that type for the application's own faults, a synchronous read say, which transcoding 7.6 answers 500 and reports (O1) | Accepted, and it revises round 1's answer to T5, which gave the gateway a catch with no condition. It answers 400 on a chunked body read through Kestrel's own reader alone. A fault of a stream put in the body's place is answered 500 and reported, and so is a trailer Kestrel cannot decode under one, which nothing tells apart. A C# test sends the three. The transport's catch stays, since no middleware stands before its listener |
+| A trailer `Connection` that holds a NUL is served on the C# side, 204 at the transport and 200 at the gateway, where the other sides answer 400: `ConnectionEncoding` puts its mark in the place of the NUL that Kestrel looks for (O2)                                  | Accepted, and it revises round 1's answer to T5, which said that such a trailer is answered 400. A value that holds a NUL is decoded as a NUL, which Kestrel refuses itself. A case of `spec/transports.json` and a step of the gateway's exchange send it, and both fail without the change                                                                                                                                                  |
+| The answer to T6 rests on a transport's `connection` event giving its platform's request, which the TypeScript side alone does. An application on the C# side reads these values through ASP.NET Core's diagnostics, and no document says so (O3)                        | Accepted, and it revises round 1's reason for T6: over HTTP, that event gives the platform's request on the TypeScript side, and a handle alone on the C# and Rust sides. The clause stays out of the spec. The C# side's README says what such an observer reads, the mark of a `Connection` among it                                                                                                                                        |
+| Over HTTP/2, an octet past ASCII in a `content-length` ends the C# session, where the matrix says that the stream alone is reset, and the row on trailers says nothing of HTTP/2 (O4)                                                                                    | Accepted. The three rows say it. A test of each side sends a trailer that holds a control character over HTTP/2, which nghttp2 drops and for which Kestrel, on a NUL alone, and h2 end the session. The TypeScript and Rust tests of a field a side reads send the `content-length` too                                                                                                                                                       |
+| The C# list of the fields it reads is not whole: `X-Content-Length` is read in three places, and a comment did not catch it (O5)                                                                                                                                         | Accepted, and it revises round 1's answer to T10. The comment and this record say that the field is read for its presence alone and stays out. An analyzer that holds the C# reads to the list is a mechanism of its own, and is ahead                                                                                                                                                                                                        |
+| 15.12 says that an octet past ASCII is taken in any trailer, though the TypeScript and C# sides answer `Content-Length: é` 400 there (O6)                                                                                                                                | Accepted. 15.12 excepts a trailer that names how its body is framed, which RFC 9110 §6.5.1 keeps out of one, and the row on trailers says what each side answers. A C# test holds its 400                                                                                                                                                                                                                                                     |
+| The matrix says "not tested" of a TypeScript gateway mounted on an application's server, which a test can hold (O7)                                                                                                                                                      | Accepted. The test sends the octet in fields and trailers on such a server, and the row names it                                                                                                                                                                                                                                                                                                                                              |
+
+Judged: `ConnectionEncoding`, `RequestFields.EncodingOf`, the list of the fields a side reads, the two catches
+around a body's read at the C# HTTP transport and gateway, `spec/spec.md` (15.12), `spec/transports.json`,
+`spec/transcoding.json` and the rows of `docs/support.md` on a request's fields and trailers. The dissent:
+Opus 5.6 (`claude-opus-5-6`), effort xhigh.

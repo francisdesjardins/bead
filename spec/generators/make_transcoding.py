@@ -4341,9 +4341,11 @@ EXCHANGES = [
                 for step in (framed_by([('transfer-encoding', 'chunked')], on=on,
                                        body=b'2\r\n{}\r\n0\r\n' + trailer + b'\r\n\r\n'),
                              answered('{}', on=on))],
-              framed_by([('transfer-encoding', 'chunked')], on='d', body=b'2\r\n{}\r\n0\r\nx-other: a\0b\r\n\r\n'),
-              {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None}, 'body': ''},
-               'on': 'd'}]),
+              *[step for on, name in (('d', b'x-other'), ('e', b'connection'))
+                for step in (framed_by([('transfer-encoding', 'chunked')], on=on,
+                                       body=b'2\r\n{}\r\n0\r\n' + name + b': a\0b\r\n\r\n'),
+                             {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None},
+                                         'body': ''}, 'on': on})]]),
     # spec 15.12, RFC 9112 §6.3: none of the octets beside the digits is whitespace a parser strips
     exchange("a body whose Content-Length holds a VT, a FF or a NUL beside its digits, refused as HTTP refuses it, "
              "unmarked, its body empty",

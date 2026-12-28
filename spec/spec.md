@@ -2379,10 +2379,10 @@ past US-ASCII in a field a side reads: `host`, `origin`, `authorization`, `conne
 these as ASCII, so that no two sides read one value two ways. In any other field a side takes an
 octet past US-ASCII, 0x80 to 0x9F among them, as opaque data
 ([RFC 9110 §5.5](https://www.rfc-editor.org/rfc/rfc9110#section-5.5)), and decides nothing of the
-request by it. A trailer decides nothing of its request: an octet past US-ASCII is taken in any, and
-over HTTP/1.1 one that holds a NUL is answered 400 unmarked (`docs/support.md`, "Differences", for
-what one platform's HTTP refuses of a trailer and another's takes). A field value that starts or
-ends with a space or a tab is malformed too
+request by it. A trailer decides nothing of its request: an octet past US-ASCII is taken in any but
+one that names how its body is framed, and over HTTP/1.1 one that holds a NUL is answered 400
+unmarked (`docs/support.md`, "Differences", for what one platform's HTTP refuses of a trailer and
+another's takes). A field value that starts or ends with a space or a tab is malformed too
 ([RFC 9113 §8.2.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.2.1)): over HTTP/2 its stream
 is reset `PROTOCOL_ERROR`, judged with the rest of this rule, before anything else of the request;
 over HTTP/1.1 and at a WebSocket's address, the parser strips that whitespace first, no
