@@ -5,6 +5,8 @@
 use core::fmt;
 use core::time::Duration;
 use std::collections::BTreeSet;
+#[cfg(feature = "http")]
+use std::sync::Weak;
 use std::sync::{Arc, Mutex};
 
 use crate::failures::errors::ProgrammerError;
@@ -179,6 +181,48 @@ pub(crate) struct SendPace {
     inner: Arc<PaceInner>,
 }
 
+/// The paces of the answers one connection still writes, which outlive its place in its server's
+/// registry: past the deadline of one, each is lost with it (spec 15.7). None is kept by it, since
+/// each pace's own `late` holds it.
+#[cfg(feature = "http")]
+#[derive(Default)]
+pub(crate) struct Writing {
+    paces: Mutex<Vec<Weak<PaceInner>>>,
+}
+
+#[cfg(feature = "http")]
+impl Writing {
+    /// One more, those that judge no more let go.
+    pub(crate) fn enter(&self, pace: &SendPace) {
+        let mut paces = locked(&self.paces);
+
+        // ! only when it is full: a pace runs up to a second past its answer, so a connection of many
+        // small ones holds thousands, and this is called under its server's lock
+        if paces.len() == paces.capacity() {
+            paces.retain(|pace| {
+                pace.upgrade()
+                    .is_some_and(|inner| SendPace { inner }.is_running())
+            });
+
+            let room = paces.len();
+
+            paces.reserve(room);
+        }
+
+        paces.push(Arc::downgrade(&pace.inner));
+    }
+
+    /// Each lost, once.
+    pub(crate) fn lose(&self) {
+        let paces = core::mem::take(&mut *locked(&self.paces));
+
+        // ! outside its lock: each lost comes back here
+        for inner in paces.iter().filter_map(Weak::upgrade) {
+            SendPace { inner }.lose();
+        }
+    }
+}
+
 impl fmt::Debug for SendPace {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -256,6 +300,22 @@ impl SendPace {
     #[cfg(feature = "http")]
     pub(crate) fn is_running(&self) -> bool {
         locked(&self.inner.state).timer.is_some()
+    }
+
+    /// Whether it judges something that still waits.
+    #[cfg(feature = "http")]
+    pub(crate) fn is_waiting(&self) -> bool {
+        self.is_running() && (self.inner.hooks.unsent)() > 0
+    }
+
+    /// What still waits is late now, lost with another's; nothing where none waits, or nothing is
+    /// judged.
+    #[cfg(feature = "http")]
+    pub(crate) fn lose(&self) {
+        if self.is_waiting() {
+            self.stop();
+            (self.inner.hooks.late)();
+        }
     }
 
     /// Nothing more is judged: the socket is gone, or done.

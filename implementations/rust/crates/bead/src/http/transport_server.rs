@@ -56,7 +56,7 @@ use crate::service::identity::procedures_taken_of;
 use crate::transport::life::Life;
 use crate::transport::server_bounds::{
     HEADERS_TIMEOUT, MINIMUM_SEND_BYTES_PER_SECOND, SEND_GRACE_PERIOD, SendPace, SendPaceHooks,
-    SendPaceOptions, dropped_of, hold_count, late_of,
+    SendPaceOptions, Writing, dropped_of, hold_count, late_of,
 };
 use crate::transport::{
     Listeners, ReadyState, Sent, ServerListener, ServerTransport, TransportServerAddress,
@@ -362,6 +362,8 @@ struct Drawn {
     buried: HashMap<u32, Arc<dyn Timer>>,
     // the exchanges of requests, by call id, from their first 8 bytes to their answer
     waiting: HashMap<u32, u64>,
+    // the answers its connection still writes, which outlive its place here
+    writing: Arc<Writing>,
     last_activity: Option<SystemTime>,
     gate: Gate,
     // its timer while no exchange is under way
@@ -1236,13 +1238,12 @@ impl ServerInner {
             None => listen.responder.end(end),
             Some((batch, first)) => {
                 let length = u64::try_from(batch.len()).unwrap_or(u64::MAX);
-                let flow = Arc::clone(&listen.flow);
-                let (batch, sending) = flow.sending(batch);
+                let (batch, sending) = listen.flow.sending(batch);
 
                 listen.responder.batch((batch, first));
                 // ! held to its pace: one past its deadline is an answer that could not be
                 // written, which drops its connection at both ends (spec 15.7, 15.12)
-                self.pace((connection, flow), (length, sending));
+                self.pace((state, connection), (length, sending));
             }
         }
     }
@@ -1503,6 +1504,23 @@ impl ServerInner {
     // bound, so an operator tells it from a network that failed; once, as it ends
     fn drop_drawn(&self, handle: &ConnectionHandle, why: &str) {
         if self.take_drawn(handle) {
+            self.tell(vec![Told::Dropped(
+                dropped_of(handle, why),
+                Arc::clone(handle),
+            )]);
+        }
+    }
+
+    // ! an answer past its deadline could not be written, which drops its connection at both ends,
+    // and each other answer the connection still writes goes with it (spec 15.7, 15.12)
+    fn drop_late(&self, (handle, writing): (&ConnectionHandle, &Writing), why: &str) {
+        // ! out of the registry first: an answer enters under its lock, so none begins once this looks,
+        // and of two late at once either loses them all
+        let is_dropped = self.take_drawn(handle);
+
+        writing.lose();
+
+        if is_dropped {
             self.tell(vec![Told::Dropped(
                 dropped_of(handle, why),
                 Arc::clone(handle),
@@ -2344,12 +2362,19 @@ impl ServerInner {
     // 15.7, 15.12)
     fn pace(
         &self,
-        (connection, flow): (ConnectionHandle, Arc<Flow>),
+        (state, connection): (&ServerState, ConnectionHandle),
         (bytes, sending): (u64, Sending),
     ) {
         let server = Weak::clone(&self.me);
         let options = self.settings.pace;
+        let flow = Arc::clone(sending.flow());
         let kept = Arc::clone(&flow);
+        let writing = state
+            .drawn
+            .get(&connection)
+            .map(|drawn| Arc::clone(&drawn.writing))
+            .unwrap_or_default();
+        let entered = Arc::clone(&writing);
         let pace = SendPace::new(
             SendPaceHooks {
                 queue: Some(flow.queue()),
@@ -2358,7 +2383,7 @@ impl ServerInner {
                     flow.abort();
 
                     if let Some(inner) = server.upgrade() {
-                        inner.drop_drawn(&connection, &late_of(&options));
+                        inner.drop_late((&connection, &writing), &late_of(&options));
                     }
                 }),
             },
@@ -2366,6 +2391,8 @@ impl ServerInner {
         );
 
         pace.hand(bytes);
+
+        entered.enter(&pace);
         kept.pace(pace);
     }
 }
@@ -2723,7 +2750,6 @@ impl ServerTransport for HttpTransportServer {
         let (taken, answered) = oneshot::channel();
         let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let closing = exchange.facts.is_http1 && !exchange.is_whole;
-        let flow = exchange.responder.flow();
 
         exchange.is_ended = true;
         exchange.answered = Some(taken);
@@ -2736,13 +2762,13 @@ impl ServerTransport for HttpTransportServer {
             timer.cancel();
         }
 
-        let (bytes, sending) = flow.sending(bytes);
+        let (bytes, sending) = exchange.responder.flow().sending(bytes);
 
         exchange.responder.answer((bytes, closing));
 
         let connection = Arc::clone(&exchange.connection);
 
-        inner.pace((connection, flow), (length, sending));
+        inner.pace((&state, connection), (length, sending));
         drop(state);
 
         Ok(Sent::Later(Box::pin(async move {

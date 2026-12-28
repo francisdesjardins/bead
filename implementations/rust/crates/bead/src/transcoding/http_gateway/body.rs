@@ -10,8 +10,8 @@ use core::future::poll_fn;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 use core::time::Duration;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 
 use bytes::{Bytes, BytesMut};
 use http_body::{Body, Frame, SizeHint};
@@ -63,6 +63,11 @@ impl HttpGatewayBody {
             shared: Some(shared),
             is_cut: false,
         }
+    }
+
+    /// What feeds it, none where it ended or was cut before its first frame.
+    pub(crate) fn feeding(&self) -> Option<Weak<OutletShared>> {
+        self.shared.as_ref().map(Arc::downgrade)
     }
 
     /// A body ended before its first frame.

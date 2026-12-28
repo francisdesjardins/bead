@@ -671,6 +671,10 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             Cancel = Cancel,
             AddressOf = AddressOf,
             Drop = Drop,
+            WritingOf = (connection) =>
+            {
+                return connection.Writing;
+            },
             Answering = () =>
             {
                 return Answering;
@@ -1383,7 +1387,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     // bytes at the rate, judged each second on its platform's clock, since what it bounds is the
     // platform's socket; its socket still holding them past that, its exchange is aborted, its
     // session's timer let go and its loss told at once, and true once the write settled, which a
-    // socket that takes nothing may hold until its session ends. A rate of 0 holds none. Kestrel
+    // socket that takes nothing may hold until its session ends. Each other answer its connection
+    // still writes is lost so with it, before the connection is dropped (spec 15.7). A rate of 0 holds
+    // none. Kestrel
     // drops a write to a client gone without a word, before its abort is told: a flush that finds
     // nothing reading says the answer never went out whole, an IOException
     private static async Task<bool> WritePaced(HttpContext context, PacedAnswer answer)
@@ -1397,7 +1403,13 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             Volatile.Write(ref isLate, true);
             context.Abort();
             context.Features.Get<SessionHold>()?.End();
-            answer.Lost();
+            answer.Lost?.Invoke();
+
+            // * true to the first alone: each other hears itself late in turn
+            if (answer.Writing.Lose())
+            {
+                answer.Dropped();
+            }
         }
 
         long Unsent()
@@ -1408,6 +1420,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         var pace = new SendPace((Late, Unsent), new SendPaceOptions { MinimumSendBytesPerSecond = answer.BytesPerSecond, SendGracePeriod = answer.Grace, Clock = answer.Platform, Queue = QueueOf(context) });
 
         pace.Hand(bytes.Length);
+        answer.Writing.Enter(pace);
 
         try
         {
@@ -1425,8 +1438,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         finally
         {
             Interlocked.Exchange(ref unsent, 0);
+            answer.Writing.Leave(pace);
 
-            // ! a drop its timer began reads the request, which Kestrel disposes of as the exchange
+            // ! a drop its timer began, or another's, reads the request, which Kestrel disposes of as the exchange
             // returns: a timer that throws there ends the process
             await pace.End();
         }
@@ -2252,12 +2266,12 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
 
                 // ! at its pace: past it, an answer that could not be written, its exchange lost, its
                 // connection dropped at both ends, reported (spec 15.7, 15.12)
-                void Lost()
+                void Dropped()
                 {
                     Drop((connection, ServerBounds.LateOf((_options.MinimumSendBytesPerSecond, _options.SendGracePeriod))));
                 }
 
-                if (await WritePaced(context, new PacedAnswer { Bytes = ending.Bytes, Lost = Lost, BytesPerSecond = _options.MinimumSendBytesPerSecond, Grace = _options.SendGracePeriod, Platform = _platform }))
+                if (await WritePaced(context, new PacedAnswer { Bytes = ending.Bytes, Dropped = Dropped, Writing = connection.Writing, BytesPerSecond = _options.MinimumSendBytesPerSecond, Grace = _options.SendGracePeriod, Platform = _platform }))
                 {
                     return;
                 }
@@ -2584,13 +2598,73 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         // the exchanges of requests, by call id, from their first 8 bytes to their answer
         public Dictionary<uint, Waiting> Waiting { get; } = [];
 
+        // the answers it still writes, each past its hand-off to its socket
+        public Writing Writing { get; } = new();
+
         // * its gate: the envelopes read whole while its router paused it, each handed on once
         // resumed, in order, or told it is gone with it (spec 15.12); under its own lock
         public TransportHold<Gated> Gate { get; } = new();
     }
 
+    // the answers a connection still writes, by their paces: past the deadline of one, each is lost
+    // with it, one that begins later too, since the connection is gone at both ends (spec 15.7)
+    private sealed class Writing
+    {
+        private readonly Lock _gate = new();
+        private readonly HashSet<SendPace> _paces = [];
+        private bool _isLost;
+
+        public void Enter(SendPace pace)
+        {
+            lock (_gate)
+            {
+                if (!_isLost)
+                {
+                    _paces.Add(pace);
+
+                    return;
+                }
+            }
+
+            pace.Lose();
+        }
+
+        public void Leave(SendPace pace)
+        {
+            lock (_gate)
+            {
+                _paces.Remove(pace);
+            }
+        }
+
+        // each lost, true to the first who asks
+        public bool Lose()
+        {
+            List<SendPace> lost;
+
+            lock (_gate)
+            {
+                if (_isLost)
+                {
+                    return false;
+                }
+
+                _isLost = true;
+                lost = [.. _paces];
+            }
+
+            // ! outside its lock: each lost comes back here, and its exchange leaves as it ends
+            foreach (var pace in lost)
+            {
+                pace.Lose();
+            }
+
+            return true;
+        }
+    }
+
     // an answer's bytes, the pace they are held to on their platform's clock, and what is told once
-    // they are past it
+    // they are past it: that it is lost, and that its connection is dropped with it
     private sealed record PacedAnswer
     {
         public required ReadOnlyMemory<byte> Bytes { get; init; }
@@ -2601,7 +2675,11 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
 
         public required TimeProvider Platform { get; init; }
 
-        public required Action Lost { get; init; }
+        public Action? Lost { get; init; }
+
+        public required Action Dropped { get; init; }
+
+        public required Writing Writing { get; init; }
     }
 
     // an envelope at its connection's gate, and what its hand-on came to, once it came
