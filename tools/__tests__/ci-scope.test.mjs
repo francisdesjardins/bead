@@ -374,6 +374,8 @@ const CASES = [
   ['.github/workflows/packages.yml', ['commits']],
   ['tools/pack-typescript.mjs', ['commits', 'typescript']],
   ['README.md', ['commits']],
+  ['implementations/rust/README.md', ['commits', 'rust']],
+  ['examples/hello/README.md', ['commits', 'rust']],
   ['spec/README.md', ['commits', 'spec']],
   ['tools/twins.tsv', ['commits']],
   ['tools/wire-names.tsv', ['commits', 'typescript', 'dotnet', 'rust']],
@@ -645,8 +647,6 @@ describe('the rules', () => {
         'docs/maintaining.md',
         'builder/README.md',
         'implementations/dotnet/README.md',
-        'implementations/rust/README.md',
-        'examples/hello/README.md',
       ]),
       ['commits']
     );

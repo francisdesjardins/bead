@@ -200,10 +200,13 @@ export const RULES = Object.freeze([
       'docs/maintaining.md',
       'builder/README.md',
       'implementations/dotnet/README.md',
-      'implementations/rust/README.md',
-      'examples/hello/README.md',
     ],
     areas: ['commits'],
+  },
+  {
+    why: 'the READMEs whose Rust blocks the Rust job compiles',
+    patterns: ['implementations/rust/README.md', 'examples/hello/README.md'],
+    areas: ['commits', 'rust'],
   },
   {
     why: 'the counts spec/check.py holds to the files they count',
