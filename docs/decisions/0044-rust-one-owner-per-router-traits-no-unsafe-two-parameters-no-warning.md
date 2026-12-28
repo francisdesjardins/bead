@@ -442,8 +442,9 @@ collector ends that cycle, so the dispose does.
   the application keeps then holds its result's codec, and nothing else of the resolver. A resolver
   still running at the dispose is let go as it ends.
 - A resolver registered after the dispose is checked as before, then let go of. A second one for its
-  address is refused, as on the two other sides. An offer refused halfway lets go of the resolvers
-  it had not registered, and gives its refusal.
+  address is refused, as on the two other sides. An offer refused gives its refusal, and the
+  service lets go of every resolver it was given, none of them registered
+  ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
 
 A `Drop` is the application's code. At a dispose, and as a router whose turn panicked ends, each
 handler is dropped within a guard of its own: a panic is reported on the router's `error`, with no

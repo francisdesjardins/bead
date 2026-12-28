@@ -3,6 +3,7 @@
 // dependencies
 
 import { ProgrammerError } from '../transport/errors';
+import { createJournal } from '../runtime/journal';
 import { writtenOf } from '../runtime/written-of';
 import { FailureScope, ProtocolCode } from '../envelope/constants';
 import { areOneName } from '../service/identity';
@@ -79,6 +80,11 @@ export interface IRouterMetrics {
    * procedure `notifies`, in those of the side that notifies.
    */
   declareResolver(procedure: DeclaredProcedure, options: { notifies: boolean }): IResolverSeries;
+  /**
+   * Runs `declare`, whose declarations are kept together: when it throws, none of them keeps its
+   * name, its place under the ceiling nor its series.
+   */
+  together(declare: () => void): void;
 }
 
 /**
@@ -587,6 +593,7 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
   const maximum = maximumOf(options?.maximumProcedures);
   // every procedure declared, by its address
   const entries = new Map<number, IEntry>();
+  const journal = createJournal();
   // each service's names, and the procedure each names
   const names = new Map<ServiceId, Map<string, ProcedureId>>();
   const groups = Object.freeze({
@@ -644,7 +651,12 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
     }
 
     for (const { keys } of declared) {
-      keys.add(key);
+      if (!keys.has(key)) {
+        keys.add(key);
+        journal.added(() => {
+          keys.delete(key);
+        });
+      }
     }
 
     if (held !== undefined) {
@@ -667,6 +679,10 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
     named.set(procedureName, procedureId);
     names.set(serviceId, named);
     entries.set(key, entry);
+    journal.added(() => {
+      named.delete(procedureName);
+      entries.delete(key);
+    });
 
     return entry;
   };
@@ -681,6 +697,24 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
     dropped[slot] = (dropped[slot] ?? 0) + 1;
   };
 
+  // a procedure's calls in one role, made at 0 the first time
+  const callsOf = (entry: IEntry, role: 'answered' | 'made'): ICallData => {
+    const held = entry[role];
+
+    if (held !== undefined) {
+      return held;
+    }
+
+    const made = createCallData(LAYOUTS[role]);
+
+    journal.added(() => {
+      entry[role] = undefined;
+    });
+    entry[role] = made;
+
+    return made;
+  };
+
   const notifyingOf = (entry: IEntry): INotifyingSeries => {
     if (entry.notifying !== undefined) {
       return entry.notifying;
@@ -688,6 +722,10 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
 
     const counts = { dropped: new Float64Array(DROP_SLOTS), failed: 0, sent: 0 };
 
+    journal.added(() => {
+      entry.notifying = undefined;
+      entry.sent = undefined;
+    });
     entry.sent = counts;
     entry.notifying = {
       dropped: (failure) => {
@@ -711,6 +749,10 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
 
     const counts = { dropped: new Float64Array(DROP_SLOTS), heard: 0 };
 
+    journal.added(() => {
+      entry.heard = undefined;
+      entry.hearing = undefined;
+    });
     entry.heard = counts;
     entry.hearing = {
       dropped: (failure) => {
@@ -736,11 +778,7 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
         return hearingOf(admit(procedure, [groups.notifications]));
       },
       declareRequester: (procedure) => {
-        const entry = admit(procedure, [groups.made]);
-
-        entry.made ??= createCallData(LAYOUTS.made);
-
-        return entry.made.series;
+        return callsOf(admit(procedure, [groups.made]), 'made').series;
       },
       declareResolver: (procedure, { notifies }) => {
         const entry = admit(
@@ -748,12 +786,13 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
           notifies ? [groups.answered, groups.notifications] : [groups.answered]
         );
 
-        entry.answered ??= createCallData(LAYOUTS.answered);
-
         return {
-          calls: entry.answered.series,
+          calls: callsOf(entry, 'answered').series,
           notifying: notifies ? notifyingOf(entry) : undefined,
         };
+      },
+      together: (declare) => {
+        journal.together(declare);
       },
     };
   };

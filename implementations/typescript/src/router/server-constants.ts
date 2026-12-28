@@ -37,6 +37,14 @@ export const REPORT_TO: unique symbol = Symbol('bead.report-to');
 export const HAS_AUTHENTICATED: unique symbol = Symbol('bead.has-authenticated');
 
 /**
+ * Where a server's router registers and declares what a service offers, all or none: the package's
+ * own, which `IRouterServer` leaves optional.
+ *
+ * @internal
+ */
+export const TOGETHER: unique symbol = Symbol('bead.together');
+
+/**
  * The key of the function by which a session manager gives its server a session's data for
  * notifications' filters. No entry of the package exports it.
  *

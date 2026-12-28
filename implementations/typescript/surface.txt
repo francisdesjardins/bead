@@ -1761,9 +1761,9 @@ src/http/http-server.ts CONNECTION_INACTIVITY_TIMEOUT
 src/http/http-server.ts HTTPServer
   type HTTPServer<Data = unknown> = IServer<HTTPTransportServer, Data>
 src/http/http-server.ts IHTTPServerOptions
-  interface IHTTPServerOptions<Data = unknown> extends Omit<IServerLayers<HTTPTransportServer, Data>, 'transport'>, Omit<IServerOptions, 'clock'>
+  interface IHTTPServerOptions<Data = unknown> extends IFacadeServerOptions<Data>
     transport?: Omit<IHTTPTransportServerOptions, 'maximumBodyBytes'> | undefined
-    sessions?: ((options: {clock: IClock}) => ISessionManager<Data>) | undefined
+    sessions?: | NonNullable<IServerLayers<never, Data>['sessions']> | NonNullable<IServerOptions['sessions']> | undefined
     credentials?: ICredentials | undefined
     intake?: IntakeLimitsOptions | undefined
     limits?: RouterLimitsOptions | undefined
@@ -2065,6 +2065,7 @@ src/router/server-types.ts IRouterServer
     unsubscribe(subscription: ICallAddress<TransportServerConnectionHandle>): boolean
     [HAS_AUTHENTICATED]?(connectionHandle: TransportServerConnectionHandle): boolean
     [DISPOSE_FAILURE]?(): Error | undefined
+    [TOGETHER]?(register: () => void): void
     [Symbol.dispose](): void
     readonly clock: IClock
     readonly failures: IRouterFailures
@@ -2795,6 +2796,7 @@ src/server-types.ts IServerOptions
     metricsRegistry?: IMetricsRegistry | undefined
     pacing?: PacingLimitsOptions | undefined
     relay?: IRelayOptions | undefined
+    sessions?: Omit<ISessionManagerOptions, 'clock'> | undefined
 src/server-types.ts IServerTransportLike
   interface IServerTransportLike extends IRouterServerTransportLike
     close(connectionHandle: TransportServerConnectionHandle): Promise<boolean>
@@ -3903,9 +3905,9 @@ src/websocket/websocket-client.ts WebSocketClient
 src/websocket/websocket-client.ts createWebSocketClient
   const createWebSocketClient(options?: IWebSocketClientOptions): WebSocketClient
 src/websocket/websocket-server.ts IWebSocketServerOptions
-  interface IWebSocketServerOptions<Data = unknown> extends Omit<IServerLayers<WebSocketTransportServer, Data>, 'transport'>, Omit<IServerOptions, 'clock'>
+  interface IWebSocketServerOptions<Data = unknown> extends IFacadeServerOptions<Data>
     transport?: | (Omit<IWebSocketTransportServerOptions, 'binaryType'> & {binaryType?: 'arraybuffer' | 'nodebuffer' | undefined}) | undefined
-    sessions?: ((options: {clock: IClock}) => ISessionManager<Data>) | undefined
+    sessions?: | NonNullable<IServerLayers<never, Data>['sessions']> | NonNullable<IServerOptions['sessions']> | undefined
     credentials?: ICredentials | undefined
     intake?: IntakeLimitsOptions | undefined
     limits?: RouterLimitsOptions | undefined
@@ -3947,9 +3949,9 @@ src/worker/worker-client.ts WorkerClient
 src/worker/worker-client.ts createWorkerClient
   const createWorkerClient(options: IWorkerClientOptions): WorkerClient
 src/worker/worker-server.ts IWorkerServerOptions
-  interface IWorkerServerOptions<Data = unknown> extends Omit<IServerLayers<WorkerTransportServer, Data>, 'transport'>, Omit<IServerOptions, 'clock'>
+  interface IWorkerServerOptions<Data = unknown> extends IFacadeServerOptions<Data>
     transport: IWorkerTransportServerOptions
-    sessions?: ((options: {clock: IClock}) => ISessionManager<Data>) | undefined
+    sessions?: | NonNullable<IServerLayers<never, Data>['sessions']> | NonNullable<IServerOptions['sessions']> | undefined
     credentials?: ICredentials | undefined
     intake?: IntakeLimitsOptions | undefined
     limits?: RouterLimitsOptions | undefined

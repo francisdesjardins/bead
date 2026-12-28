@@ -298,7 +298,7 @@ SEND_GRACE_PERIOD	SEND_GRACE_PERIOD [constant]	-	SEND_GRACE_PERIOD [constant]	sa
 Server	IServer [record], createServer [function]	Server [record]	Server [record]	same
 SERVER_CONNECTION_HANDLE	SERVER_CONNECTION_HANDLE [constant]	RouterClient.ServerConnectionHandle [constant]	SERVER_CONNECTION_HANDLE [constant]	rendered: constant (0007)
 ServerGauges	ServerGauges [record]	ServerGauges [record]	ServerGauges [record]	same
-ServerLayers	IServerLayers [record]	-	-	differs: The sessions' defaults through the wiring's server options
+ServerLayers	IServerLayers [record]	-	-	own: what the TypeScript server is built on, its transport and the function that builds its sessions (0047)
 ServerListener	-	-	ServerListener [record]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ServerOptions	IServerOptions [record]	ServerOptions [record]	ServerOptions [record]	same
 ServerTransportLike	IServerTransportLike [record]	IServerTransport [record]	ServerTransport [record]	rendered: like (0007)

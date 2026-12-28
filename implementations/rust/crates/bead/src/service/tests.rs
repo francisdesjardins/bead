@@ -31,6 +31,7 @@ mod client;
 mod descriptors;
 mod failures;
 mod lets_go;
+mod offer;
 mod room;
 mod server;
 

@@ -14,6 +14,7 @@ import { DisconnectError, FailureError } from '../../failures/errors';
 import { type IPayloadCodec, PAYLOAD_CODECS } from '../../envelope/payloads';
 import type { IProcedure, IRequestResolver } from '../../router/types';
 import { violationsOf } from '../../failures/violations';
+import { createMetricsRegistry } from '../../debug/metrics-registry';
 import { createServer } from '../../server';
 import type { IServer } from '../../server-types';
 import { createMemoryTransportClient } from '../../memory/memory-transport-client';
@@ -22,10 +23,12 @@ import type {
   IJoinedTransportServer,
   TransportServerConnectionHandle,
 } from '../../transport/server-types';
+import { TOGETHER } from '../../router/server-constants';
 import { ProgrammerError } from '../../transport/errors';
 import { noop } from '../../runtime/noop';
 import { commandOf, type IAdmissionHook, requestOf, type ServiceProcedures } from '../descriptors';
 import { createServiceClient } from '../client';
+import { createServiceManager } from '../service-manager';
 import {
   createServiceServer,
   type IServiceOutbound,
@@ -128,6 +131,99 @@ const SeveralProcedures = Object.freeze({
   }),
   write: requestOf({ ...severalAt(4, 'write'), admission: { hook: 'writer' } }),
 });
+
+/** A request of service 7 that every call is admitted to. */
+const openOf = (procedureId: number, procedureName: string) => {
+  return requestOf({ ...severalAt(procedureId, procedureName), admission: 'none' });
+};
+
+type OpenRequest = ReturnType<typeof openOf>;
+
+const echo = (
+  { payload }: { payload: string },
+  response: (payload: string) => Promise<void>
+): Promise<void> => {
+  return response(payload);
+};
+
+/** The server side of `procedures`, each given its resolver, offered on no server yet. */
+const serviceOf = (procedures: Readonly<Record<string, OpenRequest>>) => {
+  const service = createServiceServer(procedures);
+
+  service.on(
+    Object.fromEntries(
+      Object.keys(procedures).map((name) => {
+        return [name, echo];
+      })
+    )
+  );
+
+  return service;
+};
+
+/** Whether `server` holds a resolver of a procedure, which one given by hand is refused for. */
+const heldBy = (server: Pick<IServer, 'services'>) => {
+  return ({ procedure }: OpenRequest): boolean => {
+    try {
+      server.services.getRequestResolver(procedure, { serializer: PAYLOAD_CODECS.text })(echo);
+
+      return false;
+    } catch {
+      return true;
+    }
+  };
+};
+
+/**
+ * `server` over a router written by hand, which calls each resolver as it registers it, and then
+ * refuses it with `refusal` where one is given: `called` settles once those calls ended, `aborting`
+ * aborts them, and `sent` holds what was notified.
+ */
+const callingServerOf = (server: Pick<IServer, 'requireSession' | 'router'>, refusal?: string) => {
+  const aborting = new AbortController();
+  const calls: Promise<unknown>[] = [];
+  const sent: string[] = [];
+  const router = Object.create(server.router, {
+    notify: {
+      value: (payload: Uint8Array): Promise<void> => {
+        sent.push(PAYLOAD_CODECS.text.decode(payload));
+
+        return Promise.resolve();
+      },
+    },
+    registerResolver: {
+      value: (resolver: IRequestResolver<TransportServerConnectionHandle>): void => {
+        calls.push(
+          resolver({
+            connectionHandle: CONNECTION,
+            header: { callId: 1 },
+            payload: new Uint8Array(),
+            signal: aborting.signal,
+          } as unknown as Parameters<typeof resolver>[0])
+        );
+
+        if (refusal !== undefined) {
+          throw new ProgrammerError(refusal);
+        }
+      },
+    },
+    respond: { value: noop },
+    [TOGETHER]: { value: undefined },
+  }) as IServer['router'];
+
+  return {
+    aborting,
+    called: () => {
+      return Promise.all(calls);
+    },
+    offered: {
+      requireSession: server.requireSession,
+      router,
+      services: createServiceManager(router),
+    },
+    sent,
+  };
+};
 
 /**
  * {@link SeveralProcedures} offered on `server`: `asked` holds each hook's name as it is asked, and
@@ -828,6 +924,346 @@ test.describe('createServiceServer', () => {
     expect(() => {
       greeter.offer(connected.server);
     }).toThrow(ProgrammerError);
+  });
+
+  test.describe('an offer refused', () => {
+    test('an offer its server refuses registers nothing of its service, and leaves its registry as it was', async () => {
+      const metricsRegistry = createMetricsRegistry();
+      await using server = createServer(
+        { transport: createMemoryTransportServer() },
+        { metricsRegistry }
+      );
+      const All = Object.freeze({
+        ask: commandOf({ ...severalAt(9, 'ask'), admission: 'none' }),
+        first: openOf(1, 'first'),
+        second: openOf(2, 'second'),
+        third: openOf(3, 'third'),
+      });
+      const service = createServiceServer(All);
+
+      service.on({ first: echo, second: echo, third: echo });
+      serviceOf({ second: All.second }).offer(server);
+
+      const before = metricsRegistry.exposition().text;
+
+      expect(() => {
+        service.offer(server);
+      }).toThrow(new ProgrammerError('second is already a registered resolver'));
+      expect(metricsRegistry.exposition().text).toBe(before);
+
+      // * its command is none that was made
+      expect(() => {
+        return service.to(CONNECTION).command.ask('now');
+      }).toThrow(
+        new ProgrammerError('ask is a command made as its service is offered, not before')
+      );
+      expect([All.first, All.second, All.third].map(heldBy(server))).toEqual([false, true, false]);
+    });
+
+    test('an offer its registry refuses keeps none of its names nor its places under the ceiling', async () => {
+      const metricsRegistry = createMetricsRegistry({ maximumProcedures: 2 });
+      await using server = createServer(
+        { transport: createMemoryTransportServer() },
+        { metricsRegistry }
+      );
+      await using other = createServer(
+        { transport: createMemoryTransportServer() },
+        { metricsRegistry }
+      );
+      const before = metricsRegistry.exposition().text;
+
+      // each is taken alone: the first is what makes the second refused
+      expect(() => {
+        serviceOf({ first: openOf(1, 'getHTTPStatus'), second: openOf(2, 'getHttpStatus') }).offer(
+          server
+        );
+      }).toThrow(
+        'the metrics registry holds "getHTTPStatus" at 7/1, and is given "getHttpStatus" at 7/2: its name at another address'
+      );
+      expect(metricsRegistry.exposition().text).toBe(before);
+
+      expect(() => {
+        serviceOf({
+          first: openOf(1, 'first'),
+          second: openOf(2, 'second'),
+          third: openOf(3, 'third'),
+        }).offer(server);
+      }).toThrow(
+        "the metrics registry's server families name 2 procedures at most, and 7/3 is one more: past the ceiling"
+      );
+      expect(metricsRegistry.exposition().text).toBe(before);
+
+      // the names and the places both refused offers asked for are there to take
+      serviceOf({ first: openOf(4, 'getHTTPStatus'), second: openOf(5, 'third') }).offer(other);
+    });
+
+    test('a service whose offer was refused takes no other resolver, and is offered no more', async () => {
+      await using server = createServer({ transport: createMemoryTransportServer() });
+      await using other = createServer({ transport: createMemoryTransportServer() });
+      const All = Object.freeze({ first: openOf(1, 'first'), late: openOf(2, 'late') });
+      const service = createServiceServer(All);
+
+      service.on('first', echo);
+      serviceOf({ first: All.first }).offer(server);
+
+      expect(() => {
+        service.offer(server);
+      }).toThrow(new ProgrammerError('first is already a registered resolver'));
+
+      for (const name of ['late', 'first'] as const) {
+        expect(() => {
+          service.on(name, echo);
+        }, name).toThrow(
+          new ProgrammerError(`${name} is given to a service whose offer was refused`)
+        );
+      }
+
+      for (const offeredOn of [server, other]) {
+        expect(() => {
+          service.offer(offeredOn);
+        }).toThrow(new ProgrammerError('a service is offered on one server, once'));
+      }
+
+      expect(heldBy(server)(All.late)).toBe(false);
+      expect(heldBy(other)(All.first)).toBe(false);
+    });
+
+    test('a resolver given as its service is being offered joins the offer', async () => {
+      for (const isRefused of [false, true]) {
+        await using server = createServer({ transport: createMemoryTransportServer() });
+        const All = Object.freeze({
+          first: requestOf({ ...severalAt(1, 'first'), admission: 'session' }),
+          late: openOf(2, 'late'),
+          taken: openOf(3, 'taken'),
+        });
+        const service = createServiceServer(All);
+        let given = 0;
+
+        service.on('first', echo);
+
+        if (isRefused) {
+          serviceOf({ taken: All.taken }).offer(server);
+          service.on('taken', echo);
+        }
+
+        const offer = () => {
+          // * the application's code, which the offer runs: a server of its own, read for its
+          // session's admission
+          service.offer({
+            get requireSession() {
+              given += 1;
+              service.on('late', echo);
+
+              return server.requireSession;
+            },
+            router: server.router,
+            services: server.services,
+          });
+        };
+
+        if (isRefused) {
+          expect(offer).toThrow(new ProgrammerError('taken is already a registered resolver'));
+        } else {
+          offer();
+        }
+
+        expect(given).toBe(1);
+        expect(heldBy(server)(All.late)).toBe(!isRefused);
+      }
+    });
+
+    test("a server is asked for its sessions' admission by a service that asks for a session alone", async () => {
+      await using server = createServer({ transport: createMemoryTransportServer() });
+      let asked = 0;
+      const askedServer = {
+        get requireSession() {
+          asked += 1;
+
+          return server.requireSession;
+        },
+        router: server.router,
+        services: server.services,
+      };
+
+      serviceOf({ open: openOf(1, 'open') }).offer(askedServer);
+      expect(asked).toBe(0);
+
+      const guarded = createServiceServer({
+        guarded: requestOf({ ...severalAt(2, 'guarded'), admission: 'session' }),
+      });
+
+      guarded.on({ guarded: echo });
+      guarded.offer(askedServer);
+      expect(asked).toBe(1);
+    });
+
+    test('a server that gives no admission of a session is refused a service that asks for one', async () => {
+      await using server = createServer({ transport: createMemoryTransportServer() });
+      // * as one written without types may be
+      const without = { router: server.router, services: server.services } as typeof server;
+      const service = createServiceServer({
+        guarded: requestOf({ ...severalAt(1, 'guarded'), admission: 'session' }),
+      });
+
+      service.on({ guarded: echo });
+      expect(() => {
+        service.offer(without);
+      }).toThrow(
+        new ProgrammerError(
+          'the server gives no admission of a session, which a procedure of the service asks for'
+        )
+      );
+      expect(heldBy(server)(openOf(1, 'guarded'))).toBe(false);
+
+      serviceOf({ open: openOf(2, 'open') }).offer(without);
+      expect(heldBy(server)(openOf(2, 'open'))).toBe(true);
+    });
+
+    test("an offer whose application's code fails spends its service", async () => {
+      await using server = createServer({ transport: createMemoryTransportServer() });
+      const failing = {
+        get requireSession(): typeof server.requireSession {
+          throw new RangeError('it fails');
+        },
+        router: server.router,
+        services: server.services,
+      };
+      const late = openOf(2, 'late');
+      const service = createServiceServer({
+        first: requestOf({ ...severalAt(1, 'first'), admission: 'session' }),
+        late,
+      });
+
+      service.on('first', echo);
+      expect(() => {
+        service.offer(failing);
+      }).toThrow(new RangeError('it fails'));
+      expect(() => {
+        service.on('late', echo);
+      }).toThrow(new ProgrammerError('late is given to a service whose offer was refused'));
+      expect(heldBy(server)(late)).toBe(false);
+    });
+
+    test('a resolver a router written by hand calls as it registers it runs before its registration returns', async () => {
+      for (const isOffered of [false, true]) {
+        await using server = createServer({ transport: createMemoryTransportServer() });
+        const { aborting, called, offered, sent } = callingServerOf(server);
+        const service = createServiceServer({ news: at(9, 1).notifying('news') });
+        const heard: string[] = [];
+        const give = () => {
+          service.on('news', async ({ signal }, response) => {
+            signal.addEventListener('abort', () => {
+              heard.push('aborted');
+            });
+            heard.push('called');
+            await service.notify.news('within its registration');
+            await response('subscribed');
+          });
+        };
+
+        if (isOffered) {
+          service.offer(offered);
+          give();
+        } else {
+          give();
+          service.offer(offered);
+        }
+
+        // * in the turn it was registered: it was called already, so it hears its call end, and what is
+        // notified from here on is sent
+        heard.push('registered');
+        aborting.abort();
+        await service.notify.news('once registered');
+        await called();
+        expect(heard).toEqual(['called', 'registered', 'aborted']);
+        expect(sent).toEqual(['once registered']);
+      }
+    });
+
+    test('a resolver a router written by hand calls then refuses notifies nobody once refused', async () => {
+      for (const isOffered of [false, true]) {
+        await using server = createServer({ transport: createMemoryTransportServer() });
+        const { called, offered, sent } = callingServerOf(server, 'no room');
+        const service = createServiceServer({ news: at(9, 1).notifying('news') });
+        const give = () => {
+          service.on('news', async (_request, response) => {
+            await service.notify.news('of the one refused');
+            await response('subscribed');
+          });
+        };
+
+        if (isOffered) {
+          service.offer(offered);
+          expect(give).toThrow(new ProgrammerError('no room'));
+        } else {
+          give();
+          expect(() => {
+            service.offer(offered);
+          }).toThrow(new ProgrammerError('no room'));
+        }
+
+        await called();
+        await service.notify.news('of the one refused');
+        expect(sent).toEqual([]);
+      }
+    });
+
+    test("an offer made as another is under way stands, whatever the other's end", async () => {
+      for (const isRefused of [false, true]) {
+        const metricsRegistry = createMetricsRegistry();
+        await using server = createServer(
+          { transport: createMemoryTransportServer() },
+          { metricsRegistry }
+        );
+        await using elsewhere = createServer(
+          { transport: createMemoryTransportServer() },
+          { metricsRegistry }
+        );
+        const All = Object.freeze({
+          after: openOf(2, 'after'),
+          first: requestOf({ ...severalAt(1, 'first'), admission: 'session' }),
+        });
+        const mine = openOf(3, 'mine');
+        const other = openOf(4, 'other');
+        const service = createServiceServer(All);
+
+        service.on({ after: echo, first: echo });
+
+        if (isRefused) {
+          serviceOf({ after: All.after }).offer(server);
+        }
+
+        const offer = () => {
+          service.offer({
+            get requireSession() {
+              serviceOf({ mine }).offer(server);
+              serviceOf({ other }).offer(elsewhere);
+
+              return server.requireSession;
+            },
+            router: server.router,
+            services: server.services,
+          });
+        };
+
+        if (isRefused) {
+          expect(offer).toThrow(new ProgrammerError('after is already a registered resolver'));
+        } else {
+          offer();
+        }
+
+        expect(heldBy(server)(mine)).toBe(true);
+        expect(heldBy(elsewhere)(other)).toBe(true);
+        expect(heldBy(server)(openOf(1, 'first'))).toBe(!isRefused);
+
+        // counted, on either server
+        for (const name of ['7/mine', '7/other']) {
+          expect(metricsRegistry.exposition().text).toContain(
+            `bead_server_call_started_total{rpc_method="${name}"} 0`
+          );
+        }
+      }
+    });
   });
 
   test("makes each command's requester once, as it is offered, and refuses one called before", async () => {

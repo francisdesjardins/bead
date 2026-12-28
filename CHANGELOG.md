@@ -42,6 +42,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   socket stays past its last answer and an HTTP/2 session with nothing under way. Behind a load
   balancer, set it longer than the balancer's own idle time. Not given, it is `headersTimeout`, as
   before (spec 15.12).
+- On the TypeScript side, a server's options take `sessions`, the defaults of a session stored without
+  its timeouts, as on the two other sides, and the wiring beadc generates hands them on. A facade's
+  `sessions` takes those defaults or the function that builds the sessions. `createServer` refuses the
+  two together.
 
 ### Changed
 
@@ -200,6 +204,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the TypeScript side those lines held it open, behind an answer of your own `checkContinue` or
   `checkExpectation` listener too, or of a route that stops reading its request's body, and on the
   Rust side it got a 408.
+- **Breaking:** an offer is taken whole or refused whole, on every side. One its server refuses leaves
+  none of the service's resolvers on it, and none of its names in the metrics' registry. The procedures
+  before the one at fault used to stay registered, and to answer. An application that catches that
+  refusal and goes on loses them. The service is spent: `on` is refused too, where it registered on
+  that server. Mend what was refused, then build another service and offer that one. A service manager
+  over a router you wrote yourself still registers one procedure at a time.
+- **Breaking:** on the TypeScript side, a notification asked for again with another payload is refused,
+  as `1/8 is already a notification of other payloads`: its own payload, its request's or its result's,
+  read by the codecs Bead makes. The first one's codecs were used, and nothing said so. A codec you
+  wrote yourself is compared with nothing. A protobuf message is told by its full name, and JSON is
+  one payload whatever its type. The C# side compares the result's type as well, and says it by the
+  same words.
+- **Breaking:** on the TypeScript side, a facade's `sessions` is a function or an object of defaults.
+  A program that gives one compiles as it did. One that reads the member of
+  `IWebSocketServerOptions`, `IHTTPServerOptions` or `IWorkerServerOptions` tells the two apart
+  first, by `typeof sessions === 'function'`.
 
 ### Fixed
 
@@ -266,6 +286,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   though its session was live.
 - On the C# side, a connection whose session one thread ends as another stores it closes past the
   server's own `ConnectionInactivityTimeout`. A silent one could stay open for good.
+- A server you wrote yourself that gives no admission of a session, `RequireSession` null on the C# side
+  or `requireSession` undefined on the TypeScript side, is refused a service that asks for one. It took the
+  service, and every call reached the procedures that ask for a session and nothing else.
+- On the C# side, over a router you wrote yourself, what a resolver notifies to its subscribers in a call
+  that comes before its registration returns is sent. It was lost, with nothing reported.
 
 ## [0.21.0] - 2026-12-27
 

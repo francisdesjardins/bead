@@ -290,7 +290,8 @@ their order:
 | `its name at another address` | a name its service holds at another address, the two one by `spec.md` 16.6     |
 | `past the ceiling`            | one procedure more than its families name at most (7.4)                        |
 
-A declaration refused declares nothing.
+A declaration refused declares nothing. What a service declares as it is offered on a server is one
+declaration: refused for one procedure, it declares none of them.
 
 7.4. A side's client families name `maximumProcedures` procedures at most, its server families as
 many, and its notification families as many: 1,000 by default, a whole number from 1 to
