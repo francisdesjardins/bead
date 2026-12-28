@@ -232,7 +232,7 @@
           "name": { "$ref": "common.schema.json#/$defs/name" },
           "clauses": { "$ref": "common.schema.json#/$defs/clauses" },
           "host": { "type": "string" },
-          "port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
           "read": { "type": "string", "minLength": 1 },
           "loopback": { "type": "boolean" },
           "localhostName": { "type": "boolean" },

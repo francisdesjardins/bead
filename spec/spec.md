@@ -2552,13 +2552,14 @@ or not, a client is closed, whatever its state before it, one never connected am
 transport client judges these before anything of its connect moves, in this order, and the first
 that fails refuses it: its dispose; its timeout (section 1.4); what its transport is given to reach
 its server; its state; then a signal that has already ended it. Over HTTP or over a WebSocket, what
-it is given is its port, a whole number from 0 to 65,535, refused as its timeout is; its host
+it is given is its port, a whole number from 1 to 65,535, refused as its timeout is; its host
 (section 13.4); its path (section 15.40); over a WebSocket, a list of subprotocols a client does
 not offer (section 15.2), then a credential that is no field value
 (section 15.5), then one, given or still to be asked of its provider, that it would carry off the
 machine in the clear, judged on the host it read; then a credential its platform's WebSocket cannot
 write ([`docs/support.md`](../docs/support.md), "Differences"). In memory it is its server, its
-address, then its port; over a broker, its server's name, then its participant's dispose (section
+address, then its port where it gives one, a whole number from 0 to 65,535; over a broker, its
+server's name, then its participant's dispose (section
 15.21); over a Web Worker, nothing. A connect so refused moves nothing of its client: its state, its
 security and the target a reconnection connects to stay as they were. A refusal of its host names
 nothing of it, nor carries a reading of it as its cause, as no refusal of a broker's URL does

@@ -12,6 +12,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** a WebSocket client refuses its connect before anything moves if a subprotocol
   is not a token or two are alike in any ASCII case (spec 15.2, 15.15). The programmer's error
   names none of the subprotocols.
+- **Breaking:** a connect over HTTP or WebSocket and a gateway caller refuse port 0, as a
+  broker's URL does (spec 15.15, transcoding 12.2). Give a custom `fetch` or handler a port in
+  the same range. In memory, 0 is still a port.
 
 - **Breaking:** the metrics take OpenTelemetry's names for RPC. The durations are
   `rpc_client_call_duration_seconds` and `rpc_server_call_duration_seconds`, labelled

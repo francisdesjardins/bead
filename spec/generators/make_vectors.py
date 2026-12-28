@@ -536,7 +536,7 @@ assert not [given for _, given, path in pathnames if '%00' in path]
 # ── A connect's target (sections 13.4 and 15.15) ────────────────────────────────────────────────
 
 # the rows of docs/support.md a connect's target crosses
-PORT_ROW = 'A port outside 0 to 65,535, or not a whole number'
+PORT_ROW = 'A port outside 1 to 65,535, or not a whole number'
 IDNA_ROW = "A host's IDNA reading"
 
 subprotocol_lists = [
@@ -618,7 +618,7 @@ connect_targets = [
      'ｌｏｃａｌｈｏｓｔ', 8080, 'localhost', True, True),
     ('a label outside ASCII under .localhost, written in Punycode', ['13.4.1'], 'bücher.localhost', 8080,
      'xn--bcher-kva.localhost', True, True),
-    ('port 0, the lowest', ['15.15'], 'localhost', 0, 'localhost', True, True),
+    ('port 1, the lowest', ['15.15'], 'localhost', 1, 'localhost', True, True),
     ('port 65535, the highest', ['15.15'], 'localhost', 65535, 'localhost', True, True),
     ('an underscore that opens a label, kept', ['13.4.1'], '_a.localhost', 8080, '_a.localhost', True, True),
     ('a label of 63 octets, the longest', ['13.4.1'], 'a' * 63 + '.localhost', 8080, 'a' * 63 + '.localhost', True,
@@ -753,9 +753,10 @@ except UnicodeError:
 else:
     raise AssertionError('xn--ab--c decodes')
 
-# a connect's port outside 0 to 65,535 or no whole number, refused as its timeout is (15.15); the
+# a connect's port outside 1 to 65,535 or no whole number, refused as its timeout is (15.15); the
 # last, of a host refused too, refused for its port, which comes first
 connect_port_refusals = [
+    ('port 0', 'localhost', 0, []),
     ('a port under 0', 'localhost', -1, ['Rust']),
     ('a port past 65535', 'localhost', 65536, ['Rust']),
     ('a port that is no whole number', 'localhost', 1.5, ['C#', 'Rust']),
@@ -1538,7 +1539,7 @@ document = {
         "An escaped detail is what a side writes of a failure's detail into the message of the error that is that failure: record its failure, escaped its detail as section 7.7 writes it.",
         "A pathname is what an application gives a transport's client or its HTTP server, and path the path section 15.40 writes of it, which a client sends and a server answers at; a pathname refusal is one whose written path holds %00, which a client refuses at its connect and a server as it is built, in the words: the pathname \"<pathname escaped as section 7.7 escapes it>\" writes a path that holds %00, which no Bead server takes.",
         "A connect target is the host and the port an application gives a transport client over HTTP or over a WebSocket, read once as section 13.4 reads a host: read, the host as its URL writes it, an IPv6 one in brackets, which the client judges, connects, names and hands on; loopback, whether 13.4 judges it on the loopback without TLS; and localhostName, whether the client connects it by its localhost name, asking no resolver; and tlsServerName, the name the client sends under TLS and checks its server's certificate against, the domain read without its final dot, null for an IP address.",
-        "A connect target refusal is one a transport client refuses before anything of its connect moves, in section 15.15's order: refused host, a host the host parser fails on or reads outside a host name (section 13.4), a connect refusal in the words: the host given is no host name a client dials; refused port, a port outside 0 to 65,535 or no whole number, refused as its timeout is, in the words: a connect's port is a whole number from 0 to 65535, not <port>, the port written as the side writes a number.",
+        "A connect target refusal is one a transport client refuses before anything of its connect moves, in section 15.15's order: refused host, a host the host parser fails on or reads outside a host name (section 13.4), a connect refusal in the words: the host given is no host name a client dials; refused port, a port outside 1 to 65,535 or no whole number, refused as its timeout is, in the words: a connect's port is a whole number from 1 to 65535, not <port>, the port written as the side writes a number.",
         "An entry's differs names the rows of docs/support.md it crosses, each with the side it excuses: that side's player plays what its row states.",
         'clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.',
         "A JWT verdict gives a token, the keys, each a JWK with its issuer and its algorithm, the receiver's audience, or the set of them a relay that verifies holds, an array, any of which aud may name, and now, the wall clock's reading, which a test gives as W; then whether the token holds, with its session's identifier, its claims set and its end, in milliseconds since the epoch, or why it does not: the step of section 13.8 that refused it.",
@@ -1580,7 +1581,7 @@ document = {
            'differs': [{'row': IDNA_ROW, 'language': language}]}
           for name, host, language in idna_refusals],
         *[{'name': name, 'clauses': ['15.15'], 'host': host, 'port': port, 'refused': 'port',
-           'differs': [{'row': PORT_ROW, 'language': language} for language in languages]}
+           **({'differs': [{'row': PORT_ROW, 'language': language} for language in languages]} if languages else {})}
           for name, host, port, languages in connect_port_refusals],
     ],
     'subprotocolLists': [{'name': name, 'clauses': ['15.2', '15.15'], 'protocols': protocols, 'taken': taken}
