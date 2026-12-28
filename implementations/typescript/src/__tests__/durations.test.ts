@@ -974,7 +974,7 @@ const bodyGraceOfOptions: Way = (given) => {
 };
 
 // an HTTP server's option `name`, on the real clock, as it is built
-const ofHTTPServer = (name: 'headersTimeout' | 'sendGracePeriod'): Way => {
+const ofHTTPServer = (name: 'headersTimeout' | 'keepAliveTimeout' | 'sendGracePeriod'): Way => {
   return (given) => {
     const fake = createFakeHTTPServer();
     const building = attempt(() => {
@@ -996,7 +996,7 @@ const ofHTTPServer = (name: 'headersTimeout' | 'sendGracePeriod'): Way => {
 };
 
 // an HTTP policy's member `name`, as it is made
-const ofHTTPPolicy = (name: 'headersTimeout' | 'sendGracePeriod'): Way => {
+const ofHTTPPolicy = (name: 'headersTimeout' | 'keepAliveTimeout' | 'sendGracePeriod'): Way => {
   return (given) => {
     const making = attempt(() => {
       return httpPolicyOf(optionOf(name, given));
@@ -1936,7 +1936,9 @@ const exchangeOfGateway = (
 };
 
 // a gateway's option `name`, as it is built
-const ofGateway = (name: 'headersTimeout' | 'heartbeat' | 'sendGracePeriod'): Way => {
+const ofGateway = (
+  name: 'headersTimeout' | 'heartbeat' | 'keepAliveTimeout' | 'sendGracePeriod'
+): Way => {
   return (given) => {
     const building = buildGateway(optionOf(name, given));
 
@@ -2084,6 +2086,14 @@ const PLAYED: Readonly<Record<string, IPlayed>> = Object.freeze({
       gateway: ofGateway('headersTimeout'),
       options: ofHTTPServer('headersTimeout'),
       policy: ofHTTPPolicy('headersTimeout'),
+    },
+  },
+  'httpTransportServer.keepAliveTimeout': {
+    phrase: 'keepAliveTimeout',
+    ways: {
+      gateway: ofGateway('keepAliveTimeout'),
+      options: ofHTTPServer('keepAliveTimeout'),
+      policy: ofHTTPPolicy('keepAliveTimeout'),
     },
   },
   'httpTransportServer.bodyGracePeriod': {

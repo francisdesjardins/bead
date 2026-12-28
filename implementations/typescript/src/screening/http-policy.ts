@@ -23,6 +23,7 @@ export interface IHTTPPolicyOptions {
   readonly bodyGracePeriod?: number | undefined;
   readonly headersTimeout?: number | undefined;
   readonly hosts?: readonly string[] | undefined;
+  readonly keepAliveTimeout?: number | undefined;
   readonly maximumBodyBytes?: number | undefined;
   readonly maximumConnections?: number | undefined;
   readonly maximumConnectionsPerAddress?: number | undefined;
@@ -55,6 +56,7 @@ export const HTTP_POLICY_MEMBERS = Object.freeze([
   'bodyGracePeriod',
   'headersTimeout',
   'hosts',
+  'keepAliveTimeout',
   'maximumBodyBytes',
   'maximumConnections',
   'maximumConnectionsPerAddress',
@@ -76,7 +78,12 @@ const COUNTS = Object.freeze([
   'minimumBodyBytesPerSecond',
 ] as const);
 const RATES = Object.freeze(['minimumSendBytesPerSecond'] as const);
-const DURATIONS = Object.freeze(['bodyGracePeriod', 'headersTimeout', 'sendGracePeriod'] as const);
+const DURATIONS = Object.freeze([
+  'bodyGracePeriod',
+  'headersTimeout',
+  'keepAliveTimeout',
+  'sendGracePeriod',
+] as const);
 
 // definition
 

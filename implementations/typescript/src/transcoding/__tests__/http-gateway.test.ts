@@ -3575,6 +3575,40 @@ test('closes a kept-alive socket idle past headers timeout at its own listener w
 });
 
 // spec 15.12
+test('holds a kept-alive socket at its own listener to keep-alive timeout, and one silent from its open to headers timeout', async () => {
+  await using fixture = await startTranscoding({
+    createServer: (listener) => {
+      return createNodeServer(listener);
+    },
+    headersTimeout: 10_000,
+    keepAliveTimeout: 1_000,
+  });
+  const kept = await rawSocketOn(fixture.port);
+  const silent = await rawSocketOn(fixture.port);
+
+  try {
+    const staying = closedAfter(silent.socket, 4_500);
+
+    kept.socket.write(
+      `GET /v1/books/2 HTTP/1.1\r\nhost: 127.0.0.1:${String(fixture.port)}\r\n\r\n`
+    );
+    await expect
+      .poll(() => {
+        return kept.read.text.endsWith('"title":"A tale"}');
+      })
+      .toBe(true);
+    const answer = kept.read.text;
+
+    expectIdleEnd(await closedAfter(kept.socket));
+    expect(kept.read.text).toBe(answer);
+    expect(await staying).toBeUndefined();
+  } finally {
+    kept.socket.destroy();
+    silent.socket.destroy();
+  }
+});
+
+// spec 15.12
 test("ends an HTTP/2 session at its own listener that reads no request's head within headers timeout", async () => {
   await using fixture = await startSecureTranscoding({ headersTimeout: 1_000 });
   const ends = await idleEndsOverHTTP2(fixture.port, [Buffer.alloc(0), PREFACE_AND_SETTINGS]);
