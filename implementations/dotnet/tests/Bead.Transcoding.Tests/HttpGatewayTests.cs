@@ -4245,6 +4245,63 @@ public sealed class HttpGatewayTests
         return (application, new Uri(application.Urls.First()).Port);
     }
 
+    // spec 15.12; RFC 9113 §8.1.1
+    [Fact]
+    public async Task Sends_no_100_over_HTTP_2_to_a_request_whose_content_length_is_0_answers_it_once_its_stream_ends_and_makes_no_call_for_one_whose_octets_come()
+    {
+        const uint ProtocolError = 1;
+        var silence = TimeSpan.FromMilliseconds(1_500);
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { BodyGracePeriod = TimeSpan.FromSeconds(5) });
+        var connections = 0;
+        service.Memory.Connection += (_) =>
+        {
+            Interlocked.Increment(ref connections);
+        };
+
+        var listening = await BesideRoutes(gateway, Certificate.Value);
+        await using var application = listening.Application;
+        (string Name, string Value)[] fields =
+        [
+            (":path", "/api/Transcoding/raw"),
+            (":authority", $"127.0.0.1:{listening.Port}"),
+            ("content-type", "application/octet-stream"),
+            ("content-length", "0"),
+            ("expect", "100-continue"),
+        ];
+
+        foreach (var body in new[] { Array.Empty<byte>(), "hello"u8.ToArray() })
+        {
+            await using var wire = await TlsWire.Open(listening.Port, (Certificate.Value, SslApplicationProtocol.Http2));
+            await wire.Withhold(fields);
+            var pending = wire.Next();
+
+            if (body.Length == 0)
+            {
+                await Assert.ThrowsAsync<TimeoutException>(() =>
+                {
+                    return pending.WaitAsync(silence, Cancelled);
+                });
+                Assert.Equal(0, Volatile.Read(ref connections));
+            }
+
+            await wire.Send(body, isLast: true);
+            var answer = await pending;
+
+            if (body.Length == 0)
+            {
+                Assert.Equal(new TlsAnswer(200, null, null), answer);
+            }
+            else
+            {
+                Assert.Equal(new TlsAnswer(null, null, ProtocolError), answer);
+                await Task.Delay(silence, Cancelled);
+            }
+
+            Assert.Equal(1, Volatile.Read(ref connections));
+        }
+    }
+
     // spec 15.6, 15.12; transcoding 10.1; RFC 9110 §5.6.1.2, §10.1.1, §15.5.18; RFC 9113 §8.1
     [Fact]
     public async Task Answers_417_on_its_own_server_and_mounted_to_an_Expect_other_than_100_continue_alone_after_HTTP_s_own_refusals_and_before_its_host_serves_one_that_holds_no_member_and_over_HTTP_2_resets_its_stream_NO_ERROR_after_the_417_its_session_kept()

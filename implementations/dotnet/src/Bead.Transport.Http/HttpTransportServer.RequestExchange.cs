@@ -218,6 +218,14 @@ public sealed partial class HttpTransportServer
         {
             var (connection, waiting, headAt) = call;
             var declared = context.Request.ContentLength;
+
+            if (declared == 0)
+            {
+                // ! a request that declares no body is sent no 100 (spec 15.12). Kestrel sends
+                // one as an HTTP/2 read waits on an open stream while its fields hold Expect
+                context.Request.Headers.Remove("Expect");
+            }
+
             var body = new byte[(int)Math.Min(declared ?? ReadBytes, ReadBytes)];
             var reader = context.Request.BodyReader;
             var length = 0;
