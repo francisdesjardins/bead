@@ -2113,7 +2113,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
   </p>
   <p>
     A companion of the specification, <code>spec/transcoding.md</code>, describes it under its own
-    version, 0.13.0. The gateway listens on its own port,
+    version, 0.14.0. The gateway listens on its own port,
     <code>localhost</code> by default, or mounts into the application's web server.
   </p>
   <p>
@@ -2402,7 +2402,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
       <li><strong>The units</strong>: 417 for the specification,
         197 for debugging and 193 for
         transcoding, each held by the sha256 fingerprint of its text.</li>
-      <li><strong>The vectors</strong>: 663, in 24
+      <li><strong>The vectors</strong>: 677, in 25
         groups. They hold the bytes of headers, envelopes and failures, and what a reader refuses
         of them; a failure's detail as each side escapes it into its error's message; the path a
         transport writes of a <code>pathname</code>, and each <code>pathname</code> it refuses;
@@ -4550,7 +4550,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
   </p>
   <p>
     Un compagnon de la spécification, <code>spec/transcoding.md</code>, la décrit sous sa propre
-    version, 0.13.0. La passerelle écoute sur son propre port,
+    version, 0.14.0. La passerelle écoute sur son propre port,
     <code>localhost</code> par défaut, ou se monte dans le serveur web de l'application.
   </p>
   <p>
@@ -4851,7 +4851,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
       <li><strong>Les unités</strong> : 417 pour la spécification,
         197 pour le débogage et 193 pour le
         transcodage, chacune tenue par l'empreinte sha256 de son texte.</li>
-      <li><strong>Les vecteurs</strong> : 663, en 24
+      <li><strong>Les vecteurs</strong> : 677, en 25
         groupes. Ils tiennent les octets des en-têtes, des enveloppes et des échecs, et ce qu'un
         lecteur en refuse ; le détail d'un échec tel que chaque côté l'échappe dans le message de
         son erreur ; le chemin qu'un transport écrit d'un <code>pathname</code>, et chaque
