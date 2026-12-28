@@ -17,6 +17,11 @@ try
 {
     var wiring = new BeadWiring<object>(new BeadWiringOptions<object>
     {
+        // * what each part reports, a line each
+        Report = (report) =>
+        {
+            Console.Error.Write($"{report.Line}\n");
+        },
         Services = new BeadWiringServices<object>
         {
             Hello = new BeadWiringHelloService<object>
@@ -71,33 +76,6 @@ try
         },
     });
 
-    // * what each part reports, a line each: the server's router and its transport, the gateway,
-    // then the client's
-    wiring.Server.Router.Error += (reason, connectionHandle) =>
-    {
-        Report($"{connectionHandle ?? "no connection"}: {ErrorLine.Of(reason)}");
-    };
-    wiring.Server.Transport.Error += (reason, connectionHandle) =>
-    {
-        Report($"{connectionHandle ?? "no connection"}: {ErrorLine.Of(reason)}");
-    };
-    wiring.Server.Transport.Refusal += (refusal) =>
-    {
-        Report($"refused {refusal.Status} {refusal.Reason}");
-    };
-    wiring.Gateway.Error += (reason) =>
-    {
-        Report($"gateway: {ErrorLine.Of(reason)}");
-    };
-    wiring.Clients.WebSocket.Client.Router.Error += (reason) =>
-    {
-        Report($"client: {ErrorLine.Of(reason)}");
-    };
-    wiring.Clients.WebSocket.Client.Transport.Error += (reason) =>
-    {
-        Report($"client: {ErrorLine.Of(reason)}");
-    };
-
     var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
     void Stop(PosixSignalContext context)
@@ -131,13 +109,8 @@ try
 }
 catch (Exception exception)
 {
-    Report($"hello: {ErrorLine.Of(exception)}");
+    Console.Error.Write($"hello: {ErrorLine.Of(exception)}\n");
     Environment.ExitCode = 1;
-}
-
-static void Report(string line)
-{
-    Console.Error.Write($"{line}\n");
 }
 
 static int PortOf(string name, int fallback)

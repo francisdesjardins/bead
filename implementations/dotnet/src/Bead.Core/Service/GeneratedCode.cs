@@ -56,4 +56,11 @@ public static class GeneratedCode
     /// <see cref="AdmissionRule.AllOf"/> with its <see cref="ListedAdmissionRule"/>.
     /// </summary>
     public const bool SupportsVersion13 = true;
+
+    /// <summary>
+    /// The runtime carries what a generated <c>BeadWiring.cs</c> needs beyond the contract 12:
+    /// <see cref="Reporter"/>, which gives the wiring's <c>Report</c> what each of its parts reports
+    /// (decision 0058).
+    /// </summary>
+    public const bool SupportsVersion14 = true;
 }

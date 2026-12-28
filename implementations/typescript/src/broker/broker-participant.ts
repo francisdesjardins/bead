@@ -253,6 +253,9 @@ export interface IBrokerParticipant {
   /**
    * A server's transport over it, serving the names it is given, its own until its dispose
    * settles (spec 15.16). A name its broker refuses to let go is freed by this participant's stop.
+   * Its `error` tells each report of this participant too, after its own dispose as well while no
+   * other server transport of this participant stands. Keep what a listener of it uses until this
+   * participant's dispose settles, or take the listener off first.
    */
   server(options: IBrokerTransportServerOptions): BrokerTransportServer;
   /**
@@ -569,13 +572,16 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     });
   };
   const relays = new Set<(error: Error) => void>();
+  // ! the last server transport disposed, told while none stands: what this participant's stop
+  // reports reaches its server's listeners still (spec 15.21)
+  let last: ((error: Error) => void) | undefined;
   const report = (error: Error): void => {
     if (isDebugging()) {
       debug({ event: 'report', report: error.message });
     }
     tellError(emitter, [error]);
-    for (const relay of relays) {
-      relay(error);
+    for (const relay of relays.size > 0 ? relays : [last]) {
+      relay?.(error);
     }
   };
   const traceParcel = (
@@ -2644,9 +2650,11 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     isLeft,
     relay: (listener) => {
       relays.add(listener);
+      last = undefined;
 
       return () => {
         relays.delete(listener);
+        last = relays.size > 0 ? undefined : listener;
       };
     },
     report,
@@ -2816,6 +2824,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
         withdraw();
         adapter.off('message', take);
         adapter.off('down', down);
+        last = undefined;
       };
 
       disposing().then(resolve, reject);

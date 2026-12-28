@@ -7,6 +7,7 @@
     reason = "a twin plays its sentence whole, as the other sides' twins do"
 )]
 
+use crate::JoinedTransportServer;
 use crate::transport::ClientTransport as _;
 use core::time::Duration;
 use std::collections::{BTreeMap, VecDeque};
@@ -34,7 +35,9 @@ use crate::envelope::Credential;
 use crate::envelope::constants::{ProtocolCode, RouterSide};
 use crate::failures::errors::{ProgrammerError, Refusal, TransportError};
 use crate::failures::failure::ProcedureAddress;
+use crate::failures::reports::{PartReport, ReportListener, attach_reporter};
 use crate::router::types::{BoxFuture, ConnectionHandle, RouterError, TransportMessage};
+use crate::server::{Server, ServerOptions};
 use crate::service::identity::IdentityRefusal;
 use crate::testing::acting::{ActingAdapter, settled};
 use crate::transport::{
@@ -2801,6 +2804,99 @@ async fn a_broker_s_server_transport_takes_the_procedures_it_is_given_on_every_n
     pair.stop().await;
 }
 
+#[tokio::test]
+async fn tells_its_participants_reports_once_it_is_disposed_too_while_no_other_server_transport_of_that_participant_stands()
+ {
+    let broker = broker();
+    let participant = participant_of(
+        &adapter_of(&broker, "server"),
+        &BrokerParticipantOptions::default(),
+    );
+    let (sender, _) = peer_of(&broker, ("sender", &[])).await;
+    let server_of = |name: &str| {
+        let server = participant
+            .server(&BrokerTransportServerOptions::new([name]))
+            .expect("a server");
+        let told = Arc::new(ServerTold::default());
+
+        server.listen(Arc::new(AtServer(Arc::clone(&told))));
+
+        (server, told)
+    };
+    // a message that is no parcel, which its participant reports
+    let reported = async |told: &ServerTold, count: usize| {
+        publish_to(&sender, (["bead", "i", "server"], vec![0])).await;
+        until(|| locked(&told.errors).len() >= count, "its report").await;
+    };
+    let (first, at_first) = server_of("a");
+
+    first.start().await.expect("started");
+    first.dispose().await.expect("disposed");
+    reported(&at_first, 1).await;
+
+    let (second, at_second) = server_of("b");
+
+    reported(&at_second, 1).await;
+    second.dispose().await.expect("disposed");
+    // * a later dispose gives nothing back
+    first.dispose().await.expect("disposed");
+    reported(&at_second, 2).await;
+    participant.dispose().await;
+
+    assert_eq!(
+        [&at_first, &at_second].map(|told| locked(&told.errors).len()),
+        [1, 2]
+    );
+}
+
+#[tokio::test]
+async fn tells_nothing_of_its_participants_reports_once_it_is_disposed_and_dropped() {
+    let broker = broker();
+    let participant = participant_of(
+        &adapter_of(&broker, "server"),
+        &BrokerParticipantOptions::default(),
+    );
+    let (sender, _) = peer_of(&broker, ("sender", &[])).await;
+    let reported: Arc<Mutex<Vec<String>>> = Arc::default();
+    let told = Arc::new(ServerTold::default());
+
+    participant.on_error({
+        let reported = Arc::clone(&reported);
+
+        Arc::new(move |error| {
+            locked(&reported).push(error.to_string());
+        })
+    });
+
+    // * a join's listeners go with the join, though the transport it joined is kept
+    let kept = participant
+        .server(&BrokerTransportServerOptions::new(["a"]))
+        .expect("a server");
+    let join = JoinedTransportServer::new(vec![Arc::new(kept.clone())]).expect("a join");
+
+    join.listen(Arc::new(AtServer(Arc::clone(&told))));
+    kept.start().await.expect("started");
+    join.dispose().await.expect("disposed");
+    drop(join);
+    publish_to(&sender, (["bead", "i", "server"], vec![0])).await;
+    until(|| !locked(&reported).is_empty(), "its report").await;
+
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["a"]))
+        .expect("a server");
+
+    server.listen(Arc::new(AtServer(Arc::clone(&told))));
+    server.start().await.expect("started");
+    server.dispose().await.expect("disposed");
+    drop(server);
+    publish_to(&sender, (["bead", "i", "server"], vec![0])).await;
+    until(|| locked(&reported).len() > 1, "its second report").await;
+    participant.dispose().await;
+    drop(kept);
+
+    assert!(locked(&told.errors).is_empty(), "the dropped one hears it");
+}
+
 // spec 9.11, 15.18: the twin of "a broker's server transport takes a name's own procedures on a
 // connection its OPEN reached by that name"
 #[tokio::test]
@@ -2922,4 +3018,98 @@ async fn refuses_procedures_given_for_a_name_it_does_not_serve_as_the_transport_
         .expect("a server");
 
     pair.stop().await;
+}
+
+// spec 15.1: a wiring listens to no server's participant of its own
+#[tokio::test]
+async fn hears_once_through_its_servers_transport_what_a_brokers_participant_reports() {
+    let told: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let broker = broker();
+    let participant = participant_of(
+        &adapter_of(&broker, "ada"),
+        &BrokerParticipantOptions::default(),
+    );
+    let (peer, _) = peer_of(&broker, ("peer", &[])).await;
+    let transport = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a transport");
+    let server =
+        Server::new(Arc::new(transport.clone()), &ServerOptions::default()).expect("a server");
+    let report: ReportListener = {
+        let told = Arc::clone(&told);
+
+        Arc::new(move |report: &PartReport<'_>| {
+            locked(&told).push((report.line.to_owned(), report.part.to_owned()));
+        })
+    };
+
+    attach_reporter(&server, &report);
+    transport.start().await.expect("started");
+    // * a message that is no parcel
+    publish_to(&peer, (["bead", "i", "ada"], vec![0xB1])).await;
+    until(|| !locked(&told).is_empty(), "its report").await;
+    server.dispose().await.expect("disposed");
+    participant.stop().await;
+
+    assert_eq!(
+        *locked(&told),
+        [(
+            "no connection: a message to the inbox of ada is no parcel: 1 byte, under a parcel's 28"
+                .to_owned(),
+            "server".to_owned()
+        )]
+    );
+}
+
+// spec 15.21
+#[tokio::test]
+async fn hears_through_its_servers_transport_disposed_first_the_reconnection_a_brokers_participants_stop_ends()
+ {
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let broker = broker();
+    let adapter = adapter_of(&broker, "ada");
+    let participant = participant_of(
+        &adapter,
+        &BrokerParticipantOptions {
+            reconnect: Some(TransportClientReconnectOptions {
+                delay: Some(TransportClientReconnectDelay::Resolver(Arc::new(
+                    |_previous, _attempt| Duration::from_secs(60),
+                ))),
+                ..TransportClientReconnectOptions::default()
+            }),
+            ..BrokerParticipantOptions::default()
+        },
+    );
+    let transport = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a transport");
+    let server =
+        Server::new(Arc::new(transport.clone()), &ServerOptions::default()).expect("a server");
+    let report: ReportListener = {
+        let told = Arc::clone(&told);
+
+        Arc::new(move |report: &PartReport<'_>| {
+            locked(&told).push(report.line.to_owned());
+        })
+    };
+
+    attach_reporter(&server, &report);
+    transport.start().await.expect("started");
+    // * its link lost, each attempt refused until its stop
+    adapter.lose();
+    adapter
+        .start(BrokerStart::default())
+        .await
+        .expect("started");
+    super::settle().await;
+    server.dispose().await.expect("disposed");
+    assert!(locked(&told).is_empty(), "nothing told before its stop");
+    participant.dispose().await;
+
+    assert_eq!(
+        *locked(&told),
+        [
+            "no connection: the link of ada went down, and its reconnection ended: the reconnection was cancelled"
+        ]
+    );
 }

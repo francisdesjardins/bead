@@ -28,15 +28,15 @@ const portOf = (name: string, fallback: number): number => {
   return port;
 };
 
-const report = (line: string): void => {
-  process.stderr.write(`${line}\n`);
-};
-
 // definition
 
 // * the run's last error, a line, out before the process ends on a pipe
 try {
   await using wiring = createWiring({
+    // * what each part reports, a line each
+    report: ({ line }) => {
+      process.stderr.write(`${line}\n`);
+    },
     services: {
       hello: {
         server: (server) => {
@@ -77,27 +77,6 @@ try {
         start: { address: '127.0.0.1', port: portOf('BEAD_GATEWAY_LISTEN_PORT', 8413) },
       },
     },
-  });
-
-  // * what each part reports, a line each: the server's router and its transport, the gateway, then
-  // the client's
-  wiring.server.router.on('error', (error, connectionHandle) => {
-    report(`${connectionHandle ?? 'no connection'}: ${errorLineOf(error)}`);
-  });
-  wiring.server.transport.on('error', (error, connectionHandle) => {
-    report(`${connectionHandle ?? 'no connection'}: ${errorLineOf(error)}`);
-  });
-  wiring.server.transport.on('refusal', ({ reason, status }) => {
-    report(`refused ${String(status)} ${reason}`);
-  });
-  wiring.gateway.on('error', (error) => {
-    report(`gateway: ${errorLineOf(error)}`);
-  });
-  wiring.clients.webSocket.client.router.on('error', (error) => {
-    report(`client: ${errorLineOf(error)}`);
-  });
-  wiring.clients.webSocket.client.transport.on('error', (error) => {
-    report(`client: ${errorLineOf(error)}`);
   });
 
   const stopping = Promise.withResolvers<void>();

@@ -602,6 +602,9 @@ pub(crate) struct Config {
     // the server transports over it, by each name they serve
     names: Mutex<HashMap<String, Weak<ServerInner>>>,
     servers: Mutex<Vec<Weak<ServerInner>>>,
+    // ! the last server transport disposed, told while none stands: what this participant's stop
+    // reports reaches its server's listeners still (spec 15.21). Locked within `servers` alone
+    last: Mutex<Weak<ServerInner>>,
     listeners: Listeners<dyn Fn(&RouterError) + Send + Sync>,
     debug_listeners: Listeners<dyn Fn(&ParticipantDebugEvent) + Send + Sync>,
     held_names: Mutex<BTreeSet<String>>,
@@ -663,7 +666,8 @@ impl Config {
             .count()
     }
 
-    /// As `server`'s dispose settles: its names held by no transport, and it told nothing more.
+    /// As `server`'s dispose settles: its names held by no transport, and it told nothing more but
+    /// its participant's reports, while no other stands.
     pub(crate) fn give_back(&self, server: &Arc<ServerInner>) {
         let mut names = locked(&self.names);
 
@@ -674,7 +678,15 @@ impl Config {
         }
 
         drop(names);
-        locked(&self.servers).retain(|other| other.strong_count() > 0 && !is_of(other, server));
+
+        let mut servers = locked(&self.servers);
+
+        // ! a later dispose of it gives nothing back
+        if servers.iter().any(|other| is_of(other, server)) {
+            *locked(&self.last) = Arc::downgrade(server);
+        }
+
+        servers.retain(|other| other.strong_count() > 0 && !is_of(other, server));
     }
 
     fn unheld(&self) -> BTreeSet<String> {
@@ -892,16 +904,32 @@ impl Config {
         })
     }
 
-    /// What it ends no connection for, reported on its own and by each of its server's transports
-    /// with no handle: a message that is no parcel, an OPEN that does not read, which it drops, or
-    /// a parcel of no connection its adapter or its broker refused (spec 15.1, 15.17, 15.21).
+    /// What it ends no connection for, reported on its own and by each of its server's transports, the
+    /// last disposed while none stands, with no handle: a message that is no parcel, an OPEN that does
+    /// not read, which it drops, or a parcel of no connection its adapter or its broker refused (spec
+    /// 15.1, 15.17, 15.21).
     pub(crate) fn report(&self, error: &RouterError) {
         self.trace_report(error, || None);
         self.tell_error(error);
 
-        for server in self.servers() {
+        for server in self.reporting() {
             server.report((error, None));
         }
+    }
+
+    // the server transports told its reports: those that stand, or the last disposed
+    fn reporting(&self) -> Vec<Arc<ServerInner>> {
+        let servers = locked(&self.servers);
+        let standing: Vec<_> = servers.iter().filter_map(Weak::upgrade).collect();
+
+        let reporting = if standing.is_empty() {
+            locked(&self.last).upgrade().into_iter().collect()
+        } else {
+            standing
+        };
+
+        drop(servers);
+        reporting
     }
 
     // ! a debug listener's panic reaches errors alone, so it cannot trace itself recursively
@@ -3186,6 +3214,7 @@ impl BrokerParticipant {
             departures: AtomicU64::new(0),
             names: Mutex::new(HashMap::new()),
             servers: Mutex::new(Vec::new()),
+            last: Mutex::default(),
             listeners: Listeners::default(),
             debug_listeners: Listeners::default(),
             held_names: Mutex::default(),
@@ -3381,6 +3410,11 @@ impl BrokerParticipant {
 
     /// A server transport over it, with its names until its dispose settles or it is dropped.
     /// A name its broker refuses to let go is freed by this participant's stop.
+    ///
+    /// Its listeners' `on_error` tells each report of this participant too, after its own dispose as
+    /// well while no other server transport of this participant stands, until you drop it or the
+    /// [`JoinedTransportServer`](crate::JoinedTransportServer) that listens to it. Keep what a
+    /// listener uses until this participant's dispose settles.
     ///
     /// # Errors
     ///
