@@ -3733,6 +3733,153 @@
       ]
     }
   ],
+  "subprotocolLists": [
+    {
+      "name": "no subprotocol",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [],
+      "taken": true
+    },
+    {
+      "name": "one token",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "echo"
+      ],
+      "taken": true
+    },
+    {
+      "name": "two tokens, in the order given",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "v2.echo",
+        "echo"
+      ],
+      "taken": true
+    },
+    {
+      "name": "a token of every mark a token holds",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "!#$%&'*+-.^_`|~"
+      ],
+      "taken": true
+    },
+    {
+      "name": "an empty subprotocol",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        ""
+      ],
+      "taken": false
+    },
+    {
+      "name": "a subprotocol that holds a space",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a b"
+      ],
+      "taken": false
+    },
+    {
+      "name": "a subprotocol that holds a comma",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a,b"
+      ],
+      "taken": false
+    },
+    {
+      "name": "a subprotocol that holds a slash",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a/b"
+      ],
+      "taken": false
+    },
+    {
+      "name": "a subprotocol past ASCII",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "é"
+      ],
+      "taken": false
+    },
+    {
+      "name": "a subprotocol that holds a line break",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a\r\nb"
+      ],
+      "taken": false
+    },
+    {
+      "name": "two equal subprotocols",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a",
+        "a"
+      ],
+      "taken": false
+    },
+    {
+      "name": "two subprotocols that part on case alone",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a",
+        "A"
+      ],
+      "taken": false
+    },
+    {
+      "name": "a list whose last subprotocol alone is no token",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a",
+        "b c"
+      ],
+      "taken": false
+    }
+  ],
   "jwtVerdicts": [
     {
       "name": "an ID token, typed JWT by its issuer",

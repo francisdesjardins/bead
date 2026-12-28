@@ -1566,7 +1566,12 @@ counts as a message its router has not taken by the bytes it came as (section 15
 subprotocol is required. A server selects none: its 101 names no `Sec-WebSocket-Protocol` and no
 `Sec-WebSocket-Extensions`, whatever its upgrade offers
 ([RFC 6455 §4.2.2](https://www.rfc-editor.org/rfc/rfc6455#section-4.2.2)). A client offers the
-subprotocols it is given, none otherwise. One that offered some fails an upgrade whose 101 does
+subprotocols it is given, none otherwise. Each is a token
+([RFC 9110 §5.6.2](https://www.rfc-editor.org/rfc/rfc9110#section-5.6.2)) and no two are equal
+([RFC 6455 §4.1](https://www.rfc-editor.org/rfc/rfc6455#section-4.1)) in any ASCII case, a leveling
+of what platforms can offer ([`docs/support.md`](../docs/support.md), "Leveled down"). A client
+refuses any other list at its connect (section 15.15), in words that name nothing of it, since a
+subprotocol may hold a credential. One that offered some fails an upgrade whose 101 does
 not carry `Sec-WebSocket-Protocol` in exactly one field line, its value one it offered, compared
 byte for byte ([WHATWG WebSockets §2.2](https://websockets.spec.whatwg.org/#websocket-opening-handshake);
 [RFC 6455 §4.1](https://www.rfc-editor.org/rfc/rfc6455#section-4.1),
@@ -2515,7 +2520,7 @@ own: one port for two transports comes from a proxy in front of them.
 
 ### A connect
 
-_Vectors: `connectTargets`, `connectTargetRefusals`._
+_Vectors: `connectTargets`, `connectTargetRefusals`, `subprotocolLists`._
 
 15.15. A client's connect ends in one of five ways: its connection opens; it is cancelled; its time,
 `transportClient.connectTimeout`, runs out; its application disposes of its client, ending the attempt
@@ -2548,7 +2553,8 @@ transport client judges these before anything of its connect moves, in this orde
 that fails refuses it: its dispose; its timeout (section 1.4); what its transport is given to reach
 its server; its state; then a signal that has already ended it. Over HTTP or over a WebSocket, what
 it is given is its port, a whole number from 0 to 65,535, refused as its timeout is; its host
-(section 13.4); its path (section 15.40); over a WebSocket, a credential that is no field value
+(section 13.4); its path (section 15.40); over a WebSocket, a list of subprotocols a client does
+not offer (section 15.2), then a credential that is no field value
 (section 15.5), then one, given or still to be asked of its provider, that it would carry off the
 machine in the clear, judged on the host it read; then a credential its platform's WebSocket cannot
 write ([`docs/support.md`](../docs/support.md), "Differences"). In memory it is its server, its

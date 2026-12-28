@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** a WebSocket client refuses its connect before anything moves if a subprotocol
+  is not a token or two are alike in any ASCII case (spec 15.2, 15.15). The programmer's error
+  names none of the subprotocols.
+
 - **Breaking:** the metrics take OpenTelemetry's names for RPC. The durations are
   `rpc_client_call_duration_seconds` and `rpc_server_call_duration_seconds`, labelled
   `rpc_system_name="bead"`, `rpc_method="1/echo"`, `error_type` and `rpc_status_code`, in the

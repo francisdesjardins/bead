@@ -539,6 +539,22 @@ assert not [given for _, given, path in pathnames if '%00' in path]
 PORT_ROW = 'A port outside 0 to 65,535, or not a whole number'
 IDNA_ROW = "A host's IDNA reading"
 
+subprotocol_lists = [
+    ('no subprotocol', [], True),
+    ('one token', ['echo'], True),
+    ('two tokens, in the order given', ['v2.echo', 'echo'], True),
+    ('a token of every mark a token holds', ["!#$%&'*+-.^_`|~"], True),
+    ('an empty subprotocol', [''], False),
+    ('a subprotocol that holds a space', ['a b'], False),
+    ('a subprotocol that holds a comma', ['a,b'], False),
+    ('a subprotocol that holds a slash', ['a/b'], False),
+    ('a subprotocol past ASCII', ['é'], False),
+    ('a subprotocol that holds a line break', ['a\r\nb'], False),
+    ('two equal subprotocols', ['a', 'a'], False),
+    ('two subprotocols that part on case alone', ['a', 'A'], False),
+    ('a list whose last subprotocol alone is no token', ['a', 'b c'], False),
+]
+
 # what the URL parser reads around a host, where the host parser refuses it: no host read holds one
 AROUND_A_HOST = '\t\n\r/?#\\@'
 
@@ -1567,6 +1583,8 @@ document = {
            'differs': [{'row': PORT_ROW, 'language': language} for language in languages]}
           for name, host, port, languages in connect_port_refusals],
     ],
+    'subprotocolLists': [{'name': name, 'clauses': ['15.2', '15.15'], 'protocols': protocols, 'taken': taken}
+                         for name, protocols, taken in subprotocol_lists],
     'jwtVerdicts': [{'name': name, 'clauses': [unit if isinstance(unit, str) else f'13.8.{unit}' for unit in units], 'token': token,
                      'keys': keys, 'audience': audience, 'now': instant(now), 'verdict': verdict}
                     for audience, verdicts in ((AUDIENCE, jwt_verdicts), (AUDIENCES, jwt_verdicts_against_a_set))
