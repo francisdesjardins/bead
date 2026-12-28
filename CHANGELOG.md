@@ -178,7 +178,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of it.
 - An HTTP socket kept past an answer that sends empty lines alone closes without another response. On
   the TypeScript side those lines held it open, behind an answer of your own `checkContinue` or
-  `checkExpectation` listener too, and on the Rust side it got a 408.
+  `checkExpectation` listener too, or of a route that stops reading its request's body, and on the
+  Rust side it got a 408.
 
 ### Fixed
 
@@ -228,6 +229,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# side, a connection whose session opens while its message is still being taken stays open past
   the server's own `ConnectionInactivityTimeout`. A loaded server could close it there, with its calls,
   though its session was live.
+- On the C# side, a connection whose session one thread ends as another stores it closes past the
+  server's own `ConnectionInactivityTimeout`. A silent one could stay open for good.
 
 ## [0.21.0] - 2026-12-27
 
