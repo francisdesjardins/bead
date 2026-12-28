@@ -16,6 +16,7 @@ import {
   ownAuthorityOf,
   requestTargetOf,
 } from './hosts-and-origins';
+import { isToken } from '../transport/subprotocols';
 
 // types
 
@@ -56,9 +57,6 @@ const KEY = /^[\d+/A-Za-z]{22}==$/u;
 
 // a `Content-Length` of no content, read as the number it is, `00` among them
 const NO_CONTENT = /^0+$/u;
-
-// a `token` (RFC 9110 §5.6.2)
-const TOKEN = /^[\d!#$%&'*+\-.^_`|~A-Za-z]+$/u;
 
 // helpers
 
@@ -160,42 +158,13 @@ const HOST_MALFORMED: IHandshakeRefusal = Object.freeze({
   status: 400,
 });
 
-/** Whether a client offers these tokens, each distinct in any ASCII case (spec 15.2). */
-export const isOfferedList = (protocols: unknown): boolean => {
-  if (protocols === undefined) {
-    return true;
-  }
-
-  if (!Array.isArray(protocols)) {
-    return false;
-  }
-
-  const seen = new Set<string>();
-
-  for (const protocol of protocols) {
-    if (typeof protocol !== 'string' || !TOKEN.test(protocol)) {
-      return false;
-    }
-
-    const key = protocol.toLowerCase();
-
-    if (seen.has(key)) {
-      return false;
-    }
-
-    seen.add(key);
-  }
-
-  return true;
-};
-
 // whether a list of subprotocols is of distinct tokens (RFC 6455 §4.1 item 10), none empty
 const isProtocolList = (lines: readonly string[]): boolean => {
   const elements = elementsOf(lines);
 
   return (
     elements.every((element) => {
-      return TOKEN.test(element);
+      return isToken(element);
     }) && new Set(elements).size === elements.length
   );
 };
