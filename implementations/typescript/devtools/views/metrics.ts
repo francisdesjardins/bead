@@ -8,6 +8,8 @@
 
 // dependencies
 
+import { escapedOf } from '../../src/failures/escaped';
+
 import {
   type IProcedureMetrics,
   isOfAnotherRelease,
@@ -93,9 +95,9 @@ const rowOf = (
     return count === 0 ? '' : spanOf((quantileOf(buckets, value) ?? 0) * 1_000);
   };
   const name = make('button', {
-    attributes: { title: `Show the calls of ${procedure} alone`, type: 'button' },
+    attributes: { title: `Show the calls of ${escapedOf(procedure)} alone`, type: 'button' },
     className: 'link',
-    text: procedure,
+    text: escapedOf(procedure),
   });
 
   listen(name, {

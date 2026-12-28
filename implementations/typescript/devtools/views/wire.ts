@@ -8,6 +8,8 @@
 
 // dependencies
 
+import { escapedOf } from '../../src/failures/escaped';
+
 import { EnvelopeKind } from '../../src/envelope/constants';
 import { KEEP_ALL, type IKeeper } from '../model/filter';
 import { conversationOf } from '../model/snippets';
@@ -62,7 +64,7 @@ const envelopeTextOf = (
   return [
     header['advisory'] === true ? 'advisory' : envelopeLineOf(header),
     `#${String(header['callId'] ?? '')}`,
-    ...(name === undefined ? [] : [name]),
+    ...(name === undefined ? [] : [escapedOf(name)]),
     ...(payloadBytes === undefined ? [] : [bytesOf(payloadBytes)]),
     ...(failure === undefined ? [] : [failureLineOf(failure)]),
   ].join(' · ');
@@ -77,7 +79,9 @@ const envelopeLineViewOf = (
   const isSummed = failure !== undefined && violationsReadOf(failure) !== undefined;
 
   return make('div', {
-    attributes: { title: isSummed ? failure.detail : undefined },
+    attributes: {
+      title: isSummed ? escapedOf(failure.detail) : undefined,
+    },
     className: isSummed ? 'summed' : undefined,
     text: `${arrow} ${envelopeTextOf(envelope, nameOf)}`,
   });
@@ -96,7 +100,7 @@ const linesOf = (
   }
 
   if (typeof reading === 'string') {
-    return [make('div', { text: `${arrow} ${reading}` })];
+    return [make('div', { text: `${arrow} ${escapedOf(reading)}` })];
   }
 
   return [
@@ -105,7 +109,7 @@ const linesOf = (
     }),
     ...(reading.problem === undefined
       ? []
-      : [make('div', { text: `${arrow} does not read: ${reading.problem}` })]),
+      : [make('div', { text: `${arrow} does not read: ${escapedOf(reading.problem)}` })]),
     ...(reading.envelopes.length === 0 && reading.problem === undefined && !hasHidden
       ? [make('div', { text: `${arrow} no envelope` })]
       : []),

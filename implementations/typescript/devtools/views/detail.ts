@@ -7,6 +7,8 @@
 
 // dependencies
 
+import { escapedOf } from '../../src/failures/escaped';
+
 import { FailureScope } from '../../src/router/router-client';
 import type { IReadViolations } from '../../src/failures/violations';
 import type { ICall } from '../model/calls';
@@ -276,8 +278,8 @@ const violationsViewOf = (read: IReadViolations): Node[] => {
                   const cells = {
                     bounds: boundsWordsOf(violation),
                     field: violationFieldOf(violation),
-                    rule: violation.ruleId,
-                    words: violation.message ?? '',
+                    rule: escapedOf(violation.ruleId),
+                    words: escapedOf(violation.message ?? ''),
                   };
 
                   return make('tr', {
@@ -320,7 +322,10 @@ const overviewOf = (call: ICall, context: IDetailContext): Node[] => {
       `${typeWordsOf(call)}${subscription?.isPaced === true ? ', credited as it settles' : ''}`,
     ],
     ['Client', context.client],
-    ['Connection', call.connectionHandle],
+    [
+      'Connection',
+      call.connectionHandle === undefined ? undefined : escapedOf(call.connectionHandle),
+    ],
     [
       'Destination',
       destination === undefined ? undefined : `${String(destination)}, through the server's relay`,
@@ -388,10 +393,12 @@ const overviewOf = (call: ICall, context: IDetailContext): Node[] => {
       after: violations === undefined ? [] : violationsViewOf(violations),
       more:
         error?.code === undefined
-          ? [error?.message ?? '']
+          ? [escapedOf(error?.message ?? '')]
           : [
               `${error.scope === FailureScope.APPLICATION ? "The procedure's own code" : 'A protocol code'}${originWordsOf(error) === undefined ? '' : `, ${originWordsOf(error) ?? ''}`}${error.destinationId === undefined ? '' : `, for destination ${String(error.destinationId)}`}.`,
-              ...(error.detail === undefined || violations !== undefined ? [] : [error.detail]),
+              ...(error.detail === undefined || violations !== undefined
+                ? []
+                : [escapedOf(error.detail)]),
             ],
       text: `Failed: ${outcomeOf(call)}.`,
     });

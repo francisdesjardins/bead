@@ -1,5 +1,7 @@
 // dependencies
 
+import { escapedOf } from '../../src/failures/escaped';
+
 import type { IParticipantInspection } from '../../src/debug/participant';
 import type { IParticipantRecord, ISourceRecord } from '../messages';
 import { bytesOf, clockOf } from '../model/words';
@@ -237,7 +239,7 @@ export const brokerViewOf = (options: {
               record.parcelKind ?? 'no prefix',
               record.connection === undefined
                 ? '·'
-                : `${String(record.connection)}${record.connectionHandle === undefined ? '' : ` · ${record.connectionHandle}`}`,
+                : `${String(record.connection)}${record.connectionHandle === undefined ? '' : ` · ${escapedOf(record.connectionHandle)}`}`,
               record.sequence === undefined ? '·' : String(record.sequence),
               record.topic?.join('/') ?? '·',
               bytesOf(record.bytes ?? 0),

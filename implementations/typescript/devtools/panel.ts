@@ -8,6 +8,8 @@
 
 // dependencies
 
+import { escapedOf } from '../src/failures/escaped';
+
 import type { IParticipantInspection } from '../src/debug/participant';
 import { brokerViewOf } from './views/broker';
 import type { IHarEntry, IHostPort, IPanelHost } from './host';
@@ -406,6 +408,10 @@ export const startPanel = (host: IPanelHost): void => {
     return 'a call not seen open';
   };
 
+  const shownNameOf = (call: ICall): string => {
+    return escapedOf(nameOf(call));
+  };
+
   const isShownSource = (source: number): boolean => {
     return shown.source.value === 'all' || shown.source.value === String(source);
   };
@@ -583,7 +589,7 @@ export const startPanel = (host: IPanelHost): void => {
           markers: state.book.markers.filter(({ key }) => {
             return key > first || keys.size === 0;
           }),
-          nameOf,
+          nameOf: shownNameOf,
           now,
           selected: state.selected,
           span: state.range ?? spanOfCalls(visible),
@@ -606,7 +612,7 @@ export const startPanel = (host: IPanelHost): void => {
               return one.envelope.at - other.envelope.at;
             }),
           isAllClients,
-          nameOf,
+          nameOf: shownNameOf,
           selected: state.selected,
         }),
       ]);
@@ -665,7 +671,7 @@ export const startPanel = (host: IPanelHost): void => {
         client: clientOf(call.source),
         copy,
         earlier: earlierOf(call),
-        nameOf,
+        nameOf: shownNameOf,
         now: Date.now(),
         openResource: host.openResource,
       },
@@ -838,7 +844,7 @@ export const startPanel = (host: IPanelHost): void => {
             calls,
             keeper: state.keeper,
             callsLetGo: state.book.callsLetGo,
-            nameOf,
+            nameOf: shownNameOf,
             now: Date.now(),
             onScrub: (at) => {
               state.at = at;
@@ -863,7 +869,7 @@ export const startPanel = (host: IPanelHost): void => {
               };
             }),
             isAllClients: isEveryClient(),
-            nameOf,
+            nameOf: shownNameOf,
             now: Date.now(),
             // * the detail is the Calls view's: a row opened shows it there, its row in sight
             onOpen: (key) => {
@@ -1276,7 +1282,7 @@ export const startPanel = (host: IPanelHost): void => {
             },
       ],
       [
-        `Hide ${name}`,
+        `Hide ${escapedOf(name)}`,
         call.procedureName === undefined
           ? undefined
           : () => {
@@ -1285,7 +1291,7 @@ export const startPanel = (host: IPanelHost): void => {
             },
       ],
       [
-        `Show ${name} alone`,
+        `Show ${escapedOf(name)} alone`,
         call.procedureName === undefined
           ? undefined
           : () => {

@@ -144,7 +144,9 @@ test.describe('violationFieldOf, boundsWordsOf and closingWordsOf', () => {
   test("write a violation's field, a map key's and the message's own said so, its bounds as compact JSON", () => {
     const [key] = violationsReadOf(invalidOf(INVALID_DETAILS.key))?.violations ?? [];
 
-    expect(key === undefined ? undefined : violationFieldOf(key)).toBe('labels["a"] (its key)');
+    expect(key === undefined ? undefined : violationFieldOf(key)).toBe(
+      String.raw`labels[\"a\"] (its key)`
+    );
     expect(key === undefined ? undefined : boundsWordsOf(key)).toBe('{"min_len":"2"}');
     expect(violationFieldOf({ ruleId: 'message.oneof' })).toBe('(the message)');
     expect(boundsWordsOf({ fieldPath: 'distinct', ruleId: 'repeated.unique' })).toBe('');
@@ -182,7 +184,7 @@ test.describe('failureLineOf', () => {
       'PAYLOAD_INVALID · 6 violations · from: must be less than or equal to 10'
     );
     expect(failureLineOf(invalidOf(INVALID_DETAILS.key))).toBe(
-      'PAYLOAD_INVALID · 1 violation · labels["a"] (its key): must be at least 2 characters'
+      String.raw`PAYLOAD_INVALID · 1 violation · labels[\"a\"] (its key): must be at least 2 characters`
     );
     expect(
       failureLineOf(
@@ -196,6 +198,20 @@ test.describe('failureLineOf', () => {
     );
   });
 
+  test('escapes a violation message after reading the detail', () => {
+    const detail = [
+      JSON.stringify({
+        fieldPath: 'from',
+        ruleId: 'int32.lte',
+        message: 'first\u202e\u2066\nsecond',
+      }),
+      '{"more":0}',
+    ].join('\n');
+    expect(
+      failureLineOf({ code: ProtocolCode.PAYLOAD_INVALID, detail, scope: FailureScope.PROTOCOL })
+    ).toBe(String.raw`PAYLOAD_INVALID · 1 violation · from: first\u202e\u2066\nsecond`);
+  });
+
   test('writes another failure, or a detail of another form, as its code and its text, on one line', () => {
     expect(failureLineOf(invalidOf(INVALID_DETAILS.text))).toBe(
       'PAYLOAD_INVALID: the request is invalid'
@@ -203,10 +219,10 @@ test.describe('failureLineOf', () => {
     expect(
       failureLineOf({
         code: ProtocolCode.ACCESS_DENIED,
-        detail: 'writers\nalone',
+        detail: 'writers\u202e\u2066\nalone',
         scope: FailureScope.PROTOCOL,
       })
-    ).toBe('ACCESS_DENIED: writers alone');
+    ).toBe(String.raw`ACCESS_DENIED: writers\u202e\u2066\nalone`);
     expect(
       failureLineOf({ code: ProtocolCode.ACCESS_DENIED, detail: '', scope: FailureScope.PROTOCOL })
     ).toBe('ACCESS_DENIED');

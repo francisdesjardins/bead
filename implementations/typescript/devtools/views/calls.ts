@@ -7,6 +7,8 @@
 
 // dependencies
 
+import { escapedOf } from '../../src/failures/escaped';
+
 import type { IEnvelopeRecord } from '../messages';
 import type { ICall, IMarker } from '../model/calls';
 import {
@@ -257,7 +259,7 @@ export const callRowsOf = (list: ICallList): HTMLElement[] => {
       call.serviceId === undefined
         ? undefined
         : `service ${String(call.serviceId)}, procedure ${String(call.procedureId)}`,
-      call.connectionHandle === undefined ? undefined : `on ${call.connectionHandle}`,
+      call.connectionHandle === undefined ? undefined : `on ${escapedOf(call.connectionHandle)}`,
     ]
       .filter(Boolean)
       .join(', ');
