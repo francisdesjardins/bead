@@ -21,7 +21,7 @@ import { CredentialScheme } from '../src/envelope/constants';
 import { createMetricsRegistry } from '../src/debug/metrics-registry';
 import type { RouterLimitsOptions } from '../src/router/types';
 import type { IServer, IServerTransportLike } from '../src/server-types';
-import type { IReport } from '../src/service/service';
+import type { IPartReport } from '../src/service/service';
 
 // types
 
@@ -317,7 +317,7 @@ test('a wiring asks each service what it offers once, given its server, then its
 });
 
 test("a wiring's report hears each report once, as one line, beside a listener of the application's own", async () => {
-  const told: IReport[] = [];
+  const told: IPartReport[] = [];
   const own: string[] = [];
   const options = await optionsOf({
     async: throwingService,

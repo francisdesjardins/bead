@@ -326,7 +326,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
   f.print(f.jsDoc(reportDocOf(model).join('\n'), '  '));
   f.print(
     '  readonly report?: (report: ',
-    fromPackage('IReport', 'service', { typeOnly: true }),
+    fromPackage('IPartReport', 'service', { typeOnly: true }),
     ') => void;'
   );
   f.print(f.jsDoc('Each service, by its name.', '  '));
@@ -872,7 +872,8 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
   }
 
   // * the reports, each part's listened to once, where main hears them. ! A broker's server
-  // participant is no part of its own: its server's transport repeats each of its reports
+  // participant is no part of its own: its server's transport repeats each of its reports, those of
+  // its stop once that transport is disposed among them
   const reporting = [
     ...(model.gateway ? [['gateway', 'gateway']] : []),
     ...clients.flatMap(({ key }) => {

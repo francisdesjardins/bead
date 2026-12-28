@@ -3,7 +3,7 @@
 
 import type { IServer, IServerOptions } from "@francisdesjardins/bead/server";
 import { createServer } from "@francisdesjardins/bead/server";
-import type { IReport } from "@francisdesjardins/bead/service";
+import type { IPartReport } from "@francisdesjardins/bead/service";
 import { attachReporter, GENERATED_CODE_SUPPORTS_VERSION_14, reporterOf } from "@francisdesjardins/bead/service";
 import type { IJoinedTransportServer } from "@francisdesjardins/bead/joined-transport-server";
 import { joinTransports } from "@francisdesjardins/bead/joined-transport-server";
@@ -47,7 +47,7 @@ export interface IWiringOptions<Data = unknown> {
    * Without it, a report no listener of its part's own hears is lost.
    * It is called, never waited for, so an async one catches its own errors.
    */
-  readonly report?: (report: IReport) => void;
+  readonly report?: (report: IPartReport) => void;
   /**
    * Each service, by its name.
    */

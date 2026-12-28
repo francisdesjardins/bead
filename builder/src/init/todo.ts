@@ -195,14 +195,15 @@ const ownServerOf = (todo: ITodo): string[] => {
   ];
 };
 
-// ! a main an older beadc wrote listens to each part itself, and a part added to it reports nowhere:
-// the lines a second init adds come from two mains of this beadc, which both give the `report`
+// ! a main an older beadc wrote listens to each part itself, and a client or a gateway added to it
+// reports nowhere, where its server's listeners hear an added server transport: the lines a second
+// init adds come from two mains of this beadc, which both give the `report`
 const unreportedOf = (todo: ITodo): string[] => {
   return todo.unreported === undefined
     ? []
     : [
-        `beadc ${todo.unreported} wrote \`main\`, which gave its wiring no \`report\`. If it still gives none, what this`,
-        'init adds reports nowhere. Give it one, which hears every part:',
+        `beadc ${todo.unreported} wrote \`main\`, which gave its wiring no \`report\`. If it still gives none, a client`,
+        'or a gateway this init adds reports nowhere. Give it one, which hears every part:',
         '',
         ...fenced(
           todo.language === 'csharp' ? 'csharp' : todo.language,

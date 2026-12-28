@@ -1013,7 +1013,8 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
 
   // * the reports, each part listened to once, out of `new`: with every transport's kind, its body
   // would pass the 100 lines clippy's too_many_lines allows. ! A broker's server participant is no
-  // part of its own: its server's transport repeats each of its reports
+  // part of its own: its server's transport repeats each of its reports, those of its stop once that
+  // transport is disposed among them
   const heard = (source: string, part: string): string => {
     return `${source}.on_error(of("${part}").listener());`;
   };

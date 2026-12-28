@@ -218,10 +218,11 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
             ]
           : []),
         {
-          summary: reportDocOf(model)
+          summary: [...reportDocOf(model), 'Several threads may call it at once.']
             .join(' ')
             .replaceAll(/`([^`]+)`/gu, '<c>$1</c>'),
-          declaration: 'public global::System.Action<global::Bead.Report>? Report { get; init; }',
+          declaration:
+            'public global::System.Action<global::Bead.PartReport>? Report { get; init; }',
         },
         {
           summary: 'Each service, by its name.',
@@ -957,7 +958,8 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
   }
 
   // * the reports, each part's listened to once, where main hears them. ! A broker's server
-  // participant is no part of its own: its server's transport repeats each of its reports
+  // participant is no part of its own: its server's transport repeats each of its reports, those of
+  // its stop once that transport is disposed among them
   const reporting = [
     ...(model.gateway ? [['Gateway', 'gateway']] : []),
     ...clients.flatMap(({ key }) => {

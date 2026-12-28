@@ -76,7 +76,7 @@ public sealed class WiringTests
         public ServiceResolverCallback<string, string, NoFailure>? Notify { get; init; }
 
         // what hears each part's reports, nothing by default
-        public Action<Report>? Report { get; init; }
+        public Action<PartReport>? Report { get; init; }
     }
 
     // what the resolver that signs its caller in is given
@@ -430,7 +430,7 @@ public sealed class WiringTests
     }
 
     // the reports a wiring tells, each read as it comes
-    private static async Task<Report> Next(ChannelReader<Report> told)
+    private static async Task<PartReport> Next(ChannelReader<PartReport> told)
     {
         return await told.ReadAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
     }
@@ -728,7 +728,7 @@ public sealed class WiringTests
     public async Task A_wirings_report_hears_each_report_once_as_one_line_beside_a_listener_of_the_applications_own()
     {
         var port = PortOf();
-        var reports = Channel.CreateUnbounded<Report>();
+        var reports = Channel.CreateUnbounded<PartReport>();
         var own = new ConcurrentQueue<string>();
 
         await using var wiring = new Keyword.BeadWiring<object>(KeywordOptionsOf(new KeywordRun
@@ -791,7 +791,7 @@ public sealed class WiringTests
     public async Task A_wirings_report_that_throws_is_told_no_more_than_a_refusals_own_throw_and_the_wiring_goes_on()
     {
         var port = PortOf();
-        var reports = Channel.CreateUnbounded<Report>();
+        var reports = Channel.CreateUnbounded<PartReport>();
 
         await using var wiring = new Keyword.BeadWiring<object>(KeywordOptionsOf(new KeywordRun
         {
