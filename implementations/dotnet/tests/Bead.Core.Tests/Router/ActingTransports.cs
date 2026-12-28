@@ -285,6 +285,9 @@ internal sealed class ActingServerTransport : IServerTransport, IAsyncDisposable
     /// <summary>What runs as a connection is resumed.</summary>
     public Action? Resuming { get; set; }
 
+    /// <summary>What runs as its gauges are read, under its server's lock.</summary>
+    public Action? Gauging { get; set; }
+
     /// <summary>What runs as a listener is taken off it, before it is.</summary>
     public Action? Removing { get; set; }
 
@@ -364,6 +367,13 @@ internal sealed class ActingServerTransport : IServerTransport, IAsyncDisposable
     public void Resume(string connectionHandle)
     {
         Resuming?.Invoke();
+    }
+
+    public Gauges? Gauges()
+    {
+        Gauging?.Invoke();
+
+        return null;
     }
 
     public Task Send(TransportMessage message, string connectionHandle)

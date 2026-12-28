@@ -576,6 +576,37 @@ public sealed class ServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Closes_past_the_server_s_own_timeout_a_connection_whose_session_another_thread_ended_as_it_was_stored()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, errors) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence });
+        var storing = Task.CompletedTask;
+
+        transport.Open(Handle);
+        await Settle();
+
+        // the server's lock is held here: it hears of the session stored once it has heard of its end
+        transport.Gauging = () =>
+        {
+            storing = Task.Run(() =>
+            {
+                server.Sessions.Set(server.Sessions.Create(Handle));
+            });
+            Assert.True(SpinWait.SpinUntil(() => { return server.Sessions.Has(Handle); }, Patience));
+            Assert.True(server.Sessions.Delete(Handle));
+        };
+        await server.Gauges();
+        await storing;
+        await Settle();
+        Assert.Null(server.Sessions.Get(Handle));
+        await Advance(Silence);
+        await Settle();
+
+        Assert.Equal([Handle], transport.Closed);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
     public async Task Ignores_listens_outside_a_connection_and_unmatched_endings_without_changing_its_inactivity_deadline()
     {
         const string second = "type=WS;ip=127.0.0.1;port=50002;ordinal=2";
