@@ -305,6 +305,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   service, and every call reached the procedures that ask for a session and nothing else.
 - On the C# side, over a router you wrote yourself, what a resolver notifies to its subscribers in a call
   that comes before its registration returns is sent. It was lost, with nothing reported.
+- The DevTools panel writes the control characters of a peer's text as escapes: a failure's detail, a
+  violation's message, a procedure's name, a close reason or a connection's handle. They could break a
+  line, or change the order its words show in.
 
 ## [0.21.0] - 2026-12-27
 

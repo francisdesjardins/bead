@@ -10,6 +10,7 @@ import {
   failureLineOf,
   failureWordsOf,
   originWordsOf,
+  shownOf,
   spanOf,
   violationFieldOf,
   violationsReadOf,
@@ -27,6 +28,13 @@ const invalidOf = (name: string): { code: number; detail: string; scope: number 
 };
 
 // definition
+
+test('a text escaped already reads the same, and quotes stay as they are', () => {
+  const written = String.raw`denied: first\u202e\nsecond, one of ["a", "b"]`;
+
+  expect(shownOf(written)).toBe(written);
+  expect(shownOf('first\u202e\nsecond')).toBe(String.raw`first\u202e\nsecond`);
+});
 
 test.describe('envelopeLineOf', () => {
   test("says an envelope in words: what a request opens and presents, what an answer announces, a credit's reach, a chunk's place", () => {
@@ -196,6 +204,20 @@ test.describe('failureLineOf', () => {
     );
   });
 
+  test('escapes a violation message after reading the detail', () => {
+    const detail = [
+      JSON.stringify({
+        fieldPath: 'from',
+        ruleId: 'int32.lte',
+        message: 'first\u202e\u2066\nsecond',
+      }),
+      '{"more":0}',
+    ].join('\n');
+    expect(
+      failureLineOf({ code: ProtocolCode.PAYLOAD_INVALID, detail, scope: FailureScope.PROTOCOL })
+    ).toBe(String.raw`PAYLOAD_INVALID · 1 violation · from: first\u202e\u2066\nsecond`);
+  });
+
   test('writes another failure, or a detail of another form, as its code and its text, on one line', () => {
     expect(failureLineOf(invalidOf(INVALID_DETAILS.text))).toBe(
       'PAYLOAD_INVALID: the request is invalid'
@@ -203,10 +225,10 @@ test.describe('failureLineOf', () => {
     expect(
       failureLineOf({
         code: ProtocolCode.ACCESS_DENIED,
-        detail: 'writers\nalone',
+        detail: 'writers\u202e\u2066\nalone',
         scope: FailureScope.PROTOCOL,
       })
-    ).toBe('ACCESS_DENIED: writers alone');
+    ).toBe(String.raw`ACCESS_DENIED: writers\u202e\u2066\nalone`);
     expect(
       failureLineOf({ code: ProtocolCode.ACCESS_DENIED, detail: '', scope: FailureScope.PROTOCOL })
     ).toBe('ACCESS_DENIED');
