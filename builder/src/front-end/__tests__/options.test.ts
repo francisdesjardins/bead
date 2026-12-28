@@ -41,5 +41,7 @@ test("reads the interop's options: its file's admission, its service, each proce
     '17:request',
     '18:request',
     '19:request',
+    '20:request/{"allOf":["session",{"hook":"known"},{"hook":"writer"}]}',
+    '21:request/{"allOf":[{"hook":"nobody"},"session"]}',
   ]);
 });

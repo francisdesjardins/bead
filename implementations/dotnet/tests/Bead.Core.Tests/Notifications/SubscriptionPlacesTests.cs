@@ -243,7 +243,7 @@ public sealed class SubscriptionPlacesTests
     public void Holds_a_place_a_procedure_for_each_session_of_a_connection_and_drop_gives_a_session_s_own_its_connection_s_or_a_credential_s_by_its_identifier()
     {
         var (notifications, places, _) = PlacesOf();
-        var grace = new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "grace" };
+        var grace = new SessionIdentifier { Id = "grace" };
         var inGrace = (uint callId) =>
         {
             return SubscribingOf(callId) with { Presented = new Presented(new CallSession { Identifier = grace }, null, 1) };

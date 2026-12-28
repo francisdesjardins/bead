@@ -1050,8 +1050,9 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
   origins?: readonly string[] | undefined;
   /**
    * The path the server answers on, written as spec 15.40 writes it: the URL Standard's `pathname`
-   * setter, `|` as `%7C`; {@link PATHNAME} by default. A request at any other path is 404, and a
-   * `pathname` whose written path holds `%00` is a {@link ProgrammerError} as the server is built.
+   * setter, held to RFC 3986, an escape as given; {@link PATHNAME} by default. A request at any
+   * other path is 404, compared octet for octet, and a `pathname` whose written path holds `%00` is
+   * a {@link ProgrammerError} as the server is built.
    */
   pathname?: string | undefined;
   /**

@@ -104,7 +104,7 @@ public sealed class CredentialResolverTests
     public async Task A_timer_refusal_releases_the_waiting_call_without_starting_an_unbounded_key_set_ask()
     {
         var keySet = new RecordingKeySet(SetIssuer);
-        var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, new RefusingTimerClock());
+        var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, new RefusingTimerClock());
         var named = Credential.Jwt(SignedOf((Second, "set-1"), ClaimsOf(SetIssuer)));
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
         {
@@ -122,7 +122,7 @@ public sealed class CredentialResolverTests
         var fake = new FakeTimeProvider(Start);
         var clock = new RefusingLaterClock(fake);
         var keySet = new RecordingKeySet(SetIssuer);
-        var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+        var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
         var named = Credential.Jwt(SignedOf((Second, "set-9"), ClaimsOf(SetIssuer)));
 
         // the first ask answers set-1 alone
@@ -274,7 +274,7 @@ public sealed class CredentialResolverTests
     private static CredentialResolver BoundedOf((RecordingKeySet KeySet, int Maximum) bounded, TimeProvider clock)
     {
         return ResolverOf(
-            new Credentials { Audience = Audience, KeySet = bounded.KeySet.KeySet with { MaximumWaitingCalls = bounded.Maximum } },
+            new Credentials { Audiences = [Audience], KeySet = bounded.KeySet.KeySet with { MaximumWaitingCalls = bounded.Maximum } },
             clock);
     }
 
@@ -322,7 +322,7 @@ public sealed class CredentialResolverTests
     {
         var clock = new FakeTimeProvider(Start);
         var keySet = new RecordingKeySet(SetIssuer);
-        var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+        var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
 
         foreach (var issuer in new object?[] { null, null, 7, Array.Empty<object>(), new Dictionary<string, object>() }.Select((value, index) =>
         {
@@ -373,7 +373,7 @@ public sealed class CredentialResolverTests
         {
             var clock = new FakeTimeProvider(Start);
             var keySet = new RecordingKeySet(SetIssuer);
-            var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+            var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
             var token = Credential.Jwt(TokenOf((Second, "set-1"), SetIssuer));
             var first = ResolvedOf((resolver, token));
             var second = ResolvedOf((resolver, token));
@@ -410,17 +410,17 @@ public sealed class CredentialResolverTests
     }
 
     [Fact]
-    public async Task Resolves_a_JWT_that_verifies_to_its_credential_s_session_its_claims_its_identifier_with_its_scheme_its_end_exp_plus_60_s_and_one_that_does_not_to_none()
+    public async Task Resolves_a_JWT_that_verifies_to_its_credential_s_session_its_claims_its_identifier_its_end_exp_plus_60_s_and_one_that_does_not_to_none()
     {
         var clock = new FakeTimeProvider(Start);
         var resolver = ResolverOf(
-            new Credentials { Audience = Audience, Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = JwkOf((First, null)) }] },
+            new Credentials { Audiences = [Audience], Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = JwkOf((First, null)) }] },
             clock);
         var claims = ClaimsOf(Issuer);
         var token = Credential.Jwt(SignedOf((First, null), claims));
         var session = await ResolvedOf((resolver, token));
 
-        Assert.Equal(new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = Issuer, Sub = "grace" }, session!.Identifier);
+        Assert.Equal(new SessionIdentifier { Issuer = Issuer, Sub = "grace" }, session!.Identifier);
         Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(claims), (JsonElement)session.Data!), session.Data!.ToString());
         Assert.Equal(1_767_229_200_000 + 60_000, session.End);
 
@@ -453,15 +453,15 @@ public sealed class CredentialResolverTests
 
         // * OPAQUE, which every side takes, heads this side's list; the TypeScript side's leaves it out
         Assert.Equal(("Opaque", false), SchemesOf(null));
-        Assert.Equal(("Opaque", false), SchemesOf(new Credentials { Audience = Audience }));
-        Assert.Equal(("Opaque, Jwt", true), SchemesOf(new Credentials { Audience = Audience, Keys = keys }));
-        Assert.Equal(("Opaque, Jwt", true), SchemesOf(new Credentials { Audience = Audience, KeySet = AnsweringOf() }));
+        Assert.Equal(("Opaque", false), SchemesOf(new Credentials { Audiences = [Audience] }));
+        Assert.Equal(("Opaque, Jwt", true), SchemesOf(new Credentials { Audiences = [Audience], Keys = keys }));
+        Assert.Equal(("Opaque, Jwt", true), SchemesOf(new Credentials { Audiences = [Audience], KeySet = AnsweringOf() }));
         Assert.Equal(
             ("Opaque, Jwt, Elsewhere", true),
             SchemesOf(
                 new Credentials
                 {
-                    Audience = Audience,
+                    Audiences = [Audience],
                     Keys = keys,
                     Verify = (_, _) =>
                     {
@@ -478,11 +478,11 @@ public sealed class CredentialResolverTests
 
         Assert.Throws<ArgumentException>(() =>
         {
-            return ResolverOf(new Credentials { Audience = Audience, Keys = [key with { Jwk = JwkOf((First[..31], null)) }] }, clock);
+            return ResolverOf(new Credentials { Audiences = [Audience], Keys = [key with { Jwk = JwkOf((First[..31], null)) }] }, clock);
         });
         Assert.Throws<ArgumentException>(() =>
         {
-            return ResolverOf(new Credentials { Audience = "\ud800", Keys = [key] }, clock);
+            return ResolverOf(new Credentials { Audiences = ["\ud800"], Keys = [key] }, clock);
         });
     }
 
@@ -496,11 +496,11 @@ public sealed class CredentialResolverTests
         {
             Assert.Throws<ArgumentException>(() =>
             {
-                return ResolverOf(new Credentials { Audience = Audience, KeySet = keySet with { Issuers = issuers } }, clock);
+                return ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet with { Issuers = issuers } }, clock);
             });
         }
 
-        Assert.Equal([CredentialScheme.Opaque, CredentialScheme.Jwt], ResolverOf(new Credentials { Audience = Audience, KeySet = keySet }, clock).Schemes);
+        Assert.Equal([CredentialScheme.Opaque, CredentialScheme.Jwt], ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet }, clock).Schemes);
     }
 
     [Fact]
@@ -577,9 +577,9 @@ public sealed class CredentialResolverTests
     {
         var clock = new FakeTimeProvider(Start);
         var keySet = new RecordingKeySet();
-        var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+        var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
         var key = new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = JwkOf((Second, "second")) };
-        var twoKeyed = ResolverOf(new Credentials { Audience = Audience, Keys = [key], KeySet = AnsweringOf(SetKeyOf((First, "first"))) }, clock);
+        var twoKeyed = ResolverOf(new Credentials { Audiences = [Audience], Keys = [key], KeySet = AnsweringOf(SetKeyOf((First, "first"))) }, clock);
         var kidless = Credential.Jwt(TokenOf((First, null)));
 
         // none of its issuer's keys serve: it waits on an ask that goes at once, and finds the one key
@@ -604,7 +604,7 @@ public sealed class CredentialResolverTests
     {
         var clock = new FakeTimeProvider(Start);
         var keySet = new RecordingKeySet();
-        var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+        var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
         var named = Credential.Jwt(TokenOf((First, "first")));
         var unnamed = Credential.Jwt(TokenOf((Second, "second")));
 
@@ -640,7 +640,7 @@ public sealed class CredentialResolverTests
     {
         var clock = new FakeTimeProvider(Start);
         var keySet = new RecordingKeySet(SetIssuer);
-        var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+        var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
         var named = Credential.Jwt(SignedOf((Second, "set-1"), ClaimsOf(SetIssuer)));
         using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
 
@@ -672,7 +672,7 @@ public sealed class CredentialResolverTests
     {
         var clock = new FakeTimeProvider(Start);
         var keySet = new RecordingKeySet();
-        var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+        var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
         var token = Credential.Jwt(TokenOf((First, "first")));
 
         using var leaving = new CancellationTokenSource();
@@ -698,7 +698,7 @@ public sealed class CredentialResolverTests
     {
         var clock = new FakeTimeProvider(Start);
         var keySet = new RecordingKeySet();
-        var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+        var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
         var token = Credential.Jwt(TokenOf((First, "first")));
         var failing = ResolvedOf((resolver, token));
         var unreached = new HttpRequestException("the key set cannot be reached");
@@ -734,7 +734,7 @@ public sealed class CredentialResolverTests
         var resolver = ResolverOf(
             new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 KeySet = KeySetOf((_, _) =>
                 {
                     asked += 1;
@@ -773,7 +773,7 @@ public sealed class CredentialResolverTests
     {
         var clock = new FakeTimeProvider(Start);
         var keySet = new RecordingKeySet();
-        var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+        var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
         var token = Credential.Jwt(TokenOf((First, "first")));
         var waiting = ResolvedOf((resolver, token));
 
@@ -803,7 +803,7 @@ public sealed class CredentialResolverTests
     {
         var clock = new FakeTimeProvider(Start);
         var keySet = new RecordingKeySet();
-        var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+        var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
         var token = Credential.Jwt(TokenOf((First, "first")));
         var late = ResolvedOf((resolver, token));
 
@@ -827,7 +827,7 @@ public sealed class CredentialResolverTests
     {
         var clock = new FakeTimeProvider(Start);
         var keySet = new RecordingKeySet();
-        var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+        var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
         var kidless = Credential.Jwt(TokenOf((First, null)));
         var first = ResolvedOf((resolver, Credential.Jwt(TokenOf((First, "first")))));
 
@@ -858,7 +858,7 @@ public sealed class CredentialResolverTests
         var resolver = ResolverOf(
             new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = JwkOf((First, null)) }],
                 KeySet = keySet.KeySet,
             },
@@ -891,7 +891,7 @@ public sealed class CredentialResolverTests
         var resolver = ResolverOf(
             new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = JwkOf((Second, "set-1")) }],
                 KeySet = keySet.KeySet,
             },
@@ -927,14 +927,14 @@ public sealed class CredentialResolverTests
         {
             Assert.Throws<ArgumentOutOfRangeException>(() =>
             {
-                return ResolverOf(new Credentials { Audience = Audience, KeySet = keySet with { MaximumWaitingCalls = maximum } }, clock);
+                return ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet with { MaximumWaitingCalls = maximum } }, clock);
             });
         }
 
         // from one to 2³¹ − 1, and 64 when not given
         foreach (var maximum in new[] { 1, int.MaxValue })
         {
-            ResolverOf(new Credentials { Audience = Audience, KeySet = keySet with { MaximumWaitingCalls = maximum } }, clock);
+            ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet with { MaximumWaitingCalls = maximum } }, clock);
         }
 
         Assert.Equal(64, keySet.MaximumWaitingCalls);
@@ -949,7 +949,7 @@ public sealed class CredentialResolverTests
         {
             var clock = new FakeTimeProvider(Start);
             var keySet = new RecordingKeySet();
-            var resolver = given is { } bound ? BoundedOf((keySet, bound), clock) : ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+            var resolver = given is { } bound ? BoundedOf((keySet, bound), clock) : ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
             var first = ResolvedOn((resolver, Credential.Jwt(TokenOf((First, "first")))), Cancelled);
 
             keySet.Asks[0].Settle.SetResult([SetKeyOf((First, "first"))]);
@@ -984,7 +984,7 @@ public sealed class CredentialResolverTests
         var keySet = new RecordingKeySet();
 
         // 64 wait for a deadline at most, the key set saying nothing
-        var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+        var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
         var named = Credential.Jwt(TokenOf((First, "first")));
 
         // at a cold start, then once the keys held are past their ten minutes: no key serves, and
@@ -1173,7 +1173,7 @@ public sealed class CredentialResolverTests
     {
         var clock = new LateClock();
         var keySet = new RecordingKeySet();
-        var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+        var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
         var token = Credential.Jwt(TokenOf((First, "first")));
         var late = ResolvedOn((resolver, token), Cancelled);
 
@@ -1201,7 +1201,7 @@ public sealed class CredentialResolverTests
     {
         var clock = new LateClock();
         var keySet = new RecordingKeySet();
-        var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+        var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
         var token = Credential.Jwt(TokenOf((First, "first")));
         var stalled = ResolvedOn((resolver, token), Cancelled);
 
@@ -1234,7 +1234,7 @@ public sealed class CredentialResolverTests
     {
         var clock = new LateClock();
         var keySet = new RecordingKeySet();
-        var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+        var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
         var named = Credential.Jwt(TokenOf((First, "first")));
         var unnamed = Credential.Jwt(TokenOf((Second, "second")));
         var first = ResolvedOn((resolver, named), Cancelled);
@@ -1269,7 +1269,7 @@ public sealed class CredentialResolverTests
     {
         var clock = new LateClock();
         var keySet = new RecordingKeySet();
-        var resolver = ResolverOf(new Credentials { Audience = Audience, KeySet = keySet.KeySet }, clock);
+        var resolver = ResolverOf(new Credentials { Audiences = [Audience], KeySet = keySet.KeySet }, clock);
         var first = ResolvedOn((resolver, Credential.Jwt(TokenOf((First, "first")))), Cancelled);
 
         keySet.Asks[0].Settle.SetResult([SetKeyOf((First, "first"))]);
@@ -1307,7 +1307,7 @@ public sealed class CredentialResolverTests
         var resolver = ResolverOf(
             new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = JwkOf((First, null)) }],
                 KeySet = keySet.KeySet,
             },
@@ -1347,7 +1347,7 @@ public sealed class CredentialResolverTests
         var resolver = ResolverOf(
             new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = SetIssuer, Jwk = JwkOf((First, "app-1")) }],
                 KeySet = keySet.KeySet,
             },
@@ -1384,7 +1384,7 @@ public sealed class CredentialResolverTests
         var resolver = ResolverOf(
             new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = SetIssuer, Jwk = JwkOf((First, "app-1")) }],
                 KeySet = keySet.KeySet,
             },
@@ -1461,7 +1461,7 @@ public sealed class CredentialResolverTests
         var session = await resolver.Resolve(RequestOf(Credential.Elsewhere(), " Interop  sub=ada "), call.Token);
 
         Assert.Equal(
-            new CallSession { Data = "ada's", Identifier = new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "ada" } },
+            new CallSession { Data = "ada's", Identifier = new SessionIdentifier { Id = "ada" } },
             session);
         Assert.Null(await resolver.Resolve(RequestOf(Credential.Elsewhere()), call.Token));
         Assert.Equal([(" Interop  sub=ada ", call.Token)], asked);

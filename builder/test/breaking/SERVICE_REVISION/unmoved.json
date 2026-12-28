@@ -6,7 +6,7 @@
       "value": {
         "admission": "none",
         "failures": [],
-        "procedureId": 20,
+        "procedureId": 22,
         "procedureKind": "request",
         "procedureName": "greet",
         "request": {

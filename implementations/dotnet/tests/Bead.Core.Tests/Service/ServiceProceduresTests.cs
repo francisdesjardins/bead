@@ -112,5 +112,60 @@ public sealed class ServiceProceduresTests
         {
             return AdmissionRule.Hook("");
         });
+        Assert.Throws<ArgumentException>(() =>
+        {
+            return ListedAdmissionRule.Hook("");
+        });
+
+        // * a rule of several is its list, in its order: the same rules are the same admission, and in
+        // another order another
+        var loud = ListedAdmissionRule.Hook("loud");
+        var several = AdmissionRule.AllOf([ListedAdmissionRule.Session, loud]);
+
+        Assert.Equal([null, "loud"], several.Rules.Select((rule) =>
+        {
+            return rule.HookName;
+        }));
+        Assert.Null(several.HookName);
+        Assert.Empty(AdmissionRule.Session.Rules);
+        Assert.Equal(AdmissionRule.AllOf([ListedAdmissionRule.Session, ListedAdmissionRule.Hook("loud")]), several);
+        Assert.Equal(AdmissionRule.AllOf([ListedAdmissionRule.Session, loud]).GetHashCode(), several.GetHashCode());
+        Assert.NotEqual(AdmissionRule.AllOf([loud, ListedAdmissionRule.Session]), several);
+    }
+
+    [Fact]
+    public void Refuses_an_admission_of_several_rules_that_holds_fewer_than_two_or_one_twice()
+    {
+        var loud = ListedAdmissionRule.Hook("loud");
+
+        foreach (var rules in new IReadOnlyList<ListedAdmissionRule>[]
+        {
+            [],
+            [ListedAdmissionRule.Session],
+            [ListedAdmissionRule.Session, ListedAdmissionRule.Session],
+            [loud, ListedAdmissionRule.Session, ListedAdmissionRule.Hook("loud")],
+            [ListedAdmissionRule.Session, null!],
+        })
+        {
+            Assert.StartsWith(
+                "an admission of several rules holds two or more, a session or a hook by name, each once",
+                Assert.Throws<ArgumentException>(() =>
+                {
+                    return AdmissionRule.AllOf(rules);
+                }).Message,
+                StringComparison.Ordinal);
+        }
+
+        Assert.Throws<ArgumentNullException>(() =>
+        {
+            return AdmissionRule.AllOf(null!);
+        });
+
+        // the list given stays its caller's: the rule holds a copy
+        var given = new List<ListedAdmissionRule> { ListedAdmissionRule.Session, loud };
+        var several = AdmissionRule.AllOf(given);
+
+        given.Clear();
+        Assert.Equal([ListedAdmissionRule.Session, loud], several.Rules);
     }
 }

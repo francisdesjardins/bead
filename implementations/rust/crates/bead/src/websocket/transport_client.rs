@@ -135,8 +135,8 @@ pub struct WebSocketTransportClientConnectOptions {
     /// The server's port.
     pub port: u16,
     /// The path the server listens on, written as spec 15.40 writes it: the URL Standard's
-    /// `pathname` setter, `|` as `%7C`. `/` when none. One whose path holds `%00` is refused at
-    /// the connect.
+    /// `pathname` setter, held to RFC 3986, an escape as given. `/` when none. One whose path holds
+    /// `%00` is refused at the connect.
     pub pathname: Option<String>,
     /// Whether the connection is over TLS: `false` when none.
     pub secured: Option<bool>,

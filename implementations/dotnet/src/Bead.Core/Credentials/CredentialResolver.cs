@@ -58,7 +58,7 @@ internal sealed class CredentialResolver
         _credentials = credentials ?? new Credentials();
         _clock = side.Clock;
         _post = side.Post;
-        _audiences = _credentials.Audience is { } audience ? [audience] : [];
+        _audiences = _credentials.Audiences ?? throw new ArgumentException("a side's audiences are a list", nameof(credentials));
         _minute = (long)(KeySetMinute.TotalSeconds * _clock.TimestampFrequency);
         _hold = (long)(KeySetHold.TotalSeconds * _clock.TimestampFrequency);
         JwtVerifier.AssertJwtKey((_credentials.Keys, _audiences));
@@ -67,7 +67,7 @@ internal sealed class CredentialResolver
         // client's default: the application's fault, told as the side is built, never charged to a
         // token. A relay that verifies changes nothing: a request to the side itself names no
         // destination, and its token is held to the side's own audience
-        if (_credentials is { TakesJwt: true, Audience: null })
+        if (_credentials is { TakesJwt: true, Audiences.Count: 0 })
         {
             throw new ArgumentException(
                 "a side given a JWT's keys or a key set is given its audience too, whatever its relay does",
@@ -110,7 +110,7 @@ internal sealed class CredentialResolver
             schemes.Add(CredentialScheme.Jwt);
         }
 
-        if (_credentials.Verify is not null)
+        if (_credentials.Verify is not null || _credentials.VerifyAccessToken is not null)
         {
             schemes.Add(CredentialScheme.Elsewhere);
         }
@@ -694,7 +694,7 @@ internal sealed class CredentialResolver
             new CallSession
             {
                 Data = verdict.Claims,
-                Identifier = new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = identifier.Issuer, Sid = identifier.Sid, Sub = identifier.Sub },
+                Identifier = new SessionIdentifier { Issuer = identifier.Issuer, Sid = identifier.Sid, Sub = identifier.Sub },
                 End = verdict.End,
             },
             null)
@@ -704,10 +704,43 @@ internal sealed class CredentialResolver
         };
     }
 
+    internal bool TakesAccessTokens
+    {
+        get
+        {
+            return _credentials.VerifyAccessToken is not null;
+        }
+    }
+
+    /// <summary>An access token's session, read of its claims as its verifier gives them (spec 13.11).</summary>
+    internal async ValueTask<CredentialResolution> ResolveAccessToken(string token, CancellationToken signal)
+    {
+        var claims = _credentials.VerifyAccessToken is { } verify ? await verify(token, signal) : null;
+
+        if (claims is null)
+        {
+            return new CredentialResolution(null, "verifier");
+        }
+
+        if (Authentication.Read(claims.Value, _audiences) is not var (identifier, end))
+        {
+            return new CredentialResolution(null, "audience");
+        }
+
+        return Now() >= end
+            ? new CredentialResolution(null, "end")
+            : new CredentialResolution(new CallSession { Data = claims, Identifier = identifier, End = end }, null);
+    }
+
     // an ELSEWHERE, by the application's verifier, held by none without one: its end rounded up to a
     // millisecond, E, against the wall clock read as it settles, W; W ≥ E does not hold
     private async ValueTask<CredentialResolution> ResolveElsewhere(string carried, CancellationToken signal)
     {
+        if (_credentials.VerifyAccessToken is not null && Authentication.TokenOf(System.Text.Encoding.Latin1.GetBytes(carried)) is { } token)
+        {
+            return await ResolveAccessToken(token, signal);
+        }
+
         var session = _credentials.Verify is { } verify ? await verify(carried, signal) : null;
 
         if (session is null)
@@ -731,7 +764,7 @@ internal sealed class CredentialResolver
             new CallSession
             {
                 Data = session.Data,
-                Identifier = new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = session.Id },
+                Identifier = new SessionIdentifier { Id = session.Id },
                 End = end,
             },
             null);

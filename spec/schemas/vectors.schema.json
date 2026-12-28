@@ -17,11 +17,15 @@
     "escapedDetails",
     "pathnames",
     "pathnameRefusals",
+    "brokerTargets",
     "connectTargets",
     "connectTargetRefusals",
     "subprotocolLists",
     "jwtVerdicts",
     "credentialRefusals",
+    "authentications",
+    "accessTokenClaims",
+    "authenticationAnswers",
     "parcels",
     "parcelRefusals",
     "mqttPublishBounds",
@@ -211,6 +215,22 @@
         }
       }
     },
+    "brokerTargets": {
+      "description": "An MQTT 5 broker's URL and the request target every side writes of it, which its link's upgrade asks over a WebSocket (section 15.26).",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "clauses", "url", "target"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/name" },
+          "clauses": { "$ref": "common.schema.json#/$defs/clauses" },
+          "url": { "type": "string" },
+          "target": { "type": "string", "pattern": "^/[\\x21-\\x7e]*$" }
+        }
+      }
+    },
     "connectTargets": {
       "description": "A connect's host and port, read once as section 13.4 reads a host: the host as its URL writes it, whether it is on the loopback without TLS, whether its client connects it by its localhost name, and the TLS server name its client sends and checks its server's certificate against, null for an IP address (sections 13.4, 15.15 and 15.39).",
       "type": "array",
@@ -389,7 +409,7 @@
           "scheme": {
             "description": "The credential scheme the request presents: by its name, or a scheme to come by its number.",
             "oneOf": [
-              { "enum": ["OPAQUE", "JWT", "ELSEWHERE"] },
+              { "enum": ["NONE", "OPAQUE", "JWT", "ELSEWHERE"] },
               { "type": "integer", "minimum": 4, "maximum": 65535 }
             ]
           },
@@ -403,11 +423,95 @@
               "end-come",
               "scheme-to-come",
               "no-verifier",
-              "no-keys"
+              "no-keys",
+              "authentication-makes-none",
+              "authentication-end-come",
+              "authentication-other-audience",
+              "authentication-application-session",
+              "authentication-as-another"
             ]
           },
           "code": { "$ref": "common.schema.json#/$defs/protocolCode" },
-          "reason": { "enum": ["session", "nothing-carried", "verifier", "end", "scheme"] }
+          "reason": {
+            "enum": [
+              "session",
+              "nothing-carried",
+              "verifier",
+              "end",
+              "scheme",
+              "audience",
+              "identifier"
+            ]
+          }
+        }
+      }
+    },
+    "authentications": {
+      "description": "An authentication's payloads: the token read of the bytes, and written back to them unless written is false, or null where they are no bearer token (section 13.13).",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "clauses", "bytes", "token"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/name" },
+          "clauses": { "$ref": "common.schema.json#/$defs/clauses" },
+          "bytes": { "$ref": "common.schema.json#/$defs/bytes" },
+          "token": { "type": ["string", "null"] },
+          "written": { "const": false }
+        }
+      }
+    },
+    "accessTokenClaims": {
+      "description": "The claims a verifier of access tokens gives, on a side whose audiences are audiences, or that has none: the identifier and the end of the session read of them, no reading of the wall clock judging that end; the word they are refused with; or fails, where the verifier failed (section 13.11).",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "clauses", "claims"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/name" },
+          "clauses": { "$ref": "common.schema.json#/$defs/clauses" },
+          "claims": { "type": "object" },
+          "audiences": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "identifier": {
+            "type": "object",
+            "required": ["issuer"],
+            "additionalProperties": false,
+            "properties": {
+              "issuer": { "type": "string" },
+              "sid": { "type": "string" },
+              "sub": { "type": "string" }
+            },
+            "oneOf": [{ "required": ["sid"] }, { "required": ["sub"] }]
+          },
+          "end": { "type": "integer" },
+          "refused": { "const": "audience" },
+          "fails": { "const": true }
+        },
+        "oneOf": [
+          { "required": ["identifier", "end"] },
+          { "required": ["refused"] },
+          { "required": ["fails"] }
+        ]
+      }
+    },
+    "authenticationAnswers": {
+      "description": "An authentication's answers: the bytes a server writes for a session that ends endsIn milliseconds past its wall clock's reading; or bytes marked refused, which a client reads no time left of (section 13.13).",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "clauses", "bytes"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/name" },
+          "clauses": { "$ref": "common.schema.json#/$defs/clauses" },
+          "bytes": { "$ref": "common.schema.json#/$defs/bytes" },
+          "endsIn": { "type": "integer" },
+          "refused": { "const": true }
         }
       }
     },

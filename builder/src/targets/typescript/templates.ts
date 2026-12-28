@@ -20,8 +20,13 @@
 import type { DescMessage } from '@bufbuild/protobuf';
 import type { GeneratedFile, Printable } from '@bufbuild/protoplugin';
 
+import {
+  type AdmissionRule,
+  holdsSeveral,
+  type ListedAdmissionRule,
+  rulesOf,
+} from '../../model/admission.ts';
 import type {
-  AdmissionRule,
   IBinding,
   IDeprecation,
   IProcedureEntry,
@@ -94,17 +99,29 @@ const admitsOf = (admission: AdmissionRule): string => {
     return 'Admits every call.';
   }
 
-  if (admission === 'session') {
-    return 'Admits a call in a session.';
-  }
+  return `Admits ${rulesOf(admission)
+    .map((rule, index) => {
+      const call = index === 0 ? 'a call' : 'one';
 
-  return `Admits a call its hook \`${admission.hook}\` admits.`;
+      return rule === 'session'
+        ? `${call} in a session`
+        : `${call} its hook \`${rule.hook}\` admits`;
+    })
+    .join(', then ')}.`;
+};
+
+const listedOf = (rule: ListedAdmissionRule): string => {
+  return typeof rule === 'string' ? literalOf(rule) : `{ hook: ${literalOf(rule.hook)} }`;
 };
 
 const admissionOf = (admission: AdmissionRule): string => {
-  return typeof admission === 'string'
-    ? literalOf(admission)
-    : `{ hook: ${literalOf(admission.hook)} }`;
+  if (admission === 'none') {
+    return literalOf(admission);
+  }
+
+  const rules = rulesOf(admission).map(listedOf).join(', ');
+
+  return holdsSeveral(admission) ? `{ allOf: [${rules}] }` : rules;
 };
 
 // the procedure as the runtime takes it, its members in their names' order

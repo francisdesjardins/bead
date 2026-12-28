@@ -79,6 +79,7 @@ import {
 import { withSlicedSends } from './sliced-sends';
 import { SubscriptionRefusalError } from '../broker/subscription-refusal';
 import { assertTls, builtinOf, isNode, nodeTlsOf, tlsOf } from '../net/tls';
+import { brokerTargetOf } from '../net/url-path';
 import type {
   BrokerDelivery,
   BrokerPublished,
@@ -178,7 +179,10 @@ export interface IMqttBrokerAdapterOptions {
    * says.
    */
   tls?: ITlsOptions | undefined;
-  /** Its broker: `mqtt://`, `mqtts://`, or a WebSocket, `ws://` or `wss://`, of subprotocol `mqtt`. */
+  /**
+   * Its broker: `mqtt://`, `mqtts://`, or a WebSocket, `ws://` or `wss://`, of subprotocol `mqtt`,
+   * its path and its query sent as spec 15.26 writes them, an escape as given.
+   */
   url: string;
 }
 
@@ -913,6 +917,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
   }
 
   const protocol = parsed.protocol;
+  const target = brokerTargetOf(url);
   const read = urlHostOf(url);
 
   if (
@@ -1588,8 +1593,13 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
               // ! its close held on the socket MQTT.js builds of its own `ws`, handed over before a
               // stream wraps it: a one-file bundle holds no `ws` to look for on disk; a bump of
               // `ws` re-reads its initAsClient
-              finishRequest: (request: { end(): unknown }, socket: IClosingSocket) => {
+              finishRequest: (
+                request: { end(): unknown; path: string },
+                socket: IClosingSocket
+              ) => {
                 heldClose(socket);
+                // ! `ws` writes a URL's path and search, which leaves out a `?` with nothing after it
+                request.path = target;
                 request.end();
               },
               ...(protocol === 'wss:' ? named : {}),
@@ -1712,9 +1722,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       ...(isTcp
         ? {}
         : {
-            path: `${parsed.pathname}${parsed.search}`.replace(/[|[\]^`{}]/gu, (character) => {
-              return `%${character.charCodeAt(0).toString(16).toUpperCase()}`;
-            }),
+            path: target,
           }),
     };
     const client = isStreamOwned

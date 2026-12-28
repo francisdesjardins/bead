@@ -330,6 +330,16 @@ internal sealed partial class RouterCore : IDisposable
     {
         var (response, isInPlace) = answer;
         var (connectionHandle, header) = target;
+
+        // ! as an admission's: a handler's SESSION_REQUIRED to a call that presented a credential is
+        // told ACCESS_DENIED, a destination's behind a relay left as it came (spec 9.2, step 6)
+        if (!isInPlace
+            && header is { DestinationId: null, Credential: not null }
+            && response.Failure is { Scope: FailureScope.Protocol, Code: (ushort)ProtocolCode.SessionRequired } told)
+        {
+            response = RouterAnswer.OfFailure(told with { Code = (ushort)ProtocolCode.AccessDenied });
+        }
+
         var callId = header.CallId;
         var call = new CallAddress(callId, connectionHandle);
 
@@ -397,7 +407,7 @@ internal sealed partial class RouterCore : IDisposable
                 await _writer.Deliver(
                     response.Failure is { } failure
                         ? new Envelope { Header = new FailureHeader { CallId = callId }, Failure = failure }
-                        : new Envelope { Header = result, Payload = response.Payload },
+                        : new Envelope { Header = result, IsAnnouncing = header.ServiceId == Authentication.ProtocolService, Payload = response.Payload },
                     (connectionHandle,
                     () =>
                     {
@@ -777,6 +787,12 @@ internal sealed partial class RouterCore : IDisposable
         }
     }
 
+    /// <summary>The number drawn as a request opened, which orders what settles in any order.</summary>
+    internal long NumberOf(AnswerTarget target)
+    {
+        return _answeringCalls.CallOf(target.Header)?.Number ?? 0;
+    }
+
     // what refuses a request before its payload is read: its resolver's admission, on its header,
     // whatever the resolver; one that throws refuses it as failed, and is reported. Its
     // SESSION_REQUIRED to a call whose header presents a credential goes out ACCESS_DENIED, its
@@ -972,6 +988,7 @@ internal sealed partial class RouterCore : IDisposable
         }
 
         var answering = _answeringCalls.Open(target);
+        answering.From = (message.Address, message.Port);
         var dispatched = (target, answering);
 
         // ! what its transport carried stands for ELSEWHERE alone, and stays here for any other: its
@@ -1036,6 +1053,14 @@ internal sealed partial class RouterCore : IDisposable
             return;
         }
 
+        // ! the protocol's own service is this side's, never a destination's (spec 14.3)
+        if (header is { DestinationId: not null, ServiceId: Authentication.ProtocolService })
+        {
+            Refuse(ProtocolFailureOf(ProtocolCode.ServiceUnknown, "no service 0"), dispatched);
+
+            return;
+        }
+
         // ! step 5 of section 9.2: a resolver its connection's transport does not take is none, its
         // series kept (spec 9.11; spec/debugging.md 8.3); one that names a destination is its relay's,
         // whatever its connection's transport takes
@@ -1043,12 +1068,15 @@ internal sealed partial class RouterCore : IDisposable
 
         try
         {
-            if (header.DestinationId is null && resolver is not null && !_port.TakesProcedure(connectionHandle, new ProcedureAddress(header.ServiceId, header.ProcedureId)))
+            if (header.DestinationId is null && header.ServiceId != Authentication.ProtocolService && resolver is not null && !_port.TakesProcedure(connectionHandle, new ProcedureAddress(header.ServiceId, header.ProcedureId)))
             {
                 resolver = null;
             }
 
-            isServiceKnown = resolver is null && IsServiceKnown(header.ServiceId, connectionHandle);
+            isServiceKnown = resolver is null
+                && (header.ServiceId == Authentication.ProtocolService
+                    ? _resolvers.ContainsKey(Authentication.Procedure.Address)
+                    : IsServiceKnown(header.ServiceId, connectionHandle));
         }
         catch (Exception reason)
         {
@@ -1160,7 +1188,7 @@ internal sealed partial class RouterCore : IDisposable
 
     // * an access refused, told as its refusal is answered, its record built only while someone
     // listens (spec 13.12): never the credential, nor a claim, nor an admission's detail
-    private void TellRefused((AccessRefusalStage Stage, ProtocolCode Code, string? Reason) refused, Arrival arrival)
+    private void TellRefused((AccessRefusalStage Stage, ProtocolCode Code, string? Reason, string? Hook) refused, Arrival arrival)
     {
         if (!_port.TellsAccessRefusals)
         {
@@ -1174,6 +1202,7 @@ internal sealed partial class RouterCore : IDisposable
             Stage = refused.Stage,
             Code = refused.Code,
             Reason = refused.Reason,
+            Hook = refused.Hook,
             CredentialScheme = header.Credential?.Scheme,
             ServiceId = header.ServiceId,
             ProcedureId = header.ProcedureId,
@@ -1386,7 +1415,8 @@ internal sealed partial class RouterCore : IDisposable
 
         arrival.Answering.Session = resolvedSession;
         arrival.Answering.OwnEnd = resolvedSession?.End;
-        arrival.Answering.Life = resolvedSession is { Identifier: null } ? Taking.Life : null;
+        arrival.Answering.Life = resolution.Result.Life ?? (resolvedSession is { Identifier: null } ? Taking.Life : null);
+        arrival.Answering.IsAuthentication = resolution.Result.IsAuthentication;
 
         // a credential's session runs with the end its side keeps for its identifier, renewed by it;
         // one a relay verified for its destination alone runs with its own
@@ -1439,7 +1469,7 @@ internal sealed partial class RouterCore : IDisposable
             () =>
             {
                 Refuse(refused.Failure, (arrival.Target, arrival.Answering));
-                TellRefused((AccessRefusalStage.Credential, (ProtocolCode)refused.Failure.Code, refused.Reason), arrival);
+                TellRefused((AccessRefusalStage.Credential, (ProtocolCode)refused.Failure.Code, refused.Reason, null), arrival);
             });
     }
 
@@ -1488,7 +1518,7 @@ internal sealed partial class RouterCore : IDisposable
             // an admission's refusal, not a route's, nor an admission that failed
             if (mark is not null)
             {
-                TellRefused((AccessRefusalStage.Admission, (ProtocolCode)refusal.Code, mark.Name), arrival);
+                TellRefused((AccessRefusalStage.Admission, (ProtocolCode)refusal.Code, mark.Name, mark.Hook), arrival);
             }
 
             return;
@@ -1976,6 +2006,28 @@ internal sealed partial class RouterCore : IDisposable
             });
     }
 
+    /// <summary>Registers what answers a procedure of the protocol's own service, declared to none.</summary>
+    internal void RegisterProtocolResolver(IRequestResolver resolver)
+    {
+        _resolvers[resolver.Procedure.Address] = new Registered(resolver, _metrics?.DeclareResolver(resolver.Procedure, false));
+    }
+
+    /// <summary>Refuses an authentication, told as a credential's refusal is.</summary>
+    internal async Task RefuseAccess((Failure Failure, string? Reason) refused, AnswerTarget target)
+    {
+        if (!IsAnswering(target) || _answeringCalls.CallOf(target.Header) is not { } answering)
+        {
+            return;
+        }
+
+        var answered = AnswerInPlace(refused.Failure, target);
+
+        TellRefused(
+            (AccessRefusalStage.Credential, (ProtocolCode)refused.Failure.Code, refused.Reason, null),
+            new Arrival(target, answering, ReadOnlyMemory<byte>.Empty) { Arrived = target.Header, From = answering.From });
+        await answered;
+    }
+
     /// <summary>
     /// Rejects what waits for an answer — from a connection only, when given — with a
     /// <see cref="DisconnectException"/> saying <paramref name="reason"/>, and forgets the calls the
@@ -2109,7 +2161,7 @@ internal sealed partial class RouterCore : IDisposable
     {
         return Loop.Run(() =>
         {
-            return _writer.Carrying(envelope, (going.ConnectionHandle, null, null, going.Series));
+            return _writer.Carrying(envelope, (going.ConnectionHandle, (null, false), null, going.Series));
         });
     }
 

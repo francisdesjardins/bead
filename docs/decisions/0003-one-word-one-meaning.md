@@ -14,6 +14,8 @@ lookup every time after.
 
 ## Decision
 
+A registration's options take no credential or explicit `NONE`. Explicit `NONE` lets the registration go without waiting for authentication (spec 13.14).
+
 **A word means one thing, in the spec and in every implementation.** An _envelope_ is Bead's unit,
 never a _frame_, which is what WebSocket carries it in, nor a _message_, which is what a transport
 delimits. Its byte 1 is its _kind_. A procedure's kind, `procedureKind`, is how it is called,

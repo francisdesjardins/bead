@@ -23,7 +23,7 @@ async fn judges_a_token_again_when_its_key_comes_to_serve_during_its_first_judgm
     let asks: Arc<Mutex<Vec<Ask>>> = Arc::default();
     let asking = Arc::clone(&asks);
     let credentials = Credentials {
-        audience: Some(AUDIENCE.to_owned()),
+        audiences: vec![AUDIENCE.to_owned()],
         keys: vec![application(ISSUER, (2, Some("set-1")))],
         key_set: Some(JwtKeySet {
             issuers: vec![SET_ISSUER.to_owned()],

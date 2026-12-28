@@ -135,7 +135,7 @@ async fn subscribed_of_and_drop_give_each_subscription_answered_with_the_series_
             );
         }
         assert!(super::subscribed_of(state, &second()).is_empty());
-        let dropped = drop_places(state, (&first(), None));
+        let dropped = drop_places(state, (&first(), ""));
         assert_eq!(
             dropped.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
             [7, 5]
@@ -319,7 +319,7 @@ async fn cancel_takes_the_holder_away_and_hands_its_place_over_on_its_own_connec
 async fn holds_a_place_a_procedure_for_each_session_of_a_connection_and_drop_gives_a_sessions_own_its_connections_or_a_credentials_by_its_identifier()
  {
     places(|state| {
-        let grace = SessionIdentifier::Elsewhere {
+        let grace = SessionIdentifier::Id {
             id: "grace".to_owned(),
         };
         let in_grace = |call_id| SubscribingCall {
@@ -334,19 +334,17 @@ async fn holds_a_place_a_procedure_for_each_session_of_a_connection_and_drop_giv
         let ids = |dropped: Vec<(u32, Option<crate::debug::metrics::NotificationSeries>)>| {
             dropped.into_iter().map(|(id, _)| id).collect::<Vec<_>>()
         };
-        assert_eq!(ids(drop_places(state, (&first(), None))), [1]);
-        assert_eq!(
-            ids(drop_places(state, (&first(), Some(&grace.clone())))),
-            [3, 5]
-        );
+        assert_eq!(ids(drop_places(state, (&first(), ""))), [1]);
+        assert_eq!(ids(drop_places(state, (&first(), &grace.key()))), [3, 5]);
         assert!(
             drop_places(
                 state,
                 (
                     &first(),
-                    Some(&SessionIdentifier::Elsewhere {
+                    &SessionIdentifier::Id {
                         id: "Grace".to_owned()
-                    })
+                    }
+                    .key()
                 )
             )
             .is_empty()
@@ -368,12 +366,12 @@ async fn drop_gives_the_established_and_the_waiting_never_one_in_flight_and_no_c
             )
             .is_some()
         );
-        let dropped = drop_places(state, (&first(), None));
+        let dropped = drop_places(state, (&first(), ""));
         assert_eq!(
             dropped.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
             [7, 5]
         );
-        assert!(drop_places(state, (&second(), None)).is_empty());
+        assert!(drop_places(state, (&second(), "")).is_empty());
         assert!(settle_place(state, ((holder, false), (true, true, news()))).is_none());
         assert_eq!(held(state, &first()), [7]);
     })

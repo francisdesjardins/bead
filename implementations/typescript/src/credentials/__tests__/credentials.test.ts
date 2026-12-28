@@ -172,7 +172,7 @@ test('a timer refusal releases the waiting call without starting an unbounded ke
     throw new Error('the clock refuses this timer');
   };
 
-  const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
+  const resolver = createCredentialResolver({ audiences: [AUDIENCE], keySet }, { clock });
   const failure = await resolver
     .resolve(
       jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES, kid: 'set-1' })),
@@ -204,7 +204,7 @@ test('a timer refusal at a deadline fails the calls that waited for it, and the 
     return arm(callback, delay);
   };
 
-  const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
+  const resolver = createCredentialResolver({ audiences: [AUDIENCE], keySet }, { clock });
   const signal = new AbortController().signal;
   const unnamed = jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES, kid: 'set-9' }));
 
@@ -254,7 +254,7 @@ test.describe('createCredentialResolver', () => {
     for (const reason of [undefined, null]) {
       const clock = createTestClock(NOW);
       const { asks, keySet } = createKeySet();
-      const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
+      const resolver = createCredentialResolver({ audiences: [AUDIENCE], keySet }, { clock });
       const signal = new AbortController().signal;
       const named = jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES, kid: 'set-1' }));
       const failures = Promise.allSettled([
@@ -313,7 +313,7 @@ test.describe('createCredentialResolver', () => {
   test('refuses a token without a string issuer without asking for keys and accepts a named issuer afterward', async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
-    const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
+    const resolver = createCredentialResolver({ audiences: [AUDIENCE], keySet }, { clock });
     const signal = new AbortController().signal;
 
     for (const issuer of [undefined, null, 7, [], {}]) {
@@ -359,7 +359,7 @@ test.describe('createCredentialResolver', () => {
     ]) {
       const clock = createTestClock(NOW);
       const { asks, keySet } = createKeySet();
-      const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
+      const resolver = createCredentialResolver({ audiences: [AUDIENCE], keySet }, { clock });
       const signal = new AbortController().signal;
       const named = jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES, kid: 'set-1' }));
       const waiting = [resolver.resolve(named, signal), resolver.resolve(named, signal)];
@@ -420,15 +420,18 @@ test.describe('createCredentialResolver', () => {
     };
 
     expect(schemesOf(undefined)).toEqual([[], false]);
-    expect(schemesOf({ audience: AUDIENCE })).toEqual([[], false]);
-    expect(schemesOf({ audience: AUDIENCE, keys: [KEY] })).toEqual([[CredentialScheme.JWT], true]);
-    expect(schemesOf({ audience: AUDIENCE, keySet: createKeySet().keySet })).toEqual([
+    expect(schemesOf({ audiences: [AUDIENCE] })).toEqual([[], false]);
+    expect(schemesOf({ audiences: [AUDIENCE], keys: [KEY] })).toEqual([
+      [CredentialScheme.JWT],
+      true,
+    ]);
+    expect(schemesOf({ audiences: [AUDIENCE], keySet: createKeySet().keySet })).toEqual([
       [CredentialScheme.JWT],
       true,
     ]);
     expect(
       schemesOf({
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keys: [KEY],
         verify: () => {
           return Promise.resolve(undefined);
@@ -437,9 +440,9 @@ test.describe('createCredentialResolver', () => {
     ).toEqual([[CredentialScheme.JWT, CredentialScheme.ELSEWHERE], true]);
   });
 
-  test("resolves a JWT that verifies to its credential's session — its claims, its identifier with its scheme, its end exp plus 60 s — and one that does not to none", async () => {
+  test("resolves a JWT that verifies to its credential's session — its claims, its identifier, its end exp plus 60 s — and one that does not to none", async () => {
     const clock = createTestClock(NOW);
-    const resolver = createCredentialResolver({ audience: AUDIENCE, keys: [KEY] }, { clock });
+    const resolver = createCredentialResolver({ audiences: [AUDIENCE], keys: [KEY] }, { clock });
     const signal = new AbortController().signal;
     const claims = claimsOf(ISSUER);
 
@@ -448,7 +451,7 @@ test.describe('createCredentialResolver', () => {
     expect(session).toEqual({
       data: claims,
       end: NOW + 3_660_000,
-      identifier: { issuer: ISSUER, scheme: CredentialScheme.JWT, sub: 'grace' },
+      identifier: { issuer: ISSUER, sub: 'grace' },
     });
     expect(Object.isFrozen(session) && Object.isFrozen(session?.identifier)).toBe(true);
     // another audience, or a set naming none, holds nothing
@@ -481,7 +484,7 @@ test.describe('createCredentialResolver', () => {
   test('asks its key set once a minute at most for an issuer, sharing an ask under way: a kid none names within the minute waits for the deadline and the ask then, refused once its answer does not name it', async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
-    const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
+    const resolver = createCredentialResolver({ audiences: [AUDIENCE], keySet }, { clock });
     const signal = new AbortController().signal;
     const named = jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES, kid: 'set-1' }));
     const unnamed = jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES, kid: 'set-2' }));
@@ -536,7 +539,7 @@ test.describe('createCredentialResolver', () => {
   test('starts no key set ask for a call whose signal is cancelled already', async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
-    const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
+    const resolver = createCredentialResolver({ audiences: [AUDIENCE], keySet }, { clock });
     const cancelling = new AbortController();
     const reason = new Error('the caller leaves before resolution');
     const named = jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES, kid: 'set-1' }));
@@ -571,7 +574,7 @@ test.describe('createCredentialResolver', () => {
   test("lets a call's cancel end its own wait, never the ask the others wait on", async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
-    const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
+    const resolver = createCredentialResolver({ audiences: [AUDIENCE], keySet }, { clock });
     const cancelled = new AbortController();
     const named = jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES, kid: 'set-1' }));
 
@@ -603,7 +606,7 @@ test.describe('createCredentialResolver', () => {
   test('fails the calls that wait on an ask that rejects, and has a token within the minute wait for the deadline and the ask then', async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
-    const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
+    const resolver = createCredentialResolver({ audiences: [AUDIENCE], keySet }, { clock });
     const signal = new AbortController().signal;
     const named = jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES, kid: 'set-1' }));
 
@@ -653,7 +656,7 @@ test.describe('createCredentialResolver', () => {
     const unreached = new Error('the key set cannot be reached');
     const resolver = createCredentialResolver(
       {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keySet: {
           ask: () => {
             asked += 1;
@@ -701,7 +704,7 @@ test.describe('createCredentialResolver', () => {
   test("aborts the signal it gives its key set's ask at the ask's deadline, a minute after it went, and not before, failing the calls that wait on it", async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
-    const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
+    const resolver = createCredentialResolver({ audiences: [AUDIENCE], keySet }, { clock });
     const signal = new AbortController().signal;
     const named = jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES, kid: 'set-1' }));
     const waiting = outcomeOf(resolver.resolve(named, signal));
@@ -746,7 +749,7 @@ test.describe('createCredentialResolver', () => {
   test('drops what an ask settles to after its deadline: its keys are never held', async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
-    const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
+    const resolver = createCredentialResolver({ audiences: [AUDIENCE], keySet }, { clock });
     const signal = new AbortController().signal;
     const named = jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES, kid: 'set-1' }));
     const late = outcomeOf(resolver.resolve(named, signal));
@@ -784,7 +787,7 @@ test.describe('createCredentialResolver', () => {
   test('has a token without a kid wait on a new ask once the keys held for its issuer are past their ten minutes, a millisecond either side', async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
-    const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
+    const resolver = createCredentialResolver({ audiences: [AUDIENCE], keySet }, { clock });
     const signal = new AbortController().signal;
     const kidless = jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES }));
     const first = resolver.resolve(
@@ -824,7 +827,7 @@ test.describe('createCredentialResolver', () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
-      { audience: AUDIENCE, keySet, keys: [KEY] },
+      { audiences: [AUDIENCE], keySet, keys: [KEY] },
       { clock }
     );
     const signal = new AbortController().signal;
@@ -876,7 +879,7 @@ test.describe('createCredentialResolver', () => {
     // set-1 names the application's key of another issuer too: a token of the key set's issuer
     // naming it verifies by that key, and is refused at its iss while its own does not serve
     const resolver = createCredentialResolver(
-      { audience: AUDIENCE, keySet, keys: [{ ...SET_KEY, issuer: ISSUER }] },
+      { audiences: [AUDIENCE], keySet, keys: [{ ...SET_KEY, issuer: ISSUER }] },
       { clock: reading }
     );
     const signal = new AbortController().signal;
@@ -905,7 +908,7 @@ test.describe('createCredentialResolver', () => {
   test("has a token without a kid wait on its issuer's keys at a cold start, and counts the keys held toward its issuer's one key", async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
-    const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
+    const resolver = createCredentialResolver({ audiences: [AUDIENCE], keySet }, { clock });
     const signal = new AbortController().signal;
     const kidless = jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES }));
 
@@ -940,7 +943,7 @@ test.describe('createCredentialResolver', () => {
     // beside a key of the application's, two: a token without a kid finds neither
     const twoKeyed = createCredentialResolver(
       {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keySet: {
           ask: () => {
             return Promise.resolve([SET_KEY]);
@@ -965,7 +968,7 @@ test.describe('createCredentialResolver', () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
-      { audience: AUDIENCE, keySet: { ...keySet, issuers: [SET_ISSUER, ISSUER] }, keys: [KEY] },
+      { audiences: [AUDIENCE], keySet: { ...keySet, issuers: [SET_ISSUER, ISSUER] }, keys: [KEY] },
       { clock }
     );
     const signal = new AbortController().signal;
@@ -1022,7 +1025,7 @@ test.describe('createCredentialResolver', () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
-      { audience: AUDIENCE, keySet, keys: [APP_KEY] },
+      { audiences: [AUDIENCE], keySet, keys: [APP_KEY] },
       { clock }
     );
     const signal = new AbortController().signal;
@@ -1053,7 +1056,7 @@ test.describe('createCredentialResolver', () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
-      { audience: AUDIENCE, keySet, keys: [APP_KEY] },
+      { audiences: [AUDIENCE], keySet, keys: [APP_KEY] },
       { clock }
     );
     const signal = new AbortController().signal;
@@ -1086,7 +1089,7 @@ test.describe('createCredentialResolver', () => {
     const resolverOf = (maximumWaitingCalls: unknown) => {
       return createCredentialResolver(
         {
-          audience: AUDIENCE,
+          audiences: [AUDIENCE],
           keySet: { ...keySet, maximumWaitingCalls } as unknown as IJwtKeySet,
         },
         { clock }
@@ -1116,7 +1119,7 @@ test.describe('createCredentialResolver', () => {
       const { asks, keySet } = createKeySet();
       const resolver = createCredentialResolver(
         {
-          audience: AUDIENCE,
+          audiences: [AUDIENCE],
           keySet: {
             ...keySet,
             ...(maximumWaitingCalls === undefined ? {} : { maximumWaitingCalls }),
@@ -1170,7 +1173,7 @@ test.describe('createCredentialResolver', () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     // 64 wait for a deadline at most, the key set saying nothing
-    const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
+    const resolver = createCredentialResolver({ audiences: [AUDIENCE], keySet }, { clock });
     const signal = new AbortController().signal;
     const named = jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES, kid: 'set-1' }));
 
@@ -1228,7 +1231,7 @@ test.describe('createCredentialResolver', () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
-      { audience: AUDIENCE, keySet: { ...keySet, maximumWaitingCalls: 2 } },
+      { audiences: [AUDIENCE], keySet: { ...keySet, maximumWaitingCalls: 2 } },
       { clock }
     );
     const signal = new AbortController().signal;
@@ -1295,7 +1298,7 @@ test.describe('createCredentialResolver', () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
-      { audience: AUDIENCE, keySet: { ...keySet, maximumWaitingCalls: 1 } },
+      { audiences: [AUDIENCE], keySet: { ...keySet, maximumWaitingCalls: 1 } },
       { clock }
     );
     const signal = new AbortController().signal;
@@ -1361,7 +1364,7 @@ test.describe('createCredentialResolver', () => {
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
       {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keySet: { ...keySet, issuers: [SET_ISSUER, OTHER_SET_ISSUER], maximumWaitingCalls: 1 },
       },
       { clock }
@@ -1429,7 +1432,7 @@ test.describe('createCredentialResolver', () => {
     const late = createLateClock(clock);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
-      { audience: AUDIENCE, keySet: { ...keySet, maximumWaitingCalls: 2 } },
+      { audiences: [AUDIENCE], keySet: { ...keySet, maximumWaitingCalls: 2 } },
       { clock: late.clock }
     );
     const signal = new AbortController().signal;
@@ -1487,7 +1490,7 @@ test.describe('createCredentialResolver', () => {
     const late = createLateClock(clock);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
-      { audience: AUDIENCE, keySet },
+      { audiences: [AUDIENCE], keySet },
       { clock: late.clock }
     );
     const signal = new AbortController().signal;
@@ -1532,7 +1535,7 @@ test.describe('createCredentialResolver', () => {
     const late = createLateClock(clock);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
-      { audience: AUDIENCE, keySet },
+      { audiences: [AUDIENCE], keySet },
       { clock: late.clock }
     );
     const signal = new AbortController().signal;
@@ -1583,7 +1586,7 @@ test.describe('createCredentialResolver', () => {
     const late = createLateClock(clock);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
-      { audience: AUDIENCE, keySet },
+      { audiences: [AUDIENCE], keySet },
       { clock: late.clock }
     );
     const signal = new AbortController().signal;
@@ -1629,7 +1632,7 @@ test.describe('createCredentialResolver', () => {
     const late = createLateClock(clock);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
-      { audience: AUDIENCE, keySet },
+      { audiences: [AUDIENCE], keySet },
       { clock: late.clock }
     );
     const unnamed = jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES, kid: 'set-2' }));
@@ -1676,7 +1679,7 @@ test.describe('createCredentialResolver', () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
-      { audience: AUDIENCE, keySet: { ...keySet, maximumWaitingCalls: most } },
+      { audiences: [AUDIENCE], keySet: { ...keySet, maximumWaitingCalls: most } },
       { clock }
     );
     const unnamed = jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES, kid: 'set-2' }));
@@ -1750,7 +1753,7 @@ test.describe('createCredentialResolver', () => {
     ).toEqual({
       data: { sub: 'ada' },
       end: undefined,
-      identifier: { id: 'ada', scheme: CredentialScheme.ELSEWHERE },
+      identifier: { id: 'ada' },
     });
     expect(await resolver.resolve({ credential: elsewhere }, controller.signal)).toBeUndefined();
     expect(asked).toEqual([[' \tInterop sub=ada', controller.signal]]);
@@ -1848,12 +1851,12 @@ test.describe('createCredentialResolver', () => {
 
     expect(() => {
       return createCredentialResolver(
-        { audience: AUDIENCE, keys: [{ ...KEY, jwk: { k: 'A'.repeat(42), kty: 'oct' } }] },
+        { audiences: [AUDIENCE], keys: [{ ...KEY, jwk: { k: 'A'.repeat(42), kty: 'oct' } }] },
         { clock }
       );
     }).toThrow(ProgrammerError);
     expect(() => {
-      return createCredentialResolver({ audience: '\ud800', keys: [KEY] }, { clock });
+      return createCredentialResolver({ audiences: ['\ud800'], keys: [KEY] }, { clock });
     }).toThrow(ProgrammerError);
   });
 
@@ -1864,13 +1867,13 @@ test.describe('createCredentialResolver', () => {
     for (const issuers of [[], [7], [SET_ISSUER, undefined], undefined]) {
       expect(() => {
         return createCredentialResolver(
-          { audience: AUDIENCE, keySet: { ...keySet, issuers } as unknown as IJwtKeySet },
+          { audiences: [AUDIENCE], keySet: { ...keySet, issuers } as unknown as IJwtKeySet },
           { clock }
         );
       }, String(issuers)).toThrow(ProgrammerError);
     }
 
-    expect(createCredentialResolver({ audience: AUDIENCE, keySet }, { clock }).schemes).toEqual([
+    expect(createCredentialResolver({ audiences: [AUDIENCE], keySet }, { clock }).schemes).toEqual([
       CredentialScheme.JWT,
     ]);
   });

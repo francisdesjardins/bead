@@ -215,22 +215,28 @@ test.describe('createServiceClient', () => {
 
   test('refuses a command admitted by a hook, which a client side is given none of', async () => {
     await using connected = await connectWorker();
-    const procedures = Object.freeze({
-      clock: commandOf({
-        admission: { hook: 'loud' },
-        failures: {},
-        procedure: { procedureId: 9, procedureName: 'clock', serviceId: 8, serviceRevision: 1 },
-        request: PAYLOAD_CODECS.text,
-        result: PAYLOAD_CODECS.text,
-      }),
-    });
-    const client = createServiceClient(procedures, connected.client);
+    const refusal = new ProgrammerError(
+      'clock is admitted by the hook loud, which a client side is given none of'
+    );
 
-    expect(() => {
-      client.on('clock', (_request, response) => {
-        return response('noon');
+    for (const admission of [{ hook: 'loud' }, { allOf: ['session', { hook: 'loud' }] }] as const) {
+      const procedures = Object.freeze({
+        clock: commandOf({
+          admission,
+          failures: {},
+          procedure: { procedureId: 9, procedureName: 'clock', serviceId: 8, serviceRevision: 1 },
+          request: PAYLOAD_CODECS.text,
+          result: PAYLOAD_CODECS.text,
+        }),
       });
-    }).toThrow(ProgrammerError);
+      const client = createServiceClient(procedures, connected.client);
+
+      expect(() => {
+        client.on('clock', (_request, response) => {
+          return response('noon');
+        });
+      }).toThrow(refusal);
+    }
   });
 
   test('makes each requester and notification once, at its window', async () => {
@@ -315,7 +321,7 @@ test.describe('createServiceClient', () => {
       // * a window for no procedure that notifies, which a service of distinct addresses is refused for
       expect(() => {
         return createServiceClient(procedures, connected.client, {
-          windows: { gone: 1 } as never,
+          windows: { gone: 1 },
         });
       }).toThrow(new ProgrammerError(refusal));
     }

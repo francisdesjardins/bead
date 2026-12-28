@@ -466,12 +466,12 @@
       <li><strong>The units</strong>: {{fact of="units"}} for the specification,
         {{fact of="unitsDebugging"}} for debugging and {{fact of="unitsTranscoding"}} for
         transcoding, each held by the sha256 fingerprint of its text.</li>
-      <li><strong>The vectors</strong>: {{fact of="vectors"}}, in {{fact of="vectorGroups"}}
-        groups. They hold the bytes of headers, envelopes and failures, and what a reader refuses
-        of them; a failure's detail as each side escapes it into its error's message; the path a
-        transport writes of a <code>pathname</code>, and each <code>pathname</code> it refuses;
-        the host a client connects to, as it reads it, and each host or port it refuses; a
-        JWT's verdicts and the credentials refused; a broker's parcels; the MQTT 5 PUBLISH and the
+      <li><strong>The vectors</strong>: {{fact of="vectors"}}, in {{fact of="vectorGroups"}} groups.
+        They hold the bytes of headers, envelopes and failures, and what a reader refuses of them; a
+        failure's detail as each side escapes it into its error's message; the path a transport
+        writes of a <code>pathname</code>, and each <code>pathname</code> it refuses; the
+        request target a broker's URL writes over WebSocket; the host a client connects to, as it
+        reads it, and each host or port it refuses; a JWT's verdicts and the credentials refused; a broker's parcels; the MQTT 5 PUBLISH and the
         AMQP 1.0 message that carry a parcel, counted to the byte; an MQTT 5 CONNECT's flags and
         properties; the first byte of each MQTT 5 packet a client reads or refuses; and the Reason
         Codes each MQTT 5 acknowledgement names.</li>
@@ -911,7 +911,7 @@
     <p>
       Each server also tells each call its router refuses at the credential or at the admission: the
       stage, the code, the reason in a word, the scheme, what was called, the connection, and the
-      address and port of the request. Where a JWT is refused for <code>exp</code> or <code>kid</code>, that reason tells the
+      address and port of the request. A hook that refused is named. Where a JWT is refused for <code>exp</code> or <code>kid</code>, that reason tells the
       operator whether a clock drifted or a key rotated (§13.12). The event never carries the
       credential or its claims: OWASP's ASVS 5.0 has an authentication or authorization failure
       logged without its secrets.
@@ -1402,6 +1402,11 @@
 
 <section id="sessions" data-toc="Sessions">
   <h2 id="sessions-h">Sessions</h2>
+  <p>
+    A client can authenticate its connection with an access token from its identity provider. The
+    server verifies it, opens the connection's session and tells the client how long it lasts.
+    The client renews the session before it ends, on the same connection (spec 13.13 and 13.14).
+  </p>
   <p class="gist">
     A session is what a call runs in: an identifier, data the admission and the procedure read, and
     an end. Each call runs in the session its credential leads it to (§13).
@@ -1414,7 +1419,7 @@
   </p>
   <p>
     The server announces the connection's session in the CREDENTIAL block of a RESULT or a FAILURE,
-    and only when it changes: OPAQUE and its token when it opens, NONE when it ends. The client
+    when it changes and in each authentication's answer. OPAQUE carries its token, and NONE tells its end. The client
     presents it only on the call that asks for it. When a session ends and the connection stays,
     each subscription it bounded receives <code>SESSION_REQUIRED</code>.
   </p>
@@ -1493,7 +1498,8 @@
     takes, as a 401 names them in <code>WWW-Authenticate</code>. A credential that does not hold
     receives <code>SESSION_REQUIRED</code> (32), whatever the procedure wants, as an invalid bearer
     token receives a 401. A verifier that fails gives <code>PROCEDURE_FAILED</code>. Last, the
-    admission decides on the call's session, which the resolver then receives.
+    admission decides on the call's session, which the resolver then receives. An admission may hold
+    several rules, asked in the order written: the first that refuses answers.
   </p>
   <p>
     A procedure does not receive its call's bearer credential. The token goes only to the verifier

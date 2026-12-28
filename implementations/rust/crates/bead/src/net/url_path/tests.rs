@@ -18,6 +18,27 @@ fn the_pathnames() {
     }
 }
 
+// spec 15.26
+#[test]
+fn the_broker_targets() {
+    let entries: Vec<vectors::BrokerTargetVector> =
+        vectors::of("brokerTargets").expect("the broker targets");
+
+    assert!(!entries.is_empty(), "a group of entries");
+
+    for vector in entries {
+        let again = format!("ws://broker.test{}", vector.target);
+
+        assert_eq!(
+            broker_target_of(&vector.url),
+            vector.target,
+            "{}",
+            vector.name
+        );
+        assert_eq!(broker_target_of(&again), vector.target, "{}", vector.name);
+    }
+}
+
 // spec 15.40
 #[test]
 fn the_pathname_refusals() {

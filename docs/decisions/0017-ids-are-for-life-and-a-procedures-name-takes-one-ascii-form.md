@@ -223,6 +223,8 @@ passes on: `_OTHER`, `say "hi"`, `café`.
 
 ## Decision
 
+Service 0 defines one procedure, `authenticate`, at procedure id 1 ([0064](0064-a-client-authenticates-its-connection-by-the-protocols-own-procedure.md)). The reservation gives every transport one address for the exchange.
+
 **A service and its procedures are known by ids, which travel, and by names, which never cross
 Bead's wire.** Spec section 16 states what binds a side, hand-written or generated; it changes no
 envelope, and a reader reads every id section 4 lets it read. What binds a blueprint besides is the

@@ -31,6 +31,7 @@ async fn takes_a_request_for_a_destination_to_the_handler_its_port_gives_and_ans
         Ok(Some(AdmissionRefusal {
             failure: Failure::protocol(ProtocolCode::ACCESS_DENIED, RouterSide::Server),
             by: None,
+            hook: None,
         }))
     }));
     let refusing = Arc::new(refusing);

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 
 namespace Bead;
 
@@ -25,7 +26,59 @@ internal readonly record struct SubscriptionPlace
 /// <param name="Session">The session its call runs in, a credential's.</param>
 /// <param name="OwnEnd">Its credential's own end, in whole milliseconds since the epoch; none for one that never ends.</param>
 /// <param name="Number">The number its router drew as it took the request.</param>
-internal readonly record struct Presented(CallSession Session, long? OwnEnd, long Number);
+internal readonly record struct Presented(CallSession Session, long? OwnEnd, long Number)
+{
+    /// <summary>Whether its connection authenticated with it (spec 13.13).</summary>
+    public bool IsAuthentication { get; init; }
+
+    /// <summary>The <c>sub</c> its connection learned first, which a later token that gives none leaves (spec 13.13).</summary>
+    public string? LearnedSub { get; init; }
+
+    /// <summary>The <c>sub</c> it claims, for a credential that names its issuer; none for another.</summary>
+    public string? Sub
+    {
+        get
+        {
+            return LearnedSub is { } learned ? learned : Session.Identifier?.Sub is { } named ? named : Session is { Identifier.Issuer: not null, Data: JsonElement { ValueKind: JsonValueKind.Object } claims }
+                && claims.TryGetProperty("sub", out var sub)
+                && sub.ValueKind == JsonValueKind.String
+                    ? sub.GetString()
+                    : null;
+        }
+    }
+
+    // ! the session a connection authenticated is its connection's, whatever its identifier: it bounds
+    // what no call's own credential does, whenever it was subscribed (spec 13.13)
+
+    /// <summary>The place its session is kept in on a connection.</summary>
+    public SubscriptionPlace PlaceOn(string connectionHandle)
+    {
+        return new SubscriptionPlace
+        {
+            ConnectionHandle = connectionHandle,
+            Identifier = IsAuthentication ? null : Session.Identifier,
+        };
+    }
+
+    /// <summary>
+    /// Whether <paramref name="identifier"/> names its session: one that names a <c>sub</c> names
+    /// every session of that issuer and <c>sub</c>, whatever its <c>sid</c> (spec 13.10).
+    /// </summary>
+    public bool IsNamedBy(SessionIdentifier identifier)
+    {
+        return identifier is { Issuer: { } issuer, Sub: { } sub }
+            ? Session.Identifier is { Issuer: { } named } && string.Equals(named, issuer, StringComparison.Ordinal) && string.Equals(Sub, sub, StringComparison.Ordinal)
+            : Session.Identifier == identifier;
+    }
+
+    /// <summary>Whether two are one person's: their issuer and <c>sub</c>, or their identifier with no <c>sub</c>.</summary>
+    public bool IsSamePerson(Presented other)
+    {
+        return Sub is { } sub && other.Sub is not null
+            ? other.IsNamedBy(new SessionIdentifier { Issuer = Session.Identifier?.Issuer, Sub = sub })
+            : Session.Identifier == other.Session.Identifier;
+    }
+}
 
 /// <summary>
 /// A call that subscribes: where it is, whether its request asked it paced, and what it presented,
@@ -50,7 +103,7 @@ internal readonly record struct SubscribingCall(uint CallId, string ConnectionHa
     {
         get
         {
-            return new SubscriptionPlace { ConnectionHandle = ConnectionHandle, Identifier = Presented?.Session.Identifier };
+            return Presented is { } presented ? presented.PlaceOn(ConnectionHandle) : new SubscriptionPlace { ConnectionHandle = ConnectionHandle };
         }
     }
 }
@@ -61,8 +114,17 @@ internal readonly record struct SubscribingCall(uint CallId, string ConnectionHa
 /// <param name="Procedure">The procedure it is to.</param>
 internal readonly record struct Subscription(uint CallId, string ConnectionHandle, ProcedureAddress Procedure)
 {
-    /// <summary>The credential's session that bounds it, by its identifier; none for its connection's.</summary>
-    public SessionIdentifier? Session { get; init; }
+    /// <summary>Its place, whose session bounds it.</summary>
+    public SubscriptionPlace Place { get; init; } = new() { ConnectionHandle = ConnectionHandle };
+
+    /// <summary>Whether a credential's session bounds it, presented by its call or by its connection; not its connection's own.</summary>
+    public bool IsBounded
+    {
+        get
+        {
+            return Place.Identifier is not null;
+        }
+    }
 }
 
 /// <summary>
@@ -270,7 +332,7 @@ internal sealed class NotificationManager(PacingLimits limits)
 
         candidates[call.Place] = call.CallId;
         targets[call.CallId] = new Target(
-            new Subscription(call.CallId, call.ConnectionHandle, procedure) { Session = call.Place.Identifier },
+            new Subscription(call.CallId, call.ConnectionHandle, procedure) { Place = call.Place },
             call.Paced ? new NotificationPacing(_limits) : null)
         {
             Presented = call.Presented,
@@ -337,7 +399,7 @@ internal sealed class NotificationManager(PacingLimits limits)
     private void Remove(Target target)
     {
         var (callId, connectionHandle, procedure) = target.Subscription;
-        var place = new SubscriptionPlace { ConnectionHandle = connectionHandle, Identifier = target.Subscription.Session };
+        var place = target.Subscription.Place;
 
         if (_targets.TryGetValue(connectionHandle, out var targets))
         {

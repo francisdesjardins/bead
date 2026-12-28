@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -760,7 +761,7 @@ test('writes each hook refusing until it is written', () => {
   }
 });
 
-test("writes no toolchain pin and each dependency at its side's floor", () => {
+test("writes no toolchain pin and each dependency at its side's floor, those a first message needs among them", () => {
   const version = beadcVersion();
   const typescript = folderOf('typescript');
   const csharp = folderOf('csharp');
@@ -790,7 +791,8 @@ test("writes no toolchain pin and each dependency at its side's floor", () => {
     check: 'tsc --noEmit',
   });
   expect(manifest.dependencies).toEqual({
-    '@francisdesjardins/bead': `file:bead-release/francisdesjardins-bead-${version}.tgz`,
+    '@bufbuild/protobuf': TYPESCRIPT_VERSIONS.protobuf,
+    '@francisdesjardins/bead': `https://github.com/francisdesjardins/bead/releases/download/v${version}/francisdesjardins-bead-${version}.tgz`,
     ws: TYPESCRIPT_VERSIONS.ws,
   });
   expect(manifest.devDependencies).toEqual({
@@ -807,7 +809,13 @@ test("writes no toolchain pin and each dependency at its side's floor", () => {
   expect(project).toContain(
     `<PackageReference Include="FrancisDesjardins.Bead.Transport.WebSockets" Version="${version}" />`
   );
-  expect(project).not.toContain('Google.Protobuf');
+  expect(project).toContain(
+    `<PackageReference Include="FrancisDesjardins.Bead.Protobuf" Version="${version}" />`
+  );
+  expect(project).toContain(
+    `<PackageReference Include="Google.Protobuf" Version="${CSHARP_VERSIONS.googleProtobuf}" />`
+  );
+  expect(project).toContain('<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>');
   expect(readFileSync(join(csharp, 'nuget.config'), 'utf8')).toContain(
     '<package pattern="FrancisDesjardins.Bead.*" />'
   );
@@ -820,6 +828,13 @@ test("writes no toolchain pin and each dependency at its side's floor", () => {
   expect(cargo).toContain(
     `tokio = { version = "${RUST_VERSIONS.tokio}", features = ["macros", "rt-multi-thread", "signal"] }`
   );
+  expect(cargo).toContain(
+    `bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "https://github.com/francisdesjardins/bead", tag = "v${version}" }`
+  );
+
+  for (const crate of ['buffa', 'buffa-descriptor', 'buffa-types']) {
+    expect(cargo).toContain(`\n${crate} = { version = "${RUST_VERSIONS.buffa}"`);
+  }
   expect(cargo).not.toContain('[lints]');
 });
 
@@ -1555,7 +1570,7 @@ test('appends its .gitattributes and .gitignore lines once', async () => {
     flags: { language: ['csharp'], server: ['websocket'] },
   });
   expect(readFileSync(join(service, '.gitignore'), 'utf8')).toBe(
-    ['.beadc/', 'bin/', 'obj/', 'bead-release/', '.env', 'BEADC-TODO.md', ''].join('\n')
+    ['.beadc/', 'bin/', 'obj/', '!bead-release/*.nupkg', '.env', 'BEADC-TODO.md', ''].join('\n')
   );
   expect(readFileSync(join(service, '.gitattributes'), 'utf8')).toBe(
     [
@@ -1566,6 +1581,182 @@ test('appends its .gitattributes and .gitignore lines once', async () => {
       '',
     ].join('\n')
   );
+});
+
+test('lets npm install Bead by its address in a TypeScript project alone, and keeps what an .npmrc says', async () => {
+  const version = beadcVersion();
+  const npmrcOf = async (name: string, held?: string): Promise<string> => {
+    const folder = folderOf(name);
+
+    if (held !== undefined) {
+      writeFileSync(join(folder, '.npmrc'), held, { mode: 0o600 });
+    }
+
+    await initProject('demo', {
+      folder,
+      version,
+      flags: { language: ['typescript'], server: ['websocket'] },
+    });
+
+    if (held !== undefined && !WINDOWS) {
+      // ! an .npmrc may hold a token
+      expect(statSync(join(folder, '.npmrc')).mode & 0o777).toBe(0o600);
+    }
+
+    return readFileSync(join(folder, '.npmrc'), 'utf8');
+  };
+
+  expect(await npmrcOf('absent')).toMatch(/^#.*\nallow-remote=root\n$/u);
+  expect(await npmrcOf('held', 'save-exact=true')).toMatch(
+    /^save-exact=true\n#.*\nallow-remote=root\n$/u
+  );
+  expect(await npmrcOf('said', 'allow-remote = all\n')).toBe('allow-remote = all\n');
+
+  // * a second init that adds a choice writes it where an earlier beadc's project has none
+  rmSync(join(test.info().outputPath('absent'), '.npmrc'));
+  await initProject('demo', {
+    folder: test.info().outputPath('absent'),
+    version,
+    flags: { language: ['typescript'], server: ['http'] },
+  });
+  expect(readFileSync(join(test.info().outputPath('absent'), '.npmrc'), 'utf8')).toContain(
+    'allow-remote=root'
+  );
+
+  for (const language of ['csharp', 'rust']) {
+    const folder = folderOf(language);
+
+    await initProject('demo', {
+      folder,
+      version,
+      flags: { language: [language], server: ['websocket'] },
+    });
+    expect(existsSync(join(folder, '.npmrc')), language).toBe(false);
+  }
+});
+
+test('says a resolver fails until it is written where init leaves one to write, and only there', async () => {
+  const version = beadcVersion();
+  const file = { typescript: 'src/resolvers.ts', csharp: 'Resolvers.cs', rust: 'src/resolvers.rs' };
+
+  for (const language of LANGUAGES) {
+    const folder = folderOf(language);
+    const init = async (flags: { server?: string[]; client?: string[] }): Promise<string> => {
+      await initProject('demo', { folder, version, flags: { language: [language], ...flags } });
+
+      return readFileSync(join(folder, 'BEADC-TODO.md'), 'utf8');
+    };
+
+    // * a client alone, whose contract then gains Greet, then a server: init's echo is written, and
+    // greet is not
+    expect(await init({ client: ['websocket'] }), language).not.toContain('holds a `TODO`');
+
+    const proto = join(folder, 'proto', 'demo', 'v1', 'demo.proto');
+    const text = readFileSync(proto, 'utf8');
+
+    writeFileSync(
+      proto,
+      `${text.trimEnd().slice(0, -1)}  rpc Greet(bead.Text) returns (bead.Text) {\n    option (bead.procedure) = {id: 2};\n  }\n}\n`
+    );
+    expect(await init({ client: ['websocket'], server: ['websocket'] }), language).toContain(
+      'A resolver, a command or a hook that holds a `TODO` fails its call until it is written.'
+    );
+    expect(readFileSync(join(folder, file[language]), 'utf8'), language).toContain(
+      'Each fails its call until it is written.'
+    );
+
+    // * a server of init's own contract alone, whose only resolver is written
+    const whole = folderOf(`whole-${language}`);
+
+    await initProject('demo', {
+      folder: whole,
+      version,
+      flags: { language: [language], server: ['websocket'] },
+    });
+    expect(readFileSync(join(whole, 'BEADC-TODO.md'), 'utf8'), language).not.toContain(
+      'holds a `TODO`'
+    );
+    expect(readFileSync(join(whole, file[language]), 'utf8'), language).not.toContain(
+      'fails its call'
+    );
+  }
+});
+
+test("describes a procedure added to init's own .proto by its own comment alone", async () => {
+  const folder = folderOf();
+  const init = async (flags: { server?: string[]; client?: string[] }): Promise<void> => {
+    await initProject('demo', {
+      folder,
+      version: beadcVersion(),
+      flags: { language: ['typescript'], ...flags },
+    });
+  };
+
+  await init({ client: ['websocket'] });
+
+  const proto = join(folder, 'proto', 'demo', 'v1', 'demo.proto');
+  const text = readFileSync(proto, 'utf8');
+
+  expect(text).toContain('// To add a procedure, write it in the service below');
+  // ! a comment right above a declaration is its description, in the blueprint and in the code
+  writeFileSync(
+    proto,
+    `${text.trimEnd().slice(0, -1)}  rpc Greet(bead.Text) returns (bead.Text) {\n    option (bead.procedure) = {id: 2};\n  }\n}\n`
+  );
+  await init({ client: ['websocket'], server: ['websocket'] });
+
+  for (const path of ['gen/demo.blueprint.json', 'generated/demo/v1/demo_bead.ts']) {
+    expect(readFileSync(join(folder, path), 'utf8'), path).not.toContain('add a procedure');
+  }
+});
+
+test("names, in BEADC-TODO.md, where a new procedure goes by the project's choices", async () => {
+  const version = beadcVersion();
+  const todoOf = async (
+    name: string,
+    flags: NonNullable<Parameters<typeof initProject>[1]['flags']>
+  ): Promise<string> => {
+    const folder = folderOf(name);
+
+    await initProject('demo', { folder, version, flags });
+
+    return readFileSync(join(folder, 'BEADC-TODO.md'), 'utf8');
+  };
+
+  for (const [language, resolvers, folder, calls] of [
+    ['typescript', 'src/resolvers.ts', 'src/resolvers/<service>/', 'src/calls.ts'],
+    ['csharp', 'Resolvers.cs', 'Resolvers/<Service>/', 'Calls.cs'],
+    ['rust', 'src/resolvers.rs', 'src/resolvers/<service>/', 'src/calls.rs'],
+  ] as const) {
+    const server = await todoOf(`${language}-server`, {
+      language: [language],
+      server: ['websocket'],
+    });
+
+    expect(server, language).toContain('1. Add it to `proto/demo/v1/demo.proto`');
+    expect(server, language).toContain(`3. Answer it, in \`${resolvers}\`.`);
+    expect(server, language).not.toContain('Call it');
+
+    const client = await todoOf(`${language}-client`, {
+      language: [language],
+      client: ['websocket'],
+      layout: 'procedure',
+      procedure: ['Demo/echo'],
+    });
+
+    expect(client, language).toContain('2. Name it in each `include`');
+    expect(client, language).toContain(`4. Call it, in \`${calls}\`.`);
+    expect(client, language).not.toContain('Answer it');
+
+    const every = await todoOf(`${language}-every`, {
+      language: [language],
+      server: ['websocket'],
+      layout: 'procedure',
+      procedure: ['Demo/*'],
+    });
+
+    expect(every, language).toContain(`3. Answer it, in a file of its own under \`${folder}\``);
+  }
 });
 
 test("refuses a name that is no proto package's part, in buf's lower snake case, and a missing one", async () => {
@@ -1945,7 +2136,7 @@ test('the TypeScript todo checks types before starting on the first and second i
 
     const todo = readFileSync(join(folder, 'BEADC-TODO.md'), 'utf8');
 
-    expect(todo).toContain('```sh\nnpm run check\nnpm start\n```');
+    expect(todo).toContain('npm install\nnpm run check\nnpm start\n```');
 
     if (server.length > 1) {
       expect(todo).toContain('`npm run check` names each option main still lacks.');
@@ -2017,6 +2208,158 @@ test("a second init adds a choice's files alone, to beadc.yaml and .env, and giv
       folder
     )
   ).toEqual({ status: 0, stdout: 'nothing to add\n', stderr: '' });
+});
+
+// `text` with each hunk of a second init's diff put in where the lines it keeps stand, `undefined` where
+// a hunk stands in no place or in several
+const patchedOf = (text: string, diff: string): string | undefined => {
+  let patched: string | undefined = `\n${text}`;
+
+  for (const hunk of diff.split('\n...\n')) {
+    const sideOf = (mark: string): string => {
+      return `\n${hunk
+        .split('\n')
+        .filter((line) => {
+          return !line.startsWith(mark);
+        })
+        .map((line) => {
+          return line.slice(1);
+        })
+        .join('\n')}\n`;
+    };
+    const [before, after, ...others]: string[] = patched?.split(sideOf('+')) ?? [];
+
+    patched =
+      before === undefined || after === undefined || others.length > 0
+        ? undefined
+        : `${before}${sideOf('-')}${after}`;
+  }
+
+  return patched?.slice(1);
+};
+
+test('each run of lines a second init gives has one place by the lines around it, and there gives the file one init of every choice writes', async () => {
+  test.setTimeout(120_000);
+
+  const version = beadcVersion();
+  const cases = [
+    {
+      first: { server: ['websocket'] },
+      second: { server: ['http'], gateway: true },
+      whole: { server: ['websocket', 'http'], gateway: true },
+    },
+    {
+      first: { client: ['websocket'] },
+      second: { server: ['websocket', 'mqtt'], gateway: true },
+      whole: { client: ['websocket'], server: ['websocket', 'mqtt'], gateway: true },
+    },
+  ];
+
+  for (const [language, manifest, main] of [
+    ['typescript', 'package.json', 'src/main.ts'],
+    ['csharp', 'Demo.csproj', 'Program.cs'],
+    ['rust', 'Cargo.toml', 'src/main.rs'],
+  ] as const) {
+    for (const [index, { first, second, whole }] of cases.entries()) {
+      const twice = test.info().outputPath(`${language}-${String(index)}`);
+      const once = `${twice}-once`;
+
+      for (const [folder, flags] of [
+        [twice, first],
+        [twice, second],
+        [once, whole],
+      ] as const) {
+        mkdirSync(folder, { recursive: true });
+        await initProject('demo', { folder, version, flags: { language: [language], ...flags } });
+      }
+
+      const todo = readFileSync(join(twice, 'BEADC-TODO.md'), 'utf8');
+
+      for (const path of [manifest, main]) {
+        const [, given] = todo.split(`\`${path}\`:\n\n\`\`\`diff\n`);
+        const text = readFileSync(join(twice, path), 'utf8');
+
+        expect(
+          given === undefined ? text : patchedOf(text, given.split('\n```')[0] ?? ''),
+          `${language} ${path}, case ${String(index)}`
+        ).toBe(readFileSync(join(once, path), 'utf8'));
+      }
+    }
+  }
+});
+
+test('a procedure a second init adds stands in its own service, where another service declares one alike', async () => {
+  test.setTimeout(120_000);
+
+  const version = beadcVersion();
+  const service = (name: string, id: number): string[] => {
+    return [
+      `service ${name} {`,
+      `  option (bead.service) = {id: ${String(id)} revision: 1};`,
+      '  rpc Create(Item) returns (Item) { option (bead.procedure) = {id: 1}; }',
+      '  rpc Get(Item) returns (Item) { option (bead.procedure) = {id: 2}; }',
+      '}',
+    ];
+  };
+  const proto = [
+    'syntax = "proto3";',
+    'package shop.v1;',
+    'import "bead/options.proto";',
+    'option (bead.file) = {admission: {none: {}}};',
+    ...service('Orders', 1),
+    ...service('Stock', 2),
+    ...service('Billing', 3),
+    'message Item { string id = 1; }',
+    '',
+  ].join('\n');
+  const served = {
+    sides: { server: ['websocket'] },
+    first: ['Stock/create', 'Billing/create'],
+    second: ['Billing/get'],
+  };
+
+  for (const { language, path, sides, first, second } of [
+    { ...served, language: 'typescript', path: 'src/resolvers.ts' },
+    { ...served, language: 'csharp', path: 'Resolvers.cs' },
+    { ...served, language: 'rust', path: 'src/resolvers.rs' },
+    // * the lines given above make the ones around Billing's alike with Stock's
+    {
+      language: 'rust',
+      path: 'src/calls.rs',
+      sides: { client: ['http'] },
+      first: ['Stock/create', 'Stock/get', 'Billing/create'],
+      second: ['Orders/create', 'Billing/get'],
+    },
+  ] as const) {
+    const twice = test.info().outputPath(`${language}-${String(second.length)}`);
+    const once = `${twice}-once`;
+
+    for (const [folder, procedure] of [
+      [twice, first],
+      [twice, second],
+      [once, [...first, ...second]],
+    ] as const) {
+      mkdirSync(join(folder, 'contract', 'proto', 'shop', 'v1'), { recursive: true });
+      writeFileSync(join(folder, 'contract', 'proto', 'shop', 'v1', 'shop.proto'), proto);
+      writeFileSync(
+        join(folder, 'contract', 'beadc.yaml'),
+        `version: 1\ninit:\n  beadc: ${version}\n  name: shop\ncontract:\n  version: 1.0.0\nsource:\n  proto: [proto]\nblueprint: gen/shop.blueprint.json\n`
+      );
+      await initProject('shop', {
+        folder,
+        version,
+        flags: { language: [language], ...sides, contract: 'contract', procedure },
+      });
+    }
+
+    const todo = readFileSync(join(twice, 'BEADC-TODO.md'), 'utf8');
+    const [, given = ''] = todo.split(`\`${path}\`:\n\n\`\`\`diff\n`);
+
+    expect(
+      patchedOf(readFileSync(join(twice, path), 'utf8'), given.split('\n```')[0] ?? ''),
+      path
+    ).toBe(readFileSync(join(once, path), 'utf8'));
+  }
 });
 
 test('a second init leaves the generated code in the folder beadc.yaml names', async () => {

@@ -112,8 +112,10 @@ impl fmt::Debug for AdmissionRequest {
     }
 }
 
-/// An admission's refusal: its failure, and the name of the admission Bead gives that refused it,
-/// which an access refused tells (spec 13.12); none for an application's own.
+/// An admission's refusal: its failure, and what an access refused tells of it (spec 13.12).
+///
+/// The name of the admission Bead gives, or the name its procedure's contract gives a hook; neither
+/// for one an application gives by hand.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct AdmissionRefusal {
@@ -121,13 +123,19 @@ pub struct AdmissionRefusal {
     pub failure: Failure,
     /// The admission of Bead's that refused it.
     pub by: Option<String>,
+    /// The hook that refused it, by the name its procedure's contract gives it.
+    pub hook: Option<String>,
 }
 
 impl AdmissionRefusal {
     /// Refuses admission with `failure`, without naming an admission of Bead's.
     #[must_use]
     pub fn new(failure: Failure) -> Self {
-        Self { failure, by: None }
+        Self {
+            failure,
+            by: None,
+            hook: None,
+        }
     }
 }
 
@@ -309,6 +317,8 @@ pub(crate) enum Resolved {
     /// A `JWT`'s whose `aud` does not name this side, which a relay verified for its destination: its
     /// call runs in it, and it moves nothing of a session this side keeps (spec 13.10).
     ForDestination(CallSession),
+    /// The session its connection authenticated, as that authentication presented it.
+    Authenticated(PresentedSession),
     Refused(String),
     None,
 }
@@ -534,6 +544,9 @@ pub(crate) trait Side: Sized + Send + 'static {
         (presented.session, None)
     }
 
+    /// A request to the protocol's own service, answered by the side itself.
+    fn protocol_request(&mut self, _dispatch: Arc<Dispatch>, _payload: Bytes) {}
+
     /// Subscribes the connection a request came from to its procedure: a server's router does; a
     /// client's, which notifies nobody, cannot.
     fn subscribe(&mut self, _dispatch: &Arc<Dispatch>) -> Result<u32, CallError> {
@@ -661,6 +674,10 @@ pub(crate) struct Core<S> {
     pub(crate) sendings: SendingTransfers,
     pub(crate) answering: AnsweringCalls,
     pub(crate) pending: PendingCalls,
+    // the calls that wait for their connection to authenticate, and the last authentication that
+    // went, by its call and its id
+    pub(crate) waiting: u64,
+    pub(crate) authentication: Option<(CallAddress, u64)>,
     pub(crate) announcements: Announcements,
     pub(crate) resolvers: Resolvers,
     // the handle's mark, which a debug view reads
@@ -721,6 +738,8 @@ impl<S: Side> Core<S> {
                 ..AnsweringCalls::default()
             },
             pending: PendingCalls::new(side),
+            waiting: 0,
+            authentication: None,
             announcements: Announcements::default(),
             resolvers: Resolvers::default(),
             disposal: Disposal::default(),
@@ -851,6 +870,8 @@ pub(crate) fn reported_call(error: CallError) -> RouterError {
 pub(crate) struct Deliver<S> {
     pub(crate) connection_handle: ConnectionHandle,
     pub(crate) credential: Option<String>,
+    // whether its payload holds a credential, which its broker keeps no longer (spec 15.22)
+    pub(crate) is_credential: bool,
     pub(crate) on_hand_off: Option<Job<S>>,
     pub(crate) then: Option<Then<S>>,
     // * held in place, never boxed, so a counted call allocates not a byte more than an uncounted
@@ -884,6 +905,7 @@ impl<S> Deliver<S> {
         Self {
             connection_handle: Arc::clone(connection_handle),
             credential: None,
+            is_credential: false,
             on_hand_off: None,
             then: None,
             ends: None,
@@ -941,6 +963,7 @@ pub(crate) fn deliver<S: Side>(state: &mut S, (envelope, options): (Envelope, De
     let Deliver {
         connection_handle,
         credential,
+        is_credential,
         on_hand_off,
         then,
         mut ends,
@@ -1035,6 +1058,7 @@ pub(crate) fn deliver<S: Side>(state: &mut S, (envelope, options): (Envelope, De
     let message = TransportMessage {
         data: bytes,
         credential,
+        is_credential,
         ..TransportMessage::default()
     };
 
@@ -1742,8 +1766,19 @@ pub(crate) type Responded<S> = Box<dyn FnOnce(&mut S, Result<(), CallError>) + S
 /// its connection, nothing goes out.
 pub(crate) fn respond<S: Side>(
     state: &mut S,
-    (answer, dispatch, done): (RouterAnswer, Arc<Dispatch>, Option<Responded<S>>),
+    (mut answer, dispatch, done): (RouterAnswer, Arc<Dispatch>, Option<Responded<S>>),
 ) {
+    // a resolver's SESSION_REQUIRED to a call that presented a credential is told ACCESS_DENIED, a
+    // destination's left as it came (spec 9.2, step 6)
+    if let RouterAnswer::Failure(record) = &mut answer
+        && dispatch.header.destination_id.is_none()
+        && dispatch.header.credential.is_some()
+        && record.scope == FailureScope::Protocol
+        && record.code == ProtocolCode::SESSION_REQUIRED.get()
+    {
+        record.code = ProtocolCode::ACCESS_DENIED.get();
+    }
+
     answer_call(
         state,
         (
@@ -1852,7 +1887,9 @@ fn answer_call<S: Side>(state: &mut S, (made, is_in_place): (CallAnswer<S>, bool
     };
     // * read once, as it is answered: a session that ends after it ends its subscription itself
     let is_past_session = !is_failure
-        && presented.is_none()
+        && presented
+            .as_ref()
+            .is_none_or(|presented| presented.is_authentication)
         && locked(&dispatch.session).is_some()
         && core.answering.is_past_session((&call, dispatch.id));
     let undo = state.before_answer(BeforeAnswer {
@@ -1907,6 +1944,10 @@ fn answer_call<S: Side>(state: &mut S, (made, is_in_place): (CallAnswer<S>, bool
 
     if let Some(outgoing) = transfer {
         return crate::router::answers::send_result(state, (outgoing, dispatch, (undo, done)));
+    }
+
+    if !is_failure && dispatch.header.service_id == 0 {
+        state.core().announcements.again(&handle);
     }
 
     let envelope = match answer {
@@ -2040,11 +2081,24 @@ fn send_result_chunk<S: Side>(state: &mut S, (call, id, chunk): (&CallAddress, u
 
 // ── Dispatching ──────────────────────────────────────────────────────────────────────────────
 
+// what a refusal is told by: why, in one word, or the hook that refused it, by its contract's name
+#[derive(Default)]
+pub(super) struct ToldBy {
+    reason: Option<String>,
+    hook: Option<String>,
+}
+
+impl ToldBy {
+    pub(super) const fn reason(reason: Option<String>) -> Self {
+        Self { reason, hook: None }
+    }
+}
+
 // * tells the side a call refused as its credential resolved or as it was admitted, in the turn its
 // refusal is answered, built only while someone listens; never the credential (spec 13.12)
-fn tell_refused<S: Side>(
+pub(super) fn tell_refused<S: Side>(
     state: &mut S,
-    (dispatch, code, reason, refused_at): (&Dispatch, u16, Option<String>, AccessRefusalStage),
+    (dispatch, code, by, refused_at): (&Dispatch, u16, ToldBy, AccessRefusalStage),
 ) {
     if !state.is_telling_refusals() {
         return;
@@ -2055,7 +2109,8 @@ fn tell_refused<S: Side>(
     state.tell_refusal(AccessRefusal {
         stage: refused_at,
         code,
-        reason,
+        reason: by.reason,
+        hook: by.hook,
         credential_scheme: header.credential.as_ref().map(Credential::scheme),
         service_id: header.service_id,
         procedure_id: header.procedure_id,
@@ -2136,6 +2191,11 @@ fn dispatch_to<S: Side>(
     let Some(signal) = signal_of(state, &dispatch) else {
         return;
     };
+
+    if dispatch.header.service_id == 0 {
+        return state.protocol_request(dispatch, payload);
+    }
+
     let core = state.core();
     let owner = core.owner.clone();
     let session = locked(&dispatch.session).clone();
@@ -2197,7 +2257,7 @@ fn dispatch_to<S: Side>(
 }
 
 // gives back the place a resolver that outlived its call kept, and its transfer's, as it settles
-fn settle_resolver<S: Side>(state: &mut S, dispatch: &Dispatch) {
+pub(crate) fn settle_resolver<S: Side>(state: &mut S, dispatch: &Dispatch) {
     let core = state.core();
     let handle = &dispatch.connection_handle;
 
@@ -2286,17 +2346,17 @@ fn admit_routed<S: Side>(
                 return refuse(state, (failure, &dispatch));
             }
             Ok(Some(refusal)) => {
-                let told = is_admission_code(&refusal.failure).then_some(refusal.by.clone());
+                let told = is_admission_code(&refusal.failure).then(|| ToldBy {
+                    reason: refusal.by.clone(),
+                    hook: refusal.hook.clone(),
+                });
                 let failure = answered_of(state, (refusal.failure, &request));
                 let code = failure.code().get();
 
                 refuse(state, (failure, &dispatch));
 
-                if let Some(reason) = told {
-                    tell_refused(
-                        state,
-                        (&dispatch, code, reason, AccessRefusalStage::Admission),
-                    );
+                if let Some(by) = told {
+                    tell_refused(state, (&dispatch, code, by, AccessRefusalStage::Admission));
                 }
 
                 return;
@@ -2525,7 +2585,7 @@ fn resolve_session<S: Side>(
                     (
                         &dispatch,
                         code,
-                        Some("nothing-carried".to_owned()),
+                        ToldBy::reason(Some("nothing-carried".to_owned())),
                         AccessRefusalStage::Credential,
                     ),
                 );
@@ -2575,6 +2635,8 @@ fn resolve_session<S: Side>(
                             own_end: session.end,
                             session: Arc::new(session),
                             number: dispatch.id,
+                            is_authentication: false,
+                            learned_sub: None,
                         };
                         let (session, presented) = state.resolved(presented, &handle);
 
@@ -2583,6 +2645,14 @@ fn resolve_session<S: Side>(
                         (Some(session), None)
                     }
                     Resolved::ForDestination(session) => (Some(Arc::new(session)), None),
+                    Resolved::Authenticated(presented) => {
+                        let handle = Arc::clone(&dispatch.connection_handle);
+                        let (session, presented) = state.resolved(presented, &handle);
+
+                        *locked(&dispatch.presented) = presented;
+
+                        (Some(session), None)
+                    }
                     Resolved::Refused(reason) => (None, Some(reason)),
                     Resolved::None => (None, None),
                 };
@@ -2599,7 +2669,12 @@ fn resolve_session<S: Side>(
                     refuse(state, (failure, &dispatch));
                     tell_refused(
                         state,
-                        (&dispatch, code, refused, AccessRefusalStage::Credential),
+                        (
+                            &dispatch,
+                            code,
+                            ToldBy::reason(refused),
+                            AccessRefusalStage::Credential,
+                        ),
                     );
 
                     return;
@@ -2862,6 +2937,16 @@ fn receive_request<S: Side>(
         return refuse(state, (failure, &dispatch));
     }
 
+    // the protocol's own service is this side's, never a destination's (spec 14.3)
+    if header.service_id == 0 && header.destination_id.is_some() {
+        let failure = state
+            .core()
+            .failure(ProtocolCode::SERVICE_UNKNOWN)
+            .saying("no service 0".to_owned());
+
+        return refuse(state, (failure, &dispatch));
+    }
+
     // one that names a destination goes to the handler this side has for it — a relay's
     let destination = header
         .destination_id
@@ -2873,7 +2958,7 @@ fn receive_request<S: Side>(
         service_id: header.service_id,
         procedure_id: header.procedure_id,
     };
-    let is_taken = if registered.is_some() {
+    let is_taken = if registered.is_some() && header.service_id != 0 {
         state.takes_procedure(handle, address)
     } else {
         Some(true)
@@ -2948,7 +3033,7 @@ fn receive_request<S: Side>(
             (
                 &dispatch,
                 unsupported,
-                Some("scheme".to_owned()),
+                ToldBy::reason(Some("scheme".to_owned())),
                 AccessRefusalStage::Credential,
             ),
         );

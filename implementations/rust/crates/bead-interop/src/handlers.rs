@@ -227,6 +227,19 @@ fn name_of(session: Option<&CallSession>) -> Value {
         .unwrap_or(Value::Null)
 }
 
+// whether the hook `known` admits a session: ada's or grace's, one named `breaks` failing it
+//
+// # Panics
+//
+// For a session named `breaks`, on purpose: its server answers PROCEDURE_FAILED and reports it.
+fn is_known(session: Option<&CallSession>) -> bool {
+    let name = name_of(session);
+
+    assert!(name != "breaks", "this admission breaks, on purpose");
+
+    name == "ada" || name == "grace"
+}
+
 fn named_of(request: &Value) -> (Vec<&str>, Option<&Map<String, Value>>) {
     let given = request.as_object();
     let mut keys: Vec<&str> =
@@ -260,12 +273,12 @@ pub fn identifier_of(request: &Value) -> Result<SessionIdentifier, ProgrammerErr
         text("id"),
     ) {
         (["issuer", "sub"], Some(issuer), Some(sub), _, _) => {
-            Ok(SessionIdentifier::JwtSub { issuer, sub })
+            Ok(SessionIdentifier::Sub { issuer, sub })
         }
         (["issuer", "sid"], Some(issuer), _, Some(sid), _) => {
-            Ok(SessionIdentifier::JwtSid { issuer, sid })
+            Ok(SessionIdentifier::Sid { issuer, sid })
         }
-        (["id"], _, _, _, Some(id)) => Ok(SessionIdentifier::Elsewhere { id }),
+        (["id"], _, _, _, Some(id)) => Ok(SessionIdentifier::Id { id }),
         _ => Err(ProgrammerError::new(
             "endSession names a session by {\"issuer\",\"sub\"}, {\"issuer\",\"sid\"} or {\"id\"} alone",
         )),
@@ -362,13 +375,29 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
     let checked = checked_of(procedures)?;
     let mut options = ServiceServerOptions::default();
 
-    options.admissions = Some(BTreeMap::from([(
-        "nobody",
-        AdmissionHook {
-            admits: Arc::new(|_request| false),
-            detail: Some("this procedure admits nobody".to_owned()),
-        },
-    )]));
+    options.admissions = Some(BTreeMap::from([
+        (
+            "known",
+            AdmissionHook {
+                admits: Arc::new(|request| is_known(request.session.as_deref())),
+                detail: Some("this procedure knows nobody of that name".to_owned()),
+            },
+        ),
+        (
+            "nobody",
+            AdmissionHook {
+                admits: Arc::new(|_request| false),
+                detail: Some("this procedure admits nobody".to_owned()),
+            },
+        ),
+        (
+            "writer",
+            AdmissionHook {
+                admits: Arc::new(|request| name_of(request.session.as_deref()) == "ada"),
+                detail: Some("this procedure lets writers alone in".to_owned()),
+            },
+        ),
+    ]));
 
     // the generated procedures, checked made again with its rules, so one service server answers
     // them all, as the other sides' do
@@ -506,6 +535,17 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
 
     interop.on(
         &procedures_of.denied,
+        callback_of(|_request, response| response.answer(Value::Null)),
+    )?;
+
+    interop.on(
+        &procedures_of.guarded,
+        callback_of(|request, response| response.answer(request.payload)),
+    )?;
+
+    // never reached: its first rule admits nobody
+    interop.on(
+        &procedures_of.barred,
         callback_of(|_request, response| response.answer(Value::Null)),
     )?;
 
@@ -737,7 +777,7 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                             .await;
                     }
 
-                    sessions.delete(Arc::clone(&request.connection_handle)).await;
+                    sessions.delete(Arc::clone(&request.connection_handle)).await.map_err(ResolverError::other)?;
 
                     response.answer(Value::Null).await
                 })

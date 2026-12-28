@@ -274,8 +274,7 @@ impl CommandOptions {
     }
 }
 
-/// What a notification's registration takes: its subscribing call presents no credential, its
-/// subscription the connection's.
+/// What a notification's registration takes.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct RegistrationOptions {
@@ -283,11 +282,22 @@ pub struct RegistrationOptions {
     pub timeout: Option<Duration>,
     /// What it is for behind the peer.
     pub destination_id: Option<u32>,
+    /// [`RequestCredential::None`], so that it subscribes in no session, as an anonymous caller; any
+    /// other refuses the registration. Its subscription is its connection's when none is given.
+    pub credential: Option<RequestCredential>,
     /// What cancels its subscribing call.
     pub signal: Option<CancellationToken>,
 }
 
 impl RegistrationOptions {
+    /// Sets the credential its subscribing call presents.
+    #[must_use]
+    pub fn credential(mut self, credential: RequestCredential) -> Self {
+        self.credential = Some(credential);
+
+        self
+    }
+
     /// Sets its subscribing call's timeout.
     #[must_use]
     pub fn timeout(mut self, timeout: Duration) -> Self {
@@ -1415,8 +1425,7 @@ where
         self.shared.call_with(payload, (resolved, None))
     }
 
-    // a notification's subscribing call: it presents no credential, its subscription the
-    // connection's
+    // a notification's subscribing call: none in writing, or its connection's session
     pub(crate) fn subscribe_with(
         &self,
         payload: Req::Value,
@@ -1425,6 +1434,7 @@ where
         let mut resolved = self.shared.resolved_of(options.timeout)?;
 
         resolved.destination_id = options.destination_id;
+        resolved.credential.clone_from(&options.credential);
         resolved.signal.clone_from(&options.signal);
 
         self.shared.call_with(payload, (resolved, Some(subscribes)))

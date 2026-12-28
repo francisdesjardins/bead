@@ -4,9 +4,10 @@
 //! Its host is read as the URL Standard's host parser reads a special scheme's host. A host that
 //! holds a `:` and does not open with `[` is an IPv6 address, read in brackets as a URL writes one
 //! (RFC 3986 §3.2.2). A host read outside a host name is refused as one the parser fails on. Its
-//! port is from 1 to 65,535. Zero is refused before the host. The client then judges its security, writes the URL it hands on, picks its dialer and
-//! names its target from what this reads, and never reads the host given again. The other sides
-//! read alike: the TypeScript side's `connectTargetOf` and the C# side's `ConnectTarget.Of`.
+//! port is from 1 to 65,535. Zero is refused before the host. The client then judges its security,
+//! writes the URL it hands on, picks its dialer and names its target from what this reads, and
+//! never reads the host given again. The other sides read alike: the TypeScript side's
+//! `connectTargetOf` and the C# side's `ConnectTarget.Of`.
 
 use crate::failures::errors::{ConnectError, ProgrammerError, TransportError};
 use crate::net::security::{is_localhost_read, is_loopback_read};

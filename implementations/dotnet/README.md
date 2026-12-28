@@ -66,6 +66,11 @@ through a connection's life.
 
 ### Credentials
 
+Set `AccessToken` on a client to authenticate its connection with an access token from your
+identity provider. The first call that uses the connection's session waits for authentication.
+The client renews it before it ends. A call or notification registration can explicitly give
+none to go without waiting. See [the access-token example](../../docs/guides/cookbook-realtime.md#authenticate-with-your-identity-providers-token).
+
 A client can present a credential with each call. `client.Router.Credential` is the default, a
 `Credential.Jwt(token)` for most clients. It is withdrawn when a call that presented it is refused
 `SESSION_REQUIRED`, and the application renews it:
@@ -254,7 +259,11 @@ Those strings come from the client, so quote them in a log. A page's WebSocket s
 
 ### Credentials and sessions
 
-`ServerOptions.Credentials` says what the server verifies. A `JWT` needs an `Audience`, and `Keys`, a `KeySet`
+Set `VerifyAccessToken` and `Audiences` on the server's credentials to accept a connection's access
+token. The verifier gives the token's claims. The server uses them to open the connection's
+session and count the time it has left (spec 13.11, 13.13).
+
+`ServerOptions.Credentials` says what the server verifies. A `JWT` needs `Audiences`, and `Keys`, a `KeySet`
 that asks your code for the keys of the issuers it names, or both. It must be an access token as RFC 9068
 defines it, signed with `ES256` or `HS256`. An `ELSEWHERE` needs `Verify`, which gives an `ElsewhereSession`,
 or `null` when the credential does not hold. A scheme you gave nothing for is refused
@@ -278,11 +287,12 @@ call it refuses for its credential or its admission:
 ```csharp
 server.Router.AccessRefused += (refusal) =>
 {
-    Console.Error.WriteLine($"access refused {refusal.Stage} {refusal.Code} {refusal.Reason}: {refusal.ServiceId}/{refusal.ProcedureId} from {refusal.Address}:{refusal.Port}");
+    Console.Error.WriteLine($"access refused {refusal.Stage} {refusal.Code} {refusal.Reason ?? refusal.Hook}: {refusal.ServiceId}/{refusal.ProcedureId} from {refusal.Address}:{refusal.Port}");
 };
 ```
 
-Every token a scanner tries is an event, so limit what you write. The rules are in
+`Reason` is one of Bead's words, and `Hook` the name of the admission hook that refused. Every token a scanner
+tries is an event, so limit what you write. The rules are in
 [the specification, section 13](../../spec/spec.md#13-sessions).
 
 ### Bounds and health

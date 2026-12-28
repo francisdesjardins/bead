@@ -16,7 +16,7 @@ option (bead.file) = {
 service InteropService {
   option (bead.service) = {
     id: 1
-    revision: 2
+    revision: 3
     failures: "InteropFailure"
   };
 
@@ -140,6 +140,41 @@ service InteropService {
   // 50 at most, each of 1 to 3 characters.
   rpc Checked(bead.Json) returns (bead.Json) {
     option (bead.procedure) = {id: 19};
+  }
+
+  // Admits a call by three rules, asked in their order.
+  rpc Guarded(bead.Json) returns (bead.Json) {
+    option (bead.procedure) = {
+      id: 20
+      admission: {
+        all_of: {
+          rules: [
+            {
+              session: {}
+            },
+            {hook: "known"},
+            {hook: "writer"}
+          ]
+        }
+      }
+    };
+  }
+
+  // Admits nobody, by a hook asked before the session.
+  rpc Barred(bead.Json) returns (bead.Json) {
+    option (bead.procedure) = {
+      id: 21
+      admission: {
+        all_of: {
+          rules: [
+            {hook: "nobody"},
+            {
+              session: {}
+            }
+          ]
+        }
+      }
+    };
   }
 }
 

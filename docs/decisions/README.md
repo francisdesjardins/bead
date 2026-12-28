@@ -266,11 +266,9 @@ that meets the Tenth Man:
   without undici, by a round of its own;
 - what
   [0049](0049-the-rust-sides-sockets-are-features-of-its-core-and-a-target-is-read-as-a-pages-browser-writes-it.md)
-  keeps ahead of a path: one rule on every side for the path of a gateway caller's base URL, which
-  the C# side canonicalizes and the others keep as given, by a round of its own; and of a connect: a
-  host's IDNA reading alike on every side, a subprotocol that is no token refused before anything
-  moves, and a host's final dot left out of the TLS server name of the TypeScript HTTP client and
-  caller in Node;
+  keeps ahead of a connect: a host's IDNA reading alike on every side, a subprotocol that is no
+  token refused before anything moves, and a host's final dot left out of the TLS server name of the
+  TypeScript HTTP client and caller in Node;
 - what
   [0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)
   keeps ahead of a gateway's problems, each a round of its own: a report's context, the exchange and
@@ -368,6 +366,7 @@ table.
 | [0054](0054-a-client-connects-the-loopbacks-names-to-the-loopback-itself-through-no-resolver-and-no-proxy.md)                     | A client connects the loopback's names to the loopback itself, through no resolver and no proxy                                                                    | accepted |
 | [0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)                                         | A client's dispose lets its router finish, then ends its transport for good                                                                                        | accepted |
 | [0063](0063-a-transport-client-behaves-alike-whatever-its-transport.md)                                                           | A transport client behaves alike, whatever its transport: its reconnection, the end its connect fails by, a clock that refuses it a timer, and what its send takes | accepted |
+| [0064](0064-a-client-authenticates-its-connection-by-the-protocols-own-procedure.md)                                              | A client authenticates its connection by the protocol's own procedure                                                                                              | accepted |
 
 ### Over a broker
 

@@ -1,15 +1,21 @@
-import { connect } from 'node:net';
+import { connect as connectTcp } from 'node:net';
 import { once } from 'node:events';
-import { connect as connectTLS, type TLSSocket } from 'node:tls';
+import { connect, type ConnectionOptions } from 'node:tls';
 import { expect } from '@playwright/test';
 import { BEAD_MEDIA_TYPE } from '../../transport/constants';
 import { closedAfter, host } from './http-transport-server-fixtures';
+import type { TestTlsSocket } from '../../net/__tests__/tls-front';
 import { TLS_FIXTURE } from '../../net/__tests__/tls-fixture';
 
 /**
  * What the HTTP/2 tests of a transport and a gateway share: a request written frame by frame, so
  * that it carries what Node's client refuses to send.
  */
+
+/** A raw TLS connection, with the socket events its TLS types leave out. */
+export const connectTestTLS = (options: ConnectionOptions): TestTlsSocket => {
+  return connect(options);
+};
 
 // interfaces
 
@@ -140,7 +146,7 @@ export const rawResetOverHTTP2 = (
   }: IRawRequestOptions = {}
 ) => {
   return new Promise<number | undefined>((resolve, reject) => {
-    const socket = connectTLS({
+    const socket = connectTestTLS({
       ALPNProtocols: ['h2'],
       ca: TLS_FIXTURE.cert,
       host,
@@ -292,8 +298,8 @@ export const rawSessionOverHTTP2 = async (
   }: { cleartext?: boolean; initialWindowSize?: number } = {}
 ) => {
   const socket = cleartext
-    ? connect({ host, port })
-    : connectTLS({
+    ? connectTcp({ host, port })
+    : connectTestTLS({
         ALPNProtocols: ['h2'],
         ca: TLS_FIXTURE.cert,
         host,
@@ -446,7 +452,7 @@ export const HEADERS_NEVER_WHOLE = frameOf(0x1, {
  * it reads, as it comes, and whether it closed.
  */
 export const tlsSocketOn = async (port: number, alpn: string) => {
-  const socket: TLSSocket = connectTLS({
+  const socket = connectTestTLS({
     ALPNProtocols: [alpn],
     ca: TLS_FIXTURE.cert,
     host,

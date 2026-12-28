@@ -7,7 +7,12 @@ namespace Bead.Transport.Mqtt;
 /// <summary>How an adapter over a broker of MQTT 5 is built (spec 15.25 to 15.31).</summary>
 public sealed record MqttBrokerAdapterOptions
 {
-    /// <summary>Its broker: <c>mqtt://</c>, <c>mqtts://</c>, or a WebSocket, <c>ws://</c> or <c>wss://</c>, of subprotocol <c>mqtt</c>.</summary>
+    /// <summary>
+    /// Its broker: <c>mqtt://</c>, <c>mqtts://</c>, or a WebSocket, <c>ws://</c> or <c>wss://</c>, of
+    /// subprotocol <c>mqtt</c>, its path and its query sent as spec 15.26 writes them from the text the
+    /// <see cref="System.Uri"/> was built of, an escape as given. A <see cref="UriBuilder"/> writes that
+    /// text anew: it decodes the escape of a letter before Bead reads it.
+    /// </summary>
     public required Uri Uri { get; init; }
 
     /// <summary>Its participant's id: its Client Identifier, and the User Name it authenticates by.</summary>

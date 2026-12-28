@@ -16,6 +16,7 @@ use crate::net::dial::{ClientSocket, dial};
 use crate::net::racing::RacingOptions;
 use crate::net::security::is_secure;
 use crate::net::tls::{ClientTls, config_of, http1_config_of};
+use crate::net::url_path::broker_target_of;
 
 /// What a read takes from its socket at most at once.
 pub(crate) const READ_BYTES: usize = 65_536;
@@ -58,7 +59,7 @@ pub(crate) struct Address {
     /// Its host bare, what is resolved or connected to.
     pub(crate) bare: String,
     pub(crate) port: u16,
-    /// Its path and query, over a WebSocket: `/` when none.
+    /// Its request target over a WebSocket, as its URL writes it (spec 15.26).
     pub(crate) path: String,
 }
 
@@ -86,7 +87,7 @@ pub(crate) fn address_of(url: &str) -> Option<Address> {
         _ => return None,
     };
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (authority, path) = rest.split_at_checked(end)?;
+    let authority = rest.get(..end)?;
 
     if authority.is_empty() || authority.contains('@') {
         return None;
@@ -113,21 +114,13 @@ pub(crate) fn address_of(url: &str) -> Option<Address> {
         Some(port) => port.parse::<u16>().ok().filter(|port| *port != 0)?,
     };
     let ConnectTarget { host, bare, .. } = connect_target_of(&host, port).ok()?;
-    let path = path.split('#').next().unwrap_or_default();
-    let path = if path.is_empty() {
-        "/".to_owned()
-    } else if path.starts_with('/') {
-        path.to_owned()
-    } else {
-        format!("/{path}")
-    };
 
     Some(Address {
         scheme,
         host,
         bare,
         port,
-        path,
+        path: broker_target_of(url),
     })
 }
 

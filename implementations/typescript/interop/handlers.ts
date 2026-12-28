@@ -11,7 +11,6 @@
 import { codePointLength, type IViolationRule, judgeRules } from '../src/proto/validate';
 import type { IDestinationRegistration } from '../src/router/server-types';
 import { sessionKeyOf } from '../src/credentials/call-session';
-import { CredentialScheme } from '../src/envelope/constants';
 import type { ICallSession, SessionIdentifier } from '../src/router/types';
 import type { IJudged, IValidateOptions } from '../src/failures/violations';
 import type { IServer, IServerTransportLike } from '../src/server-types';
@@ -103,15 +102,15 @@ const identifierOf = (request: unknown): SessionIdentifier => {
   const { id, issuer, sid, sub } = named;
 
   if (names === 'issuer,sub' && typeof issuer === 'string' && typeof sub === 'string') {
-    return { issuer, scheme: CredentialScheme.JWT, sub };
+    return { issuer, sub };
   }
 
   if (names === 'issuer,sid' && typeof issuer === 'string' && typeof sid === 'string') {
-    return { issuer, scheme: CredentialScheme.JWT, sid };
+    return { issuer, sid };
   }
 
   if (names === 'id' && typeof id === 'string') {
-    return { id, scheme: CredentialScheme.ELSEWHERE };
+    return { id };
   }
 
   throw new Error(
@@ -222,11 +221,29 @@ export const offerInterop = (
   // * the generated server's own body, over its procedures and `checked` with its rules
   const interop = createServiceServer<typeof INTEROP_PROCEDURES>(INTEROP_PROCEDURES, {
     admissions: {
+      known: {
+        admits: ({ session }) => {
+          const name = nameOf(session);
+
+          if (name === 'breaks') {
+            throw new Error('this admission breaks, on purpose');
+          }
+
+          return name === 'ada' || name === 'grace';
+        },
+        detail: 'this procedure knows nobody of that name',
+      },
       nobody: {
         admits: () => {
           return false;
         },
         detail: 'this procedure admits nobody',
+      },
+      writer: {
+        admits: ({ session }) => {
+          return nameOf(session) === 'ada';
+        },
+        detail: 'this procedure lets writers alone in',
       },
     },
   });
@@ -546,6 +563,15 @@ export const offerInterop = (
   // its rules took it before it came: an array of names, each of 1 to 3 characters
   interop.on('checked', (request, response) => {
     return response((namesOf(request.payload) ?? []).length);
+  });
+
+  interop.on('guarded', (request, response) => {
+    return response(request.payload);
+  });
+
+  // never reached: its first rule admits nobody
+  interop.on('barred', (_request, response) => {
+    return response(null);
   });
 
   interop.offer(server);

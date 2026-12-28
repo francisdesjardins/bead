@@ -5317,6 +5317,82 @@ public sealed class BrokerParticipantTests
         }
     }
 
+    // spec 15.22
+    [Theory]
+    [InlineData(100, 1)]
+    [InlineData(1_800, 2)]
+    [InlineData(9_000, 13)]
+    public async Task Gives_every_part_of_an_authentication_the_life_of_a_credential_and_none_to_a_call_that_carries_none(int size, int parts)
+    {
+        var broker = new MemoryBroker(new MemoryBrokerOptions { MaximumMessageBytes = 1_024 });
+        var recording = new RecordingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "client" }));
+        await using var participant = new BrokerParticipant(recording, new BrokerParticipantOptions { Heartbeat = TimeSpan.FromSeconds(30) });
+        await using var serving = new BrokerParticipant(
+            broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }),
+            new BrokerParticipantOptions { Heartbeat = TimeSpan.FromSeconds(30) });
+        var transport = serving.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var limits = new RouterLimits { ChunkBytes = 2_048 };
+        var verified = 0;
+        await using var server = new Server<string>(transport, new ServerOptions
+        {
+            Limits = limits,
+            Credentials = new Credentials
+            {
+                Audiences = ["api"],
+                VerifyAccessToken = (token, _) =>
+                {
+                    Volatile.Write(ref verified, token.Length);
+                    return ValueTask.FromResult<System.Text.Json.JsonElement?>(
+                        System.Text.Json.JsonSerializer.SerializeToElement(new
+                        {
+                            aud = "api",
+                            exp = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 600,
+                            iss = "https://issuer.example",
+                            sub = "ada",
+                        }));
+                },
+            },
+        });
+        var procedure = GreeterProcedures.Login;
+        var service = new ServiceServer<GreeterProcedures>([procedure]);
+        service.On(procedure, (request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+        service.Offer(server);
+        await transport.Start();
+
+        await using var client = new Client<BrokerTransportClient>(participant.Client(), new ClientOptions
+        {
+            Limits = limits,
+            AccessToken = (_) =>
+            {
+                return ValueTask.FromResult<string?>(new string('a', size));
+            },
+        });
+        await client.Transport.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+
+        var request = new ServiceClient<GreeterProcedures>([procedure], client).RequesterOf(procedure);
+        var before = DataLives().Count;
+        Assert.Equal("x", await request("x").WaitAsync(BrokerPair.Patience, Cancelled));
+        Assert.Equal(size, Volatile.Read(ref verified));
+        var measured = DataLives();
+        Assert.Equal(Enumerable.Repeat<TimeSpan?>(TimeSpan.FromSeconds(60), parts).Append(null), measured.Skip(before));
+
+        Assert.Equal("x", await request("x", new RequestOptions { Credential = Credential.None }).WaitAsync(BrokerPair.Patience, Cancelled));
+        Assert.Equal([null], DataLives().Skip(measured.Count));
+
+        List<TimeSpan?> DataLives()
+        {
+            return [.. recording.Publications.Zip(recording.Lives)
+                .Where((pair) =>
+                {
+                    return BrokerParcels.Read(pair.First.Payload).Parcel is { Kind: BrokerParcelKinds.Data };
+                })
+                .Select((pair) => { return pair.Second.ExpiresAfter; })];
+        }
+    }
+
     [Fact]
     public async Task Gives_no_life_to_a_publication_of_an_adapter_that_offers_none()
     {

@@ -96,6 +96,11 @@ subscribes again.
 
 ### Credentials
 
+Set `access_token` on a client to authenticate its connection with an access token from your
+identity provider. The first call that uses the connection's session waits for authentication.
+The client renews it before it ends. A call or notification registration can explicitly give
+none to go without waiting. See [the access-token example](../../docs/guides/cookbook-realtime.md#authenticate-with-your-identity-providers-token).
+
 A client can present a credential with each call: `RequestCredential::Jwt(token)` for most. Give the default
 in `ClientOptions`, or later with `client.router().set_credential`. When a call that presented it is refused
 `SESSION_REQUIRED`, the router withdraws it and tells `on_credential_withdrawn`. Until you set a credential
@@ -196,7 +201,11 @@ write its own address there, so list the proxies instead if yours is reachable t
 
 ### Credentials and sessions
 
-`ServerOptions` takes `credentials`, what the server verifies. A `JWT` needs an `audience`, and `keys`, a
+Set `verify_access_token` and `audiences` on the server's credentials to accept a connection's access
+token. The verifier gives the token's claims. The server uses them to open the connection's
+session and count the time it has left (spec 13.11, 13.13).
+
+`ServerOptions` takes `credentials`, what the server verifies. A `JWT` needs `audiences`, and `keys`, a
 `key_set` that asks your code for the keys of the issuers it names, or both. It must be an access token as RFC
 9068 defines it, signed with `ES256` or `HS256`. An `ELSEWHERE` needs `verify`, which gives an
 `ElsewhereSession`, or `None` when the credential does not hold. A scheme you gave nothing for is refused
@@ -209,7 +218,7 @@ unless you give them one.
 
 `server.router().end_session` ends a credential's session before its time, and `end_sessions_of` every session
 of an issuer, when one of its keys leaks. `on_access_refused` tells each call refused for its credential or
-its admission, and never the credential. The rules are in [the specification, section
+its admission, with the name of the hook that refused it, and never the credential. The rules are in [the specification, section
 13](../../spec/spec.md#13-sessions).
 
 ### Bounds and health

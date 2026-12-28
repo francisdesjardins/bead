@@ -70,6 +70,11 @@ called. A promise a listener returns is yours to catch: Node ends the process on
 
 ### Credentials
 
+Set `accessToken` on a client to authenticate its connection with an access token from your
+identity provider. The first call that uses the connection's session waits for authentication.
+The client renews it before it ends. A call or notification registration can explicitly give
+none to go without waiting. See [the access-token example](../../docs/guides/cookbook-realtime.md#authenticate-with-your-identity-providers-token).
+
 A client can present a credential with each call. Give a `JWT` as the client's default, and renew it when
 the router withdraws it:
 
@@ -152,7 +157,7 @@ proxy that sends it elsewhere gets your credential, in the clear
 ```ts
 const server = createWebSocketServer({
   credentials: {
-    audience: 'https://api.example.com',
+    audiences: ['https://api.example.com'],
     keys: [{ algorithm: 'ES256', issuer: 'https://id.example.com', jwk }],
   },
 });
@@ -234,7 +239,11 @@ Those strings come from the client, so quote them in a log. A page's WebSocket s
 
 ### Credentials and sessions
 
-`credentials` says what the server verifies. A `JWT` needs an `audience`, and `keys`, a `keySet` that
+Set `verifyAccessToken` and `audiences` on the server's credentials to accept a connection's access
+token. The verifier gives the token's claims. The server uses them to open the connection's
+session and count the time it has left (spec 13.11, 13.13).
+
+`credentials` says what the server verifies. A `JWT` needs `audiences`, and `keys`, a `keySet` that
 fetches the keys of the issuers it names, or both. It must be an access token as RFC 9068 defines it, signed
 with `ES256` or `HS256`. An `ELSEWHERE` needs `verify(carried, signal)`, which gives `{ id, data, end }`,
 or nothing when the credential does not hold. A scheme you gave nothing for is refused
@@ -253,7 +262,8 @@ credential's session before its time: `server.router.endSession(identifier)` end
 holds opens a new one.
 
 The router tells each call it refuses for its credential or its admission through `accessRefused`, with the
-stage, the code, the reason, the procedure and the client's address, and never the credential. The rules are
+stage, the code, the reason, the name of the hook that refused it, the procedure and the client's address, and
+never the credential. The rules are
 in [the specification, section 13](../../spec/spec.md#13-sessions), and the
 [cookbook](../../docs/guides/cookbook-realtime.md#authenticate-calls-with-a-jwt-and-admission-hooks) follows
 a `JWT` from client to hook.
@@ -310,8 +320,9 @@ export const GreeterProcedures = Object.freeze({
 ```
 
 `requestOf` declares a call the client makes, one it can also subscribe to when it has a `notification`.
-`commandOf` declares a call the server makes to a client. `admission` is `none`, `session`, or the name of a
-hook the server provides. `failures` lists the failures the procedure can answer, taken from the service's
+`commandOf` declares a call the server makes to a client. `admission` is `none`, `session`, the name of a
+hook the server provides, or several of the last two: `{ allOf: ['session', { hook: 'polite' }] }` asks them in
+that order, and the first that refuses answers. `failures` lists the failures the procedure can answer, taken from the service's
 catalogue.
 
 A payload is read and written by a codec: `PAYLOAD_CODECS.raw`, `.text` or `.json`, `protoCodecOf(schema)`

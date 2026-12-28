@@ -4,6 +4,7 @@ import type { IClock } from '../runtime/clock';
 import type { EmitterListener, IEventIteratorOptions, ITransportMessage } from '../transport/types';
 import type { CredentialScheme } from '../envelope/constants';
 import type { IMetricsRegistry } from '../debug/metrics-registry';
+import type { AccessTokenProvider } from '../credentials/authenticating';
 import type {
   DebugDirection,
   DefaultCredential,
@@ -127,6 +128,8 @@ export interface IRouterClientInternal<
 
 /** What a client's router is built with. */
 export interface IRouterClientOptions {
+  /** Gives the access token its connection signs in with (spec 13.13); never beside `credential`. */
+  accessToken?: AccessTokenProvider | undefined;
   /** The clock it runs on: its transport's, which one given must be. */
   clock?: IClock | undefined;
   /**
@@ -169,13 +172,15 @@ export interface IRouterClientTransportLike {
    * fails before it goes, DESTINATION_UNREACHABLE (spec 13.4).
    */
   carries?(credential: string): boolean;
+  /** Whether its connection is open; one without it is taken as open. */
+  isOpen?(): boolean;
   /** The clock it runs on, which the router runs on too. */
   readonly clock: IClock;
   /**
    * Disconnects it — its server has the router refuse its commands past what their resolvers
    * outlive (spec 9.2, step 3). One without it stays connected.
    */
-  disconnect?(): Promise<unknown>;
+  disconnect?(options?: { isClean?: boolean | undefined }): Promise<unknown>;
   /**
    * Whether it is secure: under TLS, on the loopback, or never leaving the machine, as a worker;
    * none is without it. A call presenting a `JWT` or an `ELSEWHERE` over one that is not fails before

@@ -10,6 +10,144 @@ to watch the server, and how to see a page's calls. They use Bead 0.21.0. Most b
 > on npm, NuGet or crates.io yet ([Installing Bead](installing.md)). The [support matrix](../support.md)
 > says what each side has.
 
+## Authenticate with your identity provider's token
+
+An application gives its client an access-token provider and its server a verifier. The provider
+is asked on the first call that needs a session, again before its end, and after a refusal. The
+verifier returns the token's claims or gives no claims for a token it refuses. A verifier that
+cannot reach its issuer reports its own failure by throwing. The call waiting for it gets
+`PROCEDURE_FAILED`.
+
+In TypeScript, the application uses `jose`. Give its verifier your issuer's keys and use the same
+audience in the library and in Bead. `refused` contains the library's errors for a token that
+does not verify, such as `JWTExpired` and `JWTClaimValidationFailed`. Other errors, including a
+failed request for keys, reach the router as failures.
+
+```ts
+const server = createServer(
+  { transport: serverTransport },
+  {
+    credentials: {
+      audiences: [audience],
+      verifyAccessToken: async (token) => {
+        try {
+          return (await jwtVerify(token, keys, { audience, issuer })).payload;
+        } catch (reason) {
+          if (
+            refused.some((each) => {
+              return reason instanceof each;
+            })
+          ) {
+            return undefined;
+          }
+
+          throw reason;
+        }
+      },
+    },
+  }
+);
+
+const client = createClient(
+  { transport: clientTransport },
+  {
+    accessToken: ({ refresh, signal }) => {
+      return tokens.current({ refresh, signal });
+    },
+  }
+);
+```
+
+In C#, the application uses `Microsoft.IdentityModel.JsonWebTokens`. Fetch the issuer's
+configuration before validation so that a configuration lookup failure throws. The
+configuration manager serves a cached copy once fetched.
+
+```csharp
+var server = new Server<string>(serverTransport, new ServerOptions
+{
+    Credentials = new Credentials
+    {
+        Audiences = [audience],
+        VerifyAccessToken = async (token, cancellationToken) =>
+        {
+            await parameters.ConfigurationManager.GetBaseConfigurationAsync(cancellationToken);
+            var verified = await handler.ValidateTokenAsync(token, parameters);
+
+            return verified.IsValid ? ClaimsOf((JsonWebToken)verified.SecurityToken) : null;
+        },
+    },
+});
+
+var client = new Client<WebSocketTransportClient>(clientTransport, new ClientOptions
+{
+    AccessToken = async (ask) =>
+    {
+        return await tokens.Current(ask.Refresh, ask.CancellationToken);
+    },
+});
+
+static JsonElement ClaimsOf(JsonWebToken token)
+{
+    using var payload = JsonDocument.Parse(Base64UrlEncoder.DecodeBytes(token.EncodedPayload));
+
+    return payload.RootElement.Clone();
+}
+```
+
+On the Rust side, the application's verifier can use `jsonwebtoken`. Its `keys.verify` below
+returns the checked claims or none and reports an issuer lookup failure as an error.
+
+```rust
+let mut credentials = Credentials::default();
+credentials.audiences = vec![audience.to_owned()];
+credentials.verify_access_token = Some(AccessTokenVerifier::new(move |token, _signal| {
+    let keys = Arc::clone(&keys);
+
+    async move { Ok(keys.verify(&token).await?) }
+}));
+
+let mut options = ClientOptions::default();
+options.access_token = Some(AccessTokenProvider::new(move |ask| {
+    let tokens = Arc::clone(&tokens);
+
+    async move { Ok(tokens.current(ask.refresh, ask.signal).await?) }
+}));
+```
+
+A resolver that needs a signed-in caller uses the server's session admission. The resolver can
+read the person's `sub` from its session data. The data is the verifier's claims object in
+TypeScript, a `JsonElement` in C#, and a JSON value in Rust. Set the same audience in the verifier
+and in Bead's list. When one API has two names, include both. A token issued for another service
+opens no session here.
+
+A token cache must honor `refresh`. With MSAL, use `forceRefresh: true`. With Auth0, use
+`cacheMode: 'off'`. While the provider keeps giving a token, calls ask for a fresh one at most
+once a minute. A provider that returns none leaves that connection anonymous. An ask that
+fails can be repeated at the next call.
+
+The session ends at the `exp` the verifier gives. A verifier that accepts a clock-skew allowance
+and wants the session to include it gives a later `exp`. An introspection response can omit
+`iss`, `sub` and `exp`. Supply the missing values before handing its claims to Bead. That end
+also bounds how long an authenticated connection can go without seeing revocation.
+
+Call `reconnect` when a person signs in or out. The next request authenticates the new
+connection. Reconnecting ends calls and subscriptions on the earlier connection. To sign a
+person out of a server, first have the verifier refuse their tokens, then call `endSession` by
+issuer and `sub`. A public feed listens for the current person's connection session. Its filters
+read that person, and the feed ends with their session. Register it again or keep it on its own
+client.
+
+Give a public call or registration `NONE` explicitly to let it go without waiting for
+authentication. A client that only answers commands makes a call of its own after connecting
+or reconnecting if it needs to authenticate. A custom transport tells the router whether it
+is open and closes when the router asks.
+
+Over HTTP, the access token crosses in the authentication payload. An edge that requires
+an `Authorization` field on every request can use the TypeScript client's `fetch` or the C#
+client's `Handler` to write it. A request through a relay presents the destination's own
+credential. If a relay's client lends its authenticated session on leg B, make one call of its
+own there after each connect. A forwarded call alone does not start authentication.
+
 ## Authenticate calls with a JWT and admission hooks
 
 In Bead each call presents its credential, and the server verifies it and finds the session it belongs to.
@@ -20,7 +158,7 @@ has its issuer and one algorithm, `ES256` or `HS256`.
 A client outside a browser can also write an `Authorization` header on its WebSocket upgrade. The scheme
 `ELSEWHERE` stands for a credential the transport carries like that, beside the envelope.
 
-**The server verifies.** `ServerOptions.Credentials` holds the keys and the audience. This
+**The server verifies.** `ServerOptions.Credentials` holds the keys and the audience list. This
 compiles against the 0.21.0 packages, beside the getting-started project's `MetricsRegistry`:
 
 ```csharp
@@ -32,7 +170,7 @@ compiles against the 0.21.0 packages, beside the getting-started project's `Metr
             // * a JWT presented on a call is verified with these keys, for this audience
             Credentials = new Credentials
             {
-                Audience = "https://station.example.com",
+                Audiences = ["https://station.example.com"],
                 Keys =
                 [
                     new JwtKey { Issuer = "https://id.example.com", Algorithm = JwtAlgorithm.Es256, Jwk = jwk },
@@ -45,8 +183,10 @@ compiles against the 0.21.0 packages, beside the getting-started project's `Metr
 A `JWT` that is expired or does not verify is refused `SESSION_REQUIRED`. A scheme the server was not set up
 for is refused `CREDENTIAL_UNSUPPORTED`.
 
-**The `.proto` says who is admitted.** Admission is `none`, `session` (a call in a session), or a
-`hook` by name, set on the file, the service or the procedure, the nearest winning. Here is
+**The `.proto` says who is admitted.** Admission is `none`, `session` (a call in a session), a
+`hook` by name, or an `all_of` of several of the last two, set on the file, the service or the procedure,
+the nearest winning. An `all_of` asks its rules in the order written, and the first that refuses answers
+([several rules](../../builder/README.md#several-rules)). Here is
 [`examples/hello`](../../examples/hello)'s procedure that admits by a hook:
 
 ```proto
@@ -150,8 +290,8 @@ opens the session, and one that signs them out ends it.
 ### The office's service
 
 The recipes on sessions and roles use this service. `signIn` takes any call, `signOut` a call in a
-session, and `orderChanged` the calls a hook named `admins` admits. Here it is without its messages and
-its command:
+session, and `orderChanged` a call in a session that a hook named `admins` admits: `session` comes first,
+so a caller who has not signed in is told to. Here it is without its messages and its command:
 
 ```proto
 service OfficeService {
@@ -193,7 +333,14 @@ service OfficeService {
     option (bead.procedure) = {
       id: 4
       notifies: {message: "office.v1.Order"}
-      admission: {hook: "admins"}
+      admission: {
+        all_of: {
+          rules: [
+            {session: {}},
+            {hook: "admins"}
+          ]
+        }
+      }
     };
   }
 }
@@ -565,6 +712,9 @@ export const officeServerOptionsOf = (_dependencies: IDependencies): OfficeServe
 };
 ```
 
+The hook's `session` may be absent in its type, after a `session` rule too, since a hook may stand elsewhere
+without one.
+
 ```ts
 await notify.orderChanged(order, { filter: isAdmin });
 ```
@@ -728,7 +878,7 @@ await server.router.endSession({ scheme: CredentialScheme.JWT, issuer, sub });
 
 ```csharp
 Roles.Withdraw(jti);
-await server.Router.EndSession(new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = issuer, Sub = sub });
+await server.Router.EndSession(new SessionIdentifier { Issuer = issuer, Sub = sub });
 ```
 
 A token that has a `sid` is identified by it, in place of its `sub`. The hook guards the procedures that
@@ -1417,7 +1567,7 @@ application.MapGet("/metrics", async () =>
 
     // * the application's own names: Bead's families begin with bead_ and rpc_
     var connections = $"# HELP hello_connections The connections the server holds.\n# TYPE hello_connections gauge\nhello_connections {gauges.Transport.Counts["connections"]}\n";
-    var sessions = $"# HELP hello_sessions The sessions the server holds.\n# TYPE hello_sessions gauge\nhello_sessions {gauges.Sessions.Counts["sessions"]}\n";
+    var sessions = $"# HELP hello_sessions The sessions the server holds.\n# TYPE hello_sessions gauge\nhello_sessions {gauges.Sessions.Counts["sessions"] + gauges.Router.Counts["authenticatedSessions"]}\n";
 
     return Results.Text(exposition.Text + connections + sessions, exposition.ContentType);
 });

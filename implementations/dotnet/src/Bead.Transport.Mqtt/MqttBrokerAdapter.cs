@@ -74,6 +74,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     // and its race
     private readonly TimeProvider _platform;
     private readonly bool _isSecure;
+    // the request target its URL writes, asked where it links over a WebSocket (spec 15.26)
+    private readonly string _target;
     // what each channel over a WebSocket is made with, its link's TLS aside
     private readonly WebSocketChannelOptions _webSockets;
     private readonly Lock _gate = new();
@@ -160,6 +162,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
             ConnectTimeout = connectTimeout,
         };
         _isSecure = TransportSecurity.IsSecure((options.Uri.Scheme is "mqtts" or "wss", host));
+        // ! of its text: a Uri decodes %41, UriBuilder's above among them
+        _target = UrlPath.BrokerTargetOf(options.Uri.OriginalString);
 
         // * its password crosses off the machine under TLS, or over a leg its application says is
         // secured elsewhere, judged after its password's other refusals and its host's (spec 15.26)
@@ -1503,7 +1507,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
             ? builder.WithWebSocketServer((webSocket) =>
             {
                 // * offered and chosen ([MQTT-6.0.0-3], [-4]), set here rather than trusting a default
-                webSocket.WithUri(uri.AbsoluteUri).WithSubProtocols(["mqtt"]);
+                webSocket.WithUri($"{uri.GetLeftPart(UriPartial.Authority)}{_target}").WithSubProtocols(["mqtt"]);
             })
                 // ! each message one binary frame (spec 15.25): MQTTnet sends a payload as a
                 // continuation by default, and Mosquitto 2.1.4 frames what it writes amid one as one

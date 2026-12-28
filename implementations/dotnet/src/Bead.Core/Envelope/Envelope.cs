@@ -26,6 +26,9 @@ internal sealed class Envelope
 
     /// <summary>The failure a failure envelope carries; none for any other kind.</summary>
     public Failure? Failure { get; init; }
+
+    /// <summary>Whether it announces its connection's session, changed or not: an authentication's answer (spec 13.3).</summary>
+    public bool IsAnnouncing { get; init; }
 }
 
 /// <summary>

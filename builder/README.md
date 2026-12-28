@@ -192,8 +192,14 @@ A name is in lower snake case, 57 characters at most. Rust refuses `amqp`, which
 [support matrix](../docs/support.md) lists as ahead.
 
 The service is written for you to edit, but for the generated code, in `generated/`, or `src/generated/` in
-Rust. Read `BEADC-TODO.md` first, which git ignores. It says how to download and check Bead's libraries, which
-variables the service reads with their defaults, and which commands build and run it.
+Rust. Read `BEADC-TODO.md` first, which git ignores. It says where Bead's libraries come from and how to
+check them, which variables the service reads with their defaults, how to add a procedure, what to commit,
+and which commands build and run it.
+
+A TypeScript project takes Bead by its release's address, so `npm install` is enough. Its `.npmrc` holds
+`allow-remote=root`, which npm 12 asks for. A C# project restores Bead from `bead-release/`: you download
+the packages there once and commit them, with `packages.lock.json`, which holds each one's sha512. A Rust project takes the crates by their git tag. The packages a
+message needs are there from the start.
 
 The service runs before you write anything:
 
@@ -223,8 +229,9 @@ configuration under `broker/`, and `.env`, which git ignores, with passwords dra
 brokers with `docker compose up -d --wait`. After an edit of `.env`, add `--force-recreate`.
 
 Run `init` again to add a side, a transport, a gateway or a procedure. It adds only the new files, and
-`BEADC-TODO.md` gives the lines to add to the files you own, as a diff. The same choices again write
-nothing. A contrary name, language, layout or contract is refused, with each difference named.
+`BEADC-TODO.md` gives the lines to add to the files you own and those they replace, as a diff. The same
+choices again write nothing. A contrary name, language, layout or contract is refused, with each difference
+named.
 
 `init` plans every file before it writes any. It refuses to run if one of them is there already and is not
 beadc's own, and puts back what it replaced if a write fails.
@@ -371,22 +378,22 @@ Windows.
 `descriptor.proto` leaves for use inside one organization. A number of protobuf's global registry is ahead
 ([decision 0008](../docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)).
 
-| Option                                                    | What it means                                                                                                                                              |
-| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `(bead.file).admission`                                   | What the file's services admit when they say nothing                                                                                                       |
-| `(bead.file).reserved_services`, `reserved_service_names` | The service ids and names the file's package retired, which none of its services takes                                                                     |
-| `(bead.service).id`, `revision`                           | The service's id on the wire, 1 to 65,535 (spec 16.2), and its revision, 1 to 2,147,483,647, the releases of its contract (16.9)                           |
-| `(bead.service).admission`                                | What its procedures admit when they say nothing; overrides the file's                                                                                      |
-| `(bead.service).failures`                                 | The enum that numbers its procedures' failures (spec 9.5), by its name; its 0 value is never one                                                           |
-| `(bead.service).deprecation_message`                      | What to use instead, beside `option deprecated = true`; a deprecated service deprecates each of its procedures                                             |
-| `(bead.service).reserved_ids`, `reserved_names`           | The procedure ids and names none of its rpcs takes again; the enum's own `reserved` ranges retire failure codes                                            |
-| `(bead.procedure).id`                                     | The procedure's id, 1 to 65,535, its declaration's for life (16.8)                                                                                         |
-| `(bead.procedure).notifies`, `command`                    | Its kind, one of a `oneof`: a request that may open a subscription to notifications of `message`, or a command the client offers; neither, a plain request |
-| `(bead.procedure).admission`                              | Who may call it: `none`, every call; `session`, a call with a session; `hook`, a named admission the answering side is given                               |
-| `(bead.procedure).maximum_payload_bytes`                  | The bytes a payload of it holds at most, up to 2,147,483,647; 0, the router's alone                                                                        |
-| `(bead.procedure).deprecation_message`                    | What to use instead, beside `option deprecated = true`                                                                                                     |
-| `(bead.procedure).failures`                               | The values of its service's failures enum it may answer, each by its name as the enum writes it                                                            |
-| `bead.Raw`, `bead.Text`, `bead.Json`                      | The payload types whose bytes are the payload itself: `raw`, `text` and `json` (spec 17); any other message is `proto`                                     |
+| Option                                                    | What it means                                                                                                                                                                               |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `(bead.file).admission`                                   | What the file's services admit when they say nothing                                                                                                                                        |
+| `(bead.file).reserved_services`, `reserved_service_names` | The service ids and names the file's package retired, which none of its services takes                                                                                                      |
+| `(bead.service).id`, `revision`                           | The service's id on the wire, 1 to 65,535 (spec 16.2), and its revision, 1 to 2,147,483,647, the releases of its contract (16.9)                                                            |
+| `(bead.service).admission`                                | What its procedures admit when they say nothing; overrides the file's                                                                                                                       |
+| `(bead.service).failures`                                 | The enum that numbers its procedures' failures (spec 9.5), by its name; its 0 value is never one                                                                                            |
+| `(bead.service).deprecation_message`                      | What to use instead, beside `option deprecated = true`; a deprecated service deprecates each of its procedures                                                                              |
+| `(bead.service).reserved_ids`, `reserved_names`           | The procedure ids and names none of its rpcs takes again; the enum's own `reserved` ranges retire failure codes                                                                             |
+| `(bead.procedure).id`                                     | The procedure's id, 1 to 65,535, its declaration's for life (16.8)                                                                                                                          |
+| `(bead.procedure).notifies`, `command`                    | Its kind, one of a `oneof`: a request that may open a subscription to notifications of `message`, or a command the client offers; neither, a plain request                                  |
+| `(bead.procedure).admission`                              | Who may call it: `none`, every call; `session`, a call with a session; `hook`, a named admission the answering side is given; `all_of`, several of the last two, asked in the order written |
+| `(bead.procedure).maximum_payload_bytes`                  | The bytes a payload of it holds at most, up to 2,147,483,647; 0, the router's alone                                                                                                         |
+| `(bead.procedure).deprecation_message`                    | What to use instead, beside `option deprecated = true`                                                                                                                                      |
+| `(bead.procedure).failures`                               | The values of its service's failures enum it may answer, each by its name as the enum writes it                                                                                             |
+| `bead.Raw`, `bead.Text`, `bead.Json`                      | The payload types whose bytes are the payload itself: `raw`, `text` and `json` (spec 17); any other message is `proto`                                                                      |
 
 A project writes `import "bead/options.proto";` and `import "buf/validate/validate.proto";`, and keeps no
 copy of either file. beadc brings both to buf itself.
@@ -398,7 +405,8 @@ copy of either file. beadc brings both to buf itself.
 - A service's name is its `.proto` name without a trailing `Service`.
 - A failure's name is its enum value's without the enum's prefix, which buf's `ENUM_VALUE_PREFIX` asks for:
   `INTEROP_FAILURE_ON_PURPOSE` gives `ON_PURPOSE`.
-- An admission is the procedure's own, or else its service's, or else its file's.
+- An admission is the procedure's own, or else its service's, or else its file's. The nearest replaces the
+  others whole ([several rules](#several-rules)).
 - A binding is a message's encoding. A `proto` binding also carries the message's full name, which
   `proto.messages` lists with its file.
 - A deprecation is protobuf's `option deprecated = true`, with `deprecation_message` as its text. A
@@ -413,8 +421,59 @@ copy of either file. beadc brings both to buf itself.
   require the feature `legacy-required`. A message that leaves one unset neither reads nor writes, on any
   side (spec 17.9.7,
   [decision 0042](../docs/decisions/0042-a-proto-message-that-leaves-a-required-field-unset-neither-reads-nor-writes-and-a-gateway-refuses-it-where-its-server-would.md)).
+- An admission of several rules makes the blueprint require the feature `admission-all-of`.
 
 A reader that does not know a feature the blueprint requires refuses the blueprint.
+
+### Several rules
+
+An `all_of` asks its rules in the order written, and each must admit the call. The first that refuses
+answers, with its own code and detail:
+
+```proto
+service OfficeService {
+  option (bead.service) = {
+    id: 1
+    revision: 1
+    admission: {
+      all_of: {
+        rules: [
+          {session: {}},
+          {hook: "staff"}
+        ]
+      }
+    }
+  };
+
+  rpc Refund(RefundRequest) returns (RefundResponse) {
+    option (bead.procedure) = {
+      id: 1
+      admission: {
+        all_of: {
+          rules: [
+            {session: {}},
+            {hook: "staff"},
+            {hook: "canRefund"}
+          ]
+        }
+      }
+    };
+  }
+}
+```
+
+A call in no session is answered `SESSION_REQUIRED`, so its caller knows to sign in. One that `staff` or
+`canRefund` refuses gets `ACCESS_DENIED` with that hook's detail. `refund` writes its service's two rules
+again, since its admission replaces the service's.
+
+- Write `session` first. A hook before it answers a call in no session `ACCESS_DENIED`, and its caller is
+  never told to sign in.
+- A hook's `session` may still be absent in its type after a `session` rule, since the same hook may stand
+  elsewhere without one.
+- A client answers a command, and is given no hook. In a service admitted by a hook, each command states
+  `{session: {}}` or `{none: {}}`.
+- `beadc check` says nothing of a procedure that keeps some of its service's rules and adds none. In the
+  service above, `{hook: "staff"}` alone lets calls in no session reach the hook.
 
 ### The form
 
@@ -490,8 +549,8 @@ Beside the services, an output may hold up to three files more:
 | `wiring`            | `bead_wiring.ts` | `BeadWiring.cs` | `bead_wiring.rs` | [The wiring](#the-wiring)                                                               |
 
 Each file opens with beadc's version, the source and a line that says not to edit it. It also names the
-version of the runtime's contract it needs, such as `GENERATED_CODE_SUPPORTS_VERSION_11`, so a library that
-lacks that version fails the build.
+version of the runtime's contract it needs, such as `GENERATED_CODE_SUPPORTS_VERSION_11`, or 13 in a file
+with an admission of several rules, so a library that lacks that version fails the build.
 
 With `messages: generate`, beadc also writes the protobuf messages, with the generator each language's
 developers already use. With `messages: external`, your own build writes them and the generated code imports
@@ -609,6 +668,7 @@ the JSON, the format, the features, the schema, then the rules that compare entr
 | `SERVICE_SKIPPED`               | warning: a service without `(bead.service)`                                                                                                                                                | a forgotten option would drop a service in silence                                                   |
 | `STREAM_RESERVED`               | `stream` on either side                                                                                                                                                                    | it is kept for Bead's streams; a subscription is no stream                                           |
 | `ADMISSION_DEFAULT`             | a Bead service whose file and service state no admission                                                                                                                                   | the runtime's default admits every call                                                              |
+| `ADMISSION_RULE_LEFT_OUT`       | warning: an admission that states a rule the one it replaces lacks and leaves out one of its rules; for commands, a hook left out does not count                                           | the nearest admission replaces the others whole, and adds to none                                    |
 | `DEPRECATION_MESSAGE`           | a `deprecation_message` without `option deprecated = true`                                                                                                                                 | one place says it                                                                                    |
 | `FAILURES_ENUM`                 | a `failures` that names no enum, an enum with `allow_alias`, or a failure that is no value of it                                                                                           | the catalogue must exist, with one name a code                                                       |
 | `PAYLOAD_TYPE_FIELD`            | a field, an extension or a map's value of type `bead.Raw`, `bead.Text` or `bead.Json`                                                                                                      | their protobuf form is never written                                                                 |
@@ -635,7 +695,8 @@ the JSON, the format, the features, the schema, then the rules that compare entr
 
 | Rule                   | Refuses                                                                                                                             | Because                                                       |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `ADMISSION_EMPTY`      | an admission that states no rule                                                                                                    | an admission says who may call                                |
+| `ADMISSION_EMPTY`      | an admission that states no rule, an `all_of` of none, or a rule of it that states nothing                                          | an admission says who may call                                |
+| `ADMISSION_UNIQUE`     | a rule that stands twice in an `all_of`                                                                                             | the second changes nothing                                    |
 | `NOTIFICATION_MESSAGE` | a procedure that notifies without a message, or a message on one that does not notify                                               | it is the notifications' type                                 |
 | `NAME_TARGET`          | a name a target reserves ([the names](#the-names))                                                                                  | the name in the code must be the contract's                   |
 | `HTTP_RULE_TEMPLATE`   | a template off `http.proto`'s grammar, such as no leading `/`, a `**` before the last segment, a variable inside a variable         | transcoding 3.9                                               |
@@ -652,7 +713,7 @@ They also run on the blueprint a `.proto` gives.
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | `BLUEPRINT_JSON`                           | a text that is not UTF-8, a member written twice, a lone surrogate, a number with a fraction or an exponent          | I-JSON (RFC 7493): two readers could read two values        |
 | `FORMAT_UNKNOWN`                           | a `format` other than `bead-blueprint/1`                                                                             | a reader refuses a major version it does not know           |
-| `FEATURE_UNKNOWN`                          | a feature in `requires` that beadc does not know; it knows `legacy-required` and `validate`                          | a feature is never ignored in silence                       |
+| `FEATURE_UNKNOWN`                          | a feature in `requires` that beadc does not know; it knows `admission-all-of`, `legacy-required` and `validate`      | a feature is never ignored in silence                       |
 | `BLUEPRINT_SCHEMA`                         | any other refusal of the format's schema                                                                             | the format is its schema                                    |
 | `SERVICE_ID_RANGE`, `PROCEDURE_ID_RANGE`   | an id that is missing, 0 or past 65,535                                                                              | spec 16.2; a service's 0 is the protocol's own (16.3)       |
 | `SERVICE_REVISION_RANGE`                   | a revision that is missing, 0 or past 2,147,483,647                                                                  | 0 means unknown (spec 16.9)                                 |
@@ -663,6 +724,7 @@ They also run on the blueprint a `.proto` gives.
 | `SERVICE_ID_UNIQUE`, `PROCEDURE_ID_UNIQUE` | two services with one id, or two procedures of a service                                                             | one address, one procedure                                  |
 | `ID_RESERVED`                              | an id or a failure code its scope reserved                                                                           | an id is for life (spec 16.8)                               |
 | `NAME_UNIQUE`                              | two names of a scope that are one with their case ignored                                                            | a filter ignores case (spec 16.6)                           |
+| `ADMISSION_HOOK_COMMAND`                   | a command that asks a hook, its own or its service's: state `{session: {}}` or `{none: {}}` on it                    | a client answers it, and is given no hook                   |
 | `NAME_RESERVED`                            | a name its scope reserved                                                                                            | dashboards still read a retired name                        |
 | `ENCODING_FIT`                             | a `proto` binding to `bead.Raw`, `bead.Text` or `bead.Json`                                                          | those types have their own encoding                         |
 | `NOTIFICATION_RESULT`                      | warning: a procedure that notifies and whose result is `raw`                                                         | a subscription's result travels in one envelope (spec 11.6) |
@@ -785,35 +847,36 @@ forms are `service:1`, `service:1/failure:7`, `service:1/procedure:4/failure:7` 
 `service:1/hook:audited`, and for what the earlier release reserved, `service:2-3`,
 `service:1/procedure:19-21`, `name:Retired` and `service:1/name:fail`.
 
-| Rule                            | Category | Refuses                                                                                                                                                                        | Because                                                                                       |
-| ------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| `SERVICE_NO_DELETE`             | WIRE     | a service gone, unless the earlier release deprecated it and the current one reserves its id; under `API`, any service gone                                                    | its calls are answered `SERVICE_UNKNOWN`, and its generated code goes with it                 |
-| `PROCEDURE_NO_DELETE`           | WIRE     | a procedure gone, unless the earlier release deprecated it or its service and the current one reserves its id; under `API`, any procedure gone                                 | its calls are answered `PROCEDURE_UNKNOWN`, and its generated code goes with it               |
-| `FAILURE_NO_DELETE`             | WIRE     | a failure code gone and not reserved                                                                                                                                           | a code used again means another failure to an earlier peer                                    |
-| `RESERVED_NO_DELETE`            | WIRE     | an id, a code or a name no longer reserved                                                                                                                                     | a reservation is for life (spec 16.8)                                                         |
-| `PROCEDURE_SAME_KIND`           | WIRE     | a command that became a request, or a request that became a command                                                                                                            | the caller and the answerer trade places                                                      |
-| `PROCEDURE_STILL_NOTIFIES`      | WIRE     | a procedure that no longer notifies                                                                                                                                            | an earlier subscriber is answered, then hears nothing                                         |
-| `PROCEDURE_SAME_ENCODING`       | WIRE     | a binding whose encoding changed                                                                                                                                               | the bytes are read another way (spec 17)                                                      |
-| `PROCEDURE_MESSAGE_SWITCHED`    | WIRE     | a `proto` binding to another message                                                                                                                                           | buf compares a message only with one of the same name: compare the two by hand, then waive it |
-| `PROCEDURE_SAME_LIMIT`          | WIRE     | a `maximumPayloadBytes` changed either way                                                                                                                                     | both ends hold the limit, and nothing announces it (spec 12.2)                                |
-| `PROCEDURE_ADMISSION_TIGHTENED` | WIRE     | `none` become `session` or a hook, `session` become a hook, or a hook become `session`                                                                                         | a peer admitted before is refused                                                             |
-| `PROCEDURE_RULES_TIGHTENED`     | WIRE     | a request's rules made stricter: a rule added to a field both hold, a bound narrowed, a value taken out of `in`; a `const`, a `len`, a `pattern` or another exact rule changed | the current refuses a request an earlier peer sends                                           |
-| `SERVICE_SAME_NAME`             | API      | a service renamed, or moved to another package                                                                                                                                 | its generated types are imported by name                                                      |
-| `SERVICE_SAME_FILE`             | API      | a service declared in another `.proto` file                                                                                                                                    | the TypeScript import names the file                                                          |
-| `SERVICE_SAME_HOOKS`            | API      | a hook added to a service, or gone from it                                                                                                                                     | the server's options require each one                                                         |
-| `PROCEDURE_SAME_NAME`           | API      | a procedure renamed, a letter's case included                                                                                                                                  | its generated members, the metrics and the filters follow the name                            |
-| `PROCEDURE_SAME_MESSAGES`       | API      | a `proto` binding to another message                                                                                                                                           | the generated types change                                                                    |
-| `PROCEDURE_SAME_HOOK`           | API      | a procedure admitted by another hook                                                                                                                                           | the server's option is another, and beadc cannot read a hook's code                           |
-| `FAILURE_SAME_NAME`             | API      | a failure renamed                                                                                                                                                              | the generated failures name it                                                                |
-| `PROCEDURE_FAILURE_NO_DELETE`   | API      | a failure taken out of a procedure's list                                                                                                                                      | the generated type loses it                                                                   |
-| `NAME_NO_DELETE`                | API      | a name that a service's or a procedure's id no longer has and that is not reserved; a failure gone, reserved or not                                                            | a name never comes to label another procedure (spec 16.8)                                     |
-| `SERVICE_REVISION`              | API      | a revision lower than the earlier one, or the same on a service that changed                                                                                                   | it counts the releases of the service's contract (spec 16.9)                                  |
-| `HTTP_ROUTE_NO_DELETE`          | HTTP     | a rule gone, or its method, template, body or response body changed                                                                                                            | a client of the route reaches nothing, or another field                                       |
-| `HTTP_GET_NO_DELETE`            | HTTP     | a procedure that no longer has its default `GET`                                                                                                                               | its client is answered 405                                                                    |
-| `HTTP_ROUTE_SHADOWED`           | HTTP     | a new route that takes a path an earlier one answered                                                                                                                          | the client is answered by another procedure                                                   |
-| `PROTO_SKIPPED`                 | warning  | buf's comparison not run, because one side has no `.proto` beadc can compile                                                                                                   | a check not run is said                                                                       |
-| `AGAINST_BLUEPRINT`             | warning  | an earlier folder whose blueprint is missing, or differs from what its `.proto` gives                                                                                          | Bead's rules read the blueprint and buf's read the `.proto`                                   |
-| `WAIVER_UNUSED`                 | warning  | an `--except` that waived nothing                                                                                                                                              | it is a typo, or a change a release already has                                               |
+| Rule                             | Category                                                                                                                                                        | Refuses                                                                                                                                                                        | Because                                                                                       |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `SERVICE_NO_DELETE`              | WIRE                                                                                                                                                            | a service gone, unless the earlier release deprecated it and the current one reserves its id; under `API`, any service gone                                                    | its calls are answered `SERVICE_UNKNOWN`, and its generated code goes with it                 |
+| `PROCEDURE_NO_DELETE`            | WIRE                                                                                                                                                            | a procedure gone, unless the earlier release deprecated it or its service and the current one reserves its id; under `API`, any procedure gone                                 | its calls are answered `PROCEDURE_UNKNOWN`, and its generated code goes with it               |
+| `FAILURE_NO_DELETE`              | WIRE                                                                                                                                                            | a failure code gone and not reserved                                                                                                                                           | a code used again means another failure to an earlier peer                                    |
+| `RESERVED_NO_DELETE`             | WIRE                                                                                                                                                            | an id, a code or a name no longer reserved                                                                                                                                     | a reservation is for life (spec 16.8)                                                         |
+| `PROCEDURE_SAME_KIND`            | WIRE                                                                                                                                                            | a command that became a request, or a request that became a command                                                                                                            | the caller and the answerer trade places                                                      |
+| `PROCEDURE_STILL_NOTIFIES`       | WIRE                                                                                                                                                            | a procedure that no longer notifies                                                                                                                                            | an earlier subscriber is answered, then hears nothing                                         |
+| `PROCEDURE_SAME_ENCODING`        | WIRE                                                                                                                                                            | a binding whose encoding changed                                                                                                                                               | the bytes are read another way (spec 17)                                                      |
+| `PROCEDURE_MESSAGE_SWITCHED`     | WIRE                                                                                                                                                            | a `proto` binding to another message                                                                                                                                           | buf compares a message only with one of the same name: compare the two by hand, then waive it |
+| `PROCEDURE_SAME_LIMIT`           | WIRE                                                                                                                                                            | a `maximumPayloadBytes` changed either way                                                                                                                                     | both ends hold the limit, and nothing announces it (spec 12.2)                                |
+| `PROCEDURE_ADMISSION_TIGHTENED`  | `session` or a hook added to what a procedure asks, or a hook become `session`; never on a command that asked a hook, which no client admitted                  | `none` become `session` or a hook, `session` become a hook, or a hook become `session`                                                                                         | a peer admitted before is refused                                                             |
+| `PROCEDURE_RULES_TIGHTENED`      | WIRE                                                                                                                                                            | a request's rules made stricter: a rule added to a field both hold, a bound narrowed, a value taken out of `in`; a `const`, a `len`, a `pattern` or another exact rule changed | the current refuses a request an earlier peer sends                                           |
+| `SERVICE_SAME_NAME`              | API                                                                                                                                                             | a service renamed, or moved to another package                                                                                                                                 | its generated types are imported by name                                                      |
+| `SERVICE_SAME_FILE`              | API                                                                                                                                                             | a service declared in another `.proto` file                                                                                                                                    | the TypeScript import names the file                                                          |
+| `SERVICE_SAME_HOOKS`             | API                                                                                                                                                             | a hook added to a service, or gone from it                                                                                                                                     | the server's options require each one                                                         |
+| `PROCEDURE_SAME_NAME`            | API                                                                                                                                                             | a procedure renamed, a letter's case included                                                                                                                                  | its generated members, the metrics and the filters follow the name                            |
+| `PROCEDURE_SAME_MESSAGES`        | API                                                                                                                                                             | a `proto` binding to another message                                                                                                                                           | the generated types change                                                                    |
+| `PROCEDURE_SAME_HOOK`            | a procedure admitted by another hook, alone or among several                                                                                                    | a procedure admitted by another hook                                                                                                                                           | the server's option is another, and beadc cannot read a hook's code                           |
+| `PROCEDURE_SAME_ADMISSION_ORDER` | the rules an admission keeps, in another order; or, no rule added, a `session` gone from before a hook that stays, or a hook from before a `session` that stays | the first that refuses answers: a caller may read another code or another detail                                                                                               |
+| `FAILURE_SAME_NAME`              | API                                                                                                                                                             | a failure renamed                                                                                                                                                              | the generated failures name it                                                                |
+| `PROCEDURE_FAILURE_NO_DELETE`    | API                                                                                                                                                             | a failure taken out of a procedure's list                                                                                                                                      | the generated type loses it                                                                   |
+| `NAME_NO_DELETE`                 | API                                                                                                                                                             | a name that a service's or a procedure's id no longer has and that is not reserved; a failure gone, reserved or not                                                            | a name never comes to label another procedure (spec 16.8)                                     |
+| `SERVICE_REVISION`               | API                                                                                                                                                             | a revision lower than the earlier one, or the same on a service that changed                                                                                                   | it counts the releases of the service's contract (spec 16.9)                                  |
+| `HTTP_ROUTE_NO_DELETE`           | HTTP                                                                                                                                                            | a rule gone, or its method, template, body or response body changed                                                                                                            | a client of the route reaches nothing, or another field                                       |
+| `HTTP_GET_NO_DELETE`             | HTTP                                                                                                                                                            | a procedure that no longer has its default `GET`                                                                                                                               | its client is answered 405                                                                    |
+| `HTTP_ROUTE_SHADOWED`            | HTTP                                                                                                                                                            | a new route that takes a path an earlier one answered                                                                                                                          | the client is answered by another procedure                                                   |
+| `PROTO_SKIPPED`                  | warning                                                                                                                                                         | buf's comparison not run, because one side has no `.proto` beadc can compile                                                                                                   | a check not run is said                                                                       |
+| `AGAINST_BLUEPRINT`              | warning                                                                                                                                                         | an earlier folder whose blueprint is missing, or differs from what its `.proto` gives                                                                                          | Bead's rules read the blueprint and buf's read the `.proto`                                   |
+| `WAIVER_UNUSED`                  | warning                                                                                                                                                         | an `--except` that waived nothing                                                                                                                                              | it is a typo, or a change a release already has                                               |
 
 Additions break nothing: a service, a procedure, a failure, a reservation, a deprecation, a description, or
 a request that comes to notify.

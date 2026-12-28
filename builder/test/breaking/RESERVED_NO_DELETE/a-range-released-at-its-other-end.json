@@ -4,8 +4,8 @@
       "op": "add",
       "path": "/services/0/reserved/procedureIds/-",
       "value": {
-        "first": 20,
-        "last": 22
+        "first": 30,
+        "last": 32
       }
     }
   ],
@@ -14,21 +14,21 @@
       "op": "add",
       "path": "/services/0/reserved/procedureIds/-",
       "value": {
-        "first": 21,
-        "last": 22
+        "first": 31,
+        "last": 32
       }
     },
     {
       "op": "replace",
       "path": "/services/0/serviceRevision",
-      "value": 3
+      "value": 4
     }
   ],
   "findings": [
     {
       "rule": "RESERVED_NO_DELETE",
       "pointer": "/services/0/reserved/procedureIds",
-      "subject": "service:1/procedure:20-22"
+      "subject": "service:1/procedure:30-32"
     }
   ]
 }

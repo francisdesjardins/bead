@@ -743,6 +743,7 @@ export const PARTS = Object.freeze([
       'Transfers under credit',
       "A connection's session",
       "A request's credential, resolved to its call's session",
+      "A connection authenticated by an access token, at its first call, before its end and after a refusal. Its server takes the verifier's claims and audiences, and keeps the token out of its trace.",
       "A `JWT`'s verification, its keys and its key set",
       "A credential's session, its end, and an `ELSEWHERE`'s verifier",
       "The client's credential, its withdrawal, and a call failed before it goes",
@@ -768,8 +769,8 @@ export const PARTS = Object.freeze([
         sides: ['TypeScript', 'C#'],
         ahead: [],
         says: [
-          "The routers, the services, sessions and JWTs, a payload's rules, subscriptions, transfers, relays, debugging and metrics",
-          "Les routeurs, les services, les sessions et les JWT, les règles d'une charge, les abonnements, les transferts, les relais, le débogage et les métriques",
+          "The routers, the services, sessions and access tokens, a payload's rules, subscriptions, transfers, relays, debugging and metrics",
+          "Les routeurs, les services, les sessions et les jetons d\'accès, les règles d'une charge, les abonnements, les transferts, les relais, le débogage et les métriques",
         ],
       },
       {
@@ -873,7 +874,7 @@ export const OFF_THE_PAGE = Object.freeze([
   'A client certificate and the authorities trusted over WebSocket (`tls`)',
   'A client certificate and the authorities trusted over HTTP (`tls`)',
   "A server's tell of each refusal it judges of its own, and a client naming the one it reads",
-  "An access a server refuses, told: its stage, its code, its reason, what was called, the connection and the request's address and port, never the credential",
+  "An access a server refuses, told: its stage, its code, its reason, the name of the hook that refused it, what was called, the connection and the request's address and port, never the credential",
   "A request's field values in visible ASCII, spaces and tabs, none at either end of a value, 400 unmarked or a stream reset otherwise",
   "A request's target in visible ASCII, its path's percent-decoding holding no NUL, 400 unmarked or a stream reset otherwise",
   'CORS over HTTP, to the origins a server names: its preflight, and every answer once the origin is judged naming it and exposing every field',

@@ -1,3 +1,4 @@
+import { authenticationOf } from '../../envelope/authenticate';
 import { lineOf } from './core-fixtures';
 import { createHmac } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -22,6 +23,8 @@ import type { ITransportMessage } from '../../transport/types';
 import { bytesOf, readEnvelope } from '../../envelope/envelope';
 import { headerBytesOf } from '../../envelope/header';
 import { createPayloadPlacement } from '../payload-placement';
+import { requestOf as describeRequest } from '../../service/descriptors';
+import { createServiceServer } from '../../service/server';
 import { connectionSessionOf } from '../../credentials/call-session';
 import { toSessionToken } from '../../envelope/identifiers';
 import { createServiceManager, filterDebug } from '../../service/service-manager';
@@ -3358,13 +3361,295 @@ test.describe('createRouterServer, credentials', () => {
     ]);
   });
 
+  test("ends an authentication's subscriptions at a sooner end whose timer its clock refuses (spec 13.13.3)", async () => {
+    const clock = createTestClock(NOW);
+    const schedule = clock.setTimeout;
+    const sooner = 60_000;
+    clock.setTimeout = (callback, delay) => {
+      if (delay === sooner) {
+        throw new Error('the clock refuses the sooner end');
+      }
+
+      return schedule(callback, delay);
+    };
+    const { deliver, sent, transport } = createScriptedTransport({ clock });
+    const authenticate = { ...echo, procedureId: 1, procedureName: 'authenticate', serviceId: 0 };
+    using router = createRouterServer(transport, {
+      clock,
+      credentials: {
+        audiences: [AUDIENCE],
+        verifyAccessToken: (token) => {
+          return Promise.resolve({
+            aud: AUDIENCE,
+            exp: NOW / 1_000 + (token === 'initial' ? 600 : sooner / 1_000),
+            iss: ISSUER,
+            sub: 'ada',
+          });
+        },
+      },
+    });
+    const newsResolver = createServiceManager(router).getNotificationResolver(news, {
+      serializer: answering,
+    })((_request, response) => {
+      return response('ok');
+    });
+
+    deliver(first, requestOf(1, { payload: authenticationOf('initial'), procedure: authenticate }));
+    await expect
+      .poll(() => {
+        return answersOf(sent).at(-1)?.slice(0, 3);
+      })
+      .toEqual([first, 'result', 1]);
+    deliver(first, subscribingOf(3));
+    await expect
+      .poll(() => {
+        return answersOf(sent).at(-1);
+      })
+      .toEqual([first, 'result', 3, 'ok']);
+
+    deliver(first, requestOf(5, { payload: authenticationOf('shorter'), procedure: authenticate }));
+    await expect
+      .poll(() => {
+        return answersOf(sent).filter((answer) => {
+          return answer[1] === 'failure';
+        });
+      })
+      .toEqual([[first, 'failure', 3, ProtocolCode.SESSION_REQUIRED]]);
+    expect(router.gauges().counts['authenticatedSessions']).toBe(0);
+    const answered = sent.length;
+    await newsResolver.notify('later');
+    expect(sent).toHaveLength(answered);
+  });
+
+  test("counts the sessions its connections authenticated, apart from those a call's own credential opened", async () => {
+    const clock = createTestClock(NOW);
+    const { carry, deliver, sent, transport } = createScriptedTransport({ clock });
+    const authenticate = { ...echo, procedureId: 1, procedureName: 'authenticate', serviceId: 0 };
+    using router = createRouterServer(transport, {
+      clock,
+      credentials: {
+        audiences: [AUDIENCE],
+        verify: (carried) => {
+          return Promise.resolve({ data: { sub: carried }, end: NOW + 300_000, id: carried });
+        },
+        verifyAccessToken: (token) => {
+          return Promise.resolve({
+            aud: AUDIENCE,
+            exp: NOW / 1_000 + 600,
+            iss: ISSUER,
+            ...(token === 'sid' ? { sid: 'one' } : {}),
+            sub: 'ada',
+          });
+        },
+      },
+    });
+    const notification = createServiceManager(router).getNotificationResolver(news, {
+      serializer: answering,
+    })((_request, response) => {
+      return response('ok');
+    });
+    deliver(first, requestOf(1, { payload: authenticationOf('sid'), procedure: authenticate }));
+    deliver(second, requestOf(1, { payload: authenticationOf('sub'), procedure: authenticate }));
+    await expect
+      .poll(() => {
+        return router.gauges().counts['authenticatedSessions'];
+      })
+      .toBe(2);
+    deliver(first, subscribingOf(3));
+    carry(first, { credential: 'ada', envelope: subscribingOf(5, { credential: ELSEWHERE }) });
+    await expect
+      .poll(() => {
+        return answersOf(sent).filter((answer) => {
+          return answer[3] === 'ok';
+        });
+      })
+      .toEqual([
+        [first, 'result', 3, 'ok'],
+        [first, 'result', 5, 'ok'],
+      ]);
+    expect(router.gauges().counts).toMatchObject({
+      authenticatedSessions: 2,
+      credentialSessions: 1,
+      timedCredentialSessions: 1,
+    });
+
+    await router.endSession({ issuer: ISSUER, sub: 'ada' });
+    expect(router.gauges().counts).toMatchObject({
+      authenticatedSessions: 0,
+      credentialSessions: 1,
+      timedCredentialSessions: 1,
+    });
+    expect(answersOf(sent)).toContainEqual([first, 'failure', 3, ProtocolCode.SESSION_REQUIRED]);
+    await notification.notify('still subscribed');
+    expect(answersOf(sent).at(-1)).toEqual([
+      first,
+      EnvelopeKind.NOTIFICATION,
+      5,
+      'still subscribed',
+    ]);
+    await router.endSession({ id: 'ada' });
+    expect(answersOf(sent).at(-1)).toEqual([first, 'failure', 5, ProtocolCode.SESSION_REQUIRED]);
+    expect(router.gauges().counts).toMatchObject({
+      authenticatedSessions: 0,
+      credentialSessions: 0,
+      timedCredentialSessions: 0,
+    });
+  });
+
+  test("keeps an application's own session to the later end, whatever identifier it gives (spec 13.10)", async () => {
+    for (const identifier of [{ id: 'ada' }, { issuer: ISSUER, sub: 'ada' }]) {
+      const clock = createTestClock(NOW);
+      const { deliver, sent, transport } = createScriptedTransport({ clock });
+      using router = createRouterServer(transport, {
+        clock,
+        sessionOf: ({ header }) => {
+          return { data: undefined, end: NOW + (header.callId === 3 ? 10_000 : 5_000), identifier };
+        },
+      });
+      const services = createServiceManager(router);
+      const other = { ...news, procedureId: 7, procedureName: 'other' };
+      for (const [callId, procedure] of [
+        [1, news],
+        [3, other],
+      ] as const) {
+        services.getNotificationResolver(procedure, { serializer: answering })(
+          (_request, response) => {
+            return response('registered');
+          }
+        );
+        deliver(first, subscribingOf(callId, { procedure }));
+        await expect
+          .poll(() => {
+            return answersOf(sent).at(-1);
+          })
+          .toEqual([first, 'result', callId, 'registered']);
+      }
+
+      await clock.tickAsync(9_999);
+      expect(sent).toHaveLength(2);
+      await clock.tickAsync(1);
+      expect(answersOf(sent).slice(2)).toEqual(
+        expect.arrayContaining([
+          [first, 'failure', 1, ProtocolCode.SESSION_REQUIRED],
+          [first, 'failure', 3, ProtocolCode.SESSION_REQUIRED],
+        ])
+      );
+      await clock.tickAsync(4_000);
+      expect(sent).toHaveLength(4);
+    }
+  });
+
+  test('gives a Bearer credential to verifyAccessToken and any other to verify, and no payload to verify (spec 13.11)', async () => {
+    for (const hasAccessVerifier of [true, false]) {
+      const clock = createTestClock(NOW);
+      const { carry, deliver, sent, transport } = createScriptedTransport({ clock });
+      const checked: string[] = [];
+      const authenticate = { ...echo, procedureId: 1, procedureName: 'authenticate', serviceId: 0 };
+      using router = createRouterServer(transport, {
+        clock,
+        credentials: {
+          audiences: [AUDIENCE],
+          verify: (carried) => {
+            checked.push('elsewhere ' + carried);
+
+            return Promise.resolve({ id: 'ada' });
+          },
+          verifyAccessToken: hasAccessVerifier
+            ? (token) => {
+                checked.push('access ' + token);
+
+                return Promise.resolve({
+                  aud: AUDIENCE,
+                  exp: NOW / 1_000 + 600,
+                  iss: ISSUER,
+                  sub: 'ada',
+                });
+              }
+            : undefined,
+        },
+      });
+      createServiceManager(router).getRequestResolver(echo, { serializer: answering })(
+        (request, response) => {
+          return response(request.payload);
+        }
+      );
+
+      for (const [callId, credential] of [
+        [1, 'bEaReR here'],
+        [3, 'Interop other'],
+      ] as const) {
+        carry(first, {
+          credential,
+          envelope: requestOf(callId, { credential: ELSEWHERE, payload: text.encode('body') }),
+        });
+        await expect
+          .poll(() => {
+            return answersOf(sent).at(-1);
+          })
+          .toEqual([first, 'result', callId, 'body']);
+      }
+      if (!hasAccessVerifier) {
+        deliver(
+          first,
+          requestOf(5, { payload: authenticationOf('in-body'), procedure: authenticate })
+        );
+        await expect
+          .poll(() => {
+            return answersOf(sent).at(-1);
+          })
+          .toEqual([first, 'failure', 5, ProtocolCode.SERVICE_UNKNOWN]);
+      }
+      expect(checked).toEqual([
+        hasAccessVerifier ? 'access here' : 'elsewhere bEaReR here',
+        'elsewhere Interop other',
+      ]);
+    }
+  });
+
+  test('answers ACCESS_DENIED where a resolver gives SESSION_REQUIRED to a call that presented a credential (spec 9.2)', async () => {
+    const { deliver, sent, transport } = createScriptedTransport();
+    using router = createRouterServer(transport, {
+      sessionOf: () => {
+        return { data: 'leg A' };
+      },
+    });
+    const raw = { ...echo, procedureId: 6, procedureName: 'raw' };
+    const refusal = { ...SERVER_FAILURES.sessionRequired, detail: 'sign in first' };
+    createServiceManager(router).getRequestResolver(echo, { serializer: answering })(
+      (_request, response) => {
+        return response(null, refusal);
+      }
+    );
+    router.registerResolver(
+      Object.assign((request: IRequestResolverProps<Handle>) => {
+        return router.respond({ failure: refusal }, request);
+      }, raw)
+    );
+
+    for (const [callId, code, procedure, credential] of [
+      [1, ProtocolCode.SESSION_REQUIRED, echo, undefined],
+      [3, ProtocolCode.ACCESS_DENIED, echo, OPAQUE],
+      [5, ProtocolCode.ACCESS_DENIED, raw, OPAQUE],
+    ] as const) {
+      deliver(
+        first,
+        requestOf(callId, { ...(credential === undefined ? {} : { credential }), procedure })
+      );
+      await expect
+        .poll(() => {
+          return failuresOf(sent).at(-1);
+        })
+        .toEqual([callId, code, 'sign in first']);
+    }
+  });
+
   test("answers an admission's SESSION_REQUIRED to a call that presented a credential ACCESS_DENIED, and to one that presented none SESSION_REQUIRED", async () => {
     const clock = createTestClock(NOW);
     const { carry, deliver, sent, transport } = createScriptedTransport({ clock });
     using router = createRouterServer(transport, {
       clock,
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keys: [KEY],
         verify: () => {
           return Promise.resolve({ id: 'ada' });
@@ -3728,7 +4013,7 @@ test.describe('createRouterServer, credentials', () => {
     for (const credentials of [{ keys: [key] }, { keySet }]) {
       expect(() => {
         return createRouterServer(transport, {
-          credentials: { ...credentials, audience: 'https://bead.example' },
+          credentials: { ...credentials, audiences: ['https://bead.example'] },
           limits,
         });
       }).toThrow(/limits do not hold together/);
@@ -3737,7 +4022,7 @@ test.describe('createRouterServer, credentials', () => {
     expect(() => {
       return createRouterServer(transport, {
         credentials: {
-          audience: 'https://bead.example',
+          audiences: ['https://bead.example'],
           keys: [{ ...key, jwk: { k: 'A'.repeat(42), kty: 'oct' } }],
         },
       });
@@ -3780,7 +4065,7 @@ test.describe('createRouterServer, credentials', () => {
 
     expect(() => {
       return createRouterServer(transport, {
-        credentials: { audience: 'https://bead.example', keySet: { ask, issuers: [] } },
+        credentials: { audiences: ['https://bead.example'], keySet: { ask, issuers: [] } },
       });
     }).toThrow(ProgrammerError);
 
@@ -3879,7 +4164,7 @@ test.describe('createRouterServer, credentials', () => {
         session: {
           data: { name: 'ada' },
           end,
-          identifier: { id: 'ada', scheme: CredentialScheme.ELSEWHERE },
+          identifier: { id: 'ada' },
         },
       },
     ]);
@@ -3940,9 +4225,9 @@ test.describe('createRouterServer, credentials', () => {
       },
     });
     await notification.notify('to all');
-    await router.endSession({ id: 'bob', scheme: CredentialScheme.ELSEWHERE });
+    await router.endSession({ id: 'bob' });
     // none keeps it now: it ends nothing
-    await router.endSession({ id: 'bob', scheme: CredentialScheme.ELSEWHERE });
+    await router.endSession({ id: 'bob' });
 
     expect(answersOf(sent)).toEqual([
       [first, EnvelopeKind.NOTIFICATION, 3, 'to ada'],
@@ -3957,7 +4242,7 @@ test.describe('createRouterServer, credentials', () => {
       })
     ).toEqual([
       [1, undefined],
-      [3, { id: 'ada', scheme: CredentialScheme.ELSEWHERE }],
+      [3, { id: 'ada' }],
     ]);
   });
 
@@ -3968,7 +4253,7 @@ test.describe('createRouterServer, credentials', () => {
     const credential = { scheme: CredentialScheme.JWT, token: jwtOf(NOW / 1_000 + 60) } as const;
     using server = createRouterServer(pipe.server, {
       clock,
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     using client = createRouterClient(pipe.client, { clock, credential });
     const serverServices = createServiceManager(server);
@@ -4092,7 +4377,7 @@ test.describe('createRouterServer, credentials', () => {
     const { deliver, sent, transport } = createScriptedTransport({ clock });
     using router = createRouterServer(transport, {
       clock,
-      credentials: { audience: AUDIENCE, keySet },
+      credentials: { audiences: [AUDIENCE], keySet },
     });
     const errors = recordErrors(router);
     const presenting = {
@@ -4138,7 +4423,7 @@ test.describe('createRouterServer, credentials', () => {
     const { deliver, sent, transport } = createScriptedTransport({ clock });
     const router = createRouterServer(transport, {
       clock,
-      credentials: { audience: AUDIENCE, keySet },
+      credentials: { audiences: [AUDIENCE], keySet },
     });
     const errors = recordErrors(router);
     // a router left live, given the same call: once it answered, the disposed one had its key and
@@ -4147,7 +4432,7 @@ test.describe('createRouterServer, credentials', () => {
     const live = createScriptedTransport({ clock: liveClock });
     using liveRouter = createRouterServer(live.transport, {
       clock: liveClock,
-      credentials: { audience: AUDIENCE, keySet },
+      credentials: { audiences: [AUDIENCE], keySet },
     });
     const request = requestOf(1, {
       credential: {
@@ -4197,7 +4482,7 @@ test.describe('createRouterServer, credentials', () => {
     const credential = { scheme: CredentialScheme.JWT, token: jwtOf(NOW / 1_000 + 3_600) } as const;
     using server = createRouterServer(pipe.server, {
       clock,
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     using client = createRouterClient(pipe.client, { clock, credential });
     const errors = recordErrors(server);
@@ -4259,7 +4544,7 @@ test.describe('createRouterServer, credentials', () => {
     } as const;
     using server = createRouterServer(pipe.server, {
       clock,
-      credentials: { audience: AUDIENCE, keySet: { ...keySet, maximumWaitingCalls: 1 } },
+      credentials: { audiences: [AUDIENCE], keySet: { ...keySet, maximumWaitingCalls: 1 } },
     });
     using client = createRouterClient(pipe.client, { clock, credential });
     const errors = recordErrors(server);
@@ -4340,7 +4625,7 @@ test.describe('createRouterServer, credentials', () => {
     using router = createRouterServer(transport, {
       clock,
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keys: [KEY, { ...KEY, issuer: otherIssuer }],
         verify: (carried) => {
           return Promise.resolve({ data: carried, id: carried });
@@ -4409,8 +4694,8 @@ test.describe('createRouterServer, credentials', () => {
           return Number(a) - Number(b);
         })
     ).toEqual([
-      [first, 5, { issuer: otherIssuer, scheme: CredentialScheme.JWT, sub: 'grace' }],
-      [first, 7, { id: ISSUER, scheme: CredentialScheme.ELSEWHERE }],
+      [first, 5, { issuer: otherIssuer, sub: 'grace' }],
+      [first, 7, { id: ISSUER }],
     ]);
 
     // ending refuses no credential: one that still holds opens its session anew
@@ -4441,7 +4726,7 @@ test.describe('createRouterServer, credentials', () => {
     const { deliver, sent, transport } = createScriptedTransport({ clock });
     using router = createRouterServer(transport, {
       clock,
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     const errors = recordErrors(router);
     const subscribing = subscribingOf(1);
@@ -4480,8 +4765,8 @@ test.describe('createRouterServer, credentials', () => {
 test.describe('createRouterServer, the session a filter reads', () => {
   const MINUTE = 60_000;
   const ELSEWHERE = Object.freeze({ scheme: CredentialScheme.ELSEWHERE });
-  const GRACE = Object.freeze({ issuer: ISSUER, scheme: CredentialScheme.JWT, sub: 'grace' });
-  const ADA = Object.freeze({ id: 'ada', scheme: CredentialScheme.ELSEWHERE });
+  const GRACE = Object.freeze({ issuer: ISSUER, sub: 'grace' });
+  const ADA = Object.freeze({ id: 'ada' });
   const DESTINATION = 'https://device.example';
   const LATE_KID = 'set-2';
   const LATE_KEY: IJwtSetKey = { ...SET_KEY, jwk: { ...SET_KEY.jwk, kid: LATE_KID } };
@@ -4542,7 +4827,7 @@ test.describe('createRouterServer, the session a filter reads', () => {
     const router = createRouterServer(scripted.transport, {
       clock,
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keys: [KEY],
         keySet,
         verify: (carried) => {
@@ -5165,7 +5450,7 @@ test.describe('createRouterServer, the session a filter reads', () => {
   test('reads a session given to subscribe that its router did not resolve as it was given, a call it takes later giving the data', async () => {
     const { deliver, open, transport } = createScriptedTransport();
     using router = createRouterServer(transport, {
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     const handed = Promise.withResolvers<IRequestResolverProps<Handle>>();
     const end = Math.floor(Date.now() / 1_000) * 1_000 + 3_600_000;
@@ -5225,7 +5510,7 @@ test.describe('createRouterServer, the session a filter reads', () => {
   test('leaves out a role withdrawn while its token still holds, once the hook and the filter read it withdrawn', async () => {
     const { deliver, sent, transport } = createScriptedTransport();
     using router = createRouterServer(transport, {
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     const services = createServiceManager(router);
     const withdrawn = new Set<unknown>();
@@ -5408,6 +5693,37 @@ test.describe('createRouterServer, relaying', () => {
     };
   };
 
+  test("relays a destination's SESSION_REQUIRED unchanged, to a call that presented OPAQUE (spec 9.2)", async () => {
+    using relayed = createRelayed({
+      sessionOf: () => {
+        return { data: 'leg A' };
+      },
+    });
+    const { deliver, deviceRouter, sent } = relayed;
+    const signIn = { ...echo, procedureId: 6, procedureName: 'signIn' };
+    const refusal = { ...SERVER_FAILURES.sessionRequired, detail: 'sign in at the destination' };
+    createServiceManager(deviceRouter).getRequestResolver(signIn, { serializer: answering })(
+      (_request, response) => {
+        return response(null, refusal);
+      }
+    );
+
+    deliver(first, requestOf(1, { credential: OPAQUE, destinationId: 7, procedure: signIn }));
+    await expect
+      .poll(() => {
+        const answer = sent[0]?.envelope;
+
+        return answer?.kind === EnvelopeKind.FAILURE ? answer.failure : undefined;
+      })
+      .toEqual({
+        code: ProtocolCode.SESSION_REQUIRED,
+        detail: refusal.detail,
+        relays: 1,
+        scope: FailureScope.PROTOCOL,
+      });
+    expect(answersOf(sent)).toEqual([[first, 'failure', 1, ProtocolCode.SESSION_REQUIRED]]);
+  });
+
   test("relays a request to the destination it names, admitted once, and brings the answer back under its call id — a failure of the target's one relay more", async () => {
     let admissions = 0;
     using relayed = createRelayed({
@@ -5452,6 +5768,77 @@ test.describe('createRouterServer, relaying', () => {
     expect(errors).toEqual([]);
     expect(router.destinations()).toEqual([
       { destinationId: 7, isClosed: false, label: 'the device' },
+    ]);
+  });
+
+  test("a relay returns the first refusal of a destination's ordered admission with its detail", async () => {
+    const transport = createMemoryTransportServer();
+    await using deviceServer = createServer({ transport });
+    await using outbound = createMemoryTransportClient();
+    using toDevice = createRouterClient(outbound);
+    const legA = createScriptedTransport();
+    const { deliver, sent } = legA;
+    using relay = createRouterServer(legA.transport, { relay: admitting });
+    const procedure = { ...echo, procedureId: 4, procedureName: 'edit' };
+    let admitWriter = false;
+    const service = createServiceServer(
+      {
+        edit: describeRequest({
+          procedure,
+          admission: { allOf: [{ hook: 'writer' }, 'session'] },
+          request: text,
+          result: text,
+          failures: {},
+        }),
+      },
+      {
+        admissions: {
+          writer: {
+            admits: () => {
+              return admitWriter;
+            },
+            detail: 'writers alone',
+          },
+        },
+      }
+    );
+
+    service.on('edit', () => {
+      throw new Error('a refused call reached its resolver');
+    });
+    service.offer(deviceServer);
+    await transport.start();
+    await outbound.connect({ server: transport });
+    legA.open(first);
+    relay.registerDestination(toDevice, { destinationId: 7, label: 'the device' });
+
+    deliver(first, requestOf(1, { destinationId: 7, procedure }));
+    await expect
+      .poll(() => {
+        return sent.length;
+      })
+      .toBe(1);
+    admitWriter = true;
+    deliver(first, requestOf(3, { destinationId: 7, procedure }));
+    await expect
+      .poll(() => {
+        return sent.length;
+      })
+      .toBe(2);
+
+    expect(answersOf(sent)).toEqual([
+      [first, 'failure', 1, ProtocolCode.ACCESS_DENIED],
+      [first, 'failure', 3, ProtocolCode.SESSION_REQUIRED],
+    ]);
+    expect(
+      sent.map(({ envelope }) => {
+        return envelope?.kind === EnvelopeKind.FAILURE
+          ? [envelope.failure.detail, envelope.failure.relays]
+          : undefined;
+      })
+    ).toEqual([
+      ['writers alone', 1],
+      ['the call runs in no session', 1],
     ]);
   });
 
@@ -5619,7 +6006,7 @@ test.describe('createRouterServer, relaying', () => {
     const { asks, keySet } = createKeySet();
     using router = createRouterServer(legA.transport, {
       clock,
-      credentials: { audience: AUDIENCE, keySet: { ...keySet, maximumWaitingCalls: 1 } },
+      credentials: { audiences: [AUDIENCE], keySet: { ...keySet, maximumWaitingCalls: 1 } },
       relay: { ...admitting, verifies: true },
     });
     using behind = createDevice({ clock });
@@ -6198,7 +6585,7 @@ test.describe('createRouterServer, its gauges', () => {
 test.describe('createRouterServer, its paced subscriptions', () => {
   /** A server whose `news` resolver answers at once, but for `hold`, which it holds until released. */
   const createPaced = (routerOptions?: Parameters<typeof createRouterServer>[1]) => {
-    const scripted = createScriptedTransport();
+    const scripted = createScriptedTransport({ clock: routerOptions?.clock });
     const router = createRouterServer(scripted.transport, routerOptions);
     const services = createServiceManager(router);
     const errors = recordErrors(router);
@@ -6374,6 +6761,135 @@ test.describe('createRouterServer, its paced subscriptions', () => {
 
     expect(sentSince()).toEqual([[second, EnvelopeKind.NOTIFICATION, 5, 'e']]);
     expect(errors).toEqual([]);
+  });
+
+  test("ends with a connection's session what was subscribed before it authenticated, paced or in flight (spec 13.13.5)", async () => {
+    for (const by of ['sid', 'sub', 'issuer'] as const) {
+      const clock = createTestClock(NOW);
+      const paced = createPaced({
+        clock,
+        credentials: {
+          audiences: [AUDIENCE],
+          verifyAccessToken: () => {
+            return Promise.resolve({
+              aud: AUDIENCE,
+              exp: NOW / 1_000 + 600,
+              iss: ISSUER,
+              sid: 'one',
+              sub: 'ada',
+            });
+          },
+        },
+      });
+      const { deliver, release, resolver, router, sent, sentSince } = paced;
+      using _router = router;
+      deliver(first, pacedOf(1));
+      deliver(second, subscribingOf(3, { payload: text.encode('hold') }));
+      deliver(second, subscribingOf(5));
+      await expect
+        .poll(() => {
+          return answersOf(sent);
+        })
+        .toEqual([
+          [first, 'result', 1, 'ok'],
+          [second, 'result', 5, 'ok'],
+        ]);
+      sentSince();
+
+      for (const word of ['a', 'b', 'c']) {
+        await resolver.notify(word, {
+          filter: ({ connectionHandle }) => {
+            return connectionHandle === first;
+          },
+        });
+      }
+      expect(sentSince()).toEqual([[first, EnvelopeKind.NOTIFICATION, 1, 'a']]);
+      expect(router.gauges().counts).toMatchObject({
+        queuedNotifications: 2,
+        subscriptionsInFlight: 1,
+        subscriptionsWaiting: 1,
+      });
+
+      const authenticate = { ...echo, procedureId: 1, procedureName: 'authenticate', serviceId: 0 };
+      for (const connection of [first, second]) {
+        deliver(
+          connection,
+          requestOf(7, { payload: authenticationOf('ada'), procedure: authenticate })
+        );
+      }
+      await expect
+        .poll(() => {
+          return answersOf(sent).map((answer) => {
+            return answer.slice(0, 3);
+          });
+        })
+        .toEqual([
+          [first, 'result', 7],
+          [second, 'result', 7],
+        ]);
+      sentSince();
+      expect(router.gauges().counts).toMatchObject({
+        authenticatedSessions: 2,
+        queuedNotifications: 2,
+        subscriptionsInFlight: 1,
+        subscriptionsWaiting: 1,
+      });
+
+      await resolver.notify('during', {
+        filter: ({ connectionHandle, session }) => {
+          return (
+            connectionHandle === second &&
+            (session?.data as { sub?: string } | undefined)?.sub === 'ada'
+          );
+        },
+      });
+      expect(sentSince()).toEqual([[second, EnvelopeKind.NOTIFICATION, 3, 'during']]);
+      deliver(second, cancelOf(3));
+      release();
+      await expect
+        .poll(() => {
+          return router.gauges().counts['subscriptionsWaiting'];
+        })
+        .toBe(0);
+      await resolver.notify('after', {
+        filter: ({ session }) => {
+          return (session?.data as { sub?: string } | undefined)?.sub === 'ada';
+        },
+      });
+      expect(sentSince()).toEqual([[second, EnvelopeKind.NOTIFICATION, 5, 'after']]);
+      deliver(first, pacedCreditOf(1, 4));
+      await expect
+        .poll(() => {
+          return answersOf(sent);
+        })
+        .toEqual([
+          [first, EnvelopeKind.NOTIFICATION, 1, 'b'],
+          [first, EnvelopeKind.NOTIFICATION, 1, 'c'],
+          [first, EnvelopeKind.NOTIFICATION, 1, 'after'],
+        ]);
+      sentSince();
+      await clock.tickAsync(4_000);
+      expect(sentSince()).toEqual([]);
+
+      if (by === 'issuer') {
+        await router.endSessionsOf(ISSUER);
+      } else {
+        await router.endSession(
+          by === 'sid' ? { issuer: ISSUER, sid: 'one' } : { issuer: ISSUER, sub: 'ada' }
+        );
+      }
+      const ended = sentSince();
+      expect(ended).toHaveLength(2);
+      expect(ended).toEqual(
+        expect.arrayContaining([
+          [first, 'failure', 1, ProtocolCode.SESSION_REQUIRED],
+          [second, 'failure', 5, ProtocolCode.SESSION_REQUIRED],
+        ])
+      );
+      await resolver.notify('past end');
+      await clock.tickAsync(4_000);
+      expect(sentSince()).toEqual([]);
+    }
   });
 
   test('answers with the failure a call in flight whose queue goes past its bounds, and hands its place over', async () => {
@@ -7519,7 +8035,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
 
   test("tells each access it refuses, its stage, its code, its reason and what was called, with the connection and the request's address and port, never the credential", async () => {
     const { errors, send, sent, told } = createRefusing({
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     const token = 'eyJ.not.a-token';
 
@@ -7586,7 +8102,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
       const isSet = Array.isArray(audience);
       const { open, router, send, told } = createRefusing({
         clock,
-        credentials: { audience: isSet ? audience[0] : audience, keys },
+        credentials: { audiences: isSet ? audience.slice(0, 1) : [audience], keys },
         ...(isSet ? { relay: { beforeRoute: admitsAll, verifies: true } } : {}),
       });
 
@@ -7635,6 +8151,70 @@ test.describe('createRouterServer, the accesses it refuses', () => {
 
   test("tells each credential refused by the reason spec/vectors.json's credentialRefusals gives it", async () => {
     for (const { code, name, reason, scheme, situation } of VECTORS.credentialRefusals) {
+      if (situation.startsWith('authentication-')) {
+        const clock = createTestClock(NOW);
+        const procedure = { ...echo, procedureId: 1, procedureName: 'authenticate', serviceId: 0 };
+        const { router, send, sent, told } = createRefusing({
+          clock,
+          credentials: {
+            audiences: ['api'],
+            verifyAccessToken: (token) => {
+              if (situation === 'authentication-makes-none') {
+                return Promise.resolve(undefined);
+              }
+
+              return Promise.resolve({
+                aud: situation === 'authentication-other-audience' ? 'other' : 'api',
+                exp: NOW / 1_000 + (situation === 'authentication-end-come' ? 0 : 60),
+                iss: ISSUER,
+                sub: token,
+              });
+            },
+          },
+          sessionTokenOf: () => {
+            return situation === 'authentication-application-session' ? TOKEN : undefined;
+          },
+        });
+        const sendAuthentication = (callId: number, token: string) => {
+          send(requestOf(callId, { payload: authenticationOf(token), procedure }));
+        };
+
+        if (situation === 'authentication-as-another') {
+          sendAuthentication(3, 'grace');
+          await expect
+            .poll(() => {
+              return answersOf(sent).map((answer) => {
+                return answer.slice(0, 3);
+              });
+            })
+            .toEqual([[first, 'result', 3]]);
+        }
+
+        sendAuthentication(1, 'ada');
+        await expect
+          .poll(
+            () => {
+              return told.length;
+            },
+            { message: name }
+          )
+          .toBe(1);
+        expect(answersOf(sent).at(-1), name).toEqual([first, 'failure', 1, code]);
+        expect(told, name).toEqual([
+          {
+            ...FROM,
+            code,
+            connectionHandle: first,
+            procedureId: 1,
+            reason,
+            serviceId: 0,
+            stage: 'credential',
+          },
+        ]);
+        router[Symbol.dispose]();
+        continue;
+      }
+
       // * the scheme the entry names, a name or a number to come, as the C# side reads it
       const credentialScheme = typeof scheme === 'number' ? scheme : CredentialScheme[scheme];
       const clock = createTestClock(NOW);
@@ -7672,7 +8252,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
         'nothing-carried': ELSEWHERE,
         'scheme-to-come': { bytes: new Uint8Array(0), scheme: credentialScheme },
         'verifier-makes-none': ELSEWHERE,
-      }[situation];
+      }[situation as Exclude<typeof situation, `authentication-${string}`>];
 
       send(
         requestOf(1, { credential }),
@@ -7780,7 +8360,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
       },
       clock,
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keySet: { ...keySet, maximumWaitingCalls: 1 },
         verify: () => {
           return Promise.reject(new Error('the verifier fails'));
@@ -7834,7 +8414,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
     const { errors, send, sent } = createRefusing({
       clock: createTestClock(NOW),
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keys: [
           {
             algorithm: 'ES256',
@@ -8180,7 +8760,7 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
     const started = clock.Date.now();
     const router = createRouterServer(transport, {
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keys: [KEY],
         verify: (carried) => {
           const [id = '', end] = carried.split(':');
@@ -8279,7 +8859,7 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
       await settle();
 
       if (isEnded) {
-        await router.endSession({ id: 'ada', scheme: CredentialScheme.ELSEWHERE });
+        await router.endSession({ id: 'ada' });
         control.refuses = (delay) => {
           return delay === 61_000;
         };

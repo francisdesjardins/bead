@@ -792,12 +792,14 @@ field of `LEGACY_REQUIRED` presence of its message is left to the body — or it
 its encoding's media type; its 200 is its result's schema, or its `response_body`
 field's, and, for a procedure that notifies, `text/event-stream` beside it, its events' schemas in
 `x-bead-events`; its `default` is a `Problem`, its 422 a `ValidationProblem` where its request holds
-rules, and its 401 carries `WWW-Authenticate` where its admission is not `none`.
+rules; its 401 carries `WWW-Authenticate`, since a credential that does not hold is refused whatever
+its admission (section 9.2, step 6, of `spec.md`); and its 403 is a `Problem` where its admission
+holds a hook.
 
 11.6. The document's one security scheme is its definitions', `{type: http, scheme: bearer}` where
-they give none; an operation whose admission is `none` takes it optionally, `[{}, <scheme>]`, since
-a credential that comes is resolved and refused when it does not hold (section 9.2, step 6, of
-`spec.md`), and any other requires it.
+they give none; an operation whose admission holds no `session` takes it optionally,
+`[{}, <scheme>]`, since a credential that comes is resolved and refused when it does not hold
+(section 9.2, step 6, of `spec.md`), and any other requires it.
 
 11.7. A message's schema is by its full name, its fields by their JSON names in the order of their
 numbers, each the one form section 5.6 writes, which section 5.2 reads: a 32-bit integer an
@@ -837,7 +839,8 @@ where it names one, is ASCII digits naming 1 to 65,535
 ([RFC 3986 §3.2.3](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.3)). Its URL may end in a
 path, a prefix under which each route resolves as [RFC 3986
 §5.2](https://www.rfc-editor.org/rfc/rfc3986#section-5.2) resolves a reference against a base
-whose path ends in `/`, on its origin.
+whose path ends in `/`, on its origin. That path is written as section 15.40 of `spec.md` writes
+one, but `%00` is sent as given, and a `/` is added where it does not end in one.
 
 12.3. It writes each request and reads each result by section 5's mapping and the encoding of
 section 5.1, as its gateway reads and writes them. Each call presents the credential its options

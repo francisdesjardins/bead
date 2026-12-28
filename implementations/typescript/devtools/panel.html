@@ -270,6 +270,7 @@
       }
 
       #list:focus-visible,
+      .grip:focus-visible,
       #detail:focus-visible,
       [data-view]:focus-visible,
       pre:focus-visible,
@@ -512,6 +513,54 @@
         .mid {
           display: none;
         }
+      }
+
+      /* views/columns.ts writes it as the reader sizes the outcome */
+      #calls-table {
+        --fill-width: 0;
+      }
+
+      /* the outcome at the width its reader gave it, the waterfall takes the rest */
+      @container (min-width: 880.02px) {
+        #calls-table.is-filled .outcome {
+          width: var(--fill-width);
+          max-width: var(--fill-width);
+        }
+
+        #calls-table.is-filled .wide {
+          width: 100%;
+        }
+
+        #calls-table.is-filled .wf {
+          width: auto;
+          /* this fixed drawing width keeps the small glyph or data meter legible */
+          min-width: 120px;
+        }
+      }
+
+      .grip {
+        position: absolute;
+        inset: 0 0 0 auto;
+        width: var(--app-space-2);
+        cursor: col-resize;
+        touch-action: none;
+      }
+
+      .grip::after {
+        position: absolute;
+        inset: var(--app-space-1) 0 var(--app-space-1) auto;
+        /* a one-pixel hairline separates the surfaces */
+        width: 1px;
+        background: var(--app-divider);
+        content: '';
+      }
+
+      .grip:hover::after,
+      .grip.is-dragging::after {
+        inset-block: 0;
+        /* two pixels tell the grip the pointer holds */
+        width: 2px;
+        background: var(--app-accent);
       }
 
       .list-bar {
@@ -2066,12 +2115,12 @@
             <thead>
               <tr>
                 <th scope="col"><span class="status"></span></th>
-                <th scope="col">Call</th>
-                <th scope="col">Procedure</th>
-                <th scope="col" class="mid">Type</th>
-                <th scope="col" class="mid">Started</th>
-                <th scope="col" class="num">Duration</th>
-                <th scope="col">Outcome</th>
+                <th scope="col" data-column="call">Call</th>
+                <th scope="col" data-column="procedure">Procedure</th>
+                <th scope="col" class="mid" data-column="type">Type</th>
+                <th scope="col" class="mid" data-column="started">Started</th>
+                <th scope="col" class="num" data-column="duration">Duration</th>
+                <th scope="col" class="outcome" data-column="outcome" data-fills>Outcome</th>
                 <th scope="col" class="wide">Waterfall</th>
               </tr>
             </thead>
@@ -2080,11 +2129,11 @@
           <table id="envelopes-table" hidden>
             <thead>
               <tr>
-                <th scope="col">Time</th>
+                <th scope="col" data-column="time">Time</th>
                 <th scope="col"></th>
-                <th scope="col">Call</th>
-                <th scope="col">Procedure</th>
-                <th scope="col">Envelope</th>
+                <th scope="col" data-column="call">Call</th>
+                <th scope="col" data-column="procedure">Procedure</th>
+                <th scope="col" data-column="envelope" data-fills>Envelope</th>
               </tr>
             </thead>
             <tbody id="envelopes"></tbody>

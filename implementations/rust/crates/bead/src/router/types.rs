@@ -363,24 +363,24 @@ pub(crate) fn intake_limits_of(
     Ok(limits)
 }
 
-/// A credential's session's identifier (spec 13.10): its scheme and its claim.
+/// A credential's session's identifier (spec 13.10): its claim, whatever scheme gave it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum SessionIdentifier {
-    /// An `ELSEWHERE`'s verifier's `id`.
-    Elsewhere {
+    /// The `id` an `ELSEWHERE`'s verifier gives.
+    Id {
         /// Its id.
         id: String,
     },
-    /// A `JWT`'s `iss` with its `sid`.
-    JwtSid {
+    /// A token's `iss` with its `sid`, a `JWT`'s or an access token's.
+    Sid {
         /// Its issuer.
         issuer: String,
         /// Its `sid`.
         sid: String,
     },
-    /// A `JWT`'s `iss` with its `sub`.
-    JwtSub {
+    /// A token's `iss` with its `sub`, a `JWT`'s or an access token's.
+    Sub {
         /// Its issuer.
         issuer: String,
         /// Its `sub`.
@@ -394,14 +394,14 @@ impl SessionIdentifier {
     #[must_use]
     pub fn key(&self) -> String {
         let written = match self {
-            Self::Elsewhere { id } => {
-                serde_json::json!([CredentialScheme::ELSEWHERE.get(), "id", id])
+            Self::Id { id } => {
+                serde_json::json!(["id", id])
             }
-            Self::JwtSid { issuer, sid } => {
-                serde_json::json!([CredentialScheme::JWT.get(), "sid", issuer, sid])
+            Self::Sid { issuer, sid } => {
+                serde_json::json!(["sid", issuer, sid])
             }
-            Self::JwtSub { issuer, sub } => {
-                serde_json::json!([CredentialScheme::JWT.get(), "sub", issuer, sub])
+            Self::Sub { issuer, sub } => {
+                serde_json::json!(["sub", issuer, sub])
             }
         };
 
@@ -437,6 +437,68 @@ pub(crate) struct PresentedSession {
     pub(crate) own_end: Option<i64>,
     /// Its request's place in the order its router took them.
     pub(crate) number: u64,
+    /// Whether its connection authenticated with it (spec 13.13).
+    pub(crate) is_authentication: bool,
+    /// The `sub` its connection learned first, which a later token that gives none leaves.
+    pub(crate) learned_sub: Option<Arc<str>>,
+}
+
+impl PresentedSession {
+    /// The key its session is held under on its connection. ! The one its connection authenticated
+    /// is its connection's, whatever its identifier: it bounds what no call's own credential does,
+    /// whenever it was subscribed (spec 13.13).
+    pub(crate) fn key(&self) -> String {
+        if self.is_authentication {
+            String::new()
+        } else {
+            session_key_of(self.session.identifier.as_ref())
+        }
+    }
+
+    /// The issuer that names it; none for an `ELSEWHERE`'s verifier's `id`.
+    pub(crate) fn issuer(&self) -> Option<&str> {
+        match self.session.identifier.as_ref()? {
+            SessionIdentifier::Sid { issuer, .. } | SessionIdentifier::Sub { issuer, .. } => {
+                Some(issuer)
+            }
+            SessionIdentifier::Id { .. } => None,
+        }
+    }
+
+    // the `sub` it claims, whatever its identifier is made of
+    pub(crate) fn sub(&self) -> Option<&str> {
+        if self.learned_sub.is_some() {
+            return self.learned_sub.as_deref();
+        }
+
+        if let SessionIdentifier::Sub { sub, .. } = self.session.identifier.as_ref()? {
+            return Some(sub);
+        }
+
+        self.issuer()?;
+        self.session.data.as_ref()?.get("sub")?.as_str()
+    }
+
+    /// Whether `identifier` names its session: one that names a `sub` names every session of that
+    /// issuer and `sub`, whatever its `sid` (spec 13.10).
+    pub(crate) fn is_named_by(&self, identifier: &SessionIdentifier) -> bool {
+        if let SessionIdentifier::Sub { issuer, sub } = identifier
+            && self.issuer() == Some(issuer)
+            && self.sub() == Some(sub)
+        {
+            return true;
+        }
+
+        self.session.identifier.as_ref() == Some(identifier)
+    }
+
+    /// Whether two are one person's: their issuer and `sub`, or their identifier with no `sub`.
+    pub(crate) fn is_same_person(&self, other: &Self) -> bool {
+        match (self.sub(), other.sub()) {
+            (Some(sub), Some(named)) => sub == named && self.issuer() == other.issuer(),
+            _ => self.session.identifier == other.session.identifier,
+        }
+    }
 }
 
 /// The credential a call presents, among its options.
@@ -720,6 +782,9 @@ pub struct TransportMessage {
     pub data: Bytes,
     /// The credential its transport carried beside it, which an `ELSEWHERE` stands for.
     pub credential: Option<String>,
+    /// Whether its envelope holds a credential in its payload, as an authentication's request does
+    /// (spec 15.22): given to a send, never on one received.
+    pub is_credential: bool,
     /// The client's address, as its transport read it.
     pub address: Option<String>,
     /// The client's port, as its transport read it.
@@ -742,6 +807,7 @@ impl fmt::Debug for TransportMessage {
             .field("port", &self.port)
             .field("may_overtake", &self.may_overtake)
             .field("is_text", &self.is_text)
+            .field("is_credential", &self.is_credential)
             .field(
                 "credential",
                 &format_args!("{}", carried_or_none(self.credential.as_ref())),
@@ -791,6 +857,9 @@ pub struct AccessRefusal {
     pub code: u16,
     /// Why, in one word.
     pub reason: Option<String>,
+    /// At the admission's stage, the hook that refused it, by the name its procedure's contract
+    /// gives it; none for a refusal of any other admission.
+    pub hook: Option<String>,
     /// The scheme its header named.
     pub credential_scheme: Option<CredentialScheme>,
     /// Its service.

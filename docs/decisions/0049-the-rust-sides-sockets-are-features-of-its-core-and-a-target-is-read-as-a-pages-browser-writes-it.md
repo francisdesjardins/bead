@@ -8,7 +8,8 @@
   [`spec/spec.md`](../../spec/spec.md)'s 15.12 on a request's target and
   [`spec/transcoding.md`](../../spec/transcoding.md)'s 3.6, which reads it, with the cases of
   `spec/transports.json` and `spec/transcoding.json` that play it; on every side, 15.40's rule on
-  the path a transport's `pathname` writes, with the groups of `spec/vectors.json` that play it, and
+  the path a transport's `pathname` writes and a server compares, and 15.26's on the target a
+  broker's WebSocket URL writes, with the groups of `spec/vectors.json` that play them, and
   a transport client's target, read once, and its connect's refusals in one order before anything
   moves, and the host name every client holds the host it reads to and the TLS server name it gives
   that host over a dialer it owns, with the groups of `spec/vectors.json` that play it; a text
@@ -26,10 +27,8 @@
   [0033](0033-a-side-bounds-what-a-peer-holds-of-it.md)'s; the clocks
   [0011](0011-every-side-takes-its-time-from-a-clock-it-is-given.md)'s; a duration
   [0014](0014-every-place-that-takes-a-duration-is-a-row-of-one-file.md)'s. Ahead: a Rust client in
-  a page, the open row `The core in a page and in a worker`; the Rust bench's loopback layers; one
-  rule on every side for the path of a gateway caller's base URL, the open row
-  `A path in a gateway caller's base URL`; a host's IDNA reading alike on every side, the open row
-  `A host's IDNA reading`.
+  a page, the open row `The core in a page and in a worker`; the Rust bench's loopback layers; a
+  host's IDNA reading alike on every side, the open row `A host's IDNA reading`.
 
 ## Context
 
@@ -186,37 +185,68 @@ exchange that reads a target, and `/v1/books/a#b` in one of its own, beside the 
 `/v1/books/a%23b` as `a#b`. A side plays them all but those a `differs` excuses it from: the C# side
 the two of a scheme's case, and the Rust side's HTTP address and its gateway the ones of a `#`.
 
-### A pathname written as a page's browser writes it
+### A pathname written in RFC 3986's grammar
 
 A transport client's `pathname`, over HTTP and over a WebSocket, and an HTTP transport server's are
-written by one rule on every side, spec 15.40: the URL Standard's `pathname` setter, as it writes a
-special URL's path, with `|` written `%7C`. Tabs and newlines are removed, a first `/` or `\`
+written by one rule on every side, spec 15.40: as the URL Standard's `pathname` setter writes a
+special URL's path, held to RFC 3986 §3.3. Tabs and newlines are removed, a first `/` or `\`
 starts the path, every other `\` reads as `/`, and dot segments are resolved, `%2e` in any case
 among their spellings. Each code point of the path percent-encode set is percent-encoded as its
-UTF-8 octets, in upper case. Every other character is kept as given, a percent escape among them,
-so `%41` stays `%41`.
+UTF-8 octets, in upper case. `[`, `]`, `|` and a `%` that opens no escape, which the setter keeps
+and the RFC's grammar does not hold, are written `%5B`, `%5D`, `%7C` and `%25`. An escape is kept as
+given, so `%41` stays `%41`, and a path so written, written again, is itself.
 
-- **The setter is the rule.** The option is named `pathname`, as the setter is, and on a path the
-  setter is the URL Standard's own operation. What it writes is a target every Bead server takes:
-  it percent-encodes every character 15.12 refuses raw, and it never writes `\` or a dot segment.
-- **`|` is written `%7C`.** A Chromium page's fetch and WebSocket send `|` in a path as `%7C`
-  whatever the page's code writes, so a rule that kept `|` would leave a page's client unable to
-  reach a server given it. RFC 3986 §2.1 lets any octet be percent-encoded, and every page, every
-  engine and every side then send the same octets. The row `` `|` in a path`` of
-  `docs/support.md`'s "Leveled down" holds it, to lift when Chromium writes `|` as the URL Standard
-  does.
-- **Both ends run it.** A server's `pathname` goes through the same rule, and the server takes a
-  request whose target's path is the written path, octet for octet (RFC 3986 §6.2.1). A server
-  given `/bead path` serves `/bead%20path`, which a client given `bead path` reaches, and a tab
-  that a client removes is removed at its server too.
-- **One port by hand on every side.** With `|` leveled, no platform's setter is the rule, and
-  Chromium's and Node's already part on `|`. Each side ports the setter's path states beside its
-  port of the host parser: `pathnameOf` in `net/url-path.ts`, `UrlPath.PathnameOf` in
-  `Bead.Core` and `url_path::pathname_of` in `bead::internal`, none of them public. The groups
-  `pathnames` and `pathnameRefusals` of `spec/vectors.json` bind all three, each path the one
-  Node's setter writes, `|` then written `%7C`. The C# side builds its `Uri` with
+- **The setter reads the path, the RFC bounds it.** The option is named `pathname`, as the setter is,
+  and the setter settles the dot segments, the slashes and the non-ASCII text. A request's target is
+  a URI's path (RFC 9112 §3.2, RFC 9113 §8.3.1), and so is an upgrade's (RFC 6455 §3), so what the
+  setter keeps and `pchar` does not hold is percent-encoded, as RFC 3986 §2.1 lets any octet be.
+  Chromium, Firefox and WebKit send each of these escapes as given.
+- **A lone `%` is refused on the way.** nginx, Traefik, Caddy, Apache and Tomcat answer `/bead%zz` 400. Written `%25`, it goes through each of them.
+- **The brackets rest on the grammar.** Tomcat answers a raw `[` 400, and Apache's `ProxyPass` hands
+  it on as `%5B`. nginx, HAProxy, Envoy, Traefik and Caddy pass it on. A Chromium page sends `|` as
+  `%7C` whatever the page's code writes.
+- **Both ends run it.** A server given `/bead path` serves `/bead%20path`, which a client given
+  `bead path` reaches. The writer keeps an escape as given, so a proxy or a listener that compares
+  the text finds the spelling its application chose.
+- **A server compares octets.** Were the target normalized before it is compared, a server at `/bead`
+  would answer `/b%65ad`, past an HAProxy or an Envoy that keeps `/bead` by its text. RFC 9110 §4.2.3
+  holds the two URIs equivalent, and requires no method of comparing them. A gateway reads its path
+  raw too (`spec/transcoding.md` 3.6).
+- **A path in normal form goes through a proxy that normalizes.** RFC 9110 §4.2.3 lets any component
+  on the way normalize a path, and Traefik, Apache, Envoy under its `normalize_path` and nginx as it
+  strips a prefix do. A server at `bead%41%7c` is 404 behind them, which ask it `/beadA%7C` or
+  `/beadA%7c`, and one at `beadA%7C` is reached (RFC 3986 §6.2.2.1, §6.2.2.2). What the writer
+  escapes itself is in that form, so this concerns an escape the application types.
+- **A raw form is not corrected.** A target whose path holds a raw `[`, `]` or `|`, or a lone `%`,
+  is answered 404 `path-unknown` by a server whose `pathname` holds the same character. RFC 9112 §3.2
+  asks a recipient not to autocorrect a target, which may be crafted to pass a filter on the way.
+- **nginx loses the brackets where it rewrites a path.** A `location` that strips a prefix with
+  `proxy_pass http://up/`, or a `rewrite … break`, decodes the path and writes it again with raw
+  brackets, so `bead[path]` and `bead%5Bpath%5D` are 404 behind it. A `proxy_pass` with no URI hands
+  the path on as it came, and a `pathname` without brackets is reached either way.
+- **The escape of a reserved character is lost behind two proxies.** nginx as it rewrites a path, and
+  Apache's `ProxyPass` on any path, but under `nocanon`, write `%27` as `'`, and decode the escapes
+  of the other sub-delimiters, of `:` and of `@`. RFC 3986 §2.2 holds such a character and its escape
+  apart, so a `pathname` that spells one so is 404 there, and `bead'x` is reached. `%2F` is lost there
+  too: nginx writes it `/`, and Apache answers it 404 itself, under `nocanon` as well.
+- **One port by hand on every side.** No platform's setter is the rule. Each side ports the setter's
+  path states beside its port of the host parser: `pathnameOf` in `net/url-path.ts`,
+  `UrlPath.PathnameOf` in `Bead.Core` and `url_path::pathname_of` in `bead::internal`, none of them
+  public. The groups `pathnames` and `pathnameRefusals` of `spec/vectors.json` bind all three. The C#
+  side builds its `Uri` with
   `DangerousDisablePathAndQueryCanonicalization`, so that `HttpClient` and `ClientWebSocket` send
   the written path as it is.
+- **A broker's target is written by the same rule**, spec 15.26, by `brokerTargetOf`,
+  `UrlPath.BrokerTargetOf` and `url_path::broker_target_of`, from the URL's text past its authority.
+  Its path is 15.40's, `%00` allowed, since a broker is no Bead server. Its query percent-encodes the
+  URL Standard's special-query set, the one a `ws` URL takes, and what RFC 3986 §3.4 leaves out. An
+  escape is kept as given, since a broker or its gateway may sign or compare the text. The C# side
+  reads the text its `Uri` was built of, `OriginalString`, where `AbsoluteUri` decodes `%41`. The
+  TypeScript side writes the target on the upgrade itself, since `ws` leaves out a `?` with nothing
+  after it, which RFC 3986 §6.2.3 keeps apart. Mosquitto, EMQX, RabbitMQ and NanoMQ link at
+  `/mqtt?` as at `/mqtt`. HiveMQ CE compares the whole target, so it takes no query, not even an
+  empty one. The group `brokerTargets` binds all three. `'` in a query and the dot segments of a path are
+  written as a page's browser writes them, a row of the matrix's "Leveled down".
 - **`%00` is judged on the written path.** Every Bead server refuses a path whose percent-decoding
   holds NUL (spec 15.12), and the written path is what goes on the wire. A `pathname` whose written
   path holds `%00` is refused in the words `the pathname "<escaped>" writes a path that holds %00,
@@ -231,8 +261,9 @@ so `%41` stays `%41`.
 Two differences stay, each a row of the matrix. The Rust side refuses at its connect a path past
 65,534 octets, `http::Uri`'s bound, which no Bead server's head takes anyway. A TypeScript or C#
 string may hold a lone surrogate, which a Rust `str` cannot, and both write it as U+FFFD's octets.
-The path of a gateway caller's base URL is outside this rule: the open row
-`A path in a gateway caller's base URL` holds it, and a broker's request target keeps its own row.
+A gateway caller writes the path of its base URL by this rule (transcoding 12.2). Its final slashes
+are kept and one is added where there is none, since a route resolves against that path. A `%00` is
+sent as given, for the gateway to refuse.
 
 ### A connect's target, read once, in one order
 
@@ -475,8 +506,13 @@ side's `fetchInOrder` and the C# side's `InOrder` keep theirs; the transport ord
   sends `<`, `{` or `#` raw in a path, or `"` in a query, is answered 400; nothing a browser writes
   is.
 - **A client and its server write a `pathname` alike on every side**, so a client reaches a server
-  given the same string however it is written. A `pathname` whose written path holds `%00` is
-  refused by a client at its connect and by a server as it is built.
+  given the same string however it is written, and through a proxy that normalizes the path where
+  the escapes that string holds are in normal form. A
+  `pathname` that holds a bracket is not reached behind an nginx that rewrites the path. A
+  `pathname` whose written path holds `%00` is refused by a client at its connect and by a server as
+  it is built.
+- **An application that compares a target's text sees the written form**: a `connection` listener of
+  the TypeScript WebSocket server reads its request's `url` as the client wrote it.
 - **No application sees a `#` in a target**: every side refuses it, but the Rust side's HTTP
   address and its gateway, which serve the target cut at it, its application never seeing what
   followed.
@@ -490,16 +526,15 @@ side's `fetchInOrder` and the C# side's `InOrder` keep theirs; the transport ord
   no socket among them.
 - **Ahead**: a Rust client in a page, over the page's `WebSocket` and `fetch`, with the open row
   `The core in a page and in a worker`; the Rust bench's loopback layers, beside the in-memory one;
-  one rule on every side for the path of a gateway caller's base URL, by a round of its own, with
-  the open row `A path in a gateway caller's base URL`; a host's IDNA reading alike on every side,
-  with the open row `A host's IDNA reading`; a host's final dot left out of the TLS
-  server name of the TypeScript HTTP client and caller in Node, with the open row
+  a host's IDNA reading alike on every side, with the open row `A host's IDNA reading`; a host's
+  final dot left out of the TLS server name of the TypeScript HTTP client and caller in Node, with
+  the open row
   `A host's final dot in the TLS server name of the TypeScript HTTP client and caller in Node`.
 
 **Its gates**: the cases over HTTP and over WebSocket of `spec/transports.json` and their places of
-`spec/durations.json`, and the groups `pathnames`, `pathnameRefusals`, `connectTargets`, the
+`spec/durations.json`, and the groups `pathnames`, `pathnameRefusals`, `brokerTargets`, `connectTargets`, the
 `tlsServerName` member of `connectTargets` among them, and `connectTargetRefusals` of
-`spec/vectors.json`, played by every side; the twins of 15.10, 15.12, 15.15 and 15.40, and those of
+`spec/vectors.json`, played by every side; the twins of 15.10, 15.12, 15.15, 15.26's target and 15.40, and those of
 13.4's TLS server name; the fuzz targets
 `http-fields` and `ws-handshake`; the interop both ways; the core's lib linted under each feature.
 
@@ -511,7 +546,7 @@ pings before that point (spec 15.3).
 ## The Tenth Man
 
 The decision met the Tenth Man ([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)) in
-thirteen rounds, each at xhigh effort. Their objections, each with the answer that holds:
+fifteen rounds, each at xhigh effort. Their objections, each with the answer that holds:
 
 ### On the sockets and a target's reading
 
@@ -653,7 +688,7 @@ accepted.
 | D2. Five misreadings of a hand port pass all 51 entries: TAB, LF and CR removed late, `...` read as `..`, `%2e.` and a lone `%2e` not read as dots, `..` kept above the root.                                                                                                                                                       | Accepted. `pathnames` gains `a/.\t./b` → `/b`, `a/%2\te/b` → `/a/b`, `a/.../b` → `/a/.../b`, `a/%2e./b` → `/b`, `a/%2e/b` → `/a/b`, `../b` → `/b` and `/..` → `/`. 15.40 states that a `..` above the root is dropped and that a final dot segment leaves a `/`. The spec stage runs the mutant pass over the final table before freezing it. On the revised table each misreading fails at least one entry, and so do a raw `\|` and NUL judged on the given text (the mutant pass).                                                                                                                                                                                                                                                                                                                                                                                                  |
 | D3. 15.40 judges the written path, while the CHANGELOG and the words judge the pathname given, and `"\u0000/.."` writes `/`. No vector tells the readings apart.                                                                                                                                                                    | Accepted. The written path is judged, as 15.40's reason has it: what a server refuses is what goes on the wire. `"\u0000/.."` → `/` and `"a/%00/.."` → `/a/` join `pathnames`. 15.40, the names table, the words and the CHANGELOG say "whose path holds `%00`".                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | D4. A connect refused before any socket ends `closed` on TypeScript, stays `Uninitialized` on C#, and ends `Closed` on Rust. The design copied each side's placement and asserted "ends closed", which fails on C#.                                                                                                                 | Accepted. On every side, the host's refusal and the pathname's come before anything moves: the state, the security and the target a reconnection replays stay as they were, as the C# side documents on `Connect` and as every side already does for a timeout. The order is the host, then the path. TypeScript refuses both in `assertConnect`, Rust in `start_connect` before its lock, C# beside its host's, before its lock, not in the WebSocket's `UriOf`, which runs in the attempt. Spec 13.4 and 15.40 say so, and record 0054 too. The twins of the `%00` refusal and of the host's refusal assert Uninitialized and not secure. TypeScript's and Rust's host refusals move, a breaking change the CHANGELOG names.                                                                                                                                                         |
-| D5. The C# caller still canonicalizes its base URL's path (`/api%41\|x/./b/` gives `/apiA%7Cx/b/Echo`), the T3 split one component over, with no row.                                                                                                                                                                               | Accepted. An open row of `docs/support.md`, `A path in a gateway caller's base URL`, states it; the callers stay outside this change. A broker's request target, whose C# MQTT 5 adapter writes `uri.AbsoluteUri`, is the open row `A broker's WebSocket request target holding a character outside RFC 3986's grammar, or a percent-escape of an unreserved character`, which a later round settles.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| D5. The C# caller still canonicalizes its base URL's path (`/api%41\|x/./b/` gives `/apiA%7Cx/b/Echo`), the T3 split one component over, with no row.                                                                                                                                                                               | Accepted. The callers stay outside this change. A later round has every caller write the path as spec 15.40 does (transcoding 12.2). A broker's request target, whose C# MQTT 5 adapter writes `uri.AbsoluteUri`, is the open row `A broker's WebSocket request target holding a character outside RFC 3986's grammar, or a percent-escape of an unreserved character`, which a later round settles.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | D6. The words say "holds NUL" of `bead%00path`, which holds `%00`, and "no server" of what only Bead's servers refuse.                                                                                                                                                                                                              | Accepted. The words are `the pathname "<escaped>" writes a path that holds %00, which no Bead server takes`, byte for byte on every side.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | D7. The rationale's example against a 0.18.2 slice fails: `a/../bead path` is `/bead%20path` on TypeScript, C# and the setter alike.                                                                                                                                                                                                | Accepted. The case rests on `bead path `: `/bead%20path` on TypeScript and C# as the round found them, `/bead%20path%20` by the setter, so no Rust target of a slice first matches both. The conclusion, the rule shipped whole, stands. Revises round 1 (the rationale's slice example).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | D8. The twins of a refused connect prove "no socket" by waiting 1 s, where a side can watch its own `fetch`, constructor or handler, as the host's twin watches its resolver.                                                                                                                                                       | Accepted. TypeScript's twins spy on `fetch` and on the `WebSocket` constructor, C#'s on `Handler`, and Rust's WebSocket twin on its credential provider, each read once the refusal settles. The state assertion proves that no attempt is left to dial later. Rust HTTP watches the live tasks of a runtime of its own, and keeps its listener for the twins that dial it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -677,6 +712,53 @@ which keeps `\` and dot segments that `fetch` never sends; refusing every litera
 §3.3, which refuses `[`, `]` and `\`, which every server takes; the `url` crate on the Rust side,
 which keeps `|`; a slice on the Rust side first, whose targets the whole rule would move again;
 and the callers' and brokers' URL paths, which take a base URL and not this option.
+
+### On a request target held to RFC 3986's grammar
+
+Nine objections, each checked against a probe run again or the code before it was answered: eight
+accepted, one in part, none refused. D1 to D9 are this round's own.
+
+| Objection                                                                                                                                                                                                                                    | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1. nginx writes `[` and `]` raw as it strips a prefix, so a client and a server that both write `%5B` stop meeting behind it, where they meet with the raw form. The draft leaves the raw form open, and RFC 9112 §3.2 answers it.          | Accepted. The probe run again shows it: `bead[path]` behind `proxy_pass http://up/` is taken by 0.21 at both ends and is 404 `path-unknown` with the change at both. A `rewrite … break` does the same. The raw form is not corrected, on RFC 9112 §3.2's SHOULD NOT and as the raw `\|` is answered. That paragraph asks for 400 or a 301, so 15.40 cites it for the correction alone. The CHANGELOG names both nginx forms and their way out: a `pathname` without brackets, or a `proxy_pass` with no URI.                                              |
+| D2. A server that compares octets answers 404 to its own client behind Traefik, Envoy under `normalize_path` and nginx stripping a prefix, for `bead%41path`, `bead%7cpath` and `bead%5bpath`. RFC 9110 §4.2.3 lets any component normalize. | Accepted. The server compares the target's path and its own in RFC 3986 §6.2.2's normal form, over HTTP/1.1 and HTTP/2. The writer keeps an escape as given. A path with a lone `%` is its own normal form, so `/bead%2%35` never matches `bead%`. The group `normalPaths` holds the three hand ports to one corpus. `%27` and `%2F`, which nginx decodes as it strips a prefix, stay lost: they are reserved (RFC 3986 §2.2).                                                                                                                             |
+| D3. "The same three, over the URL Standard's query set" leaves `^`, the backquote, `{`, `\|` and `}` raw in a query, names two sets, and says nothing of the path, where the sides part on dot segments, `"`, `<`, `>` and `é`.              | Accepted, revises round 2 (D5's open row on a broker's target, now closed). 15.26 states the whole target, its path by 15.40's writer and its query by the special-query set and what RFC 3986 §3.4 leaves out. `%00` in the path is sent, as every side sent it. One difference from the remedy: a `?` with nothing after it is kept, since RFC 3986 §6.2.3 makes it another URI. The group `brokerTargets` holds it, and a twin on each side reads the upgrade on the wire.                                                                              |
+| D4. The break is HTTP's alone and runs both ways, so no order of upgrade avoids it. An application that spells the escape itself at both ends meets under both versions, in any order.                                                       | Accepted in part. The CHANGELOG says HTTP, names both directions and gives the escape at both ends as the way through. Refused: "meet under both versions" for a bracket behind an nginx that strips a prefix. The probe's row for `bead%5Bpath` there reads "tree/0.21: 404 path-unknown", 0.21 at both ends. The CHANGELOG tells that case apart. The WebSocket has one reader the objection leaves out: the TypeScript server hands its request, whose `url` holds the new spelling, to a `connection` listener (`websocket-transport-server.ts:1091`). |
+| D5. .NET's `Uri` is no constraint on a broker's target: the adapter opens its own channel, and three lines decode `%41`.                                                                                                                     | Accepted. The C# adapter reads `OriginalString` and builds the channel's `Uri` with `DangerousDisablePathAndQueryCanonicalization`, so it sends the octets the other sides send. The option's doc comment says what a `UriBuilder` decodes before Bead reads it.                                                                                                                                                                                                                                                                                           |
+| D6. Read in the draft's order, tabs last, `a/%2<TAB>e/b` gives another path than its vector, and four misreadings of "opens no escape" pass the moved vectors.                                                                               | Accepted, revises round 1 (T6's "A bare `%` is kept", now written `%25`). 15.40 removes tabs and newlines first. `pathnames` gains the six entries that fail each misreading, one of a `%` before a digit and a `/`, and one of the brackets' own escapes, kept. The five client tables apart from the vectors move with them.                                                                                                                                                                                                                             |
+| D7. The row `` `\|` in a path`` of "Leveled down" is to lift when Chromium sends `\|` raw, which a path held to RFC 3986 never keeps. "The setter is the rule" and nine doc comments fall with it.                                           | Accepted, revises round 2 (D1's row). 15.40 states one rule for `[`, `]`, `\|` and a lone `%`. The row is gone, and this record and the nine doc comments follow.                                                                                                                                                                                                                                                                                                                                                                                          |
+| D8. A strict proxy's 400 is given as the reason for the three, and no proxy of six refuses a bracket.                                                                                                                                        | Accepted. The two reasons are told apart above. nginx, Caddy, Apache and Tomcat were asked a final `%` as well as `%zz`, and answer both 400.                                                                                                                                                                                                                                                                                                                                                                                                              |
+| D9. The C# and Rust HTTP clients ask HTTP/1.1 alone, so they cannot play a client's test over HTTP/2.                                                                                                                                        | Accepted. Every client plays `[`, `]`, a lone `%` and a final one over HTTP/1.1 and at an upgrade, and the TypeScript client over HTTP/2 too. Every server is given the raw and the escaped target in a request line and in a `:path`.                                                                                                                                                                                                                                                                                                                     |
+
+Judged: the subject and its draft; `spec/spec.md` 15.12, 15.26 and 15.40; `spec/vectors.json` and its
+generator; `docs/support.md`; this record and 0040; `net/url-path.ts`, `http-transport-server.ts`,
+`mqtt-broker-adapter.ts`, `websocket-transport-server.ts`, `client-types.ts` and `server-types.ts`;
+`UrlPath.cs`, `HttpTransportServer.cs`, `HttpTransportClient.cs`, `WebSocketTransportClient.cs`,
+`MqttBrokerAdapter.cs` and `MqttDialing.cs`; `net/url_path.rs`, `http/transport_server.rs`,
+`http/transport_client.rs`, `websocket/transport_client.rs`, `mqtt/link.rs` and
+`mqtt/websocket.rs`. Dissent: claude-opus-5-6, xhigh.
+
+### On a request target held to RFC 3986's grammar, round 2
+
+Seven objections, each checked against a probe run again before it was answered: six accepted, one in
+part, none refused. D1 to D7 are this round's own.
+
+| Objection                                                                                                                                                                                                                                                 | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| D1. A server that normalizes the target lets `/b%65ad` past a filter in front that keeps `/bead` by its text. HAProxy and Envoy hand it on where the proxy sends Bead its other paths too. Bead's gateway reads its path raw (`spec/transcoding.md` 3.6). | Accepted in part, revises round 1 on this target (D2's normal form). The claim holds: the server compares octets, over HTTP/1.1 and HTTP/2, and the group `normalPaths` is gone. Refused: the remedy, a server that knows four spellings of its own path. It leaves three of them open at `bead%41%7c`: a filter keeps `/bead%41%7c`, and `/beadA%7C` was taken past it. A gateway's path is "never normalized" (`spec/transcoding.md` 3.6), and octets give the server the same rule. What that loses is the reach round 1 gave to an escape the application types outside the normal form, behind Traefik, Apache, Envoy under `normalize_path` and an nginx that strips a prefix. 15.40 gives the spelling that goes through them, and the probe run again shows `beadA%7C`, `bead%7Cpath`, `bead%` and `beadé x` reached behind six proxies, their prefix stripped or not. |
+| D2. The CHANGELOG's way across, the escape spelled at both ends on 0.21, breaks the two ends itself when one is changed first.                                                                                                                            | Accepted, revises round 1 on this target (D4's way through). The CHANGELOG says so, and gives the way with no stop: a second server at the new spelling, the clients moved to it, the first stopped, then the upgrade. It was played with both releases, the servers upgraded first, then the clients first: a client met its server at every step.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| D3. The `?` kept with nothing after it ends a TypeScript link that works at HiveMQ CE.                                                                                                                                                                    | Accepted. The adapter at `/mqtt?` links there before the change and fails after it. The behaviour stays, since RFC 3986 §6.2.3 keeps the two URIs apart and the other sides send that `?`. The CHANGELOG names the broker and the way out.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| D4. A `'` written `%27` in a broker's query and a resolved dot segment of its path are held to what a page can do, and no row says so.                                                                                                                    | Accepted. The row ``A `'` in a broker's query, and a dot segment in its path`` is in "Leveled down", with what lifts it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| D5. The CHANGELOG leaves out the Rust side's `'` and the C# side's tab, which move.                                                                                                                                                                       | Accepted. Both are named.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| D6. Apache decodes the escapes of the reserved characters too, with no prefix stripped, and the record names nginx alone.                                                                                                                                 | Accepted. The decision names both proxies, `nocanon` and what becomes of `%2F`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| D7. No vector tells a fragment cut at its first `#` from one cut at the last.                                                                                                                                                                             | Accepted. `ws://broker.test/mqtt#a#b`, whose target is `/mqtt`, is an entry of `brokerTargets`, and that misreading fails it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+
+Judged: round 1's four patches on this target, that is `spec/spec.md` 15.26 and 15.40,
+`spec/vectors.json` and its generator, `docs/support.md`, `CHANGELOG.md`, the page and this record;
+`net/url-path.ts`, `http-transport-server.ts` and `mqtt-broker-adapter.ts`; `UrlPath.cs`,
+`HttpTransportServer.cs`, `MqttBrokerAdapter.cs` and `MqttDialing.cs`; `net/url_path.rs`,
+`http/transport_server.rs`, `mqtt/link.rs` and `mqtt/websocket.rs`; and beside them
+`spec/transcoding.md` 3.6 with its entries. Dissent: claude-opus-5-6, xhigh.
 
 ### On a connect's host and its order
 

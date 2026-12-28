@@ -17,12 +17,13 @@
 
 // dependencies
 
-import type {
-  AdmissionRule,
-  IBinding,
-  IDeprecation,
-  IProcedureEntry,
-} from '../../model/blueprint.ts';
+import {
+  type AdmissionRule,
+  holdsSeveral,
+  type ListedAdmissionRule,
+  rulesOf,
+} from '../../model/admission.ts';
+import type { IBinding, IDeprecation, IProcedureEntry } from '../../model/blueprint.ts';
 import { deprecationOf, type IServiceModel, isMessage } from '../../model/service.ts';
 import { INDENT, joined, statementOf } from '../lines.ts';
 import { deprecationTextOf } from '../target.ts';
@@ -207,11 +208,22 @@ const admitsOf = (admission: AdmissionRule): string => {
     return 'every call';
   }
 
-  if (admission === 'session') {
-    return 'a call in a session';
-  }
+  return rulesOf(admission)
+    .map((rule, index) => {
+      const call = index === 0 ? 'a call' : 'one';
 
-  return `a call its hook \`${admission.hook}\` admits`;
+      return rule === 'session'
+        ? `${call} in a session`
+        : `${call} its hook \`${rule.hook}\` admits`;
+    })
+    .join(', then ');
+};
+
+// a rule of `type`, `AdmissionRule` or `ListedAdmissionRule`, whose variants bear the same names
+const ruleOf = (rule: ListedAdmissionRule, type: string): string => {
+  return rule === 'session'
+    ? `::bead::${type}::Session`
+    : `::bead::${type}::Hook(${literalOf(rule.hook)})`;
 };
 
 const admissionOf = (admission: AdmissionRule): string => {
@@ -219,11 +231,14 @@ const admissionOf = (admission: AdmissionRule): string => {
     return '::bead::AdmissionRule::None';
   }
 
-  if (admission === 'session') {
-    return '::bead::AdmissionRule::Session';
-  }
+  const several = holdsSeveral(admission);
+  const rules = rulesOf(admission)
+    .map((rule) => {
+      return ruleOf(rule, several ? 'ListedAdmissionRule' : 'AdmissionRule');
+    })
+    .join(', ');
 
-  return `::bead::AdmissionRule::Hook(${literalOf(admission.hook)})`;
+  return several ? `::bead::AdmissionRule::AllOf(&[${rules}])` : rules;
 };
 
 /** The `# Errors` section of a function that answers a `ProgrammerError`, `cause` its case. */

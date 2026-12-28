@@ -166,6 +166,44 @@ public sealed class ServerBoundsTests
         Assert.True(pace.End().IsCompletedSuccessfully);
     }
 
+    // spec 15.7
+    [Fact]
+    public void Loses_what_waits_with_another_once_and_nothing_where_none_waits_or_its_pace_stopped()
+    {
+        var clock = new FakeTimeProvider();
+        var lates = new List<string>();
+
+        SendPace Handed(string name, Func<long> unsent)
+        {
+            var pace = new SendPace((() =>
+            {
+                lates.Add(name);
+            }, unsent), new SendPaceOptions { MinimumSendBytesPerSecond = 1_000, SendGracePeriod = TimeSpan.FromMilliseconds(1_500), Clock = clock });
+
+            pace.Hand(10);
+
+            return pace;
+        }
+
+        var waiting = Handed("waiting", One);
+        var taken = Handed("taken", None);
+        var stopped = Handed("stopped", One);
+
+        stopped.Stop();
+
+        foreach (var pace in new[] { waiting, taken, stopped, waiting })
+        {
+            pace.Lose();
+        }
+
+        // ! before any time passes, so that no deadline of its own says so
+        Assert.Equal(["waiting"], lates);
+
+        // judged no more, past its own deadline
+        clock.Advance(TimeSpan.FromSeconds(3));
+        Assert.Equal(["waiting"], lates);
+    }
+
     [Fact]
     public void Judges_what_is_handed_as_a_tick_of_its_timer_finds_nothing_waiting()
     {

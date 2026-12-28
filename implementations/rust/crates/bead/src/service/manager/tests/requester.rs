@@ -1232,6 +1232,7 @@ async fn a_client_request_resolves_no_close_on_timeout() {
 fn a_clients_calls_and_a_notifications_take_no_close_on_timeout_they_name_no_connection() {
     let consumer = crate::testing::surface::Consumer::new();
     consumer.accepts("pub fn check() { let mut options = bead::RequestOptions::default(); options.credential = None; options.timeout = None; let _ = options; }");
+    consumer.accepts("pub fn check() { let mut options = bead::RegistrationOptions::default(); options.credential = Some(bead::RequestCredential::None); let _ = options; }");
     for (options, field) in [
         ("RequestOptions", "close_on_timeout = Some(true)"),
         ("RegistrationOptions", "close_on_timeout = Some(true)"),
@@ -1239,7 +1240,6 @@ fn a_clients_calls_and_a_notifications_take_no_close_on_timeout_they_name_no_con
             "RequestOptions",
             "connection_handle = std::sync::Arc::from(\"server\")",
         ),
-        ("RegistrationOptions", "credential = None"),
     ] {
         consumer.refuses(
             &format!("pub fn check() {{ let mut options = bead::{options}::default(); options.{field}; let _ = options; }}"),

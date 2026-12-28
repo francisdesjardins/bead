@@ -16,6 +16,7 @@ import { writtenOf } from '../runtime/written-of';
 import { CredentialScheme, EnvelopeKind } from '../envelope/constants';
 import { DisconnectError, FailureError, failureErrorOf } from '../failures/errors';
 import { headerBytesOf } from '../envelope/header';
+import { PROTOCOL_SERVICE } from '../envelope/authenticate';
 import {
   CallEnding,
   endingOf,
@@ -244,6 +245,16 @@ export const createRouterRequester = <Handle extends string>(
     },
   });
 
+  // the calls that wait for their connection to authenticate, and the last authentication that went
+  let waitingCalls = 0;
+  let authentication: IWaitingCall<Handle> | undefined;
+  const isAuthenticationPending = (): boolean => {
+    return (
+      authentication !== undefined &&
+      pendingCalls.get(authentication.call) === authentication.pendingRequest
+    );
+  };
+
   // how long a call id stays reserved once its call ends: as its timeout says — and, once its result
   // came in part, as long as the peer keeps the call abandoned, should that be longer, since what
   // the credit let the peer send may still come
@@ -390,6 +401,7 @@ export const createRouterRequester = <Handle extends string>(
       send: (chunk) => {
         deliver(chunkEnvelopeOf(callId, chunk), {
           connectionHandle,
+          isCredential: header.serviceId === PROTOCOL_SERVICE,
           // the last one handed off, the call waits on its timeout — unless a result opened as it
           // went, which waits on its own inactivity
           onHandOff: chunk.isLast
@@ -421,6 +433,7 @@ export const createRouterRequester = <Handle extends string>(
       {
         connectionHandle,
         credential: transportCredential,
+        isCredential: header.serviceId === PROTOCOL_SERVICE,
         onHandOff: () => {
           handOff(waiting);
         },
@@ -642,6 +655,7 @@ export const createRouterRequester = <Handle extends string>(
       refusal,
       series: given,
       transportCredential,
+      waits,
     }
   ) => {
     const { destinationId, signal, timeout: givenTimeout } = requestOptions;
@@ -659,6 +673,12 @@ export const createRouterRequester = <Handle extends string>(
     // counted, the monotonic reading it started at, and whether it ended
     let startedAt: number | undefined;
     let isEnded = false;
+    // whether it waits for its connection to authenticate, in a place of its own
+    let isWaiting = false;
+    const leave = (): void => {
+      waitingCalls -= isWaiting ? 1 : 0;
+      isWaiting = false;
+    };
     // ! made only for a call counted: one counted nothing allocates nothing for it
     const end =
       series === undefined
@@ -732,9 +752,19 @@ export const createRouterRequester = <Handle extends string>(
           return (reject(refusal), undefined);
         }
 
+        const isAuthentication = procedure.serviceId === PROTOCOL_SERVICE;
+        // ! a call that waits for an authentication has its place already, and the authentication
+        // takes one only while no call waits for it (spec 13.14)
+        const placesOn = (): number => {
+          return isAuthentication
+            ? pendingCalls.countOn(connectionHandle)
+            : pendingCalls.countOn(connectionHandle) +
+                Math.max(waitingCalls - (isAuthenticationPending() ? 1 : 0), 0);
+        };
+
         // ! past the calls its peer answers at once, it fails before it goes, drawing no call id,
         // as an HTTP/2 endpoint never passes the streams its peer lets it open (spec 9.1)
-        if (pendingCalls.countOn(connectionHandle) >= limits.maximumAnsweringCalls) {
+        if (placesOn() >= limits.maximumAnsweringCalls) {
           const detail = `the calls waiting on ${connectionHandle} are ${String(limits.maximumAnsweringCalls)} at most`;
           const exceeded = new FailureError(
             { ...failures.capacityExceeded, detail },
@@ -744,78 +774,124 @@ export const createRouterRequester = <Handle extends string>(
           return (reject(exceeded), undefined);
         }
 
-        // drawn once the call starts: an aborted signal draws nothing
-        const callId = pendingCalls.draw(connectionHandle);
+        // goes in this turn, or once its connection authenticated, in the place it has
+        const go = ({
+          credential: presented,
+          timeout: left,
+        }: {
+          credential: Credential | undefined;
+          timeout: number;
+        }): undefined => {
+          // drawn once the call goes: an aborted signal draws nothing
+          const callId = pendingCalls.draw(connectionHandle);
 
-        if (callId === undefined) {
-          const detail = `every call id of ${connectionHandle} is in use`;
-          const exceeded = new FailureError(
-            { ...failures.capacityExceeded, detail },
-            { destinationId, procedureAddress }
+          if (callId === undefined) {
+            const detail = `every call id of ${connectionHandle} is in use`;
+            const exceeded = new FailureError(
+              { ...failures.capacityExceeded, detail },
+              { destinationId, procedureAddress }
+            );
+
+            return (reject(exceeded), undefined);
+          }
+
+          const header: IRequestHeader = {
+            ...procedureAddress,
+            callId,
+            destinationId,
+            kind: EnvelopeKind.REQUEST,
+            ...(opensSubscription === true ? { opensSubscription } : {}),
+            ...(paced === true ? { paced } : {}),
+            ...(presented === undefined ? {} : { credential: presented }),
+          };
+          // how it goes is decided before anything is kept of it: past its limit, nothing goes
+          const maximumPayloadBytes = payloadLimitOf(procedure);
+          const outgoing = transferOf(payload, { header, maximumPayloadBytes });
+
+          if (outgoing !== undefined && 'code' in outgoing) {
+            const refused = new FailureError(outgoing, { destinationId, header, procedureAddress });
+
+            return (reject(refused), undefined);
+          }
+
+          const pendingRequest: IPendingRequest<Handle> = {
+            destinationId,
+            isSent: false,
+            // its result, as its request, holds its procedure's limit at most
+            maximumPayloadBytes,
+            onSent,
+            procedureAddress,
+            reject,
+            resolve,
+            timeout: left,
+          };
+          const call = { callId, connectionHandle };
+
+          waiting = { call, pendingRequest };
+          pendingCalls.add(call, pendingRequest);
+
+          if (isAuthentication) {
+            authentication = waiting;
+          }
+
+          // ! within the telling: a call made from it goes behind this one (spec 9.0)
+          port.heard(() => {
+            onCallId?.(callId);
+          });
+
+          if (outgoing !== undefined) {
+            return (sendRequest(outgoing, { header, transportCredential, waiting }), undefined);
+          }
+
+          wait(left, waiting);
+          deliver(
+            { header, kind: EnvelopeKind.REQUEST, payload },
+            {
+              connectionHandle,
+              credential: transportCredential,
+              isCredential: header.serviceId === PROTOCOL_SERVICE,
+              onHandOff: () => {
+                handOff({ call, pendingRequest });
+              },
+            }
+          ).then(
+            () => {
+              port.activity('request', connectionHandle);
+            },
+            (reason: unknown) => {
+              reject(refusalOf(reason, { call, pendingRequest }));
+            }
           );
 
-          return (reject(exceeded), undefined);
-        }
-
-        const header: IRequestHeader = {
-          ...procedureAddress,
-          callId,
-          destinationId,
-          kind: EnvelopeKind.REQUEST,
-          ...(opensSubscription === true ? { opensSubscription } : {}),
-          ...(paced === true ? { paced } : {}),
-          ...(credential === undefined ? {} : { credential }),
+          return undefined;
         };
-        // how it goes is decided before anything is kept of it: past its limit, nothing goes
-        const maximumPayloadBytes = payloadLimitOf(procedure);
-        const outgoing = transferOf(payload, { header, maximumPayloadBytes });
 
-        if (outgoing !== undefined && 'code' in outgoing) {
-          const refused = new FailureError(outgoing, { destinationId, header, procedureAddress });
+        if (waits === undefined) {
+          go({ credential, timeout });
 
-          return (reject(refused), undefined);
+          return undefined;
         }
 
-        const pendingRequest: IPendingRequest<Handle> = {
-          destinationId,
-          isSent: false,
-          // its result, as its request, holds its procedure's limit at most
-          maximumPayloadBytes,
-          onSent,
-          procedureAddress,
-          reject,
-          resolve,
-          timeout,
-        };
-        const call = { callId, connectionHandle };
+        waitingCalls += 1;
+        isWaiting = true;
+        waits(timeout).then(
+          (going) => {
+            // ended meanwhile by its signal or a dispose: it goes nowhere
+            if (!isWaiting) {
+              return;
+            }
 
-        waiting = { call, pendingRequest };
-        pendingCalls.add(call, pendingRequest);
-        // ! within the telling: a call made from it goes behind this one (spec 9.0)
-        port.heard(() => {
-          onCallId?.(callId);
-        });
+            leave();
 
-        if (outgoing !== undefined) {
-          return (sendRequest(outgoing, { header, transportCredential, waiting }), undefined);
-        }
-
-        wait(timeout, waiting);
-        deliver(
-          { header, kind: EnvelopeKind.REQUEST, payload },
-          {
-            connectionHandle,
-            credential: transportCredential,
-            onHandOff: () => {
-              handOff({ call, pendingRequest });
-            },
-          }
-        ).then(
-          () => {
-            port.activity('request', connectionHandle);
+            try {
+              go(going);
+            } catch (reason) {
+              reject(toError(reason));
+            }
           },
           (reason: unknown) => {
-            reject(refusalOf(reason, { call, pendingRequest }));
+            leave();
+            reject(toError(reason));
           }
         );
 
@@ -842,6 +918,8 @@ export const createRouterRequester = <Handle extends string>(
         throw reason;
       })
       .finally(() => {
+        leave();
+
         if (onAbort !== undefined) {
           signal?.removeEventListener('abort', onAbort);
         }

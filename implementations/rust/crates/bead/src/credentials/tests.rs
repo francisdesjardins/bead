@@ -205,13 +205,14 @@ fn a_transport_message_writes_whether_its_transport_carried_a_credential_never_t
     let carrying = TransportMessage {
         data: Bytes::from_static(&[1, 2, 3]),
         credential: Some("Bearer SECRET".to_owned()),
+        is_credential: false,
         may_overtake: true,
         ..TransportMessage::default()
     };
 
     assert_eq!(
         format!("{carrying:?}"),
-        "TransportMessage { data: 3 bytes, address: None, port: None, may_overtake: true, is_text: false, credential: carried }",
+        "TransportMessage { data: 3 bytes, address: None, port: None, may_overtake: true, is_text: false, is_credential: false, credential: carried }",
         "its bytes counted, whether a credential came"
     );
     assert!(
@@ -222,7 +223,7 @@ fn a_transport_message_writes_whether_its_transport_carried_a_credential_never_t
                 ..TransportMessage::default()
             }
         )
-        .ends_with("may_overtake: false, is_text: false, credential: none }"),
+        .ends_with("may_overtake: false, is_text: false, is_credential: false, credential: none }"),
         "none carried"
     );
 }
@@ -475,7 +476,7 @@ async fn fails_a_call_alike_when_its_key_set_throws_as_it_is_asked_and_has_the_n
     for breaks in ["as it is asked", "as it is awaited"] {
         let (asked, key_set) = breaking(breaks);
         let (clock, resolver) = resolver_of(&Credentials {
-            audience: Some(AUDIENCE.to_owned()),
+            audiences: vec![AUDIENCE.to_owned()],
             key_set: Some(key_set),
             ..Credentials::default()
         });
@@ -536,7 +537,7 @@ async fn fails_a_call_alike_when_its_key_set_throws_as_it_is_asked_and_has_the_n
 
         assert!(
             matches!(&held, Ok(crate::router::core::Resolved::Session(session))
-            if session.identifier == Some(crate::router::types::SessionIdentifier::JwtSub {
+            if session.identifier == Some(crate::router::types::SessionIdentifier::Sub {
                 issuer: SET_ISSUER.to_owned(),
                 sub: "grace".to_owned(),
             })),
@@ -558,7 +559,7 @@ async fn asks_its_key_set_with_no_lock_of_its_own_held() {
     let free: Arc<std::sync::Mutex<Vec<bool>>> = Arc::default();
     let (held, freeing) = (Arc::clone(&resolving), Arc::clone(&free));
     let (clock, resolver) = resolver_of(&Credentials {
-        audience: Some(AUDIENCE.to_owned()),
+        audiences: vec![AUDIENCE.to_owned()],
         key_set: Some(super::JwtKeySet {
             ask: Arc::new(move |_issuer: String, _signal| {
                 // * what another call's resolution takes as the ask is made
@@ -654,19 +655,65 @@ async fn credential_diagnostics_name_their_configuration_without_calling_their_c
         "JwtKeySet { issuers: [\"https://issuer.example\"], maximum_waiting_calls: Some(3), .. }"
     );
     let credentials = Credentials {
-        audience: Some("a client".to_owned()),
+        audiences: vec!["a client".to_owned()],
         key_set: Some(key_set),
         verify: Some(Arc::new(|_, _| panic!("formatting verifies no credential"))),
         ..Credentials::default()
     };
     assert_eq!(
         format!("{credentials:?}"),
-        "Credentials { audience: Some(\"a client\"), keys: 0, key_set: Some(JwtKeySet { issuers: [\"https://issuer.example\"], maximum_waiting_calls: Some(3), .. }), verify: true }"
+        "Credentials { audiences: [\"a client\"], keys: 0, key_set: Some(JwtKeySet { issuers: [\"https://issuer.example\"], maximum_waiting_calls: Some(3), .. }), verify: true, verify_access_token: false }"
     );
     let (_clock, resolver) = resolver_of(&credentials);
     assert_eq!(format!("{resolver:?}"), "CredentialResolver { .. }");
     assert_eq!(
         format!("{:?}", Credentials::default()),
-        "Credentials { audience: None, keys: 0, key_set: None, verify: false }"
+        "Credentials { audiences: [], keys: 0, key_set: None, verify: false, verify_access_token: false }"
     );
+}
+
+#[test]
+fn reads_each_access_token_s_claims_of_spec_vectors_json() {
+    use crate::testing::vectors;
+
+    for vector in vectors::of("accessTokenClaims").unwrap() {
+        let vector: Value = vector;
+        let audiences = vector.get("audiences").map_or_else(Vec::new, |list| {
+            list.as_array()
+                .unwrap()
+                .iter()
+                .map(|name| name.as_str().unwrap().to_owned())
+                .collect()
+        });
+        let read = super::read_access_token_claims(&vector["claims"], &audiences);
+        let name = &vector["name"];
+
+        if vector.get("fails").is_some() {
+            assert!(read.is_err(), "{name}");
+        } else if vector.get("refused").is_some() {
+            assert!(read.unwrap().is_none(), "{name}");
+        } else {
+            use crate::router::types::SessionIdentifier;
+
+            let expected = &vector["identifier"];
+            let issuer = expected["issuer"].as_str().unwrap().to_owned();
+            let identifier = if let Some(sid) = expected["sid"].as_str() {
+                SessionIdentifier::Sid {
+                    issuer,
+                    sid: sid.to_owned(),
+                }
+            } else {
+                SessionIdentifier::Sub {
+                    issuer,
+                    sub: expected["sub"].as_str().unwrap().to_owned(),
+                }
+            };
+
+            assert_eq!(
+                read.unwrap(),
+                Some((identifier, vector["end"].as_i64().unwrap())),
+                "{name}"
+            );
+        }
+    }
 }

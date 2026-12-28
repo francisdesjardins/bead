@@ -106,6 +106,91 @@ const codeOf = async (call: Promise<unknown>): Promise<number | undefined> => {
   return undefined;
 };
 
+const severalAt = (procedureId: number, procedureName: string) => {
+  return {
+    failures: {},
+    procedure: { procedureId, procedureName, serviceId: 7, serviceRevision: 1 },
+    request: PAYLOAD_CODECS.text,
+    result: PAYLOAD_CODECS.text,
+  } as const;
+};
+
+/** Procedures of several rules, a session asked first by one and last by the other, and of one. */
+const SeveralProcedures = Object.freeze({
+  edit: requestOf({
+    ...severalAt(2, 'edit'),
+    admission: { allOf: ['session', { hook: 'staff' }, { hook: 'writer' }] },
+  }),
+  login: requestOf({ ...severalAt(1, 'login'), admission: 'none' }),
+  publish: requestOf({
+    ...severalAt(3, 'publish'),
+    admission: { allOf: [{ hook: 'writer' }, 'session'] },
+  }),
+  write: requestOf({ ...severalAt(4, 'write'), admission: { hook: 'writer' } }),
+});
+
+/**
+ * {@link SeveralProcedures} offered on `server`: `asked` holds each hook's name as it is asked, and
+ * one refuses while `refusing` holds its name, and throws while `throwing` does.
+ */
+const severalOf = (server: Awaited<ReturnType<typeof connectWorker>>['server']) => {
+  const asked: string[] = [];
+  const refusing = new Set<string>();
+  const throwing = new Set<string>();
+  const hookOf = (name: string): IAdmissionHook => {
+    return {
+      admits: () => {
+        asked.push(name);
+
+        if (throwing.has(name)) {
+          throw new Error(`${name} breaks`);
+        }
+
+        return !refusing.has(name);
+      },
+      detail: name === 'staff' ? 'staff alone' : 'writers alone',
+    };
+  };
+  const service = createServiceServer(SeveralProcedures, {
+    admissions: { staff: hookOf('staff'), writer: hookOf('writer') },
+  });
+
+  service.on('login', ({ connectionHandle, payload }, response) => {
+    const { sessions } = server;
+
+    sessions.set({ ...sessions.create(connectionHandle), data: payload });
+
+    return response('in');
+  });
+  service.on('edit', ({ payload }, response) => {
+    return response(`edited ${payload}`);
+  });
+  service.on('publish', ({ payload }, response) => {
+    return response(`published ${payload}`);
+  });
+  service.on('write', ({ payload }, response) => {
+    return response(`wrote ${payload}`);
+  });
+  service.offer(server);
+
+  return { asked, refusing, service, throwing };
+};
+
+/** The code and the detail `call` fails with. */
+const failureOf = async (
+  call: Promise<unknown>
+): Promise<[number | undefined, string | undefined]> => {
+  try {
+    await call;
+  } catch (error) {
+    const { code, detail } = error as FailureError;
+
+    return [code, detail];
+  }
+
+  return [undefined, undefined];
+};
+
 // definition
 
 /** Each resolver of the greeter, as a set. */
@@ -267,6 +352,231 @@ test.describe('createServiceServer', () => {
           admissions: { loud: null, quiet: loud } as never,
         });
       }).toThrow(/^the hook loud admits by a function/u);
+      // and one of a list alike, its second rule among them
+      expect(() => {
+        return createServiceServer(SeveralProcedures, { admissions: { staff: loud } as never });
+      }).toThrow(
+        new ProgrammerError('edit is admitted by the hook writer, which the options do not give')
+      );
+    });
+
+    test('asks the rules of an admission in the order written, and answers with the first that refuses, its code and its detail', async () => {
+      await using connected = await connectWorker();
+      const { asked, refusing, service } = severalOf(connected.server);
+      const client = createServiceClient(SeveralProcedures, connected.client);
+
+      // * in no session: the session is asked first by one, last by the other
+      expect(await failureOf(client.request.edit('a'))).toEqual([
+        ProtocolCode.SESSION_REQUIRED,
+        'the call runs in no session',
+      ]);
+      refusing.add('writer');
+      expect(await failureOf(client.request.publish('a'))).toEqual([
+        ProtocolCode.ACCESS_DENIED,
+        'writers alone',
+      ]);
+      expect(asked).toEqual(['writer']);
+
+      // in one: the first hook written that refuses answers, though both would
+      await client.request.login('ada');
+      refusing.add('staff');
+      asked.length = 0;
+      expect(await failureOf(client.request.edit('a'))).toEqual([
+        ProtocolCode.ACCESS_DENIED,
+        'staff alone',
+      ]);
+      refusing.delete('staff');
+      expect(await failureOf(client.request.edit('a'))).toEqual([
+        ProtocolCode.ACCESS_DENIED,
+        'writers alone',
+      ]);
+      expect(asked).toEqual(['staff', 'staff', 'writer']);
+
+      // and none of them refusing, the call reaches its resolver
+      refusing.clear();
+      await expect(client.request.edit('a')).resolves.toBe('edited a');
+      await expect(client.request.publish('a')).resolves.toBe('published a');
+      expect(service.proceduresWithoutResolver()).toEqual([]);
+    });
+
+    test('asks no rule after the one that refuses, nor after one that throws', async () => {
+      await using connected = await connectWorker();
+      const { asked, refusing, throwing } = severalOf(connected.server);
+      const client = createServiceClient(SeveralProcedures, connected.client);
+      const reported: unknown[] = [];
+
+      connected.server.router.on('error', (error) => {
+        reported.push(error.message);
+      });
+      await client.request.login('ada');
+
+      // * the rules are asked in one turn, which ends before its answer goes: a rule asked wrongly
+      // is in the list once the caller holds that answer
+      refusing.add('staff');
+      expect(await failureOf(client.request.edit('a'))).toEqual([
+        ProtocolCode.ACCESS_DENIED,
+        'staff alone',
+      ]);
+      expect(asked).toEqual(['staff']);
+
+      refusing.clear();
+      throwing.add('staff');
+      expect(await failureOf(client.request.edit('a'))).toEqual([
+        ProtocolCode.PROCEDURE_FAILED,
+        '',
+      ]);
+      expect(asked).toEqual(['staff', 'staff']);
+      expect(reported).toEqual(['staff breaks']);
+    });
+
+    test('hands every rule of an admission the session its call resolved to, though one of them ended it', async () => {
+      await using connected = await connectWorker();
+      const { sessions } = connected.server;
+      const seen: unknown[] = [];
+      const service = createServiceServer(SeveralProcedures, {
+        admissions: {
+          staff: {
+            admits: ({ connectionHandle, session }) => {
+              seen.push(session?.data);
+              sessions.delete(connectionHandle);
+
+              return true;
+            },
+          },
+          writer: {
+            admits: ({ session }) => {
+              seen.push(session?.data);
+
+              return true;
+            },
+          },
+        },
+      });
+      const client = createServiceClient(SeveralProcedures, connected.client);
+
+      service.on('login', ({ connectionHandle, payload }, response) => {
+        sessions.set({ ...sessions.create(connectionHandle), data: payload });
+
+        return response('in');
+      });
+      service.on('edit', ({ session }, response) => {
+        return response(String(session?.data));
+      });
+      service.offer(connected.server);
+
+      await client.request.login('ada');
+      await expect(client.request.edit('a')).resolves.toBe('ada');
+      expect(seen).toEqual(['ada', 'ada']);
+      expect(sessions.get(CONNECTION)).toBeUndefined();
+    });
+
+    test('tells the hook that refused a call by the name its contract gives it, and no reason, and tells none that throws', async () => {
+      await using connected = await connectWorker();
+      const { refusing, throwing } = severalOf(connected.server);
+      const client = createServiceClient(SeveralProcedures, connected.client);
+      const told: unknown[] = [];
+
+      connected.server.router.on('accessRefused', ({ code, hook, procedureId, reason, stage }) => {
+        told.push({ code, hook, procedureId, reason, stage });
+      });
+
+      // * the call whose hook throws first, then one refused: each is told in its call's own turn, so
+      // the first, told wrongly, would stand before the second
+      throwing.add('writer');
+      expect(await failureOf(client.request.publish('a'))).toEqual([
+        ProtocolCode.PROCEDURE_FAILED,
+        '',
+      ]);
+      throwing.clear();
+      refusing.add('writer');
+      await failureOf(client.request.publish('a'));
+      await failureOf(client.request.edit('a'));
+      await failureOf(client.request.write('a'));
+
+      await expect
+        .poll(() => {
+          return told.length;
+        })
+        .toBeGreaterThanOrEqual(3);
+      expect(told).toEqual([
+        {
+          code: ProtocolCode.ACCESS_DENIED,
+          hook: 'writer',
+          procedureId: 3,
+          reason: undefined,
+          stage: 'admission',
+        },
+        {
+          code: ProtocolCode.SESSION_REQUIRED,
+          hook: undefined,
+          procedureId: 2,
+          reason: 'requireSession',
+          stage: 'admission',
+        },
+        // a hook alone is told as one of several is
+        {
+          code: ProtocolCode.ACCESS_DENIED,
+          hook: 'writer',
+          procedureId: 4,
+          reason: undefined,
+          stage: 'admission',
+        },
+      ]);
+    });
+
+    test('runs no resolver for a call whose admission disposed of its server', async () => {
+      await using connected = await connectWorker();
+      const disposed = Promise.withResolvers<void>();
+      const ran: string[] = [];
+      const service = createServiceServer(SeveralProcedures, {
+        admissions: {
+          staff: loud,
+          writer: {
+            admits: () => {
+              connected.server[Symbol.asyncDispose]().then(disposed.resolve, disposed.reject);
+
+              return true;
+            },
+          },
+        },
+      });
+
+      service.on('write', (_, response) => {
+        ran.push('write');
+
+        return response('wrote');
+      });
+      service.offer(connected.server);
+
+      // * docs/support.md, Differences: the C# side runs it
+      await expect(
+        createServiceClient(SeveralProcedures, connected.client).request.write('a')
+      ).rejects.toThrow(DisconnectError);
+      await disposed.promise;
+      expect(ran).toEqual([]);
+    });
+
+    test('requires the hooks of an admission of several rules by its types, each by its name', () => {
+      const staff = loud;
+
+      for (const make of [
+        () => {
+          // @ts-expect-error: a list names a hook, so the options and their admissions are required
+          return createServiceServer(SeveralProcedures);
+        },
+        () => {
+          // @ts-expect-error: writer, the second hook of a list, is left out
+          return createServiceServer(SeveralProcedures, { admissions: { staff } });
+        },
+        () => {
+          return createServiceServer(SeveralProcedures, {
+            // @ts-expect-error: no procedure names the hook other
+            admissions: { other: loud, staff, writer: loud },
+          });
+        },
+      ]) {
+        expect(make).toThrow(ProgrammerError);
+      }
     });
 
     // decision 0047: the hooks are required exactly when a procedure names one, which the types hold
@@ -958,6 +1268,27 @@ test.describe('createServiceServer', () => {
       expect(() => {
         return createServiceServer(procedures, { admissions: { loud } as never });
       }).toThrow(new ProgrammerError(refusal));
+    }
+  });
+
+  test('refuses an admission of several rules that holds fewer than two, whoever made its descriptor', async () => {
+    await using connected = await connectWorker();
+    const { sayHello } = GreeterProcedures;
+    const refusal = new ProgrammerError(
+      "sayHello's admission is none, session, a hook by name, or an allOf of two or more of the last two, each once"
+    );
+
+    // * a descriptor no function made, or a copy of one: passed over, its admission would admit
+    // every call
+    for (const admission of [{ allOf: [] }, { allOf: ['session'] }, 'everyone', undefined]) {
+      const procedures = { sayHello: { ...sayHello, admission } } as never;
+
+      expect(() => {
+        return createServiceServer(procedures);
+      }, JSON.stringify(admission)).toThrow(refusal);
+      expect(() => {
+        return createServiceClient(procedures, connected.client);
+      }, JSON.stringify(admission)).toThrow(refusal);
     }
   });
 

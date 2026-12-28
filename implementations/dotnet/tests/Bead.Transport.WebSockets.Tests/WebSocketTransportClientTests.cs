@@ -1718,7 +1718,8 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             ("bead path ", "/bead%20path%20"),
             ("bead%41path", "/bead%41path"),
             ("bead|path", "/bead%7Cpath"),
-            ("bead%zzpath", "/bead%zzpath"),
+            ("bead%zzpath", "/bead%25zzpath"),
+            ("bead[path]%", "/bead%5Bpath%5D%25"),
             ("//bead", "//bead"),
             ("beadé\"path", "/bead%C3%A9%22path"),
             ("a/../bead\\x", "/bead/x"),
@@ -4541,6 +4542,23 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             Assert.Equal(new object[] { (true, false) }, Described(told));
             Assert.Equal(ReadyState.Closed, client.ReadyState);
         }
+    }
+
+    [Fact]
+    public async Task Says_whether_it_is_open_through_its_connect_its_reconnection_and_its_close()
+    {
+        IRouterClientTransport transport = _client;
+        var reconnecting = new List<bool>();
+        transport.Reconnect += () => { reconnecting.Add(transport.IsOpen); };
+
+        Assert.False(transport.IsOpen);
+        await _client.Connect(Target with { CancellationToken = Cancelled });
+        Assert.True(transport.IsOpen);
+        await _client.Reconnect(new TransportClientReconnectOptions { CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+        Assert.True(transport.IsOpen);
+        Assert.Equal([false], reconnecting);
+        await _client.CloseConnection();
+        Assert.False(transport.IsOpen);
     }
 
     [Fact]

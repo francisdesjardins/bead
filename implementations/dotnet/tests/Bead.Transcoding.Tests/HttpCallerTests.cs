@@ -1059,13 +1059,23 @@ public sealed partial class HttpCallerTests
         Assert.Equal(["http://@localhost/", " http://localhost "], taken);
     }
 
-    // docs/support.md
+    // transcoding 12.2; spec 15.40; RFC 3986 §5.2
     [Fact]
-    public async Task Writes_a_base_URL_s_path_as_its_platform_s_parser_does()
+    public async Task Writes_a_base_URL_s_path_as_spec_15_40_writes_one_its_final_slashes_kept()
     {
+        (string Path, string Called)[] cases =
+        [
+            ("/api%41|x/./b/", "/api%41%7Cx/b/"),
+            ("/a[b]%", "/a%5Bb%5D%25/"),
+            ("/a//", "/a//"),
+            ("/%2e%2E/c", "/c/"),
+            ("/é\"{}", "/%C3%A9%22%7B%7D/"),
+            ("/a ", "/a/"),
+            ("/a\tb/", "/ab/"),
+        ];
         var called = new List<string>();
 
-        foreach (var path in new[] { "/api%41|x/./b/", "/é/", "/\"{}/" })
+        foreach (var (path, _) in cases)
         {
             using var handler = new StubHandler((request, _) =>
             {
@@ -1078,7 +1088,50 @@ public sealed partial class HttpCallerTests
             await client.Json(Json("null"));
         }
 
-        Assert.Equal(["/apiA%7Cx/b/api/Transcoding/json", "/%C3%A9/api/Transcoding/json", "/%22%7B%7D/api/Transcoding/json"], called);
+        Assert.Equal(
+            cases.Select((entry) =>
+            {
+                return $"{entry.Called}api/Transcoding/json";
+            }),
+            called);
+    }
+
+    // transcoding 12.2; RFC 3986 §5.2
+    [Fact]
+    public async Task Resolves_a_default_route_against_its_base_as_RFC_3986_does_and_refuses_one_off_its_origin()
+    {
+        var generated = HttpRoutes.All.Single((route) =>
+        {
+            return route.Procedure.ProcedureName == "json";
+        });
+        var called = new List<string>();
+        using var handler = new StubHandler((request, _) =>
+        {
+            called.Add(request.RequestUri!.PathAndQuery);
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent("null", Encoding.UTF8, "application/json") });
+        });
+
+        foreach (var (template, isTaken) in new[] { ("/a.B/C", true), ("/../C", true), ("//C", true), ("/http://localhost/C", true), ("///elsewhere.example/C", false), ("https://elsewhere.example/C", false) })
+        {
+            var route = generated with { Routes = [generated.Routes[0] with { Template = template }] };
+            using var caller = new HttpCaller([route], new Uri("http://localhost/api%41/"), new HttpCallerOptions { Handler = handler });
+            var calling = caller.Call<JsonElement>(route, Json("null"));
+
+            if (isTaken)
+            {
+                await calling;
+            }
+            else
+            {
+                Assert.StartsWith("an HTTP route stays on its gateway origin", (await Assert.ThrowsAsync<ArgumentException>(() =>
+                {
+                    return calling;
+                })).Message, StringComparison.Ordinal);
+            }
+        }
+
+        Assert.Equal(["/api%41/a.B/C", "/C", "/C", "/C"], called);
     }
 
     [Fact]

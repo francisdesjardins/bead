@@ -4040,7 +4040,8 @@ public sealed partial class HttpTransportClientTests
             ("bead path ", "/bead%20path%20"),
             ("bead%41path", "/bead%41path"),
             ("bead|path", "/bead%7Cpath"),
-            ("bead%zzpath", "/bead%zzpath"),
+            ("bead%zzpath", "/bead%25zzpath"),
+            ("bead[path]%", "/bead%5Bpath%5D%25"),
             ("//bead", "//bead"),
             ("beadé\"path", "/bead%C3%A9%22path"),
             ("a/../bead\\x", "/bead/x"),
@@ -4097,11 +4098,11 @@ public sealed partial class HttpTransportClientTests
         }
     }
 
-    // spec 15.40; RFC 3986 §6.2.1
+    // spec 15.40
     [Fact]
     public async Task Connects_to_a_server_given_the_same_pathname_however_it_is_written()
     {
-        foreach (var pathname in new[] { "/bead path ", "bead%41path", "bead|path", "a/../bead", "bead?x", "//bead", "beadé{path}" })
+        foreach (var pathname in new[] { "/bead path ", "bead%41path", "bead|path", "bead[path]%", "bead%zz", "a/../bead", "bead?x", "//bead", "beadé{path}" })
         {
             await using var server = new HttpTransportServer(new HttpTransportServerOptions { Pathname = pathname });
             var port = (await server.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port;
@@ -4283,6 +4284,25 @@ public sealed partial class HttpTransportClientTests
 
         Assert.Equal(ReadyState.Open, faked.Client.ReadyState);
         await faked.Client.CloseConnection(new TransportClientDisconnectOptions { IsQuick = true }).WaitAsync(Patience, Cancelled);
+    }
+
+    [Fact]
+    public async Task Says_whether_it_is_open_through_its_connect_its_reconnection_and_its_close()
+    {
+        await using var started = await Started.Start();
+        await using var client = new HttpTransportClient(NotListening);
+        IRouterClientTransport transport = client;
+        var reconnecting = new List<bool>();
+        transport.Reconnect += () => { reconnecting.Add(transport.IsOpen); };
+
+        Assert.False(transport.IsOpen);
+        await client.Connect(started.Target() with { CancellationToken = Cancelled });
+        Assert.True(transport.IsOpen);
+        await client.Reconnect(new TransportClientReconnectOptions { CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+        Assert.True(transport.IsOpen);
+        Assert.Equal([false], reconnecting);
+        await client.CloseConnection();
+        Assert.False(transport.IsOpen);
     }
 
     [Fact]

@@ -110,8 +110,9 @@ public sealed record WebSocketTransportClientConnectOptions
 
     /// <summary>
     /// The path the server answers on, written as spec 15.40 writes it: the URL Standard's
-    /// <c>pathname</c> setter, <c>|</c> as <c>%7C</c>; <c>/</c> by default. One whose written path
-    /// holds <c>%00</c> is a <see cref="ConnectException"/> at its connect, before anything moves.
+    /// <c>pathname</c> setter, held to RFC 3986, an escape as given; <c>/</c> by default. One whose
+    /// written path holds <c>%00</c> is a <see cref="ConnectException"/> at its connect, before
+    /// anything moves.
     /// </summary>
     public string Pathname { get; init; } = "/";
 
@@ -428,6 +429,15 @@ public sealed class WebSocketTransportClient : IClientTransport<WebSocketTranspo
         }
 
         return CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(held.Credential), Encoding.ASCII.GetBytes(credential));
+    }
+
+    /// <summary>Whether its connection is open.</summary>
+    public bool IsOpen
+    {
+        get
+        {
+            return _readyState == ReadyState.Open;
+        }
     }
 
     /// <summary>
@@ -820,7 +830,7 @@ public sealed class WebSocketTransportClient : IClientTransport<WebSocketTranspo
     // one its pathname writes
     private static Uri UriOf(WebSocketTransportClientConnectOptions options, (ConnectTarget Target, string Path) read)
     {
-        // ! sent as written: a Uri that canonicalizes would decode %41 and rewrite %zz and dot segments
+        // ! sent as written: a Uri that canonicalizes would decode %41
         return new Uri(string.Create(CultureInfo.InvariantCulture, $"{(options.Secured ? "wss" : "ws")}://{read.Target.Host}:{read.Target.Port}{read.Path}"), new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true });
     }
 

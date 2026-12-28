@@ -20,6 +20,7 @@ use crate::credentials::jwt_verifier::{
     assert_jwt_key, audiences_of, read_jwt, verify_jwt,
 };
 use crate::envelope::Credential;
+use crate::envelope::authenticate::is_access_token;
 use crate::envelope::constants::CredentialScheme;
 use crate::failures::errors::{CapacityError, ProgrammerError};
 use crate::router::core::{Resolved, Unresolved};
@@ -28,6 +29,8 @@ use crate::runtime::clock::{Schedule, SharedClock, Timer};
 use crate::transport::{caught, caught_future};
 
 pub(crate) mod admissions;
+pub(crate) mod authenticating;
+pub(crate) mod authentications;
 pub(crate) mod call_session;
 pub(crate) mod jwt_verifier;
 pub(crate) mod session_manager;
@@ -124,24 +127,61 @@ pub type ElsewhereVerifier =
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct Credentials {
-    /// The audience a `JWT` names for this side (RFC 7519 §4.1.3).
-    pub audience: Option<String>,
+    /// This side's audiences, one of which a token names (RFC 7519 §4.1.3).
+    pub audiences: Vec<String>,
     /// The keys a `JWT` is verified with (spec 13.8), held for good.
     pub keys: Vec<JwtKey>,
     /// The key set the side asks for the keys of the issuers it names (spec 13.9).
     pub key_set: Option<JwtKeySet>,
     /// The `ELSEWHERE` verifier.
     pub verify: Option<ElsewhereVerifier>,
+    /// The verifier of access tokens (spec 13.11).
+    pub verify_access_token: Option<AccessTokenVerifier>,
+}
+
+// an access token's claims, none where it does not hold, or what its verifier failed by
+type Claims = Result<Option<Value>, Box<dyn Error + Send + Sync>>;
+
+/// Gives back the claims of an access token that holds, none for one that does not.
+#[derive(Clone)]
+pub struct AccessTokenVerifier(
+    Arc<dyn Fn(String, CancellationToken) -> BoxFuture<Claims> + Send + Sync>,
+);
+
+impl AccessTokenVerifier {
+    /// The verifier `verify` is.
+    pub fn new<F, A>(verify: F) -> Self
+    where
+        F: Fn(String, CancellationToken) -> A + Send + Sync + 'static,
+        A: Future<Output = Result<Option<Value>, Box<dyn Error + Send + Sync>>> + Send + 'static,
+    {
+        Self(Arc::new(move |token, signal| {
+            Box::pin(verify(token, signal))
+        }))
+    }
+}
+
+impl fmt::Debug for AccessTokenVerifier {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AccessTokenVerifier")
+            .finish_non_exhaustive()
+    }
+}
+
+pub(crate) fn takes_access_tokens(credentials: &Credentials) -> bool {
+    credentials.verify_access_token.is_some()
 }
 
 impl fmt::Debug for Credentials {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Credentials")
-            .field("audience", &self.audience)
+            .field("audiences", &self.audiences)
             .field("keys", &self.keys.len())
             .field("key_set", &self.key_set)
             .field("verify", &self.verify.is_some())
+            .field("verify_access_token", &self.verify_access_token.is_some())
             .finish()
     }
 }
@@ -223,11 +263,12 @@ struct Launch {
 }
 
 struct Inner {
-    audience: Option<String>,
+    audiences: Vec<String>,
     keys: Vec<JwtKey>,
     ask: Option<KeySetAsk>,
     maximum_waiting_calls: u64,
     verify: Option<ElsewhereVerifier>,
+    verify_access_token: Option<AccessTokenVerifier>,
     clock: SharedClock,
     runtime: Handle,
     state: Mutex<KeySetState>,
@@ -368,7 +409,7 @@ impl CredentialResolver {
 
         // ! keys held to no audience would refuse every JWT SESSION_REQUIRED: the application's
         // fault, told as the side is built, never charged to a token
-        if takes_jwt && credentials.audience.is_none() {
+        if takes_jwt && credentials.audiences.is_empty() {
             return Err(ProgrammerError::new(
                 "a side given a JWT's keys or a key set is given its audience too",
             ));
@@ -376,7 +417,7 @@ impl CredentialResolver {
 
         Ok(Self {
             inner: Arc::new(Inner {
-                audience: credentials.audience.clone(),
+                audiences: credentials.audiences.clone(),
                 keys: credentials.keys.clone(),
                 ask: credentials
                     .key_set
@@ -384,6 +425,7 @@ impl CredentialResolver {
                     .map(|key_set| Arc::clone(&key_set.ask)),
                 maximum_waiting_calls,
                 verify: credentials.verify.clone(),
+                verify_access_token: credentials.verify_access_token.clone(),
                 clock,
                 runtime,
                 state: Mutex::new(KeySetState {
@@ -408,11 +450,21 @@ impl CredentialResolver {
             schemes.push(CredentialScheme::JWT);
         }
 
-        if self.inner.verify.is_some() {
+        if self.inner.verify.is_some() || self.inner.verify_access_token.is_some() {
             schemes.push(CredentialScheme::ELSEWHERE);
         }
 
         schemes
+    }
+
+    /// The session an access token resolves to.
+    pub(crate) fn resolve_access_token(
+        &self,
+        (token, signal): (String, CancellationToken),
+    ) -> BoxFuture<Result<Resolved, Unresolved>> {
+        let inner = Arc::clone(&self.inner);
+
+        Box::pin(async move { resolve_access_token(&inner, (token, signal)).await })
     }
 
     /// The credential's session a request presenting a `JWT` or an `ELSEWHERE` resolves to.
@@ -424,17 +476,22 @@ impl CredentialResolver {
 
         match request.credential {
             Credential::Jwt(token) => {
-                let audiences = request
-                    .audiences
-                    .or_else(|| inner.audience.clone().map(|audience| vec![audience]))
-                    .unwrap_or_default();
+                let audiences = request.audiences.unwrap_or_else(|| inner.audiences.clone());
 
                 Box::pin(async move { resolve_jwt(&inner, (token, audiences, signal)).await })
             }
             Credential::Elsewhere => match request.transport_credential {
-                Some(carried) => {
-                    Box::pin(async move { resolve_elsewhere(&inner, (carried, signal)).await })
-                }
+                Some(carried) => match bearer_of(&carried)
+                    .filter(|_| inner.verify_access_token.is_some())
+                    .map(str::to_owned)
+                {
+                    Some(token) => {
+                        Box::pin(async move { resolve_access_token(&inner, (token, signal)).await })
+                    }
+                    None => {
+                        Box::pin(async move { resolve_elsewhere(&inner, (carried, signal)).await })
+                    }
+                },
                 None => Box::pin(async { Ok(Resolved::None) }),
             },
             Credential::None | Credential::Opaque(_) | Credential::ToCome { .. } => {
@@ -961,16 +1018,16 @@ async fn resolve_jwt(
             // ! a relay's call is held to its destination's audience, which this side's may not be
             let is_for_this_side = audiences_of(claims.get("aud"))
                 .iter()
-                .any(|named| inner.audience.as_ref() == Some(named));
+                .any(|named| inner.audiences.contains(named));
             let session = CallSession {
                 data: Some(Value::Object(claims)),
                 end: Some(end),
                 identifier: Some(match identifier {
                     JwtSessionIdentifier::Sid { issuer, sid } => {
-                        SessionIdentifier::JwtSid { issuer, sid }
+                        SessionIdentifier::Sid { issuer, sid }
                     }
                     JwtSessionIdentifier::Sub { issuer, sub } => {
-                        SessionIdentifier::JwtSub { issuer, sub }
+                        SessionIdentifier::Sub { issuer, sub }
                     }
                 }),
             };
@@ -984,6 +1041,96 @@ async fn resolve_jwt(
         // refused by the step of section 13.8 that refused it, which an access refused tells
         JwtVerdict::Refused(reason) => Resolved::Refused(reason.as_str().to_owned()),
     })
+}
+
+/// The token of `Bearer <token>`, none of anything else.
+pub(crate) fn bearer_of(carried: &str) -> Option<&str> {
+    let (scheme, token) = carried.split_once(' ')?;
+
+    scheme
+        .eq_ignore_ascii_case("bearer")
+        .then_some(token.trim_start_matches(' '))
+        .filter(|token| is_access_token(token))
+}
+
+async fn resolve_access_token(
+    inner: &Arc<Inner>,
+    (token, signal): (String, CancellationToken),
+) -> Result<Resolved, Unresolved> {
+    let Some(verify) = inner.verify_access_token.clone() else {
+        return Ok(Resolved::None);
+    };
+    let verifying = caught(("a verifier", || (verify.0)(token, signal)))
+        .map_err(|panicked| Unresolved::Other(Arc::new(panicked)))?;
+    let claims = caught_future(("a verifier", verifying))
+        .await
+        .map_err(|panicked| Unresolved::Other(Arc::new(panicked)))?
+        .map_err(|error| Unresolved::Other(Arc::from(error)))?;
+    let Some(claims) = claims else {
+        return Ok(Resolved::Refused("verifier".to_owned()));
+    };
+    let Some((identifier, end)) = read_access_token_claims(&claims, &inner.audiences)
+        .map_err(|fault| Unresolved::Other(Arc::new(fault)))?
+    else {
+        return Ok(Resolved::Refused("audience".to_owned()));
+    };
+
+    if crate::runtime::clock::milliseconds_since_epoch(wall_now(inner)) >= end {
+        return Ok(Resolved::Refused("end".to_owned()));
+    }
+
+    Ok(Resolved::Session(CallSession {
+        data: Some(claims),
+        end: Some(end),
+        identifier: Some(identifier),
+    }))
+}
+
+/// What an access token's claims say (spec 13.11): its session's identifier and its end; none when
+/// its audience is another's.
+pub(crate) fn read_access_token_claims(
+    claims: &Value,
+    audiences: &[String],
+) -> Result<Option<(SessionIdentifier, i64)>, ProgrammerError> {
+    let fault = |message: &'static str| ProgrammerError::new(message);
+    let issuer = claims
+        .get("iss")
+        .and_then(Value::as_str)
+        .ok_or_else(|| fault("claims with no iss"))?
+        .to_owned();
+    let end = claims
+        .get("exp")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| fault("claims with no exp"))?;
+    let end = rounded_end_of(end * 1_000.0)?;
+    let identifier = match (claims.get("sid"), claims.get("sub")) {
+        (Some(Value::String(sid)), _) => SessionIdentifier::Sid {
+            issuer,
+            sid: sid.clone(),
+        },
+        (None, Some(Value::String(sub))) => SessionIdentifier::Sub {
+            issuer,
+            sub: sub.clone(),
+        },
+        _ => return Err(fault("claims with neither a sid nor a sub")),
+    };
+
+    if let Some(named) = claims.get("aud") {
+        if audiences.is_empty() {
+            return Err(fault(
+                "an access token names an audience, and its side was given none to hold it to",
+            ));
+        }
+
+        if !audiences_of(Some(named))
+            .iter()
+            .any(|each| audiences.contains(each))
+        {
+            return Ok(None);
+        }
+    }
+
+    Ok(Some((identifier, end)))
 }
 
 async fn resolve_elsewhere(
@@ -1021,7 +1168,7 @@ async fn resolve_elsewhere(
     Ok(Resolved::Session(CallSession {
         data: session.data,
         end,
-        identifier: Some(SessionIdentifier::Elsewhere { id: session.id }),
+        identifier: Some(SessionIdentifier::Id { id: session.id }),
     }))
 }
 

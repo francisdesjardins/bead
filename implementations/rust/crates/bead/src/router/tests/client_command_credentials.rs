@@ -172,7 +172,7 @@ async fn answers_a_command_presenting_elsewhere_whose_transport_carried_nothing_
             Some(CallSession {
                 data: Some(serde_json::json!({ "sub": "ada" })),
                 end: None,
-                identifier: Some(SessionIdentifier::Elsewhere {
+                identifier: Some(SessionIdentifier::Id {
                     id: "ada".to_owned()
                 }),
             })
@@ -200,6 +200,7 @@ async fn answers_a_command_that_presented_a_credential_whose_admission_refuses_s
             failure: Failure::protocol(ProtocolCode::SESSION_REQUIRED, RouterSide::Client)
                 .saying("sign in first"),
             by: None,
+            hook: None,
         }))
     }));
     scripted

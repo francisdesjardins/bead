@@ -114,8 +114,6 @@ import type {
 } from '../transport/server-types';
 import { MAXIMUM_UNSENT_BYTES } from '../websocket/websocket-transport-server';
 import { createHTTPBinding } from './binding';
-
-export { routeExpectations } from '../http/server-fields';
 import { createEventStream, EVENT_STREAM_MEDIA_TYPE, type IEventStream } from './events';
 import { createJsonForm, JsonFormError, responseFieldOf } from './json-form';
 import {
@@ -140,6 +138,8 @@ import {
   variablesOf,
   type IRawPath,
 } from './templates';
+
+export { routeExpectations } from '../http/server-fields';
 
 // interfaces
 

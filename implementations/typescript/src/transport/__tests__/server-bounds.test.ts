@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { expect, test } from '@playwright/test';
+import type { Listened } from '../../runtime/listened';
 import { GenericError, ProgrammerError } from '../errors';
 import { createTestClock, delaysOn, hasRef } from './fixtures';
 import {
@@ -19,11 +20,17 @@ import {
   type SendQueue,
 } from '../server-bounds';
 
+interface ILingeringSocketEvents {
+  close: [];
+  end: [];
+  finish: [];
+}
+
 // helpers
 
 /** A socket as Node's closes one once its answer is written: its destroy armed on its `finish`. */
 const createLingeringSocket = () => {
-  const emitter = new EventEmitter();
+  const emitter: Listened<EventEmitter, ILingeringSocketEvents> = new EventEmitter();
   const socket = Object.assign(emitter, {
     destroyed: 0,
     destroy: () => {
@@ -462,10 +469,11 @@ test.describe('boundSessionOf', () => {
 });
 
 test.describe('boundHandshakeOf', () => {
-  test('destroys a socket whose TLS handshake has not ended within headers timeout, nothing written, keeps one whose handshake ended or that closed, and leaves a server not under TLS as it is', async () => {
+  test('destroys a socket whose TLS handshake has not ended within headers timeout, nothing written, keeps one whose handshake ended or that closed, and holds none on a server not under TLS, whose sessions find their sockets', async () => {
     const platform = createTestClock();
     const secure = Object.assign(new EventEmitter(), { setSecureContext: () => {} });
     const clear = new EventEmitter();
+    const over2 = Object.assign(new EventEmitter(), { updateSettings: () => {} });
     const [silent, shaken, gone] = [1, 2, 3].map((remotePort) => {
       return createPeerSocket(remotePort);
     }) as [PeerSocket, PeerSocket, PeerSocket];
@@ -474,6 +482,15 @@ test.describe('boundHandshakeOf', () => {
     boundHandshakeOf(clear, { headersTimeout: 1_000, platform });
 
     expect(clear.eventNames()).toEqual([]);
+
+    // * HTTP/2 in clear: no handshake to time, and a session finds its socket all the same
+    const openedOf = boundHandshakeOf(over2, { headersTimeout: 1_000, platform });
+    const opened = createPeerSocket(5);
+
+    over2.emit('connection', opened);
+    expect([openedOf('127.0.0.1|5||'), delaysOn(platform)]).toEqual([opened, []]);
+    opened.emit('close');
+    expect(openedOf('127.0.0.1|5||')).toBeUndefined();
 
     for (const socket of [silent, shaken, gone]) {
       secure.emit('connection', socket);

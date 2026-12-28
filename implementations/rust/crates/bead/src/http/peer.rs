@@ -191,6 +191,7 @@ impl Started {
             credential: None,
             address: None,
             port: None,
+            is_credential: false,
             may_overtake: false,
             is_text: false,
         };

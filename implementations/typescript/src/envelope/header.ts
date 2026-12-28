@@ -1,6 +1,7 @@
 // dependencies
 
 import { byteCountOf, ProgrammerError } from '../transport/errors';
+import { AUTHENTICATE } from './authenticate';
 import {
   CredentialScheme,
   EnvelopeFlag,
@@ -809,7 +810,13 @@ export const writeHeader = (header: EnvelopeHeader, bytes: Uint8Array): number =
   assertField('callId', header.callId);
 
   if (header.kind === EnvelopeKind.REQUEST) {
-    assertField('serviceId', header.serviceId);
+    // ! the protocol's own service is written with a procedure section 16.3 defines, and no other
+    if (
+      header.serviceId !== AUTHENTICATE.serviceId ||
+      header.procedureId !== AUTHENTICATE.procedureId
+    ) {
+      assertField('serviceId', header.serviceId);
+    }
     assertField('procedureId', header.procedureId);
   }
 

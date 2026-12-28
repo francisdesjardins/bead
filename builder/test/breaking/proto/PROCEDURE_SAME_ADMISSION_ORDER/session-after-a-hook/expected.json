@@ -1,0 +1,10 @@
+{
+  "WIRE": [],
+  "API": [
+    {
+      "rule": "PROCEDURE_SAME_ADMISSION_ORDER",
+      "line": 68,
+      "column": 11
+    }
+  ]
+}

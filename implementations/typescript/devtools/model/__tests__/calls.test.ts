@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { EnvelopeKind } from '../../../src/envelope/constants';
-import { IDS, T0, TRAFFIC } from '../../__tests__/traffic';
+import { IDS, T0, TRAFFIC, TRAFFIC_HEARD_LATE } from '../../__tests__/traffic';
 import type { ActivityRecord, ICallRecord, IEnvelopeRecord } from '../../messages';
 import { createCallBook, type ICallBook, NOTIFICATIONS_KEPT } from '../calls';
 
@@ -88,6 +88,47 @@ test.describe('createCallBook', () => {
     expect(counter?.endEnvelope?.header['kind']).toBe(EnvelopeKind.FAILURE);
   });
 
+  test('keeps the notifications of a subscription it did not see open in that one call, named by their steps', () => {
+    const book = bookOf(TRAFFIC_HEARD_LATE);
+    const counter = callOf(book, { callId: IDS.counter });
+
+    expect(counter).toMatchObject({ procedureId: 5, procedureName: 'counter', serviceId: 1 });
+    expect(
+      counter?.notifications.map(({ step }) => {
+        return step?.rx;
+      })
+    ).toEqual(['{"value": 42}', '{"value": 47}']);
+    expect(
+      book.calls.filter(({ isNotification }) => {
+        return isNotification;
+      })
+    ).toEqual([]);
+  });
+
+  test('names a subscription it did not see open by the step behind its own envelope, never by an earlier one that got none', () => {
+    const heard = (callId: number): IEnvelopeRecord => {
+      return {
+        ...request(callId, T0),
+        direction: 'rx',
+        header: { callId, kind: EnvelopeKind.NOTIFICATION },
+      };
+    };
+    const book = bookOf([
+      heard(21),
+      heard(23),
+      made({ callId: undefined, direction: 'rx', type: 'notification' }),
+    ]);
+
+    expect(
+      book.calls.map(({ callId, procedureName }) => {
+        return [callId, procedureName];
+      })
+    ).toEqual([
+      [21, undefined],
+      [23, 'read'],
+    ]);
+  });
+
   test('meets the answer of a call refused before its id was drawn by its procedure and its start', () => {
     const read = callOf(bookOf(TRAFFIC), { callId: undefined, name: 'read' });
 
@@ -158,6 +199,7 @@ test.describe('createCallBook', () => {
 
     expect(book.recordsOf()).toEqual(TRAFFIC);
     expect(book.nameOf({ procedureId: 20, serviceId: 1, source: 1 })).toBe('clock');
+    expect(book.nameOf({ procedureId: 1, serviceId: 0 })).toBe('authenticate');
     expect(book.nameOf({ procedureId: 99, serviceId: 1 })).toBeUndefined();
   });
 

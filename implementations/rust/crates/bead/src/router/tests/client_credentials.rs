@@ -439,7 +439,7 @@ async fn refuses_opaque_as_its_default_credential_and_a_jwt_under_limits_that_ho
             (
                 None,
                 Some(Credentials {
-                    audience: Some("https://bead.example".to_owned()),
+                    audiences: vec!["https://bead.example".to_owned()],
                     keys: vec![key()],
                     ..Credentials::default()
                 }),
@@ -494,7 +494,7 @@ async fn refuses_as_it_is_built_keys_or_a_key_set_without_an_audience() {
             },
         )
         .expect_err("an audience is required");
-        credentials.audience = Some("https://bead.example".to_owned());
+        credentials.audiences = vec!["https://bead.example".to_owned()];
         let router = RouterClient::new(
             Arc::<ScriptedClient>::clone(&transport),
             &RouterClientOptions {
@@ -769,6 +769,7 @@ async fn withdraws_nothing_when_session_required_that_ends_a_subscription_overta
     let subscribing = scripted.subscribe((&notification.like(), TIMEOUT)).await;
     scripted.transport.deliver_message(&TransportMessage {
         data: bytes_of(&failure_of(1, (ProtocolCode::SESSION_REQUIRED, None))),
+        is_credential: false,
         may_overtake: true,
         ..TransportMessage::default()
     });

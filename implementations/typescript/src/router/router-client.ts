@@ -35,6 +35,8 @@ import { limitsOf } from './limits';
 import { DISPOSED } from './writer';
 import { createCallSignals } from './call-signals';
 import { createTelling, toldOf } from './telling';
+import { AUTHENTICATE } from '../envelope/authenticate';
+import { createAuthenticating } from '../credentials/authenticating';
 import type {
   CallId,
   DefaultCredential,
@@ -63,6 +65,7 @@ export {
   SERVER_CONNECTION_HANDLE,
   SERVER_FAILURES,
 } from '../envelope/constants';
+export type { AccessTokenProvider, IAccessTokenAsk } from '../credentials/authenticating';
 export { filterEnvelopeDebug, parseDebugFilter } from '../debug/filter';
 export {
   createMetricsRegistry,
@@ -195,6 +198,14 @@ const isSameCredential = (first: DefaultCredential, second: DefaultCredential): 
     ? second.scheme === CredentialScheme.JWT && first.token === second.token
     : second.scheme === CredentialScheme.ELSEWHERE && first.carried === second.carried;
 };
+
+const isTimeoutOf = (timeout: number): boolean => {
+  return timeout > 0 && timeout !== Infinity;
+};
+
+const OPAQUE = Object.freeze({ scheme: CredentialScheme.OPAQUE });
+const INSECURE =
+  'its transport leaves the machine in the clear, which a bearer credential never crosses';
 
 // definition
 
@@ -432,6 +443,10 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
         if (credential !== undefined) {
           sessionToken =
             credential.scheme === CredentialScheme.OPAQUE ? credential.token : undefined;
+
+          if (sessionToken === undefined) {
+            authenticating?.ended();
+          }
         }
       },
       // ! its transport paused whole, its one connection's, within the turn that counted the
@@ -465,6 +480,72 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
     },
     { clock: timing, intake: options?.intake, limits, metrics, telling }
   );
+
+  const { accessToken } = options ?? {};
+
+  if (accessToken !== undefined && options?.credential !== undefined) {
+    throw new ProgrammerError(
+      'a client is given an accessToken or a default credential, never both'
+    );
+  }
+
+  // ! its server's own refusal, never a destination's behind a relay
+  const isServers = (
+    reason: unknown,
+    {
+      code,
+    }: Pick<(typeof CLIENT_FAILURES)['sessionRequired' | 'accessDenied' | 'serviceUnknown'], 'code'>
+  ): boolean => {
+    return (
+      reason instanceof FailureError &&
+      reason.origin !== 'local' &&
+      reason.relays === 0 &&
+      reason.isProtocol(code)
+    );
+  };
+
+  // the series its authentications count into, declared before any goes
+  const series = accessToken === undefined ? undefined : metrics?.declareRequester(AUTHENTICATE);
+  // what authenticates its connection; none without an access token
+  const authenticating =
+    accessToken === undefined
+      ? undefined
+      : createAuthenticating({
+          accessToken,
+          clock: timing,
+          isAnother: (reason) => {
+            return isServers(reason, CLIENT_FAILURES.accessDenied);
+          },
+          isRefusal: (reason) => {
+            return isServers(reason, CLIENT_FAILURES.sessionRequired);
+          },
+          isUnsupported: (reason) => {
+            return isServers(reason, CLIENT_FAILURES.serviceUnknown);
+          },
+          lose: () => {
+            // ! nothing runs in the session it leaves from this turn on, whenever its close is told
+            onClose();
+            void transport.disconnect?.({ isClean: false }).catch(() => {
+              return undefined;
+            });
+          },
+          refusal: (detail, cause) => {
+            return new FailureError({ ...CLIENT_FAILURES.serviceUnknown, detail }, { cause });
+          },
+          report: (reason) => {
+            report(toError(reason));
+          },
+          request: async (payload, signal) => {
+            const result = await core.request(payload, {
+              series,
+              connectionHandle: SERVER_CONNECTION_HANDLE,
+              options: { signal, timeout: Infinity },
+              procedure: AUTHENTICATE,
+            });
+
+            return result.payload;
+          },
+        });
 
   // the handle's mark, set at once by its dispose: a call or an answer made after it fails unsent
   let isDisposeMarked = false;
@@ -572,6 +653,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
   };
 
   const onClose = (): void => {
+    authenticating?.closed('the connection closed before the answer');
     sessionToken = undefined;
     core.rejectPending('the connection closed before the answer');
     dropNotifications();
@@ -579,15 +661,18 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
 
   // a connection replaced emits no close, but nothing sent on it will be answered either
   const onReconnect = (): void => {
+    authenticating?.closed('the connection was replaced before the answer');
     sessionToken = undefined;
     core.rejectPending('the connection was replaced before the answer');
     dropNotifications();
   };
 
   // a request of the client's, to its server, bound to the notification it subscribes, if any
+  // * one that gives no credential waits for its connection to authenticate, within its own bounds,
+  // and goes once (spec 13.14); any other goes in this turn, and so does it while its session holds
   const request: IRouterClient<Transport>['request'] = (
     payload,
-    { onCallId, onSent, options, procedure, refusal: judged, series, subscribes }
+    { onCallId, onSent, options, procedure, refusal: judged, series: counted, subscribes }
   ) => {
     const connectionHandle = SERVER_CONNECTION_HANDLE;
 
@@ -604,6 +689,17 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
 
     // the call's own credential, or the default, as it is now
     const presentedDefault = options.credential === undefined ? defaultCredential : undefined;
+    // ! OPAQUE once it authenticated, known or not: it runs in the session it was made in, or in none
+    const isAuthenticated = authenticating !== undefined && options.credential === undefined;
+    const isWaiting =
+      isAuthenticated &&
+      judged === undefined &&
+      !isDisposeMarked &&
+      transport.isOpen?.() !== false &&
+      authenticating.presents() === undefined;
+    const authenticatedOf = () => {
+      return isAuthenticated && authenticating.presents() !== 'none' ? OPAQUE : undefined;
+    };
     let presented: ReturnType<typeof presentedCredentialOf> = {};
     let refusal: Error | undefined;
 
@@ -611,16 +707,28 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
     // ELSEWHERE beside it. A credential asked of the wrong shape is a programmer's error; OPAQUE
     // with no session known refuses the call once it started
     try {
-      presented = presentedCredentialOf(options.credential ?? presentedDefault, {
-        failures: CLIENT_FAILURES,
-        token: sessionToken,
-      });
+      presented = presentedCredentialOf(
+        options.credential ??
+          (authenticating?.presents() === 'session' ? OPAQUE : undefined) ??
+          presentedDefault,
+        {
+          failures: CLIENT_FAILURES,
+          token: sessionToken,
+        }
+      );
     } catch (reason) {
       if (!(reason instanceof FailureError)) {
         return Promise.reject(toError(reason));
       }
 
       refusal = reason;
+    }
+
+    if (isWaiting && transport.isSecure !== true) {
+      refusal = new FailureError({
+        ...CLIENT_FAILURES.destinationUnreachable,
+        detail: INSECURE,
+      });
     }
 
     const { carried, credential } = presented;
@@ -663,6 +771,8 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
       );
     }
 
+    // the session it presents, should it present one
+    let opaque = sessionToken;
     // * its requester's refusal before the router's own: its value was judged before it came
     const sent = {
       connectionHandle,
@@ -671,10 +781,37 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
       options,
       procedure,
       refusal: judged ?? refusal,
-      series,
+      series: counted,
+      waits: isWaiting
+        ? async (timeout: number) => {
+            const from = timing.performance.now();
+
+            await authenticating.ready({ signal: options.signal, timeout });
+            opaque = sessionToken;
+
+            return {
+              credential: presentedCredentialOf(authenticatedOf(), {
+                failures: CLIENT_FAILURES,
+                token: sessionToken,
+              }).credential,
+              timeout: isTimeoutOf(timeout)
+                ? Math.max(1, Math.ceil(timeout - (timing.performance.now() - from)))
+                : timeout,
+            };
+          }
+        : undefined,
     };
     const withdrawing = (reason: unknown): never => {
       withdraw(reason, presentedDefault);
+
+      // ! only the session it presented: a refusal that comes once another was announced ends nothing
+      if (
+        opaque === sessionToken &&
+        (isAuthenticated || credential?.scheme === CredentialScheme.OPAQUE) &&
+        isServers(reason, CLIENT_FAILURES.sessionRequired)
+      ) {
+        authenticating?.ended();
+      }
 
       throw reason;
     };
@@ -754,6 +891,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
     lettingGo.unfollow();
     telling.defer(() => {
       lettingGo.attempt(() => {
+        authenticating?.closed('the router was disposed before the answer');
         sessionToken = undefined;
         core[Symbol.dispose]();
         dropNotifications();

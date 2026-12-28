@@ -19,6 +19,7 @@ export type {
   IDescriptorInit,
   IRequestInit,
   IServiceDescriptor,
+  ListedAdmissionRule,
   NotifyingName,
   RequestDescriptor,
   ServiceProcedures,
@@ -30,6 +31,7 @@ export {
   GENERATED_CODE_SUPPORTS_VERSION_8,
   GENERATED_CODE_SUPPORTS_VERSION_11,
   GENERATED_CODE_SUPPORTS_VERSION_12,
+  GENERATED_CODE_SUPPORTS_VERSION_13,
 } from './generated-code';
 export { createServiceClient } from './client';
 export type { IServiceClient, IServiceClientOptions, ServiceCommandResolvers } from './client';

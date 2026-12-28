@@ -17,6 +17,7 @@ test.describe('the service entry', () => {
       'FailureError',
       'GENERATED_CODE_SUPPORTS_VERSION_11',
       'GENERATED_CODE_SUPPORTS_VERSION_12',
+      'GENERATED_CODE_SUPPORTS_VERSION_13',
       'GENERATED_CODE_SUPPORTS_VERSION_8',
       'PAYLOAD_CODECS',
       'ProcedureKind',

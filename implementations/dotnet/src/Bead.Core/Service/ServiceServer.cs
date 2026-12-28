@@ -255,7 +255,7 @@ public sealed class ServiceServer<TService>
             // * each hook's admission built once, its refusal the router's own ACCESS_DENIED
             foreach (var (name, hook) in _hooks)
             {
-                _admissions[name] = new BeforeRequest(hook.Admits, Failure.OfProtocol(ProtocolCode.AccessDenied, hook.Detail));
+                _admissions[name] = new BeforeRequest(hook.Admits, Failure.OfProtocol(ProtocolCode.AccessDenied, hook.Detail)) { Hook = name };
             }
 
             foreach (var procedure in _procedures.Values.Where(ServiceLayer.IsCommand))
@@ -395,6 +395,10 @@ public sealed class ServiceServer<TService>
             AdmissionKind.None => null,
             AdmissionKind.Session => server.RequireSession,
             AdmissionKind.Hook => _admissions[rule.HookName ?? throw new UnreachableException()],
+            AdmissionKind.AllOf => BeforeRequest.InOrder([.. rule.Rules.Select((listed) =>
+            {
+                return listed.HookName is { } name ? _admissions[name] : server.RequireSession;
+            })]),
             _ => throw new UnreachableException(),
         };
     }
@@ -462,7 +466,7 @@ internal static class ServiceLayer
 
         foreach (var procedure in procedures)
         {
-            if (procedure.Admission.HookName is { } name)
+            foreach (var name in procedure.Admission.Hooks)
             {
                 if (!hooks.ContainsKey(name))
                 {

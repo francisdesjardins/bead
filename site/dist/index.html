@@ -2373,7 +2373,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
     matrix. The core in a page and in a worker is ahead on the C# and Rust sides, in one stage,
     then their Web Worker transport. The Rust side has the parts below, and what it lacks is ahead.
   </p>
-  <div class="table-wrap" tabindex="0"><table class="compare"><thead><tr><th scope="col"><span class="visually-hidden">Part</span></th><th scope="col">TypeScript</th><th scope="col">C#, on .NET 10</th><th scope="col">Rust</th></tr></thead><tbody><tr><th scope="row">The wire</th><td>The envelope, the headers, the failures</td><td>The same, byte for byte</td><td>The same, byte for byte, but AMQP 1.0's messages, ahead with its binding</td></tr><tr><th scope="row">Above the wire</th><td colspan="2">The routers, the services, sessions and JWTs, a payload's rules, subscriptions, transfers, relays, debugging and metrics</td><td>The same, but a service manager over a router of the application's own, ahead</td></tr><tr><th scope="row">The transports</th><td>WebSocket, HTTP, Web Worker, in memory, a broker over MQTT 5 or AMQP 1.0, and joined</td><td>WebSocket, HTTP on Kestrel, in memory, a broker over MQTT 5 or AMQP 1.0, and joined; a Web Worker ahead, with its core in a page</td><td>WebSocket on tungstenite, HTTP on hyper, in memory, a broker over MQTT 5, and joined; AMQP 1.0 ahead, and a Web Worker ahead, with its core in a page</td></tr><tr><th scope="row">The HTTP/JSON gateway</th><td>On <code>node:http</code> or <code>node:http2</code>, or mounted into a server</td><td>On Kestrel, or mounted by its <code>HttpContext</code></td><td>On hyper, or mounted by its <code>answer</code></td></tr></tbody></table></div>
+  <div class="table-wrap" tabindex="0"><table class="compare"><thead><tr><th scope="col"><span class="visually-hidden">Part</span></th><th scope="col">TypeScript</th><th scope="col">C#, on .NET 10</th><th scope="col">Rust</th></tr></thead><tbody><tr><th scope="row">The wire</th><td>The envelope, the headers, the failures</td><td>The same, byte for byte</td><td>The same, byte for byte, but AMQP 1.0's messages, ahead with its binding</td></tr><tr><th scope="row">Above the wire</th><td colspan="2">The routers, the services, sessions and access tokens, a payload's rules, subscriptions, transfers, relays, debugging and metrics</td><td>The same, but a service manager over a router of the application's own, ahead</td></tr><tr><th scope="row">The transports</th><td>WebSocket, HTTP, Web Worker, in memory, a broker over MQTT 5 or AMQP 1.0, and joined</td><td>WebSocket, HTTP on Kestrel, in memory, a broker over MQTT 5 or AMQP 1.0, and joined; a Web Worker ahead, with its core in a page</td><td>WebSocket on tungstenite, HTTP on hyper, in memory, a broker over MQTT 5, and joined; AMQP 1.0 ahead, and a Web Worker ahead, with its core in a page</td></tr><tr><th scope="row">The HTTP/JSON gateway</th><td>On <code>node:http</code> or <code>node:http2</code>, or mounted into a server</td><td>On Kestrel, or mounted by its <code>HttpContext</code></td><td>On hyper, or mounted by its <code>answer</code></td></tr></tbody></table></div>
   <p class="space">
     Parity holds down to the field. Where one platform cannot do what another can, the difference
     either stays between the sides or is leveled: every side then keeps to what that platform can.
@@ -2399,19 +2399,19 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   <details class="more">
     <summary>The conformance files, in figures</summary>
     <ul>
-      <li><strong>The units</strong>: 417 for the specification,
+      <li><strong>The units</strong>: 438 for the specification,
         197 for debugging and 193 for
         transcoding, each held by the sha256 fingerprint of its text.</li>
-      <li><strong>The vectors</strong>: 677, in 25
-        groups. They hold the bytes of headers, envelopes and failures, and what a reader refuses
-        of them; a failure's detail as each side escapes it into its error's message; the path a
-        transport writes of a <code>pathname</code>, and each <code>pathname</code> it refuses;
-        the host a client connects to, as it reads it, and each host or port it refuses; a
-        JWT's verdicts and the credentials refused; a broker's parcels; the MQTT 5 PUBLISH and the
+      <li><strong>The vectors</strong>: 763, in 29 groups.
+        They hold the bytes of headers, envelopes and failures, and what a reader refuses of them; a
+        failure's detail as each side escapes it into its error's message; the path a transport
+        writes of a <code>pathname</code>, and each <code>pathname</code> it refuses; the
+        request target a broker's URL writes over WebSocket; the host a client connects to, as it
+        reads it, and each host or port it refuses; a JWT's verdicts and the credentials refused; a broker's parcels; the MQTT 5 PUBLISH and the
         AMQP 1.0 message that carry a parcel, counted to the byte; an MQTT 5 CONNECT's flags and
         properties; the first byte of each MQTT 5 packet a client reads or refuses; and the Reason
         Codes each MQTT 5 acknowledgement names.</li>
-      <li><strong>The conversations</strong>: 232, each a script between
+      <li><strong>The conversations</strong>: 260, each a script between
         clients and the interop server, relays included.</li>
       <li><strong>The transports' cases</strong>: 342, each at a
         transport's edge, over HTTP, over WebSocket and over a broker, written byte by byte.</li>
@@ -2429,14 +2429,14 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
       <li><strong>Transcoding</strong>: 26 templates, 197
         readings, 78 writings, 66 bindings,
         45 failures, 10 event streams and
-        112 exchanges.</li>
+        114 exchanges.</li>
       <li><strong>The identities</strong>: 31 procedure names, each taken
         or refused by its reason.</li>
       <li><strong>The clocks</strong>: 9 cases of what every side's test clock
         does as a test advances it.</li>
       <li><strong>Debugging</strong>: 52 debug filters, each with what it
         keeps or why it is refused; for the metrics, 24 expositions, the text
-        a registry writes, byte for byte, and 61 exits of a call, a
+        a registry writes, byte for byte, and 62 exits of a call, a
         notification or a subscription, with the series each moves.</li>
       <li><strong>Fuzzing</strong>: each suite fuzzes its readers on mutations of the vectors.</li>
     </ul>
@@ -2979,7 +2979,7 @@ rpc_server_call_duration_seconds_count{rpc_system_name="bead",rpc_method="1/echo
     <p>
       Each server also tells each call its router refuses at the credential or at the admission: the
       stage, the code, the reason in a word, the scheme, what was called, the connection, and the
-      address and port of the request. Where a JWT is refused for <code>exp</code> or <code>kid</code>, that reason tells the
+      address and port of the request. A hook that refused is named. Where a JWT is refused for <code>exp</code> or <code>kid</code>, that reason tells the
       operator whether a clock drifted or a key rotated (§13.12). The event never carries the
       credential or its claims: OWASP's ASVS 5.0 has an authentication or authorization failure
       logged without its secrets.
@@ -3084,7 +3084,7 @@ rpc_server_call_duration_seconds_count{rpc_system_name="bead",rpc_method="1/echo
   <ul class="chips space" aria-label="In figures">
     <li>8-byte prefix</li>
     <li>23 failure codes</li>
-    <li>417 units in the spec</li>
+    <li>438 units in the spec</li>
   </ul>
   <p class="space">
     Three aims guide each choice. A decoder written by hand reads each field at its place, parsing
@@ -3505,6 +3505,11 @@ message CountDownRequest {
 
 <section id="sessions">
   <h2 id="sessions-h">Sessions</h2>
+  <p>
+    A client can authenticate its connection with an access token from its identity provider. The
+    server verifies it, opens the connection's session and tells the client how long it lasts.
+    The client renews the session before it ends, on the same connection (spec 13.13 and 13.14).
+  </p>
   <p class="gist">
     A session is what a call runs in: an identifier, data the admission and the procedure read, and
     an end. Each call runs in the session its credential leads it to (§13).
@@ -3517,7 +3522,7 @@ message CountDownRequest {
   </p>
   <p>
     The server announces the connection's session in the CREDENTIAL block of a RESULT or a FAILURE,
-    and only when it changes: OPAQUE and its token when it opens, NONE when it ends. The client
+    when it changes and in each authentication's answer. OPAQUE carries its token, and NONE tells its end. The client
     presents it only on the call that asks for it. When a session ends and the connection stays,
     each subscription it bounded receives <code>SESSION_REQUIRED</code>.
   </p>
@@ -3596,7 +3601,8 @@ message CountDownRequest {
     takes, as a 401 names them in <code>WWW-Authenticate</code>. A credential that does not hold
     receives <code>SESSION_REQUIRED</code> (32), whatever the procedure wants, as an invalid bearer
     token receives a 401. A verifier that fails gives <code>PROCEDURE_FAILED</code>. Last, the
-    admission decides on the call's session, which the resolver then receives.
+    admission decides on the call's session, which the resolver then receives. An admission may hold
+    several rules, asked in the order written: the first that refuses answers.
   </p>
   <p>
     A procedure does not receive its call's bearer credential. The token goes only to the verifier
@@ -4820,7 +4826,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
     étape, puis leur transport Web Worker. Le côté Rust a les parties ci-dessous, et ce qui lui
     manque est à venir.
   </p>
-  <div class="table-wrap" tabindex="0"><table class="compare"><thead><tr><th scope="col"><span class="visually-hidden">Partie</span></th><th scope="col">TypeScript</th><th scope="col">C#, sur .NET 10</th><th scope="col">Rust</th></tr></thead><tbody><tr><th scope="row">Le fil</th><td>L'enveloppe, les en-têtes, les échecs</td><td>Les mêmes, octet pour octet</td><td>Les mêmes, octet pour octet, sauf les messages d'AMQP 1.0, à venir avec sa liaison</td></tr><tr><th scope="row">Au-dessus du fil</th><td colspan="2">Les routeurs, les services, les sessions et les JWT, les règles d'une charge, les abonnements, les transferts, les relais, le débogage et les métriques</td><td>Les mêmes, sauf un gestionnaire de services sur un routeur propre à l'application, à venir</td></tr><tr><th scope="row">Les transports</th><td>WebSocket, HTTP, Web Worker, en mémoire, un courtier sur MQTT 5 ou AMQP 1.0, et joints</td><td>WebSocket, HTTP sur Kestrel, en mémoire, un courtier sur MQTT 5 ou AMQP 1.0, et joints ; un Web Worker à venir, avec son cœur dans une page</td><td>WebSocket sur tungstenite, HTTP sur hyper, en mémoire, un courtier sur MQTT 5, et joints ; AMQP 1.0 à venir, et un Web Worker à venir, avec son cœur dans une page</td></tr><tr><th scope="row">La passerelle HTTP/JSON</th><td>Sur <code>node:http</code> ou <code>node:http2</code>, ou montée dans un serveur</td><td>Sur Kestrel, ou montée par son <code>HttpContext</code></td><td>Sur hyper, ou montée par son <code>answer</code></td></tr></tbody></table></div>
+  <div class="table-wrap" tabindex="0"><table class="compare"><thead><tr><th scope="col"><span class="visually-hidden">Partie</span></th><th scope="col">TypeScript</th><th scope="col">C#, sur .NET 10</th><th scope="col">Rust</th></tr></thead><tbody><tr><th scope="row">Le fil</th><td>L'enveloppe, les en-têtes, les échecs</td><td>Les mêmes, octet pour octet</td><td>Les mêmes, octet pour octet, sauf les messages d'AMQP 1.0, à venir avec sa liaison</td></tr><tr><th scope="row">Au-dessus du fil</th><td colspan="2">Les routeurs, les services, les sessions et les jetons d'accès, les règles d'une charge, les abonnements, les transferts, les relais, le débogage et les métriques</td><td>Les mêmes, sauf un gestionnaire de services sur un routeur propre à l'application, à venir</td></tr><tr><th scope="row">Les transports</th><td>WebSocket, HTTP, Web Worker, en mémoire, un courtier sur MQTT 5 ou AMQP 1.0, et joints</td><td>WebSocket, HTTP sur Kestrel, en mémoire, un courtier sur MQTT 5 ou AMQP 1.0, et joints ; un Web Worker à venir, avec son cœur dans une page</td><td>WebSocket sur tungstenite, HTTP sur hyper, en mémoire, un courtier sur MQTT 5, et joints ; AMQP 1.0 à venir, et un Web Worker à venir, avec son cœur dans une page</td></tr><tr><th scope="row">La passerelle HTTP/JSON</th><td>Sur <code>node:http</code> ou <code>node:http2</code>, ou montée dans un serveur</td><td>Sur Kestrel, ou montée par son <code>HttpContext</code></td><td>Sur hyper, ou montée par son <code>answer</code></td></tr></tbody></table></div>
   <p class="space">
     La parité tient jusqu'au champ. Là où une plateforme ne peut pas ce qu'une autre peut, l'écart
     reste entre les côtés ou il est nivelé : tous les côtés s'en tiennent alors à ce que cette
@@ -4848,20 +4854,20 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   <details class="more">
     <summary>Les fichiers de conformance, en chiffres</summary>
     <ul>
-      <li><strong>Les unités</strong> : 417 pour la spécification,
+      <li><strong>Les unités</strong> : 438 pour la spécification,
         197 pour le débogage et 193 pour le
         transcodage, chacune tenue par l'empreinte sha256 de son texte.</li>
-      <li><strong>Les vecteurs</strong> : 677, en 25
+      <li><strong>Les vecteurs</strong> : 763, en 29
         groupes. Ils tiennent les octets des en-têtes, des enveloppes et des échecs, et ce qu'un
         lecteur en refuse ; le détail d'un échec tel que chaque côté l'échappe dans le message de
         son erreur ; le chemin qu'un transport écrit d'un <code>pathname</code>, et chaque
-        <code>pathname</code> qu'il refuse ; l'hôte auquel un client se connecte, tel qu'il le lit,
-        et chaque hôte ou port qu'il refuse ; les verdicts d'un JWT et les justificatifs refusés ;
-        les parcelles d'un courtier ; la PUBLISH de MQTT 5 et le message d'AMQP 1.0 qui portent une
-        parcelle, comptés à l'octet ; les drapeaux et les propriétés d'un CONNECT de MQTT 5 ; le
-        premier octet de chaque paquet MQTT 5 qu'un client lit ou refuse ; et les Reason Codes que
-        nomme chaque accusé de MQTT 5.</li>
-      <li><strong>Les conversations</strong> : 232, chacune un script entre
+        <code>pathname</code> qu'il refuse ; la cible de requête que l'URL d'un courtier
+        écrit sur WebSocket ; l'hôte auquel un client se connecte, tel qu'il le lit, et chaque hôte ou port qu'il refuse ; les verdicts
+        d'un JWT et les justificatifs refusés ; les parcelles d'un courtier ; la PUBLISH de MQTT 5
+        et le message d'AMQP 1.0 qui portent une parcelle, comptés à l'octet ; les drapeaux et les
+        propriétés d'un CONNECT de MQTT 5 ; le premier octet de chaque paquet MQTT 5 qu'un client
+        lit ou refuse ; et les Reason Codes que nomme chaque accusé de MQTT 5.</li>
+      <li><strong>Les conversations</strong> : 260, chacune un script entre
         des clients et le serveur d'interop, relais compris.</li>
       <li><strong>Les cas des transports</strong> : 342, chacun au bord
         d'un transport, sur HTTP, sur WebSocket et sur un courtier, écrit octet par octet.</li>
@@ -4879,14 +4885,14 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
       <li><strong>Le transcodage</strong> : 26 gabarits,
         197 lectures, 78 écritures,
         66 liaisons, 45 échecs,
-        10 flux d'évènements et 112 échanges.</li>
+        10 flux d'évènements et 114 échanges.</li>
       <li><strong>Les identités</strong> : 31 noms de procédure, chacun
         pris ou refusé pour sa raison.</li>
       <li><strong>Les horloges</strong> : 9 cas de ce que fait l'horloge de test
         de chaque côté quand un test l'avance.</li>
       <li><strong>Le débogage</strong> : 52 filtres de débogage, chacun avec
         ce qu'il garde ou pourquoi il est refusé ; pour les métriques, 24
-        expositions, le texte qu'écrit un registre, octet pour octet, et 61 issues
+        expositions, le texte qu'écrit un registre, octet pour octet, et 62 issues
         d'un appel, d'une notification ou d'un abonnement, avec les séries que chacune fait
         bouger.</li>
       <li><strong>Le fuzzing</strong> : chaque suite passe ses lecteurs au fuzzing sur des
@@ -5454,7 +5460,7 @@ rpc_server_call_duration_seconds_count{rpc_system_name="bead",rpc_method="1/echo
     <p>
       Chaque serveur dit aussi chaque appel que son routeur refuse au justificatif ou à l'admission :
       l'étape, le code, la raison en un mot, le schéma, ce qui a été appelé, la connexion, et
-      l'adresse et le port de la requête. Quand un JWT est refusé pour <code>exp</code> ou <code>kid</code>, cette raison dit
+      l'adresse et le port de la requête. Un crochet qui refuse est nommé. Quand un JWT est refusé pour <code>exp</code> ou <code>kid</code>, cette raison dit
       à l'exploitant si une horloge a dérivé ou si une clé a tourné (§13.12). L'évènement ne porte
       jamais le justificatif ni ses claims : l'ASVS 5.0 de l'OWASP veut qu'un échec
       d'authentification ou d'autorisation soit journalisé sans ses secrets.
@@ -5560,7 +5566,7 @@ rpc_server_call_duration_seconds_count{rpc_system_name="bead",rpc_method="1/echo
   <ul class="chips space" aria-label="En chiffres">
     <li>8 octets de préfixe</li>
     <li>23 codes d'échec</li>
-    <li>417 unités dans la spécification</li>
+    <li>438 unités dans la spécification</li>
   </ul>
   <p class="space">
     Trois buts guident chaque choix. Un décodeur écrit à la main lit chaque champ à sa place, sans
@@ -5992,6 +5998,11 @@ message CountDownRequest {
 
 <section id="sessions">
   <h2 id="sessions-h">Les sessions</h2>
+  <p>
+    Un client peut authentifier sa connexion avec un jeton d'accès de son fournisseur d'identité.
+    Le serveur le vérifie, ouvre la session de la connexion et dit au client combien de temps
+    elle dure. Le client renouvelle la session avant sa fin, sur la même connexion (spec 13.13 et 13.14).
+  </p>
   <p class="gist">
     Une session est ce dans quoi un appel tourne : un identifiant, des données que l'admission et
     la procédure lisent, et une fin. Chaque appel tourne dans la session où son justificatif le
@@ -6087,7 +6098,8 @@ message CountDownRequest {
     un 401 les nomme dans <code>WWW-Authenticate</code>. Un justificatif qui ne tient pas reçoit
     <code>SESSION_REQUIRED</code> (32), quoi que veuille la procédure, comme un jeton porteur
     invalide reçoit un 401. Un vérificateur qui échoue donne <code>PROCEDURE_FAILED</code>. Enfin
-    l'admission décide sur la session de l'appel, que le résolveur reçoit ensuite.
+    l'admission décide sur la session de l'appel, que le résolveur reçoit ensuite. Une admission
+    peut tenir plusieurs règles, posées dans l'ordre écrit : la première qui refuse répond.
   </p>
   <p>
     Une procédure ne reçoit pas le justificatif porteur de son appel. Le jeton ne va qu'au

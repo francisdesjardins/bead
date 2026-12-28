@@ -259,34 +259,34 @@ fn fails_an_elsewhere_over_a_transport_that_carries_none_and_a_jwt_or_an_elsewhe
 }
 
 #[test]
-fn keys_a_session_by_its_scheme_its_claim_and_its_values_one_sub_under_two_issuers_sid_and_sub_and_the_connection_s_session_apart()
+fn keys_a_session_by_its_claim_and_its_values_one_sub_under_two_issuers_sid_and_sub_and_the_connection_s_session_apart()
  {
-    let grace = SessionIdentifier::JwtSub {
+    let grace = SessionIdentifier::Sub {
         issuer: "https://a.example".to_owned(),
         sub: "grace".to_owned(),
     };
     let identifiers = [
         None,
         Some(grace.clone()),
-        Some(SessionIdentifier::JwtSub {
+        Some(SessionIdentifier::Sub {
             issuer: "https://b.example".to_owned(),
             sub: "grace".to_owned(),
         }),
-        Some(SessionIdentifier::JwtSid {
+        Some(SessionIdentifier::Sid {
             issuer: "https://a.example".to_owned(),
             sid: "grace".to_owned(),
         }),
-        Some(SessionIdentifier::Elsewhere {
+        Some(SessionIdentifier::Id {
             id: "grace".to_owned(),
         }),
-        Some(SessionIdentifier::JwtSub {
+        Some(SessionIdentifier::Sub {
             issuer: "https://a.example".to_owned(),
             sub: "Grace".to_owned(),
         }),
-        Some(SessionIdentifier::Elsewhere {
+        Some(SessionIdentifier::Id {
             id: "é".to_owned()
         }),
-        Some(SessionIdentifier::Elsewhere {
+        Some(SessionIdentifier::Id {
             id: "e\u{301}".to_owned(),
         }),
     ];

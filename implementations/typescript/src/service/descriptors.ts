@@ -58,13 +58,18 @@ export interface IServiceDescriptor extends IRequestInit {
 // types
 
 /**
- * Who may call a procedure: every call, a call with a session, or a hook the side that answers is
- * given by name.
+ * Who may call a procedure: every call, a call with a session, a hook the side that answers is given
+ * by name, or two rules or more, asked in their order.
  */
 export type AdmissionRule<Hook extends string = string> =
   | 'none'
+  | ListedAdmissionRule<Hook>
+  | { readonly allOf: readonly ListedAdmissionRule<Hook>[]; readonly hook?: undefined };
+
+/** One rule of an admission of several: a call with a session, or a hook by its name. */
+export type ListedAdmissionRule<Hook extends string = string> =
   | 'session'
-  | { readonly hook: Hook };
+  | { readonly allOf?: undefined; readonly hook: Hook };
 
 /** A command's descriptor: its procedure's kind `command`, and never a notification. */
 export type CommandDescriptor<Init extends IDescriptorInit = IDescriptorInit> = Init & {
@@ -113,9 +118,16 @@ export type NotifyingName<S extends ServiceProcedures> = NameOfKind<
   typeof ProcedureKind.NOTIFIES
 >;
 
+/** The hooks a rule names, those of each rule of an `allOf` among them. */
+type HookOf<Rule> = Rule extends { readonly allOf: readonly (infer Listed)[] }
+  ? HookOf<Listed>
+  : Rule extends { readonly hook: infer Hook }
+    ? Hook
+    : never;
+
 /** The hooks a service's procedures name. */
 export type HookName<S extends ServiceProcedures> = {
-  [Name in keyof S]: S[Name]['admission'] extends { readonly hook: infer Hook } ? Hook : never;
+  [Name in keyof S]: HookOf<S[Name]['admission']>;
 }[keyof S] &
   string;
 
@@ -140,15 +152,67 @@ const isCodec = (codec: unknown): boolean => {
   return typeof decode === 'function' && typeof encode === 'function';
 };
 
-/** Whether `admission` is a rule: `none`, `session`, or a hook by a name. */
-const isAdmissionRule = (admission: unknown): boolean => {
-  if (admission === 'none' || admission === 'session') {
-    return true;
+/** The name of the hook `rule` asks, `''` for `session`; `undefined` when it is neither. */
+const listedNameOf = (rule: unknown): string | undefined => {
+  if (rule === 'session') {
+    return '';
   }
 
-  const hook: unknown = (admission as { hook?: unknown } | null | undefined)?.hook;
+  const { allOf, hook } = (rule ?? {}) as { allOf?: unknown; hook?: unknown };
 
-  return typeof hook === 'string' && hook !== '';
+  return allOf === undefined && typeof hook === 'string' && hook !== '' ? hook : undefined;
+};
+
+/** Whether `admission` is a rule: `none`, `session`, a hook by a name, or an `allOf` of two rules
+ * at least, each once. */
+const isAdmissionRule = (admission: unknown): boolean => {
+  const { allOf, hook } = (admission ?? {}) as { allOf?: unknown; hook?: unknown };
+
+  if (allOf === undefined) {
+    return admission === 'none' || listedNameOf(admission) !== undefined;
+  }
+
+  const names = Array.isArray(allOf) ? allOf.map(listedNameOf) : [];
+
+  return (
+    hook === undefined &&
+    names.length > 1 &&
+    !names.includes(undefined) &&
+    new Set(names).size === names.length
+  );
+};
+
+/**
+ * Refuses, with a {@link ProgrammerError}, an admission that is no rule: a caller without types, or
+ * a descriptor made by hand, may give anything, and a rule passed over would admit every call.
+ */
+export const assertAdmission = ({
+  admission,
+  procedure,
+}: Pick<IDescriptorInit, 'admission' | 'procedure'>): void => {
+  if (!isAdmissionRule(admission)) {
+    throw new ProgrammerError(
+      `${procedure.procedureName}'s admission is none, session, a hook by name, or an allOf of two or more of the last two, each once`
+    );
+  }
+};
+
+/** The rules `admission` asks, in their order; none for `none`. */
+export const rulesOf = (admission: AdmissionRule): readonly ListedAdmissionRule[] => {
+  if (admission === 'none') {
+    return [];
+  }
+
+  return typeof admission === 'object' && admission.allOf !== undefined
+    ? admission.allOf
+    : [admission];
+};
+
+/** `admission`, the list of an `allOf` a frozen copy: the caller's stays its own. */
+const frozenAdmissionOf = (admission: AdmissionRule): AdmissionRule => {
+  return typeof admission === 'object' && admission.allOf !== undefined
+    ? Object.freeze({ allOf: Object.freeze([...admission.allOf]) })
+    : admission;
 };
 
 /**
@@ -184,15 +248,17 @@ const describe = <Init extends IRequestInit>(init: Init, procedureKind: Procedur
     throw new ProgrammerError(`${name} is a command, and a command never notifies`);
   }
 
-  if (!isAdmissionRule(admission)) {
-    throw new ProgrammerError(`${name}'s admission is none, session or a hook by name`);
-  }
+  assertAdmission(init);
 
   if (validate !== undefined && typeof validate !== 'function') {
     throw new ProgrammerError(`${name}'s validate is a function`);
   }
 
-  return Object.freeze({ ...init, procedure: Object.freeze({ ...procedure, procedureKind }) });
+  return Object.freeze({
+    ...init,
+    admission: frozenAdmissionOf(admission),
+    procedure: Object.freeze({ ...procedure, procedureKind }),
+  });
 };
 
 // definition

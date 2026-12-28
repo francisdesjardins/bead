@@ -332,6 +332,7 @@ public sealed class Server<TData> : IBeadServer<TData>
                 CloseConnection = Close,
                 Defaults = new RequestDefaults { CloseOnTimeout = options?.CloseOnCommandTimeout },
             });
+        Sessions.HasAuthenticated = Router.HasAuthenticated;
 
         // ! once its router is there: it hands it each message and each close
         transport.Message += OnMessage;
@@ -650,7 +651,11 @@ public sealed class Server<TData> : IBeadServer<TData>
         }
 
         StopWaiting(connectionHandle);
-        Sessions.Delete(connectionHandle);
+
+        if (Sessions.Get(connectionHandle) is not null)
+        {
+            Sessions.Delete(connectionHandle);
+        }
     }
 
     // a close that fails is the router's to report; one the transport no longer holds tells no

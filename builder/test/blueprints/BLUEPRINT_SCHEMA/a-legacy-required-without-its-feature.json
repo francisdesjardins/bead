@@ -35,6 +35,10 @@
     {
       "rule": "BLUEPRINT_SCHEMA",
       "pointer": "/requires"
+    },
+    {
+      "rule": "BLUEPRINT_SCHEMA",
+      "pointer": "/requires/0"
     }
   ]
 }

@@ -84,24 +84,25 @@
       ]
     },
     {
-      "name": "a request to service 0 is read, and answered SERVICE_UNKNOWN by routing",
+      "name": "a request to a procedure of service 0 that is not defined is read, and answered PROCEDURE_UNKNOWN by routing",
       "clauses": [
         "4.7",
-        "9.2.5"
+        "9.2.5",
+        "16.3"
       ],
       "steps": [
         {
-          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 7B 7D"
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 02 | 7B 7D"
         },
         {
           "expect": {
             "kind": 18,
             "callId": 1,
             "failure": {
-              "code": 18,
+              "code": 19,
               "scope": 0,
               "relays": 0,
-              "detail": "no service 0"
+              "detail": "no procedure 2 in service 0"
             }
           }
         }
@@ -150,6 +151,189 @@
               "detail": "this procedure admits nobody"
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "an admission of several rules is asked in the order written: the first that refuses answers, with its own code and detail",
+      "clauses": [
+        "9.2.6"
+      ],
+      "steps": [
+        {
+          "open": "nameless"
+        },
+        {
+          "open": "stranger"
+        },
+        {
+          "open": "reader"
+        },
+        {
+          "open": "writer"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 14 | 22 78 22",
+          "on": "nameless"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 1,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the call runs in no session"
+            }
+          },
+          "on": "nameless"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 65 76 65 22 7D",
+          "on": "stranger"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 65 76 65 22",
+            "credential": "OPAQUE"
+          },
+          "on": "stranger"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 14 | 22 78 22",
+          "on": "stranger"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 33,
+              "scope": 0,
+              "relays": 0,
+              "detail": "this procedure knows nobody of that name"
+            }
+          },
+          "on": "stranger"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 67 72 61 63 65 22 7D",
+          "on": "reader"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 67 72 61 63 65 22",
+            "credential": "OPAQUE"
+          },
+          "on": "reader"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 14 | 22 78 22",
+          "on": "reader"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 33,
+              "scope": 0,
+              "relays": 0,
+              "detail": "this procedure lets writers alone in"
+            }
+          },
+          "on": "reader"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 7D",
+          "on": "writer"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 61 64 61 22",
+            "credential": "OPAQUE"
+          },
+          "on": "writer"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 14 | 22 78 22",
+          "on": "writer"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "22 78 22"
+          },
+          "on": "writer"
+        }
+      ]
+    },
+    {
+      "name": "a hook written before session refuses a call in no session ACCESS_DENIED, which session after it would refuse SESSION_REQUIRED",
+      "clauses": [
+        "9.2.6"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 15 | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 1,
+            "failure": {
+              "code": 33,
+              "scope": 0,
+              "relays": 0,
+              "detail": "this procedure admits nobody"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an admission of several rules is asked before the payload is read, and one of them that throws ends it: PROCEDURE_FAILED, reported",
+      "clauses": [
+        "9.0",
+        "9.2.6"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 62 72 65 61 6B 73 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 62 72 65 61 6B 73 22",
+            "credential": "OPAQUE"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 14 | FF"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
         }
       ]
     },
@@ -6610,6 +6794,1885 @@
       ]
     },
     {
+      "name": "a connection authenticates once: its calls presenting OPAQUE, or none, run in the session its token resolved to, its verifier asked once",
+      "clauses": [
+        "9.2.6",
+        "13.1",
+        "13.3",
+        "13.13",
+        "13.13.1",
+        "16.3.1"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 61 66 74 65 72 2D 31 30 30 30"
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "00 36 EE 80",
+            "credential": "OPAQUE"
+          },
+          "token": "ada"
+        },
+        {
+          "send": "A1 10 08 08  00 00 00 03  00 01 00 0E  00 01 00 10  <ada> | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "22 61 64 61 22"
+          }
+        },
+        {
+          "send": "A1 10 08 08  00 00 00 05  00 01 00 0E  00 01 00 10  <ada> | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
+            "payload": "22 61 64 61 22"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 07  00 01 00 0E | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 7,
+            "payload": "22 61 64 61 22"
+          }
+        }
+      ]
+    },
+    {
+      "name": "an authentication is answered the milliseconds its session has left on the wall clock, 2³¹ − 1 at most",
+      "clauses": [
+        "13.13.4"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 65 78 70 2D 31 37 36 37 32 32 35 36 36 30"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "00 00 EA 60",
+            "credential": "OPAQUE"
+          },
+          "token": "ada"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 61 66 74 65 72 2D 31 30 30 30 2E 65 78 70 2D 31 37 36 37 32 32 35 36 36 30"
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "00 00 E6 78",
+            "credential": "OPAQUE"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 05  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 65 78 70 2D 31 37 36 39 33 37 33 31 34 33"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
+            "payload": "7F FF FF FF",
+            "credential": "OPAQUE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a token that does not hold, of another audience, whose end has come, or whose verifier fails, is refused, and its connection stays as it was",
+      "clauses": [
+        "9.0",
+        "13.11",
+        "13.13.1"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 42 65 61 72 65 72 20 6D 46 5F 39 2E 42 35 66 2D 34 2E 31 4A 71 4D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 1,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the credential does not hold"
+            }
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "00 36 EE 80",
+            "credential": "OPAQUE"
+          },
+          "token": "ada"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 05  00 00 00 01 | 42 65 61 72 65 72 20 6D 46 5F 39 2E 42 35 66 2D 34 2E 31 4A 71 4D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 5,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the credential does not hold"
+            }
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 07  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 65 78 70 2D 31 37 36 37 32 32 35 36 30 30"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 7,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the credential does not hold"
+            }
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 09  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 61 75 64 2D 6F 74 68 65 72"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 9,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the credential does not hold"
+            }
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 0B  00 00 00 01 | 42 65 61 72 65 72 20 46 41 49 4C"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 11,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 08 08  00 00 00 0D  00 01 00 0E  00 01 00 10  <ada> | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 13,
+            "payload": "22 61 64 61 22"
+          }
+        }
+      ]
+    },
+    {
+      "name": "an authentication whose payload is no bearer token is answered PAYLOAD_UNDECODABLE, no verifier asked",
+      "clauses": [
+        "13.13.1"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 1,
+            "failure": {
+              "code": 50,
+              "scope": 0,
+              "relays": 0,
+              "detail": "not a bearer token"
+            }
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 00 00 01 | 42 65 61 72 65 72 20"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 50,
+              "scope": 0,
+              "relays": 0,
+              "detail": "not a bearer token"
+            }
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 05  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 20"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 5,
+            "failure": {
+              "code": 50,
+              "scope": 0,
+              "relays": 0,
+              "detail": "not a bearer token"
+            }
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 07  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 0D 0A"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 7,
+            "failure": {
+              "code": 50,
+              "scope": 0,
+              "relays": 0,
+              "detail": "not a bearer token"
+            }
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 09  00 00 00 01 | 42 65 61 72 65 72 20 61 64 C3 A9"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 9,
+            "failure": {
+              "code": 50,
+              "scope": 0,
+              "relays": 0,
+              "detail": "not a bearer token"
+            }
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 0B  00 00 00 01 | 49 6E 74 65 72 6F 70 20 73 75 62 3D 61 64 61"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 11,
+            "failure": {
+              "code": 50,
+              "scope": 0,
+              "relays": 0,
+              "detail": "not a bearer token"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a token of another person than the one a connection authenticated as is refused ACCESS_DENIED, its session ended or not",
+      "clauses": [
+        "13.13.2"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 65 78 70 2D 31 37 36 37 32 32 35 36 30 31"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "00 00 03 E8",
+            "credential": "OPAQUE"
+          },
+          "token": "ada"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 00 00 01 | 42 65 61 72 65 72 20 62 6F 62"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 33,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the connection is authenticated as another"
+            }
+          }
+        },
+        {
+          "send": "A1 10 08 08  00 00 00 05  00 01 00 0E  00 01 00 10  <ada> | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
+            "payload": "22 61 64 61 22"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 07  00 01 00 03 | 7B 22 6D 69 6C 6C 69 73 65 63 6F 6E 64 73 22 3A 31 30 30 30 7D"
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 7,
+            "payload": "31 30 30 30",
+            "credential": "NONE"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 09  00 00 00 01 | 42 65 61 72 65 72 20 62 6F 62"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 9,
+            "failure": {
+              "code": 33,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the connection is authenticated as another"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a connection its application gave a session keeps it, and refuses an authentication ACCESS_DENIED",
+      "clauses": [
+        "13.13.2"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 63 61 72 6F 6C 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 63 61 72 6F 6C 22",
+            "credential": "OPAQUE"
+          },
+          "token": "carol"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 33,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the connection has a session its application gave it"
+            }
+          }
+        },
+        {
+          "send": "A1 10 08 08  00 00 00 05  00 01 00 0E  00 01 00 10  <carol> | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
+            "payload": "22 63 61 72 6F 6C 22"
+          }
+        }
+      ]
+    },
+    {
+      "name": "past the end of the session a connection authenticated, its token is refused and a call presenting none runs in none, until it authenticates again under a token drawn anew",
+      "clauses": [
+        "9.2.6",
+        "13.2",
+        "13.13.3",
+        "13.13.5"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 65 78 70 2D 31 37 36 37 32 32 35 36 30 31"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "00 00 03 E8",
+            "credential": "OPAQUE"
+          },
+          "token": "ada"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 03 | 7B 22 6D 69 6C 6C 69 73 65 63 6F 6E 64 73 22 3A 31 30 30 30 7D"
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "31 30 30 30",
+            "credential": "NONE"
+          }
+        },
+        {
+          "send": "A1 10 08 08  00 00 00 05  00 01 00 01  00 01 00 10  <ada> | 22 78 22"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 5,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the credential does not hold"
+            }
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 07  00 01 00 0E | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 7,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the call runs in no session"
+            }
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 09  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 9,
+            "payload": "00 36 EE 80",
+            "credential": "OPAQUE"
+          },
+          "token": "again"
+        },
+        {
+          "send": "A1 10 08 08  00 00 00 0B  00 01 00 0E  00 01 00 10  <ada> | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 11,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the credential does not hold"
+            }
+          }
+        },
+        {
+          "send": "A1 10 08 08  00 00 00 0D  00 01 00 0E  00 01 00 10  <again> | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 13,
+            "payload": "22 61 64 61 22"
+          }
+        }
+      ]
+    },
+    {
+      "name": "an application sets no session on a connection that authenticated, its session ended or not",
+      "clauses": [
+        "9.0",
+        "13.13.5"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 65 78 70 2D 31 37 36 37 32 32 35 36 30 31"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "00 00 03 E8",
+            "credential": "OPAQUE"
+          },
+          "token": "ada"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 63 61 72 6F 6C 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 05  00 01 00 0E | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
+            "payload": "22 61 64 61 22"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 07  00 01 00 03 | 7B 22 6D 69 6C 6C 69 73 65 63 6F 6E 64 73 22 3A 31 30 30 30 7D"
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 7,
+            "payload": "31 30 30 30",
+            "credential": "NONE"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 09  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 63 61 72 6F 6C 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 9,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 0B  00 01 00 0E | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 11,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the call runs in no session"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a call that presents a token of the same person moves nothing of the session its connection authenticated",
+      "clauses": [
+        "13.10",
+        "13.13.5"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 65 78 70 2D 31 37 36 37 32 32 35 36 30 32"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "00 00 07 D0",
+            "credential": "OPAQUE"
+          },
+          "token": "ada"
+        },
+        {
+          "send": "A1 10 18 08  00 00 00 03  00 01 00 0A  00 01 00 10  <ada> | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "until": {
+            "timer": 2000
+          }
+        },
+        {
+          "send": "A1 10 08 04  00 00 00 05  00 01 00 0E  00 03 00 00 | 6E 75 6C 6C",
+          "carried": "Bearer ada"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
+            "payload": "22 61 64 61 22"
+          }
+        },
+        {
+          "until": {
+            "timer": 2000
+          }
+        },
+        {
+          "advance": 2000
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "its credential's session ended"
+            },
+            "credential": "NONE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a subscription made before its connection authenticated, or between two of its sessions, is heard in the next and ends with it",
+      "clauses": [
+        "11.3",
+        "13.6",
+        "13.13.5"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 10 03  00 00 00 01  00 01 00 0A | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 65 78 70 2D 31 37 36 37 32 32 35 36 30 31 2E 72 6F 6C 65 2D 61 64 6D 69 6E"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "00 00 03 E8",
+            "credential": "OPAQUE"
+          },
+          "token": "ada"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 05  00 01 00 0B | 7B 22 76 61 6C 75 65 22 3A 31 2C 22 72 6F 6C 65 22 3A 22 61 64 6D 69 6E 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 19,
+            "callId": 1,
+            "payload": "31"
+          }
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "send": "A1 10 18 08  00 00 00 07  00 01 00 0A  00 01 00 10  <ada> | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 7,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "send": "A1 10 08 08  00 00 00 09  00 01 00 0B  00 01 00 10  <ada> | 7B 22 76 61 6C 75 65 22 3A 32 7D"
+        },
+        {
+          "expect": {
+            "kind": 19,
+            "callId": 1,
+            "payload": "32"
+          }
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 9,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 1,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "its credential's session ended"
+            },
+            "credential": "NONE"
+          }
+        },
+        {
+          "send": "A1 10 10 03  00 00 00 0B  00 01 00 0A | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 11,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 0D  00 01 00 0B | 7B 22 76 61 6C 75 65 22 3A 33 2C 22 72 6F 6C 65 22 3A 22 61 64 6D 69 6E 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 13,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 0F  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 65 78 70 2D 31 37 36 37 32 32 35 36 30 33 2E 72 6F 6C 65 2D 61 64 6D 69 6E"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 15,
+            "payload": "00 00 07 D0",
+            "credential": "OPAQUE"
+          },
+          "token": "again"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 11  00 01 00 0B | 7B 22 76 61 6C 75 65 22 3A 34 2C 22 72 6F 6C 65 22 3A 22 61 64 6D 69 6E 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 19,
+            "callId": 11,
+            "payload": "34"
+          }
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 17,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "until": {
+            "timer": 2000
+          }
+        },
+        {
+          "advance": 2000
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 11,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "its credential's session ended"
+            },
+            "credential": "NONE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a session two access tokens of one identifier share has the data of the one whose end it keeps",
+      "clauses": [
+        "13.10"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 18 04  00 00 00 01  00 01 00 0A  00 03 00 00 | 6E 75 6C 6C",
+          "carried": "Bearer ada.exp-1767225603.role-admin"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "until": {
+            "timer": 3000
+          }
+        },
+        {
+          "send": "A1 10 08 04  00 00 00 03  00 01 00 0E  00 03 00 00 | 6E 75 6C 6C",
+          "carried": "Bearer ada.exp-1767225601.role-reader"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "22 61 64 61 22"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 05  00 01 00 0B | 7B 22 76 61 6C 75 65 22 3A 31 2C 22 72 6F 6C 65 22 3A 22 72 65 61 64 65 72 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 07  00 01 00 0B | 7B 22 76 61 6C 75 65 22 3A 32 2C 22 72 6F 6C 65 22 3A 22 61 64 6D 69 6E 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 19,
+            "callId": 1,
+            "payload": "32"
+          }
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 7,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 09  00 01 00 03 | 7B 22 6D 69 6C 6C 69 73 65 63 6F 6E 64 73 22 3A 31 30 30 30 7D"
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 9,
+            "payload": "31 30 30 30"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 0B  00 01 00 0B | 7B 22 76 61 6C 75 65 22 3A 33 2C 22 72 6F 6C 65 22 3A 22 61 64 6D 69 6E 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 19,
+            "callId": 1,
+            "payload": "33"
+          }
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 11,
+            "payload": "6E 75 6C 6C"
+          }
+        }
+      ]
+    },
+    {
+      "name": "an authentication renewed under another sid of the same person keeps its subscriptions, and ends by the person's sub",
+      "clauses": [
+        "13.10",
+        "13.13.2",
+        "13.13.3"
+      ],
+      "steps": [
+        {
+          "open": "client"
+        },
+        {
+          "open": "admin"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 65 78 70 2D 31 37 36 37 32 32 35 36 30 31 2E 73 69 64 2D 70 68 6F 6E 65",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "00 00 03 E8",
+            "credential": "OPAQUE"
+          },
+          "token": "ada",
+          "on": "client"
+        },
+        {
+          "send": "A1 10 18 08  00 00 00 03  00 01 00 0A  00 01 00 10  <ada> | 6E 75 6C 6C",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "6E 75 6C 6C"
+          },
+          "on": "client"
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 05  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 65 78 70 2D 31 37 36 37 32 32 35 36 30 33 2E 73 69 64 2D 6C 61 70 74 6F 70",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
+            "payload": "00 00 0B B8",
+            "credential": "OPAQUE"
+          },
+          "on": "client"
+        },
+        {
+          "until": {
+            "timer": 3000
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 11 | 7B 22 69 73 73 75 65 72 22 3A 22 68 74 74 70 73 3A 2F 2F 61 63 63 65 73 73 2E 69 6E 74 65 72 6F 70 2E 62 65 61 64 2E 65 78 61 6D 70 6C 65 22 2C 22 73 75 62 22 3A 22 61 64 61 22 7D",
+          "on": "admin"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "6E 75 6C 6C"
+          },
+          "on": "admin"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "its credential's session ended"
+            },
+            "credential": "NONE"
+          },
+          "on": "client"
+        }
+      ]
+    },
+    {
+      "name": "a sid ends its session alone, and a sub every session of its person, whatever its sid",
+      "clauses": [
+        "13.10"
+      ],
+      "steps": [
+        {
+          "open": "client"
+        },
+        {
+          "open": "other"
+        },
+        {
+          "open": "admin"
+        },
+        {
+          "send": "A1 10 18 56  00 00 00 01  00 01 00 0A  00 02 01 48  65 79 4A 68 62 47 63 69 4F 69 4A 49 55 7A 49 31 4E 69 49 73 49 6E 52 35 63 43 49 36 49 6D 46 30 4B 32 70 33 64 43 4A 39 2E 65 79 4A 70 63 33 4D 69 4F 69 4A 6F 64 48 52 77 63 7A 6F 76 4C 32 68 7A 4D 6A 55 32 4C 6D 6C 75 64 47 56 79 62 33 41 75 59 6D 56 68 5A 43 35 6C 65 47 46 74 63 47 78 6C 49 69 77 69 63 33 56 69 49 6A 6F 69 5A 33 4A 68 59 32 55 69 4C 43 4A 68 64 57 51 69 4F 69 4A 69 5A 57 46 6B 4C 57 6C 75 64 47 56 79 62 33 41 69 4C 43 4A 6C 65 48 41 69 4F 6A 45 33 4E 6A 63 79 4D 6A 6B 79 4D 44 41 73 49 6D 6C 68 64 43 49 36 4D 54 63 32 4E 7A 49 79 4E 54 59 77 4D 43 77 69 61 6E 52 70 49 6A 6F 69 59 58 51 74 63 32 6C 6B 4C 58 42 6F 62 32 35 6C 49 69 77 69 59 32 78 70 5A 57 35 30 58 32 6C 6B 49 6A 6F 69 59 6D 56 68 5A 43 31 70 62 6E 52 6C 63 6D 39 77 4C 57 4E 73 61 57 56 75 64 43 49 73 49 6E 4E 70 5A 43 49 36 49 6E 42 6F 62 32 35 6C 49 6E 30 2E 56 72 4E 49 64 43 4E 68 79 62 5A 55 5A 4C 65 55 71 75 65 47 4E 70 34 65 66 44 5A 48 71 50 67 62 4E 51 74 4B 55 41 38 51 38 44 34 | 6E 75 6C 6C",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "6E 75 6C 6C"
+          },
+          "on": "client"
+        },
+        {
+          "send": "A1 10 18 57  00 00 00 01  00 01 00 0A  00 02 01 4B  65 79 4A 68 62 47 63 69 4F 69 4A 49 55 7A 49 31 4E 69 49 73 49 6E 52 35 63 43 49 36 49 6D 46 30 4B 32 70 33 64 43 4A 39 2E 65 79 4A 70 63 33 4D 69 4F 69 4A 6F 64 48 52 77 63 7A 6F 76 4C 32 68 7A 4D 6A 55 32 4C 6D 6C 75 64 47 56 79 62 33 41 75 59 6D 56 68 5A 43 35 6C 65 47 46 74 63 47 78 6C 49 69 77 69 63 33 56 69 49 6A 6F 69 5A 33 4A 68 59 32 55 69 4C 43 4A 68 64 57 51 69 4F 69 4A 69 5A 57 46 6B 4C 57 6C 75 64 47 56 79 62 33 41 69 4C 43 4A 6C 65 48 41 69 4F 6A 45 33 4E 6A 63 79 4D 6A 6B 79 4D 44 41 73 49 6D 6C 68 64 43 49 36 4D 54 63 32 4E 7A 49 79 4E 54 59 77 4D 43 77 69 61 6E 52 70 49 6A 6F 69 59 58 51 74 63 32 6C 6B 4C 57 78 68 63 48 52 76 63 43 49 73 49 6D 4E 73 61 57 56 75 64 46 39 70 5A 43 49 36 49 6D 4A 6C 59 57 51 74 61 57 35 30 5A 58 4A 76 63 43 31 6A 62 47 6C 6C 62 6E 51 69 4C 43 4A 7A 61 57 51 69 4F 69 4A 73 59 58 42 30 62 33 41 69 66 51 2E 5A 62 33 63 78 51 49 58 72 54 51 6A 52 30 75 6A 54 73 48 6F 4A 6E 6E 76 51 49 39 56 69 6C 58 78 62 74 52 30 56 41 6E 44 58 69 38 00 | 6E 75 6C 6C",
+          "on": "other"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "6E 75 6C 6C"
+          },
+          "on": "other"
+        },
+        {
+          "send": "A1 10 18 52  00 00 00 03  00 01 00 0A  00 02 01 37  65 79 4A 68 62 47 63 69 4F 69 4A 49 55 7A 49 31 4E 69 49 73 49 6E 52 35 63 43 49 36 49 6D 46 30 4B 32 70 33 64 43 4A 39 2E 65 79 4A 70 63 33 4D 69 4F 69 4A 6F 64 48 52 77 63 7A 6F 76 4C 32 68 7A 4D 6A 55 32 4C 6D 6C 75 64 47 56 79 62 33 41 75 59 6D 56 68 5A 43 35 6C 65 47 46 74 63 47 78 6C 49 69 77 69 63 33 56 69 49 6A 6F 69 5A 33 4A 68 59 32 55 69 4C 43 4A 68 64 57 51 69 4F 69 4A 69 5A 57 46 6B 4C 57 6C 75 64 47 56 79 62 33 41 69 4C 43 4A 6C 65 48 41 69 4F 6A 45 33 4E 6A 63 79 4D 6A 6B 79 4D 44 41 73 49 6D 6C 68 64 43 49 36 4D 54 63 32 4E 7A 49 79 4E 54 59 77 4D 43 77 69 61 6E 52 70 49 6A 6F 69 59 58 51 74 61 48 4D 79 4E 54 59 74 4D 44 41 77 4D 53 49 73 49 6D 4E 73 61 57 56 75 64 46 39 70 5A 43 49 36 49 6D 4A 6C 59 57 51 74 61 57 35 30 5A 58 4A 76 63 43 31 6A 62 47 6C 6C 62 6E 51 69 66 51 2E 73 47 35 77 74 4B 45 45 4D 64 6B 79 6E 74 75 32 38 6F 66 62 2D 50 31 47 38 79 45 36 65 49 6C 32 4F 73 43 4B 76 33 56 58 4E 34 49 00 | 6E 75 6C 6C",
+          "on": "other"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "6E 75 6C 6C"
+          },
+          "on": "other"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 11 | 7B 22 69 73 73 75 65 72 22 3A 22 68 74 74 70 73 3A 2F 2F 68 73 32 35 36 2E 69 6E 74 65 72 6F 70 2E 62 65 61 64 2E 65 78 61 6D 70 6C 65 22 2C 22 73 69 64 22 3A 22 70 68 6F 6E 65 22 7D",
+          "on": "admin"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "6E 75 6C 6C"
+          },
+          "on": "admin"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 1,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "its credential's session ended"
+            }
+          },
+          "on": "client"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 11 | 7B 22 69 73 73 75 65 72 22 3A 22 68 74 74 70 73 3A 2F 2F 68 73 32 35 36 2E 69 6E 74 65 72 6F 70 2E 62 65 61 64 2E 65 78 61 6D 70 6C 65 22 2C 22 73 75 62 22 3A 22 67 72 61 63 65 22 7D",
+          "on": "admin"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "6E 75 6C 6C"
+          },
+          "on": "admin"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 1,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "its credential's session ended"
+            }
+          },
+          "on": "other"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "its credential's session ended"
+            }
+          },
+          "on": "other"
+        }
+      ]
+    },
+    {
+      "name": "an authentication renewed keeps its session's token and its subscriptions, their end moved later",
+      "clauses": [
+        "13.3",
+        "13.10",
+        "13.13.3",
+        "13.13.4"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 65 78 70 2D 31 37 36 37 32 32 35 36 30 31"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "00 00 03 E8",
+            "credential": "OPAQUE"
+          },
+          "token": "ada"
+        },
+        {
+          "send": "A1 10 18 08  00 00 00 03  00 01 00 0A  00 01 00 10  <ada> | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 05  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 65 78 70 2D 31 37 36 37 32 32 35 36 30 33"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
+            "payload": "00 00 0B B8",
+            "credential": "OPAQUE"
+          }
+        },
+        {
+          "until": {
+            "timer": 3000
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "send": "A1 10 08 08  00 00 00 07  00 01 00 0B  00 01 00 10  <ada> | 7B 22 76 61 6C 75 65 22 3A 31 7D"
+        },
+        {
+          "expect": {
+            "kind": 19,
+            "callId": 3,
+            "payload": "31"
+          }
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 7,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "until": {
+            "timer": 2000
+          }
+        },
+        {
+          "advance": 2000
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "its credential's session ended"
+            },
+            "credential": "NONE"
+          }
+        },
+        {
+          "send": "A1 10 08 08  00 00 00 09  00 01 00 0E  00 01 00 10  <ada> | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 9,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the credential does not hold"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an authentication renewed with a sooner end ends its connection's subscriptions at that end",
+      "clauses": [
+        "13.10",
+        "13.13.3"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 65 78 70 2D 31 37 36 37 32 32 35 36 30 33"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "00 00 0B B8",
+            "credential": "OPAQUE"
+          },
+          "token": "ada"
+        },
+        {
+          "send": "A1 10 18 08  00 00 00 03  00 01 00 0A  00 01 00 10  <ada> | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "6E 75 6C 6C"
+          }
+        },
+        {
+          "until": {
+            "timer": 3000
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 05  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 65 78 70 2D 31 37 36 37 32 32 35 36 30 31"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
+            "payload": "00 00 03 E8",
+            "credential": "OPAQUE"
+          }
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "its credential's session ended"
+            },
+            "credential": "NONE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "of two authentications that settle in the other order than they came, the one that came last counts",
+      "clauses": [
+        "13.13.3"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 61 66 74 65 72 2D 32 30 30 30 2E 65 78 70 2D 31 37 36 37 32 32 35 36 30 33"
+        },
+        {
+          "until": {
+            "timer": 2000
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 61 66 74 65 72 2D 31 30 30 30 2E 65 78 70 2D 31 37 36 37 32 32 35 36 36 30"
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "00 00 E6 78",
+            "credential": "OPAQUE"
+          },
+          "token": "ada"
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "00 00 E2 90",
+            "credential": "OPAQUE"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 05  00 01 00 03 | 7B 22 6D 69 6C 6C 69 73 65 63 6F 6E 64 73 22 3A 31 30 30 30 7D"
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
+            "payload": "31 30 30 30"
+          }
+        },
+        {
+          "send": "A1 10 08 08  00 00 00 07  00 01 00 0E  00 01 00 10  <ada> | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 7,
+            "payload": "22 61 64 61 22"
+          }
+        }
+      ]
+    },
+    {
+      "name": "an authentication that comes as a transfer takes its place as it opens, not as it is whole",
+      "clauses": [
+        "12.1",
+        "13.13.3"
+      ],
+      "limits": {
+        "chunkBytes": 64,
+        "windowBytes": 128
+      },
+      "steps": [
+        {
+          "send": "A1 10 04 05  00 00 00 01  00 00 00 01  00 00 00 00 00 00 00 36 | 42 65 61 72 65 72 20 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 2E 65 78 70 2D"
+        },
+        {
+          "expect": {
+            "kind": 21,
+            "callId": 1,
+            "paced": false,
+            "creditEnd": 54
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 00 00 01 | 42 65 61 72 65 72 20 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "00 36 EE 80",
+            "credential": "OPAQUE"
+          },
+          "token": "a"
+        },
+        {
+          "send": "A1 14 00 04  00 00 00 01  00 00 00 00 00 00 00 2C | 31 37 36 37 32 32 35 36 30 33"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "00 36 EE 80",
+            "credential": "OPAQUE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "an authentication cancelled while its verifier waits leaves its connection as it was",
+      "clauses": [
+        "10.2",
+        "13.13.1"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 61 66 74 65 72 2D 31 30 30 30"
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "send": "A1 16 00 02  00 00 00 01"
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 0E | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the call runs in no session"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an authentication past chunkBytes comes as a transfer",
+      "clauses": [
+        "12.1",
+        "13.13"
+      ],
+      "limits": {
+        "chunkBytes": 64,
+        "windowBytes": 128
+      },
+      "steps": [
+        {
+          "send": "A1 10 04 05  00 00 00 01  00 00 00 01  00 00 00 00 00 00 00 32 | 42 65 61 72 65 72 20 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 2E 61 66 74 65"
+        },
+        {
+          "expect": {
+            "kind": 21,
+            "callId": 1,
+            "paced": false,
+            "creditEnd": 50
+          }
+        },
+        {
+          "send": "A1 14 00 04  00 00 00 01  00 00 00 00 00 00 00 2C | 72 2D 31 30 30 30"
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "00 36 EE 80",
+            "credential": "OPAQUE"
+          },
+          "token": "a"
+        },
+        {
+          "send": "A1 10 08 08  00 00 00 03  00 01 00 0E  00 01 00 10  <a> | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "22 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 61 22"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a transport that takes procedures of its own list takes an authentication all the same",
+      "clauses": [
+        "9.11",
+        "16.3"
+      ],
+      "steps": [
+        {
+          "open": "client",
+          "procedures": [
+            {
+              "serviceId": 1,
+              "procedureId": 14
+            }
+          ]
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "00 36 EE 80",
+            "credential": "OPAQUE"
+          },
+          "token": "ada",
+          "on": "client"
+        },
+        {
+          "send": "A1 10 08 08  00 00 00 03  00 01 00 0E  00 01 00 10  <ada> | 6E 75 6C 6C",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "22 61 64 61 22"
+          },
+          "on": "client"
+        }
+      ]
+    },
+    {
+      "name": "an ELSEWHERE whose transport carried a bearer token runs in the session the verifier of access tokens makes of it",
+      "clauses": [
+        "9.2.6",
+        "13.11"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 08 04  00 00 00 01  00 01 00 0E  00 03 00 00 | 6E 75 6C 6C",
+          "carried": "Bearer ada"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 61 64 61 22"
+          }
+        },
+        {
+          "send": "A1 10 08 04  00 00 00 03  00 01 00 0E  00 03 00 00 | 6E 75 6C 6C",
+          "carried": "bearer bob"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "22 62 6F 62 22"
+          }
+        },
+        {
+          "send": "A1 10 08 04  00 00 00 05  00 01 00 0E  00 03 00 00 | 6E 75 6C 6C",
+          "carried": "Bearer mF_9.B5f-4.1JqM"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 5,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the credential does not hold"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a person's sessions end by one identifier, the one a connection authenticated and the one an ELSEWHERE opened alike",
+      "clauses": [
+        "13.10",
+        "13.11",
+        "13.13.5"
+      ],
+      "steps": [
+        {
+          "open": "client"
+        },
+        {
+          "open": "other"
+        },
+        {
+          "open": "admin"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "00 36 EE 80",
+            "credential": "OPAQUE"
+          },
+          "token": "ada",
+          "on": "client"
+        },
+        {
+          "send": "A1 10 18 08  00 00 00 03  00 01 00 0A  00 01 00 10  <ada> | 6E 75 6C 6C",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "6E 75 6C 6C"
+          },
+          "on": "client"
+        },
+        {
+          "until": {
+            "timer": 3600000
+          }
+        },
+        {
+          "send": "A1 10 18 04  00 00 00 01  00 01 00 0A  00 03 00 00 | 6E 75 6C 6C",
+          "carried": "Bearer ada",
+          "on": "other"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "6E 75 6C 6C"
+          },
+          "on": "other"
+        },
+        {
+          "until": {
+            "timer": 3600000
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 11 | 7B 22 69 73 73 75 65 72 22 3A 22 68 74 74 70 73 3A 2F 2F 61 63 63 65 73 73 2E 69 6E 74 65 72 6F 70 2E 62 65 61 64 2E 65 78 61 6D 70 6C 65 22 2C 22 73 75 62 22 3A 22 61 64 61 22 7D",
+          "on": "admin"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "6E 75 6C 6C"
+          },
+          "on": "admin"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "its credential's session ended"
+            },
+            "credential": "NONE"
+          },
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 1,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "its credential's session ended"
+            }
+          },
+          "on": "other"
+        }
+      ]
+    },
+    {
+      "name": "the sessions of an access token's issuer end by that issuer, what each connection authenticated among them, and a token that still holds opens one anew",
+      "clauses": [
+        "13.10",
+        "13.13.5"
+      ],
+      "steps": [
+        {
+          "open": "client"
+        },
+        {
+          "open": "admin"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "00 36 EE 80",
+            "credential": "OPAQUE"
+          },
+          "token": "ada",
+          "on": "client"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 12 | 7B 22 69 73 73 75 65 72 22 3A 22 68 74 74 70 73 3A 2F 2F 61 63 63 65 73 73 2E 69 6E 74 65 72 6F 70 2E 62 65 61 64 2E 65 78 61 6D 70 6C 65 22 7D",
+          "on": "admin"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "6E 75 6C 6C"
+          },
+          "on": "admin"
+        },
+        {
+          "send": "A1 10 08 08  00 00 00 03  00 01 00 0E  00 01 00 10  <ada> | 6E 75 6C 6C",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the credential does not hold"
+            },
+            "credential": "NONE"
+          },
+          "on": "client"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 05  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
+            "payload": "00 36 EE 80",
+            "credential": "OPAQUE"
+          },
+          "token": "again",
+          "on": "client"
+        },
+        {
+          "send": "A1 10 08 08  00 00 00 07  00 01 00 0E  00 01 00 10  <again> | 6E 75 6C 6C",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 7,
+            "payload": "22 61 64 61 22"
+          },
+          "on": "client"
+        }
+      ]
+    },
+    {
       "name": "a request on the server's own parity is reported, never answered",
       "clauses": [
         "9.2.1"
@@ -12521,6 +14584,177 @@
               "scope": 0,
               "relays": 0,
               "detail": "no destination 99 behind this relay"
+            }
+          },
+          "on": "client"
+        }
+      ]
+    },
+    {
+      "name": "an authentication that names a destination is answered SERVICE_UNKNOWN by its relay, which forwards none and authenticates nothing",
+      "clauses": [
+        "14.3"
+      ],
+      "steps": [
+        {
+          "open": "client"
+        },
+        {
+          "open": "device"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 61 75 64 69 65 6E 63 65 22 3A 22 62 65 61 64 2D 69 6E 74 65 72 6F 70 22 7D",
+          "on": "device"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "31 32"
+          },
+          "on": "device"
+        },
+        {
+          "send": "A1 10 02 04  00 00 00 01  00 00 00 01  00 00 00 0C | 42 65 61 72 65 72 20 61 64 61",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 1,
+            "failure": {
+              "code": 18,
+              "scope": 0,
+              "relays": 0,
+              "detail": "no service 0"
+            }
+          },
+          "on": "client"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 0E | 6E 75 6C 6C",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the call runs in no session"
+            }
+          },
+          "on": "client"
+        }
+      ]
+    },
+    {
+      "name": "a relay that shares leg B admits a call in the session leg A authenticated, which crosses presenting none, and refuses it once that session ended",
+      "clauses": [
+        "13.13.5",
+        "14.2.1",
+        "14.3.1",
+        "14.7"
+      ],
+      "relay": {
+        "beforeRoute": "shareLegBSession"
+      },
+      "steps": [
+        {
+          "open": "client"
+        },
+        {
+          "open": "device"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 7D",
+          "on": "device"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "31 32"
+          },
+          "on": "device"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 00 00 01 | 42 65 61 72 65 72 20 61 64 61 2E 65 78 70 2D 31 37 36 37 32 32 35 36 30 31",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "00 00 03 E8",
+            "credential": "OPAQUE"
+          },
+          "token": "ada",
+          "on": "client"
+        },
+        {
+          "send": "A1 10 0A 09  00 00 00 03  00 01 00 01  00 00 00 0C  00 01 00 10  <ada> | 22 78 22",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 16,
+            "callId": 2,
+            "flags": 0,
+            "serviceId": 1,
+            "procedureId": 1,
+            "payload": "22 78 22"
+          },
+          "on": "device"
+        },
+        {
+          "send": "A1 11 00 02  00 00 00 02 | 22 78 22",
+          "on": "device"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "22 78 22"
+          },
+          "on": "client"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 05  00 01 00 03 | 7B 22 6D 69 6C 6C 69 73 65 63 6F 6E 64 73 22 3A 31 30 30 30 7D",
+          "on": "client"
+        },
+        {
+          "until": {
+            "timer": 1000
+          }
+        },
+        {
+          "advance": 1000
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 5,
+            "payload": "31 30 30 30",
+            "credential": "NONE"
+          },
+          "on": "client"
+        },
+        {
+          "send": "A1 10 0A 09  00 00 00 07  00 01 00 01  00 00 00 0C  00 01 00 10  <ada> | 22 79 22",
+          "on": "client"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 7,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the credential does not hold"
             }
           },
           "on": "client"

@@ -3,6 +3,9 @@
 ACCEPT_TIMEOUT	ACCEPT_TIMEOUT [constant]	-	ACCEPT_TIMEOUT [constant]	same
 AccessRefusal	IAccessRefusal [record]	AccessRefusal [record]	AccessRefusal [record]	same
 AccessRefusalStage	AccessRefusalStage [choice]	AccessRefusalStage [choice]	AccessRefusalStage [choice]	same
+AccessTokenAsk	IAccessTokenAsk [record]	AccessTokenAsk [record]	AccessTokenAsk [record]	same
+AccessTokenProvider	AccessTokenProvider [function type]	-	AccessTokenProvider [record]	rendered: callable (0044)
+AccessTokenVerifier	-	-	AccessTokenVerifier [record]	own: the function's type the Rust side's credentials take, which the other sides write in place (0044)
 ActivityListener	-	-	ActivityListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 AdmissionFailure	AdmissionFailure [record]	AdmissionFailure [record]	-	same
 AdmissionHook	IAdmissionHook [record]	AdmissionHook [record]	AdmissionHook [record]	same
@@ -116,6 +119,7 @@ GENERATED_CODE_SUPPORTS_VERSION_5	GENERATED_CODE_SUPPORTS_VERSION_5 [constant]	G
 GENERATED_CODE_SUPPORTS_VERSION_8	GENERATED_CODE_SUPPORTS_VERSION_8 [constant]	GeneratedCode.SupportsVersion8 [constant]	GENERATED_CODE_SUPPORTS_VERSION_8 [constant]	rendered: constant (0007)
 GENERATED_CODE_SUPPORTS_VERSION_11	GENERATED_CODE_SUPPORTS_VERSION_11 [constant]	GeneratedCode.SupportsVersion11 [constant]	-	rendered: constant (0007)
 GENERATED_CODE_SUPPORTS_VERSION_12	GENERATED_CODE_SUPPORTS_VERSION_12 [constant]	GeneratedCode.SupportsVersion12 [constant]	GENERATED_CODE_SUPPORTS_VERSION_12 [constant]	rendered: constant (0007)
+GENERATED_CODE_SUPPORTS_VERSION_13	GENERATED_CODE_SUPPORTS_VERSION_13 [constant]	GeneratedCode.SupportsVersion13 [constant]	GENERATED_CODE_SUPPORTS_VERSION_13 [constant]	rendered: constant (0007)
 HEAD_DELAY_MILLISECONDS	HEAD_DELAY_MILLISECONDS [constant]	-	-	own: the delay of a request's head, a constant of spec 15.7 its tests import as they import BURIAL_MILLISECONDS, which the other sides keep private and write as the spec states it (0020)
 HEADERS_TIMEOUT	HEADERS_TIMEOUT [constant]	-	HEADERS_TIMEOUT [constant]	same
 Health	IHealth [record]	Health [record]	Health [record]	same
@@ -164,6 +168,7 @@ JwtSetKey	IJwtSetKey [record]	JwtSetKey [record]	JwtSetKey [record]	same
 KEEP_ALIVE	KEEP_ALIVE [constant]	-	KEEP_ALIVE [constant]	same
 LayerGauges	ILayerGauges [record]	LayerGauges [record]	LayerGauges [record]	same
 LIMIT_DEFAULTS	LIMIT_DEFAULTS [constant]	LimitDefaults [constant]	LIMIT_DEFAULTS [constant]	same
+ListedAdmissionRule	ListedAdmissionRule [choice]	ListedAdmissionRule [record]	ListedAdmissionRule [choice]	same
 ListedFailure	IListedFailure [record]	-	ListedFailure [record]	same
 LONGEST_TIMER	LONGEST_TIMER [constant]	Clocks.LongestTimer [constant]	LONGEST_TIMER [constant]	rendered: constant (0007)
 MapEntry	-	-	MapEntry [record]	own: an entry of a map by its named fields, where TypeScript gives a pair and C# a KeyValuePair, no tuple on Rust's public surface (0044, 0051)

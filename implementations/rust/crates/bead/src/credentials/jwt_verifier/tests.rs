@@ -127,6 +127,31 @@ fn holding() -> (String, Vec<JwtKey>, Vec<String>, SystemTime) {
     verdict_named(HOLDING)
 }
 
+// spec 13.8
+#[test]
+fn takes_a_jwt_that_names_any_of_its_side_s_audiences_and_an_empty_list_as_none() {
+    let (token, keys, audiences, now) =
+        verdict_named("aud an array naming one of a set of audiences");
+    let judge = |audiences: &[String]| {
+        verify_jwt(
+            token.as_bytes(),
+            &JwtAgainst {
+                audiences,
+                keys: &keys,
+                now: &|| now,
+            },
+        )
+        .expect("judged")
+    };
+
+    assert!(matches!(judge(&audiences), JwtVerdict::Holds { .. }));
+    assert_eq!(
+        judge(&["https://bead.example".to_owned()]),
+        JwtVerdict::Refused(JwtRefusal::Aud)
+    );
+    assert_eq!(judge(&[]), JwtVerdict::Refused(JwtRefusal::Aud));
+}
+
 // * the TypeScript side refuses a reading that is no whole number of milliseconds, its number's
 // fault; a `SystemTime` holds nanoseconds, so this side holds a reading to the millisecond below it
 #[test]

@@ -4,6 +4,7 @@
 
 import { handedHeaderOf } from './call-session';
 import { FailureScope } from '../envelope/constants';
+import { ProgrammerError } from '../transport/errors';
 import type {
   AdmissionFailure,
   IAdmissionRequest,
@@ -11,6 +12,14 @@ import type {
   IFailure,
   IRouterFailures,
 } from '../router/types';
+
+// types
+
+/**
+ * What an access refused tells of the admission that refused it (spec 13.12): the name of the one
+ * this package gives, or the name its procedure's contract gives a hook of the application's.
+ */
+type AdmissionTold = { readonly hook: string } | { readonly reason: string };
 
 // constants
 
@@ -21,13 +30,14 @@ export const CALL_IN_NO_SESSION = 'the call runs in no session';
 export const RELAY_ADMITS_CREDENTIALS_ALONE =
   'a relay admits by default only a credential it forwards';
 
-// the admissions this package gives, by the name an access refused tells (spec 13.12); an
-// application's own is none of them
-const NAMED_ADMISSIONS = new WeakMap<object, string>();
+// what an access refused tells of each admission (spec 13.12), one given by hand telling nothing
+const TOLD_OF = new WeakMap<object, AdmissionTold>();
 
-// the name of the admission of this package's that refused a request, by the very header it was
-// asked on
-const REFUSED_BY = new WeakMap<object, string>();
+// the rules an admission of several asks, in their order
+const RULES_OF = new WeakMap<object, readonly IBeforeRequest<never>[]>();
+
+// what is told of the admission that refused a request, by the very header it was asked on
+const REFUSED_BY = new WeakMap<object, AdmissionTold>();
 
 // helpers
 
@@ -36,22 +46,57 @@ export const namedAdmissionOf = <Admission extends object>(
   name: string,
   admission: Admission
 ): Admission => {
-  NAMED_ADMISSIONS.set(admission, name);
+  TOLD_OF.set(admission, { reason: name });
 
   return admission;
 };
 
-/** Says that the admission this package gives named `name` refused the request of `header`. */
-export const refusedBy = (header: object, name: string): void => {
-  REFUSED_BY.set(header, name);
+/** `admission`, made of the hook its procedure's contract names `hook`, which a refusal tells. */
+export const hookAdmissionOf = <Admission extends object>(
+  hook: string,
+  admission: Admission
+): Admission => {
+  TOLD_OF.set(admission, { hook });
+
+  return admission;
 };
 
 /**
- * The name of the admission this package gives that refused the request of `header`; none when
- * an application's own did.
+ * One admission of `rules`, asked in their order: the first that refuses answers, with its own
+ * failure and its own detail, the first that throws throws, and none after it is asked (spec 9.2,
+ * step 6). {@link admissionOf} asks them; called by hand, it admits nothing. No rule at all is a
+ * {@link ProgrammerError}: it would admit every call.
  */
-export const admissionNameOf = (header: object): string | undefined => {
-  return REFUSED_BY.get(header);
+export const inOrder = <Handle extends string>(
+  rules: readonly IBeforeRequest<Handle>[]
+): IBeforeRequest<Handle> => {
+  if (rules.length === 0) {
+    throw new ProgrammerError('an admission of several rules asks one at least');
+  }
+
+  const several: IBeforeRequest<Handle> = () => {
+    return false;
+  };
+
+  RULES_OF.set(several, rules);
+
+  return several;
+};
+
+/** Says that the admission this package gives named `name` refused the request of `header`. */
+export const refusedBy = (header: object, name: string): void => {
+  REFUSED_BY.set(header, { reason: name });
+};
+
+/**
+ * What is told of the admission that refused the request of `header`: `reason`, the name of the one
+ * this package gives, or `hook`, the name a hook has in its procedure's contract; neither when an
+ * application gave its admission by hand.
+ */
+export const toldOfAdmission = (
+  header: object
+): { readonly hook?: string; readonly reason?: string } => {
+  return REFUSED_BY.get(header) ?? {};
 };
 
 // definition
@@ -78,12 +123,32 @@ export const isAdmissionFailure = (failure: unknown, failures: IRouterFailures):
  * its refusal, or a caller without types that returns nothing or a failure, is refused all the same,
  * with its `refusal` as it is, or `failures`' access denied. Its router answers a SESSION_REQUIRED
  * of a call whose header presents a credential ACCESS_DENIED, as it does every handler's (spec 9.2,
- * step 6). A `beforeRequest` that throws throws.
+ * step 6). A `beforeRequest` that throws throws. One of {@link inOrder}'s asks its rules in turn.
  */
 export const admissionOf = <Handle extends string>(
   beforeRequest: IBeforeRequest<Handle>,
   failures: IRouterFailures
 ): ((request: IAdmissionRequest<Handle>) => AdmissionFailure | undefined) => {
+  const rules = RULES_OF.get(beforeRequest) as readonly IBeforeRequest<Handle>[] | undefined;
+
+  if (rules !== undefined) {
+    const asked = rules.map((rule) => {
+      return admissionOf(rule, failures);
+    });
+
+    return (request) => {
+      for (const ask of asked) {
+        const refusal = ask(request);
+
+        if (refusal !== undefined) {
+          return refusal;
+        }
+      }
+
+      return undefined;
+    };
+  }
+
   return ({ connectionHandle, header, session }) => {
     const admission: unknown = beforeRequest({
       connectionHandle,
@@ -95,10 +160,10 @@ export const admissionOf = <Handle extends string>(
       return undefined;
     }
 
-    const name = NAMED_ADMISSIONS.get(beforeRequest);
+    const told = TOLD_OF.get(beforeRequest);
 
-    if (name !== undefined) {
-      refusedBy(header, name);
+    if (told !== undefined) {
+      REFUSED_BY.set(header, told);
     }
 
     return beforeRequest.refusal ?? failures.accessDenied;

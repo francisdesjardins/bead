@@ -3,14 +3,14 @@
     {
       "op": "replace",
       "path": "/services/0/serviceRevision",
-      "value": 4
+      "value": 5
     }
   ],
   "current": [
     {
       "op": "replace",
       "path": "/services/0/serviceRevision",
-      "value": 3
+      "value": 4
     }
   ],
   "findings": [

@@ -17,7 +17,7 @@ public sealed class EnvelopeCodecHeaderTests
     {
         ["a call id of 0"] = (new ResultHeader { CallId = 0 }, "callId is an integer from 1 to 4294967295, got 0"),
         ["a service id of 0"] =
-            (new RequestHeader { CallId = 3, ServiceId = 0, ProcedureId = 1 }, "serviceId is an integer from 1 to 65535, got 0"),
+            (new RequestHeader { CallId = 3, ServiceId = 0, ProcedureId = 2 }, "serviceId is an integer from 1 to 65535, got 0"),
         ["a procedure id of 0"] =
             (new RequestHeader { CallId = 3, ServiceId = 2, ProcedureId = 0 }, "procedureId is an integer from 1 to 65535, got 0"),
         ["a destination id of 0"] =

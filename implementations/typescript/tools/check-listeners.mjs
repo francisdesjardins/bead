@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ── Every listener, on an event its emitter names ────────────────────────────
-// Reads each call that adds or takes off a listener, in every file `tsconfig.json` holds but the tests', through
-// TypeScript 7's checker (its `unstable/sync` API, at the version the lockfile pins). A library's
+// Reads each call that adds or takes off a listener, in every file `tsconfig.json` holds, through
+// TypeScript 7's checker (its `sync` API, at the version the lockfile pins). A library's
 // types often end their named events by one overload of any string: a name misspelled takes it, and
 // compiles, and its listener is never called. A call whose event is typed as any name is refused,
 // and `src/runtime/listened.ts` types an emitter by the events it tells.
@@ -9,7 +9,7 @@
 // What it waives is `WAIVED`, by file and enclosing text, each with its reason.
 //
 // Usage, from the package's folder; `yarn check` runs it as `yarn listeners:check`:
-//   node tools/check-listeners.mjs           every file of `tsconfig.json` but the tests'
+//   node tools/check-listeners.mjs           every file of `tsconfig.json`
 //   node tools/check-listeners.mjs --cases   `tools/listeners.cases.ts`, which must be refused on
 //                                            exactly the lines its cases mark
 
@@ -22,14 +22,14 @@ const CASES = 'tools/listeners.cases.ts';
 const CASES_PROJECT = 'tools/listeners.cases.tsconfig.json';
 // what each reading must see at least, so a checker that resolves nothing cannot pass
 const CASES_FLOOR = 6;
-const CALLS_FLOOR = 300;
+const CALLS_FLOOR = 1_500;
 
 const require = createRequire(join(ROOT, 'package.json'));
 const moduleOf = (specifier) => {
   return import(pathToFileURL(require.resolve(specifier)).href);
 };
-const { API } = await moduleOf('typescript-7/unstable/sync');
-const is = await moduleOf('typescript-7/unstable/ast/is');
+const { API } = await moduleOf('typescript-7/sync');
+const is = await moduleOf('typescript-7/ast/is');
 
 /** The methods that take an event's name, then its listener. */
 const LISTENING = new Set([
@@ -52,6 +52,12 @@ const WAIVED = Object.freeze({
   'devtools/views/dom.ts element.addEventListener':
     "a type `listen` took from HTML's own map, on an `Element`, whose map lists its own alone",
   'devtools/views/dom.ts element.removeEventListener': 'the same, taken off',
+  'src/http/__tests__/fake-http-server.ts emitter.on':
+    'the fake HTTP server forwards registrations for any event from the transport to its scripted emitter',
+  'src/websocket/__tests__/fake-websocket-server.ts emitter.on':
+    'the fake WebSocket forwards registrations for any event its test can emit',
+  'src/websocket/__tests__/fake-websocket-server.ts emitter.once':
+    'the same, for a one-time listener',
 });
 
 /** A path relative to the package, with forward slashes, whatever the platform. */
@@ -99,7 +105,7 @@ function markedLines(text) {
 
 const isCases = process.argv.includes('--cases');
 const project = new API({ cwd: ROOT })
-  .updateSnapshot({ openProject: join(ROOT, isCases ? CASES_PROJECT : 'tsconfig.json') })
+  .createSnapshot({ openProjects: [join(ROOT, isCases ? CASES_PROJECT : 'tsconfig.json')] })
   .getProjects()[0];
 const { checker, program } = project;
 
@@ -129,12 +135,7 @@ const faults = [];
 const waived = new Set();
 for (const fileName of program.getSourceFileNames()) {
   const file = relativeOf(fileName);
-  if (
-    file.startsWith('..') ||
-    file.includes('node_modules/') ||
-    file.includes('__tests__/') ||
-    file.endsWith('.json')
-  ) {
+  if (file.startsWith('..') || file.includes('node_modules/') || file.endsWith('.json')) {
     continue;
   }
   const source = program.getSourceFile(fileName);

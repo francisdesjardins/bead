@@ -143,7 +143,10 @@ async fn a_session_listener_that_throws_as_a_call_changes_a_session_is_reported_
     told_once("lastActivityChanged");
     assert_eq!(sessions.get(first()).await, Some(session));
 
-    assert!(sessions.delete(first()).await, "deleted");
+    assert!(
+        sessions.delete(first()).await.expect("an own session"),
+        "deleted"
+    );
     told_once("deleted");
     assert_eq!(sessions.get(first()).await, None);
 
@@ -270,7 +273,7 @@ async fn the_listeners_left_hear_the_event_under_way_then_the_end_of_the_session
     let mut asked = taken(&deleted);
 
     assert_eq!(asked.len(), 1);
-    assert!(asked.remove(0).await, "deleted");
+    assert!(asked.remove(0).await.expect("an own session"), "deleted");
     assert_eq!(taken(&heard), ["created", "deleted"]);
     assert!(!sessions.has(Arc::clone(&fixture.first)).await, "gone");
     fixture.server.dispose().await.expect("disposed");
@@ -774,7 +777,10 @@ async fn a_call_that_would_subscribe_refused_once_its_session_ended_gets_its_fai
                     .register_notification()
                     .await
                     .map_err(ResolverError::other)?;
-                deleting.delete(request.connection_handle).await;
+                deleting
+                    .delete(request.connection_handle)
+                    .await
+                    .expect("an own session");
                 response
                     .fail(&Failure::application(
                         core::num::NonZeroU16::new(7).expect("a code"),

@@ -7,6 +7,7 @@
 // dependencies
 
 import { EventEmitter } from 'node:events';
+import type { Listened } from '../runtime/listened';
 import { noop } from '../runtime/noop';
 import { getReadyState, setReadyStateClosed, setReadyStateOpen } from '../transport/ready-state';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -1278,7 +1279,12 @@ const bodyGraceOfWebSocketServer: Way = async (given) => {
   await starting;
 
   // its raw socket, read by `ws`'s own listener, which the meter takes the place of
-  const raw = Object.assign(new EventEmitter(), {
+  interface IRawSocketEvents {
+    data: [chunk: Uint8Array];
+    drain: [];
+  }
+  const emitter: Listened<EventEmitter, IRawSocketEvents> = new EventEmitter();
+  const raw = Object.assign(emitter, {
     end: noop,
     remoteAddress: '10.0.0.1',
     remotePort: 40_000,

@@ -24,6 +24,8 @@ impl Arming for NeverArming {
 /// data `opening`, its request the first its router took.
 pub(crate) fn presented(identifier: SessionIdentifier, end: Option<i64>) -> PresentedSession {
     PresentedSession {
+        is_authentication: false,
+        learned_sub: None,
         session: Arc::new(CallSession {
             data: Some(serde_json::json!("opening")),
             end,

@@ -4,6 +4,7 @@ import { createSecureServer } from 'node:http2';
 import type { AddressInfo, Socket } from 'node:net';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { expect, test } from '@playwright/test';
+import type { HTTP2TestServer } from './http-transport-server-fixtures';
 import {
   createHTTPTransportServer,
   ENVELOPE_KINDS,
@@ -116,7 +117,8 @@ const PATHS_WRITTEN = [
   ['bead path ', '/bead%20path%20'],
   ['bead%41path', '/bead%41path'],
   ['bead|path', '/bead%7Cpath'],
-  ['bead%zzpath', '/bead%zzpath'],
+  ['bead%zzpath', '/bead%25zzpath'],
+  ['bead[path]%', '/bead%5Bpath%5D%25'],
   ['//bead', '//bead'],
   ['beadé"path', '/bead%C3%A9%22path'],
   ['a/../bead\\x', '/bead/x'],
@@ -332,6 +334,8 @@ test('connects to a server given the same pathname, however it is written', asyn
     '/bead path ',
     'bead%41path',
     'bead|path',
+    'bead[path]%',
+    'bead%zz',
     'a/../bead',
     'bead?x',
     '//bead',
@@ -362,6 +366,24 @@ test('refuses a connect while its close is under way, and connects again once cl
   await connecting;
   expect(client.isOpen()).toBe(true);
   expect(fake.calls).toHaveLength(3);
+});
+
+test('says whether it is open, through its connect, its reconnection and its close', async () => {
+  await using started = await startServer();
+  await using client = createHTTPTransportClient({ isListening: false });
+  const reconnecting: boolean[] = [];
+  client.on('reconnect', () => {
+    reconnecting.push(client.isOpen());
+  });
+
+  expect(client.isOpen()).toBe(false);
+  await client.connect({ host, port: started.port });
+  expect(client.isOpen()).toBe(true);
+  await client.reconnect();
+  expect(client.isOpen()).toBe(true);
+  expect(reconnecting).toEqual([false]);
+  await client.disconnect();
+  expect(client.isOpen()).toBe(false);
 });
 
 test('reconnects after a close', async () => {
@@ -4467,8 +4489,9 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
         });
         response.end();
       }
-    );
-    server.on('connection', (socket: Socket) => {
+    ) as HTTP2TestServer;
+
+    server.on('connection', (socket) => {
       sockets.add(socket);
     });
     server.listen(0, '127.0.0.1');
@@ -4537,6 +4560,49 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
 
       expect(versions.slice(0, 1)).toEqual(['POST 2.0']);
       expect(new Set(versions)).toEqual(new Set(['POST 2.0', 'DELETE 2.0']));
+    } finally {
+      server.close();
+    }
+  });
+
+  // spec 15.40; RFC 9113 §8.3.1
+  test('sends the path its pathname writes over HTTP/2, in its POST and its DELETE', async () => {
+    const asked: string[] = [];
+    const server = createSecureServer(
+      { cert: PKI.server, key: PKI.serverKey },
+      (request, response) => {
+        const isConnect = request.headers[CONNECTION_TOKEN_HEADER] === undefined;
+
+        asked.push(`${request.method} ${request.httpVersion} ${request.url}`);
+        request.resume();
+        response.writeHead(
+          isConnect ? 201 : 204,
+          isConnect ? { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) } : {}
+        );
+        response.end();
+      }
+    );
+
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+
+    try {
+      for (const [pathname, path] of PATHS_WRITTEN) {
+        const client = createHTTPTransportClient({
+          isListening: false,
+          tls: { authorities: PKI.root },
+        });
+
+        asked.length = 0;
+        await client.connect({
+          host,
+          pathname,
+          port: (server.address() as AddressInfo).port,
+          secured: true,
+        });
+        await client[Symbol.asyncDispose]();
+        expect(asked, JSON.stringify(pathname)).toEqual([`POST 2.0 ${path}`, `DELETE 2.0 ${path}`]);
+      }
     } finally {
       server.close();
     }
@@ -4746,9 +4812,9 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
         );
         response.end();
       }
-    );
+    ) as HTTP2TestServer;
 
-    h2.on('connection', (socket: Socket) => {
+    h2.on('connection', (socket) => {
       sockets.add(socket);
     });
     h2.listen(0, '127.0.0.1');

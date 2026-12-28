@@ -27,6 +27,8 @@ REGISTERED = detail_of('register', 'answers')
 ENDS_NO_CONNECTIONS, CALL_IN_NO_SESSION = details_of('logout', 'admits')
 assert CALL_IN_NO_SESSION == detail_of('whoami', 'admits')
 assert FAILS_ON_PURPOSE == detail_of('ticks', 'answers')
+GUARDED_NO_SESSION, KNOWS_NOBODY, WRITERS_ALONE = details_of('guarded', 'admits')
+assert GUARDED_NO_SESSION == CALL_IN_NO_SESSION and ADMITS_NOBODY == detail_of('barred', 'admits')
 CONNECTION_SESSION_ENDED = detail_of('logout', 'answers')
 CREDENTIAL_SESSION_ENDED = detail_of('endSession', 'answers')
 assert CREDENTIAL_SESSION_ENDED == detail_of('endSessionsOf', 'answers')
@@ -35,6 +37,10 @@ assert CREDENTIAL_SESSION_ENDED == detail_of('endSessionsOf', 'answers')
 SCHEMES_TAKEN = 'OPAQUE, JWT, ELSEWHERE'
 NO_CREDENTIAL = 'no credential came'
 DOES_NOT_HOLD = 'the credential does not hold'
+# the spec's words, 13.13
+NOT_A_BEARER_TOKEN = 'not a bearer token'
+AUTHENTICATED_AS_ANOTHER = 'the connection is authenticated as another'
+APPLICATIONS_SESSION = 'the connection has a session its application gave it'
 CREDENTIAL_ALONE, NAMED_SCHEMES, held, came, refused = re.findall(r'detail "([^"]*)"', SERVICE['relay']['admits'])
 assert NAMED_SCHEMES == SCHEMES_TAKEN
 assert held == DOES_NOT_HOLD and came == NO_CREDENTIAL and refused == CALL_IN_NO_SESSION
