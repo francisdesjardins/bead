@@ -185,7 +185,10 @@ for any body cut short. What else a platform refuses of a trailer is a platform 
 A mounted C# gateway answers so only while it reads the body through Kestrel's own reader. A middleware
 may put a stream of its own in the body's place, as `EnableBuffering` does, and what it throws then has
 the type of a trailer Kestrel cannot decode. It is answered 500 and reported, as what no gate foresaw is
-(transcoding 7.6), and a bad trailer read through such a stream is answered alike.
+(transcoding 7.6), and a bad trailer read through such a stream is answered alike. An `IOException` is a
+client's end, or a chunk size Kestrel cannot hold: it is answered 400 and told by none, one of such a
+stream's own among them, a full disk under `EnableBuffering` say. A read is judged by the type it throws,
+never by the stack of its exception, whose names are Kestrel's own and move with its versions.
 
 A refusal carries the host and the origin, both read, so every string it carries is printable, and
 the same on every side.
@@ -797,3 +800,17 @@ Judged: `ConnectionEncoding`, `RequestFields.EncodingOf`, the list of the fields
 around a body's read at the C# HTTP transport and gateway, `spec/spec.md` (15.12), `spec/transports.json`,
 `spec/transcoding.json` and the rows of `docs/support.md` on a request's fields and trailers. The dissent:
 Opus 5.6 (`claude-opus-5-6`), effort xhigh.
+
+### On an octet past ASCII in a field, a third round
+
+| Objection                                                                                                                                                                                                                         | Answer                                                                                                                                                                                                                                                                                              |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A middleware's stream that fails with an `IOException` is answered 400 and nobody is told, on a valid request. `EnableBuffering` throws one where its temporary folder is missing (O1)                                            | Accepted, its mend ahead, a row of `docs/support.md`. A list of the types a client's end takes told clients gone under TLS as the server's fault, and left HTTP/2 out. Judging by the exception's stack told them all apart, and is refused: a status would rest on the names of Kestrel's own code |
+| A client's bad trailer is answered 500 and reported under `EnableBuffering`, `UseHttpLogging` or request decompression, and the reason given, that nothing tells it from the application's fault, is false (O2)                   | Accepted. The reason is mended here and in the matrix: the type does not tell them apart. The answer is ahead with O1's. Kestrel 11 throws a type of its own for such a trailer, which the gateway answers 400 already                                                                              |
+| Through Kestrel's own reader, an application's fault on a chunked body is a silent 400: a connection middleware's `InvalidOperationException`, or a `RequestHeaderEncodingSelector` that throws on a trailer's name (O3)          | Accepted, ahead with O1's. It takes a connection middleware or a selector that throws. Kestrel 11 makes the selector's fault a bad request itself                                                                                                                                                   |
+| The C# side's README is wrong on what an observer reads of a `Connection`: one that holds a NUL gives Kestrel's `BadRequest` event alone, and one that holds an octet past ASCII in a trailer is taken and reads as the mark (O4) | Accepted. The README says both                                                                                                                                                                                                                                                                      |
+| Under ASP.NET Core's test server a mounted gateway answers 404 to every route, since that server gives an empty raw target (O5)                                                                                                   | Accepted, and mended: the gateway reads the request's path there. A C# test holds it                                                                                                                                                                                                                |
+
+Judged: the catches around a body's read at a mounted C# gateway, `ConnectionEncoding`, and the texts on
+them in this record, `docs/support.md` and the C# side's README. The dissent: Opus 5.6
+(`claude-opus-5-6`), effort xhigh.
