@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // ── JSDoc and README examples go through the code gates ─────────────────────
-// Extracts every `@example` under `src/` (`@internal` modules included, not just the entry points),
-// and the READMEs' TypeScript blocks, writes each as a module under `scripts/examples/generated/`, and runs oxfmt, `tsc` and oxlint
-// over them.
+// Extracts every `@example` under `src/` (`@internal` modules included, not just the entry points) and
+// the READMEs' TypeScript blocks, writes each as a module under `scripts/examples/generated/`, and
+// runs oxfmt, `tsc` and oxlint over them: nothing else reads them as code.
 // The JSDoc type pass runs twice: the first reports the free identifiers an example assumes (`store`,
 // `api`), the second declares them `any`, so what remains is misuse of *this library*.
 //
