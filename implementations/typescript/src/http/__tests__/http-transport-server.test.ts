@@ -2916,7 +2916,7 @@ test.describe('createHTTPTransportServer, over TLS', () => {
     await using started = await startSecure({ headersTimeout: 1_000 });
     const named: number[] = [];
 
-    started.session.on('goaway', (_code: number, lastStream: number) => {
+    started.session.on('goaway', (_code, lastStream) => {
       named.push(lastStream);
     });
     await drawnOverHTTP2(started.session);

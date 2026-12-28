@@ -62,6 +62,7 @@ interface IHTTP2ClientSessionEvents {
   close: [];
   connect: [session: ClientHttp2Session, socket: Socket | TLSSocket];
   error: [error: Error];
+  goaway: [errorCode: number, lastStreamID: number, opaqueData?: Buffer];
 }
 
 interface IHTTP2SecureServerEvents {
