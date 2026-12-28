@@ -814,6 +814,11 @@ async fn resets_over_http_2_the_stream_of_a_request_with_an_octet_past_ascii_in_
         );
     }
 
+    assert_eq!(
+        http2_of(port, &[own, bead, ("content-length", "0é")]).await,
+        TlsAnswer::reset(PROTOCOL_ERROR),
+        "a content-length"
+    );
     assert!(started.recorder.told().refusals.is_empty(), "nothing told");
     // a tab is taken
     assert_eq!(
@@ -1078,6 +1083,45 @@ async fn takes_over_http_2_a_request_with_an_octet_past_ascii_in_a_field_it_does
         TlsAnswer::of(201, None),
         "in a cookie"
     );
+    started.stop().await;
+}
+
+// h2's own (docs/support.md, "Differences")
+#[tokio::test]
+async fn ends_over_http_2_the_session_of_an_exchange_whose_trailer_holds_a_control_character_goaway_protocol_error_as_h2_does_and_answers_one_whose_trailer_holds_an_octet_past_ascii()
+ {
+    let started = started_secure(&HttpTransportServerOptions::default()).await;
+    let port = started.port;
+    let own = format!("{HOST}:{port}");
+    let token = drawn_over_http_2(&session_of(port).await, port).await;
+    let fields = [
+        (":authority", own.as_str()),
+        ("content-type", BEAD_MEDIA_TYPE),
+        (CONNECTION_TOKEN_HEADER, token.as_str()),
+    ];
+    let cancel = envelope_of(CANCEL, (5, 0));
+
+    let ended = TlsAnswer {
+        ended: Some(PROTOCOL_ERROR),
+        ..TlsAnswer::default()
+    };
+
+    for (value, answer) in [
+        ("é", TlsAnswer::of(204, None)),
+        ("a\0b", ended.clone()),
+        ("a\u{1}b", ended.clone()),
+        ("a\u{7F}b", ended),
+    ] {
+        assert_eq!(
+            TlsWire::open(port)
+                .await
+                .ask_trailed(&fields, (&cancel, &[("x-other", value)]))
+                .await,
+            answer,
+            "{value:?}"
+        );
+    }
+
     started.stop().await;
 }
 
