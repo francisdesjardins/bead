@@ -181,9 +181,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `gateway` each name their `procedures` writes only the protobuf types those procedures reach, and
   the contract's extensions of them. An application that uses another type loses it from that output,
   and an output of `procedures: []` alone writes no message. The whole message files stay where a side
-  names no `procedures`, and where the procedures reach a protobuf `Any`. `generate` names the message
-  files an earlier run left there, and `generate --check` fails on them: take them out, or set
-  `clean: true`.
+  names no `procedures`, and where the procedures reach a protobuf `Any`. Without `clean: true`, the
+  other message files that 0.21.0 wrote stay in the output's folder and beadc does not name them. None of
+  them is written again. One that imports a type no longer written fails a TypeScript build, and a C# one
+  where a message uses that type. Where only an rpc of its `.proto` does, the C# build passes and the
+  file's descriptor throws when it is read. Take these files out, or set `clean: true`.
 - An octet past ASCII in a request's field is taken, as opaque data, in a field no Bead server reads: a
   page's cookie that holds `Montréal`, or a proxy's field that names a city. It was answered 400, or
   its HTTP/2 stream was reset. In a field a server reads it still is (spec 15.12).
@@ -192,6 +194,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Under `clean: true`, `beadc generate` takes out a leftover TypeScript message file whose `.proto`
   opens with a comment, such as a licence. It left the file and said nothing.
+- Under `clean: true`, on a system that folds case, `beadc generate` keeps a file it has just written when
+  its `.proto`, or a folder of the output, was renamed by its case alone. It deleted the file, and the next
+  run wrote it back. The same holds from beadc's image, and for two outputs whose folders a link makes one.
 - On the C# side, an AMQP adapter's start stopped as its sessions begin fails with its stop. Its error
   sometimes named a session's end instead.
 - On the C# side, a broker participant's reconnection that a stop ends always names that stop as its
