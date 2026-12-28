@@ -6,7 +6,7 @@ import { createServer as createTlsServer } from 'node:https';
 import { createServer as createTcpServer, type AddressInfo, type Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { mock } from 'node:test';
-import { getCACertificates, setDefaultCACertificates, type TLSSocket } from 'node:tls';
+import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { expect, test } from '@playwright/test';
 import { WebSocket as WsClient, type WebSocket as WsWebSocket, WebSocketServer } from 'ws';
 import { createRouterClient } from '../../router/router-client';
@@ -39,6 +39,7 @@ import {
   refusalOf,
 } from '../../runtime/__tests__/durations';
 import {
+  nodeBufferOf,
   allClosed,
   createTestClock,
   delaysOn,
@@ -86,8 +87,10 @@ import {
 } from '../../transport/__tests__/client-plays';
 import { createFakeWebSocket } from './fake-websocket';
 import { codesOf, createTlsFront, PKI, TLS_VERSIONS } from '../../net/__tests__/tls-front';
+import type { HTTP2TestServer } from '../../http/__tests__/http-transport-server-fixtures';
 import { VECTORS } from '../../envelope/__tests__/vectors';
 import {
+  type TestTcpSocket,
   closedPort,
   PROBE,
   replaceResolver,
@@ -382,8 +385,8 @@ const nextConnection = (server: WebSocketServer) => {
 const nextMessage = (server: WebSocketServer) => {
   return new Promise<{ data: Buffer; isBinary: boolean }>((resolve) => {
     server.once('connection', (socket) => {
-      socket.once('message', (data: Buffer, isBinary) => {
-        resolve({ data, isBinary });
+      socket.once('message', (data, isBinary) => {
+        resolve({ data: nodeBufferOf(data), isBinary });
       });
     });
   });
@@ -4012,7 +4015,7 @@ test.describe('WebSocketTransportClient, what its error tells', () => {
  */
 const answeringWith = async (frames: Buffer) => {
   const peers = new Set<Socket>();
-  const listener = createTcpServer((socket) => {
+  const listener = createTcpServer((socket: TestTcpSocket) => {
     let head = '';
 
     peers.add(socket);
@@ -5867,10 +5870,10 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
       allowHTTP1: true,
       cert: PKI.server,
       key: PKI.serverKey,
-    });
+    }) as HTTP2TestServer;
     const websocket = new WebSocketServer({ server: secured as unknown as Server });
 
-    secured.on('secureConnection', (socket: TLSSocket) => {
+    secured.on('secureConnection', (socket) => {
       negotiated.push(socket.alpnProtocol);
     });
     setDefaultCACertificates([...roots, PKI.root]);
@@ -5911,9 +5914,9 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
       cert: PKI.server,
       key: PKI.serverKey,
       settings: { enableConnectProtocol: true },
-    });
+    }) as HTTP2TestServer;
 
-    secured.on('secureConnection', (socket: TLSSocket) => {
+    secured.on('secureConnection', (socket) => {
       negotiated.push(socket.alpnProtocol);
     });
     secured.on('stream', (stream, headers) => {
@@ -6184,7 +6187,8 @@ test('sends what a buffer held as its send was called, refilled while its socket
     const [socket] = (await connected) as [WsWebSocket];
 
     socket.pause();
-    socket.on('message', (data: Buffer) => {
+    socket.on('message', (message) => {
+      const data = nodeBufferOf(message);
       heard.push(
         data.length === 65_536 &&
           data.every((byte) => {
