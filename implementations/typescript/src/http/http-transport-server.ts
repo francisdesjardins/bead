@@ -192,6 +192,8 @@ interface IDrawn extends IDrawnConnection {
   sequence: number;
   /** The exchanges of requests, by call id, from their first 8 bytes to their answer. */
   readonly waiting: Map<number, IExchange>;
+  /** Loses each answer its clients' sockets still hold, which goes with the connection dropped. */
+  readonly writing: Set<() => void>;
   /**
    * Its gate: the envelopes read whole while its router paused it, each handed on once resumed, in
    * order, or dropped with it (spec 15.12).
@@ -582,21 +584,34 @@ export const createHTTPTransportServer = (
         tell(CLOSE_EVENT, [false, connectionHandle]);
       };
 
-      // an answer's bytes, held to the pace its socket takes them at; `late` hears, naming the
-      // bound, once its socket still holds them past their deadline
+      // an answer's bytes, held to the pace its socket takes them at: past its deadline it could not be
+      // written, which drops its connection at both ends, and each other answer the connection still
+      // writes goes with it, `lost` told of its own (spec 15.7, 15.12)
       const paceAnswer = (
-        response: IHTTPResponseLike,
-        { bytes, late }: { bytes: number; late: (why: string) => void }
+        { connection, response }: { connection: IDrawn; response: IHTTPResponseLike },
+        { bytes, lost }: { bytes: number; lost?: () => void }
       ): void => {
         if (response.writableFinished) {
           return;
         }
 
+        const { writing } = connection;
+        const lose = (): void => {
+          writing.delete(lose);
+          paced.stop();
+          lost?.();
+          cut(response);
+          streamOver(response);
+        };
         const paced = createSendPace(
           {
             clock: platform,
             late: () => {
-              late(lateOf(pace));
+              for (const each of writing) {
+                each();
+              }
+
+              drop(connection, lateOf(pace));
             },
             queue: sendQueueOf(response),
             unsent: () => {
@@ -606,8 +621,13 @@ export const createHTTPTransportServer = (
           pace
         );
 
+        writing.add(lose);
         paced.hand(bytes);
+        onWritten(response, () => {
+          writing.delete(lose);
+        });
         response.on('close', () => {
+          writing.delete(lose);
           paced.stop();
         });
       };
@@ -645,16 +665,7 @@ export const createHTTPTransportServer = (
         }
 
         response.end();
-        // ! held to its pace: one past its deadline is an answer that could not be written, its
-        // exchange lost, which drops its connection at both ends (spec 15.7, 15.12)
-        paceAnswer(response, {
-          bytes: length,
-          late: (why) => {
-            cut(response);
-            streamOver(response);
-            drop(connection, why);
-          },
-        });
+        paceAnswer(listen, { bytes: length });
       };
 
       // an envelope of the server's own waits in its connection's outbox, numbered, for a listen to
@@ -815,6 +826,7 @@ export const createHTTPTransportServer = (
           outboxBytes: 0,
           sequence: 0,
           waiting: new Map(),
+          writing: new Set(),
           gate: createHold(({ hand }) => {
             hand();
           }),
@@ -1453,17 +1465,15 @@ export const createHTTPTransportServer = (
             }
 
             response.end(bytes);
-            // ! held to its pace: one past its deadline is an answer that could not be written,
-            // its exchange lost, which drops its connection at both ends (spec 15.7, 15.12)
-            paceAnswer(response, {
-              bytes: bytes.length,
-              late: (why) => {
-                reject(new GenericError('the exchange closed before its answer went out'));
-                cut(response);
-                streamOver(response);
-                drop(connection, why);
-              },
-            });
+            paceAnswer(
+              { connection, response },
+              {
+                bytes: bytes.length,
+                lost: () => {
+                  reject(new GenericError('the exchange closed before its answer went out'));
+                },
+              }
+            );
           });
         },
       };

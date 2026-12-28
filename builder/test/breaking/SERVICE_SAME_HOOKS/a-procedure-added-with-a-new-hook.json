@@ -8,7 +8,7 @@
           "hook": "greeted"
         },
         "failures": [],
-        "procedureId": 20,
+        "procedureId": 22,
         "procedureKind": "request",
         "procedureName": "greet",
         "request": {
@@ -22,7 +22,7 @@
     {
       "op": "replace",
       "path": "/services/0/serviceRevision",
-      "value": 3
+      "value": 4
     }
   ],
   "findings": [

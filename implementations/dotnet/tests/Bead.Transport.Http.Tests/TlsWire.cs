@@ -113,6 +113,33 @@ internal sealed class TlsWire : IAsyncDisposable
     }
 
     /// <summary>
+    /// The last stream each GOAWAY of the session names, read to its socket's end within the bound given.
+    /// </summary>
+    public async Task<List<int>> LastStreams(TimeSpan within)
+    {
+        var named = new List<int>();
+
+        using var bound = BoundOf(within);
+
+        try
+        {
+            while (await ReadFrameWithin(bound.Token) is { } frame)
+            {
+                if (frame.Type == GoAway)
+                {
+                    named.Add(BinaryPrimitives.ReadInt32BigEndian(frame.Payload) & 0x7FFF_FFFF);
+                }
+            }
+
+            throw new TimeoutException($"its socket did not end within {within}");
+        }
+        catch (IOException)
+        {
+            return named;
+        }
+    }
+
+    /// <summary>
     /// The connection's preface and an empty SETTINGS, then a PING each 100 ms and nothing else: how
     /// long after its handshake its server ended it, or reset it, or null when it did not within the
     /// bound, counted from there.

@@ -857,6 +857,9 @@ pub struct AccessRefusal {
     pub code: u16,
     /// Why, in one word.
     pub reason: Option<String>,
+    /// At the admission's stage, the hook that refused it, by the name its procedure's contract
+    /// gives it; none for a refusal of any other admission.
+    pub hook: Option<String>,
     /// The scheme its header named.
     pub credential_scheme: Option<CredentialScheme>,
     /// Its service.

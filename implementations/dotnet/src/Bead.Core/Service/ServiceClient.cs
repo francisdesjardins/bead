@@ -180,7 +180,7 @@ public sealed class ServiceClient<TService>
         ArgumentNullException.ThrowIfNull(callback);
         ServiceLayer.CheckKnown(_procedures, procedure);
 
-        if (procedure.Admission.HookName is { } hook)
+        if (procedure.Admission.Hooks.FirstOrDefault() is { } hook)
         {
             throw new ArgumentException(
                 $"{procedure.Procedure.ProcedureName} is admitted by the hook {hook}, which a client side is given none of",

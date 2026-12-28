@@ -31,7 +31,7 @@ test("the interop's blueprint passes", () => {
   const reading = readBlueprint(readFileSync(INTEROP), { file: 'interop-blueprint.json' });
 
   expect(reading.diagnostics).toEqual([]);
-  expect(reading.blueprint?.services[0]?.procedures).toHaveLength(19);
+  expect(reading.blueprint?.services[0]?.procedures).toHaveLength(21);
 });
 
 test('each case of test/blueprints/ and test/form/BLUEPRINT_JSON/ gives its rule at its pointer', () => {
@@ -223,4 +223,85 @@ test('an empty list of services or of procedures says what a .proto left out', (
       path
     ).toEqual([['BLUEPRINT_SCHEMA', path, message]]);
   }
+});
+
+test('each fault of an admission of several rules is one finding at its own place', () => {
+  const session = 'session';
+  const nobody = { hook: 'nobody' };
+  const place = '/services/0/procedures/0/admission';
+  const faults: readonly (readonly [unknown, readonly string[]])[] = [
+    [
+      { allOf: [] },
+      [
+        `ADMISSION_EMPTY ${place}/allOf an allOf that states no rule: session or a hook, two at least`,
+      ],
+    ],
+    [
+      { allOf: [session, {}] },
+      [`ADMISSION_EMPTY ${place}/allOf/1 rule 2 of its allOf states nothing: session or a hook`],
+    ],
+    [
+      { allOf: [{}, 'none'] },
+      [
+        `ADMISSION_EMPTY ${place}/allOf/0 rule 1 of its allOf states nothing: session or a hook`,
+        `BLUEPRINT_SCHEMA ${place}/allOf/1 a rule of an allOf is session or a hook by name, not "none"`,
+      ],
+    ],
+    [
+      { allOf: [{}] },
+      [
+        `BLUEPRINT_SCHEMA ${place}/allOf an allOf holds two rules at least: one rule alone is written without it`,
+        `ADMISSION_EMPTY ${place}/allOf/0 rule 1 of its allOf states nothing: session or a hook`,
+      ],
+    ],
+    [
+      { allOf: [session] },
+      [
+        `BLUEPRINT_SCHEMA ${place}/allOf an allOf holds two rules at least: one rule alone is written without it`,
+      ],
+    ],
+    [
+      { allOf: [session, { allOf: [session, nobody] }] },
+      [`BLUEPRINT_SCHEMA ${place}/allOf/1/allOf a member the format does not know`],
+    ],
+    [{ allOf: session }, [`BLUEPRINT_SCHEMA ${place}/allOf must be array`]],
+    [
+      { allOf: [session, nobody], hook: 'nobody' },
+      [`BLUEPRINT_SCHEMA ${place} must NOT have more than 1 properties`],
+    ],
+    [
+      { allOf: [session, nobody, session] },
+      [`ADMISSION_UNIQUE ${place}/allOf/2 session stands twice in its allOf, at 1 and 3`],
+    ],
+  ];
+
+  for (const [value, findings] of faults) {
+    const reading = read(applyPatch(interop(), [{ op: 'replace', path: place, value }]));
+
+    expect(
+      reading.diagnostics.map((diagnostic) => {
+        return `${diagnostic.rule} ${diagnostic.pointer ?? ''} ${diagnostic.message}`;
+      }),
+      JSON.stringify(value)
+    ).toEqual(findings);
+  }
+
+  // * a hook's name off its form is its own finding, wherever the hook stands
+  expect(
+    verdictsOf(
+      read(
+        applyPatch(interop(), [
+          { op: 'replace', path: place, value: { allOf: [session, { hook: 'CanWrite' }] } },
+        ])
+      ).diagnostics
+    )
+  ).toEqual([{ rule: 'NAME_FORM', pointer: `${place}/allOf/1/hook` }]);
+
+  expect(
+    read(applyPatch(interop(), [{ op: 'replace', path: '/requires', value: [] }])).diagnostics.map(
+      (diagnostic) => {
+        return `${diagnostic.pointer ?? ''} ${diagnostic.message}`;
+      }
+    )
+  ).toEqual(['/requires requires does not list admission-all-of, a feature this blueprint holds']);
 });

@@ -14,7 +14,7 @@ from make_durations import document as durations
 from refusals import (
     ANOTHER_AUDIENCE, NO_AUDIENCE, TRANSPORT_CARRIES_NO_CREDENTIAL, TRANSPORT_IN_CLEAR, payload_past,
     ADMITS_NOBODY, CALL_IN_NO_SESSION, CONNECTION_SESSION_ENDED, CREDENTIAL_ALONE, CREDENTIAL_SESSION_ENDED,
-    DOES_NOT_HOLD, ENDS_NO_CONNECTIONS, FAILS_ON_PURPOSE, NO_CREDENTIAL, REGISTERED,
+    DOES_NOT_HOLD, ENDS_NO_CONNECTIONS, FAILS_ON_PURPOSE, KNOWS_NOBODY, NO_CREDENTIAL, REGISTERED, WRITERS_ALONE,
     APPLICATIONS_SESSION, AUTHENTICATED_AS_ANOTHER, NOT_A_BEARER_TOKEN, SCHEMES_TAKEN, CARRIES_NO_REQUEST, CONNECTION_CLOSED, NO_RELAYED_SUBSCRIPTION, NO_TRANSFER,
     OFFSET_BELOW, NO_OPENING_BYTE, TOTAL_NOT_ZERO, no_service, no_procedure,
     off_chunks, no_flag, envelope_past, cut, relays_nothing,
@@ -1316,6 +1316,28 @@ conversations = [
         json_request(1, 99, '{}'), failure(1, PROCEDURE_UNKNOWN, detail=no_procedure(99))]),
     ('an admission that refuses is answered with its refusal', ['9.2.6'], None, [
         json_request(1, 'denied', 'null'), failure(1, ACCESS_DENIED, detail=ADMITS_NOBODY)]),
+    # an admission of several rules, guarded's and barred's: a connection for each name, so that every
+    # call is answered by its own session's rules
+    ('an admission of several rules is asked in the order written: the first that refuses answers, with its own code and detail',
+     ['9.2.6'], None, [
+         opened('nameless'), opened('stranger'), opened('reader'), opened('writer'),
+         on(json_request(1, 'guarded', '"x"'), 'nameless'),
+         on(failure(1, SESSION_REQUIRED, detail=CALL_IN_NO_SESSION), 'nameless'),
+         on(login(1, 'eve'), 'stranger'), on(result(1, '"eve"', OPENED), 'stranger'),
+         on(json_request(3, 'guarded', '"x"'), 'stranger'),
+         on(failure(3, ACCESS_DENIED, detail=KNOWS_NOBODY), 'stranger'),
+         on(login(1, 'grace'), 'reader'), on(result(1, '"grace"', OPENED), 'reader'),
+         on(json_request(3, 'guarded', '"x"'), 'reader'),
+         on(failure(3, ACCESS_DENIED, detail=WRITERS_ALONE), 'reader'),
+         on(login(1, 'ada'), 'writer'), on(result(1, '"ada"', OPENED), 'writer'),
+         on(json_request(3, 'guarded', '"x"'), 'writer'), on(result(3, '"x"'), 'writer')]),
+    ('a hook written before session refuses a call in no session ACCESS_DENIED, which session after it would refuse SESSION_REQUIRED',
+     ['9.2.6'], None, [
+         json_request(1, 'barred', 'null'), failure(1, ACCESS_DENIED, detail=ADMITS_NOBODY)]),
+    ('an admission of several rules is asked before the payload is read, and one of them that throws ends it: PROCEDURE_FAILED, reported',
+     ['9.0', '9.2.6'], None, [
+         login(1, 'breaks'), result(1, '"breaks"', OPENED),
+         request(3, 'guarded', 'FF'), failure(3, PROCEDURE_FAILED, detail=''), report('exception')]),
     ('a request with a destination, to a server that relays nothing, is answered DESTINATION_UNKNOWN', ['9.2.4', '14.1'], None, [
         json_request(1, 'echo', 'null', flags=0x02, words=4, tail='00 00 00 05'), failure(1, DESTINATION_UNKNOWN, detail=relays_nothing(5))]),
     ('a request that opens a transfer, to a server that takes none, is answered PAYLOAD_TOO_LARGE', ['9.2.8', '12.2.6'],

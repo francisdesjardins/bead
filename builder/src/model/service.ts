@@ -7,6 +7,7 @@
 
 // dependencies
 
+import { hooksIn } from './admission.ts';
 import type { IBinding, IDeprecation, IProcedureEntry, IServiceEntry } from './blueprint.ts';
 import type { ICut } from './selection.ts';
 
@@ -78,9 +79,7 @@ const hooksOf = (held: readonly IProcedureEntry[]): IServiceHook[] => {
   const hooks = new Map<string, IProcedureEntry[]>();
 
   for (const procedure of held) {
-    if (typeof procedure.admission === 'object') {
-      const { hook } = procedure.admission;
-
+    for (const hook of hooksIn(procedure.admission)) {
       hooks.set(hook, [...(hooks.get(hook) ?? []), procedure]);
     }
   }

@@ -538,7 +538,10 @@ first that applies:
       nothing failed, and its requester withdraws nothing (section 8.2);
    3. its admission, synchronous, on the call's session: answered with the admission's failure —
       `SESSION_REQUIRED`, `ACCESS_DENIED`, or another of the admission's block; `PROCEDURE_FAILED`
-      when the admission itself fails. Neither an admission nor a resolver answers
+      when the admission itself fails. An admission MAY hold several rules. The receiver MUST ask
+      them one after the other, in the order the procedure gives them, each on that same session:
+      the first that refuses answers the call, with its own failure and its own detail; the first
+      that fails, with `PROCEDURE_FAILED`, as above; and none after it is asked. Neither an admission nor a resolver answers
       `SESSION_REQUIRED` to a call that presented a credential: the receiver answers theirs to such
       a call with `ACCESS_DENIED`, its detail kept, since the credential may hold and its requester
       would withdraw it. The refusal of a destination behind a relay goes on as it came (section
@@ -1354,7 +1357,8 @@ for a `JWT`, the step of section 13.8 that refused it; for an `OPAQUE`, `session
 `verifier`, `audience`, `end`, `identifier` or `session` (section 13.13), its credential scheme
 none; for a scheme it takes none of, `scheme`; for an admission, the name of the admission this
 specification gives that refused it (section 14.3), `no-before-route` for a relay that has none, and
-nothing for the application's own. It never tells the credential, any part of it, a claim of a
+nothing for the application's own. An admission of the application's that its procedure's
+contract names is told by that name besides, apart from why. It never tells the credential, any part of it, a claim of a
 token, or an admission's detail, as OWASP's ASVS has authentication and authorization failures
 logged without their secrets
 ([ASVS 5.0 §16.3.1, §16.3.2](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x25-V16-Security-Logging-and-Error-Handling.md)).
@@ -2035,10 +2039,11 @@ envelope still refused `busy` past it from its first send (section 15.6) — clo
 both ends, as a socket that drops does;
 the exchanges it handed on are cut, never answered. So does the 404 marked
 `connection-unknown`. An answer that still waits for its client past its deadline (section 15.12) is
-an answer that could not be written. A request handed on is never refused: when its connection closes,
-its exchange gets its 200 head and is cut, and a cut that overtakes the head on its way leaves the
-exchange lost, which its client counts so. A connection with no exchange under way for its
-inactivity timeout, 5 minutes by default, closes.
+an answer that could not be written, and each other answer its connection still writes is lost with
+it, at once. A request handed on is never refused: when its connection closes, its exchange gets its
+200 head and is cut, and a cut that overtakes the head on its way leaves the exchange lost, which its
+client counts so. A connection with no exchange under way for its inactivity timeout, 5 minutes by
+default, closes.
 
 A server that stops closes every connection it holds, as lost: what was under way on each learns it
 is gone as this section says. Before its start settled, and once its stop began, it draws no
@@ -2164,12 +2169,13 @@ deadline to the later of now plus the longer of `sendGracePeriod` and the time i
 still holds something past its deadline is dropped, as Kestrel holds a response to its
 `MinResponseDataRate`. Over HTTP each answer has a deadline of its own, and is judged by its own
 bytes: it waits until its socket took the last of them, whatever that socket takes after it, and one
-that still waits past its deadline loses its exchange (section 15.7). Over HTTP/2 it waits for its
-stream's window and its session's as it waits for the socket
-([RFC 9113 §5.2.1](https://www.rfc-editor.org/rfc/rfc9113#section-5.2.1)), and past its deadline its
-stream alone is reset, `INTERNAL_ERROR`, its session kept with its other streams
-([RFC 9113 §5.4.2](https://www.rfc-editor.org/rfc/rfc9113#section-5.4.2)). Where one socket carries
-several answers, the time one waits behind another it was handed before, and which waits still, moves
+that still waits past its deadline loses its exchange, and with it each other answer its connection
+still writes (section 15.7). Over HTTP/2 it waits for its stream's window and its session's as it
+waits for the socket
+([RFC 9113 §5.2.1](https://www.rfc-editor.org/rfc/rfc9113#section-5.2.1)), and past its deadline the
+stream of each answer lost is reset, `INTERNAL_ERROR`, its session kept with the streams of other
+connections ([RFC 9113 §5.4.2](https://www.rfc-editor.org/rfc/rfc9113#section-5.4.2)). Where one
+socket carries several answers, the time one waits behind another it was handed before, and which waits still, moves
 its deadline by as much. An envelope that would take
 what waits for a WebSocket's socket past `maximumUnsentBytes` drops it too. The server reports each
 drop, naming the bound. A dropped WebSocket connection closes with no closing handshake, its close
@@ -2220,9 +2226,9 @@ counts from its open, under TLS from its handshake's end, and again in full from
 answer, or from its drop past its deadline; a head read whole stops it. Over HTTP/2 the same holds
 of a session: a PING
 ([RFC 9113 §6.7](https://www.rfc-editor.org/rfc/rfc9113#section-6.7)) or a SETTINGS stops nothing,
-and a session with an answer under way is kept. An answer dropped past its deadline is no longer
-under way, though its reset still waits for a socket that takes nothing. It closes past its time,
-and within 2 seconds of it, on the platform's clock: over HTTP/1.1 without another response, or with
+and a session with an answer under way is kept. An answer dropped past its deadline, or lost with
+one, is no longer under way, though its reset still waits for a socket that takes nothing. It closes
+past its time, and within 2 seconds of it, on the platform's clock: over HTTP/1.1 without another response, or with
 HTTP's 408 where the socket sent nothing, as its platform writes it; over HTTP/2 by a GOAWAY of
 `NO_ERROR` where its platform writes one
 ([RFC 9113 §6.8](https://www.rfc-editor.org/rfc/rfc9113#section-6.8)), its socket closed

@@ -2,7 +2,9 @@
 
 use crate::envelope::constants::ProcedureKind;
 use crate::envelope::payloads::TextCodec;
-use crate::service::{AdmissionRule, DescriptorInit, command_of, notifying_of, request_of};
+use crate::service::{
+    AdmissionRule, DescriptorInit, ListedAdmissionRule, command_of, notifying_of, request_of,
+};
 use crate::testing::pair::echo;
 use crate::testing::surface::Consumer;
 
@@ -160,13 +162,13 @@ fn refuses_a_codec_missing() {
     );
 }
 
-// a rule is a value of three: anybody, a session, or a hook by its name; a hook of no name is
-// refused as its descriptor is made, where C# refuses it as the rule is made
+// a rule is a value of four: anybody, a session, a hook by its name, or a list of the last two; a
+// hook of no name is refused as its descriptor is made, where C# refuses it as the rule is made
 #[test]
 fn makes_a_rule_of_every_call_a_session_or_a_hook_by_its_name() {
     let hook_of = |rule: AdmissionRule| match rule {
         AdmissionRule::Hook(name) => Some(name),
-        AdmissionRule::None | AdmissionRule::Session => None,
+        AdmissionRule::None | AdmissionRule::Session | AdmissionRule::AllOf(_) => None,
     };
     assert_eq!(
         [
@@ -178,6 +180,28 @@ fn makes_a_rule_of_every_call_a_session_or_a_hook_by_its_name() {
     );
     assert_eq!(AdmissionRule::Hook("loud"), AdmissionRule::Hook("loud"));
     assert_ne!(AdmissionRule::None, AdmissionRule::Session);
+
+    // * a rule of several is its list, in its order
+    let several = AdmissionRule::AllOf(&[
+        ListedAdmissionRule::Session,
+        ListedAdmissionRule::Hook("loud"),
+    ]);
+    assert_eq!(
+        request_of(DescriptorInit {
+            admission: several,
+            ..init()
+        })
+        .expect("an admission of several rules")
+        .admission(),
+        several
+    );
+    assert_ne!(
+        AdmissionRule::AllOf(&[
+            ListedAdmissionRule::Hook("loud"),
+            ListedAdmissionRule::Session
+        ]),
+        several
+    );
     assert_eq!(
         request_of(DescriptorInit {
             admission: AdmissionRule::Hook(""),
@@ -185,6 +209,33 @@ fn makes_a_rule_of_every_call_a_session_or_a_hook_by_its_name() {
         })
         .expect_err("a hook of no name")
         .message(),
-        "echo's admission is none, session or a hook by name"
+        NO_RULE
     );
+}
+
+const NO_RULE: &str = "echo's admission is none, session, a hook by name, or an allOf of two or more of the last two, each once";
+
+#[test]
+fn refuses_an_admission_of_several_rules_that_holds_fewer_than_two_or_one_twice() {
+    const SESSION: ListedAdmissionRule = ListedAdmissionRule::Session;
+    const LOUD: ListedAdmissionRule = ListedAdmissionRule::Hook("loud");
+
+    for rules in [
+        &[][..],
+        &[SESSION],
+        &[SESSION, SESSION],
+        &[LOUD, SESSION, LOUD],
+        &[SESSION, ListedAdmissionRule::Hook("")],
+    ] {
+        assert_eq!(
+            request_of(DescriptorInit {
+                admission: AdmissionRule::AllOf(rules),
+                ..init()
+            })
+            .expect_err("no admission of several rules")
+            .message(),
+            NO_RULE,
+            "{rules:?}"
+        );
+    }
 }

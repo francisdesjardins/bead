@@ -756,7 +756,7 @@ impl Side for ServerState {
                     (
                         &dispatch,
                         code,
-                        Some(refused.1),
+                        crate::router::core::ToldBy::reason(Some(refused.1)),
                         crate::router::types::AccessRefusalStage::Credential,
                     ),
                 );

@@ -1035,3 +1035,24 @@ test("a consumer's every use of a marked declaration is reported, and the file's
     })
   ).toEqual(expected);
 });
+
+test('names the contract 13 where a procedure it writes holds an admission of several rules, and 11 otherwise, though its blueprint requires the feature', () => {
+  const blueprint = interop();
+  const files = typescriptTarget.generate(interopInput(blueprint), INTEROP_OPTIONS);
+  const whole = contentOf(files, 'interop_bead.ts');
+
+  expect(whole).toContain('GENERATED_CODE_SUPPORTS_VERSION_13');
+  expect(whole).toContain("{ allOf: ['session', { hook: 'known' }, { hook: 'writer' }] }");
+  expect(whole.replaceAll(/\n\s*(?:\/\/\/|\*) /gu, ' ')).toContain(
+    'Admits a call in a session, then one its hook `known` admits, then one its hook `writer` admits.'
+  );
+
+  // * the cut keeps `requires` whole, so the number is read off what it writes
+  const cut = cutOf(blueprint, { client: { procedures: [{ include: ['Interop/echo'] }] } });
+
+  expect(cut.blueprint.requires).toEqual(['admission-all-of']);
+
+  const echoAlone = typescriptTarget.generate({ ...interopInput(blueprint), cut }, INTEROP_OPTIONS);
+
+  expect(contentOf(echoAlone, 'interop_bead.ts')).toContain('GENERATED_CODE_SUPPORTS_VERSION_11');
+});

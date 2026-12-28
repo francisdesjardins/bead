@@ -858,3 +858,26 @@ test("writes the interop's file as implementations/dotnet commits it", () => {
     readFileSync(COMMITTED, 'utf8').replaceAll('\r\n', '\n')
   );
 });
+
+test('names the contract 13 where a procedure it writes holds an admission of several rules, and 11 otherwise, though its blueprint requires the feature', () => {
+  const blueprint = interop();
+  const files = csharpTarget.generate(interopInput(blueprint), INTEROP_OPTIONS);
+  const whole = contentOf(files, 'InteropBead.cs');
+
+  expect(whole).toContain('GeneratedCode.SupportsVersion13');
+  expect(whole).toContain(
+    'global::Bead.AdmissionRule.AllOf([global::Bead.ListedAdmissionRule.Session, global::Bead.ListedAdmissionRule.Hook("known"), global::Bead.ListedAdmissionRule.Hook("writer")])'
+  );
+  expect(whole.replaceAll(/\n\s*(?:\/\/\/|\*) /gu, ' ')).toContain(
+    'Admits a call in a session, then one its hook <c>known</c> admits, then one its hook <c>writer</c> admits.'
+  );
+
+  // * the cut keeps `requires` whole, so the number is read off what it writes
+  const cut = cutOf(blueprint, { client: { procedures: [{ include: ['Interop/echo'] }] } });
+
+  expect(cut.blueprint.requires).toEqual(['admission-all-of']);
+
+  const echoAlone = csharpTarget.generate({ ...interopInput(blueprint), cut }, INTEROP_OPTIONS);
+
+  expect(contentOf(echoAlone, 'InteropBead.cs')).toContain('GeneratedCode.SupportsVersion11');
+});

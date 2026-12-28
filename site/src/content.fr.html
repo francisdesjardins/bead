@@ -959,7 +959,7 @@
     <p>
       Chaque serveur dit aussi chaque appel que son routeur refuse au justificatif ou à l'admission :
       l'étape, le code, la raison en un mot, le schéma, ce qui a été appelé, la connexion, et
-      l'adresse et le port de la requête. Quand un JWT est refusé pour <code>exp</code> ou <code>kid</code>, cette raison dit
+      l'adresse et le port de la requête. Un crochet qui refuse est nommé. Quand un JWT est refusé pour <code>exp</code> ou <code>kid</code>, cette raison dit
       à l'exploitant si une horloge a dérivé ou si une clé a tourné (§13.12). L'évènement ne porte
       jamais le justificatif ni ses claims : l'ASVS 5.0 de l'OWASP veut qu'un échec
       d'authentification ou d'autorisation soit journalisé sans ses secrets.
@@ -1562,7 +1562,8 @@
     un 401 les nomme dans <code>WWW-Authenticate</code>. Un justificatif qui ne tient pas reçoit
     <code>SESSION_REQUIRED</code> (32), quoi que veuille la procédure, comme un jeton porteur
     invalide reçoit un 401. Un vérificateur qui échoue donne <code>PROCEDURE_FAILED</code>. Enfin
-    l'admission décide sur la session de l'appel, que le résolveur reçoit ensuite.
+    l'admission décide sur la session de l'appel, que le résolveur reçoit ensuite. Une admission
+    peut tenir plusieurs règles, posées dans l'ordre écrit : la première qui refuse répond.
   </p>
   <p>
     Une procédure ne reçoit pas le justificatif porteur de son appel. Le jeton ne va qu'au

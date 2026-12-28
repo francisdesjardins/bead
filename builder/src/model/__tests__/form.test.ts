@@ -127,14 +127,14 @@ test('names the first line off, an array out of its order, a missing newline and
   const value = JSON.parse(text) as { requires: string[]; services: { procedures: unknown[] }[] };
 
   expect(formDifferencesOf(text, value)).toEqual([]);
-  expect(formDifferencesOf(text.replace('"requires": []', '"requires":  []'), value)).toEqual([
+  expect(formDifferencesOf(text.replace('"requires": [', '"requires":  ['), value)).toEqual([
     { line: 3, message: 'line 3 is off its form' },
   ]);
   expect(formDifferencesOf(text.replaceAll('\n', '\r\n'), value)).toEqual([
     { line: 1, message: 'line 1 is off its form, a carriage return its form never writes' },
   ]);
   expect(formDifferencesOf(text.slice(0, -1), value)).toEqual([
-    { line: 313, message: 'its last line ends with no line feed' },
+    { line: 360, message: 'its last line ends with no line feed' },
   ]);
   expect(formDifferencesOf(`\uFEFF${text}`, value)).toEqual([
     { line: 1, message: 'it opens with a byte order mark, which its form never writes' },

@@ -283,6 +283,59 @@ public sealed class CheckedAdmissions : IServiceAdmissions<CheckedProcedures>
     }
 }
 
+/// <summary>
+/// Procedures of several rules, a session asked first by one and last by the other, and of one: the
+/// type tag of its service, 7, and its descriptors.
+/// </summary>
+public sealed class SeveralProcedures
+{
+    private static readonly ProcedureBindings<string, string> Open = new()
+    {
+        Admission = AdmissionRule.None,
+        Request = PayloadCodecs.Text,
+        Result = PayloadCodecs.Text,
+    };
+
+    private SeveralProcedures()
+    {
+    }
+
+    /// <summary>A request that opens a session of the name it carries.</summary>
+    public static RequestProcedure<SeveralProcedures, string, string, NoFailure> Login { get; } = new(ProcedureOf(1, "login"), Open);
+
+    /// <summary>A session, then <c>staff</c>, then <c>writer</c>.</summary>
+    public static RequestProcedure<SeveralProcedures, string, string, NoFailure> Edit { get; } = new(
+        ProcedureOf(2, "edit"),
+        Open with { Admission = AdmissionRule.AllOf([ListedAdmissionRule.Session, ListedAdmissionRule.Hook("staff"), ListedAdmissionRule.Hook("writer")]) });
+
+    /// <summary><c>writer</c>, then a session.</summary>
+    public static RequestProcedure<SeveralProcedures, string, string, NoFailure> Publish { get; } = new(
+        ProcedureOf(3, "publish"),
+        Open with { Admission = AdmissionRule.AllOf([ListedAdmissionRule.Hook("writer"), ListedAdmissionRule.Session]) });
+
+    /// <summary><c>writer</c> alone.</summary>
+    public static RequestProcedure<SeveralProcedures, string, string, NoFailure> Write { get; } = new(
+        ProcedureOf(4, "write"),
+        Open with { Admission = AdmissionRule.Hook("writer") });
+
+    /// <summary>Every procedure of the service.</summary>
+    public static IReadOnlyList<IServiceProcedure<SeveralProcedures>> All { get; } = [Login, Edit, Publish, Write];
+
+    private static Procedure ProcedureOf(ushort procedureId, string procedureName)
+    {
+        return new Procedure { ServiceId = 7, ProcedureId = procedureId, ProcedureName = procedureName, ServiceRevision = 1 };
+    }
+}
+
+/// <summary>The hooks of <see cref="SeveralProcedures"/>, by whatever names are given.</summary>
+public sealed class SeveralAdmissions(IReadOnlyDictionary<string, AdmissionHook> hooks) : IServiceAdmissions<SeveralProcedures>
+{
+    IReadOnlyDictionary<string, AdmissionHook> IServiceAdmissions<SeveralProcedures>.ToDictionary()
+    {
+        return hooks;
+    }
+}
+
 /// <summary>The greeter's hooks, as generated code writes them: <c>loud</c>, required.</summary>
 public sealed class GreeterAdmissions : IServiceAdmissions<GreeterProcedures>
 {

@@ -7,6 +7,7 @@
 //! HTTP refuses of its own resets its stream there, `PROTOCOL_ERROR`, writing nothing. An answer's
 //! body is the transport's own, whole or handed on as it comes, cut where the transport cuts it.
 
+use core::cell::{Cell, OnceCell};
 use core::error::Error;
 use core::fmt;
 use core::future::{Future, poll_fn};
@@ -17,7 +18,7 @@ use core::time::Duration;
 use std::io;
 use std::sync::{Arc, Mutex};
 
-use bytes::Bytes;
+use bytes::{Buf, Bytes};
 use hyper::body::{Body, Frame, Incoming, SizeHint};
 use hyper::server::conn::{http1, http2};
 use hyper::service::service_fn;
@@ -34,11 +35,11 @@ use crate::net::linger::close_in_stages;
 use crate::net::listening::{unless_cancelled, unmarked, within};
 use crate::net::tls::H2;
 use crate::router::types::BoxFuture;
-use crate::runtime::clock::{HyperTimer, Schedule, SharedClock};
+use crate::runtime::clock::{HyperTimer, Schedule, SharedClock, Timer};
 use crate::runtime::lock::locked;
 use crate::runtime::platform::{self, Handle};
 use crate::screening::head::{MAXIMUM_HEAD_BYTES, MAXIMUM_HEAD_FIELDS};
-use crate::transport::server_bounds::{LINGER, SendPace, SendQueue};
+use crate::transport::server_bounds::{CHECK, LINGER, SendPace, SendQueue};
 
 #[cfg(test)]
 mod tests;
@@ -83,13 +84,33 @@ pub(crate) struct Flow {
 }
 
 // what an HTTP/2 stream's body gives its pieces through, one at a time
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Gate {
     // whether a layer above the socket holds the last piece it gave
     is_held: bool,
     is_lost: bool,
+    // the bytes of that piece until h2 takes them, let go as it is lost
+    kept: Option<Bytes>,
+    // its last piece went, which carries its end, and what tells that its bytes wait: until that piece is
+    // written
+    is_ending: bool,
+    left: Option<Arc<AtomicU64>>,
     // what wakes its body, while hyper waits on it
     waker: Option<Waker>,
+    // its answer under way, and what is told whether it was taken whole: as hyper lets its body go,
+    // or sooner, as it is lost
+    under_way: Option<UnderWay>,
+    closed: Option<Closed>,
+}
+
+impl fmt::Debug for Gate {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Gate")
+            .field("is_held", &self.is_held)
+            .field("is_lost", &self.is_lost)
+            .finish_non_exhaustive()
+    }
 }
 
 // what a stream's body does next
@@ -99,29 +120,103 @@ enum Way {
     Lost,
 }
 
-// a piece on its way: dropped once h2 wrote its last byte, which lets the next one through
-struct Through {
-    bytes: Bytes,
+/// A piece on its way over HTTP/2: dropped once h2 wrote its last byte, which lets the next one
+/// through.
+pub(crate) struct Through {
     stream: Arc<Flow>,
+    length: usize,
+    // whether hyper read its length, which it does once, as its body gives it
+    is_measured: Cell<bool>,
+    // ! empty until h2 takes it: hyper keeps this as long as its window is 0, and hears no body fail,
+    // so its bytes stay in its stream's gate, where a loss lets them go
+    bytes: OnceCell<Bytes>,
 }
 
-impl AsRef<[u8]> for Through {
-    fn as_ref(&self) -> &[u8] {
-        &self.bytes
+impl Through {
+    // its bytes, out of its stream's gate, none where it was lost there
+    fn taken(&self) -> &Bytes {
+        self.bytes
+            .get_or_init(|| locked(&self.stream.gate).kept.take().unwrap_or_default())
+    }
+}
+
+impl Buf for Through {
+    // ! h2 reads it first as its window opens, before it frames a byte. A piece lost by then has none,
+    // so its client reads nothing of it before its reset: a body of its whole length would be taken for
+    // the answer by a client that ends one at its `content-length`
+    fn remaining(&self) -> usize {
+        if self.is_measured.replace(true) {
+            self.taken().len()
+        } else {
+            self.length
+        }
+    }
+
+    fn chunk(&self) -> &[u8] {
+        self.taken()
+    }
+
+    fn advance(&mut self, count: usize) {
+        self.taken();
+
+        if let Some(bytes) = self.bytes.get_mut() {
+            bytes.advance(count.min(bytes.len()));
+        }
     }
 }
 
 impl Drop for Through {
     fn drop(&mut self) {
-        let waker = {
+        // ! before its body is woken: that body's end says that its bytes wait again
+        drop(self.bytes.take());
+
+        let (waker, kept, left) = {
             let mut gate = locked(&self.stream.gate);
 
             gate.is_held = false;
-            gate.waker.take()
+
+            let left = gate.is_ending.then(|| gate.left.take()).flatten();
+
+            (gate.waker.take(), gate.kept.take(), left)
         };
+
+        drop(kept);
+
+        if let Some(left) = left {
+            left.store(self.stream.flushes(), Ordering::SeqCst);
+        }
 
         if let Some(waker) = waker {
             waker.wake();
+        }
+    }
+}
+
+/// What an answer's body hands hyper: its bytes, or over HTTP/2 a piece on its way.
+pub(crate) enum Handed {
+    Bytes(Bytes),
+    Through(Through),
+}
+
+impl Buf for Handed {
+    fn remaining(&self) -> usize {
+        match self {
+            Self::Bytes(bytes) => bytes.remaining(),
+            Self::Through(through) => through.remaining(),
+        }
+    }
+
+    fn chunk(&self) -> &[u8] {
+        match self {
+            Self::Bytes(bytes) => bytes.chunk(),
+            Self::Through(through) => through.chunk(),
+        }
+    }
+
+    fn advance(&mut self, count: usize) {
+        match self {
+            Self::Bytes(bytes) => bytes.advance(count),
+            Self::Through(through) => through.advance(count),
         }
     }
 }
@@ -133,6 +228,25 @@ impl Flow {
             session: Some(Arc::clone(session)),
             ..Self::default()
         }
+    }
+
+    // its answer under way until its body is let go or it is lost, which it may be already
+    fn answering(&self, (under_way, closed): (UnderWay, Option<Closed>)) {
+        let mut gate = locked(&self.gate);
+
+        if gate.is_lost {
+            drop(gate);
+            drop(under_way);
+
+            if let Some(closed) = closed {
+                closed(false);
+            }
+
+            return;
+        }
+
+        gate.under_way = Some(under_way);
+        gate.closed = closed;
     }
 
     // whether its body may give its next piece, `waker` kept while one is held
@@ -170,23 +284,43 @@ impl Flow {
 
     // `bytes` on their way through its gate, held until h2 wrote the last of them; a cut where it was
     // lost since `way` read it
-    fn through(self: Arc<Self>, bytes: Bytes) -> Result<Bytes, Cut> {
+    fn through(self: Arc<Self>, bytes: Bytes) -> Result<Through, Cut> {
         let mut gate = locked(&self.gate);
 
-        // ! `abort` found no piece held then, and ended nothing: hyper would hold this one at a window
-        // of 0, and never ask its body again
+        // ! `abort` found no piece held then: hyper would hold this one at a window of 0, and never
+        // ask its body again
         if gate.is_lost {
             return Err(Cut);
         }
 
+        let length = bytes.len();
+
         gate.is_held = true;
+        gate.kept = Some(bytes);
         gate.waker = None;
         drop(gate);
 
-        Ok(Bytes::from_owner(Through {
-            bytes,
+        Ok(Through {
             stream: self,
-        }))
+            length,
+            is_measured: Cell::new(false),
+            bytes: OnceCell::new(),
+        })
+    }
+
+    // its end on its way through its gate, a piece of no octet: what it sent waits until h2 wrote it
+    fn ending(self: Arc<Self>) -> Result<Through, Cut> {
+        {
+            let mut gate = locked(&self.gate);
+
+            gate.is_ending = true;
+
+            if let Some(left) = &gate.left {
+                left.store(HELD, Ordering::SeqCst);
+            }
+        }
+
+        self.through(Bytes::new())
     }
 
     // its socket's: its own, or its session's
@@ -216,6 +350,9 @@ impl Flow {
     /// `bytes` on their way to its socket, and what tells whether they wait for it still.
     pub(crate) fn sending(self: &Arc<Self>, bytes: Bytes) -> (Bytes, Sending) {
         let left = Arc::new(AtomicU64::new(HELD));
+
+        locked(&self.gate).left = Some(Arc::clone(&left));
+
         let sending = Sending {
             flow: Arc::clone(self),
             left: Arc::clone(&left),
@@ -257,23 +394,34 @@ impl Flow {
     }
 
     /// Its connection ends at once, its socket let go: an answer it could not write is lost. A
-    /// stream's body fails, which resets it alone, `INTERNAL_ERROR`; its session ends where hyper
-    /// does not wait on that body, a piece in its hands and the window at 0.
+    /// stream's answer is told as lost and no more under way, and its body fails, which resets it
+    /// alone, `INTERNAL_ERROR`: at once, or, where hyper holds a piece of it at a window of 0, once
+    /// that window opens, its bytes let go at once.
     pub(crate) fn abort(&self) {
-        if let Some(session) = &self.session {
-            let (waker, is_held) = {
+        if self.session.is_some() {
+            let (waker, kept, under_way, closed) = {
                 let mut gate = locked(&self.gate);
 
                 gate.is_lost = true;
-                (gate.waker.take(), gate.is_held)
+                (
+                    gate.waker.take(),
+                    gate.kept.take(),
+                    gate.under_way.take(),
+                    gate.closed.take(),
+                )
             };
 
-            // * none waits and no piece is held: hyper is about to ask its body, which fails then,
-            // or let it go, its bytes in the socket and nothing left to reset
-            match waker {
-                Some(waker) => waker.wake(),
-                None if is_held => session.abort(),
-                None => {}
+            drop(kept);
+            drop(under_way);
+
+            if let Some(closed) = closed {
+                closed(false);
+            }
+
+            // * none waits: hyper waits on a window of 0 with a piece, is about to ask its body, which
+            // fails then, or let it go, its bytes in the socket and nothing left to reset
+            if let Some(waker) = waker {
+                waker.wake();
             }
 
             return;
@@ -291,9 +439,18 @@ impl Flow {
         paces.push(pace);
     }
 
-    // whether a pace still judges what waits for its socket
-    fn is_paced(&self) -> bool {
+    /// Whether a pace still judges what waits for its socket.
+    pub(crate) fn is_paced(&self) -> bool {
         locked(&self.paces).iter().any(SendPace::is_running)
+    }
+
+    // the paces whose answers wait for its socket now, where one that runs may have none left to judge
+    fn waiting(&self) -> Vec<SendPace> {
+        // ! asked outside its lock: a gateway's response takes one of its own to tell
+        let mut paces = locked(&self.paces).clone();
+
+        paces.retain(SendPace::is_waiting);
+        paces
     }
 
     fn stop_paces(&self) {
@@ -346,6 +503,11 @@ pub(crate) struct Sending {
 }
 
 impl Sending {
+    /// What they go by.
+    pub(crate) const fn flow(&self) -> &Arc<Flow> {
+        &self.flow
+    }
+
     /// Whether they wait still: in a layer above their socket, a stream's window closed among the
     /// reasons, or in a socket that takes nothing and was not found empty since.
     pub(crate) fn is_waiting(&self) -> bool {
@@ -578,7 +740,10 @@ impl AnswerBody {
             Carried::Given(body) => {
                 let polled = body.as_mut().poll_frame(context);
 
-                if matches!(polled, Poll::Ready(None)) {
+                // * over HTTP/1.1 hyper lets it go as it takes its last piece, and polls no more
+                if matches!(polled, Poll::Ready(None))
+                    || (this.stream.is_none() && body.is_end_stream())
+                {
                     this.ended();
                 }
 
@@ -604,10 +769,19 @@ impl AnswerBody {
         }
     }
 
+    // what is told whether it was taken whole: its own, or its stream's, none once told
+    fn closed(&mut self) -> Option<Closed> {
+        self.closed.take().or_else(|| {
+            self.stream
+                .as_ref()
+                .and_then(|stream| locked(&stream.gate).closed.take())
+        })
+    }
+
     fn ended(&mut self) {
         self.is_whole = true;
 
-        if let Some(closed) = self.closed.take() {
+        if let Some(closed) = self.closed() {
             closed(true);
         }
     }
@@ -617,22 +791,30 @@ impl Drop for AnswerBody {
     fn drop(&mut self) {
         drop(self.under_way.take());
 
-        if let Some(closed) = self.closed.take() {
+        if let Some(stream) = &self.stream {
+            let under_way = locked(&stream.gate).under_way.take();
+
+            drop(under_way);
+        }
+
+        if let Some(closed) = self.closed() {
             closed(self.is_whole);
         }
     }
 }
 
 impl Body for AnswerBody {
-    type Data = Bytes;
+    type Data = Handed;
     type Error = Cut;
 
     fn poll_frame(
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, Cut>>> {
+    ) -> Poll<Option<Result<Frame<Handed>, Cut>>> {
         let Some(stream) = self.stream.clone() else {
-            return self.poll_carried(context);
+            return self
+                .poll_carried(context)
+                .map_ok(|frame| frame.map_data(Handed::Bytes));
         };
 
         match stream.way(context.waker()) {
@@ -645,9 +827,20 @@ impl Body for AnswerBody {
             Poll::Ready(Some(Ok(frame))) => {
                 let bytes = frame.into_data().unwrap_or_default();
 
-                Poll::Ready(Some(stream.through(bytes).map(Frame::data)))
+                Poll::Ready(Some(
+                    stream
+                        .through(bytes)
+                        .map(|through| Frame::data(Handed::Through(through))),
+                ))
             }
-            Poll::Ready(ended) => Poll::Ready(ended),
+            Poll::Ready(Some(Err(cut))) => Poll::Ready(Some(Err(cut))),
+            // ! its end goes as a piece too: the socket can take its last octet and not the frame that ends
+            // it, and its client then has no whole answer
+            Poll::Ready(None) => Poll::Ready(Some(
+                stream
+                    .ending()
+                    .map(|through| Frame::data(Handed::Through(through))),
+            )),
             Poll::Pending => match stream.awaits(context.waker()) {
                 Ok(()) => Poll::Pending,
                 Err(cut) => Poll::Ready(Some(Err(cut))),
@@ -656,10 +849,12 @@ impl Body for AnswerBody {
     }
 
     fn is_end_stream(&self) -> bool {
-        if let Some(stream) = &self.stream
-            && locked(&stream.gate).is_held
-        {
-            return false;
+        if let Some(stream) = &self.stream {
+            let gate = locked(&stream.gate);
+
+            if gate.is_held || gate.is_ending {
+                return gate.is_ending;
+            }
         }
 
         match &self.carried {
@@ -1009,6 +1204,7 @@ where
         ..
     } = options;
     let serving = Arc::clone(&flow);
+
     let mut builder = http2::Builder::new(Spawner::on(runtime.clone()));
 
     builder
@@ -1022,10 +1218,11 @@ where
             let stream = Arc::new(Flow::stream_of(&serving));
             let answered = exchange(request, &stream);
             let streamed: BoxFuture<Result<Response<AnswerBody>, Reset>> = Box::pin(async move {
-                reset_of(answered.await.map(|response| {
-                    let mut response = under_way.answered(response);
+                reset_of(answered.await.map(|mut response| {
+                    let body = response.body_mut();
 
-                    response.body_mut().stream = Some(stream);
+                    stream.answering((under_way, body.closed.take()));
+                    body.stream = Some(stream);
                     response
                 }))
             });
@@ -1067,20 +1264,54 @@ where
     };
 
     if !has_ended && !flow.abort.is_cancelled() {
-        // its end once aborted, or past its linger when it answers nothing
+        // its end once aborted, or past its linger once it answers nothing
         let ended = flow.abort.child_token();
-        let lingering = (!flow.is_answering())
-            .then(|| {
-                let ending = ended.clone();
+        let linger = || {
+            let ending = ended.clone();
 
-                platform
-                    .arm(Schedule::Once(LINGER), Box::new(move || ending.cancel()))
-                    .ok()
-            })
-            .flatten();
+            platform
+                .arm(Schedule::Once(LINGER), Box::new(move || ending.cancel()))
+                .ok()
+        };
+        let mut lingering: Option<Arc<dyn Timer>> = None;
+        // the last answers of a stop that found some under way, which go at their pace once none is
+        let mut held: Option<Vec<SendPace>> = (!flow.is_answering()).then(Vec::new);
 
         connection.as_mut().graceful_shutdown();
-        unless_cancelled(&ended, poll_fn(|context| connection.as_mut().poll(context))).await;
+
+        loop {
+            let moved = flow.moved.notified();
+            let mut moved = pin!(moved);
+
+            moved.as_mut().enable();
+
+            // ! an answer lost at a window of 0 leaves h2 its stream, and so its connection, for as long
+            // as its client likes. Once nothing was under way, no head holds the linger back nor lets it
+            // go: a client that leaves its GOAWAY's PING unanswered would hold its session for good
+            if lingering.is_none() && (held.is_some() || !flow.is_answering()) {
+                let held = held.get_or_insert_with(|| flow.waiting());
+
+                if !held.iter().any(SendPace::is_waiting) {
+                    lingering = linger();
+                }
+            }
+
+            let turn = poll_fn(|context| {
+                if connection.as_mut().poll(context).is_ready() {
+                    return Poll::Ready(Turn::Ended);
+                }
+
+                moved.as_mut().poll(context).map(|()| Turn::Moved)
+            });
+
+            // * looked at again each check, since a pace tells nothing as it stops
+            if matches!(
+                unless_cancelled(&ended, within(&platform, (CHECK, turn))).await,
+                None | Some(Some(Turn::Ended))
+            ) {
+                break;
+            }
+        }
 
         if let Some(timer) = lingering {
             timer.cancel();

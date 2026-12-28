@@ -592,6 +592,7 @@
   FailureNameOf	src/service/descriptors.ts
   GENERATED_CODE_SUPPORTS_VERSION_11	src/service/generated-code.ts
   GENERATED_CODE_SUPPORTS_VERSION_12	src/service/generated-code.ts
+  GENERATED_CODE_SUPPORTS_VERSION_13	src/service/generated-code.ts
   GENERATED_CODE_SUPPORTS_VERSION_8	src/service/generated-code.ts
   GivenOf	src/service/descriptors.ts
   HookName	src/service/descriptors.ts
@@ -630,6 +631,7 @@
   IValidateOptions	src/failures/violations.ts
   IViolation	src/failures/violations.ts
   JsonValue	src/envelope/payloads.ts
+  ListedAdmissionRule	src/service/descriptors.ts
   NotifyingName	src/service/descriptors.ts
   PAYLOAD_CODECS	src/envelope/payloads.ts
   ProcedureKind	src/envelope/constants.ts
@@ -2175,6 +2177,7 @@ src/router/types.ts IAccessRefusal
     readonly connectionHandle: Handle
     readonly credentialScheme?: number | undefined
     readonly destinationId?: DestinationId | undefined
+    readonly hook?: string | undefined
     readonly port?: number | undefined
     readonly procedureId: ProcedureId
     readonly reason?: string | undefined
@@ -2799,7 +2802,7 @@ src/service/definers.ts ServiceDefiners
 src/service/definers.ts definersOf
   const definersOf<Dependencies extends object = object, Client = never>(): <const S extends ServiceProcedures>(procedures: S) => ServiceDefiners<S, Dependencies, [Client] extends [never] ? IServiceClient<S> : Client>
 src/service/descriptors.ts AdmissionRule
-  type AdmissionRule<Hook extends string = string> = | 'none' | 'session' | {readonly hook: Hook}
+  type AdmissionRule<Hook extends string = string> = | 'none' | ListedAdmissionRule<Hook> | {readonly allOf: readonly ListedAdmissionRule<Hook>[]; readonly hook?: undefined}
 src/service/descriptors.ts AnsweredName
   type AnsweredName<S extends ServiceProcedures> = NameOfKind<S, typeof ProcedureKind.NOTIFIES | typeof ProcedureKind.REQUEST>
 src/service/descriptors.ts CommandDescriptor
@@ -2811,7 +2814,7 @@ src/service/descriptors.ts FailureNameOf
 src/service/descriptors.ts GivenOf
   type GivenOf<Codec> = Codec extends IPayloadCodec<unknown, infer Given> ? Given : never
 src/service/descriptors.ts HookName
-  type HookName<S extends ServiceProcedures> = {[Name in keyof S]: S[Name]['admission'] extends {readonly hook: infer Hook} ? Hook : never}[keyof S] & string
+  type HookName<S extends ServiceProcedures> = {[Name in keyof S]: HookOf<S[Name]['admission']>}[keyof S] & string
 src/service/descriptors.ts IAdmissionHook
   interface IAdmissionHook<Handle extends string = ConnectionHandle>
     readonly admits: (request: IAdmissionRequest<Handle>) => boolean
@@ -2842,6 +2845,8 @@ src/service/descriptors.ts IServiceDescriptor
     readonly request: IPayloadCodec<unknown, never>
     readonly result: IPayloadCodec<unknown, never>
     readonly validate?: ((request: unknown, options?: IValidateOptions) => IJudged) | undefined
+src/service/descriptors.ts ListedAdmissionRule
+  type ListedAdmissionRule<Hook extends string = string> = | 'session' | {readonly allOf?: undefined; readonly hook: Hook}
 src/service/descriptors.ts NotifyingName
   type NotifyingName<S extends ServiceProcedures> = NameOfKind<S, typeof ProcedureKind.NOTIFIES>
 src/service/descriptors.ts RequestDescriptor
@@ -2888,6 +2893,8 @@ src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_11
   const GENERATED_CODE_SUPPORTS_VERSION_11: true
 src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_12
   const GENERATED_CODE_SUPPORTS_VERSION_12: true
+src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_13
+  const GENERATED_CODE_SUPPORTS_VERSION_13: true
 src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_8
   const GENERATED_CODE_SUPPORTS_VERSION_8: true
 src/service/requester.ts REQUEST_DEFAULTS

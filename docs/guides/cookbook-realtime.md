@@ -183,8 +183,10 @@ compiles against the 0.21.0 packages, beside the getting-started project's `Metr
 A `JWT` that is expired or does not verify is refused `SESSION_REQUIRED`. A scheme the server was not set up
 for is refused `CREDENTIAL_UNSUPPORTED`.
 
-**The `.proto` says who is admitted.** Admission is `none`, `session` (a call in a session), or a
-`hook` by name, set on the file, the service or the procedure, the nearest winning. Here is
+**The `.proto` says who is admitted.** Admission is `none`, `session` (a call in a session), a
+`hook` by name, or an `all_of` of several of the last two, set on the file, the service or the procedure,
+the nearest winning. An `all_of` asks its rules in the order written, and the first that refuses answers
+([several rules](../../builder/README.md#several-rules)). Here is
 [`examples/hello`](../../examples/hello)'s procedure that admits by a hook:
 
 ```proto
@@ -288,8 +290,8 @@ opens the session, and one that signs them out ends it.
 ### The office's service
 
 The recipes on sessions and roles use this service. `signIn` takes any call, `signOut` a call in a
-session, and `orderChanged` the calls a hook named `admins` admits. Here it is without its messages and
-its command:
+session, and `orderChanged` a call in a session that a hook named `admins` admits: `session` comes first,
+so a caller who has not signed in is told to. Here it is without its messages and its command:
 
 ```proto
 service OfficeService {
@@ -331,7 +333,14 @@ service OfficeService {
     option (bead.procedure) = {
       id: 4
       notifies: {message: "office.v1.Order"}
-      admission: {hook: "admins"}
+      admission: {
+        all_of: {
+          rules: [
+            {session: {}},
+            {hook: "admins"}
+          ]
+        }
+      }
     };
   }
 }
@@ -702,6 +711,9 @@ export const officeServerOptionsOf = (_dependencies: IDependencies): OfficeServe
   };
 };
 ```
+
+The hook's `session` may be absent in its type, after a `session` rule too, since a hook may stand elsewhere
+without one.
 
 ```ts
 await notify.orderChanged(order, { filter: isAdmin });

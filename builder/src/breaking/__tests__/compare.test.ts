@@ -269,7 +269,8 @@ test('a procedure or a service gone, deprecated then reserved, passes WIRE, and 
 });
 
 test('a revision is read through the model: an earlier in another form changes nothing', () => {
-  // every object's members in reverse, every array of entries in reverse: a blueprint no form writes
+  // every object's members in reverse, every array of entries in reverse, but the rules of an
+  // `allOf`, whose order is the contract's: a blueprint no form writes
   const reversed = (value: unknown): unknown => {
     if (Array.isArray(value)) {
       return value.map(reversed).reverse();
@@ -280,7 +281,7 @@ test('a revision is read through the model: an earlier in another form changes n
         Object.entries(value)
           .reverse()
           .map(([key, member]) => {
-            return [key, reversed(member)];
+            return [key, key === 'allOf' ? member : reversed(member)];
           })
       );
     }
@@ -476,4 +477,111 @@ test("a revision moves with what a file gives its messages on the wire or in a t
       'option csharp_namespace = "Parcels";',
     ])
   ).toEqual(['SERVICE_REVISION']);
+});
+
+test('an admission compared: a rule gained or a hook replaced is a finding, and a rule taken away none unless the code a refused call reads may move', () => {
+  const session = 'session';
+  const a = { hook: 'nobody' };
+  const b = { hook: 'known' };
+  const allOf = (rules: readonly unknown[]): unknown => {
+    return { allOf: rules };
+  };
+  const TIGHTENED = 'PROCEDURE_ADMISSION_TIGHTENED';
+  const HOOK = 'PROCEDURE_SAME_HOOK';
+  const ORDER = 'PROCEDURE_SAME_ADMISSION_ORDER';
+  // * `nobody` and `known` stay named by other procedures, so no finding is the service's hooks'
+  const found = (before: unknown, after: unknown): string[] => {
+    const patchOf = (admission: unknown): IOperation[] => {
+      return [
+        {
+          op: 'replace',
+          path: '/services/0/procedures/0/admission',
+          value: admission,
+        },
+      ];
+    };
+
+    return runCase(
+      {
+        rule: ORDER,
+        name: 'admission',
+        category: Category.API,
+        earlier: patchOf(before),
+        current: [
+          ...patchOf(after),
+          { op: 'replace', path: '/services/0/serviceRevision', value: 4 },
+        ],
+        findings: [],
+      },
+      Category.API
+    ).map((diagnostic) => {
+      return diagnostic.rule;
+    });
+  };
+  const pairs: readonly (readonly [unknown, unknown, readonly string[]])[] = [
+    ['none', 'none', []],
+    ['none', session, [TIGHTENED]],
+    ['none', a, [TIGHTENED]],
+    ['none', b, [TIGHTENED]],
+    [session, 'none', []],
+    [session, session, []],
+    [session, a, [TIGHTENED]],
+    [session, b, [TIGHTENED]],
+    [a, 'none', []],
+    [a, session, [TIGHTENED]],
+    [a, a, []],
+    [a, b, [HOOK]],
+    [b, 'none', []],
+    [b, session, [TIGHTENED]],
+    [b, a, [HOOK]],
+    [b, b, []],
+    [session, allOf([session, a]), [TIGHTENED]],
+    [a, allOf([session, a]), [TIGHTENED]],
+    [allOf([session, a]), allOf([session, b]), [HOOK]],
+    [allOf([session, a]), allOf([b, session]), [HOOK]],
+    [allOf([session, a]), session, []],
+    [allOf([a, b]), b, []],
+    [allOf([session, a]), 'none', []],
+    [allOf([session, a]), allOf([a, session]), [ORDER]],
+    [allOf([a, b]), allOf([b, a]), [ORDER]],
+    [allOf([session, a]), a, [ORDER]],
+    [allOf([a, session]), session, [ORDER]],
+    [allOf([session, a]), allOf([a, b, session]), [TIGHTENED, ORDER]],
+  ];
+
+  for (const [before, after, findings] of pairs) {
+    expect(found(before, after), `${JSON.stringify(before)} to ${JSON.stringify(after)}`).toEqual(
+      findings
+    );
+  }
+});
+
+test("a command's earlier hook, which admitted no peer, is a rule nobody loses: the revision alone must move", () => {
+  // * the interop's clock, a command; read as an earlier release is, no rule of check's held over it
+  const at = '/services/0/procedures/8/admission';
+  const earlier = readBlueprint(
+    new TextEncoder().encode(
+      formOf(applyPatch(interop(), [{ op: 'replace', path: at, value: { hook: 'nobody' } }]))
+    ),
+    { file: 'earlier.json', rules: false }
+  );
+  const { blueprint, placeOf } = currentOf(
+    applyPatch(interop(), [{ op: 'replace', path: at, value: 'session' }])
+  );
+
+  expect(
+    verdictsOf(
+      compareBlueprints(blueprint, {
+        earlier: earlier.blueprint as IBlueprint,
+        category: Category.API,
+        placeOf,
+      })
+    )
+  ).toEqual([
+    {
+      rule: 'SERVICE_REVISION',
+      pointer: '/services/0/serviceRevision',
+      subject: 'service:1',
+    },
+  ]);
 });

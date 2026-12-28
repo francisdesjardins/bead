@@ -113,6 +113,8 @@ export interface IHandshakeServerLike {
     listener: (socket: IPeerSocketLike) => void
   ): unknown;
   setSecureContext(context: unknown): unknown;
+  /** `node:http2`'s alone, under TLS or in clear. */
+  updateSettings?(settings: unknown): unknown;
 }
 
 /** What an idle bound is held to: its time, and the clock its timers run on. */
@@ -427,24 +429,46 @@ export const onWritten = (response: IWrittenResponseLike, written: () => void): 
  * Holds each TLS handshake on `server` to `headersTimeout` (spec 15.12): a socket whose handshake
  * has not ended by then is destroyed, nothing written. A socket is told from its `connection` to
  * its `secureConnection` by its addresses and ports, which no two open sockets share. A server
- * that is not under TLS, which has no `setSecureContext`, is left as it is. Its timers run on
+ * that is not under TLS, which has no `setSecureContext`, has none to hold. Its timers run on
  * `platform` and keep no process alive. Gives what finds the open socket of a name once its
- * handshake ended.
+ * handshake ended, or, over HTTP/2 in clear, once it opened.
  */
 export const boundHandshakeOf = (
   server: object,
   { headersTimeout, platform }: IIdleBoundOptions
 ): ((name: string) => IPeerSocketLike | undefined) => {
-  const secured = new Map<string, IPeerSocketLike>();
+  const opened = new Map<string, IPeerSocketLike>();
   const socketOf = (name: string): IPeerSocketLike | undefined => {
-    return secured.get(name);
+    return opened.get(name);
   };
 
-  if (typeof (server as Partial<IHandshakeServerLike>).setSecureContext !== 'function') {
+  const keep = (key: string, socket: IPeerSocketLike): void => {
+    opened.set(key, socket);
+    socket.once('close', () => {
+      if (opened.get(key) === socket) {
+        opened.delete(key);
+      }
+    });
+  };
+
+  const secure = server as IHandshakeServerLike;
+  const { setSecureContext, updateSettings } = server as Partial<IHandshakeServerLike>;
+
+  if (typeof setSecureContext !== 'function') {
+    // * a server of HTTP/1.1 alone opens no session, whose bound would look for its socket
+    if (typeof updateSettings === 'function') {
+      secure.on('connection', (socket) => {
+        const key = nameOf(socket);
+
+        if (key !== undefined) {
+          keep(key, socket);
+        }
+      });
+    }
+
     return socketOf;
   }
 
-  const secure = server as IHandshakeServerLike;
   const pending = new Map<string, TimeoutId>();
 
   const settle = (key: string): void => {
@@ -480,12 +504,7 @@ export const boundHandshakeOf = (
 
     if (key !== undefined) {
       settle(key);
-      secured.set(key, socket);
-      socket.once('close', () => {
-        if (secured.get(key) === socket) {
-          secured.delete(key);
-        }
-      });
+      keep(key, socket);
     }
   });
 

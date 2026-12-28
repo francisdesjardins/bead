@@ -888,6 +888,7 @@ fn admission_of(relay: &Relay) -> AdmitFn {
                     failure: Failure::protocol(ProtocolCode::ACCESS_DENIED, side)
                         .saying("this relay admits nobody: it has no beforeRoute"),
                     by: Some("no-before-route".to_owned()),
+                    hook: None,
                 }))
             })
         },
@@ -919,11 +920,10 @@ pub(crate) fn handler_of(state: &ServerState, destination_id: u32) -> Option<Arc
         // a destination none registered: admitted, it is unknown
         let admit: AdmitFn = Arc::new(move |request: &AdmissionRequest| {
             Ok(Some(admission(request)?.unwrap_or_else(|| {
-                AdmissionRefusal {
-                    failure: Failure::protocol(ProtocolCode::DESTINATION_UNKNOWN, side)
+                AdmissionRefusal::new(
+                    Failure::protocol(ProtocolCode::DESTINATION_UNKNOWN, side)
                         .saying(format!("no destination {destination_id} behind this relay")),
-                    by: None,
-                }
+                )
             })))
         });
 
@@ -960,7 +960,7 @@ pub(crate) fn handler_of(state: &ServerState, destination_id: u32) -> Option<Arc
             Ok(route
                 .refusal_of_route(request)
                 .map_err(ResolverError::other)?
-                .map(|failure| AdmissionRefusal { failure, by: None }))
+                .map(AdmissionRefusal::new))
         })
     };
     let maximum_payload_bytes = route.payload_limit_of(None);

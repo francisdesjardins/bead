@@ -9,6 +9,7 @@ import {
 import {
   constants as http2Constants,
   createSecureServer,
+  createServer as createClearServer,
   createServer as createHTTP2Server,
 } from 'node:http2';
 import { Agent, request as requestHTTPS } from 'node:https';
@@ -2489,6 +2490,237 @@ test.describe('createHTTPTransportServer, over TLS', () => {
     }
   });
 
+  // spec 15.7, 15.12; RFC 9113 §6.9.1, §9.1
+  test('loses with an HTTP/2 answer past its deadline each other its connection still writes, reported once, and ends their session within 2 seconds of headers timeout past it', async () => {
+    await using started = await startSecure({
+      headersTimeout: 2_000,
+      minimumSendBytesPerSecond: 1_000_000_000,
+      sendGracePeriod: 200,
+    });
+    const { port, server, session } = started;
+    // ! a session's window is 65,535 octets, which the first answer fills and its client never gives
+    // back
+    await using raw = await rawSessionOverHTTP2(port);
+    const token = await drawnOverHTTP2(session);
+    const handle = handleOfLast(server);
+    const callIds = [1, 3, 5, 7, 9, 11, 13, 15];
+    const told: unknown[] = [];
+    let heard = 0;
+
+    server.on('message', () => {
+      heard += 1;
+    });
+    server.on('error', (error) => {
+      told.push(error.message);
+    });
+    server.on('close', (...close) => {
+      told.push(close);
+    });
+
+    for (const callId of callIds) {
+      raw.request(callId, {
+        body: envelopeOf(ENVELOPE_KINDS.REQUEST, { callId }),
+        fields: [
+          ['content-type', BEAD_MEDIA_TYPE],
+          [CONNECTION_TOKEN_HEADER, token],
+        ],
+        path: '/bead',
+      });
+    }
+
+    session.destroy();
+    await expect
+      .poll(() => {
+        return [heard, server.gauges().counts['http2Sessions']];
+      })
+      .toEqual([callIds.length, 1]);
+
+    const dropped = await Promise.all(
+      callIds.map((callId) => {
+        return server
+          .send({ data: envelopeOf(ENVELOPE_KINDS.RESULT, { callId, extra: 100_000 }) }, handle)
+          .then(
+            () => {
+              throw new Error(`the answer to ${String(callId)} was taken`);
+            },
+            () => {
+              return performance.now();
+            }
+          );
+      })
+    );
+    const first = Math.min(...dropped);
+
+    // one after another, a second's check would part each from the next
+    expect(Math.max(...dropped) - first).toBeLessThan(900);
+    expect(told).toEqual([expect.stringContaining('minimumSendBytesPerSecond'), [false, handle]]);
+    await expect
+      .poll(
+        () => {
+          return server.gauges().counts['http2Sessions'];
+        },
+        { intervals: [20], timeout: 10_000 }
+      )
+      .toBe(0);
+
+    // headers timeout, the 2 s of 15.12 and those of its close
+    expect(performance.now() - first).toBeGreaterThan(1_900);
+    expect(performance.now() - first).toBeLessThan(7_000);
+  });
+
+  // spec 15.7, 15.12; RFC 9113 §5.4.2
+  test("keeps an HTTP/2 session past another connection's drop, headers timeout and 2 seconds, each answer its client reads told as sent", async () => {
+    await using started = await startSecure({
+      headersTimeout: 1_000,
+      minimumSendBytesPerSecond: 1_000_000_000,
+      sendGracePeriod: 200,
+    });
+    const { port, server, session } = started;
+    // ! the windows of its streams alone hold an answer, 65,535 octets never given back
+    await using raw = await rawSessionOverHTTP2(port);
+    const closes: unknown[] = [];
+
+    raw.widen(0, 8 * 1_048_576);
+    server.on('close', (...close) => {
+      closes.push(close);
+    });
+
+    const stuck = { token: await drawnOverHTTP2(session), handle: handleOfLast(server) };
+    const read = { token: await drawnOverHTTP2(session), handle: handleOfLast(server) };
+    let stream = -1;
+
+    // one exchange: heard, then answered, its send's outcome to come
+    const exchange = async (
+      { handle, token }: typeof stuck,
+      extra: number
+    ): Promise<{ sent: Promise<boolean>; stream: number }> => {
+      stream += 2;
+
+      const callId = stream;
+      const heard = new Promise((resolve) => {
+        server.once('message', resolve);
+      });
+
+      raw.request(callId, {
+        body: envelopeOf(ENVELOPE_KINDS.REQUEST, { callId }),
+        fields: [
+          ['content-type', BEAD_MEDIA_TYPE],
+          [CONNECTION_TOKEN_HEADER, token],
+        ],
+        path: '/bead',
+      });
+      await heard;
+
+      return {
+        sent: server
+          .send({ data: envelopeOf(ENVELOPE_KINDS.RESULT, { callId, extra }) }, handle)
+          .then(
+            () => {
+              return true;
+            },
+            () => {
+              return false;
+            }
+          ),
+        stream: callId,
+      };
+    };
+
+    const lost = [await exchange(stuck, 100_000), await exchange(stuck, 100_000)];
+
+    session.destroy();
+
+    for (const { sent, stream: reset } of lost) {
+      expect(await sent).toBe(false);
+      await raw.until((frames) => {
+        return streamEndOf(frames, reset).reset === INTERNAL_ERROR;
+      }, 5_000);
+    }
+
+    const dropped = performance.now();
+
+    // headers timeout, the 2 s of 15.12, the 2 s of a close and a second of a platform's check
+    while (performance.now() - dropped < 6_000) {
+      const { sent, stream: answered } = await exchange(read, 1_000);
+
+      expect(await sent).toBe(true);
+      await raw.until((frames) => {
+        return streamEndOf(frames, answered).isWhole;
+      }, 5_000);
+      await sleep(250);
+    }
+
+    expect([closes, server.gauges().counts['http2Sessions']]).toEqual([[[false, stuck.handle]], 1]);
+    expect(
+      raw.frames.some(({ type }) => {
+        return type === 'GOAWAY';
+      })
+    ).toBe(false);
+  });
+
+  // spec 15.12; RFC 9113 §9.1
+  test("ends an HTTP/2 session in clear whose socket takes nothing more within 2 seconds of headers timeout past its last answer's drop", async () => {
+    test.skip(process.platform === 'win32', 'Windows takes the one write of any answer whole');
+    await using started = await startSecure({
+      createServer: (listener) => {
+        return createClearServer((request, response) => {
+          listener(request, response);
+        });
+      },
+      headersTimeout: 2_000,
+      minimumSendBytesPerSecond: 1_000_000_000,
+      sendGracePeriod: 200,
+    });
+    const { port, server } = started;
+
+    started.session.destroy();
+    await using relay = await createSlowRelay(port, { bytesPerSecond: 100_000_000 });
+    const session = connectHTTP2(`http://${host}:${String(relay.port)}`, {
+      settings: { initialWindowSize: 134_217_728 },
+    });
+
+    session.on('error', () => {});
+    session.on('connect', () => {
+      session.setLocalWindowSize(134_217_728);
+    });
+
+    try {
+      const token = await drawnOverHTTP2(session);
+      const heard = new Promise((resolve) => {
+        server.once('message', resolve);
+      });
+      const asking = session.request({
+        ':method': 'POST',
+        ':path': '/bead',
+        'content-type': BEAD_MEDIA_TYPE,
+        'content-length': '8',
+        [CONNECTION_TOKEN_HEADER]: token,
+      });
+
+      asking.on('error', () => {});
+      asking.end(envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 }));
+      await heard;
+      // * its client reads its socket no more
+      relay.hold();
+      await expect(
+        server.send(
+          { data: envelopeOf(ENVELOPE_KINDS.RESULT, { callId: 1, extra: 67_108_864 }) },
+          handleOfLast(server)
+        )
+      ).rejects.toThrow('the exchange closed before its answer went out');
+      await expect
+        .poll(
+          () => {
+            return server.gauges().counts['http2Sessions'];
+          },
+          { intervals: [20], timeout: 10_000 }
+        )
+        .toBe(0);
+    } finally {
+      session.destroy();
+    }
+  });
+
   // spec 15.12
   test('keeps a client that reads all along through a small answer and a large one, over HTTP/1.1 and HTTP/2, whichever goes first', async () => {
     test.setTimeout(60_000);
@@ -2677,6 +2909,19 @@ test.describe('createHTTPTransportServer, over TLS', () => {
     for (const [index, elapsed] of ends.entries()) {
       expectIdleEnd(elapsed, `socket ${String(index)}`);
     }
+  });
+
+  // RFC 9113 §6.8: a request behind it did not run, so its client may ask again
+  test('names the last stream it took in the GOAWAY of an idle HTTP/2 session', async () => {
+    await using started = await startSecure({ headersTimeout: 1_000 });
+    const named: number[] = [];
+
+    started.session.on('goaway', (_code, lastStream) => {
+      named.push(lastStream);
+    });
+    await drawnOverHTTP2(started.session);
+    expectIdleEnd(await closedAfter(started.session));
+    expect(new Set(named)).toEqual(new Set([1]));
   });
 
   // spec 15.12
@@ -6718,6 +6963,93 @@ test.describe('createHTTPTransportServer, its bounds', () => {
     expect([next.response.status, next.response.headers?.[REFUSAL_HEADER]]).toEqual([
       404,
       HTTP_REFUSALS.CONNECTION_UNKNOWN,
+    ]);
+    await server.stop();
+  });
+
+  // spec 15.7, 15.12
+  test("loses with an answer past its deadline the batch its connection's listen still writes, over a socket of its own", async () => {
+    const { connectScripted, events, exchangeOf, fake, listenOf, server } = await startScripted({
+      minimumSendBytesPerSecond: 1_000,
+      sendGracePeriod: 200,
+    });
+    const { connectionHandle, connectionToken } = connectScripted({ isListening: true });
+    const listening = listenOf(connectionToken, { wait: '20000' });
+    const asking = exchangeOf(connectionToken);
+
+    fake.feed(asking.request, [envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 })]);
+    // * its client takes nothing of either; the batch alone would have a minute
+    listening.response.isFinishing = false;
+    asking.response.isFinishing = false;
+    await server.send(
+      { data: envelopeOf(NOTIFICATION, { callId: 2, extra: 60_000 }) },
+      connectionHandle
+    );
+
+    const sending = server
+      .send({ data: envelopeOf(ENVELOPE_KINDS.RESULT, { callId: 1 }) }, connectionHandle)
+      .catch((error: unknown) => {
+        return error;
+      });
+
+    await expect
+      .poll(() => {
+        return namesOf(events, 'close');
+      })
+      .toEqual([['close', false, connectionHandle]]);
+    expect([
+      asking.response.isDestroyed,
+      listening.response.isDestroyed,
+      await sending,
+      namesOf(events, 'error').length,
+    ]).toEqual([true, true, expect.any(Error), 1]);
+    await server.stop();
+  });
+
+  // spec 15.7, 15.12
+  test('loses with an answer past its deadline each other of a connection closed before, told by its close alone', async () => {
+    const { connectScripted, events, exchangeOf, fake, server } = await startScripted({
+      minimumSendBytesPerSecond: 1_000,
+      sendGracePeriod: 200,
+    });
+    const { connectionHandle, connectionToken } = connectScripted();
+    // * its client takes nothing of either; the second alone would have a minute
+    const answers = [
+      { callId: 1, extra: 0 },
+      { callId: 3, extra: 60_000 },
+    ].map(({ callId, extra }) => {
+      const { request, response } = exchangeOf(connectionToken);
+
+      fake.feed(request, [envelopeOf(ENVELOPE_KINDS.REQUEST, { callId })]);
+      response.isFinishing = false;
+
+      const sending = server
+        .send({ data: envelopeOf(ENVELOPE_KINDS.RESULT, { callId, extra }) }, connectionHandle)
+        .catch((error: unknown) => {
+          return error;
+        });
+
+      return { response, sending };
+    });
+
+    await expect(server.close(connectionHandle)).resolves.toBe(true);
+    await expect
+      .poll(() => {
+        return answers.map(({ response }) => {
+          return response.isDestroyed;
+        });
+      })
+      .toEqual([true, true]);
+    expect(
+      await Promise.all(
+        answers.map(({ sending }) => {
+          return sending;
+        })
+      )
+    ).toEqual([expect.any(Error), expect.any(Error)]);
+    expect([namesOf(events, 'error'), namesOf(events, 'close')]).toEqual([
+      [],
+      [['close', true, connectionHandle]],
     ]);
     await server.stop();
   });

@@ -5,7 +5,9 @@
 
 // dependencies
 
+import { assertAdmission, rulesOf } from './descriptors';
 import { resolversTaken } from './resolver-set';
+import { hookAdmissionOf, inOrder } from '../credentials/admission';
 import type { IServer } from '../server-types';
 import { FailureScope, ProcedureKind } from '../envelope/constants';
 import { recipientsTo, recipientsToEach, recipientsToOthers } from '../notifications/recipients';
@@ -191,10 +193,11 @@ type AnyCallback = (
 // helpers
 
 /**
- * Refuses, with a {@link ProgrammerError}, the second of two `procedures` at one address, a service
- * id and a procedure id, whatever their names and their kinds, and one descriptor given twice.
+ * Refuses, with a {@link ProgrammerError}, one of `procedures` whose admission is no rule, whoever
+ * made its descriptor, and the second of two at one address, a service id and a procedure id,
+ * whatever their names and their kinds, and one descriptor given twice.
  */
-export const checkAddresses = (procedures: ServiceProcedures): void => {
+export const checkProcedures = (procedures: ServiceProcedures): void => {
   const held = new Map<string, string>();
 
   for (const descriptor of Object.values(procedures) as readonly (
@@ -205,6 +208,8 @@ export const checkAddresses = (procedures: ServiceProcedures): void => {
     if (descriptor === undefined) {
       continue;
     }
+
+    assertAdmission(descriptor);
 
     const { procedureId, procedureName, serviceId } = descriptor.procedure;
     const address = `${String(serviceId)}/${String(procedureId)}`;
@@ -232,14 +237,18 @@ export const hooksOf = <Handle extends string>(
   const named = new Set<string>();
 
   for (const { admission, procedure } of Object.values(procedures)) {
-    if (typeof admission === 'object') {
-      if (!given.has(admission.hook)) {
+    for (const rule of rulesOf(admission)) {
+      if (rule === 'session') {
+        continue;
+      }
+
+      if (!given.has(rule.hook)) {
         throw new ProgrammerError(
-          `${procedure.procedureName} is admitted by the hook ${admission.hook}, which the options do not give`
+          `${procedure.procedureName} is admitted by the hook ${rule.hook}, which the options do not give`
         );
       }
 
-      named.add(admission.hook);
+      named.add(rule.hook);
     }
   }
 
@@ -332,7 +341,7 @@ export const judgingOf = (
  * command's requester there; `notify` notifies a procedure's subscribers, and `to`, `toEach` and
  * `toOthers` name the connections it goes to, `to` giving the commands too. Each requester and
  * resolver is declared once, as it is made, and the router checks each against its kind (spec
- * 16.10). Two procedures at one address, a hook a procedure names that the options lack, or one they
+ * 16.10). An admission that is no rule, two procedures at one address, a hook a procedure names that the options lack, or one they
  * give that no procedure names, is a {@link ProgrammerError}.
  *
  * @example
@@ -366,7 +375,7 @@ export const createServiceServer = <const S extends ServiceProcedures>(
   procedures: S,
   ...options: ServiceServerOptions<S>
 ): IServiceServer<S> => {
-  checkAddresses(procedures);
+  checkProcedures(procedures);
 
   const [given] = options;
   const hooks = hooksOf(procedures, given?.admissions);
@@ -397,13 +406,21 @@ export const createServiceServer = <const S extends ServiceProcedures>(
     const server = offered as OfferedServer;
     const descriptor = procedures[name] as IServiceDescriptor;
     const { admission, procedure, request, result } = descriptor;
-    const hook = typeof admission === 'object' ? hooks.get(admission.hook) : undefined;
-    const beforeRequest =
-      admission === 'session'
-        ? server.requireSession
-        : hook === undefined
-          ? undefined
-          : beforeRequestOf(hook, server.router.failures.accessDenied);
+    const rules = rulesOf(admission).map(
+      (rule): IBeforeRequest<TransportServerConnectionHandle> => {
+        return rule === 'session'
+          ? server.requireSession
+          : hookAdmissionOf(
+              rule.hook,
+              beforeRequestOf(
+                // * given, and a hook: checked as the service was made
+                hooks.get(rule.hook) as IAdmissionHook<TransportServerConnectionHandle>,
+                server.router.failures.accessDenied
+              )
+            );
+      }
+    );
+    const beforeRequest = rules.length > 1 ? inOrder(rules) : rules[0];
     const serializer = {
       decode: request.decode,
       encode: result.encode as (value: unknown) => Uint8Array,

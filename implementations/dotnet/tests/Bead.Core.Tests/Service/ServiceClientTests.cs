@@ -150,18 +150,28 @@ public sealed class ServiceClientTests
     public async Task Refuses_a_command_admitted_by_a_hook_which_a_client_side_is_given_none_of()
     {
         await using var link = await ServiceLink.Open();
-        var clock = new CommandProcedure<GreeterProcedures, string, string, NoFailure>(
-            new Procedure { ServiceId = 8, ProcedureId = 9, ProcedureName = "clock", ServiceRevision = 1 },
-            new ProcedureBindings<string, string> { Admission = AdmissionRule.Hook("loud"), Request = PayloadCodecs.Text, Result = PayloadCodecs.Text });
-        var client = new ServiceClient<GreeterProcedures>([clock], link.Client);
 
-        Assert.Throws<ArgumentException>(() =>
+        foreach (var admission in new[]
         {
-            client.On(clock, (_, response) =>
+            AdmissionRule.Hook("loud"),
+            AdmissionRule.AllOf([ListedAdmissionRule.Session, ListedAdmissionRule.Hook("loud")]),
+        })
+        {
+            var clock = new CommandProcedure<GreeterProcedures, string, string, NoFailure>(
+                new Procedure { ServiceId = 8, ProcedureId = 9, ProcedureName = "clock", ServiceRevision = 1 },
+                new ProcedureBindings<string, string> { Admission = admission, Request = PayloadCodecs.Text, Result = PayloadCodecs.Text });
+            var client = new ServiceClient<GreeterProcedures>([clock], link.Client);
+
+            var refusal = Assert.Throws<ArgumentException>(() =>
             {
-                return response.Answer("noon");
+                client.On(clock, (_, response) =>
+                {
+                    return response.Answer("noon");
+                });
             });
-        });
+
+            Assert.StartsWith("clock is admitted by the hook loud, which a client side is given none of", refusal.Message, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

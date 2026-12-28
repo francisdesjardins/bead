@@ -53,7 +53,7 @@ test('every rule has its cases, at each of its levels', () => {
   }
 });
 
-test('the warnings are the fourteen a run may give, WAIVER_UNUSED the one nothing leaves out', () => {
+test('the warnings are the fifteen a run may give, WAIVER_UNUSED the one nothing leaves out', () => {
   expect(
     Object.entries(RULES)
       .filter(([, rule]) => {
@@ -64,6 +64,7 @@ test('the warnings are the fourteen a run may give, WAIVER_UNUSED the one nothin
       })
   ).toEqual([
     'SERVICE_SKIPPED',
+    'ADMISSION_RULE_LEFT_OUT',
     'VALIDATE_RULES_UNPLAYED',
     'HTTP_RULE_BODY_DIFFERS',
     'HTTP_QUERY_UNBINDABLE',

@@ -81,7 +81,7 @@ message Notifies {
 message Command {}
 
 // Who may call a procedure, decided on the call's session before its payload is read (spec 9.2,
-// step 5.3).
+// step 6).
 message Admission {
   // Every call: overrides one inherited.
   message None {}
@@ -89,13 +89,28 @@ message Admission {
   // A call with a session, its call's: the side's requireSession.
   message Session {}
 
-  // ! One of the three: an admission that states none is refused (ADMISSION_EMPTY)
+  // Several rules, each of which must admit the call: asked in the order written, the first that
+  // refuses answers, and none after it is asked.
+  message AllOf {
+    // One rule of several: never `none`, nor several again.
+    message Rule {
+      oneof rule {
+        Session session = 1;
+        string hook = 2;
+      }
+    }
+
+    repeated Rule rules = 1;
+  }
+
+  // ! One of the four: an admission that states none is refused (ADMISSION_EMPTY)
   oneof rule {
     None none = 1;
     Session session = 2;
     // A named admission the side that answers is given, synchronous, on the call's session, present
     // or not.
     string hook = 3;
+    AllOf all_of = 4;
   }
 }
 

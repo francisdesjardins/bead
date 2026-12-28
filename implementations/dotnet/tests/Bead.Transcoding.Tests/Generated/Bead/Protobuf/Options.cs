@@ -43,19 +43,23 @@ namespace Bead.Protobuf {
             "E2RlcHJlY2F0aW9uX21lc3NhZ2UYBiABKAlSEmRlcHJlY2F0aW9uTWVzc2Fn",
             "ZRIaCghmYWlsdXJlcxgHIAMoCVIIZmFpbHVyZXNCEAoOcHJvY2VkdXJlX2tp",
             "bmQiJAoITm90aWZpZXMSGAoHbWVzc2FnZRgBIAEoCVIHbWVzc2FnZSIJCgdD",
-            "b21tYW5kIp0BCglBZG1pc3Npb24SKgoEbm9uZRgBIAEoCzIULmJlYWQuQWRt",
+            "b21tYW5kIuQCCglBZG1pc3Npb24SKgoEbm9uZRgBIAEoCzIULmJlYWQuQWRt",
             "aXNzaW9uLk5vbmVIAFIEbm9uZRIzCgdzZXNzaW9uGAIgASgLMhcuYmVhZC5B",
             "ZG1pc3Npb24uU2Vzc2lvbkgAUgdzZXNzaW9uEhQKBGhvb2sYAyABKAlIAFIE",
-            "aG9vaxoGCgROb25lGgkKB1Nlc3Npb25CBgoEcnVsZSIzCgdJZFJhbmdlEhQK",
-            "BWZpcnN0GAEgASgNUgVmaXJzdBISCgRsYXN0GAIgASgNUgRsYXN0IhkKA1Jh",
-            "dxISCgRkYXRhGAEgASgMUgRkYXRhIhoKBFRleHQSEgoEdGV4dBgBIAEoCVIE",
-            "dGV4dCIaCgRKc29uEhIKBGpzb24YASABKAlSBGpzb246PgoEZmlsZRIcLmdv",
-            "b2dsZS5wcm90b2J1Zi5GaWxlT3B0aW9ucxiEyQMgASgLMgouYmVhZC5GaWxl",
-            "UgRmaWxlOkoKB3NlcnZpY2USHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9w",
-            "dGlvbnMYhMkDIAEoCzINLmJlYWQuU2VydmljZVIHc2VydmljZTpPCglwcm9j",
-            "ZWR1cmUSHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxiEyQMgASgL",
-            "Mg8uYmVhZC5Qcm9jZWR1cmVSCXByb2NlZHVyZUIQqgINQmVhZC5Qcm90b2J1",
-            "ZmIGcHJvdG8z"));
+            "aG9vaxIuCgZhbGxfb2YYBCABKAsyFS5iZWFkLkFkbWlzc2lvbi5BbGxPZkgA",
+            "UgVhbGxPZhoGCgROb25lGgkKB1Nlc3Npb24alAEKBUFsbE9mEjAKBXJ1bGVz",
+            "GAEgAygLMhouYmVhZC5BZG1pc3Npb24uQWxsT2YuUnVsZVIFcnVsZXMaWQoE",
+            "UnVsZRIzCgdzZXNzaW9uGAEgASgLMhcuYmVhZC5BZG1pc3Npb24uU2Vzc2lv",
+            "bkgAUgdzZXNzaW9uEhQKBGhvb2sYAiABKAlIAFIEaG9va0IGCgRydWxlQgYK",
+            "BHJ1bGUiMwoHSWRSYW5nZRIUCgVmaXJzdBgBIAEoDVIFZmlyc3QSEgoEbGFz",
+            "dBgCIAEoDVIEbGFzdCIZCgNSYXcSEgoEZGF0YRgBIAEoDFIEZGF0YSIaCgRU",
+            "ZXh0EhIKBHRleHQYASABKAlSBHRleHQiGgoESnNvbhISCgRqc29uGAEgASgJ",
+            "UgRqc29uOj4KBGZpbGUSHC5nb29nbGUucHJvdG9idWYuRmlsZU9wdGlvbnMY",
+            "hMkDIAEoCzIKLmJlYWQuRmlsZVIEZmlsZTpKCgdzZXJ2aWNlEh8uZ29vZ2xl",
+            "LnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGITJAyABKAsyDS5iZWFkLlNlcnZp",
+            "Y2VSB3NlcnZpY2U6TwoJcHJvY2VkdXJlEh4uZ29vZ2xlLnByb3RvYnVmLk1l",
+            "dGhvZE9wdGlvbnMYhMkDIAEoCzIPLmJlYWQuUHJvY2VkdXJlUglwcm9jZWR1",
+            "cmVCEKoCDUJlYWQuUHJvdG9idWZiBnByb3RvMw=="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { global::Google.Protobuf.Reflection.DescriptorReflection.Descriptor, },
           new pbr::GeneratedClrTypeInfo(null, new pb::Extension[] { OptionsExtensions.File, OptionsExtensions.Service, OptionsExtensions.Procedure }, new pbr::GeneratedClrTypeInfo[] {
@@ -64,8 +68,9 @@ namespace Bead.Protobuf {
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Procedure), global::Bead.Protobuf.Procedure.Parser, new[]{ "Id", "Notifies", "Command", "Admission", "MaximumPayloadBytes", "DeprecationMessage", "Failures" }, new[]{ "ProcedureKind" }, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Notifies), global::Bead.Protobuf.Notifies.Parser, new[]{ "Message" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Command), global::Bead.Protobuf.Command.Parser, null, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Admission), global::Bead.Protobuf.Admission.Parser, new[]{ "None", "Session", "Hook" }, new[]{ "Rule" }, null, null, new pbr::GeneratedClrTypeInfo[] { new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Admission.Types.None), global::Bead.Protobuf.Admission.Types.None.Parser, null, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Admission.Types.Session), global::Bead.Protobuf.Admission.Types.Session.Parser, null, null, null, null, null)}),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Admission), global::Bead.Protobuf.Admission.Parser, new[]{ "None", "Session", "Hook", "AllOf" }, new[]{ "Rule" }, null, null, new pbr::GeneratedClrTypeInfo[] { new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Admission.Types.None), global::Bead.Protobuf.Admission.Types.None.Parser, null, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Admission.Types.Session), global::Bead.Protobuf.Admission.Types.Session.Parser, null, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Admission.Types.AllOf), global::Bead.Protobuf.Admission.Types.AllOf.Parser, new[]{ "Rules" }, null, null, null, new pbr::GeneratedClrTypeInfo[] { new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Admission.Types.AllOf.Types.Rule), global::Bead.Protobuf.Admission.Types.AllOf.Types.Rule.Parser, new[]{ "Session", "Hook" }, new[]{ "Rule" }, null, null, null)})}),
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.IdRange), global::Bead.Protobuf.IdRange.Parser, new[]{ "First", "Last" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Raw), global::Bead.Protobuf.Raw.Parser, new[]{ "Data" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Bead.Protobuf.Text), global::Bead.Protobuf.Text.Parser, new[]{ "Text_" }, null, null, null, null),
@@ -1640,7 +1645,7 @@ namespace Bead.Protobuf {
 
   /// <summary>
   /// Who may call a procedure, decided on the call's session before its payload is read (spec 9.2,
-  /// step 5.3).
+  /// step 6).
   /// </summary>
   [global::System.Diagnostics.DebuggerDisplayAttribute("{ToString(),nq}")]
   internal sealed partial class Admission : pb::IMessage<Admission>
@@ -1686,6 +1691,9 @@ namespace Bead.Protobuf {
           break;
         case RuleOneofCase.Hook:
           Hook = other.Hook;
+          break;
+        case RuleOneofCase.AllOf:
+          AllOf = other.AllOf.Clone();
           break;
       }
 
@@ -1752,6 +1760,18 @@ namespace Bead.Protobuf {
       }
     }
 
+    /// <summary>Field number for the "all_of" field.</summary>
+    public const int AllOfFieldNumber = 4;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public global::Bead.Protobuf.Admission.Types.AllOf AllOf {
+      get { return ruleCase_ == RuleOneofCase.AllOf ? (global::Bead.Protobuf.Admission.Types.AllOf) rule_ : null; }
+      set {
+        rule_ = value;
+        ruleCase_ = value == null ? RuleOneofCase.None : RuleOneofCase.AllOf;
+      }
+    }
+
     private object rule_;
     /// <summary>Enum of possible cases for the "rule" oneof.</summary>
     public enum RuleOneofCase {
@@ -1759,6 +1779,7 @@ namespace Bead.Protobuf {
       None_ = 1,
       Session = 2,
       Hook = 3,
+      AllOf = 4,
     }
     private RuleOneofCase ruleCase_ = RuleOneofCase.None;
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -1792,6 +1813,7 @@ namespace Bead.Protobuf {
       if (!object.Equals(None, other.None)) return false;
       if (!object.Equals(Session, other.Session)) return false;
       if (Hook != other.Hook) return false;
+      if (!object.Equals(AllOf, other.AllOf)) return false;
       if (RuleCase != other.RuleCase) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
@@ -1803,6 +1825,7 @@ namespace Bead.Protobuf {
       if (ruleCase_ == RuleOneofCase.None_) hash ^= None.GetHashCode();
       if (ruleCase_ == RuleOneofCase.Session) hash ^= Session.GetHashCode();
       if (HasHook) hash ^= Hook.GetHashCode();
+      if (ruleCase_ == RuleOneofCase.AllOf) hash ^= AllOf.GetHashCode();
       hash ^= (int) ruleCase_;
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
@@ -1834,6 +1857,10 @@ namespace Bead.Protobuf {
         output.WriteRawTag(26);
         output.WriteString(Hook);
       }
+      if (ruleCase_ == RuleOneofCase.AllOf) {
+        output.WriteRawTag(34);
+        output.WriteMessage(AllOf);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -1856,6 +1883,10 @@ namespace Bead.Protobuf {
         output.WriteRawTag(26);
         output.WriteString(Hook);
       }
+      if (ruleCase_ == RuleOneofCase.AllOf) {
+        output.WriteRawTag(34);
+        output.WriteMessage(AllOf);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -1874,6 +1905,9 @@ namespace Bead.Protobuf {
       }
       if (HasHook) {
         size += 1 + pb::CodedOutputStream.ComputeStringSize(Hook);
+      }
+      if (ruleCase_ == RuleOneofCase.AllOf) {
+        size += 1 + pb::CodedOutputStream.ComputeMessageSize(AllOf);
       }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
@@ -1902,6 +1936,12 @@ namespace Bead.Protobuf {
           break;
         case RuleOneofCase.Hook:
           Hook = other.Hook;
+          break;
+        case RuleOneofCase.AllOf:
+          if (AllOf == null) {
+            AllOf = new global::Bead.Protobuf.Admission.Types.AllOf();
+          }
+          AllOf.MergeFrom(other.AllOf);
           break;
       }
 
@@ -1946,6 +1986,15 @@ namespace Bead.Protobuf {
             Hook = input.ReadString();
             break;
           }
+          case 34: {
+            global::Bead.Protobuf.Admission.Types.AllOf subBuilder = new global::Bead.Protobuf.Admission.Types.AllOf();
+            if (ruleCase_ == RuleOneofCase.AllOf) {
+              subBuilder.MergeFrom(AllOf);
+            }
+            input.ReadMessage(subBuilder);
+            AllOf = subBuilder;
+            break;
+          }
         }
       }
     #endif
@@ -1985,6 +2034,15 @@ namespace Bead.Protobuf {
           }
           case 26: {
             Hook = input.ReadString();
+            break;
+          }
+          case 34: {
+            global::Bead.Protobuf.Admission.Types.AllOf subBuilder = new global::Bead.Protobuf.Admission.Types.AllOf();
+            if (ruleCase_ == RuleOneofCase.AllOf) {
+              subBuilder.MergeFrom(AllOf);
+            }
+            input.ReadMessage(subBuilder);
+            AllOf = subBuilder;
             break;
           }
         }
@@ -2322,6 +2380,503 @@ namespace Bead.Protobuf {
           }
         }
         #endif
+
+      }
+
+      /// <summary>
+      /// Several rules, each of which must admit the call: asked in the order written, the first that
+      /// refuses answers, and none after it is asked.
+      /// </summary>
+      [global::System.Diagnostics.DebuggerDisplayAttribute("{ToString(),nq}")]
+      internal sealed partial class AllOf : pb::IMessage<AllOf>
+      #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+          , pb::IBufferMessage
+      #endif
+      {
+        private static readonly pb::MessageParser<AllOf> _parser = new pb::MessageParser<AllOf>(() => new AllOf());
+        private pb::UnknownFieldSet _unknownFields;
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        public static pb::MessageParser<AllOf> Parser { get { return _parser; } }
+
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        public static pbr::MessageDescriptor Descriptor {
+          get { return global::Bead.Protobuf.Admission.Descriptor.NestedTypes[2]; }
+        }
+
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        pbr::MessageDescriptor pb::IMessage.Descriptor {
+          get { return Descriptor; }
+        }
+
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        public AllOf() {
+          OnConstruction();
+        }
+
+        partial void OnConstruction();
+
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        public AllOf(AllOf other) : this() {
+          rules_ = other.rules_.Clone();
+          _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
+        }
+
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        public AllOf Clone() {
+          return new AllOf(this);
+        }
+
+        /// <summary>Field number for the "rules" field.</summary>
+        public const int RulesFieldNumber = 1;
+        private static readonly pb::FieldCodec<global::Bead.Protobuf.Admission.Types.AllOf.Types.Rule> _repeated_rules_codec
+            = pb::FieldCodec.ForMessage(10, global::Bead.Protobuf.Admission.Types.AllOf.Types.Rule.Parser);
+        private readonly pbc::RepeatedField<global::Bead.Protobuf.Admission.Types.AllOf.Types.Rule> rules_ = new pbc::RepeatedField<global::Bead.Protobuf.Admission.Types.AllOf.Types.Rule>();
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        public pbc::RepeatedField<global::Bead.Protobuf.Admission.Types.AllOf.Types.Rule> Rules {
+          get { return rules_; }
+        }
+
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        public override bool Equals(object other) {
+          return Equals(other as AllOf);
+        }
+
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        public bool Equals(AllOf other) {
+          if (ReferenceEquals(other, null)) {
+            return false;
+          }
+          if (ReferenceEquals(other, this)) {
+            return true;
+          }
+          if(!rules_.Equals(other.rules_)) return false;
+          return Equals(_unknownFields, other._unknownFields);
+        }
+
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        public override int GetHashCode() {
+          int hash = 1;
+          hash ^= rules_.GetHashCode();
+          if (_unknownFields != null) {
+            hash ^= _unknownFields.GetHashCode();
+          }
+          return hash;
+        }
+
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        public override string ToString() {
+          return pb::JsonFormatter.ToDiagnosticString(this);
+        }
+
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        public void WriteTo(pb::CodedOutputStream output) {
+        #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+          output.WriteRawMessage(this);
+        #else
+          rules_.WriteTo(output, _repeated_rules_codec);
+          if (_unknownFields != null) {
+            _unknownFields.WriteTo(output);
+          }
+        #endif
+        }
+
+        #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        void pb::IBufferMessage.InternalWriteTo(ref pb::WriteContext output) {
+          rules_.WriteTo(ref output, _repeated_rules_codec);
+          if (_unknownFields != null) {
+            _unknownFields.WriteTo(ref output);
+          }
+        }
+        #endif
+
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        public int CalculateSize() {
+          int size = 0;
+          size += rules_.CalculateSize(_repeated_rules_codec);
+          if (_unknownFields != null) {
+            size += _unknownFields.CalculateSize();
+          }
+          return size;
+        }
+
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        public void MergeFrom(AllOf other) {
+          if (other == null) {
+            return;
+          }
+          rules_.Add(other.rules_);
+          _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
+        }
+
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        public void MergeFrom(pb::CodedInputStream input) {
+        #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+          input.ReadRawMessage(this);
+        #else
+          uint tag;
+          while ((tag = input.ReadTag()) != 0) {
+          if ((tag & 7) == 4) {
+            // Abort on any end group tag.
+            return;
+          }
+          switch(tag) {
+              default:
+                _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, input);
+                break;
+              case 10: {
+                rules_.AddEntriesFrom(input, _repeated_rules_codec);
+                break;
+              }
+            }
+          }
+        #endif
+        }
+
+        #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        void pb::IBufferMessage.InternalMergeFrom(ref pb::ParseContext input) {
+          uint tag;
+          while ((tag = input.ReadTag()) != 0) {
+          if ((tag & 7) == 4) {
+            // Abort on any end group tag.
+            return;
+          }
+          switch(tag) {
+              default:
+                _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, ref input);
+                break;
+              case 10: {
+                rules_.AddEntriesFrom(ref input, _repeated_rules_codec);
+                break;
+              }
+            }
+          }
+        }
+        #endif
+
+        #region Nested types
+        /// <summary>Container for nested types declared in the AllOf message type.</summary>
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+        [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+        public static partial class Types {
+          /// <summary>
+          /// One rule of several: never `none`, nor several again.
+          /// </summary>
+          [global::System.Diagnostics.DebuggerDisplayAttribute("{ToString(),nq}")]
+          internal sealed partial class Rule : pb::IMessage<Rule>
+          #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+              , pb::IBufferMessage
+          #endif
+          {
+            private static readonly pb::MessageParser<Rule> _parser = new pb::MessageParser<Rule>(() => new Rule());
+            private pb::UnknownFieldSet _unknownFields;
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public static pb::MessageParser<Rule> Parser { get { return _parser; } }
+
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public static pbr::MessageDescriptor Descriptor {
+              get { return global::Bead.Protobuf.Admission.Types.AllOf.Descriptor.NestedTypes[0]; }
+            }
+
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            pbr::MessageDescriptor pb::IMessage.Descriptor {
+              get { return Descriptor; }
+            }
+
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public Rule() {
+              OnConstruction();
+            }
+
+            partial void OnConstruction();
+
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public Rule(Rule other) : this() {
+              switch (other.RuleCase) {
+                case RuleOneofCase.Session:
+                  Session = other.Session.Clone();
+                  break;
+                case RuleOneofCase.Hook:
+                  Hook = other.Hook;
+                  break;
+              }
+
+              _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
+            }
+
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public Rule Clone() {
+              return new Rule(this);
+            }
+
+            /// <summary>Field number for the "session" field.</summary>
+            public const int SessionFieldNumber = 1;
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public global::Bead.Protobuf.Admission.Types.Session Session {
+              get { return ruleCase_ == RuleOneofCase.Session ? (global::Bead.Protobuf.Admission.Types.Session) rule_ : null; }
+              set {
+                rule_ = value;
+                ruleCase_ = value == null ? RuleOneofCase.None : RuleOneofCase.Session;
+              }
+            }
+
+            /// <summary>Field number for the "hook" field.</summary>
+            public const int HookFieldNumber = 2;
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public string Hook {
+              get { return HasHook ? (string) rule_ : ""; }
+              set {
+                rule_ = pb::ProtoPreconditions.CheckNotNull(value, "value");
+                ruleCase_ = RuleOneofCase.Hook;
+              }
+            }
+            /// <summary>Gets whether the "hook" field is set</summary>
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public bool HasHook {
+              get { return ruleCase_ == RuleOneofCase.Hook; }
+            }
+            /// <summary> Clears the value of the oneof if it's currently set to "hook" </summary>
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public void ClearHook() {
+              if (HasHook) {
+                ClearRule();
+              }
+            }
+
+            private object rule_;
+            /// <summary>Enum of possible cases for the "rule" oneof.</summary>
+            public enum RuleOneofCase {
+              None = 0,
+              Session = 1,
+              Hook = 2,
+            }
+            private RuleOneofCase ruleCase_ = RuleOneofCase.None;
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public RuleOneofCase RuleCase {
+              get { return ruleCase_; }
+            }
+
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public void ClearRule() {
+              ruleCase_ = RuleOneofCase.None;
+              rule_ = null;
+            }
+
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public override bool Equals(object other) {
+              return Equals(other as Rule);
+            }
+
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public bool Equals(Rule other) {
+              if (ReferenceEquals(other, null)) {
+                return false;
+              }
+              if (ReferenceEquals(other, this)) {
+                return true;
+              }
+              if (!object.Equals(Session, other.Session)) return false;
+              if (Hook != other.Hook) return false;
+              if (RuleCase != other.RuleCase) return false;
+              return Equals(_unknownFields, other._unknownFields);
+            }
+
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public override int GetHashCode() {
+              int hash = 1;
+              if (ruleCase_ == RuleOneofCase.Session) hash ^= Session.GetHashCode();
+              if (HasHook) hash ^= Hook.GetHashCode();
+              hash ^= (int) ruleCase_;
+              if (_unknownFields != null) {
+                hash ^= _unknownFields.GetHashCode();
+              }
+              return hash;
+            }
+
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public override string ToString() {
+              return pb::JsonFormatter.ToDiagnosticString(this);
+            }
+
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public void WriteTo(pb::CodedOutputStream output) {
+            #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+              output.WriteRawMessage(this);
+            #else
+              if (ruleCase_ == RuleOneofCase.Session) {
+                output.WriteRawTag(10);
+                output.WriteMessage(Session);
+              }
+              if (HasHook) {
+                output.WriteRawTag(18);
+                output.WriteString(Hook);
+              }
+              if (_unknownFields != null) {
+                _unknownFields.WriteTo(output);
+              }
+            #endif
+            }
+
+            #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            void pb::IBufferMessage.InternalWriteTo(ref pb::WriteContext output) {
+              if (ruleCase_ == RuleOneofCase.Session) {
+                output.WriteRawTag(10);
+                output.WriteMessage(Session);
+              }
+              if (HasHook) {
+                output.WriteRawTag(18);
+                output.WriteString(Hook);
+              }
+              if (_unknownFields != null) {
+                _unknownFields.WriteTo(ref output);
+              }
+            }
+            #endif
+
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public int CalculateSize() {
+              int size = 0;
+              if (ruleCase_ == RuleOneofCase.Session) {
+                size += 1 + pb::CodedOutputStream.ComputeMessageSize(Session);
+              }
+              if (HasHook) {
+                size += 1 + pb::CodedOutputStream.ComputeStringSize(Hook);
+              }
+              if (_unknownFields != null) {
+                size += _unknownFields.CalculateSize();
+              }
+              return size;
+            }
+
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public void MergeFrom(Rule other) {
+              if (other == null) {
+                return;
+              }
+              switch (other.RuleCase) {
+                case RuleOneofCase.Session:
+                  if (Session == null) {
+                    Session = new global::Bead.Protobuf.Admission.Types.Session();
+                  }
+                  Session.MergeFrom(other.Session);
+                  break;
+                case RuleOneofCase.Hook:
+                  Hook = other.Hook;
+                  break;
+              }
+
+              _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
+            }
+
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            public void MergeFrom(pb::CodedInputStream input) {
+            #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+              input.ReadRawMessage(this);
+            #else
+              uint tag;
+              while ((tag = input.ReadTag()) != 0) {
+              if ((tag & 7) == 4) {
+                // Abort on any end group tag.
+                return;
+              }
+              switch(tag) {
+                  default:
+                    _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, input);
+                    break;
+                  case 10: {
+                    global::Bead.Protobuf.Admission.Types.Session subBuilder = new global::Bead.Protobuf.Admission.Types.Session();
+                    if (ruleCase_ == RuleOneofCase.Session) {
+                      subBuilder.MergeFrom(Session);
+                    }
+                    input.ReadMessage(subBuilder);
+                    Session = subBuilder;
+                    break;
+                  }
+                  case 18: {
+                    Hook = input.ReadString();
+                    break;
+                  }
+                }
+              }
+            #endif
+            }
+
+            #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+            [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+            [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+            void pb::IBufferMessage.InternalMergeFrom(ref pb::ParseContext input) {
+              uint tag;
+              while ((tag = input.ReadTag()) != 0) {
+              if ((tag & 7) == 4) {
+                // Abort on any end group tag.
+                return;
+              }
+              switch(tag) {
+                  default:
+                    _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, ref input);
+                    break;
+                  case 10: {
+                    global::Bead.Protobuf.Admission.Types.Session subBuilder = new global::Bead.Protobuf.Admission.Types.Session();
+                    if (ruleCase_ == RuleOneofCase.Session) {
+                      subBuilder.MergeFrom(Session);
+                    }
+                    input.ReadMessage(subBuilder);
+                    Session = subBuilder;
+                    break;
+                  }
+                  case 18: {
+                    Hook = input.ReadString();
+                    break;
+                  }
+                }
+              }
+            }
+            #endif
+
+          }
+
+        }
+        #endregion
 
       }
 

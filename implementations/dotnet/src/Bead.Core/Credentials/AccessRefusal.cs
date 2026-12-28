@@ -42,6 +42,12 @@ public sealed record AccessRefusal
     /// </summary>
     public string? Reason { get; init; }
 
+    /// <summary>
+    /// At the admission's stage, the hook that refused it, by the name its procedure's contract
+    /// gives it; none for a refusal of any other admission.
+    /// </summary>
+    public string? Hook { get; init; }
+
     /// <summary>The scheme the request's header named, a number to come among them; none when it presented none.</summary>
     public CredentialScheme? CredentialScheme { get; init; }
 
@@ -94,7 +100,7 @@ internal readonly record struct CredentialResolution(CallSession? Session, strin
 
 /// <summary>
 /// The refusals an admission made, each marked as one, with the name of Bead's own admission that
-/// made it: what a router tells as an admission's refusal, and none of a route's (spec 13.12). A
+/// made it, or of the hook its procedure's contract names: what a router tells as an admission's refusal, and none of a route's (spec 13.12). A
 /// refusal is a copy of its own, so two admissions that share a failure are told apart.
 /// </summary>
 internal static class AdmissionRefusals
@@ -109,12 +115,12 @@ internal static class AdmissionRefusals
 
     private static readonly ConditionalWeakTable<Failure, Mark> Marks = [];
 
-    /// <summary>A copy of <paramref name="refusal"/>, marked as an admission's, by <paramref name="name"/> when Bead's own.</summary>
-    public static Failure Marked(Failure refusal, string? name)
+    /// <summary>A copy of <paramref name="refusal"/>, marked as an admission's by <paramref name="mark"/>.</summary>
+    public static Failure Marked(Failure refusal, Mark mark)
     {
         var copy = refusal with { };
 
-        Marks.AddOrUpdate(copy, new Mark(name));
+        Marks.AddOrUpdate(copy, mark);
 
         return copy;
     }
@@ -125,6 +131,13 @@ internal static class AdmissionRefusals
         return Marks.TryGetValue(refusal, out var mark) ? mark : null;
     }
 
-    /// <summary>An admission's refusal: the name of Bead's admission that made it, none for the application's.</summary>
-    internal sealed record Mark(string? Name);
+    /// <summary>What an admission's refusal is told by: neither for an admission given by hand.</summary>
+    internal sealed record Mark
+    {
+        /// <summary>The name of Bead's own admission that made it.</summary>
+        public string? Name { get; init; }
+
+        /// <summary>The name its procedure's contract gives the hook that made it.</summary>
+        public string? Hook { get; init; }
+    }
 }

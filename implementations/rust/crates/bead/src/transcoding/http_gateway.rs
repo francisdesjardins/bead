@@ -1250,8 +1250,7 @@ impl Inner {
         };
 
         if body.len() <= SLICE_BYTES {
-            drop(outlet.write(body));
-            outlet.end();
+            outlet.end_with(body);
 
             return;
         }
@@ -1260,16 +1259,15 @@ impl Inner {
         drop(platform::spawn(&self.runtime, async move {
             let mut rest = body;
 
-            while !rest.is_empty() {
-                let length = rest.len().min(SLICE_BYTES);
-                let slice = rest.split_to(length);
-
-                if !outlet.write(slice).await {
+            while rest.len() > SLICE_BYTES {
+                if !outlet.write(rest.split_to(SLICE_BYTES)).await {
                     return;
                 }
             }
 
-            outlet.end();
+            // ! ended with its last slice, not once that one is taken: a stop between the two would cut
+            // an answer hyper holds whole
+            outlet.end_with(rest);
         }));
     }
 
@@ -2298,11 +2296,29 @@ impl Inner {
         peer: SocketAddr,
     ) -> Answered {
         let answered = self.exchange(request, (Some(peer), Some(Arc::clone(&flow))));
+        let runtime = self.runtime.clone();
 
         Box::pin(async move {
             match answered.await {
                 Answer::Head { head, body } => {
-                    let given = AnswerBody::given(Box::pin(OwnBody(body)));
+                    let feeding = body.feeding();
+                    // ! lost at a window of 0, its body is held by hyper as long as its client likes:
+                    // what its response holds, its place and its Bead connection, goes at its loss. Told
+                    // from a turn of its own, as its loss may be told under a stream's lock
+                    let given = AnswerBody::given(Box::pin(OwnBody(body))).telling(Box::new(
+                        move |is_whole| {
+                            if is_whole {
+                                return;
+                            }
+
+                            drop(platform::spawn(&runtime, async move {
+                                if let Some(shared) = feeding.and_then(|feeding| feeding.upgrade())
+                                {
+                                    shared.gone();
+                                }
+                            }));
+                        },
+                    ));
                     let mut response = Response::new(given);
 
                     *response.status_mut() = ::http::StatusCode::from_u16(head.status)
