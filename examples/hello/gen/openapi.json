@@ -97,26 +97,6 @@
         ],
         "description": "PAYLOAD_INVALID: the request its message's rules refused, each violation an error (decision 0035)."
       },
-      "hello.v1.AskNameRequest": {
-        "additionalProperties": false,
-        "description": "hello.v1.AskNameRequest. Bead's mapping reads each field by its proto name too.",
-        "properties": {
-          "question": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "hello.v1.AskNameResponse": {
-        "additionalProperties": false,
-        "description": "hello.v1.AskNameResponse. Bead's mapping reads each field by its proto name too.",
-        "properties": {
-          "name": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
       "hello.v1.CountDownRequest": {
         "additionalProperties": false,
         "description": "hello.v1.CountDownRequest. Bead's mapping reads each field by its proto name too.",

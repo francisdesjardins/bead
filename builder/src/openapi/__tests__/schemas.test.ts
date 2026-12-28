@@ -277,3 +277,42 @@ test("requires each field of LEGACY_REQUIRED presence in its message's schema, b
   expect(spec['bead.transcoding.v1.NeedsUpdate']?.required).toEqual(['updateMask']);
   expect(spec['bead.transcoding.v1.Requiring']?.required).toBeUndefined();
 });
+
+// transcoding 11.9: what a schema leaves out is said, whatever its field's comment
+test("a commented field keeps its form's words behind its own: a range, an instant and an Any's type", () => {
+  const types: readonly (readonly [IFieldEntry['type'], RegExp])[] = [
+    [{ scalar: 'int64' }, /range is refused/u],
+    [{ wrapper: 'uint64' }, /range is refused/u],
+    [{ message: 'google.protobuf.Timestamp' }, /An instant outside/u],
+    [{ message: 'google.protobuf.Duration' }, /seconds is refused/u],
+    [{ message: 'google.protobuf.Any' }, /which this document may not describe/u],
+  ];
+
+  for (const [type, words] of types) {
+    const field: IFieldEntry = {
+      fieldNumber: 1,
+      fieldName: 'at',
+      jsonName: 'at',
+      presence: 'implicit',
+      type,
+    };
+    const plain = fieldSchemaOf(field)['description'];
+
+    expect(plain, JSON.stringify(type)).toMatch(words);
+    expect(fieldSchemaOf({ ...field, description: 'What it holds.' })['description']).toBe(
+      `What it holds.\n\n${String(plain)}`
+    );
+  }
+
+  // * a form of no words of its own takes the comment alone
+  expect(
+    fieldSchemaOf({
+      fieldNumber: 1,
+      fieldName: 'at',
+      jsonName: 'at',
+      presence: 'implicit',
+      type: { scalar: 'string' },
+      description: 'What it holds.',
+    })
+  ).toEqual({ type: 'string', description: 'What it holds.' });
+});

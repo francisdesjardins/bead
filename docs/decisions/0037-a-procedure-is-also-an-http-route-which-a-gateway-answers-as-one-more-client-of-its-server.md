@@ -253,9 +253,10 @@ tells it from one that kept it.
   since one lives as long as its reader.
 - **The document** (11): OpenAPI 3.1.1, one a blueprint, or one of the procedures an output's
   `gateway` selects, written once by the builder in the blueprint's own form and embedded byte for
-  byte in an output with `gateway`, served at
-  `/openapi.json`; each schema the one form Bead writes, a `pattern` beside each `format` the base
-  dialect only annotates, and what no schema carries said in its description. Each operation says what
+  byte in an output with `gateway`, served at `/openapi.json`. Its services are those that have a
+  route, and its schemas those its operations reach and no other; each schema the one form Bead writes,
+  a `pattern` beside each `format` the base dialect only annotates, and what no schema carries said in
+  its description. Each operation says what
   its admission can answer: a 401 with its `WWW-Authenticate` everywhere, since a credential that does
   not hold is refused whatever the admission, and a 403 where a hook is asked. Its credential is
   required where `session` is, and optional elsewhere. What a resolver refuses besides is a `Problem`
