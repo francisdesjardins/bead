@@ -431,21 +431,28 @@ jobs:
       - run: dotnet build -c Release tools/Bead.Benchmarks
       # the tests under coverage, one cobertura report per test project, then what they ran held to
       # the C# side's floor in tools/coverage-floors.json, the report in the run's summary; the
-      # interop's fixture against the Rust server left to the interop-rust job
+      # interop's fixture against the Rust server left to the interop-rust job. A project in which no
+      # test ends for five minutes is stopped, with a dump and the tests it was running
       - run: >-
           dotnet test --solution Bead.slnx --coverage --coverage-output-format cobertura
           --results-directory TestResults/coverage --filter-not-trait "server=Rust"
+          --hangdump --hangdump-type Mini --hangdump-timeout 5m
+      - name: The tests a stopped project was running
+        if: ${{ failure() }}
+        run: find TestResults/coverage -name '*_hang.log' -print -exec cat {} +
       - name: Coverage, held to its floor
         run: >-
           node ../../tools/coverage-report.mjs TestResults/coverage/*.cobertura.xml
           --under implementations/dotnet/src --floor csharp --summary "$GITHUB_STEP_SUMMARY"
-      # each test project's cobertura report, kept with the run where it failed, the floor among it: a
-      # green run's figures are its summary's
+      # each test project's cobertura report and a stopped one's dump, kept with the run where it
+      # failed, the floor among it: a green run's figures are its summary's
       - if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-csharp
-          path: implementations/dotnet/TestResults/coverage/*.cobertura.xml
+          path: |
+            implementations/dotnet/TestResults/coverage/*.cobertura.xml
+            implementations/dotnet/TestResults/coverage/*.dmp
           retention-days: 14
       - run: $YARN test:interop --grep-invert "the Rust server"
         working-directory: implementations/typescript
