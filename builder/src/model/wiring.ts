@@ -100,9 +100,14 @@ export const wiringModelOf = (cut: ICut, wiring: IWiringCut): IWiringModel => {
 
   return {
     ...plan,
-    services: cut.blueprint.services.map((service) => {
-      return serviceModelOf(service, sides);
-    }),
+    // * the services of its sides alone: the application makes the client of any other
+    services: cut.blueprint.services
+      .map((service) => {
+        return serviceModelOf(service, sides);
+      })
+      .filter(({ server, client }) => {
+        return server !== undefined || client !== undefined;
+      }),
     serving,
     calling,
     listening: plan.sockets.length > 0 || plan.gateway,

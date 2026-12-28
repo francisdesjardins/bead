@@ -317,7 +317,10 @@ clean: true
   the image, and for a copy or a subtree as for a submodule.
 - **A transport's `kind`** is `websocket`, `http`, `mqtt` or `amqp`. It is optional, and required
   on an output with `wiring` (`WIRING_KIND_MISSING`). A server's entry reads `{ procedures, kind }`.
-- **`client.transports`** maps each key to `{ kind }` alone.
+- **`client.transports`** maps each key to `{ kind }` alone. Beside a wired `server`, `transports: {}`
+  gives the client and its messages in the output, and leaves the wiring without it: the application
+  makes it, as one that finds its peers' names as it runs does. A client that names no `transports`
+  there is refused (`WIRING_KIND_MISSING`).
 - **`wiring: {}`** is allowed on each output of a file, and beadc writes a wiring for each that has it.
   Under it, two server keys of `websocket`, or two of `http`, are refused
   (`WIRING_KIND_TWICE`): one join takes one transport of a type (spec 15.14). Several keys of

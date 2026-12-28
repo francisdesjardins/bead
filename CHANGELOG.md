@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `client: { transports: {} }`, beside a wired `server` in `beadc.yaml`, writes the client and its messages and
+  leaves the wiring without it, for an application that makes that client itself. It took a second output of
+  its own, whose messages the first no longer writes.
 - The wiring beadc writes takes `report`, one function that hears each report of its server, its gateway, its
   clients and its brokers' client participants, once each, as a record: the report on one line, the part it
   comes from, and the error, the connection or the refusal. The mains `beadc init` writes give it in place of a
@@ -190,6 +193,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** with `messages: generate`, an output of `beadc.yaml` whose `server`, `client` and
   `gateway` each name their `procedures` writes only the protobuf types those procedures reach, and
   the contract's extensions of them. An application that uses another type loses it from that output,
+  and so does a second output of `messages: external` that took its types from that one,
   and an output of `procedures: []` alone writes no message. The whole message files stay where a side
   names no `procedures`, and where the procedures reach a protobuf `Any`. Without `clean: true`, the
   other message files that 0.21.0 wrote stay in the output's folder and beadc does not name them. None of

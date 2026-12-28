@@ -340,7 +340,10 @@ export const cutOf = (blueprint: IBlueprint, sides: ISides): ICut => {
       ? {
           wiring: {
             ...(sides.server === undefined ? {} : { server: wiredOf(sides.server.transports) }),
-            ...(sides.client === undefined ? {} : { client: wiredOf(sides.client.transports) }),
+            // a client of no transport is the application's to make
+            ...(sides.client?.transports?.length === 0 || sides.client === undefined
+              ? {}
+              : { client: wiredOf(sides.client.transports) }),
             ...(sides.gateway !== undefined && sides.server !== undefined ? { gateway: true } : {}),
           },
         }

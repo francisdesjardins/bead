@@ -31,14 +31,23 @@ const sidesOf = (model: IWiringModel): string[] => {
   });
 };
 
-test('a wiring holds every service of its output, each side only where it makes one', () => {
+test('a wiring holds each service of a side it makes, that side alone', () => {
   const both = modelOf({
     server: { procedures: [{ include: ['Shop/*'] }], transports: [] },
-    client: { transports: [] },
+    client: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
   });
 
   expect(sidesOf(both)).toEqual(['Shop server client', 'Auth client']);
   expect([both.serving, both.calling]).toEqual([true, true]);
+
+  // * a client of no transport is the application's to make: neither it nor a service of its own is held
+  const outside = modelOf({
+    server: { procedures: [{ include: ['Shop/*'] }], transports: [] },
+    client: { transports: [] },
+  });
+
+  expect(sidesOf(outside)).toEqual(['Shop server']);
+  expect([outside.serving, outside.calling]).toEqual([true, false]);
 
   const server = modelOf({ server: { transports: [] } });
 
@@ -48,7 +57,7 @@ test('a wiring holds every service of its output, each side only where it makes 
   // * an output that names neither side holds both classes, which its wiring makes none of
   const neither = modelOf({});
 
-  expect(sidesOf(neither)).toEqual(['Shop', 'Auth']);
+  expect(sidesOf(neither)).toEqual([]);
   expect([neither.serving, neither.calling]).toEqual([false, false]);
 });
 

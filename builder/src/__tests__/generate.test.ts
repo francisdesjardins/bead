@@ -1716,6 +1716,49 @@ test("a Rust output that generates its messages writes Buffa's under messages/, 
   ]);
 });
 
+test('a client with no transport is written beside a wiring that does not make it, in each language', () => {
+  const wired = (language: string, client: readonly string[]): string[] => {
+    return [
+      `  - language: ${language}`,
+      `    out: gen/${language}`,
+      ...(language === 'csharp' ? ['    namespace: Shop.V1'] : []),
+      '    server:',
+      '      procedures: { include: [Shop/placeOrder] }',
+      '      transports:',
+      '        webSocket: { kind: websocket }',
+      ...client,
+      '    wiring: {}',
+    ];
+  };
+  const client = [
+    '    client:',
+    '      procedures: { include: [Shop/refreshCatalogue, Auth/signUp] }',
+    '      transports: {}',
+  ];
+
+  for (const [language, wiring, service, made] of [
+    ['typescript', 'bead_wiring.ts', 'shop_bead.ts', 'class ShopClient '],
+    ['csharp', 'BeadWiring.cs', 'ShopBead.cs', 'class ShopClient'],
+    ['rust', 'bead_wiring.rs', 'services/__buffa.rs', 'struct ShopClient'],
+  ] as const) {
+    // * each project is written in the test's one folder: read before the next
+    const written = [[], client].map((lines) => {
+      const folder = subsetsProject(wired(language, lines));
+
+      generate(folder);
+
+      return {
+        wiring: textOf(folder, `gen/${language}/${wiring}`),
+        service: textOf(folder, `gen/${language}/${service}`),
+      };
+    });
+
+    expect(written[1]?.wiring).toBe(written[0]?.wiring);
+    expect(written[0]?.service).not.toContain(made);
+    expect(written[1]?.service).toContain(made);
+  }
+});
+
 test('an output with wiring writes it beside the procedures served, and clean takes it out once wiring is gone', () => {
   const wired = (language: string, out: string): string[] => {
     return [
