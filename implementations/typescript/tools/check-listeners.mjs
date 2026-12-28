@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ── Every listener, on an event its emitter names ────────────────────────────
 // Reads each call that adds or takes off a listener, in every file `tsconfig.json` holds, through
-// TypeScript 7's checker (its `unstable/sync` API, at the version the lockfile pins). A library's
+// TypeScript 7's checker (its `sync` API, at the version the lockfile pins). A library's
 // types often end their named events by one overload of any string: a name misspelled takes it, and
 // compiles, and its listener is never called. A call whose event is typed as any name is refused,
 // and `src/runtime/listened.ts` types an emitter by the events it tells.
@@ -28,8 +28,8 @@ const require = createRequire(join(ROOT, 'package.json'));
 const moduleOf = (specifier) => {
   return import(pathToFileURL(require.resolve(specifier)).href);
 };
-const { API } = await moduleOf('typescript-7/unstable/sync');
-const is = await moduleOf('typescript-7/unstable/ast/is');
+const { API } = await moduleOf('typescript-7/sync');
+const is = await moduleOf('typescript-7/ast/is');
 
 /** The methods that take an event's name, then its listener. */
 const LISTENING = new Set([
@@ -105,7 +105,7 @@ function markedLines(text) {
 
 const isCases = process.argv.includes('--cases');
 const project = new API({ cwd: ROOT })
-  .updateSnapshot({ openProject: join(ROOT, isCases ? CASES_PROJECT : 'tsconfig.json') })
+  .createSnapshot({ openProjects: [join(ROOT, isCases ? CASES_PROJECT : 'tsconfig.json')] })
   .getProjects()[0];
 const { checker, program } = project;
 
