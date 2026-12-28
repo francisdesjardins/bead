@@ -55,6 +55,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** a connect over HTTP or WebSocket and a gateway caller refuse port 0, as a
   broker's URL does (spec 15.15, transcoding 12.2). Give a custom `fetch` or handler a port in
   the same range. In memory, 0 is still a port.
+- `examples/hello` shows an rpc that a program leaves out. Its contract gains `listGreeted`, which
+  `beadc.yaml` excludes from each server, client and gateway, so its messages are not generated.
 - `beadc init` writes a TypeScript project that takes Bead by its release's address: `npm install`
   is the whole step, in a clone, a CI job or an image as well. The project's `.npmrc` holds
   `allow-remote=root`, which npm 12 asks for. A project written before keeps its `file:` dependency

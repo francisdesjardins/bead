@@ -90,6 +90,37 @@
       {
         "fields": [
           {
+            "fieldName": "limit",
+            "fieldNumber": 1,
+            "jsonName": "limit",
+            "presence": "implicit",
+            "type": {
+              "scalar": "int32"
+            }
+          }
+        ],
+        "file": "hello/v1/hello.proto",
+        "fullName": "hello.v1.ListGreetedRequest"
+      },
+      {
+        "fields": [
+          {
+            "fieldName": "names",
+            "fieldNumber": 1,
+            "jsonName": "names",
+            "label": "repeated",
+            "presence": "implicit",
+            "type": {
+              "scalar": "string"
+            }
+          }
+        ],
+        "file": "hello/v1/hello.proto",
+        "fullName": "hello.v1.ListGreetedResponse"
+      },
+      {
+        "fields": [
+          {
             "fieldName": "name",
             "fieldNumber": 1,
             "jsonName": "name",
@@ -207,6 +238,22 @@
             "encoding": "proto",
             "message": "hello.v1.AskNameResponse"
           }
+        },
+        {
+          "admission": "none",
+          "description": "Lists the names greeted, for an administrator's program. beadc.yaml leaves it out of every output, so the code of the three languages holds neither it nor its messages.",
+          "failures": [],
+          "procedureId": 4,
+          "procedureKind": "request",
+          "procedureName": "listGreeted",
+          "request": {
+            "encoding": "proto",
+            "message": "hello.v1.ListGreetedRequest"
+          },
+          "result": {
+            "encoding": "proto",
+            "message": "hello.v1.ListGreetedResponse"
+          }
         }
       ],
       "proto": {
@@ -225,7 +272,7 @@
       },
       "serviceId": 1,
       "serviceName": "Hello",
-      "serviceRevision": 2
+      "serviceRevision": 3
     }
   ],
   "specVersion": "0.24.0"
