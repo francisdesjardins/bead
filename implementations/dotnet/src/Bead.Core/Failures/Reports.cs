@@ -4,7 +4,7 @@ namespace Bead;
 /// What a part of a program reports. <see cref="Line"/> is the whole of it, for a console; the other
 /// members are what a structured log takes apart.
 /// </summary>
-public sealed record Report
+public sealed record PartReport
 {
     /// <summary>
     /// The report on one line, as <see cref="ErrorLine.Of"/> writes one: after the connection's handle
@@ -30,7 +30,8 @@ public sealed record Report
 /// Gives one function what a program's parts report, a record each (decision 0058), the TypeScript
 /// side's <c>reporterOf</c> and <c>attachReporter</c>. The function is a listener as any other: called,
 /// never waited for, so an <c>async</c> lambda given for one is <c>async void</c>, and an exception it
-/// lets out ends the process.
+/// lets out ends the process. Several parts may call it at once, each from its own thread. Of several
+/// functions joined in one delegate, each is called whatever the others throw.
 /// </summary>
 public static class Reporter
 {
@@ -40,14 +41,14 @@ public static class Reporter
     /// participant's. What <paramref name="report"/> throws is dropped, as what any listener of
     /// <c>Error</c> throws is (spec 9.0, 15.1).
     /// </summary>
-    public static Action<Exception> Of(string part, Action<Report> report)
+    public static Action<Exception> Of(string part, Action<PartReport> report)
     {
         ArgumentNullException.ThrowIfNull(part);
         ArgumentNullException.ThrowIfNull(report);
 
         return (reason) =>
         {
-            report(new Report { Line = $"{part}: {ErrorLine.Of(reason)}", Part = part, Error = reason });
+            ListenerGuard.TellError(report, new PartReport { Line = $"{part}: {ErrorLine.Of(reason)}", Part = part, Error = reason });
         };
     }
 
@@ -57,14 +58,14 @@ public static class Reporter
     /// throws on a refusal comes back to it once, as an error of no connection, as what any listener of
     /// <see cref="IServerTransport.Refusal"/> throws does (spec 15.1).
     /// </summary>
-    public static void Attach(IBeadServer server, Action<Report> report)
+    public static void Attach(IBeadServer server, Action<PartReport> report)
     {
         ArgumentNullException.ThrowIfNull(server);
         ArgumentNullException.ThrowIfNull(report);
 
         void OnError(Exception reason, string? connectionHandle)
         {
-            report(new Report
+            ListenerGuard.TellError(report, new PartReport
             {
                 Line = $"{connectionHandle ?? "no connection"}: {ErrorLine.Of(reason)}",
                 Part = "server",
@@ -75,9 +76,14 @@ public static class Reporter
 
         server.Router.Error += OnError;
         server.Transport.Error += OnError;
-        server.Transport.Refusal += (refusal) =>
+
+        // ! a listener each: the transport tells the functions after one that throws, and reports its throw
+        foreach (var each in Delegate.EnumerateInvocationList(report))
         {
-            report(new Report { Line = $"refused {refusal.Status} {refusal.Reason}", Part = "server", Refusal = refusal });
-        };
+            server.Transport.Refusal += (refusal) =>
+            {
+                each(new PartReport { Line = $"refused {refusal.Status} {refusal.Reason}", Part = "server", Refusal = refusal });
+            };
+        }
     }
 }

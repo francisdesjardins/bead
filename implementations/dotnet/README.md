@@ -393,7 +393,7 @@ message.
 A log that puts the line in a quoted or a JSON field encodes it as it does any text, since a `"` in it is left as
 it is.
 
-`Reporter.Attach(server, report)` gives one function what a server's router and its transport report, a `Report`
+`Reporter.Attach(server, report)` gives one function what a server's router and its transport report, a `PartReport`
 each: its `Line`, and the error, the connection or the refusal it comes from. `Reporter.Of("client", report)` is a
 listener of `Error` that gives it what a client's router or its transport reports.
 

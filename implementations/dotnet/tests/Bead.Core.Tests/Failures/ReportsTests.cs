@@ -13,7 +13,7 @@ public sealed class ReportsTests
     {
         var cancelled = TestContext.Current.CancellationToken;
         var scheduler = new SerialScheduler();
-        var told = new List<Report>();
+        var told = new List<PartReport>();
         var handles = new List<string>();
         var thrown = new InvalidOperationException("one line\nand another");
         var transport = new MemoryTransportServer(new MemoryTransportServerOptions { Scheduler = scheduler });
@@ -37,8 +37,8 @@ public sealed class ReportsTests
 
         Assert.Equal(
             [
-                new Report { Line = handle + ": one line\\nand another", Part = "server", Error = thrown, ConnectionHandle = handle },
-                new Report { Line = "gateway: one line\\nand another", Part = "gateway", Error = thrown },
+                new PartReport { Line = handle + ": one line\\nand another", Part = "server", Error = thrown, ConnectionHandle = handle },
+                new PartReport { Line = "gateway: one line\\nand another", Part = "gateway", Error = thrown },
             ],
             told);
     }
@@ -49,7 +49,7 @@ public sealed class ReportsTests
     {
         await using var pair = await BrokerPair.Of();
         var peer = pair.Broker.Adapter(new MemoryBrokerAdapterOptions { Id = "peer" });
-        var told = new ConcurrentQueue<Report>();
+        var told = new ConcurrentQueue<PartReport>();
         await using var server = new Server<object>(pair.Server);
 
         Reporter.Attach(server, told.Enqueue);
@@ -67,5 +67,80 @@ public sealed class ReportsTests
         var report = Assert.Single(told);
 
         Assert.Equal(("no connection: a message to the inbox of server is no parcel: 1 byte, under a parcel's 28", "server"), (report.Line, report.Part));
+    }
+
+    // spec 15.21
+    [Fact]
+    public async Task Hears_through_its_servers_transport_disposed_first_the_reconnection_a_brokers_participants_stop_ends()
+    {
+        var broker = new MemoryBroker();
+        var adapter = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
+        var participant = new BrokerParticipant(adapter, new BrokerParticipantOptions
+        {
+            Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.FromMinutes(1)) },
+        });
+        var transport = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var server = new Server<object>(transport);
+        var told = new ConcurrentQueue<string>();
+
+        Reporter.Attach(server, (report) =>
+        {
+            told.Enqueue(report.Line);
+        });
+        await transport.Start();
+        // * its link lost, each attempt refused until its stop
+        await adapter.LoseThenStart();
+        await server.DisposeAsync();
+        Assert.Empty(told);
+        await participant.DisposeAsync();
+
+        Assert.Equal(["no connection: the link of ada went down, and its reconnection ended: the reconnection was cancelled"], told);
+    }
+
+    // spec 9.0, 15.1: a delegate of several functions is several listeners
+    [Fact]
+    public async Task Calls_each_function_joined_in_one_report_whatever_another_throws()
+    {
+        var cancelled = TestContext.Current.CancellationToken;
+        var told = new ConcurrentQueue<string>();
+        var opened = new ConcurrentQueue<string>();
+        var broker = new MemoryBroker();
+        await using var participant = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        await using var peer = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "peer" }));
+        var transport = participant.Server(new BrokerTransportServerOptions { Names = ["interop"], MaximumConnections = 1 });
+        await using var server = new Server<object>(transport);
+        Action<PartReport> report = (_) =>
+        {
+            throw new InvalidOperationException("the first function throws");
+        };
+
+        report += (each) =>
+        {
+            told.Enqueue(each.Line);
+        };
+        Reporter.Of("gateway", report)(new InvalidOperationException("an error"));
+        Reporter.Attach(server, report);
+        transport.Connection += opened.Enqueue;
+        await transport.Start();
+        await peer.Client().Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = cancelled });
+        await BrokerPair.Until(
+            () =>
+            {
+                return !opened.IsEmpty;
+            },
+            "its one place taken");
+        await Assert.ThrowsAnyAsync<Exception>(async () =>
+        {
+            await peer.Client().Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = cancelled });
+        });
+        await BrokerPair.Until(
+            () =>
+            {
+                return told.Count >= 3;
+            },
+            "its refusal told");
+
+        // * a refusal's own throw, told both functions as an error, then the refusal told the second
+        Assert.Equal(["gateway: an error", "no connection: the first function throws", "refused 503 busy"], told);
     }
 }
