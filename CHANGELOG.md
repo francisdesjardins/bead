@@ -222,6 +222,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that session for good.
 - On the TypeScript side, an HTTP/2 session in clear, a gateway's among them, whose client reads
   nothing more ends as one under TLS does. Its socket stayed open until its client went.
+- On the C# side, a connection whose session opens while its message is still being taken stays open past
+  the server's own `ConnectionInactivityTimeout`. A loaded server could close it there, with its calls,
+  though its session was live.
 
 ## [0.21.0] - 2026-12-27
 

@@ -551,6 +551,31 @@ public sealed class ServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Keeps_a_connection_whose_session_is_stored_as_its_message_is_taken_past_the_server_s_own_timeout()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, errors) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence, Intake = One });
+
+        transport.Open(Handle);
+        await Settle();
+
+        // as a turn of the router's does on its own thread, once the message was found to come in no session
+        transport.Pausing = () =>
+        {
+            transport.Pausing = null;
+            server.Sessions.Set(server.Sessions.Create(Handle));
+        };
+        transport.Deliver(Acting.RequestOf(1), Handle);
+        await Settle();
+        await Advance(Silence);
+        await Settle();
+
+        Assert.NotNull(server.Sessions.Get(Handle));
+        Assert.Empty(transport.Closed);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
     public async Task Ignores_listens_outside_a_connection_and_unmatched_endings_without_changing_its_inactivity_deadline()
     {
         const string second = "type=WS;ip=127.0.0.1;port=50002;ordinal=2";

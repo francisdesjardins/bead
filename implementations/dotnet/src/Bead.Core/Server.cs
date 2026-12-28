@@ -701,7 +701,9 @@ public sealed class Server<TData> : IBeadServer<TData>
     {
         lock (_gate)
         {
-            if (_disposed is not null)
+            // ! a turn may have stored a session since this thread found none: its timers bound the
+            // connection, and nothing would stop one armed here
+            if (_disposed is not null || Sessions.Get(connectionHandle) is not null)
             {
                 return;
             }
