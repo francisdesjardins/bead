@@ -169,7 +169,7 @@ impl fmt::Debug for HttpCaller {
 }
 
 // whether what follows a host is its port, or nothing: a `:` alone is the scheme's port, and any
-// other text is a whole number of 0 to 65,535, its leading zeros aside (RFC 3986 §3.2.3)
+// other text is a whole number from 1 to 65,535, its leading zeros aside (RFC 3986 §3.2.3)
 fn is_port(after: &str) -> bool {
     let Some(digits) = after.strip_prefix(':') else {
         return after.is_empty();
@@ -177,7 +177,7 @@ fn is_port(after: &str) -> bool {
     let number = digits.trim_start_matches('0');
 
     digits.bytes().all(|byte| byte.is_ascii_digit())
-        && (number.is_empty() || number.parse::<u16>().is_ok())
+        && (digits.is_empty() || number.parse::<u16>().is_ok())
 }
 
 // an authority, its host read as the URL Standard's host parser reads it and its port as given:

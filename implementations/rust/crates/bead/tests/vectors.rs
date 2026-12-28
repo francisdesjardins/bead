@@ -456,23 +456,20 @@ fn connect_target_refusals() -> Result<Vec<Trial>, String> {
             Trial::test(
                 format!("refuses the connect target {}", vector.name),
                 move || {
-                    // * a u16 holds no port to refuse: each such entry is a row's
-                    hold(vector.refused == "host", || {
-                        format!("refused for its {}", vector.refused)
-                    })?;
-
                     let refused = connect_target_of(&vector.host, port_of(&vector.port)?);
-                    let Err(bead::TransportError::Connect(error)) = &refused else {
-                        return Err(format!("{refused:?}").into());
+                    let matches = match (vector.refused.as_str(), &refused) {
+                        ("host", Err(bead::TransportError::Connect(error))) => {
+                            error.message() == "the host given is no host name a client dials"
+                                && std::error::Error::source(error).is_none()
+                        }
+                        ("port", Err(bead::TransportError::Refused(error))) => {
+                            error.to_string()
+                                == "a connect's port is a whole number from 1 to 65535, not 0"
+                        }
+                        _ => false,
                     };
-
-                    // * the words name nothing of the host, and no reading of it is their cause
-                    hold(
-                        error.message() == "the host given is no host name a client dials",
-                        || format!("said {:?}", error.message()),
-                    )?;
-                    hold(std::error::Error::source(error).is_none(), || {
-                        "caused".to_owned()
+                    hold(matches, || {
+                        format!("refused for its {}: {refused:?}", vector.refused)
                     })
                 },
             )

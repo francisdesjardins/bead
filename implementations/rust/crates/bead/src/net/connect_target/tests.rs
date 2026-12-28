@@ -1,5 +1,3 @@
-use std::error::Error as _;
-
 use super::*;
 use crate::testing::{is_excused, vectors};
 
@@ -63,15 +61,18 @@ fn the_connect_target_refusals() {
         .into_iter()
         .filter(|vector| !is_excused(vector.differs.as_deref().unwrap_or_default()))
     {
-        assert_eq!(vector.refused, "host", "{}: a port's refusal", vector.name);
-
         let refused = connect_target_of(&vector.host, port_of(&vector.name, &vector.port));
 
-        assert!(
-            matches!(&refused, Err(TransportError::Connect(error)) if error.message() == NO_HOST && error.source().is_none()),
-            "{}: {refused:?}",
-            vector.name
-        );
+        let matches = match (vector.refused.as_str(), &refused) {
+            ("host", Err(TransportError::Connect(error))) => {
+                error.message() == NO_HOST && std::error::Error::source(error).is_none()
+            }
+            ("port", Err(TransportError::Refused(error))) => {
+                error.to_string() == "a connect's port is a whole number from 1 to 65535, not 0"
+            }
+            _ => false,
+        };
+        assert!(matches, "{}: {refused:?}", vector.name);
     }
 }
 
@@ -83,6 +84,17 @@ fn reads_a_name_that_breaks_the_bidi_rule_off_the_loopback_as_its_platform_does(
 
         assert!(
             matches!(&refused, Err(TransportError::Connect(error)) if error.message() == NO_HOST),
+            "{host}: {refused:?}"
+        );
+    }
+}
+
+#[test]
+fn refuses_a_port_outside_1_to_65_535_or_not_a_whole_number_in_the_port_s_words() {
+    for host in ["localhost", "x y"] {
+        let refused = connect_target_of(host, 0);
+        assert!(
+            matches!(&refused, Err(TransportError::Refused(error)) if error.to_string() == "a connect's port is a whole number from 1 to 65535, not 0"),
             "{host}: {refused:?}"
         );
     }

@@ -662,10 +662,16 @@ async fn refuses_each_connect_target_refusal_of_the_vectors_before_anything_move
         }))
         .await;
 
-        assert!(
-            matches!(&refused, Err(TransportError::Connect(error)) if error.message() == NO_HOST && Error::source(error).is_none()),
-            "{name}: {refused:?}"
-        );
+        let matches = match (vector.refused.as_str(), &refused) {
+            ("host", Err(TransportError::Connect(error))) => {
+                error.message() == NO_HOST && Error::source(error).is_none()
+            }
+            ("port", Err(TransportError::Refused(error))) => {
+                error.to_string() == "a connect's port is a whole number from 1 to 65535, not 0"
+            }
+            _ => false,
+        };
+        assert!(matches, "{}: {refused:?}", name);
         assert!(
             is_state(&client, ReadyState::Uninitialized),
             "{name}: as it was"
@@ -746,7 +752,7 @@ async fn refuses_a_list_of_subprotocols_that_is_not_tokens_no_two_alike_at_its_c
     }
 }
 
-// spec 15.15: a port, a u16, is none to refuse
+// spec 15.15
 #[tokio::test]
 async fn refuses_what_a_connect_is_given_in_15_15s_order_the_first_that_fails() {
     const IN_THE_CLEAR: &str = "a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback";
@@ -759,13 +765,18 @@ async fn refuses_what_a_connect_is_given_in_15_15s_order_the_first_that_fails() 
     let to = WebSocketTransportClientConnectOptions::new;
 
     for (given, words) in [
-        // its timeout before its host
+        // its timeout before its port
         (
             WebSocketTransportClientConnectOptions {
                 timeout: Some(Duration::ZERO),
-                ..to("x y", 8_080)
+                ..to("x y", 0)
             },
             out_of_bounds.as_str(),
+        ),
+        // its port before its host
+        (
+            to("x y", 0),
+            "a connect's port is a whole number from 1 to 65535, not 0",
         ),
         // its host before its path
         (
