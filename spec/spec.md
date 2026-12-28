@@ -1684,6 +1684,8 @@ of its own, an answer of another type, an exchange lost or a listen given up pas
 timeout: each one's close tells it, unclean, but for a client's own `disconnect` left unanswered,
 whose close is told as the `disconnect` asked, and for a server's peer that had closed first with
 1000, whose close is told clean (section 15.3).
+What its participant reports of its own, its reconnection ended and its link taken over among it
+(section 15.21), a server's transport over a broker tells on its `error` too, with no connection.
 A server's transport tells each refusal it judges of its own: a request it refuses as it arrives,
 in section 15.6's order, or whose body it refuses as it comes, marked in `bead-refusal`. It never
 tells the 404 that ends an exchange or a listen it had taken as their connection closes (section

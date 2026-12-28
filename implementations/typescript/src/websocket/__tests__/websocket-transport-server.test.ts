@@ -3545,35 +3545,52 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
   });
 
   test('keeps a peer whose echo waits behind a frame longer than its heartbeat, each read of that frame starting its wait again', async () => {
-    await using started = await startDated({ heartbeat: 300 });
+    const heartbeat = 300;
+    const platform = createTestClock();
+    await using started = await startDated({ [PLATFORM]: platform, heartbeat });
     const { port, server } = started;
     const connection = nextServerEvent(server, 'connection');
     const exchange = openExchange(
       { answersPings: false, host, port },
       encoder.encode(upgradeRequest())
     );
-    await connection;
+    const [{ socket }] = await connection;
     const delivered = nextServerEvent(server, 'message');
+    const answered = Promise.withResolvers<Uint8Array>();
+    socket.on('pong', (data) => {
+      answered.resolve(data);
+    });
 
     try {
+      await platform.tickAsync(heartbeat);
       const pinged = await exchange.next(2_000);
 
       expect(pinged).toEqual({ ping: expect.any(Uint8Array) as unknown });
 
-      // The echo waits behind a frame sent over four heartbeats.
+      // The echo waits behind one frame for four heartbeats. Each write reaches the
+      // heartbeat's clock before time moves again.
       const frame = frameOf({ fin: true, opcode: OPCODES.BINARY, payload: new Uint8Array(4_096) });
-      const part = Math.ceil(frame.length / 40);
+      const part = Math.ceil(frame.length / 5);
 
       for (let at = 0; at < frame.length; at += part) {
+        await platform.tickAsync((4 * heartbeat) / 5);
+        const readings = platform.readings.monotonic;
         exchange.write(frame.subarray(at, at + part));
-        await sleep(30);
-      }
-
-      if (pinged !== undefined && 'ping' in pinged) {
-        exchange.send([{ fin: true, opcode: OPCODES.PONG, payload: pinged.ping }]);
+        await expect
+          .poll(() => {
+            return platform.readings.monotonic;
+          })
+          .toBeGreaterThan(readings);
       }
 
       expect(bytesOf((await delivered)[0].data)).toBe(4_096);
+
+      if (pinged !== undefined && 'ping' in pinged) {
+        exchange.send([{ fin: true, opcode: OPCODES.PONG, payload: pinged.ping }]);
+        expect(await answered.promise).toEqual(pinged.ping);
+      }
+
+      await platform.tickAsync(heartbeat);
       expect(await exchange.next(2_000)).toEqual({ ping: expect.any(Uint8Array) as unknown });
     } finally {
       exchange.destroy();

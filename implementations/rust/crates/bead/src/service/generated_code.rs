@@ -1,7 +1,7 @@
 //! The contract between generated code and this runtime (decision 0018), a counter from 1: a
 //! generated file names the highest it needs, as a constant of its own, so a runtime too old for it
 //! fails its build, E0425 where the other sides fail with TS2724 and CS0117. The counter is one
-//! number a contract on every side, moved together: the Rust runtime holds 8, 12 and 13, and 5
+//! number a contract on every side, moved together: the Rust runtime holds 8, 12, 13 and 14, and 5
 //! where its gateway is built (decisions 0051 and 0052). It moves only when generated code needs
 //! something the runtime did not have. Before 1.0.0, an older constant goes once the code that
 //! names it no longer conforms through this runtime; from 1.0.0 it stays for the whole major. It
@@ -55,3 +55,9 @@ pub const GENERATED_CODE_SUPPORTS_VERSION_12: bool = true;
 /// [`AdmissionRule::AllOf`](crate::AdmissionRule::AllOf) with its
 /// [`ListedAdmissionRule`](crate::ListedAdmissionRule).
 pub const GENERATED_CODE_SUPPORTS_VERSION_13: bool = true;
+
+/// The runtime carries what a `bead_wiring.rs` names beyond the contract 12.
+///
+/// [`reporter_of`](crate::reporter_of) and [`attach_reporter`](crate::attach_reporter), which give
+/// the wiring's `report` what each of its parts reports (decision 0058).
+pub const GENERATED_CODE_SUPPORTS_VERSION_14: bool = true;

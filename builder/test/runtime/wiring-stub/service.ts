@@ -9,9 +9,16 @@
 export * from '../service-stub.ts';
 
 export const GENERATED_CODE_SUPPORTS_VERSION_8 = true;
+export const GENERATED_CODE_SUPPORTS_VERSION_14 = true;
 
 const nothing = (): void => {
   // the TypeScript side's to register
+};
+
+// the TypeScript side's to give a report by
+export const attachReporter = nothing;
+export const reporterOf = (): (() => void) => {
+  return nothing;
 };
 
 export const createServiceServer = (): object => {

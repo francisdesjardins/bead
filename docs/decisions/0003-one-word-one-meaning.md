@@ -83,7 +83,10 @@ settles with the first and gives its outcome
 remark](https://learn.microsoft.com/en-us/dotnet/api/system.iasyncdisposable.disposeasync) on
 `IAsyncDisposable.DisposeAsync` has a later call complete at once. Bead departs from it, as .NET's
 own `Timer.DisposeAsync` does while its callbacks run, so that whoever awaits a dispose knows that
-it ended. A server's own router, disposed on the TypeScript and C# sides by a call that awaits
+it ended. A broker's server transport is the exception, on its `error` alone: it tells its participant's
+reports after its own dispose, until the participant's settles
+([0038](0038-over-a-broker-a-connection-is-placed-once-at-its-open-named-by-both-its-ends.md)).
+A server's own router, disposed on the TypeScript and C# sides by a call that awaits
 nothing, throws on the first call alone, as
 [`IDisposable.Dispose`](https://learn.microsoft.com/en-us/dotnet/api/system.idisposable.dispose) and
 TC39's [Explicit Resource Management](https://tc39.es/proposal-explicit-resource-management/) ask. One

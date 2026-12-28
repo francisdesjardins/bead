@@ -279,7 +279,7 @@ that meets the Tenth Man:
   keeps ahead of `beadc init` and the wiring: several services in one folder; a local workspace of
   several services; a contract fetched by the wrappers from a git commit, and a contract as a
   package; a service in a page; removing a choice by init; Rust's init over AMQP 1.0, which Rust's
-  AMQP 1.0 binding brings; `main` printing each server participant's reports; the joined server
+  AMQP 1.0 binding brings; the joined server
   placing whole envelopes on a connection whose transport carries no transfer, so that an HTTP
   client and a WebSocket client at their defaults both reach one wiring past 1 MiB; a `check-init`
   row that compiles a Rust client whose keys are all brokers; and, each by a round of its own, the

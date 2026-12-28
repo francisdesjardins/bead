@@ -122,6 +122,9 @@ public sealed class BrokerParticipant : IAsyncDisposable
     // the server transports over it, by each name they serve
     private readonly Dictionary<string, BrokerTransportServer> _names = new(StringComparer.Ordinal);
     private readonly List<BrokerTransportServer> _servers = [];
+    // ! the last server transport disposed, told while none stands: what this participant's stop
+    // reports reaches its server's listeners still (spec 15.21)
+    private BrokerTransportServer? _last;
     // the peers' departures it asked, by the peer's id: the connections each counts, and whether its
     // broker holds it
     private readonly Dictionary<string, Departure> _departures = new(StringComparer.Ordinal);
@@ -630,7 +633,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
     /// A server transport over it, serving <see cref="BrokerTransportServerOptions.Names"/>; a name
     /// they give twice, or one another of its server transports has until its dispose settles, is
     /// an <see cref="ArgumentException"/> (spec 15.16). A name its broker refuses to let go is
-    /// freed by this participant's stop.
+    /// freed by this participant's stop. Its <see cref="BrokerTransportServer.Error"/> tells each
+    /// report of this participant too, after its own dispose as well.
     /// </summary>
     public BrokerTransportServer Server(BrokerTransportServerOptions options)
     {
@@ -652,6 +656,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
             }
 
             _servers.Add(server);
+            _last = null;
         }
 
         return server;
@@ -669,7 +674,11 @@ public sealed class BrokerParticipant : IAsyncDisposable
                 }
             }
 
-            _servers.Remove(server);
+            // ! a later dispose of it gives nothing back
+            if (_servers.Remove(server) && _servers.Count == 0)
+            {
+                _last = server;
+            }
         }
     }
 
@@ -1015,6 +1024,12 @@ public sealed class BrokerParticipant : IAsyncDisposable
                 await Stop();
                 _adapter.Message -= _hearMessage;
                 _adapter.Down -= _hearDown;
+
+                lock (_gate)
+                {
+                    _last = null;
+                }
+
                 record.Dispose();
                 disposing.SetResult();
             }
@@ -1859,9 +1874,10 @@ public sealed class BrokerParticipant : IAsyncDisposable
     }
 
     /// <summary>
-    /// What it ends no connection for, reported on its own and by each of its server's transports
-    /// with no handle: a message that is no parcel, or an OPEN that does not read, which it drops,
-    /// and a parcel of no connection its broker refused (spec 15.1, 15.17, 15.21).
+    /// What it ends no connection for, reported on its own and by each of its server's transports, the
+    /// last disposed while none stands, with no handle: a message that is no parcel, or an OPEN that
+    /// does not read, which it drops, and a parcel of no connection its broker refused (spec 15.1,
+    /// 15.17, 15.21).
     /// </summary>
     internal void Report(Exception reason)
     {
@@ -1869,7 +1885,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
         lock (_gate)
         {
-            servers = [.. _servers];
+            servers = _servers.Count == 0 && _last is { } last ? [last] : [.. _servers];
         }
 
         if (IsDebugging)

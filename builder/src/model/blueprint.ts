@@ -734,7 +734,8 @@ const invalidUtf8At = (bytes: Uint8Array): number => {
   return -1;
 };
 
-const compareVersions = (one: string, other: string): number => {
+/** The order of two versions, `major.minor.patch` each: under 0 where `one` is the older. */
+export const compareVersions = (one: string, other: string): number => {
   const left = one.split('.').map(Number);
   const right = other.split('.').map(Number);
 
