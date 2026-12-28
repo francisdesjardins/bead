@@ -837,7 +837,8 @@ in a target's case, are a target's own, which beadc keeps a blueprint's names fr
 12.2. Its URL is HTTP's or HTTPS's, with no user information, no query and no fragment; it may end
 in a path, a prefix under which each route resolves as [RFC 3986
 §5.2](https://www.rfc-editor.org/rfc/rfc3986#section-5.2) resolves a reference against a base
-whose path ends in `/`, on its origin.
+whose path ends in `/`, on its origin. That path is written as section 15.40 of `spec.md` writes
+one, but `%00` is sent as given, and a `/` is added where it does not end in one.
 
 12.3. It writes each request and reads each result by section 5's mapping and the encoding of
 section 5.1, as its gateway reads and writes them. Each call presents the credential its options

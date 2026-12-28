@@ -85,8 +85,9 @@ fn without_tabs_or_breaks(text: &str) -> String {
         .collect()
 }
 
-// the path `text` writes
-fn path_of(text: &str) -> String {
+/// The path `text` writes (spec 15.40), a `%00` kept as given.
+#[must_use]
+pub fn written_path_of(text: &str) -> String {
     let given = without_tabs_or_breaks(text);
     // * the path start state: a first `/` or `\` starts the path, and is read no further
     let opened = given.strip_prefix(['/', '\\']).unwrap_or(&given);
@@ -122,7 +123,7 @@ fn path_of(text: &str) -> String {
 /// held to RFC 3986 §3.3 (spec 15.40); none where that path holds `%00`, which no Bead server takes.
 #[must_use]
 pub fn pathname_of(pathname: &str) -> Option<String> {
-    let path = path_of(pathname);
+    let path = written_path_of(pathname);
 
     (!path.contains("%00")).then_some(path)
 }
@@ -141,7 +142,7 @@ pub fn broker_target_of(url: &str) -> String {
         .split_once('?')
         .map_or((rest, None), |(named, query)| (named, Some(query)));
     let path = named.find('/').and_then(|start| named.get(start..));
-    let mut target = path_of(path.unwrap_or_default());
+    let mut target = written_path_of(path.unwrap_or_default());
 
     if let Some(query) = query {
         target.push('?');

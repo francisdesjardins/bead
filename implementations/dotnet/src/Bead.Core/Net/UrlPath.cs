@@ -99,9 +99,13 @@ internal static class UrlPath
             .Replace("\r", "", StringComparison.Ordinal);
     }
 
-    // the path the text writes
-    private static string PathOf(string text)
+    // definition
+
+    /// <summary>The path <paramref name="text"/> writes (spec 15.40), a <c>%00</c> kept as given.</summary>
+    public static string WrittenOf(string text)
     {
+        ArgumentNullException.ThrowIfNull(text);
+
         var given = WithoutTabsOrBreaks(text);
         var rest = given.StartsWith('/') || given.StartsWith('\\') ? given[1..] : given;
         var segments = rest.Replace('\\', '/').Split('/');
@@ -141,8 +145,6 @@ internal static class UrlPath
         return $"/{string.Join('/', kept)}";
     }
 
-    // definition
-
     /// <summary>
     /// The path <paramref name="pathname"/> writes (spec 15.40): ASCII tabs and newlines removed, a
     /// first <c>/</c> or <c>\</c> taken as the path's start, every other <c>\</c> read as <c>/</c>,
@@ -154,7 +156,7 @@ internal static class UrlPath
     {
         ArgumentNullException.ThrowIfNull(pathname);
 
-        var written = PathOf(pathname);
+        var written = WrittenOf(pathname);
 
         // * judged on the written path: no escape's two hex digits can take the % of a %00
         return written.Contains("%00", StringComparison.Ordinal) ? null : written;
@@ -181,9 +183,39 @@ internal static class UrlPath
         var query = rest.IndexOf('?', StringComparison.Ordinal);
         var named = query < 0 ? rest : rest[..query];
         var slash = named.IndexOf('/', StringComparison.Ordinal);
-        var path = PathOf(slash < 0 ? "" : named[slash..]);
+        var path = WrittenOf(slash < 0 ? "" : named[slash..]);
 
         return query < 0 ? path : $"{path}?{EncodedOf(rest[(query + 1)..], QueryEncoded)}";
+    }
+
+    /// <summary>
+    /// What follows the authority in an absolute URL's text, its tabs and line breaks removed and its
+    /// outer C0 controls and spaces set aside, as the URL Standard's basic URL parser does.
+    /// </summary>
+    public static string RestOf(string url)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+
+        var text = WithoutTabsOrBreaks(url);
+        var start = 0;
+        var end = text.Length;
+
+        while (start < end && text[start] <= ' ')
+        {
+            start += 1;
+        }
+
+        while (end > start && text[end - 1] <= ' ')
+        {
+            end -= 1;
+        }
+
+        var given = text[start..end];
+        // ! .NET takes `http:/\h` and `http:\/h` too: the two characters past the `:` are not always `//`
+        var after = given[(given.IndexOf(':', StringComparison.Ordinal) + 3)..];
+        var opens = after.IndexOfAny(['/', '?', '#']);
+
+        return opens < 0 ? "" : after[opens..];
     }
 
     /// <summary>

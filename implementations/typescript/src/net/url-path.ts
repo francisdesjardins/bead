@@ -56,8 +56,10 @@ const writtenOf = (text: string, encoded: ReadonlySet<string>): string => {
   return written;
 };
 
-/** The path `text` writes, its tabs and line breaks removed. */
-const pathOf = (text: string): string => {
+// definition
+
+/** The path `text` writes (spec 15.40), a `%00` kept as given. */
+export const writtenPathOf = (text: string): string => {
   const removed = text.replace(TAB_OR_NEWLINE, '');
   const opened = removed.startsWith('/') || removed.startsWith('\\') ? removed.slice(1) : removed;
   const segments = opened.split(/[/\\]/u);
@@ -84,8 +86,6 @@ const pathOf = (text: string): string => {
   return `/${path.join('/')}`;
 };
 
-// definition
-
 /**
  * The path a transport's `pathname` writes (spec 15.40): what the URL Standard's `pathname` setter
  * writes for a special URL's path, held to RFC 3986 §3.3. It is ported by hand, so no engine changes
@@ -101,7 +101,7 @@ const pathOf = (text: string): string => {
  * @see https://url.spec.whatwg.org/#path-percent-encode-set
  */
 export const pathnameOf = (pathname: string): string | undefined => {
-  const written = pathOf(pathname);
+  const written = writtenPathOf(pathname);
 
   return written.includes(NUL_ESCAPE) ? undefined : written;
 };
@@ -125,7 +125,7 @@ export const brokerTargetOf = (url: string): string => {
   const query = text.indexOf('?');
   const [named, asked] = query === -1 ? [text, ''] : [text.slice(0, query), text.slice(query + 1)];
   const slash = named.indexOf('/');
-  const path = pathOf(slash === -1 ? '' : named.slice(slash));
+  const path = writtenPathOf(slash === -1 ? '' : named.slice(slash));
 
   return query === -1 ? path : `${path}?${writtenOf(asked, QUERY_ENCODED)}`;
 };

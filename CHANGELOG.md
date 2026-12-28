@@ -64,6 +64,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   escape is `%25`, and a `?` with nothing after it is kept. HiveMQ CE compares the whole target with
   its listener's path, so `ws://broker/mqtt?`, which linked there from the TypeScript side, no
   longer does: leave that `?` out. Compare the target with what your broker or its gateway signs or routes on.
+- **Breaking:** a gateway's caller writes the path of its base URL in RFC 3986's grammar on every
+  side (transcoding 12.2): `|`, `[`, `]` and a `%` that opens no escape are percent-encoded, and
+  every final slash is kept. On the C# side `%41` is kept, where it was sent as `A`, and a base that
+  ends in `//`, which it read as one slash, now calls `//api/…`, which a Bead gateway answers 404:
+  drop the second slash. On the Rust side `%2e` is resolved, and a
+  character past ASCII is percent-encoded.
 - **Breaking:** a call that opens a subscription, answered once its connection's session
   ended, gets its answer and then the failure `SESSION_REQUIRED` that ends the subscription
   (spec 13.6).

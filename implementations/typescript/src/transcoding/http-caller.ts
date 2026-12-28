@@ -14,6 +14,7 @@ import { PLATFORM_CLOCK } from '../runtime/clock';
 import { createUndiciDialer, loopbackFailureOf } from '../net/loopbacks';
 import { isHostName, isLoopbackUrl, isSecureUrl } from '../net/security';
 import { isNode } from '../net/tls';
+import { writtenPathOf } from '../net/url-path';
 import { base64Of, createJsonForm } from './json-form';
 import type { HttpPayload, IHttpRouteInit } from './routes';
 
@@ -437,7 +438,8 @@ export const createHTTPCaller = (
     }
 
     const base = new URL(url);
-    base.pathname = `${base.pathname.replace(/\/$/u, '')}/`;
+    const path = writtenPathOf(base.pathname);
+    base.pathname = path.endsWith('/') ? path : `${path}/`;
     const target = new URL(template.template.replace(/^\//u, ''), base);
     const credential =
       given.withoutAuthorization === true
