@@ -636,6 +636,9 @@ It tries without end unless `reconnect` bounds it, or stays down with `reconnect
 takes over its id, it stays down until you start it again. You can start a participant again after `stop`,
 not after its dispose.
 
+A server transport's `error` also tells each report of its participant, after the transport's own dispose too.
+Close what its listeners use, a log for instance, once the participant's dispose settled.
+
 `createMemoryBroker()` is a whole broker in one process, for tests, which can hold, drop or repeat a
 message.
 
