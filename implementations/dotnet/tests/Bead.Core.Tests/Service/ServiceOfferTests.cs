@@ -217,26 +217,29 @@ public sealed class ServiceOfferTests
     [Fact]
     public async Task An_offer_its_registry_refuses_keeps_none_of_its_names_nor_its_places_under_the_ceiling()
     {
-        var registry = new MetricsRegistry(new MetricsRegistryOptions { MaximumProcedures = 2 });
+        var registry = new MetricsRegistry(new MetricsRegistryOptions { MaximumProcedures = 3 });
         await using var link = await ServiceLink.Open(registry);
         await using var other = await ServiceLink.Open(registry);
+
+        ServiceOf([At(6, "getHTTPStatus")]).Offer(link.Server);
+
         var before = registry.Exposition().Text;
 
-        // each is taken alone: the first is what makes the second refused
+        // the name another service holds, after one of the offer's own
         Assert.StartsWith(
-            "the metrics registry holds \"getHTTPStatus\" at 9/1, and is given \"getHttpStatus\" at 9/2: its name at another address",
-            RefusalOf(ServiceOf([At(1, "getHTTPStatus"), At(2, "getHttpStatus")]), link.Server),
+            "the metrics registry holds \"getHTTPStatus\" at 9/6, and is given \"getHttpStatus\" at 9/2: its name at another address",
+            RefusalOf(ServiceOf([At(1, "first"), At(2, "getHttpStatus")]), link.Server),
             StringComparison.Ordinal);
         Assert.Equal(before, registry.Exposition().Text);
 
         Assert.StartsWith(
-            "the metrics registry's server families name 2 procedures at most, and 9/3 is one more: past the ceiling",
+            "the metrics registry's server families name 3 procedures at most, and 9/3 is one more: past the ceiling",
             RefusalOf(ServiceOf([At(1, "first"), At(2, "second"), At(3, "third")]), link.Server),
             StringComparison.Ordinal);
         Assert.Equal(before, registry.Exposition().Text);
 
         // the names and the places both refused offers asked for are there to take
-        Assert.Null(RefusalOf(ServiceOf([At(4, "getHTTPStatus"), At(5, "third")]), other.Server));
+        Assert.Null(RefusalOf(ServiceOf([At(4, "first"), At(5, "third")]), other.Server));
     }
 
     [Fact]

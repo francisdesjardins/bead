@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Threading.Channels;
 using Bead.Codecs.V1;
 using Bead.Interop;
 using Google.Protobuf;
@@ -151,12 +152,6 @@ public sealed class ServiceServerTests
         });
 
         return ((ProtocolCode)failure.Code, failure.Detail);
-    }
-
-    // two addresses of service 9, from an id on
-    private static ProcedureAddress[] PlacedAt(ushort procedureId)
-    {
-        return [new(9, procedureId), new(9, (ushort)(procedureId + 1))];
     }
 
     // the hooks of a service whose procedures name none
@@ -714,86 +709,88 @@ public sealed class ServiceServerTests
     }
 
     [Fact]
+    public void Refuses_a_second_service_id_and_one_name_at_two_addresses_before_its_hooks()
+    {
+        // * a hook no procedure names, which a sound list is refused for
+        var hooked = new ServiceServerOptions<MeetingProcedures> { Admissions = new UnnamedHook() };
+
+        foreach (var (procedures, refusal) in MeetingProcedures.RefusedLists)
+        {
+            foreach (var options in new[] { new ServiceServerOptions<MeetingProcedures>(), hooked })
+            {
+                var refused = Assert.Throws<ArgumentException>("procedures", () =>
+                {
+                    return new ServiceServer<MeetingProcedures>(procedures, options);
+                });
+
+                Assert.StartsWith(refusal, refused.Message, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Serves_and_calls_each_of_two_procedures_of_one_name_at_its_own_address()
     {
         await using var link = await ServiceLink.Open();
-        string[] places = ["here", "too"];
-        var asks = PlacedAt(1).Select((address) =>
-        {
-            return MeetingProcedures.Request(address, "ask");
-        }).ToArray();
-        var news = PlacedAt(3).Select((address) =>
-        {
-            return MeetingProcedures.Notifying(address, "news");
-        }).ToArray();
-        var ticks = PlacedAt(5).Select((address) =>
-        {
-            return MeetingProcedures.Command(address, "tick");
-        }).ToArray();
-        IServiceProcedure<MeetingProcedures>[] procedures = [.. asks, .. news, .. ticks];
-        var service = new ServiceServer<MeetingProcedures>(procedures);
-        var client = new ServiceClient<MeetingProcedures>(procedures, link.Client);
+        var heard = Channel.CreateUnbounded<string>();
+        var sides = new List<(string Place, Notifier<string> Notify)>();
+        var wanted = new List<string>();
 
-        service.On(asks[0], (_, response) =>
+        // * a list holds a name once: two services of one id, each with its own three procedures
+        foreach (var (first, window) in new (ushort, int)[] { (1, 3), (2, 5) })
         {
-            return response.Answer(places[0]);
-        });
+            var place = $"at {first}";
+            var ask = MeetingProcedures.Request(new ProcedureAddress(9, first), "ask");
+            var news = MeetingProcedures.Notifying(new ProcedureAddress(9, (ushort)(first + 2)), "news");
+            var tick = MeetingProcedures.Command(new ProcedureAddress(9, (ushort)(first + 4)), "tick");
+            IServiceProcedure<MeetingProcedures>[] procedures = [ask, news, tick];
+            var service = new ServiceServer<MeetingProcedures>(procedures);
+            var client = new ServiceClient<MeetingProcedures>(
+                procedures,
+                link.Client,
+                new ServiceClientOptions<MeetingProcedures> { Windows = new MeetingProcedures { News = window } });
 
-        // * the resolver of one is no resolver of the other of its name
-        Assert.Equal(
-            [new(9, 2), new(9, 3), new(9, 4)],
-            service.ProceduresWithoutResolver().Select((procedure) =>
+            service.On(ask, (_, response) =>
             {
-                return procedure.Address;
-            }));
-
-        service.On(asks[1], (_, response) =>
-        {
-            return response.Answer(places[1]);
-        });
-
-        foreach (var (place, described) in places.Zip(news))
-        {
-            service.On(described, async (_, response) =>
+                return response.Answer(place);
+            });
+            service.On(news, async (_, response) =>
             {
                 await response.RegisterNotification();
                 await response.Answer(place);
             });
-        }
-
-        foreach (var (place, tick) in places.Zip(ticks))
-        {
             client.On(tick, (_, response) =>
             {
                 return response.Answer(place);
             });
-        }
+            service.Offer(link.Server);
 
-        service.Offer(link.Server);
-
-        foreach (var (place, ask) in places.Zip(asks))
-        {
             Assert.Equal(place, await client.RequesterOf(ask)("").WaitAsync(Patience, Cancelled));
-        }
-
-        foreach (var (place, tick) in places.Zip(ticks))
-        {
             Assert.Equal(place, await service.CommandOf(tick, ServiceLink.Handle)("").WaitAsync(Patience, Cancelled));
-        }
+            Assert.Equal(window, client.NotificationOf(news).Window);
 
-        foreach (var (place, described) in places.Zip(news))
-        {
-            var heard = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            await using var registration = await client.NotificationOf(described).Register("", (notification) =>
+            await client.NotificationOf(news).Register("", (said) =>
             {
-                heard.TrySetResult(notification);
+                heard.Writer.TryWrite($"{place}: {said}");
 
                 return Task.CompletedTask;
             }).WaitAsync(Patience, Cancelled);
+            sides.Add((place, service.NotifierOf(news)));
+        }
 
-            await service.NotifierOf(described)(place).WaitAsync(Patience, Cancelled);
-            Assert.Equal(place, await heard.Task.WaitAsync(Patience, Cancelled));
+        // * a second round: one of the first, heard by the other too, would be told before it
+        foreach (var round in new[] { "first", "second" })
+        {
+            foreach (var (place, notify) in sides)
+            {
+                wanted.Add($"{place}: {place} {round}");
+                await notify($"{place} {round}").WaitAsync(Patience, Cancelled);
+            }
+        }
+
+        foreach (var said in wanted)
+        {
+            Assert.Equal(said, await heard.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled));
         }
     }
 
