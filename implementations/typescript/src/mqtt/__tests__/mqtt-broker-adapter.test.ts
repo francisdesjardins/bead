@@ -9178,7 +9178,13 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
       await until(() => {
         return heard.length === payloads.length;
       });
-      expect(heard).toEqual(payloads);
+      for (const [index, payload] of payloads.entries()) {
+        const echoed = heard[index];
+        expect(
+          echoed === undefined ? undefined : Buffer.compare(echoed, payload),
+          `echo ${String(index + 1)}`
+        ).toBe(0);
+      }
       expect(adapter.isLinked).toBe(true);
       // * what its client sent, each message one frame: none ends no message, none continues one
       expect(relay.frames.length).toBeGreaterThan(payloads.length);
