@@ -1313,6 +1313,50 @@ test.describe('the panel', () => {
     await expect(splitter).toHaveAttribute('aria-valuenow', String(dragged));
   });
 
+  test("resizes a column by its grip, fits it on a double click, and keeps each table's widths across a reload of its page", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ height: 800, width: 1600 });
+    await openWithTraffic(page);
+
+    const widthOf = async (name: string): Promise<number> => {
+      return page.locator(`th[data-column="${name}"]:visible`).evaluate((heading) => {
+        return Math.round(heading.getBoundingClientRect().width);
+      });
+    };
+    const procedure = page.getByRole('separator', { name: 'Width of Procedure' });
+    const natural = await widthOf('procedure');
+    const box = await procedure.boundingBox();
+
+    if (box === null) {
+      throw new Error('the grip has no box');
+    }
+
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.up();
+    expect(Math.abs((await widthOf('procedure')) - natural - 90)).toBeLessThanOrEqual(1);
+
+    await procedure.dblclick();
+    expect(await widthOf('procedure')).toBeLessThanOrEqual(natural);
+
+    const fitted = await widthOf('procedure');
+
+    await page.getByRole('radio', { name: 'Envelopes' }).click();
+    await page.getByRole('separator', { name: 'Width of Time' }).press('ArrowRight');
+
+    const time = await widthOf('time');
+
+    await page.reload();
+    await deliver(page, { type: 'page-connected' });
+    await deliver(page, { sources: [{ id: 1, protocol: 1, side: 'client' }], type: 'sources' });
+    await deliver(page, { dropped: 0, records: [...TRAFFIC], type: 'records' });
+    expect(await widthOf('procedure')).toBe(fitted);
+    await page.getByRole('radio', { name: 'Envelopes' }).click();
+    expect(await widthOf('time')).toBe(time);
+  });
+
   test("keeps its defaults, and its choices for the page's life, when its storage refuses", async ({
     page,
   }) => {

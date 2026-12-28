@@ -39,6 +39,7 @@ import { codeOfCall } from './model/snippets';
 import { spanOfCalls } from './model/state';
 import { clockOf, numberOf } from './model/words';
 import { callRowsOf, envelopeListRowsOf } from './views/calls';
+import { type ColumnWidths, resizeColumns, widthsOf, widthsTextOf } from './views/columns';
 import { type DetailTab, detailOf } from './views/detail';
 import { make, noteOf, replaceKeeping } from './views/dom';
 import { metricsViewOf } from './views/metrics';
@@ -93,6 +94,7 @@ const SIDES = Object.freeze({
 
 /** What the panel's page keeps, under its own keys: its layout, and a share for each placement. */
 const KEPT = Object.freeze({
+  columns: 'bead-devtools-columns',
   layout: 'bead-devtools-layout',
   share: Object.freeze({
     bottom: 'bead-devtools-share-bottom',
@@ -1444,6 +1446,19 @@ export const startPanel = (host: IPanelHost): void => {
     layOut();
   });
   window.addEventListener('resize', layOut);
+
+  const columns: Record<string, ColumnWidths> = {};
+
+  for (const table of document.querySelectorAll<HTMLTableElement>('#list table')) {
+    columns[table.id] = widthsOf(readKept(KEPT.columns), table.id);
+    resizeColumns(table, {
+      onWidths: (widths) => {
+        columns[table.id] = widths;
+        keep(KEPT.columns, widthsTextOf(columns));
+      },
+      widths: columns[table.id],
+    });
+  }
 
   // * the splitter is WAI-ARIA APG's Window Splitter, the list its primary pane: a separator
   // whose value is the list's share, moved by its arrows, sent to its limits by Home and End.

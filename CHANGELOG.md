@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- DevTools: the columns of the Calls and Envelopes lists take the width you drag them to, and keep it.
+  A double click on a column's edge, or Enter on it, fits the column to its widest cell. The arrows
+  move it too, and a column never goes under its heading's width.
 - A client authenticates its connection with an access token from an OAuth 2.0 or OpenID Connect
   issuer over any Bead transport. The client supplies `accessToken`, and the server supplies
   `verifyAccessToken` and the audiences it accepts. Calls run in the connection's session until it
