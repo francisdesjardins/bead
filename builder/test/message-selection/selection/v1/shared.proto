@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package selection.v1;
+
+// A record only the audit reads.
+message AuditRecord {
+  string editor = 1;
+}
+
+// The record the two services share.
+message Record {
+  // The source of a record.
+  oneof source {
+    string label = 1;
+    Kind kind = 2;
+  }
+
+  // The record's values by name.
+  map<string, Container.Value> values = 3;
+}
+
+// Values a record can contain.
+message Container {
+  // A sibling that no procedure binds.
+  message Spare {
+    string text = 1;
+  }
+
+  // A value with its name.
+  message Value {
+    string name = 1;
+  }
+}
+
+// The kind of a record.
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  KIND_ENTRY = 1;
+}
+
+// A notification shared by the service and its caller.
+message Update {
+  Record record = 1;
+}

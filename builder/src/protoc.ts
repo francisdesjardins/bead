@@ -24,8 +24,7 @@ import { fromBinary } from '@bufbuild/protobuf';
 import { FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
 
 import { InputError } from './diagnostics.ts';
-import { messageFilesOf } from './file-descriptors.ts';
-import type { IBlueprint } from './model/blueprint.ts';
+import { type IMessageGeneration, messageFilesOf } from './file-descriptors.ts';
 import { BEADC_FILES } from './roots.ts';
 import { pascalOf } from './targets/names.ts';
 import type { IGeneratedFile } from './targets/target.ts';
@@ -181,11 +180,7 @@ export const requireProtoc = (): IFoundProtoc => {
  */
 export const generateCSharpMessages = (
   given: Uint8Array,
-  options: {
-    readonly blueprint: IBlueprint;
-    readonly keepValidateOptions?: boolean;
-    readonly keepHttpOptions?: boolean;
-  }
+  options: IMessageGeneration
 ): readonly IGeneratedFile[] => {
   // * protovalidate's options taken out of what protoc is handed, beadc compiling a request's rules
   // itself, unless the output keeps them (decision 0035)
@@ -193,7 +188,7 @@ export const generateCSharpMessages = (
   const validated = options.keepValidateOptions === true ? given : withoutValidateOptions(given);
   const set = options.keepHttpOptions === true ? validated : withoutHttpOptions(validated);
   const descriptors = fromBinary(FileDescriptorSetSchema, set);
-  const wanted = messageFilesOf(descriptors, options.blueprint);
+  const wanted = messageFilesOf(descriptors, options);
 
   if (wanted.size === 0) {
     return [];

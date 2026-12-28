@@ -10,6 +10,7 @@
 
 // dependencies
 
+import type { IMessageGeneration } from '../../file-descriptors.ts';
 import type { IHttpInput, Messages } from '../target.ts';
 
 // types
@@ -17,6 +18,8 @@ import type { IHttpInput, Messages } from '../target.ts';
 /** What a Rust output asks of the target. */
 export interface IRustOptions {
   readonly messages: Messages;
+  /** The files its procedures reach and the options kept, where its messages follow them. */
+  readonly messageSelection?: IMessageGeneration;
   /** For an output with a `gateway`: what its route table holds (decisions 0037 and 0052). */
   readonly http?: IHttpInput;
 }

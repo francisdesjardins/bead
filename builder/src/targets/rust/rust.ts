@@ -280,16 +280,18 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
       return [];
     }
 
-    // * the messages of the whole blueprint, as generate writes them, whatever the output selects;
-    // none where it binds Google's well-known types alone, which buffa-types holds
-    const binds = input.blueprint.services.some(bindsMessages) && hasOwnMessages(input.blueprint);
     const set =
       input.set === undefined ? undefined : fromBinary(FileDescriptorSetSchema, input.set);
     // the set Buffa reads: beadc's pruned one under generate, the application's under external
     const request =
       input.set === undefined || options.messages !== Messages.GENERATE
         ? undefined
-        : buffaRequestOf(input.set, { blueprint });
+        : buffaRequestOf(input.set, options.messageSelection ?? { blueprint });
+    // * the messages generate writes, Google's well-known types apart, which buffa-types holds
+    const binds =
+      options.messageSelection === undefined
+        ? input.blueprint.services.some(bindsMessages) && hasOwnMessages(input.blueprint)
+        : request !== undefined;
     const read = request === undefined ? set : fromBinary(FileDescriptorSetSchema, request.set);
     const paths = messagePathsOf(read?.file ?? []);
     const registry = set === undefined ? undefined : createFileRegistry(set);
