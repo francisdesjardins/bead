@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// ── The JSDoc examples are code, so they are held to the code gates ──────────
-// Extracts every `@example` under `src/` (`@internal` modules included, not just the entry points),
-// writes each as a module under `scripts/examples/generated/`, and runs oxfmt, `tsc` and oxlint
-// over them — nothing else looks inside a comment, and an example nothing runs goes wrong unseen.
-// The type pass runs twice: the first reports the free identifiers an example assumes (`store`,
+// ── JSDoc and README examples go through the code gates ─────────────────────
+// Extracts every `@example` under `src/` (`@internal` modules included, not just the entry points) and
+// the READMEs' TypeScript blocks, writes each as a module under `scripts/examples/generated/`, and
+// runs oxfmt, `tsc` and oxlint over them: nothing else reads them as code.
+// The JSDoc type pass runs twice: the first reports the free identifiers an example assumes (`store`,
 // `api`), the second declares them `any`, so what remains is misuse of *this library*.
 //
 // Usage, from the package's folder; `yarn docs:examples` and `yarn docs:examples:fix` run the
@@ -29,6 +29,225 @@ const SRC = join(ROOT, 'src');
 const EXAMPLES_DIR = join(ROOT, 'scripts', 'examples');
 const PKG = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const NAME = PKG.name;
+
+const README_FILES = [
+  'README.md',
+  'builder/README.md',
+  'examples/hello/README.md',
+  'implementations/typescript/README.md',
+].map((file) => {
+  return join(ROOT, '../..', file);
+});
+
+const MARKDOWN_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*(\S*)/;
+
+function readmeExamples(file) {
+  const lines = readFileSync(file, 'utf8').split(/\r?\n/);
+  const found = [];
+  for (let i = 0; i < lines.length; i++) {
+    const opening = MARKDOWN_FENCE.exec(lines[i]);
+    if (!opening) {
+      continue;
+    }
+    const [, fence, language] = opening;
+    const closing = new RegExp(`^ {0,3}${fence[0]}{${String(fence.length)},}[ \\t]*$`);
+    const start = i + 1;
+    i = lines.findIndex((line, index) => {
+      return index >= start && closing.test(line);
+    });
+    if (i === -1) {
+      throw new Error(`${relative(ROOT, file)}:${String(start)}: unclosed code fence`);
+    }
+    if (language === 'ts') {
+      found.push({
+        file,
+        line: start,
+        start,
+        end: i,
+        symbol: 'README',
+        readme: true,
+        code: lines.slice(start, i).join('\n'),
+      });
+    }
+  }
+  if (found.length === 0) {
+    throw new Error(`${relative(ROOT, file)} has no TypeScript code fences`);
+  }
+  return found;
+}
+
+const HELLO = '../../../../../examples/hello/typescript';
+
+const README_IMPORTS = {
+  client: ['CredentialScheme'],
+  'websocket-client': ['createWebSocketClient'],
+  'websocket-server': ['createWebSocketServer'],
+  'http-transport-server': ['createHTTPTransportServer'],
+  'websocket-transport-client': ['createWebSocketTransportClient'],
+  'websocket-transport-server': ['createWebSocketTransportServer'],
+  'memory-broker': ['createMemoryBroker'],
+  'broker-participant': ['createBrokerParticipant'],
+  'mqtt-broker-adapter': ['createMqttBrokerAdapter'],
+  'amqp-broker-adapter': ['createAmqpBrokerAdapter'],
+  'memory-transport-server': ['createMemoryTransportServer'],
+  'joined-transport-server': ['joinTransports'],
+  'http-gateway': ['createHTTPGateway'],
+  server: ['createServer', 'createMetricsRegistry'],
+  'service-manager': ['filterDebug'],
+  'router-client': ['filterEnvelopeDebug'],
+  'router-server': ['type IAdmissionRequest', 'type TransportServerConnectionHandle'],
+  service: [
+    'commandOf',
+    'createServiceClient',
+    'createServiceServer',
+    'definersOf',
+    'failuresOf',
+    'PAYLOAD_CODECS',
+    'requestOf',
+  ],
+};
+
+function readmeImports(code) {
+  return Object.entries(README_IMPORTS).flatMap(([entry, bindings]) => {
+    const specifier = `${NAME}/${entry}`;
+    const used = bindings.filter((binding) => {
+      const name = binding.replace(/^type /, '');
+      return (
+        new RegExp(`\\b${name}\\b`).test(code) &&
+        !code.includes(`from '${specifier}'`) &&
+        !code.includes(`from "${specifier}"`) &&
+        !(entry === 'server' && name === 'createServer' && code.includes("from 'node:http'"))
+      );
+    });
+    return used.length === 0 ? [] : [`import { ${used.join(', ')} } from '${specifier}';`];
+  });
+}
+
+function readmeContext(example, examples) {
+  const { code } = example;
+  if (example.file === README_FILES[0]) {
+    return `
+import { HelloClient, HelloServer, helloDefiners } from '${HELLO}/generated/hello/v1/hello_bead.ts';
+import { countDown } from '${HELLO}/src/resolvers/hello/count-down.ts';
+import type { IDependencies } from '${HELLO}/src/dependencies.ts';
+import type { IAdmissionHook } from '${NAME}/service';
+import type { WebSocketServer } from '${NAME}/websocket-server';
+
+declare const dependencies: IDependencies;
+declare const greeted: IAdmissionHook;
+declare const server: WebSocketServer;
+`;
+  }
+
+  if (code.includes('GreeterProcedures') && !code.includes('export const GreeterProcedures')) {
+    const descriptors = examples.find((candidate) => {
+      return (
+        candidate.file === example.file && candidate.code.includes('export const GreeterProcedures')
+      );
+    });
+    if (!descriptors) {
+      throw new Error('The README needs a declaration of GreeterProcedures.');
+    }
+    const greeter = code.includes('const greeter =')
+      ? ''
+      : `import type { IServiceServer } from '${NAME}/service';\ndeclare const greeter: IServiceServer<typeof GreeterProcedures>;`;
+    return `
+import { GreeterProcedures, GreeterFailures } from './${descriptors.module}.ts';
+import type { WebSocketClient } from '${NAME}/websocket-client';
+import type { WebSocketServer } from '${NAME}/websocket-server';
+
+declare const client: WebSocketClient;
+declare const server: WebSocketServer;
+import type { TransportServerConnectionHandle } from '${NAME}/router-server';
+declare const connectionHandle: TransportServerConnectionHandle;
+interface IWeather { today(): Promise<string>; }
+declare const weather: IWeather;
+${greeter}
+declare function render(item: string): void;
+`;
+  }
+
+  const contexts = [
+    [
+      'scheme: CredentialScheme.JWT, token',
+      `
+declare const token: string;
+import type { IRequestOptions } from '${NAME}/service-manager';
+declare function signIn(options?: IRequestOptions): Promise<string>;
+`,
+    ],
+    ['let token = await signIn()', 'declare function signIn(): Promise<string>;'],
+    ['issuer: ', 'declare const jwk: JsonWebKey;'],
+    [
+      "server.on('refusal'",
+      `
+import type { HTTPTransportServer } from '${NAME}/http-transport-server';
+declare const server: HTTPTransportServer;
+`,
+    ],
+    [
+      'const isAdmitted =',
+      `
+declare function requireCredential(request: IAdmissionRequest<TransportServerConnectionHandle>): boolean;
+import type { ICallSession } from '${NAME}/server';
+declare function devicesOf(session: ICallSession): readonly number[];
+`,
+    ],
+    ['passwordProvider: () => readPassword()', 'declare function readPassword(): Promise<string>;'],
+    [
+      'const memory = createMemoryTransportServer()',
+      `
+import { OPENAPI_DOCUMENT, HTTP_PROBLEM_TYPES, HTTP_ROUTES } from '${HELLO}/generated/bead_http.ts';
+import type { WebSocketTransportServer } from '${NAME}/websocket-transport-server';
+declare const webSocket: WebSocketTransportServer;
+`,
+    ],
+    [
+      'routeExpectations(server)',
+      `
+import type { IHTTPServerLike } from '${NAME}/http-transport-server';
+declare const server: IHTTPServerLike;
+`,
+    ],
+    [
+      'const filter =',
+      `
+import type { WebSocketClient } from '${NAME}/websocket-client';
+declare const client: WebSocketClient;
+`,
+    ],
+  ];
+  return (
+    contexts.find(([needle]) => {
+      return code.includes(needle);
+    })?.[1] ?? ''
+  );
+}
+
+function readmeModule(example, examples) {
+  const code =
+    example.file === README_FILES[2]
+      ? example.code.replace('../generated/', `${HELLO}/generated/`)
+      : example.code;
+  return [
+    `// ${relative(ROOT, example.file).replaceAll('\\', '/')}:${String(example.line)}`,
+    ...readmeImports(code),
+    readmeContext(example, examples),
+    // The broker examples show the password callback in one line.
+    code.includes('passwordProvider: () => readPassword()')
+      ? '/* oxlint-disable arrow-body-style */'
+      : '',
+    // A comment-only block still has a module for the lint pass.
+    /^\s*\/\//.test(code) &&
+    code.split('\n').every((line) => {
+      return line.trim().startsWith('//');
+    })
+      ? 'export {};'
+      : '',
+    code,
+    '',
+  ].join('\n');
+}
 
 /** `{ specifier: 'lib/react', source: 'react.ts' }` for every published subpath. */
 const BINDINGS = Object.keys(PKG.exports ?? {})
@@ -150,9 +369,7 @@ function collectFromFile(path) {
 }
 
 function collectExamples() {
-  return sourceFiles(SRC).flatMap((path) => {
-    return collectFromFile(path);
-  });
+  return [...sourceFiles(SRC).flatMap(collectFromFile), ...README_FILES.flatMap(readmeExamples)];
 }
 
 // ── Format ───────────────────────────────────────────────────────────────────
@@ -165,7 +382,7 @@ function collectExamples() {
  */
 async function formatExample(example) {
   try {
-    return (await formatAs(`${example.module}.tsx`, example.code)).trimEnd();
+    return (await formatAs(moduleFile(example), example.code)).trimEnd();
   } catch {
     return null;
   }
@@ -188,6 +405,10 @@ function rewrite(examples) {
     for (const example of list.sort((a, b) => {
       return b.start - a.start;
     })) {
+      if (example.readme) {
+        lines.splice(example.start, example.end - example.start, ...example.formatted.split('\n'));
+        continue;
+      }
       const gutter = `${example.indent}*`;
       const body = [
         ...(example.fence ? [example.fence] : []),
@@ -216,10 +437,14 @@ function normalise(code) {
 }
 
 function moduleName(example, index) {
-  const file = relative(SRC, example.file)
+  const file = relative(example.readme ? join(ROOT, '../..') : SRC, example.file)
     .replace(/\W+/g, '-')
     .replace(/-tsx?$/, '');
   return `${file}--${example.symbol}-${index}`;
+}
+
+function moduleFile(example) {
+  return `${example.module}.${example.readme ? 'ts' : 'tsx'}`;
 }
 
 function buildModule(example, from) {
@@ -321,11 +546,13 @@ function writeModules(examples, from) {
   mkdirSync(GENERATED, { recursive: true });
   for (const example of examples) {
     writeFileSync(
-      join(GENERATED, `${example.module}.tsx`),
-      buildModule(example, {
-        exportsBySpecifier: exported,
-        stubs: stubsByModule[example.module] ?? [],
-      })
+      join(GENERATED, moduleFile(example)),
+      example.readme
+        ? readmeModule(example, examples)
+        : buildModule(example, {
+            exportsBySpecifier: exported,
+            stubs: stubsByModule[example.module] ?? [],
+          })
     );
   }
 }
@@ -426,7 +653,7 @@ function lint() {
   return diagnostics.map((diagnostic) => {
     const line = diagnostic.labels?.[0]?.span?.line;
     return {
-      module: /generated[/\\]([^(:]+)\.tsx/.exec(diagnostic.filename ?? '')?.[1],
+      module: /generated[/\\]([^(:]+)\.tsx?$/.exec(diagnostic.filename ?? '')?.[1],
       text: `${diagnostic.code ?? 'parse error'}: ${diagnostic.message}${
         line === undefined ? '' : ` (line ${String(line)})`
       }`,
@@ -459,6 +686,9 @@ function collectStubs(output) {
 /** Map a generated-module diagnostic back to the doc comment it came from. */
 function where(module, byModule) {
   const example = module === undefined ? undefined : byModule.get(module);
+  if (example?.readme) {
+    return `${relative(join(ROOT, '../..'), example.file).replaceAll('\\', '/')}:${String(example.line)}`;
+  }
   return example
     ? `${relative(ROOT, example.file).replaceAll('\\', '/')}:${String(example.line)} (@example on ${example.symbol})`
     : 'unknown';
@@ -471,11 +701,17 @@ function attributeTypes(output, byModule) {
   return output
     .split('\n')
     .filter((line) => {
-      return line.includes('generated') && !STUB_INFERENCE.test(line);
+      return /error TS\d+:/.test(line);
     })
-    .map((line) => {
-      const module = /generated[/\\]([^(:]+)\.tsx/.exec(line)?.[1];
-      return `  ${where(module, byModule)}\n    ${line.trim().replace(/^.*\.tsx/, '')}`;
+    .flatMap((line) => {
+      const module = /generated[/\\]([^(:]+)\.tsx?/.exec(line)?.[1];
+      if (module === undefined) {
+        return [line.trim()];
+      }
+      if (!byModule.get(module)?.readme && STUB_INFERENCE.test(line)) {
+        return [];
+      }
+      return [`  ${where(module, byModule)}\n    ${line.trim().replace(/^.*\.tsx?/, '')}`];
     });
 }
 
@@ -540,7 +776,7 @@ if (!KEEP) {
 // ── Report ───────────────────────────────────────────────────────────────────
 
 console.log(
-  `examples: ${String(examples.length)} from ${String(new Set(examples.map((e) => e.file)).size)} files`
+  `examples: ${String(examples.length)} from ${String(new Set(examples.map((e) => e.file)).size)} files (${String(examples.filter((example) => example.readme).length)} README blocks)`
 );
 
 if (FIX && rewritten.size > 0) {
@@ -564,6 +800,11 @@ if (unparsable.length > 0) {
 }
 
 const problems = [];
+for (const example of unparsable.filter((item) => {
+  return item.readme;
+})) {
+  problems.push(`  ${where(example.module, byModule)}\n    cannot parse TypeScript`);
+}
 if (!FIX && unformatted.length > 0) {
   problems.push(
     `${String(unformatted.length)} example(s) are not formatted — run \`yarn docs:examples:fix\`:`

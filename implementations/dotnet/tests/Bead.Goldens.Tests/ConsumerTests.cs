@@ -27,7 +27,7 @@ public sealed partial class ConsumerTests
 
     // ! the SDK's implicit usings, which a project of Microsoft.NET.Sdk holds unless it turns them off:
     // a golden's codec of a message calls the extension AsSpan, which System's using brings in
-    private const string ImplicitUsings = """
+    internal const string ImplicitUsings = """
         global using global::System;
         global using global::System.Collections.Generic;
         global using global::System.IO;

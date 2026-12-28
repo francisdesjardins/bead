@@ -21,6 +21,7 @@ import {
   ROOT,
   RULES,
   ruleOf,
+  rulesOf,
   runSteps,
   QUIET_TAIL,
   stepsOf,
@@ -414,7 +415,7 @@ const CASES = [
   ['.github/workflows/drift.yml', ['commits']],
   ['.github/workflows/packages.yml', ['commits']],
   ['tools/pack-typescript.mjs', ['commits', 'typescript', 'init']],
-  ['README.md', ['commits']],
+  ['README.md', ['commits', 'typescript']],
   ['spec/README.md', ['commits', 'spec']],
   ['tools/twins.tsv', ['commits']],
   ['tools/wire-names.tsv', ['commits', 'typescript', 'dotnet', 'rust']],
@@ -568,6 +569,7 @@ const CASES = [
     ['protovalidate-differential'],
   ],
   ['implementations/dotnet/tools/Hello.External/packages.lock.json', ['examples']],
+  ['implementations/dotnet/README.md', ['commits', 'dotnet']],
   ['implementations/dotnet/tools/Bead.Benchmarks/Program.cs', ['dotnet']],
   [
     'implementations/dotnet/tests/Shared/Vectors.cs',
@@ -601,6 +603,7 @@ const CASES = [
       'protovalidate-differential',
     ],
   ],
+  ['implementations/rust/README.md', ['commits', 'rust']],
   ['implementations/rust/tools/protobuf-conformance/src/main.rs', ['rust', 'protobuf-conformance']],
   [
     'implementations/rust/tools/protovalidate-differential/src/main.rs',
@@ -625,6 +628,10 @@ const CASES = [
 ];
 
 describe('the rules', () => {
+  test('the Hello README reaches the Rust job', () => {
+    assert.ok(areasOf(['examples/hello/README.md']).includes('rust'));
+  });
+
   test('each path reaches the areas of its rule', () => {
     for (const [path, areas] of CASES) {
       assert.deepEqual([...reachOf(path)].sort(), [...areas].sort(), path);
@@ -633,8 +640,8 @@ describe('the rules', () => {
 
   test('each rule has a case', () => {
     const covered = new Set(
-      CASES.map(([path]) => {
-        return ruleOf(path);
+      CASES.flatMap(([path]) => {
+        return rulesOf(path);
       })
     );
     for (const rule of RULES) {
@@ -684,15 +691,10 @@ describe('the rules', () => {
       areasOf([
         'CHANGELOG.md',
         'CLAUDE.md',
-        'README.md',
         'docs/building.md',
         'docs/decisions/README.md',
         'docs/guides/getting-started.md',
         'docs/maintaining.md',
-        'builder/README.md',
-        'implementations/dotnet/README.md',
-        'implementations/rust/README.md',
-        'examples/hello/README.md',
       ]),
       ['commits']
     );
@@ -709,6 +711,17 @@ describe('the rules', () => {
     ]);
   });
 
+  test('each README with TypeScript blocks reaches the TypeScript job', () => {
+    for (const path of [
+      'README.md',
+      'builder/README.md',
+      'examples/hello/README.md',
+      'implementations/typescript/README.md',
+    ]) {
+      assert.ok(areasOf([path]).includes('typescript'), path);
+    }
+  });
+
   test('the fuzz locks run commits alone, their manifests keep their own checks, and a runtime stays in scope', () => {
     const paths = [
       'implementations/typescript/tools/fuzz/package.json',
@@ -720,6 +733,16 @@ describe('the rules', () => {
     assert.deepEqual(areasOf(paths), ['playwright', 'typescript', 'builder', 'commits']);
     const runtime = 'implementations/typescript/src/router/router.ts';
     assert.deepEqual(areasOf([...paths, runtime]), areasOf([runtime]));
+  });
+
+  test('each README with C# blocks reaches the .NET job', () => {
+    for (const path of [
+      'builder/README.md',
+      'examples/hello/README.md',
+      'implementations/dotnet/README.md',
+    ]) {
+      assert.ok(areasOf([path]).includes('dotnet'), path);
+    }
   });
 
   test('--explain reads a file list and prints each path, its areas and its reason', () => {

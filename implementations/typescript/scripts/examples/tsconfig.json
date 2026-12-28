@@ -15,6 +15,7 @@
     "moduleDetection": "force",
     "jsx": "react-jsx",
     "noEmit": true,
+    "allowImportingTsExtensions": true,
 
     "strict": true,
     "exactOptionalPropertyTypes": true,
@@ -33,6 +34,8 @@
     // an unmapped one falls through to node resolution and answers from whatever `dist/` happens
     // to exist on the machine.
     "paths": {
+      "@bufbuild/protobuf": ["../../node_modules/@bufbuild/protobuf/dist/esm/index.d.ts"],
+      "@bufbuild/protobuf/*": ["../../node_modules/@bufbuild/protobuf/dist/esm/*/index.d.ts"],
       "@francisdesjardins/bead/amqp-broker-adapter": ["../../src/amqp/amqp-broker-adapter.ts"],
       "@francisdesjardins/bead/broker-participant": ["../../src/broker/broker-participant.ts"],
       "@francisdesjardins/bead/broker-transport-client": [
@@ -86,5 +89,5 @@
       ]
     }
   },
-  "include": ["globals.d.ts", "generated/**/*.tsx"]
+  "include": ["globals.d.ts", "generated/**/*.ts", "generated/**/*.tsx"]
 }

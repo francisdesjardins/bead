@@ -159,16 +159,21 @@ Console.WriteLine(answer.Greeting);
 
 In Rust, with the crate's feature `gateway`:
 
-```rust
+```rust,no_run
+use std::error::Error;
+
 use bead::{HttpCallOptions, HttpCallerOptions};
+use hello::generated::bead_http::HelloHttpClient;
+use hello::generated::messages::hello::v1::SayHelloRequest;
 
-use crate::generated::bead_http::HelloHttpClient;
-use crate::generated::messages::hello::v1::SayHelloRequest;
-
-let hello = HelloHttpClient::new("http://127.0.0.1:8413", &HttpCallerOptions::default())?;
-let request = SayHelloRequest { name: "Ada".to_owned(), ..SayHelloRequest::default() };
-let answer = hello.say_hello(&request, &HttpCallOptions::default()).await?;
-println!("{}", answer.greeting);
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn Error>> {
+    let hello = HelloHttpClient::new("http://127.0.0.1:8413", &HttpCallerOptions::default())?;
+    let request = SayHelloRequest { name: "Ada".to_owned(), ..SayHelloRequest::default() };
+    let answer = hello.say_hello(&request, &HttpCallOptions::default()).await?;
+    println!("{}", answer.greeting);
+    Ok(())
+}
 ```
 
 A refusal is thrown as a `FailureError` or a `FailureException` with its Bead code and scope. In Rust it is

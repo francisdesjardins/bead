@@ -3,8 +3,8 @@
 // maintainer before a push and the workflows' integration all apply. A rule names path patterns
 // and the areas a path it matches reaches. An area is a job of `.github/workflows/ci.yml`, by its
 // id, with the jobs `PARTS` names its own, and the commands that play them from a clone. The first
-// rule a path matches is its rule, so a narrow rule stands before a broad one; a path no rule
-// matches reaches every area.
+// primary rule a path matches supplies its areas, with every supplemental rule that names it.
+// Narrow primary rules stand before broad ones. A path no rule matches reaches every area.
 //
 // The rules follow what each job reads, not the folders' names: `spec` reads every side's tests,
 // the builder's, `docs/support.md` and `spec/README.md`; `typescript` reads the builder's sources, which
@@ -183,7 +183,7 @@ export const RULES = Object.freeze([
     areas: AREAS,
   },
   {
-    why: 'documents no job but commits reads: its links, its format, its names',
+    why: 'documents whose links, format and names the commits job checks',
     patterns: [
       'CHANGELOG.md',
       'SECURITY.md',
@@ -201,10 +201,13 @@ export const RULES = Object.freeze([
       'docs/maintaining.md',
       'builder/README.md',
       'implementations/dotnet/README.md',
-      'implementations/rust/README.md',
-      'examples/hello/README.md',
     ],
     areas: ['commits'],
+  },
+  {
+    why: 'the READMEs whose Rust blocks the Rust job compiles',
+    patterns: ['implementations/rust/README.md', 'examples/hello/README.md'],
+    areas: ['commits', 'rust'],
   },
   {
     why: 'the counts spec/check.py holds to the files they count',
@@ -418,6 +421,12 @@ export const RULES = Object.freeze([
     areas: ['examples', 'builder'],
   },
   {
+    supplemental: true,
+    why: 'the READMEs whose TypeScript blocks yarn check compiles',
+    patterns: ['README.md', 'builder/README.md', 'examples/hello/README.md'],
+    areas: ['typescript'],
+  },
+  {
     why: "the TypeScript side's README: yarn check holds its examples, check-examples its peers' ranges",
     patterns: ['implementations/typescript/README.md'],
     areas: ['commits', 'typescript', 'examples'],
@@ -498,6 +507,12 @@ export const RULES = Object.freeze([
     areas: ['dotnet'],
   },
   {
+    supplemental: true,
+    why: 'the READMEs whose C# blocks the .NET job compiles',
+    patterns: ['builder/README.md', 'implementations/dotnet/README.md', 'examples/hello/README.md'],
+    areas: ['dotnet'],
+  },
+  {
     why: "the C# interop's tests and their shared helpers, which every interop job runs",
     patterns: ['implementations/dotnet/tests/{Bead.Interop.Tests,Shared}/**'],
     areas: ['spec', 'dotnet', 'interop-rust', 'mqtt', 'amqp'],
@@ -548,7 +563,7 @@ export const RULES = Object.freeze([
     why: "the Rust side's own: its fuzz targets, its benches, its goldens' crate, its house rules",
     patterns: [
       'implementations/rust/{fuzz,benches}/**',
-      'implementations/rust/crates/{bead-goldens,bead-house}/**',
+      'implementations/rust/crates/{bead-goldens,bead-house,bead-readme}/**',
       'implementations/rust/tools/check-protobuf.mjs',
     ],
     areas: ['rust'],
@@ -602,13 +617,43 @@ const COMPILED = RULES.map((rule) => {
   return { ...rule, matchers: rule.patterns.map(patternOf) };
 });
 
-// the rule a path falls under, or undefined where none names it
-export const ruleOf = (path) => {
-  return COMPILED.find((rule) => {
+// A path takes its first primary rule and every supplemental rule that names it.
+export const rulesOf = (path) => {
+  const matches = (rule) => {
     return rule.matchers.some((matcher) => {
       return matcher.test(path);
     });
+  };
+  const primary = COMPILED.find((rule) => {
+    return !rule.supplemental && matches(rule);
   });
+  const additions = COMPILED.filter((rule) => {
+    return rule.supplemental && matches(rule);
+  });
+  return primary ? [primary, ...additions] : additions;
+};
+
+export const ruleOf = (path) => {
+  const rules = rulesOf(path);
+  if (rules.length <= 1) {
+    return rules[0];
+  }
+
+  return {
+    areas: [
+      ...new Set(
+        rules.flatMap((rule) => {
+          return rule.areas;
+        })
+      ),
+    ],
+    why: rules
+      .map((rule) => {
+        return rule.why;
+      })
+      .filter(Boolean)
+      .join('; '),
+  };
 };
 
 // ── Areas ──────────────────────────────────────────────────────────────────────
@@ -893,7 +938,7 @@ export const LOCAL = Object.freeze({
     step(RUST, 'cargo test --workspace --all-features --locked', { suite: true }),
     step(
       RUST,
-      String.raw`cargo llvm-cov --workspace --all-features --locked --json --summary-only --ignore-filename-regex '([/\\]tests\.rs|[/\\]tests[/\\].*|[/\\]testing\.rs|[/\\]testing[/\\].*|[/\\]generated[/\\].*|[/\\]crates[/\\]bead-goldens[/\\].*)$' --output-path coverage/rust.json`,
+      String.raw`cargo llvm-cov --workspace --all-features --locked --json --summary-only --ignore-filename-regex '([/\\]tests\.rs|[/\\]tests[/\\].*|[/\\]testing\.rs|[/\\]testing[/\\].*|[/\\]generated[/\\].*|[/\\]crates[/\\]bead-(goldens|readme)[/\\].*)$' --output-path coverage/rust.json`,
       {
         suite: true,
         note: "the coverage rust-coverage measures, then its floor; the fuzz targets, built on the nightly, are rust-fuzz's alone",
