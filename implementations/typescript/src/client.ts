@@ -22,6 +22,8 @@ export {
   ProtocolCode,
   SERVER_FAILURES,
 } from './router/router-client';
+export { reporterOf } from './failures/reports';
+export type { IReport } from './failures/reports';
 export { LONGEST_TIMER, PLATFORM_CLOCK } from './runtime/clock';
 export type { IClock, TimeoutId } from './runtime/clock';
 export {

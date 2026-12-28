@@ -451,6 +451,11 @@ violation.
 acts on a terminal. A log that puts the line in a quoted or a JSON field encodes it as it does any text, since a
 `"` in it is left as it is.
 
+`attachReporter(server, report)`, from `server`, gives one function what a server's router and its transport
+report, a record each: its `line`, and the error, the connection or the refusal it comes from.
+`reporterOf('client', report)` is a listener of `error` that gives it what a client's router or its transport
+reports.
+
 ### Subscriptions
 
 `notifications.<name>(payload, callback, options?)` subscribes and gives a registration. `await using` or
