@@ -507,6 +507,12 @@ export const RULES = Object.freeze([
     areas: ['dotnet'],
   },
   {
+    supplemental: true,
+    why: 'the READMEs whose C# blocks the .NET job compiles',
+    patterns: ['builder/README.md', 'implementations/dotnet/README.md', 'examples/hello/README.md'],
+    areas: ['dotnet'],
+  },
+  {
     why: "the C# interop's tests and their shared helpers, which every interop job runs",
     patterns: ['implementations/dotnet/tests/{Bead.Interop.Tests,Shared}/**'],
     areas: ['spec', 'dotnet', 'interop-rust', 'mqtt', 'amqp'],

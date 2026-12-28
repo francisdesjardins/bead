@@ -569,6 +569,7 @@ const CASES = [
     ['protovalidate-differential'],
   ],
   ['implementations/dotnet/tools/Hello.External/packages.lock.json', ['examples']],
+  ['implementations/dotnet/README.md', ['commits', 'dotnet']],
   ['implementations/dotnet/tools/Bead.Benchmarks/Program.cs', ['dotnet']],
   [
     'implementations/dotnet/tests/Shared/Vectors.cs',
@@ -732,6 +733,16 @@ describe('the rules', () => {
     assert.deepEqual(areasOf(paths), ['playwright', 'typescript', 'builder', 'commits']);
     const runtime = 'implementations/typescript/src/router/router.ts';
     assert.deepEqual(areasOf([...paths, runtime]), areasOf([runtime]));
+  });
+
+  test('each README with C# blocks reaches the .NET job', () => {
+    for (const path of [
+      'builder/README.md',
+      'examples/hello/README.md',
+      'implementations/dotnet/README.md',
+    ]) {
+      assert.ok(areasOf([path]).includes('dotnet'), path);
+    }
   });
 
   test('--explain reads a file list and prints each path, its areas and its reason', () => {
