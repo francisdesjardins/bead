@@ -105,6 +105,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   out from the admission it replaces.
 - An OpenAPI operation with a hook lists its 403 response. The credential is required when its
   admission includes `session`.
+- An HTTP answer that waits past its deadline takes with it each other answer its connection still
+  writes (spec 15.7, 15.12): each `send` fails then, and each HTTP/2 stream is reset with
+  `INTERNAL_ERROR`. Each waited for a deadline of its own before, on a connection already closed. An
+  HTTP/2 session of one connection whose client reads nothing more is idle from its first drop, and
+  closes past `headersTimeout` as an idle one does. A session that several connections share, and a
+  gateway's, still lose their answers one after another.
+- On the Rust side, an answer late at an HTTP/2 window of exactly 0, a gateway's among them, no longer
+  closes its session, with every other client on it. Its bytes are let go at its deadline, a gateway's
+  place and Bead connection with them, and its stream is reset once its window opens.
+- On the Rust side, a server that stops gives 2 seconds to an answer its HTTP/2 socket holds and no pace does,
+  at a `minimumSendBytesPerSecond` of 0 or with no body, as over HTTP/1.1. One under way at the stop was
+  waited for with no bound.
 
 ### Fixed
 
@@ -128,6 +140,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   transport's do, as on the C# and Rust sides.
 - `beadc check` refuses a command whose resolved admission asks a hook (`ADMISSION_HOOK_COMMAND`).
 - Every generated OpenAPI operation lists a 401 response with `WWW-Authenticate` for a credential that does not hold.
+- On the Rust side, a gateway's response dropped past `maximumUnsentBytes` at an HTTP/2 window of
+  exactly 0 gives back its place and its Bead connection. A gateway that stops ends the HTTP/2 session or
+  the HTTP/1.1 connection of a response it still writes and its client leaves unread. Each was held until
+  the client went. A response given whole goes on as an answer of the HTTP transport does.
+- On the Rust side, a server that stops with an answer under way over HTTP/2 closes its session 2 seconds
+  after its last answers went or were lost at their deadlines. A client that answered no PING could hold
+  that session for good.
+- On the TypeScript side, an HTTP/2 session in clear, a gateway's among them, whose client reads
+  nothing more ends as one under TLS does. Its socket stayed open until its client went.
 
 ## [0.21.0] - 2026-12-27
 

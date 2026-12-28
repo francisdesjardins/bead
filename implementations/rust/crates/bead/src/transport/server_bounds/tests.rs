@@ -307,6 +307,85 @@ fn counts_none_of_the_time_what_it_judges_waits_behind_another_of_its_queue_and_
     drop((paces, fourth));
 }
 
+// spec 15.7
+#[cfg(feature = "http")]
+#[test]
+fn loses_what_waits_with_another_once_and_nothing_where_none_waits_or_its_pace_stopped() {
+    let clock = Arc::new(HandClock::default());
+    let lates = Arc::new(Mutex::new(Vec::new()));
+    let handed = |name: &'static str, waiting: u64| {
+        let told = Arc::clone(&lates);
+        let pace = pace_of(
+            &clock,
+            (
+                &Arc::new(AtomicU64::new(waiting)),
+                Box::new(move || told.lock().unwrap().push(name)),
+            ),
+            &options_of(1_000, 1_500),
+        );
+
+        pace.hand(10);
+        pace
+    };
+    let (waiting, taken, stopped) = (
+        handed("waiting", 1),
+        handed("taken", 0),
+        handed("stopped", 1),
+    );
+
+    stopped.stop();
+
+    for pace in [&waiting, &taken, &stopped, &waiting] {
+        pace.lose();
+    }
+
+    assert_eq!(*lates.lock().unwrap(), ["waiting"], "once");
+    assert!(clock.is_cancelled(0), "judged no more");
+}
+
+// * each answer enters under its server's lock, and its pace runs up to a second past it
+#[cfg(feature = "http")]
+#[test]
+fn goes_through_the_answers_a_connection_writes_only_as_its_list_is_full_and_keeps_none_past_it() {
+    let clock = Arc::new(HandClock::default());
+    let writing = Writing::default();
+    let enter_done = || {
+        let pace = pace_of(
+            &clock,
+            (&Arc::new(AtomicU64::new(1)), Box::new(|| {})),
+            &options_of(1_000, 1_500),
+        );
+
+        pace.hand(10);
+        writing.enter(&pace);
+        pace.stop();
+    };
+
+    locked(&writing.paces).reserve(8);
+
+    for _ in 0..8 {
+        enter_done();
+    }
+
+    assert_eq!(
+        locked(&writing.paces).len(),
+        8,
+        "none let go before it is full"
+    );
+
+    let room = locked(&writing.paces).capacity();
+
+    for _ in 0..1_000 {
+        enter_done();
+    }
+
+    assert_eq!(
+        locked(&writing.paces).capacity(),
+        room,
+        "each done let go as it is full"
+    );
+}
+
 #[test]
 fn holds_none_at_a_rate_of_0_and_its_defaults_are_kestrel_s_240_bytes_a_second_past_5_s() {
     let clock = Arc::new(HandClock::default());

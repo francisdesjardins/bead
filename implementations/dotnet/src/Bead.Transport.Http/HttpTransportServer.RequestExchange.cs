@@ -82,6 +82,8 @@ public sealed partial class HttpTransportServer
 
             internal required Action<(TConnection Connection, string Why)> Drop { get; init; }
 
+            internal required Func<TConnection, Writing> WritingOf { get; init; }
+
             internal required Func<Func<CancellationToken, Task>?> Answering { get; init; }
         }
 
@@ -506,10 +508,14 @@ public sealed partial class HttpTransportServer
                 void Lost()
                 {
                     waiting.Written.TrySetException(new IOException("the exchange's socket held its answer past its deadline"));
+                }
+
+                void Dropped()
+                {
                     _port.Drop((connection, ServerBounds.LateOf((_bounds.MinimumSendBytesPerSecond, _bounds.SendGracePeriod))));
                 }
 
-                if (await WritePaced(context, new PacedAnswer { Bytes = ending.Bytes, Lost = Lost, BytesPerSecond = _bounds.MinimumSendBytesPerSecond, Grace = _bounds.SendGracePeriod, Platform = _bounds.Platform }))
+                if (await WritePaced(context, new PacedAnswer { Bytes = ending.Bytes, Lost = Lost, Dropped = Dropped, Writing = _port.WritingOf(connection), BytesPerSecond = _bounds.MinimumSendBytesPerSecond, Grace = _bounds.SendGracePeriod, Platform = _bounds.Platform }))
                 {
                     return null;
                 }
