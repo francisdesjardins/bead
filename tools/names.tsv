@@ -228,6 +228,7 @@ parseDebugFilter	parseDebugFilter [function]	-	parse_debug_filter [function]	sam
 ParticipantDebugEvent	IParticipantDebugEvent [record]	ParticipantDebugEvent [record]	ParticipantDebugEvent [record]	same
 ParticipantDebugListener	-	-	ParticipantDebugListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ParticipantErrorListener	-	-	ParticipantErrorListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
+PartReport	IPartReport [record]	PartReport [record]	PartReport [record]	same
 PatternTable	IPatternTable [record]	PatternTable [record]	PatternTable [record]	same
 PayloadCodec	IPayloadCodec [record]	IPayloadCodec [record]	PayloadCodec [record]	same
 Procedure	IProcedure [record]	Procedure [record]	Procedure [record]	same
@@ -247,7 +248,6 @@ RefusalListener	-	-	RefusalListener [function type]	own: a listener the Rust sid
 RegistrationOptions	IRegistrationOptions [record]	RegistrationOptions [record]	RegistrationOptions [record]	same
 RelayOptions	IRelayOptions [record]	RelayOptions [record]	RelayOptions [record]	same
 RelayTarget	RelayTarget [choice]	-	RelayTarget [choice]	same
-Report	IReport [record]	Report [record]	Report [record]	same
 Reporter	-	-	Reporter [record]	own: a listener the Rust side registers for an event the other sides emit (0044)
 reporterOf	reporterOf [function]	Reporter.Of [function]	reporter_of [function]	rendered: of (0007, 0044)
 ReportListener	-	-	ReportListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)

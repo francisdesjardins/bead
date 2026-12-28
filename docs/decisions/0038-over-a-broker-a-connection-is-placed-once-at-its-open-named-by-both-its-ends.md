@@ -330,7 +330,10 @@ bring a full group back under its bound.
 participant for one name would answer the same OPEN. A stopped transport may start again, and keeps
 its names; a disposed one never starts, so its names are free for another. What the broker holds of
 a name, and what is under way on it, is the participant's record and outlives the transport. A
-dispose may settle before its broker answers, so the next start waits on that record.
+dispose may settle before its broker answers, so the next start waits on that record. The last
+transport disposed still repeats its participant's reports while no other stands, so that a server
+disposed before its participant tells what that participant's stop reports
+([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)).
 
 **A name left held answers nothing** (spec 15.21). A name whose let-go failed is still subscribed,
 and its broker hands its OPENs to this participant and to whoever serves the name by then. A

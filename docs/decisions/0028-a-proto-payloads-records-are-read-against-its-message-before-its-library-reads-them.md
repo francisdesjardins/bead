@@ -212,7 +212,7 @@ admission of several rules, and 14 for the wiring
 type-check and its build until it is regenerated. The Rust runtime holds 8, 12, 13 and 14, and 5 under its
 core's feature `gateway`
 ([0052](0052-the-rust-sides-gateway-is-a-feature-of-its-core-its-json-mapping-a-feature-of-its-proto-codec-and-a-head-never-holds-a-stream.md)).
-Its files of services and its wiring name 12
+Its files of services name 12, and its wiring 14
 ([0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)).
 A runtime keeps a constant while it still serves the code that names it, and one that would run
 version-2 code unchecked no longer serves it as Bead conforms: before 1.0.0, an older constant goes
