@@ -196,6 +196,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The DevTools extension keeps a subscription's notifications in its one row of Calls after Clear, or
   when the panel opens after the page. Each notification took a row of its own, and the subscription
   read as a request still waiting.
+- On the C# side, an MQTT 5 link whose broker writes a DISCONNECT with its CONNACK is lost before the
+  participant asks its inbox over it, so it counts toward no `MaximumAttempts`, as on the other sides.
 - A second `beadc init` tells a project of another release of Bead to move its library line.
   `BEADC-TODO.md` gives the line the project's manifest holds and the one that replaces it, which
   keeps what you wrote on it. Where the manifest gives Bead in a form init does not read, it gives

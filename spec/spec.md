@@ -3236,7 +3236,9 @@ Protocol Error ([MQTT-3.2.2-2]), it sends a DISCONNECT of 0x82 before it closes 
 once. Any other start that fails sends no DISCONNECT ([`docs/support.md`](../docs/support.md),
 "Leveled down"). Once established, a link that ends other than by its stop is lost, its down told
 once, before or after its start settles, and its start succeeds all the same; its stop ends it as it
-ends any link established. A subscription or a publication its application gives up once its packet
+ends any link established. What came with its CONNACK in one read is handled before its participant
+asks anything over it, so a DISCONNECT there loses the link before its inbox is asked (section
+15.21). A subscription or a publication its application gives up once its packet
 may have gone and before its outcome came, a SUBSCRIBE or a PUBLISH of QoS 1 sent, or a PUBLISH of
 QoS 0 not yet written (section 15.28), loses its link, no DISCONNECT, since what was asked may take
 effect yet, and what else that link awaits fails with it; a publication given up while it waits on

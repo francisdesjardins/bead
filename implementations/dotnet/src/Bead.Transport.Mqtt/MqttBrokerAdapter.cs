@@ -372,6 +372,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
                     ReadsEnded(guarded);
                 }
             },
+            Quiet = () =>
+            {
+                guarded?.Quiet.TrySetResult();
+            },
             CaughtUp = () =>
             {
                 return guarded is null ? Task.CompletedTask : CaughtUp(guarded);
@@ -515,6 +519,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
             {
                 throw refusal;
             }
+
+            // * what came with its CONNACK read first: a link its broker ended there is lost before its
+            // start settles, nothing asked over it (spec 15.21)
+            await link.Quiet.Task;
         }
         catch (Exception reason)
         {
@@ -2130,6 +2138,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
             link.IsEnded = true;
             link.Ended = reason;
+            link.Quiet.TrySetResult();
             wasUp = link.IsUp;
 
             // * what MQTTnet has not dispatched by its end it never will
@@ -2296,6 +2305,9 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
         // settled once its client's connect returned, which takes no call before
         public TaskCompletionSource Connected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // settled once what came with its CONNACK is read, or once it ended
+        public TaskCompletionSource Quiet { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public bool IsEnded { get; set; }
 

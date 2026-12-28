@@ -1427,6 +1427,58 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
     // definition
 
+    [Fact]
+    public async Task Links_again_after_a_DISCONNECT_of_0x87_its_broker_writes_with_its_CONNACK_counted_by_no_maximumAttempts_its_inbox_not_asked_there_spec_15_21_15_26()
+    {
+        var errors = new ConcurrentQueue<string>();
+        await using var participant = new BrokerParticipant(AdapterOf(), new BrokerParticipantOptions
+        {
+            Reconnect = new TransportClientReconnectOptions
+            {
+                Delay = new TransportClientReconnectDelay(TimeSpan.FromMilliseconds(10)),
+                MaximumAttempts = 1,
+            },
+        });
+        participant.Error += (error) =>
+        {
+            errors.Enqueue(error.Message);
+        };
+
+        var started = participant.Start();
+        var first = await _script.Link();
+        await first.Send(ScriptedLink.ConnAck());
+        await SubAckOf((first, 1));
+        await started.WaitAsync(Patience, Cancelled);
+        first.EndWriting();
+
+        var refused = new List<ScriptedLink>();
+
+        // * each link's CONNACK of 0x00 and its DISCONNECT of 0x87, in one write
+        while (refused.Count < 2)
+        {
+            var link = await _script.Link();
+
+            refused.Add(link);
+
+            await link.Write([0x20, 0x03, 0x00, 0x00, 0x00, 0xE0, 0x02, 0x87, 0x00]);
+            link.EndWriting();
+        }
+
+        var last = await _script.Link();
+        await last.Send(ScriptedLink.ConnAck());
+        await SubAckOf((last, 1));
+        await Until(() =>
+        {
+            return participant.IsLinked;
+        });
+        Assert.All(refused, (link) =>
+        {
+            Assert.Empty(link.PacketsOf<MqttSubscribePacket>());
+        });
+        Assert.Empty(errors);
+        last.Cut();
+    }
+
     /// <summary>Fails its start on a disconnect or another packet before its CONNACK.</summary>
     [Fact]
     public async Task Fails_its_start_on_a_disconnect_or_another_packet_before_its_CONNACK()

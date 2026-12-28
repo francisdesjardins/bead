@@ -3397,6 +3397,46 @@ test.describe('createMqttBrokerAdapter', () => {
     }
   });
 
+  test('links again after a DISCONNECT of 0x87 its broker writes with its CONNACK, counted by no maximumAttempts, its inbox not asked there (spec 15.21, 15.26)', async () => {
+    const errors: string[] = [];
+    await using participant = createBrokerParticipant({
+      adapter: adapterOf(script),
+      reconnect: { delay: 10, maximumAttempts: 1 },
+    });
+    participant.on('error', (error) => {
+      errors.push(error.message);
+    });
+    const starting = participant.start();
+    const first = await script.link();
+    first.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+    await subackOf(first, 1);
+    await starting;
+    first.end();
+
+    // * each link's CONNACK of 0x00 and its DISCONNECT of 0x87, in one write
+    for (let refused = 0; refused < 2; refused += 1) {
+      const link = await script.link();
+
+      link.write(Uint8Array.of(0x20, 3, 0, 0, 0, 0xe0, 2, 0x87, 0));
+      link.end();
+      await link.closed;
+      expect(
+        link.packets.filter(({ cmd }) => {
+          return cmd === 'subscribe';
+        })
+      ).toEqual([]);
+    }
+
+    const last = await script.link();
+    last.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+    await subackOf(last, 1);
+    await until(() => {
+      return participant.isLinked;
+    });
+    expect(errors).toEqual([]);
+    last.cut();
+  });
+
   test('tells its down to each of its listeners though one throws, its participant linked again (spec 15.24)', async () => {
     const adapter = adapterOf(script);
 

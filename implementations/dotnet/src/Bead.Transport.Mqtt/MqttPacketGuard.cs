@@ -101,6 +101,12 @@ internal sealed record MqttPacketGuardOptions
     /// </summary>
     public Task? Connected { get; init; }
 
+    /// <summary>
+    /// Told each read after its CONNACK that finds no packet come already: what came with that
+    /// CONNACK is read; none tells nothing.
+    /// </summary>
+    public Action? Quiet { get; init; }
+
     /// <summary>Tells <see cref="Refused"/> what its broker sent, once what came before it was handed on.</summary>
     public async Task Refuse(string sent)
     {
@@ -267,7 +273,14 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
                 await connected.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            packet = await inner.ReceivePacketAsync(cancellationToken).ConfigureAwait(false);
+            var reading = inner.ReceivePacketAsync(cancellationToken);
+
+            if (_isConnAckRead && !reading.IsCompleted)
+            {
+                guarded.Quiet?.Invoke();
+            }
+
+            packet = await reading.ConfigureAwait(false);
         }
         catch
         {

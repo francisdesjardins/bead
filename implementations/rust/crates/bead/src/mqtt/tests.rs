@@ -8219,6 +8219,58 @@ impl BrokerListener for Throwing {
     }
 }
 
+// spec 15.21, 15.26
+#[tokio::test]
+async fn links_again_after_a_disconnect_of_0x87_its_broker_writes_with_its_connack_counted_by_no_maximum_attempts_its_inbox_not_asked_there()
+ {
+    let script = script().await;
+    let participant = BrokerParticipant::new(
+        Arc::new(adapter_of(&options_of(&script))),
+        &BrokerParticipantOptions {
+            reconnect: Some(crate::transport::TransportClientReconnectOptions {
+                delay: Some(crate::transport::TransportClientReconnectDelay::Fixed(
+                    Duration::from_millis(10),
+                )),
+                maximum_attempts: Some(1),
+                ..crate::transport::TransportClientReconnectOptions::default()
+            }),
+            ..BrokerParticipantOptions::default()
+        },
+    )
+    .unwrap();
+    let errors = Arc::new(Mutex::new(Vec::new()));
+    let told = Arc::clone(&errors);
+    participant.on_error(Arc::new(move |error| {
+        told.lock().unwrap().push(error.to_string());
+    }));
+    let starting = spawn(participant.start());
+    let first = script.link(PATIENCE).await.unwrap();
+    first.send(connack(&Connack::default()));
+    suback_of(&first, 1).await;
+    starting.await.unwrap().unwrap();
+    first.end();
+
+    // * each link's CONNACK of 0x00 and its DISCONNECT of 0x87, in one write
+    for _ in 0..2 {
+        let link = script.link(PATIENCE).await.unwrap();
+        let mut bytes = connack(&Connack::default());
+        bytes.extend(disconnect(0x87));
+        link.send(bytes);
+        link.end();
+        assert!(link.closed(PATIENCE).await, "closed");
+        assert_eq!(link.of(Kind::Subscribe), vec![], "its inbox not asked");
+    }
+
+    let last = script.link(PATIENCE).await.unwrap();
+    last.send(connack(&Connack::default()));
+    suback_of(&last, 1).await;
+    until(|| participant.is_linked()).await;
+    assert_eq!(*errors.lock().unwrap(), Vec::<String>::new());
+    last.cut();
+    participant.dispose().await;
+    script.dispose();
+}
+
 // spec 15.24
 #[tokio::test]
 async fn tells_its_down_to_each_of_its_listeners_though_one_throws_its_participant_linked_again() {
