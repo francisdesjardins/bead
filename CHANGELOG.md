@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- DevTools: the columns of the Calls and Envelopes lists take the width you drag them to, and keep it.
+  A double click on a column's edge, or Enter on it, fits the column to its widest cell. The arrows
+  move it too, and a column never goes under its heading's width.
+
 ### Changed
 
 - **Breaking:** the metrics take OpenTelemetry's names for RPC. The durations are
