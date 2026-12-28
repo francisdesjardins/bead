@@ -222,10 +222,11 @@ test.describe('createHTTPTransportServer, its edges', () => {
       ['origin', 'http://a.example\tb', 403, HTTP_REFUSALS.ORIGIN],
       ['x-other', 'x \ty', 201, undefined],
       ['x-other', '', 201, undefined],
+      ['x-other', 'café', 201, undefined],
     ];
 
     for (const name of ['host', 'origin', 'x-other', 'bead-after']) {
-      for (const value of ['café', 'a\u0007b', 'x ']) {
+      for (const value of name === 'x-other' ? ['a\u0007b', 'x '] : ['café', 'a\u0007b', 'x ']) {
         cases.push([name, value, 400, undefined]);
       }
     }
@@ -244,7 +245,7 @@ test.describe('createHTTPTransportServer, its edges', () => {
         expect(namesOf(events, 'connection')).toHaveLength(before + (status === 201 ? 1 : 0));
       }
 
-      expect(server.clients).toHaveLength(2);
+      expect(server.clients).toHaveLength(3);
       expect(
         refusals.map((refusal) => {
           return refusal.reason;
@@ -916,7 +917,7 @@ test.describe('createHTTPTransportServer, CORS', () => {
     ]);
 
     // HTTP's own 400, from a page it names: two hosts, and a field of an octet past ASCII
-    for (const fields of [`Host: ${authority}\r\n`, 'X-Other: café\r\n', 'X-Other: a\u0007b\r\n']) {
+    for (const fields of [`Host: ${authority}\r\n`, 'accept: café\r\n', 'accept: a\u0007b\r\n']) {
       const { answer, fields: carried } = await rawAnswerOf(
         port,
         rawConnectOf(authority, `Origin: ${PAGE}\r\n${fields}`)
@@ -949,7 +950,7 @@ test.describe('createHTTPTransportServer, the refusals it tells', () => {
     await tcpSocketsClosed();
   });
 
-  test("answers 400 unmarked, with none of the path's fields, a field holding a control character other than HTAB or an octet past ASCII, and tells nothing", async () => {
+  test("answers 400 unmarked, with none of the path's fields, a control character other than HTAB in any field or an octet past ASCII in one it reads, and tells nothing", async () => {
     for (const origins of [undefined, ['http://a.example']]) {
       await using started = await startTransport({ origins });
       const refusals = refusalsOf(started.server);
@@ -962,8 +963,8 @@ test.describe('createHTTPTransportServer, the refusals it tells', () => {
         'X-Other: a\u0007b\r\n',
         'Origin: http://a.example\u007F\r\n',
         'Origin: http://café.example\r\n',
-        'X-Other: café\r\n',
-        `X-Other: ${Buffer.from('café', 'utf8').toString('latin1')}\r\n`,
+        'accept: café\r\n',
+        `accept: ${Buffer.from('café', 'utf8').toString('latin1')}\r\n`,
       ];
       const answers: unknown[] = [];
 
@@ -1048,10 +1049,10 @@ test.describe('the fields a request carries', () => {
     ]);
 
     expect(headerOf(twice, 'authorization')).toBe(BEARER);
-    // a field Node keeps as an array, `set-cookie`'s, by its first line too
-    expect(headerOf({ ...twice, headers: { 'set-cookie': ['a=1', 'b=2'] } }, 'set-cookie')).toBe(
-      'a=1'
-    );
+    // Node's types let a field stand as an array of its lines: read by the first too
+    expect(
+      headerOf({ ...twice, headers: { authorization: ['a=1', 'b=2'] } }, 'authorization')
+    ).toBe('a=1');
     expect(linesOf(twice, 'authorization')).toEqual([BEARER, 'Basic']);
     expect([
       joinedOf(twice, 'authorization'),

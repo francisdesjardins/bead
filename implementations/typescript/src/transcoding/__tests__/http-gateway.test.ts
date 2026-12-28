@@ -3230,7 +3230,7 @@ test('answers a request that carries close with its own answer, and reads nothin
   }
 });
 
-test('resets over HTTP/2 the stream of a request whose target or a field holds an octet past visible ASCII, PROTOCOL_ERROR, nothing written', async () => {
+test('resets over HTTP/2 the stream of a request whose target or a field it reads holds an octet past visible ASCII, PROTOCOL_ERROR, nothing written', async () => {
   await using fixture = await startTranscoding();
   await using gateway = createHTTPGateway({
     createServer: (listener) => {
@@ -3272,7 +3272,7 @@ test('resets over HTTP/2 the stream of a request whose target or a field holds a
   try {
     // ! nghttp2 resets a control character in :path before the gateway reads the request; é, the one
     // octet of its Latin-1 code, a NUL percent-encoded in its path, a path no route matches among
-    // them, and a field past ASCII the gateway resets, before its path is matched
+    // them, and a field it reads past ASCII the gateway resets, before its path is matched
     expect(
       await Promise.all(
         [
@@ -3280,7 +3280,7 @@ test('resets over HTTP/2 the stream of a request whose target or a field holds a
           { ':path': '/v1/books/é' },
           { ':path': '/v1/books/a%00b' },
           { ':path': '/nowhere%00' },
-          { ':path': '/v1/books/2', 'x-other': 'café' },
+          { ':path': '/v1/books/2', accept: 'café' },
         ].map(answerOf)
       )
     ).toEqual(
@@ -3288,6 +3288,11 @@ test('resets over HTTP/2 the stream of a request whose target or a field holds a
         return http2Constants.NGHTTP2_PROTOCOL_ERROR;
       })
     );
+    // a field it does not read holds opaque data
+    expect(await answerOf({ ':path': '/v1/books/2', cookie: 'city=Montréal' })).toEqual([
+      200,
+      '{"name":"2","title":"A tale"}',
+    ]);
     // what its target percent-encodes is no octet of it
     expect(await answerOf({ ':path': '/v1/books/a%01b' })).toEqual([
       200,

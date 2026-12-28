@@ -3865,7 +3865,7 @@ test.describe('WebSocketTransportServer, the refusals it tells', () => {
     // what HTTP refuses of its own, told by none: two hosts, an octet past ASCII
     for (const request of [
       requestOf('GET / HTTP/1.1', ['Host: bead.test', 'Host: elsewhere.test']),
-      requestOf('GET / HTTP/1.1', ['X-Other: café']),
+      requestOf('GET / HTTP/1.1', ['accept: café']),
       requestOf('GET / HTTP/1.1', ['Host: localhost:']),
       requestOf('GET / HTTP/1.1', ['Host: a.test', 'Host: b.test']),
       'GET / HTTP/1.1\r\nHost: a.test\r\nHost: b.test\r\n\r\n',
@@ -4010,7 +4010,7 @@ test.describe('WebSocketTransportServer, the refusals it tells', () => {
     }
   });
 
-  test("answers 400 unmarked, with none of the path's fields, a field holding a control character other than HTAB or an octet past ASCII, and tells nothing", async () => {
+  test("answers 400 unmarked, with none of the path's fields, a control character other than HTAB in any field or an octet past ASCII in one it reads, and tells nothing", async () => {
     await using started = await startDated({ hosts: ['bead.test'] });
     const { port, server } = started;
     const refusals = refusalsOf(server);
@@ -4021,8 +4021,8 @@ test.describe('WebSocketTransportServer, the refusals it tells', () => {
       'X-Other: a\u0007b',
       'Origin: http://a.example\u007F',
       'Origin: http://café.example',
-      'X-Other: café',
-      'X-Other: caf\u00c3\u00a9',
+      'accept: café',
+      'accept: caf\u00c3\u00a9',
     ];
 
     for (const field of fields) {
@@ -5043,7 +5043,7 @@ test.describe('WebSocketTransportServer, a connection its router paused', () => 
 
 // * the head is Node's to read: what it takes, waits for and refuses, as the Rust side's own read
 test.describe('WebSocketTransportServer, the head it reads', () => {
-  test('reads a head whole, its method, its target and its fields as they came, an octet past ASCII refused 400 unmarked', async () => {
+  test('reads a head whole, its method, its target and its fields as they came, an octet past ASCII in one it reads refused 400 unmarked', async () => {
     await using started = await startDated({ hosts: ['bead.test'] });
     const { port, server } = started;
     const connection = nextServerEvent(server, 'connection');
@@ -5055,7 +5055,7 @@ test.describe('WebSocketTransportServer, the head it reads', () => {
 
     expect([opened.answer, request.method, request.url]).toEqual([[101, null], 'GET', '/bead?x=1']);
     expect(
-      (await answerFromOf(port, requestOf('GET / HTTP/1.1', ['X-Other: café']))).answer
+      (await answerFromOf(port, requestOf('GET / HTTP/1.1', ['accept: café']))).answer
     ).toEqual([400, null]);
   });
 

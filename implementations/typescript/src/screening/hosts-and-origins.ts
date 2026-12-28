@@ -66,6 +66,49 @@ const MAXIMUM_LENGTH = 2n ** 63n - 1n;
 // a field value of visible ASCII, spaces and tabs alone, none at either end (RFC 9110 §5.5, RFC 9113
 // §8.2.1)
 const VISIBLE_FIELD = /^(?:[!-~](?:[\t -~]*[!-~])?)?$/u;
+// the same, with the octets past ASCII, `obs-text`, which a request carries as the characters of
+// their Latin-1 codes
+const OPAQUE_FIELD =
+  /^(?:[!-~\u{80}-\u{10ffff}](?:[\t -~\u{80}-\u{10ffff}]*[!-~\u{80}-\u{10ffff}])?)?$/u;
+
+/**
+ * The fields a server reads, in lower case, beside every field whose name begins with `bead-`: the
+ * `readFields` of `spec/transports.json` (spec 15.12).
+ */
+// ! a field read and left out of this list lets an octet past ASCII reach what reads it
+export const READ_FIELDS = Object.freeze([
+  'host',
+  'origin',
+  'authorization',
+  'connection',
+  'upgrade',
+  'keep-alive',
+  'proxy-connection',
+  'content-length',
+  'transfer-encoding',
+  'te',
+  'expect',
+  'content-type',
+  'content-encoding',
+  'accept',
+  'if-none-match',
+  'last-event-id',
+  'x-forwarded-for',
+  'access-control-request-method',
+  'access-control-request-headers',
+  'sec-fetch-site',
+  'sec-fetch-mode',
+  'sec-fetch-dest',
+  'sec-websocket-key',
+  'sec-websocket-version',
+  'sec-websocket-protocol',
+  'sec-websocket-extensions',
+] as const);
+
+/** A field a server reads, by its name in lower case. */
+export type ReadField = (typeof READ_FIELDS)[number] | `bead-${string}`;
+
+const READ_NAMES: ReadonlySet<string> = new Set(READ_FIELDS);
 
 // a target of visible ASCII alone, a URI's characters (RFC 3986 §2)
 const VISIBLE_TARGET = /^[!-~]*$/u;
@@ -239,14 +282,38 @@ export const credentialOf = (lines: readonly string[]): string | undefined => {
 };
 
 /**
- * Whether every field value of a request, as it came — each name before its value — is one
- * {@link isVisibleField} takes, none padded at either end. A request that holds another is answered
- * 400 unmarked, as HTTP answers a malformed field, or over HTTP/2 its stream reset, before anything
- * else of it is judged.
+ * Whether a server takes `value` in a field it does not read (spec 15.12): what
+ * {@link isVisibleField} takes, and the octets past ASCII, which are opaque data there (RFC 9110
+ * §5.5).
  */
-export const hasVisibleFields = (rawHeaders: readonly string[]): boolean => {
+export const isOpaqueField = (value: string): boolean => {
+  return OPAQUE_FIELD.test(value);
+};
+
+// whether a server reads the field `name`, in any case; a pseudo-header of HTTP/2, which
+// `rawHeaders` holds among the fields, is one it reads
+const isRead = (name: string): boolean => {
+  const lowered = name.toLowerCase();
+
+  return READ_NAMES.has(lowered) || lowered.startsWith('bead-') || lowered.startsWith(':');
+};
+
+/**
+ * Whether a server takes `value` in the field `name` (spec 15.12): visible ASCII, by
+ * {@link isVisibleField}, in a field it reads, and by {@link isOpaqueField} in any other.
+ */
+export const isTakenField = (name: string, value: string): boolean => {
+  return isVisibleField(value) || (!isRead(name) && isOpaqueField(value));
+};
+
+/**
+ * Whether a server takes every field of a request, as it came, each name before its value, by
+ * {@link isTakenField}. A request that holds another is answered 400 unmarked, as HTTP answers a
+ * malformed field, or over HTTP/2 its stream reset, before anything else of it is judged.
+ */
+export const hasTakenFields = (rawHeaders: readonly string[]): boolean => {
   for (let index = 1; index < rawHeaders.length; index += 2) {
-    if (!isVisibleField(rawHeaders[index] ?? '')) {
+    if (!isTakenField(rawHeaders[index - 1] ?? '', rawHeaders[index] ?? '')) {
       return false;
     }
   }

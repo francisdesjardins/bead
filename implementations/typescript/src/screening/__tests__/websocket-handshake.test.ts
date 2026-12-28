@@ -209,13 +209,13 @@ test.describe('refusalOfHandshake', () => {
     ).toBe(WEBSOCKET_REFUSALS.UPGRADE);
   });
 
-  test('refuses first, unmarked, a field holding a control character but a tab or an octet past ASCII, or whose value starts or ends with a space or a tab, whatever else the request holds', () => {
+  test('refuses first, unmarked, a field holding a control character but a tab, one it reads holding an octet past ASCII, or one whose value starts or ends with a space or a tab, whatever else the request holds', () => {
     // in Origin, in a field it never reads, in its Host; from a host it does not take, under
     // another method, with no upgrade
     expect(
       [
         requestOf([['Origin', 'http://café.example']]),
-        requestOf([['X-Other', 'café']]),
+        requestOf([['accept', 'café']]),
         requestOf([['X-Other', 'a\u0007b']]),
         requestOf([['X-Other', 'a\u007Fb']]),
         requestOf(
@@ -225,7 +225,7 @@ test.describe('refusalOfHandshake', () => {
           ],
           { without: ['host'] }
         ),
-        requestOf([['X-Other', 'café']], { method: 'POST', without: ['upgrade'] }),
+        requestOf([['accept', 'café']], { method: 'POST', without: ['upgrade'] }),
         // padded, which HTTP/1.1's parser strips before any request reaches the transport
         requestOf([['Sec-WebSocket-Key', `  ${KEY}\t`]], { without: ['sec-websocket-key'] }),
         requestOf([['Sec-WebSocket-Version', ' 13 ']], { without: ['sec-websocket-version'] }),

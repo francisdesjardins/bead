@@ -4,7 +4,7 @@
 
 import {
   authorityOf,
-  hasVisibleFields,
+  hasTakenFields,
   HOST_REFUSAL,
   isCountedLength,
   isTakenHost,
@@ -14,6 +14,7 @@ import {
   ORIGIN_REFUSAL,
   originOf,
   ownAuthorityOf,
+  type ReadField,
   requestTargetOf,
 } from './hosts-and-origins';
 import { isToken } from '../transport/subprotocols';
@@ -67,7 +68,7 @@ const trimmed = (value: string): string => {
 
 // the values of each line of the field `name`, as they came but for the whitespace around them:
 // `headers` joins two lines, or keeps the first, so they are counted where each stands
-const linesOf = (request: IHandshakeRequestLike, name: string): string[] => {
+const linesOf = (request: IHandshakeRequestLike, name: ReadField): string[] => {
   const values: string[] = [];
   const { rawHeaders } = request;
 
@@ -238,14 +239,14 @@ export const toldOfHandshake = (
  * What a server answers a request at its WebSocket's address that it does not upgrade, judged in
  * the order of spec 15.2, the first that applies answering; none for an upgrade it takes:
  *
- * 1. what HTTP refuses of its own, a field value holding a control character but a tab or an
- *    octet past ASCII (RFC 9110 §5.5), a target holding an octet other than visible ASCII or a
- *    path whose percent-decoding holds NUL (RFC 3986 §2), a `Host` missing, repeated or no host, a
- *    target in absolute-form that names none or another scheme (RFC 9112 §3.2, §3.2.2), a
- *    `Content-Length` other than one line of digits alone, one whose number passes 2⁶³ − 1, one
- *    beside a `Transfer-Encoding`, or a `Transfer-Encoding` whose final coding is not `chunked`,
- *    that lists a coding before its `chunked` or anything after its first, or one an HTTP/1.0
- *    request carries (RFC 9112 §6.1, §6.3; spec 15.12), 400 unmarked;
+ * 1. what HTTP refuses of its own, a field value holding a control character but a tab, or an
+ *    octet past ASCII in a field a server reads (RFC 9110 §5.5), a target holding an octet other
+ *    than visible ASCII or a path whose percent-decoding holds NUL (RFC 3986 §2), a `Host` missing,
+ *    repeated or no host, a target in absolute-form that names none or another scheme (RFC 9112
+ *    §3.2, §3.2.2), a `Content-Length` other than one line of digits alone, one whose number
+ *    passes 2⁶³ − 1, one beside a `Transfer-Encoding`, or a `Transfer-Encoding` whose final coding
+ *    is not `chunked`, that lists a coding before its `chunked` or anything after its first, or one
+ *    an HTTP/1.0 request carries (RFC 9112 §6.1, §6.3; spec 15.12), 400 unmarked;
  * 2. a request whose authority — its absolute-form target's, else its `Host` — names a host it
  *    does not take (spec 15.12), or none, whatever else the request holds, 403 `host-refused`;
  * 3. a method but `GET` or `HEAD`, 405 `method-refused`, its `Allow` naming both;
@@ -272,11 +273,7 @@ export const refusalOfHandshake = (
   // frame by or beside a Transfer-Encoding, and anything after a first chunked; it hands on a
   // field's octet past ASCII, a target's # or encoded NUL, an upgrade's final coding but chunked,
   // and HTTP/1.0's Transfer-Encoding
-  if (
-    !hasVisibleFields(request.rawHeaders) ||
-    !isVisibleTarget(request.url) ||
-    !isFramed(request)
-  ) {
+  if (!hasTakenFields(request.rawHeaders) || !isVisibleTarget(request.url) || !isFramed(request)) {
     return HOST_MALFORMED;
   }
 
