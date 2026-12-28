@@ -300,9 +300,9 @@ judges no such route's `Expect`. The C# transport answers a preflight whose requ
 with `connection: close` and closes in stages, as the TypeScript and Rust transports do. Two
 platform rows of `docs/support.md` hold where the sides part: the Rust side sends no 100 over
 HTTP/2, hyper's HTTP/2 server having no interim response, and the C# side sends none to a request
-whose body came with its head. Two open rows hold the rest. On a server nothing routes, Node answers
-`Expect` before a mounted gateway; closing it is `routeExpectations` exported, which a mounting
-application calls on its own server. Over HTTP/2, the C# side sends 100 to a `Content-Length` of 0
+whose body came with its head. The TypeScript application's own server answers `Expect` before a
+mounted gateway unless the application calls `routeExpectations` from `./http-gateway`. Over HTTP/2,
+the C# side sends 100 to a `Content-Length` of 0
 on a stream left open, since Kestrel waits for the stream's end as it reads the body; closing it is
 the C# server answering such a request without reading its body.
 A request that declares no body could be sent a 100 through Node's public `writeContinue()`. Kestrel

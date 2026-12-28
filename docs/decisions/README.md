@@ -113,8 +113,7 @@ that meets the Tenth Man:
   ([0004](0004-one-behaviour-in-every-language.md),
   [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md));
 - what [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md)
-  keeps ahead of a request's `Expect`: `routeExpectations` exported, which an application that
-  mounts a gateway calls on its own server; and the C# server answering a request whose
+  keeps ahead of a request's `Expect`: the C# server answering a request whose
   `Content-Length` is 0, on an HTTP/2 stream left open, without reading its body;
 - what [0004](0004-one-behaviour-in-every-language.md) keeps ahead of the header refusals'
   details: one byte after each chunk's header, a record after each failure's, and the vectors of

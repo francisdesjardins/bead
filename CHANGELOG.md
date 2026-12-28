@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The TypeScript side exports `routeExpectations` from `./http-gateway`. Call it once on the
+  server that mounts the gateway to have the gateway judge `Expect` as on its own listener.
+
 ### Changed
 
 - **Breaking:** a WebSocket client refuses its connect before anything moves if a subprotocol
