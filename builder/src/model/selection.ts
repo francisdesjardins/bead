@@ -236,6 +236,22 @@ const nearOf = (selector: string, blueprint: IBlueprint): string | undefined => 
 
 // definition
 
+/**
+ * Whether each side `sides` writes names its `procedures`, `[]` among them. A side that names none
+ * takes what the contract gives, and so do an output's messages.
+ */
+export const namesProcedures = (sides: ISides): boolean => {
+  const { server, client, gateway } = sides;
+
+  // * neither server nor client: both, whole
+  return (
+    (server !== undefined || client !== undefined) &&
+    [server, client, gateway].every((side) => {
+      return side === undefined || side.procedures !== undefined;
+    })
+  );
+};
+
 /** The procedures `procedures` selects among `among`: every one where absent, none for `[]`. */
 export const selectionOf = <Held extends IHeld>(
   procedures: Selections | undefined,

@@ -5,6 +5,7 @@ import { expect, test } from '@playwright/test';
 import type { IBlueprint } from '../blueprint.ts';
 import {
   cutOf,
+  namesProcedures,
   SELECTOR,
   type Selections,
   selectionFindingsOf,
@@ -30,6 +31,21 @@ const namesOf = (procedures: Selections | undefined): string[] => {
     return `${service.serviceName}/${procedure.procedureName}`;
   });
 };
+
+test("an output's messages follow its procedures where each side it writes names them, [] among them", () => {
+  const some = { procedures: [{ include: ['Shop/*'] }] };
+  const none = { procedures: [] };
+
+  expect(namesProcedures({ server: some })).toBe(true);
+  expect(namesProcedures({ client: none })).toBe(true);
+  expect(namesProcedures({ server: some, client: none, gateway: some })).toBe(true);
+  // * neither server nor client is both, whole, and a transport's list is no side's
+  expect(namesProcedures({})).toBe(false);
+  expect(namesProcedures({ gateway: some })).toBe(false);
+  expect(namesProcedures({ server: some, client: {} })).toBe(false);
+  expect(namesProcedures({ server: some, gateway: {} })).toBe(false);
+  expect(namesProcedures({ server: { transports: [{ key: 'admin', ...some }] } })).toBe(false);
+});
 
 test('a selection holds a procedure include names, of a kind and a level it lists, that no exclude names; a list holds what any holds, [] none', () => {
   expect(namesOf(undefined)).toHaveLength(7);
