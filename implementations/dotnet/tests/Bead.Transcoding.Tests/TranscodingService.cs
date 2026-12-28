@@ -110,7 +110,12 @@ internal sealed class TranscodingService : IAsyncDisposable
             {
                 Verify = (carried, _) =>
                 {
-                    return ValueTask.FromResult(carried == "Bearer good" ? new ElsewhereSession { Id = "ada" } : null);
+                    return ValueTask.FromResult(carried switch
+                    {
+                        "Bearer good" => new ElsewhereSession { Id = "ada" },
+                        "Bearer reader" => new ElsewhereSession { Id = "reader" },
+                        _ => null,
+                    });
                 },
             },
         });
@@ -130,7 +135,17 @@ internal sealed class TranscodingService : IAsyncDisposable
 
     private void Offer()
     {
-        var transcoding = new TranscodingServer();
+        var transcoding = new TranscodingServer(new ServiceServerOptions<TranscodingProcedures>
+        {
+            Admissions = new TranscodingAdmissions
+            {
+                Writer = new AdmissionHook
+                {
+                    Admits = (request) => { return request.Session?.Identifier?.Id == "ada"; },
+                    Detail = "writers alone",
+                },
+            },
+        });
 
         _transcoding = transcoding;
 

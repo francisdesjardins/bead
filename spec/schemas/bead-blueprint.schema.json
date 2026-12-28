@@ -148,6 +148,47 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "description": "An admission of several rules requires the feature admission-all-of (decision 0022), as JOSE's crit names a member a reader must know: a reader that asked one of its rules alone would admit what the others refuse.",
+        "type": "object",
+        "required": ["services"],
+        "properties": {
+          "services": {
+            "type": "array",
+            "contains": {
+              "type": "object",
+              "required": ["procedures"],
+              "properties": {
+                "procedures": {
+                  "type": "array",
+                  "contains": {
+                    "type": "object",
+                    "required": ["admission"],
+                    "properties": {
+                      "admission": {
+                        "type": "object",
+                        "required": ["allOf"]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "requires": {
+            "type": "array",
+            "contains": {
+              "const": "admission-all-of"
+            }
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -436,22 +477,50 @@
       }
     },
     "admission": {
-      "description": "Who may call it, its file's and its service's resolved: every call, a call with a session, or a hook the side that answers is given by its name — the runtime's AdmissionRule.",
-      "oneOf": [
-        {
-          "enum": ["none", "session"]
-        },
-        {
-          "type": "object",
-          "required": ["hook"],
-          "additionalProperties": false,
-          "properties": {
-            "hook": {
-              "$ref": "common.schema.json#/$defs/procedureName"
+      "description": "Who may call it, its file's and its service's resolved: every call, a call with a session, a hook the side that answers is given by its name, or several of the last two, all_of in a .proto, asked in their order — the runtime's AdmissionRule.",
+      "if": {
+        "type": "object"
+      },
+      "then": {
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "hook": {
+            "$ref": "common.schema.json#/$defs/procedureName"
+          },
+          "allOf": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "$ref": "#/$defs/listedAdmission"
             }
           }
         }
-      ]
+      },
+      "else": {
+        "enum": ["none", "session"]
+      }
+    },
+    "listedAdmission": {
+      "description": "One rule of an admission of several: a call with a session, or a hook by its name, never none nor several again. One rule stands once, which beadc check holds (ADMISSION_UNIQUE).",
+      "if": {
+        "type": "object"
+      },
+      "then": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "hook": {
+            "$ref": "common.schema.json#/$defs/procedureName"
+          }
+        }
+      },
+      "else": {
+        "enum": ["session"]
+      }
     },
     "deprecation": {
       "description": "Deprecated, with what to use instead when it says.",

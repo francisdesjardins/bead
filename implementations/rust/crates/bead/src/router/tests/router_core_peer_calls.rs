@@ -25,6 +25,7 @@ async fn refuses_a_request_that_opens_a_subscription_on_a_connection_that_carrie
         Ok(Some(AdmissionRefusal {
             failure: Failure::protocol(ProtocolCode::ACCESS_DENIED, RouterSide::Server),
             by: None,
+            hook: None,
         }))
     }));
     peer.owner

@@ -32,7 +32,7 @@
       "op": "add",
       "path": "/services/0/procedures/-",
       "value": {
-        "procedureId": 20,
+        "procedureId": 22,
         "procedureName": "added",
         "procedureKind": "request",
         "request": {
@@ -48,14 +48,14 @@
     {
       "op": "replace",
       "path": "/services/0/serviceRevision",
-      "value": 3
+      "value": 4
     }
   ],
   "findings": [
     {
       "rule": "HTTP_ROUTE_SHADOWED",
-      "pointer": "/services/0/procedures/19/procedureName",
-      "subject": "service:1/procedure:20"
+      "pointer": "/services/0/procedures/21/procedureName",
+      "subject": "service:1/procedure:22"
     }
   ]
 }

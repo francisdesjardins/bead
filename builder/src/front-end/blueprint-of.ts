@@ -21,8 +21,8 @@ import type {
 
 import type { IPlace } from '../diagnostics.ts';
 import type { IdRange } from '../generated/bead/options_pb.ts';
+import { type AdmissionRule, holdsSeveral, rulesOf } from '../model/admission.ts';
 import {
-  type AdmissionRule,
   type IBinding,
   type IBlueprint,
   type IDeprecation,
@@ -32,6 +32,7 @@ import {
   type IProcedureEntry,
   type IRange,
   type IServiceEntry,
+  ADMISSION_ALL_OF_FEATURE,
   LEGACY_REQUIRED_FEATURE,
   VALIDATE_FEATURE,
 } from '../model/blueprint.ts';
@@ -307,6 +308,19 @@ export const blueprintOf = (input: IProtoInput): IProtoBlueprint => {
         procedureName: [...declaration, 1],
         ...(kindField === undefined ? {} : { procedureKind: field(kindField) }),
         admission: field(FIELD.PROCEDURE_ADMISSION),
+        ...Object.fromEntries(
+          rulesOf(procedure.admission).map((_, index) => {
+            return [
+              `admission/allOf/${String(index)}`,
+              [
+                ...field(FIELD.PROCEDURE_ADMISSION),
+                FIELD.ADMISSION_ALL_OF,
+                FIELD.ALL_OF_RULES,
+                index,
+              ],
+            ];
+          })
+        ),
         failures: field(FIELD.PROCEDURE_FAILURES),
         maximumPayloadBytes: field(FIELD.PROCEDURE_MAXIMUM_PAYLOAD_BYTES),
         notification: field(FIELD.PROCEDURE_NOTIFIES),
@@ -531,6 +545,13 @@ export const blueprintOf = (input: IProtoInput): IProtoBlueprint => {
     format: FORMAT,
     specVersion: specVersion(),
     requires: [
+      ...(services.some((service) => {
+        return service.procedures.some((procedure) => {
+          return holdsSeveral(procedure.admission);
+        });
+      })
+        ? [ADMISSION_ALL_OF_FEATURE]
+        : []),
       ...(requiresFields ? [LEGACY_REQUIRED_FEATURE] : []),
       ...(validates ? [VALIDATE_FEATURE] : []),
     ],

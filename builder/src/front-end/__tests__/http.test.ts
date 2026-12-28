@@ -196,7 +196,7 @@ test('marks a field of LEGACY_REQUIRED presence legacyRequired and requires lega
   expect(requiredOf('bead.transcoding.v1.NeedsUpdate')).toEqual(['update_mask']);
   expect(requiredOf('bead.transcoding.v1.Requiring')).toEqual([]);
   expect(requiredOf('bead.transcoding.v1.Everything')).toEqual([]);
-  expect(blueprint.requires).toEqual(['legacy-required', 'validate']);
+  expect(blueprint.requires).toEqual(['admission-all-of', 'legacy-required', 'validate']);
 
   // * a .proto that requires no field requires no feature of it
   expect(checkRoots([join(RULE_FIXTURES, 'HTTP_UPDATE_MASK')]).blueprint?.requires).toEqual([]);

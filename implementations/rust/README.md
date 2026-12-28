@@ -218,7 +218,7 @@ unless you give them one.
 
 `server.router().end_session` ends a credential's session before its time, and `end_sessions_of` every session
 of an issuer, when one of its keys leaks. `on_access_refused` tells each call refused for its credential or
-its admission, and never the credential. The rules are in [the specification, section
+its admission, with the name of the hook that refused it, and never the credential. The rules are in [the specification, section
 13](../../spec/spec.md#13-sessions).
 
 ### Bounds and health

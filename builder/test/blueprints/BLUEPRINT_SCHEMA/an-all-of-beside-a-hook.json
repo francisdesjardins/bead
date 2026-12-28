@@ -1,0 +1,23 @@
+{
+  "patch": [
+    {
+      "op": "replace",
+      "path": "/services/0/procedures/0/admission",
+      "value": {
+        "allOf": [
+          "session",
+          {
+            "hook": "nobody"
+          }
+        ],
+        "hook": "nobody"
+      }
+    }
+  ],
+  "findings": [
+    {
+      "rule": "BLUEPRINT_SCHEMA",
+      "pointer": "/services/0/procedures/0/admission"
+    }
+  ]
+}

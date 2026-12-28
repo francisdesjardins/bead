@@ -7646,6 +7646,83 @@
       ]
     },
     {
+      "name": "the session and its writer hook behind a gateway: 401, 403, then the result",
+      "clauses": [
+        "2.4",
+        "7.6.8",
+        "11.5",
+        "11.6",
+        "spec:9.2.6"
+      ],
+      "steps": [
+        {
+          "send": {
+            "head": "POST /api/Transcoding/whoAmI HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n",
+            "body": "7B 7D"
+          },
+          "on": "a"
+        },
+        {
+          "expect": {
+            "status": 401,
+            "fields": {
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff",
+              "vary": "Origin",
+              "content-type": "application/problem+json",
+              "bead-refusal": null,
+              "www-authenticate": "Bearer"
+            },
+            "body": "{\"code\":32,\"detail\":\"the call runs in no session\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+          },
+          "on": "a"
+        },
+        {
+          "send": {
+            "head": "POST /api/Transcoding/whoAmI HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/json\r\nauthorization: Bearer reader\r\ncontent-length: 2\r\nconnection: close\r\n\r\n",
+            "body": "7B 7D"
+          },
+          "on": "b"
+        },
+        {
+          "expect": {
+            "status": 403,
+            "fields": {
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff",
+              "vary": "Origin",
+              "content-type": "application/problem+json",
+              "bead-refusal": null
+            },
+            "body": "{\"code\":33,\"detail\":\"writers alone\",\"scope\":\"protocol\",\"status\":403,\"title\":\"ACCESS_DENIED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/ACCESS_DENIED\"}"
+          },
+          "on": "b"
+        },
+        {
+          "send": {
+            "head": "POST /api/Transcoding/whoAmI HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/json\r\nauthorization: Bearer good\r\ncontent-length: 2\r\nconnection: close\r\n\r\n",
+            "body": "7B 7D"
+          },
+          "on": "c"
+        },
+        {
+          "expect": {
+            "status": 200,
+            "fields": {
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff",
+              "vary": "Origin",
+              "content-type": "application/json",
+              "content-length": "17",
+              "bead-refusal": null
+            },
+            "body": "{\"session\":\"ada\"}"
+          },
+          "on": "c"
+        }
+      ]
+    },
+    {
       "name": "a credential that does not hold: 401, invalid_token",
       "clauses": [
         "2.4",
@@ -7655,6 +7732,38 @@
         {
           "send": {
             "head": "POST /api/Transcoding/whoAmI HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/json\r\nauthorization: Bearer bad\r\ncontent-length: 2\r\nconnection: close\r\n\r\n",
+            "body": "7B 7D"
+          },
+          "on": "a"
+        },
+        {
+          "expect": {
+            "status": 401,
+            "fields": {
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff",
+              "vary": "Origin",
+              "content-type": "application/problem+json",
+              "bead-refusal": null,
+              "www-authenticate": "Bearer error=\"invalid_token\""
+            },
+            "body": "{\"code\":32,\"detail\":\"the credential does not hold\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+          },
+          "on": "a"
+        }
+      ]
+    },
+    {
+      "name": "a credential that does not hold, to a procedure that needs none: 401, invalid_token",
+      "clauses": [
+        "2.4",
+        "7.6.8",
+        "spec:9.2.6"
+      ],
+      "steps": [
+        {
+          "send": {
+            "head": "POST /api/Transcoding/echo HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/json\r\nauthorization: Bearer bad\r\ncontent-length: 2\r\nconnection: close\r\n\r\n",
             "body": "7B 7D"
           },
           "on": "a"

@@ -200,6 +200,7 @@ async fn answers_a_command_that_presented_a_credential_whose_admission_refuses_s
             failure: Failure::protocol(ProtocolCode::SESSION_REQUIRED, RouterSide::Client)
                 .saying("sign in first"),
             by: None,
+            hook: None,
         }))
     }));
     scripted

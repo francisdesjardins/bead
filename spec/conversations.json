@@ -155,6 +155,189 @@
       ]
     },
     {
+      "name": "an admission of several rules is asked in the order written: the first that refuses answers, with its own code and detail",
+      "clauses": [
+        "9.2.6"
+      ],
+      "steps": [
+        {
+          "open": "nameless"
+        },
+        {
+          "open": "stranger"
+        },
+        {
+          "open": "reader"
+        },
+        {
+          "open": "writer"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 14 | 22 78 22",
+          "on": "nameless"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 1,
+            "failure": {
+              "code": 32,
+              "scope": 0,
+              "relays": 0,
+              "detail": "the call runs in no session"
+            }
+          },
+          "on": "nameless"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 65 76 65 22 7D",
+          "on": "stranger"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 65 76 65 22",
+            "credential": "OPAQUE"
+          },
+          "on": "stranger"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 14 | 22 78 22",
+          "on": "stranger"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 33,
+              "scope": 0,
+              "relays": 0,
+              "detail": "this procedure knows nobody of that name"
+            }
+          },
+          "on": "stranger"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 67 72 61 63 65 22 7D",
+          "on": "reader"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 67 72 61 63 65 22",
+            "credential": "OPAQUE"
+          },
+          "on": "reader"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 14 | 22 78 22",
+          "on": "reader"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 33,
+              "scope": 0,
+              "relays": 0,
+              "detail": "this procedure lets writers alone in"
+            }
+          },
+          "on": "reader"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 7D",
+          "on": "writer"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 61 64 61 22",
+            "credential": "OPAQUE"
+          },
+          "on": "writer"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 14 | 22 78 22",
+          "on": "writer"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 3,
+            "payload": "22 78 22"
+          },
+          "on": "writer"
+        }
+      ]
+    },
+    {
+      "name": "a hook written before session refuses a call in no session ACCESS_DENIED, which session after it would refuse SESSION_REQUIRED",
+      "clauses": [
+        "9.2.6"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 15 | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 1,
+            "failure": {
+              "code": 33,
+              "scope": 0,
+              "relays": 0,
+              "detail": "this procedure admits nobody"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an admission of several rules is asked before the payload is read, and one of them that throws ends it: PROCEDURE_FAILED, reported",
+      "clauses": [
+        "9.0",
+        "9.2.6"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 62 72 65 61 6B 73 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 62 72 65 61 6B 73 22",
+            "credential": "OPAQUE"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 14 | FF"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        }
+      ]
+    },
+    {
       "name": "a request with a destination, to a server that relays nothing, is answered DESTINATION_UNKNOWN",
       "clauses": [
         "9.2.4",

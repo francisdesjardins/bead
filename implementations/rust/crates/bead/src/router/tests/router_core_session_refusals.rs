@@ -204,7 +204,7 @@ async fn answers_an_admissions_session_required_to_a_request_that_presented_a_cr
                                 Failure::protocol(ProtocolCode::SESSION_REQUIRED, side)
                                     .saying(detail)
                             };
-                            Ok(Some(AdmissionRefusal { failure, by: None }))
+                            Ok(Some(AdmissionRefusal::new(failure)))
                         }));
                         router_core::register_resolver(
                             &state.core.resolvers,

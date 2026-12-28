@@ -6,22 +6,24 @@ namespace Bead.Tests;
 /// <summary>A service's whole set of resolvers registered at once, over the interop's generated code.</summary>
 public sealed class ServiceResolverSetTests
 {
+    // constants
+
+    // a hook that admits nobody
+    private static readonly AdmissionHook Closed = new()
+    {
+        Admits = (_) =>
+        {
+            return false;
+        },
+    };
+
     // helpers
 
     private static InteropServer Unoffered()
     {
         return new InteropServer(new ServiceServerOptions<InteropProcedures>
         {
-            Admissions = new InteropAdmissions
-            {
-                Nobody = new AdmissionHook
-                {
-                    Admits = (_) =>
-                    {
-                        return false;
-                    },
-                },
-            },
+            Admissions = new InteropAdmissions { Known = Closed, Nobody = Closed, Writer = Closed },
         });
     }
 
@@ -61,6 +63,8 @@ public sealed class ServiceResolverSetTests
             EndSession = Echo,
             EndSessionsOf = Echo,
             Checked = Echo,
+            Guarded = Echo,
+            Barred = Echo,
         };
     }
 
@@ -109,7 +113,7 @@ public sealed class ServiceResolverSetTests
         {
             return procedure.ProcedureName is "echo" or "fail" or "slow";
         });
-        Assert.Equal(15, service.ProceduresWithoutResolver().Count);
+        Assert.Equal(17, service.ProceduresWithoutResolver().Count);
     }
 
     [Fact]

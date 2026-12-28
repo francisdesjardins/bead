@@ -41,3 +41,15 @@ export const GENERATED_CODE_SUPPORTS_VERSION_11 = true;
 
 /** Generated code can connect a client over its own transport. */
 export const GENERATED_CODE_SUPPORTS_VERSION_12 = true;
+
+/**
+ * What a generated service file needs where a procedure it writes holds an admission of several
+ * rules: all of {@link GENERATED_CODE_SUPPORTS_VERSION_11}, and a descriptor's `allOf`.
+ *
+ * @example
+ * import { GENERATED_CODE_SUPPORTS_VERSION_13 } from '@francisdesjardins/bead/service';
+ *
+ * // oxlint-disable-next-line typescript/no-meaningless-void-operator
+ * void GENERATED_CODE_SUPPORTS_VERSION_13;
+ */
+export const GENERATED_CODE_SUPPORTS_VERSION_13 = true;

@@ -112,8 +112,10 @@ impl fmt::Debug for AdmissionRequest {
     }
 }
 
-/// An admission's refusal: its failure, and the name of the admission Bead gives that refused it,
-/// which an access refused tells (spec 13.12); none for an application's own.
+/// An admission's refusal: its failure, and what an access refused tells of it (spec 13.12).
+///
+/// The name of the admission Bead gives, or the name its procedure's contract gives a hook; neither
+/// for one an application gives by hand.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct AdmissionRefusal {
@@ -121,13 +123,19 @@ pub struct AdmissionRefusal {
     pub failure: Failure,
     /// The admission of Bead's that refused it.
     pub by: Option<String>,
+    /// The hook that refused it, by the name its procedure's contract gives it.
+    pub hook: Option<String>,
 }
 
 impl AdmissionRefusal {
     /// Refuses admission with `failure`, without naming an admission of Bead's.
     #[must_use]
     pub fn new(failure: Failure) -> Self {
-        Self { failure, by: None }
+        Self {
+            failure,
+            by: None,
+            hook: None,
+        }
     }
 }
 
@@ -2073,11 +2081,24 @@ fn send_result_chunk<S: Side>(state: &mut S, (call, id, chunk): (&CallAddress, u
 
 // ── Dispatching ──────────────────────────────────────────────────────────────────────────────
 
+// what a refusal is told by: why, in one word, or the hook that refused it, by its contract's name
+#[derive(Default)]
+pub(super) struct ToldBy {
+    reason: Option<String>,
+    hook: Option<String>,
+}
+
+impl ToldBy {
+    pub(super) const fn reason(reason: Option<String>) -> Self {
+        Self { reason, hook: None }
+    }
+}
+
 // * tells the side a call refused as its credential resolved or as it was admitted, in the turn its
 // refusal is answered, built only while someone listens; never the credential (spec 13.12)
-pub(crate) fn tell_refused<S: Side>(
+pub(super) fn tell_refused<S: Side>(
     state: &mut S,
-    (dispatch, code, reason, refused_at): (&Dispatch, u16, Option<String>, AccessRefusalStage),
+    (dispatch, code, by, refused_at): (&Dispatch, u16, ToldBy, AccessRefusalStage),
 ) {
     if !state.is_telling_refusals() {
         return;
@@ -2088,7 +2109,8 @@ pub(crate) fn tell_refused<S: Side>(
     state.tell_refusal(AccessRefusal {
         stage: refused_at,
         code,
-        reason,
+        reason: by.reason,
+        hook: by.hook,
         credential_scheme: header.credential.as_ref().map(Credential::scheme),
         service_id: header.service_id,
         procedure_id: header.procedure_id,
@@ -2324,17 +2346,17 @@ fn admit_routed<S: Side>(
                 return refuse(state, (failure, &dispatch));
             }
             Ok(Some(refusal)) => {
-                let told = is_admission_code(&refusal.failure).then_some(refusal.by.clone());
+                let told = is_admission_code(&refusal.failure).then(|| ToldBy {
+                    reason: refusal.by.clone(),
+                    hook: refusal.hook.clone(),
+                });
                 let failure = answered_of(state, (refusal.failure, &request));
                 let code = failure.code().get();
 
                 refuse(state, (failure, &dispatch));
 
-                if let Some(reason) = told {
-                    tell_refused(
-                        state,
-                        (&dispatch, code, reason, AccessRefusalStage::Admission),
-                    );
+                if let Some(by) = told {
+                    tell_refused(state, (&dispatch, code, by, AccessRefusalStage::Admission));
                 }
 
                 return;
@@ -2563,7 +2585,7 @@ fn resolve_session<S: Side>(
                     (
                         &dispatch,
                         code,
-                        Some("nothing-carried".to_owned()),
+                        ToldBy::reason(Some("nothing-carried".to_owned())),
                         AccessRefusalStage::Credential,
                     ),
                 );
@@ -2647,7 +2669,12 @@ fn resolve_session<S: Side>(
                     refuse(state, (failure, &dispatch));
                     tell_refused(
                         state,
-                        (&dispatch, code, refused, AccessRefusalStage::Credential),
+                        (
+                            &dispatch,
+                            code,
+                            ToldBy::reason(refused),
+                            AccessRefusalStage::Credential,
+                        ),
                     );
 
                     return;
@@ -3006,7 +3033,7 @@ fn receive_request<S: Side>(
             (
                 &dispatch,
                 unsupported,
-                Some("scheme".to_owned()),
+                ToldBy::reason(Some("scheme".to_owned())),
                 AccessRefusalStage::Credential,
             ),
         );

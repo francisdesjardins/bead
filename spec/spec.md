@@ -538,7 +538,10 @@ first that applies:
       nothing failed, and its requester withdraws nothing (section 8.2);
    3. its admission, synchronous, on the call's session: answered with the admission's failure —
       `SESSION_REQUIRED`, `ACCESS_DENIED`, or another of the admission's block; `PROCEDURE_FAILED`
-      when the admission itself fails. Neither an admission nor a resolver answers
+      when the admission itself fails. An admission MAY hold several rules. The receiver MUST ask
+      them one after the other, in the order the procedure gives them, each on that same session:
+      the first that refuses answers the call, with its own failure and its own detail; the first
+      that fails, with `PROCEDURE_FAILED`, as above; and none after it is asked. Neither an admission nor a resolver answers
       `SESSION_REQUIRED` to a call that presented a credential: the receiver answers theirs to such
       a call with `ACCESS_DENIED`, its detail kept, since the credential may hold and its requester
       would withdraw it. The refusal of a destination behind a relay goes on as it came (section
@@ -1354,7 +1357,8 @@ for a `JWT`, the step of section 13.8 that refused it; for an `OPAQUE`, `session
 `verifier`, `audience`, `end`, `identifier` or `session` (section 13.13), its credential scheme
 none; for a scheme it takes none of, `scheme`; for an admission, the name of the admission this
 specification gives that refused it (section 14.3), `no-before-route` for a relay that has none, and
-nothing for the application's own. It never tells the credential, any part of it, a claim of a
+nothing for the application's own. An admission of the application's that its procedure's
+contract names is told by that name besides, apart from why. It never tells the credential, any part of it, a claim of a
 token, or an admission's detail, as OWASP's ASVS has authentication and authorization failures
 logged without their secrets
 ([ASVS 5.0 §16.3.1, §16.3.2](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x25-V16-Security-Logging-and-Error-Handling.md)).

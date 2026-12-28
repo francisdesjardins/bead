@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 
 import { checkRoots } from '../../check.ts';
 import { formOf, projectionOf } from '../../model/form.ts';
-import { deriveRoot, FIXTURES, INTEROP_PROTO, toCrlf } from './derive.ts';
+import { deriveRoot, FIXTURES, INTEROP_PROTO, toCrlf, writeRoot } from './derive.ts';
 
 const SPEC_BLUEPRINT = new URL('../../../../spec/interop-blueprint.json', import.meta.url);
 
@@ -38,7 +38,7 @@ test('a finding on the blueprint of a .proto points at the option that causes it
   const root = deriveRoot(INTEROP_PROTO, {
     root: 'id-0',
     change: (text) => {
-      return text.replace('    id: 1\n    revision: 2\n', '    id: 0\n    revision: 2\n');
+      return text.replace('    id: 1\n    revision: 3\n', '    id: 0\n    revision: 3\n');
     },
   });
   const checked = checkRoots([root], { files: [INTEROP_PROTO] });
@@ -48,4 +48,33 @@ test('a finding on the blueprint of a .proto points at the option that causes it
       return [diagnostic.rule, diagnostic.line, diagnostic.column];
     })
   ).toEqual([['SERVICE_ID_RANGE', 18, 5]]);
+});
+
+test('an admission of several rules is allOf in the blueprint, which requires admission-all-of, and one of a single rule is that rule', () => {
+  const rootOf = (rules: string): string => {
+    return writeRoot('x/v1/x.proto', {
+      root: `rules-${String(rules.length)}`,
+      text: `syntax = "proto3";
+package x.v1;
+import "bead/options.proto";
+option (bead.file) = {admission: {all_of: {rules: [${rules}]}}};
+// The office.
+service OfficeService {
+  option (bead.service) = {id: 1 revision: 1};
+  rpc Orders(bead.Json) returns (bead.Json) {option (bead.procedure) = {id: 1};}
+}
+`,
+    });
+  };
+  const several = checkRoots([rootOf('{session: {}}, {hook: "staff"}')]);
+  const alone = checkRoots([rootOf('{hook: "staff"}')]);
+
+  expect(several.diagnostics).toEqual([]);
+  expect(several.blueprint?.requires).toEqual(['admission-all-of']);
+  expect(several.blueprint?.services[0]?.procedures[0]?.admission).toEqual({
+    allOf: ['session', { hook: 'staff' }],
+  });
+  expect(alone.diagnostics).toEqual([]);
+  expect(alone.blueprint?.requires).toEqual([]);
+  expect(alone.blueprint?.services[0]?.procedures[0]?.admission).toEqual({ hook: 'staff' });
 });

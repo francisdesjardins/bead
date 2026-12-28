@@ -12,6 +12,9 @@ public sealed class GeneratedCodeTests
     private const bool Supports = GeneratedCode.SupportsVersion12;
     private const bool SupportsServices = GeneratedCode.SupportsVersion11;
 
+    // a service file's that holds an admission of several rules
+    private const bool SupportsSeveral = GeneratedCode.SupportsVersion13;
+
     // the procedures a server's transports take, which a served file alone names
     private const bool SupportsServed = GeneratedCode.SupportsVersion8;
 
@@ -19,16 +22,17 @@ public sealed class GeneratedCodeTests
     private const bool SupportsRoutes = GeneratedCode.SupportsVersion5;
 
     [Fact]
-    public void Holds_the_constants_of_the_contracts_this_runtime_supports_5_8_11_and_12_and_no_other()
+    public void Holds_the_constants_of_the_contracts_this_runtime_supports_5_8_11_12_and_13_and_no_other()
     {
         Assert.True(Supports);
         Assert.True(SupportsServices);
+        Assert.True(SupportsSeveral);
         Assert.True(SupportsServed);
         Assert.True(SupportsRoutes);
 
         // * 4, 6, 7, 9 and 10 go: code that names one needs a form this runtime no longer has
         Assert.Equal(
-            ["SupportsVersion11", "SupportsVersion12", "SupportsVersion5", "SupportsVersion8"],
+            ["SupportsVersion11", "SupportsVersion12", "SupportsVersion13", "SupportsVersion5", "SupportsVersion8"],
             typeof(GeneratedCode).GetFields(BindingFlags.Public | BindingFlags.Static).Select((field) =>
             {
                 return field.Name;

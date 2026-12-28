@@ -140,7 +140,8 @@ Within step 6 of section 9.2, in this order:
    — it throws or rejects, its key set cannot be reached — refuses with `PROCEDURE_FAILED`,
    reported, as an admission that fails does, and never with `SESSION_REQUIRED`, which would
    withdraw a credential that holds;
-3. **its admission**, `beforeRequest`, synchronous, decides on the call's session.
+3. **its admission**, `beforeRequest`, synchronous, decides on the call's session. One of several
+   rules asks them in the order written, each on that session, and the first that refuses answers.
 
 `requireSession` tests the call's session, never the connection's: a call that presented a `JWT` is
 not in its connection's session, whatever that session holds. It refuses a call in none that

@@ -28,6 +28,7 @@ import {
 import { foundOf } from '../../descriptors.ts';
 import {
   type IServiceEntry,
+  ADMISSION_ALL_OF_FEATURE,
   LEGACY_REQUIRED_FEATURE,
   VALIDATE_FEATURE,
 } from '../../model/blueprint.ts';
@@ -45,6 +46,7 @@ import {
   type ITargetInput,
   Messages,
   sourceNameOf,
+  serviceContractOf,
 } from '../target.ts';
 import { HTTP_FILE, printCSharpHttp } from './http.ts';
 import type { ICSharpOptions } from './options.ts';
@@ -101,7 +103,7 @@ export const messageTypesOf = (files: readonly FileDescriptorProto[]): Map<strin
 /** The C# target: a `Bead.cs` for each service's file, over the service layer. */
 export const csharpTarget: ITarget<ICSharpOptions> = Object.freeze({
   name: 'csharp',
-  features: new Set([LEGACY_REQUIRED_FEATURE, VALIDATE_FEATURE]),
+  features: new Set([ADMISSION_ALL_OF_FEATURE, LEGACY_REQUIRED_FEATURE, VALIDATE_FEATURE]),
   http: true,
   wiring: new Set<TransportKind>(['websocket', 'http', 'mqtt', 'amqp']),
   generate: (input: ITargetInput, options: ICSharpOptions): readonly IGeneratedFile[] => {
@@ -191,7 +193,7 @@ export const csharpTarget: ITarget<ICSharpOptions> = Object.freeze({
         '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
         'file static class GeneratedCodeContract',
         '{',
-        '    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;',
+        `    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion${String(serviceContractOf(services))};`,
         '}',
         '',
       ];

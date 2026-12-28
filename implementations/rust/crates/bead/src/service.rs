@@ -131,7 +131,8 @@ impl FailureCatalogue {
 
 // ── Descriptors ──────────────────────────────────────────────────────────────────────────────
 
-/// Who may call a procedure: anybody, a call with a session, or a hook of its server's by name.
+/// Who may call a procedure: anybody, a call with a session, a hook of its server's by name, or two
+/// rules or more, asked in their order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AdmissionRule {
@@ -141,6 +142,51 @@ pub enum AdmissionRule {
     Session,
     /// The hook of this name its server's options give.
     Hook(&'static str),
+    /// Two rules or more, each once, asked in their order: the first that refuses answers, with its
+    /// own code and its own detail, and none after it is asked (spec 9.2, step 6).
+    AllOf(&'static [ListedAdmissionRule]),
+}
+
+/// One rule of an admission of several: a call with a session, or a hook of its server's by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ListedAdmissionRule {
+    /// A call with a session.
+    Session,
+    /// The hook of this name its server's options give.
+    Hook(&'static str),
+}
+
+impl AdmissionRule {
+    // the rules it asks, in their order; none for anybody
+    fn rules(self) -> Vec<ListedAdmissionRule> {
+        match self {
+            Self::None => Vec::new(),
+            Self::Session => vec![ListedAdmissionRule::Session],
+            Self::Hook(name) => vec![ListedAdmissionRule::Hook(name)],
+            Self::AllOf(rules) => rules.to_vec(),
+        }
+    }
+
+    // the hooks it asks, in their order
+    fn hooks(self) -> impl Iterator<Item = &'static str> {
+        self.rules().into_iter().filter_map(|rule| match rule {
+            ListedAdmissionRule::Session => None,
+            ListedAdmissionRule::Hook(name) => Some(name),
+        })
+    }
+
+    // whether it is a rule: each hook of a name, and an `AllOf` of two rules at least, each once
+    fn is_rule(self) -> bool {
+        let rules = self.rules();
+        let is_listed_once = rules
+            .iter()
+            .enumerate()
+            .all(|(at, rule)| !rules.iter().take(at).any(|earlier| earlier == rule));
+
+        self.hooks().all(|name| !name.is_empty())
+            && (!matches!(self, Self::AllOf(_)) || (rules.len() > 1 && is_listed_once))
+    }
 }
 
 /// What a descriptor is made of: its procedure, who may call it, the failures it lists, its
@@ -238,11 +284,9 @@ fn describe<Req: PayloadCodec, Res: PayloadCodec>(
         )));
     }
 
-    if let AdmissionRule::Hook(hook) = init.admission
-        && hook.is_empty()
-    {
+    if !init.admission.is_rule() {
         return Err(ProgrammerError::new(format!(
-            "{name}'s admission is none, session or a hook by name"
+            "{name}'s admission is none, session, a hook by name, or an allOf of two or more of the last two, each once"
         )));
     }
 
@@ -655,25 +699,38 @@ impl<Given: Clone + Send + Sync + 'static> Lookup<Given> for Looking {
     }
 }
 
-// the admission a procedure's rule asks: a session's, or a hook's, refusing ACCESS_DENIED
-fn admission_of(admission: AdmissionRule, bound: &Bound) -> Option<BeforeRequest> {
-    match admission {
-        AdmissionRule::None => None,
-        AdmissionRule::Session => Some(require_session()),
-        AdmissionRule::Hook(name) => bound.hooks.get(name).map(|hook| {
-            let admits = Arc::clone(&hook.admits);
-            let denied = Failure::protocol(ProtocolCode::ACCESS_DENIED, RouterSide::Server);
-            let refusal = match &hook.detail {
-                Some(detail) => denied.saying(detail.clone()),
-                None => denied,
-            };
+// the admission of `hook`, which its contract names `name`, refusing ACCESS_DENIED with its detail
+fn admission_of_hook((name, hook): (&'static str, &AdmissionHook)) -> BeforeRequest {
+    let admits = Arc::clone(&hook.admits);
+    let denied = Failure::protocol(ProtocolCode::ACCESS_DENIED, RouterSide::Server);
+    let refusal = match &hook.detail {
+        Some(detail) => denied.saying(detail.clone()),
+        None => denied,
+    };
 
-            BeforeRequest::new(
-                move |request: &AdmissionRequest| admits(request),
-                Some(refusal),
-            )
-        }),
-    }
+    BeforeRequest::new(
+        move |request: &AdmissionRequest| admits(request),
+        Some(refusal),
+    )
+    .of_hook(name)
+}
+
+// the admission a procedure's rule asks: a session's, a hook's, or several in their order
+fn admission_of(admission: AdmissionRule, bound: &Bound) -> Option<BeforeRequest> {
+    let rules = admission
+        .rules()
+        .into_iter()
+        .filter_map(|rule| match rule {
+            ListedAdmissionRule::Session => Some(require_session()),
+            // * given: every hook a procedure names was checked as its service was made
+            ListedAdmissionRule::Hook(name) => bound
+                .hooks
+                .get(name)
+                .map(|hook| admission_of_hook((name, hook))),
+        })
+        .collect();
+
+    BeforeRequest::in_order(rules)
 }
 
 fn dependencies_of<Req: PayloadCodec + Clone, Res: PayloadCodec + Clone>(
@@ -711,7 +768,7 @@ impl ServiceServer {
         let mut named: Vec<&'static str> = Vec::new();
 
         for described in &procedures {
-            if let AdmissionRule::Hook(hook) = described.admission {
+            for hook in described.admission.hooks() {
                 if !given.contains_key(hook) {
                     return Err(ProgrammerError::new(format!(
                         "{} is admitted by the hook {hook}, which the options do not give",
@@ -963,10 +1020,7 @@ impl ServiceServer {
                     .iter()
                     .any(|(held, _)| *held == described.procedure.address())
             })
-            .filter_map(|described| match described.admission {
-                AdmissionRule::Hook(name) => Some(name),
-                AdmissionRule::None | AdmissionRule::Session => None,
-            })
+            .flat_map(|described| described.admission.hooks())
             .collect();
 
         inner
@@ -1354,7 +1408,7 @@ impl ServiceClient {
             )));
         }
 
-        if let AdmissionRule::Hook(hook) = init.admission {
+        if let Some(hook) = init.admission.hooks().next() {
             return Err(ProgrammerError::new(format!(
                 "{name} is admitted by the hook {hook}, which a client side is given none of"
             )));

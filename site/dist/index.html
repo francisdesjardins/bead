@@ -2411,7 +2411,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
         AMQP 1.0 message that carry a parcel, counted to the byte; an MQTT 5 CONNECT's flags and
         properties; the first byte of each MQTT 5 packet a client reads or refuses; and the Reason
         Codes each MQTT 5 acknowledgement names.</li>
-      <li><strong>The conversations</strong>: 257, each a script between
+      <li><strong>The conversations</strong>: 260, each a script between
         clients and the interop server, relays included.</li>
       <li><strong>The transports' cases</strong>: 342, each at a
         transport's edge, over HTTP, over WebSocket and over a broker, written byte by byte.</li>
@@ -2429,14 +2429,14 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
       <li><strong>Transcoding</strong>: 26 templates, 197
         readings, 78 writings, 66 bindings,
         45 failures, 10 event streams and
-        112 exchanges.</li>
+        114 exchanges.</li>
       <li><strong>The identities</strong>: 31 procedure names, each taken
         or refused by its reason.</li>
       <li><strong>The clocks</strong>: 9 cases of what every side's test clock
         does as a test advances it.</li>
       <li><strong>Debugging</strong>: 52 debug filters, each with what it
         keeps or why it is refused; for the metrics, 24 expositions, the text
-        a registry writes, byte for byte, and 61 exits of a call, a
+        a registry writes, byte for byte, and 62 exits of a call, a
         notification or a subscription, with the series each moves.</li>
       <li><strong>Fuzzing</strong>: each suite fuzzes its readers on mutations of the vectors.</li>
     </ul>
@@ -2979,7 +2979,7 @@ rpc_server_call_duration_seconds_count{rpc_system_name="bead",rpc_method="1/echo
     <p>
       Each server also tells each call its router refuses at the credential or at the admission: the
       stage, the code, the reason in a word, the scheme, what was called, the connection, and the
-      address and port of the request. Where a JWT is refused for <code>exp</code> or <code>kid</code>, that reason tells the
+      address and port of the request. A hook that refused is named. Where a JWT is refused for <code>exp</code> or <code>kid</code>, that reason tells the
       operator whether a clock drifted or a key rotated (§13.12). The event never carries the
       credential or its claims: OWASP's ASVS 5.0 has an authentication or authorization failure
       logged without its secrets.
@@ -3601,7 +3601,8 @@ message CountDownRequest {
     takes, as a 401 names them in <code>WWW-Authenticate</code>. A credential that does not hold
     receives <code>SESSION_REQUIRED</code> (32), whatever the procedure wants, as an invalid bearer
     token receives a 401. A verifier that fails gives <code>PROCEDURE_FAILED</code>. Last, the
-    admission decides on the call's session, which the resolver then receives.
+    admission decides on the call's session, which the resolver then receives. An admission may hold
+    several rules, asked in the order written: the first that refuses answers.
   </p>
   <p>
     A procedure does not receive its call's bearer credential. The token goes only to the verifier
@@ -4866,7 +4867,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
         parcelle, comptés à l'octet ; les drapeaux et les propriétés d'un CONNECT de MQTT 5 ; le
         premier octet de chaque paquet MQTT 5 qu'un client lit ou refuse ; et les Reason Codes que
         nomme chaque accusé de MQTT 5.</li>
-      <li><strong>Les conversations</strong> : 257, chacune un script entre
+      <li><strong>Les conversations</strong> : 260, chacune un script entre
         des clients et le serveur d'interop, relais compris.</li>
       <li><strong>Les cas des transports</strong> : 342, chacun au bord
         d'un transport, sur HTTP, sur WebSocket et sur un courtier, écrit octet par octet.</li>
@@ -4884,14 +4885,14 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
       <li><strong>Le transcodage</strong> : 26 gabarits,
         197 lectures, 78 écritures,
         66 liaisons, 45 échecs,
-        10 flux d'évènements et 112 échanges.</li>
+        10 flux d'évènements et 114 échanges.</li>
       <li><strong>Les identités</strong> : 31 noms de procédure, chacun
         pris ou refusé pour sa raison.</li>
       <li><strong>Les horloges</strong> : 9 cas de ce que fait l'horloge de test
         de chaque côté quand un test l'avance.</li>
       <li><strong>Le débogage</strong> : 52 filtres de débogage, chacun avec
         ce qu'il garde ou pourquoi il est refusé ; pour les métriques, 24
-        expositions, le texte qu'écrit un registre, octet pour octet, et 61 issues
+        expositions, le texte qu'écrit un registre, octet pour octet, et 62 issues
         d'un appel, d'une notification ou d'un abonnement, avec les séries que chacune fait
         bouger.</li>
       <li><strong>Le fuzzing</strong> : chaque suite passe ses lecteurs au fuzzing sur des
@@ -5459,7 +5460,7 @@ rpc_server_call_duration_seconds_count{rpc_system_name="bead",rpc_method="1/echo
     <p>
       Chaque serveur dit aussi chaque appel que son routeur refuse au justificatif ou à l'admission :
       l'étape, le code, la raison en un mot, le schéma, ce qui a été appelé, la connexion, et
-      l'adresse et le port de la requête. Quand un JWT est refusé pour <code>exp</code> ou <code>kid</code>, cette raison dit
+      l'adresse et le port de la requête. Un crochet qui refuse est nommé. Quand un JWT est refusé pour <code>exp</code> ou <code>kid</code>, cette raison dit
       à l'exploitant si une horloge a dérivé ou si une clé a tourné (§13.12). L'évènement ne porte
       jamais le justificatif ni ses claims : l'ASVS 5.0 de l'OWASP veut qu'un échec
       d'authentification ou d'autorisation soit journalisé sans ses secrets.
@@ -6097,7 +6098,8 @@ message CountDownRequest {
     un 401 les nomme dans <code>WWW-Authenticate</code>. Un justificatif qui ne tient pas reçoit
     <code>SESSION_REQUIRED</code> (32), quoi que veuille la procédure, comme un jeton porteur
     invalide reçoit un 401. Un vérificateur qui échoue donne <code>PROCEDURE_FAILED</code>. Enfin
-    l'admission décide sur la session de l'appel, que le résolveur reçoit ensuite.
+    l'admission décide sur la session de l'appel, que le résolveur reçoit ensuite. Une admission
+    peut tenir plusieurs règles, posées dans l'ordre écrit : la première qui refuse répond.
   </p>
   <p>
     Une procédure ne reçoit pas le justificatif porteur de son appel. Le jeton ne va qu'au

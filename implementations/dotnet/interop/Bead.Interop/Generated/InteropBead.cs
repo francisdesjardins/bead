@@ -8,7 +8,7 @@
 namespace Bead.Interop;
 
 /// <summary>
-/// <para>The procedures of <c>Interop</c>: service 1, revision 2.</para>
+/// <para>The procedures of <c>Interop</c>: service 1, revision 3.</para>
 /// <para>Bead's interop service: the procedures every implementation's interop server offers alike, what each takes, answers and admits stated in interop-service.json.</para>
 /// </summary>
 public sealed class InteropProcedures
@@ -19,7 +19,7 @@ public sealed class InteropProcedures
 
     /// <summary>Answers its request's payload. Admits every call.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Echo { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 1, ProcedureName = "echo", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 1, ProcedureName = "echo", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.None,
@@ -29,7 +29,7 @@ public sealed class InteropProcedures
 
     /// <summary>Answers an application failure, on purpose. Admits every call.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, InteropFailures.Fail> Fail { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 2, ProcedureName = "fail", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 2, ProcedureName = "fail", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.None,
@@ -39,7 +39,7 @@ public sealed class InteropProcedures
 
     /// <summary>Answers once a delay passed, and counts the calls cancelled first. Admits every call.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Slow { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 3, ProcedureName = "slow", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 3, ProcedureName = "slow", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.None,
@@ -49,7 +49,7 @@ public sealed class InteropProcedures
 
     /// <summary>Answers how many calls to slow its connection cancelled. Admits every call.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Cancellations { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 4, ProcedureName = "cancellations", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 4, ProcedureName = "cancellations", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.None,
@@ -59,7 +59,7 @@ public sealed class InteropProcedures
 
     /// <summary>Admits nobody. Admits a call its hook <c>nobody</c> admits.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Denied { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 5, ProcedureName = "denied", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 5, ProcedureName = "denied", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.Hook("nobody"),
@@ -69,7 +69,7 @@ public sealed class InteropProcedures
 
     /// <summary>Throws before it answers. Admits every call.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Broken { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 6, ProcedureName = "broken", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 6, ProcedureName = "broken", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.None,
@@ -79,7 +79,7 @@ public sealed class InteropProcedures
 
     /// <summary>Answers a string of the length asked for. Admits every call.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Bytes { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 7, ProcedureName = "bytes", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 7, ProcedureName = "bytes", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.None,
@@ -89,7 +89,7 @@ public sealed class InteropProcedures
 
     /// <summary>Answers what its client's clock answers. Admits every call.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Ask { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 8, ProcedureName = "ask", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 8, ProcedureName = "ask", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.None,
@@ -99,7 +99,7 @@ public sealed class InteropProcedures
 
     /// <summary>Answers the time where its client is. Admits every call.</summary>
     public static global::Bead.CommandProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Clock { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 9, ProcedureName = "clock", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 9, ProcedureName = "clock", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.None,
@@ -109,7 +109,7 @@ public sealed class InteropProcedures
 
     /// <summary>Notifies what tick notifies. Admits every call.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, InteropFailures.Ticks> Ticks { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 10, ProcedureName = "ticks", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 10, ProcedureName = "ticks", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.None,
@@ -120,7 +120,7 @@ public sealed class InteropProcedures
 
     /// <summary>Notifies a value to its call's session's subscription to ticks, or to those of a role. Admits every call.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Tick { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 11, ProcedureName = "tick", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 11, ProcedureName = "tick", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.None,
@@ -130,7 +130,7 @@ public sealed class InteropProcedures
 
     /// <summary>Opens a new session for its connection. Admits every call.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Login { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 12, ProcedureName = "login", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 12, ProcedureName = "login", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.None,
@@ -140,7 +140,7 @@ public sealed class InteropProcedures
 
     /// <summary>Ends its connection's session. Admits a call in a session.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Logout { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 13, ProcedureName = "logout", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 13, ProcedureName = "logout", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.Session,
@@ -150,7 +150,7 @@ public sealed class InteropProcedures
 
     /// <summary>Answers the name its call's session holds. Admits a call in a session.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Whoami { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 14, ProcedureName = "whoami", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 14, ProcedureName = "whoami", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.Session,
@@ -160,7 +160,7 @@ public sealed class InteropProcedures
 
     /// <summary>Registers its caller's connection as a destination of the relay. Admits every call.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, InteropFailures.Register> Register { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 15, ProcedureName = "register", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 15, ProcedureName = "register", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.None,
@@ -170,7 +170,7 @@ public sealed class InteropProcedures
 
     /// <summary>Takes out the destination its caller's connection registered last. Admits every call.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Unregister { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 16, ProcedureName = "unregister", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 16, ProcedureName = "unregister", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.None,
@@ -180,7 +180,7 @@ public sealed class InteropProcedures
 
     /// <summary>Ends a credential's session on every connection that keeps it. Admits every call.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> EndSession { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 17, ProcedureName = "endSession", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 17, ProcedureName = "endSession", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.None,
@@ -190,7 +190,7 @@ public sealed class InteropProcedures
 
     /// <summary>Ends every credential's session of an issuer. Admits every call.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> EndSessionsOf { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 18, ProcedureName = "endSessionsOf", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 18, ProcedureName = "endSessionsOf", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.None,
@@ -200,10 +200,30 @@ public sealed class InteropProcedures
 
     /// <summary>Counts the names it is given, held to the rules each server judges it by before its resolver: 50 at most, each of 1 to 3 characters. Admits every call.</summary>
     public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Checked { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 19, ProcedureName = "checked", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 19, ProcedureName = "checked", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
         {
             Admission = global::Bead.AdmissionRule.None,
+            Request = global::Bead.PayloadCodecs.Json,
+            Result = global::Bead.PayloadCodecs.Json,
+        });
+
+    /// <summary>Admits a call by three rules, asked in their order. Admits a call in a session, then one its hook <c>known</c> admits, then one its hook <c>writer</c> admits.</summary>
+    public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Guarded { get; } = new(
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 20, ProcedureName = "guarded", ServiceRevision = 3 },
+        new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
+        {
+            Admission = global::Bead.AdmissionRule.AllOf([global::Bead.ListedAdmissionRule.Session, global::Bead.ListedAdmissionRule.Hook("known"), global::Bead.ListedAdmissionRule.Hook("writer")]),
+            Request = global::Bead.PayloadCodecs.Json,
+            Result = global::Bead.PayloadCodecs.Json,
+        });
+
+    /// <summary>Admits nobody, by a hook asked before the session. Admits a call its hook <c>nobody</c> admits, then one in a session.</summary>
+    public static global::Bead.RequestProcedure<InteropProcedures, global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Barred { get; } = new(
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 21, ProcedureName = "barred", ServiceRevision = 3 },
+        new global::Bead.ProcedureBindings<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement>
+        {
+            Admission = global::Bead.AdmissionRule.AllOf([global::Bead.ListedAdmissionRule.Hook("nobody"), global::Bead.ListedAdmissionRule.Session]),
             Request = global::Bead.PayloadCodecs.Json,
             Result = global::Bead.PayloadCodecs.Json,
         });
@@ -230,6 +250,8 @@ public sealed class InteropProcedures
         EndSession,
         EndSessionsOf,
         Checked,
+        Guarded,
+        Barred,
     ];
 }
 
@@ -315,14 +337,22 @@ public static class InteropFailures
 /// <summary>The hooks of <c>Interop</c>, each by the name its procedures give it: every one is required.</summary>
 public sealed class InteropAdmissions : global::Bead.IServiceAdmissions<InteropProcedures>
 {
-    /// <summary>The hook <c>nobody</c>, which admits a call to <c>denied</c>.</summary>
+    /// <summary>The hook <c>known</c>, which admits a call to <c>guarded</c>.</summary>
+    public required global::Bead.AdmissionHook Known { get; init; }
+
+    /// <summary>The hook <c>nobody</c>, which admits a call to <c>denied</c>, <c>barred</c>.</summary>
     public required global::Bead.AdmissionHook Nobody { get; init; }
+
+    /// <summary>The hook <c>writer</c>, which admits a call to <c>guarded</c>.</summary>
+    public required global::Bead.AdmissionHook Writer { get; init; }
 
     global::System.Collections.Generic.IReadOnlyDictionary<string, global::Bead.AdmissionHook> global::Bead.IServiceAdmissions<InteropProcedures>.ToDictionary()
     {
         return new global::System.Collections.Generic.Dictionary<string, global::Bead.AdmissionHook>
         {
+            ["known"] = Known,
             ["nobody"] = Nobody,
+            ["writer"] = Writer,
         };
     }
 }
@@ -413,6 +443,12 @@ public sealed class InteropResolvers
 
     /// <summary>The resolver of <c>checked</c>.</summary>
     public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Checked { get; init; }
+
+    /// <summary>The resolver of <c>guarded</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Guarded { get; init; }
+
+    /// <summary>The resolver of <c>barred</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Barred { get; init; }
 }
 
 /// <summary>The window each procedure of <c>Interop</c> that notifies is asked for; none, unpaced.</summary>
@@ -449,7 +485,7 @@ public sealed class InteropServer
 {
     private readonly global::Bead.ServiceServer<InteropProcedures> _service;
 
-    /// <summary>The server side of <c>Interop</c>, given the layer's options, its hooks among them, required since a procedure names one: nobody.</summary>
+    /// <summary>The server side of <c>Interop</c>, given the layer's options, its hooks among them, required since a procedure names one: known, nobody, writer.</summary>
     public InteropServer(global::Bead.ServiceServerOptions<InteropProcedures> options)
     {
         _service = new(InteropProcedures.All, options);
@@ -554,6 +590,8 @@ public sealed class InteropServer
         _service.On(InteropProcedures.EndSession, resolvers.EndSession);
         _service.On(InteropProcedures.EndSessionsOf, resolvers.EndSessionsOf);
         _service.On(InteropProcedures.Checked, resolvers.Checked);
+        _service.On(InteropProcedures.Guarded, resolvers.Guarded);
+        _service.On(InteropProcedures.Barred, resolvers.Barred);
     }
 
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
@@ -604,6 +642,8 @@ public sealed class InteropClient
         EndSession = _service.RequesterOf(InteropProcedures.EndSession);
         EndSessionsOf = _service.RequesterOf(InteropProcedures.EndSessionsOf);
         Checked = _service.RequesterOf(InteropProcedures.Checked);
+        Guarded = _service.RequesterOf(InteropProcedures.Guarded);
+        Barred = _service.RequesterOf(InteropProcedures.Barred);
         Notifications = new InteropNotifications
         {
             Ticks = _service.NotificationOf(InteropProcedures.Ticks),
@@ -664,6 +704,12 @@ public sealed class InteropClient
     /// <summary>Counts the names it is given, held to the rules each server judges it by before its resolver: 50 at most, each of 1 to 3 characters.</summary>
     public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Checked { get; }
 
+    /// <summary>Admits a call by three rules, asked in their order.</summary>
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Guarded { get; }
+
+    /// <summary>Admits nobody, by a hook asked before the session.</summary>
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Barred { get; }
+
     /// <summary>The notification of each procedure that notifies, at the window its options gave, or unpaced.</summary>
     public InteropNotifications Notifications { get; }
 
@@ -687,5 +733,5 @@ public sealed class InteropClient
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 file static class GeneratedCodeContract
 {
-    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;
+    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion13;
 }
