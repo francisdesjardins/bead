@@ -9,7 +9,7 @@
 namespace Hello.V1;
 
 /// <summary>
-/// <para>The procedures of <c>hello.v1.HelloService</c>: service 1, revision 2.</para>
+/// <para>The procedures of <c>hello.v1.HelloService</c>: service 1, revision 3.</para>
 /// <para>Greets its callers, asks a nameless one its name, and counts down for one it greeted.</para>
 /// </summary>
 public sealed class HelloProcedures
@@ -20,7 +20,7 @@ public sealed class HelloProcedures
 
     /// <summary>Greets a name; given none, asks its caller's first, by AskName. Admits every call.</summary>
     public static global::Bead.RequestProcedure<HelloProcedures, global::Hello.V1.SayHelloRequest, global::Hello.V1.SayHelloResponse, HelloFailures.SayHello> SayHello { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 1, ProcedureName = "sayHello", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 1, ProcedureName = "sayHello", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::Hello.V1.SayHelloRequest, global::Hello.V1.SayHelloResponse>
         {
             Admission = global::Bead.AdmissionRule.None,
@@ -30,7 +30,7 @@ public sealed class HelloProcedures
 
     /// <summary>Counts down from a number to 0, a Tick a step, for a caller its connection greeted. Admits a call its hook <c>greeted</c> admits.</summary>
     public static global::Bead.RequestProcedure<HelloProcedures, global::Hello.V1.CountDownRequest, global::Hello.V1.CountDownResponse, global::Hello.V1.Tick, global::Bead.NoFailure> CountDown { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 2, ProcedureName = "countDown", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 2, ProcedureName = "countDown", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::Hello.V1.CountDownRequest, global::Hello.V1.CountDownResponse, global::Hello.V1.Tick>
         {
             Admission = global::Bead.AdmissionRule.Hook("greeted"),
@@ -42,7 +42,7 @@ public sealed class HelloProcedures
 
     /// <summary>Asks the client its name: a command the client answers. Admits every call.</summary>
     public static global::Bead.CommandProcedure<HelloProcedures, global::Hello.V1.AskNameRequest, global::Hello.V1.AskNameResponse, global::Bead.NoFailure> AskName { get; } = new(
-        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 3, ProcedureName = "askName", ServiceRevision = 2 },
+        new global::Bead.Procedure { ServiceId = 1, ProcedureId = 3, ProcedureName = "askName", ServiceRevision = 3 },
         new global::Bead.ProcedureBindings<global::Hello.V1.AskNameRequest, global::Hello.V1.AskNameResponse>
         {
             Admission = global::Bead.AdmissionRule.None,

@@ -55,6 +55,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** a connect over HTTP or WebSocket and a gateway caller refuse port 0, as a
   broker's URL does (spec 15.15, transcoding 12.2). Give a custom `fetch` or handler a port in
   the same range. In memory, 0 is still a port.
+- `examples/hello` shows an rpc that a program leaves out. Its contract gains `listGreeted`, which
+  `beadc.yaml` excludes from each server, client and gateway, so its messages are not generated.
 - `beadc init` writes a TypeScript project that takes Bead by its release's address: `npm install`
   is the whole step, in a clone, a CI job or an image as well. The project's `.npmrc` holds
   `allow-remote=root`, which npm 12 asks for. A project written before keeps its `file:` dependency
@@ -229,6 +231,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A program that gives one compiles as it did. One that reads the member of
   `IWebSocketServerOptions`, `IHTTPServerOptions` or `IWorkerServerOptions` tells the two apart
   first, by `typeof sessions === 'function'`.
+- **Breaking:** an OpenAPI document beadc writes, at `openapi.out` or for a gateway, describes only the
+  messages and enums its routes reach (transcoding 11.7). It loses the messages that only a command uses,
+  those of a procedure its gateway leaves out, and `ValidationProblem` where no request holds rules. Code
+  generated from `components.schemas` loses those types. A `google.protobuf.Any`'s description says that
+  the document may not describe the message its `@type` names.
+- `openapi.out` leaves a service that holds commands alone out of its title, its version and its tags, as a
+  gateway's document does. A contract with no route keeps every service there (transcoding 11.2).
 - **Breaking:** a service server or a service client whose list holds a second service id, or one name
   at two addresses, is refused as it is built, on every side, before a hook or a window is judged:
   `report is at 10/1, where the service holds hello at 9/1: a service has one id`, and
@@ -315,6 +324,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   service, and every call reached the procedures that ask for a session and nothing else.
 - On the C# side, over a router you wrote yourself, what a resolver notifies to its subscribers in a call
   that comes before its registration returns is sent. It was lost, with nothing reported.
+- In an OpenAPI document, a commented field keeps what its form's description says: the range of a 64-bit
+  integer, of a `Duration` or of a `Timestamp`, and what an `Any` holds. The comment replaced those words
+  (transcoding 11.9).
+- The warning `HTTP_ANY` says that a gateway writes an `Any` of any message its definitions hold. It named
+  the blueprint's messages alone.
 - The DevTools panel writes the control characters of a peer's text as escapes: a failure's detail, a
   violation's message, a procedure's name, a close reason or a connection's handle. They could break a
   line, or change the order its words show in.

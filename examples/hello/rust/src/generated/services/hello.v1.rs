@@ -2,7 +2,7 @@
 // Do not edit: regenerate with beadc.
 // Messages: protoc-gen-buffa 0.9.2, for buffa =0.9.2.
 
-/// The procedures of `hello.v1.HelloService`: service 1, revision 2.
+/// The procedures of `hello.v1.HelloService`: service 1, revision 3.
 ///
 /// <p>Greets its callers, asks a nameless one its name, and counts down for one it greeted.</p>
 #[derive(Debug, Clone)]
@@ -49,7 +49,7 @@ impl HelloProcedures {
             procedure: ::bead::Procedure {
                 service_id: 1,
                 procedure_id: 1,
-                service_revision: 2,
+                service_revision: 3,
                 procedure_name: "sayHello".to_owned(),
                 procedure_kind: None,
                 maximum_payload_bytes: None,
@@ -70,7 +70,7 @@ impl HelloProcedures {
                 procedure: ::bead::Procedure {
                     service_id: 1,
                     procedure_id: 2,
-                    service_revision: 2,
+                    service_revision: 3,
                     procedure_name: "countDown".to_owned(),
                     procedure_kind: None,
                     maximum_payload_bytes: None,
@@ -92,7 +92,7 @@ impl HelloProcedures {
             procedure: ::bead::Procedure {
                 service_id: 1,
                 procedure_id: 3,
-                service_revision: 2,
+                service_revision: 3,
                 procedure_name: "askName".to_owned(),
                 procedure_kind: None,
                 maximum_payload_bytes: None,

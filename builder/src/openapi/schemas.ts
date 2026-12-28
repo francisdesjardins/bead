@@ -114,7 +114,7 @@ const WELL_KNOWN: Readonly<Record<string, Schema>> = Object.freeze({
     type: 'object',
     properties: { '@type': { type: 'string', pattern: '/' } },
     description:
-      "A google.protobuf.Any: its @type, a URL whose last part names a message of the document's, then that message's members, or its value for a well-known type of a form of its own; {} the empty Any.",
+      "A google.protobuf.Any: its @type, a URL whose last part names a message the gateway's definitions hold, which this document may not describe, then that message's members, or its value for a well-known type of a form of its own; {} the empty Any.",
   },
   'google.protobuf.Empty': { type: 'object', additionalProperties: false },
 });
@@ -230,8 +230,11 @@ export const fieldSchemaOf = (field: IFieldEntry, keywords?: IFieldKeywords): Sc
           }
         : typeSchemaOf(field.type);
   const unheld = keywords?.unheld ?? [];
+  const held = allOf(schema, keywords?.value ?? []);
+  // ! the form's own description says what its schema leaves out (11.9): a field's never replaces it
   const words = [
     ...(field.description === undefined ? [] : [field.description]),
+    ...(typeof held['description'] === 'string' ? [held['description']] : []),
     ...(unheld.length === 0
       ? []
       : [
@@ -240,7 +243,7 @@ export const fieldSchemaOf = (field: IFieldEntry, keywords?: IFieldKeywords): Sc
   ];
 
   return {
-    ...allOf(schema, keywords?.value ?? []),
+    ...held,
     ...(words.length === 0 ? {} : { description: words.join('\n\n') }),
     ...(field.deprecated === true ? { deprecated: true } : {}),
   };
@@ -542,4 +545,43 @@ export const componentSchemasOf = (blueprint: IBlueprint): Record<string, Schema
       })
     ),
   };
+};
+
+/**
+ * Those of `schemas` that `operations` reach, through each `$ref`, and those that these reach in
+ * turn (transcoding 11.7).
+ */
+export const reachedSchemasOf = (
+  operations: Schema,
+  schemas: Readonly<Record<string, Schema>>
+): Record<string, Schema> => {
+  const reached = new Set<string>();
+  const visit = (value: unknown): void => {
+    if (typeof value !== 'object' || value === null) {
+      return;
+    }
+
+    for (const [key, held] of Object.entries(value)) {
+      // ! a field whose JSON name is `$ref` is a schema under that key, never a string
+      if (key !== '$ref' || typeof held !== 'string') {
+        visit(held);
+        continue;
+      }
+
+      const name = held.slice(SCHEMAS.length);
+
+      if (!reached.has(name)) {
+        reached.add(name);
+        visit(schemas[name]);
+      }
+    }
+  };
+
+  visit(operations);
+
+  return Object.fromEntries(
+    Object.entries(schemas).filter(([name]) => {
+      return reached.has(name);
+    })
+  );
 };

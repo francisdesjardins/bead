@@ -15,7 +15,7 @@ option (bead.file) = {
 service HelloService {
   option (bead.service) = {
     id: 1
-    revision: 2
+    revision: 3
     failures: "HelloFailure"
   };
 
@@ -42,6 +42,12 @@ service HelloService {
       id: 3
       command: {}
     };
+  }
+
+  // Lists the names greeted, for an administrator's program. beadc.yaml leaves it out of every
+  // output, so the code of the three languages holds neither it nor its messages.
+  rpc ListGreeted(ListGreetedRequest) returns (ListGreetedResponse) {
+    option (bead.procedure) = {id: 4};
   }
 }
 
@@ -87,4 +93,14 @@ enum HelloFailure {
   HELLO_FAILURE_NAMELESS = 1;
   reserved 2;
   reserved "HELLO_FAILURE_TOO_FAR";
+}
+
+// How many names an administrator asks for.
+message ListGreetedRequest {
+  int32 limit = 1;
+}
+
+// The names greeted.
+message ListGreetedResponse {
+  repeated string names = 1;
 }

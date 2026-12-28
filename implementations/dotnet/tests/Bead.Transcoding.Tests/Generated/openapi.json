@@ -292,7 +292,7 @@
             "type": "integer"
           },
           "any": {
-            "description": "A google.protobuf.Any: its @type, a URL whose last part names a message of the document's, then that message's members, or its value for a well-known type of a form of its own; {} the empty Any.",
+            "description": "A google.protobuf.Any: its @type, a URL whose last part names a message the gateway's definitions hold, which this document may not describe, then that message's members, or its value for a well-known type of a form of its own; {} the empty Any.",
             "properties": {
               "@type": {
                 "pattern": "/",
@@ -886,7 +886,7 @@
             "type": "integer"
           },
           "any": {
-            "description": "A google.protobuf.Any: its @type, a URL whose last part names a message of the document's, then that message's members, or its value for a well-known type of a form of its own; {} the empty Any.",
+            "description": "A google.protobuf.Any: its @type, a URL whose last part names a message the gateway's definitions hold, which this document may not describe, then that message's members, or its value for a well-known type of a form of its own; {} the empty Any.",
             "properties": {
               "@type": {
                 "pattern": "/",

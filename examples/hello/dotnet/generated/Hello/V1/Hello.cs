@@ -40,7 +40,7 @@ namespace Hello.V1 {
             "by52MS5Db3VudERvd25SZXF1ZXN0GhsuaGVsbG8udjEuQ291bnREb3duUmVz",
             "cG9uc2UiIqLIHB4IAhIPCg1oZWxsby52MS5UaWNrIgkaB2dyZWV0ZWQSSAoH",
             "QXNrTmFtZRIYLmhlbGxvLnYxLkFza05hbWVSZXF1ZXN0GhkuaGVsbG8udjEu",
-            "QXNrTmFtZVJlc3BvbnNlIgiiyBwECAMaABoWosgcEggBEAIiDEhlbGxvRmFp",
+            "QXNrTmFtZVJlc3BvbnNlIgiiyBwECAMaABoWosgcEggBEAMiDEhlbGxvRmFp",
             "bHVyZUIIosgcBAoCCgBiBnByb3RvMw=="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { global::Bead.Protobuf.OptionsReflection.Descriptor, },

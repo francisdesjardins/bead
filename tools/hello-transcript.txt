@@ -8,4 +8,5 @@ POST /api/Hello/sayHello {"name":"Ada"}: 200 application/json, {"greeting":"Hell
 POST /api/Hello/sayHello {}: 500 application/problem+json, {"code":64,"scope":"protocol","status":500,"title":"PROCEDURE_FAILED","type":"tag:francisdesjardins.ca,2026:bead/PROCEDURE_FAILED"}
 POST /api/Hello/countDown {"from":11}: 403 application/problem+json, {"code":33,"detail":"say hello first","scope":"protocol","status":403,"title":"ACCESS_DENIED","type":"tag:francisdesjardins.ca,2026:bead/ACCESS_DENIED"}
 POST /api/Hello/countDown {"from":3}: 403 application/problem+json, {"code":33,"detail":"say hello first","scope":"protocol","status":403,"title":"ACCESS_DENIED","type":"tag:francisdesjardins.ca,2026:bead/ACCESS_DENIED"}
-GET /openapi.json: 200 application/json, gen/openapi.json, beadc's, byte for byte
+POST /api/Hello/listGreeted {}: 404 application/problem+json, {"detail":"a path no route matches","status":404,"title":"Not Found","type":"about:blank"}
+GET /openapi.json: 200 application/json, beadc's, byte for byte
