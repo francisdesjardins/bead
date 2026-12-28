@@ -215,10 +215,13 @@ public sealed class ServiceServer<TService>
         ArgumentNullException.ThrowIfNull(callback);
 
         var bindings = procedure.Bindings;
+        var address = procedure.Procedure.Address;
 
         Register(procedure, (on) =>
         {
-            var resolver = on.Manager.GetNotificationResolver(
+            INotificationResolver<TNotification>? resolver = null;
+
+            resolver = on.Manager.NotificationResolverOf(
                 procedure.Procedure,
                 new NotificationResolverDependencies<TRequest, TResult, TNotification>
                 {
@@ -228,10 +231,15 @@ public sealed class ServiceServer<TService>
                     Validate = bindings.Validate,
                 })((request, response) =>
                 {
+                    // ! a router written by hand may hand it a call before its registration returns, and
+                    // that call may notify
+                    HoldNotifier(address, resolver);
+
                     return callback(request, new ServiceNotificationResponse<TResult, TFailure>(response));
                 });
 
-            Hold((_notifiers, procedure.Procedure.Address), resolver);
+            on.Manager.Register(resolver);
+            HoldNotifier(address, resolver);
         });
     }
 
@@ -239,8 +247,10 @@ public sealed class ServiceServer<TService>
     /// Offers the service on <paramref name="server"/>: each hook's admission made, each command's
     /// requester made, and every resolver registered, now and as each is given. One its server
     /// refuses, for one procedure, registers none of them there and declares none to its registry; its
-    /// service is then offered nowhere, and takes no other resolver. A second offer is an
-    /// <see cref="InvalidOperationException"/>.
+    /// service is then offered nowhere, and takes no other resolver. A router an application wrote takes
+    /// them one at a time, and keeps those before the one it refuses. A server that gives no
+    /// <see cref="IBeadServer.RequireSession"/> is refused a service one of whose procedures asks for a
+    /// session. A second offer is an <see cref="InvalidOperationException"/>.
     /// </summary>
     public void Offer(IBeadServer server)
     {
@@ -267,7 +277,7 @@ public sealed class ServiceServer<TService>
         {
             // ! read with no lock held: a server an application wrote runs its code here, which may
             // give a resolver, offer another service, or wait on a thread that does either
-            on = new OfferedOn(server.Services.Manager, AsksForSession() ? server.RequireSession : null);
+            on = new OfferedOn(server.Services.Manager, AsksForSession() ? SessionOf(server) : null);
         }
         catch
         {
@@ -311,6 +321,15 @@ public sealed class ServiceServer<TService>
         });
     }
 
+    // ! refused here: a server an application wrote may give none, and a rule left without its
+    // admission admits every call
+    private static BeforeRequest SessionOf(IBeadServer server)
+    {
+        return server.RequireSession ?? throw new ArgumentException(
+            "the server gives no admission of a session, which a procedure of the service asks for",
+            nameof(server));
+    }
+
     // the service of an offer refused: it keeps nothing it made, and is offered no more
     private void Spend()
     {
@@ -338,7 +357,12 @@ public sealed class ServiceServer<TService>
 
             foreach (var procedure in _procedures.Values.Where(ServiceLayer.IsCommand))
             {
-                Hold((_commands, procedure.Procedure.Address), ((IDescribedProcedure)procedure).RequesterOn(on.Manager, _judging));
+                var requester = ((IDescribedProcedure)procedure).RequesterOn(on.Manager, _judging);
+
+                lock (_gate)
+                {
+                    _commands[procedure.Procedure.Address] = requester;
+                }
             }
 
             while (NextToRegister(on) is { } register)
@@ -371,12 +395,17 @@ public sealed class ServiceServer<TService>
         }
     }
 
-    // holds what a procedure's registration made, for the calls that ask for it by its address
-    private void Hold((Dictionary<ProcedureAddress, object> Held, ProcedureAddress Address) at, object made)
+    // holds a procedure's notifier once its resolver is registered, or from its first call, which a
+    // router written by hand may make sooner. ! no earlier, and none once its router refused it: the
+    // subscribers it would notify may be those of the resolver that has its address
+    private void HoldNotifier(ProcedureAddress address, object? resolver)
     {
         lock (_gate)
         {
-            at.Held[at.Address] = made;
+            if (resolver is not null && _offering != Offering.Refused && _resolvers.ContainsKey(address))
+            {
+                _notifiers[address] = resolver;
+            }
         }
     }
 
@@ -480,37 +509,42 @@ public sealed class ServiceServer<TService>
             }
 
             on = _offeredOn;
-
-            // registered first, so one the router refuses is not kept
-            if (on?.Manager.OwnRouter is not null)
-            {
-                register(on);
-                on = null;
-            }
-
             _resolvers[address] = register;
 
             if (_offering == Offering.Underway)
             {
                 _joining.Enqueue(register);
             }
+
+            if (on?.Manager.OwnRouter is not null)
+            {
+                RegisterAlone(address, (register, on));
+
+                return;
+            }
         }
 
-        if (on is null)
-        {
-            return;
-        }
-
-        try
+        if (on is not null)
         {
             // ! with no lock held: a router written by hand is the application's code
-            register(on);
+            RegisterAlone(address, (register, on));
+        }
+    }
+
+    // registers a resolver given after the offer: one its router refuses is kept by neither, nor its
+    // notifier, held already where that router called it first
+    private void RegisterAlone(ProcedureAddress address, (Action<OfferedOn> Register, OfferedOn On) given)
+    {
+        try
+        {
+            given.Register(given.On);
         }
         catch
         {
             lock (_gate)
             {
                 _resolvers.Remove(address);
+                _notifiers.Remove(address);
             }
 
             throw;
@@ -539,7 +573,7 @@ public sealed class ServiceServer<TService>
         return rule.Kind switch
         {
             AdmissionKind.None => null,
-            AdmissionKind.Session => on.RequireSession,
+            AdmissionKind.Session => on.RequireSession ?? throw new UnreachableException(),
             AdmissionKind.Hook => _admissions[rule.HookName ?? throw new UnreachableException()],
             AdmissionKind.AllOf => BeforeRequest.InOrder([.. rule.Rules.Select((listed) =>
             {

@@ -24,7 +24,8 @@ public interface IRouterLike
 
     /// <summary>
     /// Registers a resolver; one out of its range, off its form or against its kind (spec 16.10), or a
-    /// second one for its procedure, is an <see cref="ArgumentException"/>.
+    /// second one for its procedure, is an <see cref="ArgumentException"/>. Another thread may call
+    /// the resolver before this returns, and what that call notifies to its subscribers is sent.
     /// </summary>
     void RegisterResolver(IRequestResolver resolver);
 
@@ -1009,6 +1010,26 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
         Procedure procedure,
         NotificationResolverDependencies<TRequest, TResponse, TNotification> dependencies)
     {
+        var made = NotificationResolverOf(procedure, dependencies);
+
+        return (callback) =>
+        {
+            var resolver = made(callback);
+
+            Register(resolver);
+
+            return resolver;
+        };
+    }
+
+    /// <summary>
+    /// The resolver <see cref="GetNotificationResolver{TRequest, TResponse, TNotification}"/> makes, not
+    /// registered yet: <see cref="Register"/> does it.
+    /// </summary>
+    internal Func<NotificationResolverCallback<TRequest, TResponse>, INotificationResolver<TNotification>> NotificationResolverOf<TRequest, TResponse, TNotification>(
+        Procedure procedure,
+        NotificationResolverDependencies<TRequest, TResponse, TNotification> dependencies)
+    {
         ArgumentNullException.ThrowIfNull(procedure);
         ArgumentNullException.ThrowIfNull(dependencies);
         _resolver.CheckMade(procedure, (true, RouterSide.Server, "only a server notifies; a client hears notifications"));
@@ -1017,7 +1038,7 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
         {
             ArgumentNullException.ThrowIfNull(callback);
 
-            var resolver = new NotificationResolver<TRequest, TResponse, TNotification>(
+            return new NotificationResolver<TRequest, TResponse, TNotification>(
                 this,
                 (_resolver.Create(new ResolverMade<TRequest, TResponse>
                 {
@@ -1032,11 +1053,13 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
                     Type = DebugType.Request,
                 }),
                 dependencies.Serializer));
-
-            _router.RegisterResolver(resolver);
-
-            return resolver;
         };
+    }
+
+    /// <summary>Registers a resolver it made on its router, which may refuse it.</summary>
+    internal void Register(IRequestResolver resolver)
+    {
+        _router.RegisterResolver(resolver);
     }
 
     /// <summary>

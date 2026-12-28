@@ -1,3 +1,5 @@
+using System.Threading.Channels;
+
 namespace Bead.Tests;
 
 /// <summary>
@@ -114,6 +116,9 @@ public sealed class ServiceOfferTests
     {
         private Action? _asked = asked;
 
+        // whether it gives no admission of a session, as one written without nullable types may
+        public bool GivesNone { get; init; }
+
         public IServerTransport Transport
         {
             get
@@ -144,7 +149,7 @@ public sealed class ServiceOfferTests
             {
                 Interlocked.Exchange(ref _asked, null)?.Invoke();
 
-                return server.RequireSession;
+                return GivesNone ? null! : server.RequireSession;
             }
         }
 
@@ -486,6 +491,139 @@ public sealed class ServiceOfferTests
 
         ServiceOf([InSession(2, "guarded")]).Offer(server);
         Assert.Equal(1, asked);
+    }
+
+    [Fact]
+    public async Task A_server_that_gives_no_admission_of_a_session_is_refused_a_service_that_asks_for_one()
+    {
+        await using var link = await ServiceLink.Open();
+        await using var server = new AskedServer(link.Server, () =>
+        {
+        })
+        {
+            GivesNone = true,
+        };
+        var guarded = InSession(1, "guarded");
+
+        Assert.StartsWith(
+            "the server gives no admission of a session, which a procedure of the service asks for",
+            RefusalOf(ServiceOf([guarded]), server),
+            StringComparison.Ordinal);
+        Assert.Null(RefusalOf(ServiceOf([At(2, "open")]), server));
+        Assert.Equal(ProtocolCode.ProcedureUnknown, await CodeOf(link, guarded));
+    }
+
+    [Fact]
+    public async Task An_offer_whose_application_s_code_fails_spends_its_service()
+    {
+        await using var link = await ServiceLink.Open();
+        var (first, late) = (InSession(1, "first"), At(2, "late"));
+        var service = ServiceOf([first], late);
+        await using var server = new AskedServer(link.Server, () =>
+        {
+            throw new NotSupportedException("it fails");
+        });
+
+        Assert.Throws<NotSupportedException>(() =>
+        {
+            service.Offer(server);
+        });
+        Assert.Equal(
+            "late is given to a service whose offer was refused",
+            Assert.Throws<InvalidOperationException>(() =>
+            {
+                service.On(late, Answered);
+            }).Message);
+        Assert.Equal(ProtocolCode.ServiceUnknown, await CodeOf(link, late));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_resolver_a_router_written_by_hand_calls_before_its_registration_returns_may_notify(bool isOffered)
+    {
+        await using var link = await ServiceLink.Open();
+        var news = MeetingProcedures.Notifying(new ProcedureAddress(9, 1), "news");
+        var service = new ServiceServer<MeetingProcedures>([news]);
+        var client = new ServiceClient<MeetingProcedures>([news], link.Client);
+        var heard = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = new InterceptedServer(link.Server);
+
+        // * the subscription is answered before the router's own call returns
+        server.Intercepted.Registered = () =>
+        {
+            Assert.True(OnThread(() =>
+            {
+                return client.NotificationOf(news).Register("", (notification) =>
+                {
+                    heard.TrySetResult(notification);
+
+                    return Task.CompletedTask;
+                });
+            }).Unwrap().Wait(Patience, Cancelled));
+        };
+
+        if (isOffered)
+        {
+            service.Offer(server);
+        }
+
+        service.On(news, async (_, response) =>
+        {
+            await response.RegisterNotification();
+            await service.NotifierOf(news)("as it stands");
+            await response.Answer("subscribed");
+        });
+
+        if (!isOffered)
+        {
+            service.Offer(server);
+        }
+
+        Assert.Equal("as it stands", await heard.Task.WaitAsync(Patience, Cancelled));
+    }
+
+    [Fact]
+    public async Task A_resolver_a_router_written_by_hand_calls_then_refuses_notifies_nobody_once_refused()
+    {
+        await using var link = await ServiceLink.Open();
+        var news = MeetingProcedures.Notifying(new ProcedureAddress(9, 1), "news");
+        var service = new ServiceServer<MeetingProcedures>([news]);
+        var client = new ServiceClient<MeetingProcedures>([news], link.Client);
+        var heard = Channel.CreateUnbounded<string>();
+        await using var server = new InterceptedServer(link.Server);
+
+        service.Offer(server);
+
+        // * Bead's router keeps it, with its subscriber: a notification still sent would be heard
+        server.Intercepted.Registered = () =>
+        {
+            Assert.True(OnThread(() =>
+            {
+                return client.NotificationOf(news).Register("", (notification) =>
+                {
+                    return heard.Writer.WriteAsync(notification, Cancelled).AsTask();
+                });
+            }).Unwrap().Wait(Patience, Cancelled));
+
+            throw new ArgumentException("no room", nameof(server));
+        };
+        Assert.Throws<ArgumentException>(() =>
+        {
+            service.On(news, async (_, response) =>
+            {
+                await response.RegisterNotification();
+                await service.NotifierOf(news)("within the call");
+                await response.Answer("subscribed");
+            });
+        });
+        Assert.Equal([news.Procedure], service.ProceduresWithoutResolver());
+
+        await service.NotifierOf(news)("once refused");
+        await link.Server.Router.Notify(PayloadCodecs.Text.Encode("of the router"), new NotifyRequest { Procedure = news.Procedure.Address });
+
+        Assert.Equal("within the call", await heard.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled));
+        Assert.Equal("of the router", await heard.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled));
     }
 
     [Fact]
