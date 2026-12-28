@@ -29,6 +29,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** With `messages: generate`, a narrowed beadc output writes only the protobuf
+  types its selected procedures reach. An application that uses an unselected type loses it from
+  that output. A gateway that reads protobuf `Any` keeps the contract's message files.
 - `beadc init` writes a TypeScript project that takes Bead by its release's address: `npm install`
   is the whole step, in a clone, a CI job or an image as well. The project's `.npmrc` holds
   `allow-remote=root`, which npm 12 asks for. A project written before keeps its `file:` dependency

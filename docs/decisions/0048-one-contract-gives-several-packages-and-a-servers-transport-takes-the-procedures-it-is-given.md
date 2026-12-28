@@ -166,7 +166,19 @@ outputs:
   what any selects; `[]` holds none.
 
 `<Svc>Procedures` holds the union of what the three select, and a service none selects is not
-written. Each class is printed over its own pick of it (0018). Where `server.transports` is given,
+written. Each class is printed over its own pick of it (0018). When the union selects fewer than
+all procedures, `messages: generate` writes the protobuf declarations the union reaches. The inputs,
+results and notifications are roots of that graph. Admission hooks and gateways read the same
+bindings. Failure details are text (spec 7.6). Buf's
+[`types` filter](https://buf.build/docs/generate/usage/#by-type) follows fields, extensions and
+custom options, and remaps the source locations each generator reads for its comments. The
+well-known types and the builder's own imports keep their canonical descriptors where used. A union
+that covers the whole contract writes the whole message files. A gateway whose bindings reach
+`google.protobuf.Any` also keeps those files. The payload's `@type` names the message only at
+run time (transcoding 5.4, item 6). With `messages: external`, the application supplies the
+messages to the generated service code.
+
+Where `server.transports` is given,
 the output writes `bead_served.ts`, `SERVED_PROCEDURES`, `BeadServed.cs`, `ServedProcedures`, and
 `bead_served.rs`, `SERVED_PROCEDURES`, one member per key in the order written, the key in Pascal
 case on the C# side and in snake case on the Rust side: the lists the application hands each

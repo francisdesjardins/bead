@@ -43,6 +43,7 @@ import { OPTIONS_ROOT } from './compile.ts';
 import { CONFIG_FILE, type IConfig, isInside, type Output } from './config.ts';
 import { checkDocumentOutputs, checkOutputPath } from './config-files.ts';
 import { diagnosticOf, type IDiagnostic, InputError, type IPlace } from './diagnostics.ts';
+import { gatewayReadsAny, selectedMessagesOf } from './message-selection.ts';
 import { generateMessages } from './messages.ts';
 import type { IBlueprint } from './model/blueprint.ts';
 import { formOf } from './model/form.ts';
@@ -221,30 +222,31 @@ export const documentTextOf = (blueprint: IBlueprint, config: IConfig): string =
   });
 };
 
-// one output's files, under its folder: its messages of the whole blueprint, its target's files of
-// what its sides select
+// one output's files, under its folder, of what its sides select
 const outputFilesOf = (
   output: Output,
   details: {
     readonly input: ITargetInput;
     readonly http: IHttpInput | undefined;
+    readonly messageFiles?: ReadonlySet<string>;
   }
 ): readonly IGeneratedFile[] => {
   const { input, http } = details;
   const messages = input.set !== undefined && output.messages === Messages.GENERATE;
   const set = input.set;
-  const keeps = {
+  const messageOptions = {
+    blueprint: input.blueprint,
+    ...(details.messageFiles === undefined ? {} : { messageFiles: details.messageFiles }),
     ...(output.keepValidateOptions === true ? { keepValidateOptions: true } : {}),
     ...(output.keepHttpOptions === true ? { keepHttpOptions: true } : {}),
   };
 
   if (output.language === 'rust') {
     return [
-      ...(set === undefined || !messages
-        ? []
-        : generateRustMessages(set, { blueprint: input.blueprint, ...keeps })),
+      ...(set === undefined || !messages ? [] : generateRustMessages(set, messageOptions)),
       ...rustTarget.generate(input, {
         messages: output.messages,
+        ...(details.messageFiles === undefined ? {} : { messageSelection: messageOptions }),
         ...(http === undefined ? {} : { http }),
       }),
     ];
@@ -252,9 +254,7 @@ const outputFilesOf = (
 
   if (output.language === 'csharp') {
     return [
-      ...(set === undefined || !messages
-        ? []
-        : generateCSharpMessages(set, { blueprint: input.blueprint, ...keeps })),
+      ...(set === undefined || !messages ? [] : generateCSharpMessages(set, messageOptions)),
       ...csharpTarget.generate(input, {
         ...(output.namespace === undefined ? {} : { namespace: output.namespace }),
         messages: output.messages,
@@ -270,9 +270,8 @@ const outputFilesOf = (
     ...(set === undefined || !messages
       ? []
       : generateMessages(set, {
-          blueprint: input.blueprint,
+          ...messageOptions,
           importExtension: output.importExtension,
-          ...keeps,
         })),
     ...typescriptTarget.generate(input, {
       importExtension: output.importExtension,
@@ -477,8 +476,20 @@ export const planOf = (config: IConfig, checked: IChecked): IPlan => {
   for (const output of config.outputs ?? []) {
     const messages = input.set !== undefined && output.messages === Messages.GENERATE;
     const cut = cutOf(blueprint, output);
+    const narrowed = blueprint.services.some((service, index) => {
+      const held = cut.blueprint.services[index];
+      return (
+        held?.serviceId !== service.serviceId ||
+        held.procedures.length !== service.procedures.length
+      );
+    });
+    const selected =
+      messages && narrowed && (cut.gateway === undefined || !gatewayReadsAny(cut.gateway))
+        ? selectedMessagesOf(input.set, cut.blueprint)
+        : undefined;
     const written = outputFilesOf(output, {
-      input: { ...input, cut },
+      input: { ...input, cut, ...(selected === undefined ? {} : { set: selected.set }) },
+      ...(selected === undefined ? {} : { messageFiles: selected.files }),
       http: httpOf(cut),
     }).map((file) => {
       const path = join(output.out, ...file.name.split('/'));

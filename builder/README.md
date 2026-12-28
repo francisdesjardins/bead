@@ -552,10 +552,21 @@ Each file opens with beadc's version, the source and a line that says not to edi
 version of the runtime's contract it needs, such as `GENERATED_CODE_SUPPORTS_VERSION_11`, or 13 in a file
 with an admission of several rules, so a library that lacks that version fails the build.
 
-With `messages: generate`, beadc also writes the protobuf messages, with the generator each language's
-developers already use. With `messages: external`, your own build writes them and the generated code imports
-them. The messages beadc writes carry neither protovalidate's options nor `google.api.http`, unless the
-output sets `keepValidateOptions` or `keepHttpOptions`.
+With `messages: generate`, beadc writes the protobuf messages with each language's generator. An
+output whose server, client and gateway together select fewer than all procedures gets the types
+for their requests, responses, notifications and commands, and the messages and enums those types
+refer to, across files. That includes the request an admission hook or a gateway reads. A
+transport's selection limits what it serves. The server gets the messages of every procedure it
+serves. An output that covers the whole contract gets the whole contract's message files. An
+output also keeps those files if its gateway reads a protobuf `Any`. The payload gives its `@type`
+at run time and can name a message outside the selected bindings.
+
+Each output has its own descriptors. If an application needs one registry shared by several
+outputs, it can supply one set of message definitions through `messages: external`.
+
+With `messages: external`, your own build chooses and writes the messages, and the generated code
+imports them. The messages beadc writes carry neither protovalidate's options nor
+`google.api.http`, unless the output sets `keepValidateOptions` or `keepHttpOptions`.
 [Messages your own build writes](#messages-your-own-build-writes) gives each language's setup.
 
 Writing the C# messages needs protoc, and writing the Rust ones protoc-gen-buffa, at the versions

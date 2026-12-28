@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package selection.v1;
+
+import "bead/options.proto";
+import "selection/v1/shared.proto";
+
+option (bead.file) = {
+  admission: {
+    none: {}
+  }
+};
+
+// Reads an audit record.
+service BetaService {
+  option (bead.service) = {
+    id: 2
+    revision: 1
+  };
+
+  // Reads audit data.
+  rpc Audit(AuditRequest) returns (AuditRecord) {
+    option (bead.procedure) = {id: 1};
+  }
+}
+
+// The record to audit.
+message AuditRequest {
+  Record record = 1;
+}
