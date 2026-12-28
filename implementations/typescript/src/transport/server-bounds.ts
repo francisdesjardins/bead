@@ -127,20 +127,28 @@ export interface IKeptSocketLike {
   once(event: 'close', listener: () => void): unknown;
 }
 
+/** The part of a request a kept socket's bound reads: Node's `IncomingMessage`. */
+interface IKeptRequestLike {
+  readonly complete?: boolean;
+  readonly httpVersionMajor?: number;
+  readonly socket?: object | null;
+  once(event: 'end', listener: () => void): unknown;
+}
+
+/** The span between two heads of a kept socket, begun at the first: its timer, once one is armed. */
+interface IKeptSpan {
+  timer: TimeoutId | undefined;
+}
+
+/** An answer a kept socket's bound follows: Node's `IncomingMessage` and its `ServerResponse`. */
+export interface IFollowedAnswer {
+  readonly request: object;
+  readonly response: object;
+}
+
 /** The part of Node's HTTP server a kept socket's bound hears: each request, and its answer's end. */
 interface IKeptServerLike {
-  on(
-    event: 'request',
-    listener: (
-      request: {
-        readonly complete?: boolean;
-        readonly httpVersionMajor?: number;
-        readonly socket?: object | null;
-        once(event: 'end', listener: () => void): unknown;
-      },
-      response: { once(event: 'close', listener: () => void): unknown }
-    ) => void
-  ): unknown;
+  on(event: 'request', listener: (request: object, response: object) => void): unknown;
 }
 
 /** How long, in milliseconds, a server waits for a head, and the clock its timers run on. */
@@ -240,6 +248,9 @@ const CHECK_MILLISECONDS = 1_000;
 
 // the `keepAliveTimeout` of a server of Node's given none
 const NODE_KEEP_ALIVE_TIMEOUT = 5_000;
+
+// what follows the answers of each server whose kept sockets are bound
+const followers = new WeakMap<object, (answer: IFollowedAnswer) => void>();
 
 // what Node's HTTP server answers each refusal of its parser's with, by its code, 400 for any
 // other, as its `socketOnError` writes it when no listener hears `clientError`
@@ -398,29 +409,92 @@ export const boundKeptOf = (
 
   server.keepAliveTimeoutBuffer = span - (server.keepAliveTimeout ?? 0);
 
-  const kept = new WeakMap<IKeptSocketLike, TimeoutId | undefined>();
+  const kept = new WeakMap<IKeptSocketLike, IKeptSpan>();
+  const followed = new WeakSet<object>();
 
-  (server as unknown as IKeptServerLike).on('request', (request, response) => {
-    const socket = request.socket as IKeptSocketLike | null | undefined;
+  // ! `take` and `idle` stand apart from the listeners of a request: a timer, or the socket's own
+  // listener, made among them would hold that request, and the body it read, as long as its socket
+  const take = (socket: IKeptSocketLike): IKeptSpan => {
+    const last = kept.get(socket);
+    const next: IKeptSpan = { timer: undefined };
 
-    if (request.httpVersionMajor !== 1 || socket === undefined || socket === null) {
+    if (last === undefined) {
+      socket.once('close', () => {
+        platform.clearTimeout(kept.get(socket)?.timer);
+        kept.delete(socket);
+      });
+    } else {
+      platform.clearTimeout(last.timer);
+    }
+
+    kept.set(socket, next);
+
+    return next;
+  };
+
+  // times a socket from its answer's end, `bytesRead` what it had read with its request
+  const idle = (
+    socket: IKeptSocketLike,
+    { bytesRead, current }: { readonly bytesRead: number; readonly current: IKeptSpan }
+  ): void => {
+    // * Node times a socket once its last answer ended, none pipelined behind it; a body read to
+    // its end after a later request is told times nothing
+    if (socket.timeout !== span || kept.get(socket) !== current) {
       return;
     }
 
-    if (kept.has(socket)) {
-      platform.clearTimeout(kept.get(socket));
-    } else {
-      socket.once('close', () => {
-        platform.clearTimeout(kept.get(socket));
-        kept.delete(socket);
-      });
+    const { bytesWritten } = socket;
+
+    const wait = (milliseconds: number, past: () => void): void => {
+      current.timer = unrefOf(
+        platform.setTimeout(
+          () => {
+            // ! a head read whole takes Node's time off, an upgrade's among them, and an answer
+            // no event told moves what its socket wrote
+            if (socket.timeout === span && socket.bytesWritten === bytesWritten) {
+              past();
+            }
+          },
+          Math.min(milliseconds, LONGEST_TIMER)
+        )
+      );
+    };
+
+    const end = (): void => {
+      socket.destroy();
+    };
+
+    wait(keepAliveTimeout + CHECK_MILLISECONDS, () => {
+      if (socket.bytesRead === bytesRead) {
+        end();
+      } else {
+        wait(headersTimeout + CHECK_MILLISECONDS, end);
+      }
+    });
+  };
+
+  const follow = (answer: IFollowedAnswer): void => {
+    const request = answer.request as IKeptRequestLike;
+    const response = answer.response as { once(event: 'close', listener: () => void): unknown };
+    const socket = request.socket as IKeptSocketLike | null | undefined;
+
+    if (
+      request.httpVersionMajor !== 1 ||
+      socket === undefined ||
+      socket === null ||
+      followed.has(response)
+    ) {
+      return;
     }
 
-    kept.set(socket, undefined);
+    followed.add(response);
+
+    const current = take(socket);
 
     // what the socket had read with this request whole: past it, a head's bytes or an empty line's
     let { bytesRead } = socket;
     let isWhole = false;
+    let isOwed = false;
 
     // ! a request with no body, or its body in its head's read, is whole once Node's parser returns:
     // its `end` waits for a reader, the answer's end at the latest, and what came between is no
@@ -430,48 +504,37 @@ export const boundKeptOf = (
     });
     request.once('end', () => {
       if (!isWhole) {
+        isWhole = true;
         ({ bytesRead } = socket);
+      }
+
+      if (isOwed) {
+        idle(socket, { bytesRead, current });
       }
     });
     response.once('close', () => {
-      // * Node times a socket once its last answer ended, none pipelined behind it
-      if (socket.timeout !== span) {
-        return;
+      // ! a route may answer before its request's body is whole, and read on: until it is, Node's
+      // own time holds the socket, moved by each read of that body
+      isOwed = !isWhole && request.complete === false;
+
+      if (!isOwed) {
+        idle(socket, { bytesRead: isWhole ? bytesRead : socket.bytesRead, current });
       }
-
-      const { bytesWritten } = socket;
-
-      const wait = (milliseconds: number, past: () => void): void => {
-        kept.set(
-          socket,
-          unrefOf(
-            platform.setTimeout(
-              () => {
-                // ! a head read whole takes Node's time off, an upgrade's among them, and one whose
-                // `Expect` the application answers is told by no `request`
-                if (socket.timeout === span && socket.bytesWritten === bytesWritten) {
-                  past();
-                }
-              },
-              Math.min(milliseconds, LONGEST_TIMER)
-            )
-          )
-        );
-      };
-
-      const end = (): void => {
-        socket.destroy();
-      };
-
-      wait(keepAliveTimeout + CHECK_MILLISECONDS, () => {
-        if (socket.bytesRead === bytesRead) {
-          end();
-        } else {
-          wait(headersTimeout + CHECK_MILLISECONDS, end);
-        }
-      });
     });
+  };
+
+  followers.set(server, follow);
+  (server as unknown as IKeptServerLike).on('request', (request, response) => {
+    follow({ request, response });
   });
+};
+
+/**
+ * Follows an answer `server`'s `request` event does not tell, one an application's own
+ * `checkContinue` or `checkExpectation` listener writes, for the bound {@link boundKeptOf} set.
+ */
+export const followAnswerOf = (server: object, answer: IFollowedAnswer): void => {
+  followers.get(server)?.(answer);
 };
 
 /**

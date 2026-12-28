@@ -20,7 +20,7 @@ import {
   requestTargetOf,
   type IAuthority,
 } from '../screening/hosts-and-origins';
-import { lingerOn } from '../transport/server-bounds';
+import { followAnswerOf, lingerOn } from '../transport/server-bounds';
 import type {
   IHTTPRequestLike,
   IHTTPResponseLike,
@@ -393,11 +393,15 @@ export const routeExpectations = (instance: IHTTPServerLike): void => {
   on.call(server, 'checkContinue', (request, response) => {
     if (isAlone('checkContinue')) {
       take(request, response);
+    } else {
+      followAnswerOf(instance, { request, response });
     }
   });
   on.call(server, 'checkExpectation', (request, response) => {
     if (isAlone('checkExpectation')) {
       take(request, response);
+    } else {
+      followAnswerOf(instance, { request, response });
     }
   });
 

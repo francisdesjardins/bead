@@ -989,7 +989,8 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
    * response, within 2 seconds (spec 15.12): from 1 to 2³¹ − 1, rounded to the nearest whole one; 0
    * and `Infinity` are refused. Behind a proxy or a load balancer, longer than it keeps an idle
    * socket, or a request may cross the close; under 5 s, it may cross one of a Bead client's, which
-   * keeps an idle socket 4 s. Defaults to `headersTimeout`, given or not.
+   * keeps an idle socket 4 s, or 2 s less than what the server's `Keep-Alive` field hints on the
+   * TypeScript side. Defaults to `headersTimeout`, given or not.
    */
   keepAliveTimeout?: number | undefined;
   /**

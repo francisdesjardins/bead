@@ -13,6 +13,7 @@ import {
   boundSessionOf,
   createSendPace,
   droppedOf,
+  followAnswerOf,
   HEADERS_TIMEOUT,
   lateOf,
   lingerOn,
@@ -510,6 +511,81 @@ test.describe('boundKeptOf', () => {
     expect(destroysOf()).toEqual([1, 0, 0, 0, 0, 0]);
     await platform.tickAsync(1);
     expect(destroysOf()).toEqual([1, 1, 0, 0, 1, 0]);
+  });
+
+  test("times a socket answered before its request's body is whole from that body's end, and not again once a later request was told", async () => {
+    const platform = createTestClock();
+    const server = createBoundServer();
+    const options = { headersTimeout: 5_000, keepAliveTimeout: 2_000, platform };
+
+    boundHeadOf(server, options);
+    boundKeptOf(server, options);
+
+    const [reading, later] = [createKeptSocket(), createKeptSocket()];
+    const requests = [reading, later].map((socket) => {
+      const request = Object.assign(new EventEmitter(), {
+        complete: false,
+        httpVersionMajor: 1,
+        socket,
+      });
+      const response = new EventEmitter();
+
+      server.emit('request', request, response);
+      socket.timeout = server.keepAliveTimeout + server.keepAliveTimeoutBuffer;
+      response.emit('close');
+
+      return request;
+    });
+
+    // its body still comes: nothing times it but Node
+    expect(delaysOn(platform)).toEqual([]);
+
+    for (const request of requests) {
+      request.complete = true;
+      request.socket.bytesRead += 1_000;
+    }
+
+    requests[0]?.emit('end');
+    expect(delaysOn(platform)).toEqual([3_000]);
+
+    // a request behind it answered before the application read the end of that body
+    answeredOn(server, later);
+    await platform.tickAsync(1_000);
+    requests[1]?.emit('end');
+    expect(delaysOn(platform)).toEqual([3_000, 3_000]);
+    await platform.tickAsync(1_999);
+    expect([reading.destroys, later.destroys]).toEqual([0, 0]);
+    await platform.tickAsync(1);
+    expect([reading.destroys, later.destroys]).toEqual([1, 1]);
+  });
+
+  test("follows an answer its server's request event does not tell, one told twice once, and none on a server it does not bind", async () => {
+    const platform = createTestClock();
+    const server = createBoundServer();
+    const options = { headersTimeout: 5_000, keepAliveTimeout: 2_000, platform };
+
+    boundHeadOf(server, options);
+    boundKeptOf(server, options);
+
+    const socket = createKeptSocket();
+    const answer = {
+      request: Object.assign(new EventEmitter(), { complete: true, httpVersionMajor: 1, socket }),
+      response: new EventEmitter(),
+    };
+
+    followAnswerOf(new EventEmitter(), answer);
+    expect(answer.response.listenerCount('close')).toBe(0);
+
+    followAnswerOf(server, answer);
+    expect(answer.response.listenerCount('close')).toBe(1);
+    // * a listener of the application's own may hand its request on
+    server.emit('request', answer.request, answer.response);
+    expect(answer.response.listenerCount('close')).toBe(1);
+
+    socket.timeout = server.keepAliveTimeout + server.keepAliveTimeoutBuffer;
+    answer.response.emit('close');
+    await platform.tickAsync(3_000);
+    expect(socket.destroys).toBe(1);
   });
 
   test('takes its time off at the next request and at the close, and holds the longest times to the longest timer', () => {

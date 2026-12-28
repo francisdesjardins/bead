@@ -3609,6 +3609,47 @@ test('holds a kept-alive socket at its own listener to keep-alive timeout, and o
 });
 
 // spec 15.12
+test('gives a head begun behind the answer to a call with a body its headers timeout at its own listener', async () => {
+  await using fixture = await startTranscoding({
+    createServer: (listener) => {
+      return createNodeServer(listener);
+    },
+    headersTimeout: 8_000,
+    keepAliveTimeout: 1_000,
+    timeout: 1_000,
+  });
+  const own = `127.0.0.1:${String(fixture.port)}`;
+  const { read, socket } = await rawSocketOn(fixture.port);
+
+  try {
+    socket.write(
+      `POST /api/Transcoding/hang HTTP/1.1\r\nhost: ${own}\r\ncontent-type: application/json\r\n` +
+        'content-length: 2\r\n\r\n{}'
+    );
+    await expect
+      .poll(() => {
+        return fixture.counts.hanging;
+      })
+      .toBe(1);
+    socket.write('GET /v1/books/2 HTTP');
+    await expect
+      .poll(() => {
+        return statusesOf(read.text);
+      })
+      .toEqual(['504']);
+    const answered = performance.now();
+
+    await closedAfter(socket, 12_000);
+    expect(statusesOf(read.text)).toEqual(['504', '408']);
+    // past its keep-alive timeout, 15.12's 2 seconds, a platform's check and a second more, where Node
+    // counts its headers timeout from the head's first byte, before that answer
+    expect(performance.now() - answered).toBeGreaterThan(5_000);
+  } finally {
+    socket.destroy();
+  }
+});
+
+// spec 15.12
 test("ends an HTTP/2 session at its own listener that reads no request's head within headers timeout", async () => {
   await using fixture = await startSecureTranscoding({ headersTimeout: 1_000 });
   const ends = await idleEndsOverHTTP2(fixture.port, [Buffer.alloc(0), PREFACE_AND_SETTINGS]);
