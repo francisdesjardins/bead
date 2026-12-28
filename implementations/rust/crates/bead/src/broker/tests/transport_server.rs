@@ -2803,6 +2803,83 @@ async fn a_broker_s_server_transport_takes_the_procedures_it_is_given_on_every_n
     pair.stop().await;
 }
 
+#[tokio::test]
+async fn tells_its_participants_reports_once_it_is_disposed_too_while_no_other_server_transport_of_that_participant_stands()
+ {
+    let broker = broker();
+    let participant = participant_of(
+        &adapter_of(&broker, "server"),
+        &BrokerParticipantOptions::default(),
+    );
+    let (sender, _) = peer_of(&broker, ("sender", &[])).await;
+    let server_of = |name: &str| {
+        let server = participant
+            .server(&BrokerTransportServerOptions::new([name]))
+            .expect("a server");
+        let told = Arc::new(ServerTold::default());
+
+        server.listen(Arc::new(AtServer(Arc::clone(&told))));
+
+        (server, told)
+    };
+    // a message that is no parcel, which its participant reports
+    let reported = async |told: &ServerTold, count: usize| {
+        publish_to(&sender, (["bead", "i", "server"], vec![0])).await;
+        until(|| locked(&told.errors).len() >= count, "its report").await;
+    };
+    let (first, at_first) = server_of("a");
+
+    first.start().await.expect("started");
+    first.dispose().await.expect("disposed");
+    reported(&at_first, 1).await;
+
+    let (second, at_second) = server_of("b");
+
+    reported(&at_second, 1).await;
+    second.dispose().await.expect("disposed");
+    // * a later dispose gives nothing back
+    first.dispose().await.expect("disposed");
+    reported(&at_second, 2).await;
+    participant.dispose().await;
+
+    assert_eq!(
+        [&at_first, &at_second].map(|told| locked(&told.errors).len()),
+        [1, 2]
+    );
+}
+
+#[tokio::test]
+async fn tells_nothing_of_its_participants_reports_once_it_is_disposed_and_dropped() {
+    let broker = broker();
+    let participant = participant_of(
+        &adapter_of(&broker, "server"),
+        &BrokerParticipantOptions::default(),
+    );
+    let (sender, _) = peer_of(&broker, ("sender", &[])).await;
+    let reported: Arc<Mutex<Vec<String>>> = Arc::default();
+    let told = Arc::new(ServerTold::default());
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["a"]))
+        .expect("a server");
+
+    server.listen(Arc::new(AtServer(Arc::clone(&told))));
+    participant.on_error({
+        let reported = Arc::clone(&reported);
+
+        Arc::new(move |error| {
+            locked(&reported).push(error.to_string());
+        })
+    });
+    server.start().await.expect("started");
+    server.dispose().await.expect("disposed");
+    drop(server);
+    publish_to(&sender, (["bead", "i", "server"], vec![0])).await;
+    until(|| !locked(&reported).is_empty(), "its report").await;
+    participant.dispose().await;
+
+    assert!(locked(&told.errors).is_empty(), "the dropped one hears it");
+}
+
 // spec 9.11, 15.18: the twin of "a broker's server transport takes a name's own procedures on a
 // connection its OPEN reached by that name"
 #[tokio::test]

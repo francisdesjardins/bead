@@ -569,13 +569,16 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     });
   };
   const relays = new Set<(error: Error) => void>();
+  // ! the last server transport disposed, told while none stands: what this participant's stop
+  // reports reaches its server's listeners still (spec 15.21)
+  let last: ((error: Error) => void) | undefined;
   const report = (error: Error): void => {
     if (isDebugging()) {
       debug({ event: 'report', report: error.message });
     }
     tellError(emitter, [error]);
-    for (const relay of relays) {
-      relay(error);
+    for (const relay of relays.size > 0 ? relays : [last]) {
+      relay?.(error);
     }
   };
   const traceParcel = (
@@ -2647,6 +2650,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
       return () => {
         relays.delete(listener);
+        last = listener;
       };
     },
     report,

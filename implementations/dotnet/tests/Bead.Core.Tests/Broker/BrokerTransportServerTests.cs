@@ -1311,6 +1311,57 @@ public sealed class BrokerTransportServerTests
         }
     }
 
+    [Fact]
+    public async Task Tells_its_participants_reports_once_it_is_disposed_too_while_no_other_server_transport_of_that_participant_stands()
+    {
+        var broker = new MemoryBroker();
+        var participant = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        var sender = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "sender" });
+        var heard = new ConcurrentQueue<string>();
+
+        BrokerTransportServer ServerOf(string name)
+        {
+            var server = participant.Server(new BrokerTransportServerOptions { Names = [name] });
+
+            server.Error += (_, _) =>
+            {
+                heard.Enqueue(name);
+            };
+
+            return server;
+        }
+
+        // a message that is no parcel, which its participant reports
+        async Task Reported(int count)
+        {
+            await sender.Publish(new BrokerPublication { Topic = ["bead", "i", "server"], Payload = new byte[] { 0 } });
+            await BrokerPair.Until(() =>
+            {
+                return heard.Count >= count;
+            }, $"report {count}");
+        }
+
+        await sender.Start();
+
+        var first = ServerOf("a");
+
+        await first.Start();
+        await first.DisposeAsync();
+        await Reported(1);
+
+        var second = ServerOf("b");
+
+        await Reported(2);
+        await second.DisposeAsync();
+        // * a later dispose gives nothing back
+        await first.DisposeAsync();
+        await Reported(3);
+        await participant.DisposeAsync();
+        await sender.Stop();
+
+        Assert.Equal(["a", "b", "b"], heard);
+    }
+
     // spec 15.16
     [Theory]
     [InlineData(true)]

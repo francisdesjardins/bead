@@ -122,6 +122,9 @@ public sealed class BrokerParticipant : IAsyncDisposable
     // the server transports over it, by each name they serve
     private readonly Dictionary<string, BrokerTransportServer> _names = new(StringComparer.Ordinal);
     private readonly List<BrokerTransportServer> _servers = [];
+    // ! the last server transport disposed, told while none stands: what this participant's stop
+    // reports reaches its server's listeners still (spec 15.21)
+    private BrokerTransportServer? _last;
     // the peers' departures it asked, by the peer's id: the connections each counts, and whether its
     // broker holds it
     private readonly Dictionary<string, Departure> _departures = new(StringComparer.Ordinal);
@@ -669,7 +672,11 @@ public sealed class BrokerParticipant : IAsyncDisposable
                 }
             }
 
-            _servers.Remove(server);
+            // ! a later dispose of it gives nothing back
+            if (_servers.Remove(server))
+            {
+                _last = server;
+            }
         }
     }
 
@@ -1859,9 +1866,10 @@ public sealed class BrokerParticipant : IAsyncDisposable
     }
 
     /// <summary>
-    /// What it ends no connection for, reported on its own and by each of its server's transports
-    /// with no handle: a message that is no parcel, or an OPEN that does not read, which it drops,
-    /// and a parcel of no connection its broker refused (spec 15.1, 15.17, 15.21).
+    /// What it ends no connection for, reported on its own and by each of its server's transports, the
+    /// last disposed while none stands, with no handle: a message that is no parcel, or an OPEN that
+    /// does not read, which it drops, and a parcel of no connection its broker refused (spec 15.1,
+    /// 15.17, 15.21).
     /// </summary>
     internal void Report(Exception reason)
     {
@@ -1869,7 +1877,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
         lock (_gate)
         {
-            servers = [.. _servers];
+            servers = _servers.Count == 0 && _last is { } last ? [last] : [.. _servers];
         }
 
         if (IsDebugging)

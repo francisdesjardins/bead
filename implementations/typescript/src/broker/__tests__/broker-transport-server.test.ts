@@ -1766,6 +1766,49 @@ test.describe('createBrokerTransportServer', () => {
     }
   });
 
+  test("tells its participant's reports once it is disposed too, while no other server transport of that participant stands", async () => {
+    const broker = createMemoryBroker();
+    const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
+    const sender = broker.adapter({ id: 'sender' });
+    const heard: string[] = [];
+    const serverOf = (name: string): ReturnType<typeof participant.server> => {
+      const server = participant.server({ names: [name] });
+
+      server.on('error', () => {
+        heard.push(name);
+      });
+
+      return server;
+    };
+    // a message that is no parcel, which its participant reports
+    const reported = async (count: number): Promise<void> => {
+      await sender.publish({ topic: ['bead', 'i', 'server'], payload: Uint8Array.of(0) });
+      await untilHolds(() => {
+        return heard.length >= count;
+      });
+    };
+
+    await sender.start();
+
+    const first = serverOf('a');
+
+    await first.start();
+    await first[Symbol.asyncDispose]();
+    await reported(1);
+
+    const second = serverOf('b');
+
+    await reported(2);
+    await second[Symbol.asyncDispose]();
+    // * a later dispose gives nothing back
+    await first[Symbol.asyncDispose]();
+    await reported(3);
+    await participant[Symbol.asyncDispose]();
+    await sender.stop();
+
+    expect(heard).toEqual(['a', 'b', 'b']);
+  });
+
   test('serves a name taken again as its new transport says, alone or in its group, and leaves the disposed one nothing of it (spec 15.16)', async () => {
     for (const startsInGroup of [false, true]) {
       const broker = createMemoryBroker();
