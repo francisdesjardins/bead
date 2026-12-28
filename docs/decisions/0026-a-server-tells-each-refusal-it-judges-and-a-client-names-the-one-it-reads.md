@@ -301,12 +301,10 @@ with `connection: close` and closes in stages, as the TypeScript and Rust transp
 platform rows of `docs/support.md` hold where the sides part: the Rust side sends no 100 over
 HTTP/2, hyper's HTTP/2 server having no interim response, and the C# side sends none to a request
 whose body came with its head. The TypeScript application's own server answers `Expect` before a
-mounted gateway unless the application calls `routeExpectations` from `./http-gateway`. Over HTTP/2,
-the C# side sends 100 to a `Content-Length` of 0
-on a stream left open, since Kestrel waits for the stream's end as it reads the body; closing it is
-the C# server answering such a request without reading its body.
-A request that declares no body could be sent a 100 through Node's public `writeContinue()`. Kestrel
-and hyper send none, so the rule sends none. Its socket stays open rather than closing as Node
+mounted gateway unless the application calls `routeExpectations` from `./http-gateway`. For a
+`Content-Length` of 0, the C# transport and gateway remove the request's `Expect` field before the
+first body read. Kestrel reads to the end of an open HTTP/2 stream without sending 100. Bead sends
+no 100 to a request that declares no body. Its socket stays open rather than closing as Node
 closes a response that owed a 100, since RFC 9112 §9.5 keeps a connection where it can and that
 request has no bytes left to send. The gateway's step 11 stays after step 10, as every gateway
 judges it.
