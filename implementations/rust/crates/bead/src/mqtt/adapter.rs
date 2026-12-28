@@ -145,7 +145,7 @@ const IN_THE_CLEAR: &str = "a password crosses off the machine under TLS or over
 #[non_exhaustive]
 pub struct MqttBrokerAdapterOptions {
     /// Its broker: `mqtt://`, `mqtts://`, or a WebSocket, `ws://` or `wss://`, of subprotocol
-    /// `mqtt`.
+    /// `mqtt`, its path and its query sent as spec 15.26 writes them, an escape as given.
     pub url: String,
     /// Its participant's id: its Client Identifier, and the User Name it authenticates by.
     pub id: String,

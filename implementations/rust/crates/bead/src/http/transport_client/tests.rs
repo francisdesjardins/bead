@@ -825,11 +825,12 @@ async fn http_client_diagnostics_name_its_state_without_its_tls_or_connection() 
 }
 
 // what each pathname writes, and the target it gives (spec 15.40)
-const WRITTEN: [(&str, &str); 8] = [
+const WRITTEN: [(&str, &str); 9] = [
     ("bead path ", "/bead%20path%20"),
     ("bead%41path", "/bead%41path"),
     ("bead|path", "/bead%7Cpath"),
-    ("bead%zzpath", "/bead%zzpath"),
+    ("bead%zzpath", "/bead%25zzpath"),
+    ("bead[path]%", "/bead%5Bpath%5D%25"),
     ("//bead", "//bead"),
     ("beadé\"path", "/bead%C3%A9%22path"),
     ("a/../bead\\x", "/bead/x"),
@@ -894,6 +895,8 @@ async fn connects_to_a_server_given_the_same_pathname_however_it_is_written() {
         "bead?x",
         "//bead",
         "beadé{path}",
+        "bead[path]%",
+        "bead%zz",
     ] {
         let server = started(&HttpTransportServerOptions {
             pathname: Some(pathname.to_owned()),

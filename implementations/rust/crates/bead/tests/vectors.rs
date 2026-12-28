@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use bead::internal::connect_target::connect_target_of;
 use bead::internal::url_host::tls_server_name_of;
-use bead::internal::url_path::{pathname_of, pathname_refusal_of};
+use bead::internal::url_path::{broker_target_of, pathname_of, pathname_refusal_of};
 use bead::internal::{
     JwtAgainst, JwtSessionIdentifier, JwtVerdict, LARGEST_PACKET_SIZE, LARGEST_REMAINING_LENGTH,
     MAXIMUM_DETAIL_BYTES, MqttPacket, MqttPublish, MqttPublishShapeOptions, MqttReading,
@@ -19,9 +19,9 @@ use bead::testing::instants;
 use bead::testing::is_excused;
 use bead::testing::parcels::{self, ParcelReading, ParcelRefusalVector, ParcelVector};
 use bead::testing::vectors::{
-    self, ConnectTargetRefusalVector, ConnectTargetVector, EnvelopeVector, EscapedDetailVector,
-    FailureRefusalVector, FailureVector, HeaderVector, PathnameRefusalVector, PathnameVector,
-    PrefixVector, ReadVector, RefusalVector,
+    self, BrokerTargetVector, ConnectTargetRefusalVector, ConnectTargetVector, EnvelopeVector,
+    EscapedDetailVector, FailureRefusalVector, FailureVector, HeaderVector, PathnameRefusalVector,
+    PathnameVector, PrefixVector, ReadVector, RefusalVector,
 };
 use bead::{Failure, FailureOrigin, FailureScope, JwtAlgorithm, JwtKey, RouterSide, json};
 use std::sync::Arc;
@@ -370,6 +370,25 @@ fn pathnames() -> Result<Vec<Trial>, String> {
                 })
             })
             .with_kind("pathnames")
+        })
+        .collect())
+}
+
+fn broker_targets() -> Result<Vec<Trial>, String> {
+    let entries: Vec<BrokerTargetVector> = vectors::of("brokerTargets")?;
+
+    Ok(entries
+        .into_iter()
+        .map(|vector| {
+            Trial::test(
+                format!("writes the broker target of {}", vector.name),
+                move || {
+                    let target = broker_target_of(&vector.url);
+
+                    hold(target == vector.target, || format!("wrote {target:?}"))
+                },
+            )
+            .with_kind("brokerTargets")
         })
         .collect())
 }
@@ -1282,6 +1301,7 @@ fn main() -> ExitCode {
         escaped_details(),
         pathnames(),
         pathname_refusals(),
+        broker_targets(),
         connect_targets(),
         connect_target_refusals(),
         jwt_verdicts(),
