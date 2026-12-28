@@ -177,7 +177,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it begins. On the Rust side, at an HTTP server and at a WebSocket's, it had what that silence left
   of it.
 - An HTTP socket kept past an answer that sends empty lines alone closes without another response. On
-  the TypeScript side those lines held it open, and on the Rust side it got a 408.
+  the TypeScript side those lines held it open, behind an answer of your own `checkContinue` or
+  `checkExpectation` listener too, and on the Rust side it got a 408.
 
 ### Fixed
 

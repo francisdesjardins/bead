@@ -2253,8 +2253,9 @@ within 2 seconds more, a GOAWAY written or not. A TLS handshake not done within 
 closed without a word. A platform that answers a head, or closes such a socket, before its time or
 later than 2 seconds past it is a row of [`docs/support.md`](../docs/support.md). The close of such a
 socket closes no Bead connection. A request may cross that close, so an application SHOULD give a
-`keepAliveTimeout` longer than its clients, or the proxy before it, keep an idle socket: a client of
-Bead's keeps one 4 seconds.
+`keepAliveTimeout` longer than its clients, or the proxy before it, keep an idle socket. A client of
+Bead's keeps one 4 seconds, or, on a platform that follows a server's `Keep-Alive` field, 2 seconds
+less than that field hints.
 
 A body is held, on the server's clock, to come at `minimumBodyBytesPerSecond` once `bodyGracePeriod`
 passed since its head: one that has brought _R_ bytes and none more by its head's reading plus
