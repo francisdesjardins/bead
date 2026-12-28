@@ -26,8 +26,11 @@ namespace Bead.Transport.Amqp;
 /// of its own, every late callback of a former one doing nothing. The TypeScript side's adapter over
 /// rhea does the same.
 /// </summary>
-public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
+public sealed class AmqpBrokerAdapter : IBrokerAdapter
 {
+    // how long a connection closes at most once its link ended (spec 15.33)
+    private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(5);
+
     // the sessions a connection holds beside its names': its inbox's, its two senders' and its
     // management's while a request is under way (spec 15.33)
     private const int SessionsBesideNames = 4;
@@ -40,8 +43,6 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     // its race
     private readonly TimeProvider _platform;
     private readonly bool _isSecure;
-    // what its TLS holds, its key among it, read once and let go of at its dispose
-    private readonly TlsCredentials? _tls;
     private readonly Lock _gate = new();
     private Incarnation? _link;
 
@@ -49,9 +50,6 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     private long _inboxBound = AmqpMessages.LargestBound;
     private long _namesBound = AmqpMessages.LargestBound;
     private int _unsettled;
-
-    // its dispose, which every later one shares: set under its gate, and a start after it refused
-    private Task? _disposed;
 
     // the links each connection draws, so that no two of one connection share a name
     private int _drawn;
@@ -162,7 +160,13 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 #pragma warning disable RS0030 // the platform's clock, read where the stack starts and held there
         _platform = _options.Platform ?? TimeProvider.System;
 #pragma warning restore RS0030
-        _tls = tls is null ? null : Tls.CredentialsOf(tls);
+
+        // ! made once and let go of: a certificate the platform refuses to hold, as Windows does under an
+        // account without a profile, is refused as its adapter is built, not at each start
+        if (tls is not null)
+        {
+            Tls.CredentialsOf(tls).Dispose();
+        }
     }
 
     /// <inheritdoc/>
@@ -243,7 +247,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         {
             lock (_gate)
             {
-                return _link is { IsUp: true, IsEnded: false };
+                return _link is { IsUp: true, IsStopping: false, IsEnded: false };
             }
         }
     }
@@ -284,8 +288,6 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// none. A connection refused or ended, or a sender refused, before then fails it naming why, an
     /// <see cref="IOException"/>; no password, or none of it, within its connect timeout, a
     /// <see cref="TimeoutException"/>; a link up already, an <see cref="InvalidOperationException"/>.
-    /// Refused with an <see cref="ObjectDisposedException"/> once disposed, before anything moves
-    /// (decision 0003).
     /// </summary>
     public async Task Start(BrokerStart? start = null)
     {
@@ -298,13 +300,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         lock (_gate)
         {
-            // ! a dispose is final: a start after it is its application's misuse (decision 0003)
-            if (_disposed is not null)
-            {
-                throw new ObjectDisposedException(null, $"the adapter of {Id} is disposed");
-            }
-
-            if (_link is { IsEnded: false })
+            if (_link is { IsEnded: false } or { Stopping: not null })
             {
                 throw new InvalidOperationException($"the link of {Id} is up already");
             }
@@ -447,8 +443,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             throw new ArgumentException($"the adapter of {Id} offers no will, so no departure to read: AMQP 1.0 has none", nameof(topic));
         }
 
-        var link = LinkOpen();
         var token = subscription?.CancellationToken ?? CancellationToken.None;
+        var link = await LinkOpen(token);
 
         token.ThrowIfCancellationRequested();
 
@@ -668,7 +664,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         ArgumentNullException.ThrowIfNull(topic);
 
-        var link = LinkOpen();
+        var link = await LinkOpen(CancellationToken.None);
         var key = AmqpMessages.TopicOf(topic);
 
         if (IsInbox(topic))
@@ -785,7 +781,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
 
         AmqpEndpoints.CloseAtOnce(receiving.Session);
-        Forget(receiving);
+        Forget((link, receiving));
     }
 
     // * an inbox, deleted by its broker's management within its connect timeout, handing on and
@@ -836,7 +832,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             // * its messages end with it: its receiver and its session ended at once, where its broker did not
             AmqpEndpoints.CloseAtOnce(receiving.Receiver);
             AmqpEndpoints.CloseAtOnce(receiving.Session);
-            Forget(receiving);
+            Forget((link, receiving));
         }
     }
 
@@ -899,7 +895,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             throw new ArgumentException(BrokerParcels.PublicationNotOfTokens);
         }
 
-        var link = LinkOpen();
+        var link = await LinkOpen(publication.CancellationToken);
 
         publication.CancellationToken.ThrowIfCancellationRequested();
 
@@ -991,11 +987,15 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// nothing more: a name attached again, given no credit yet, at once as it is called, its session
     /// ended (spec 15.33). Each publication without an outcome by then, sent or waiting for credit or
     /// for its session, and each subscription awaiting its ATTACH fail with its stop, an <see cref="IOException"/>.
-    /// Nothing where it has none; a later start a new link.
+    /// Nothing where it has none; a later start a new link. Asked again while it is under way, it
+    /// settles with it.
     /// </summary>
     public async Task Stop()
     {
         Incarnation? link;
+        Incarnation? lost;
+        Task? asked;
+        var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // ! the link's end, its message alone: what waits on it fails with an IOException that carries it
         var stopped = new InvalidOperationException($"the link of {Id} stopped");
         List<Receiving> reattached = [];
@@ -1003,8 +1003,10 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         lock (_gate)
         {
             link = _link is { IsEnded: false } up ? up : null;
+            lost = link is null ? _link : null;
+            asked = _link?.Stopping;
 
-            if (link is not null)
+            if (link is not null && asked is null)
             {
                 // ! named before its ends go, which fail what it awaits before its own end
                 link.IsStopping = true;
@@ -1024,21 +1026,45 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 }
 
                 link.Reattachments.Clear();
+                link.Stopping = stopping.Task;
             }
+        }
+
+        // ! one stop a link: a second that ran on its own would ask its inbox's deletion again, and
+        // end the link under the first
+        if (asked is not null)
+        {
+            await asked;
+
+            return;
         }
 
         if (link is null)
         {
-            return;
-        }
+            // ! a link lost whose down is still being told: its participant, started again behind this
+            // stop, would take that down for its next link's
+            if (lost is not null)
+            {
+                try
+                {
+                    await lost.Told.Task.WaitAsync(_options.ConnectTimeout, _platform);
+                }
+                catch (TimeoutException)
+                {
+                    // a listener that never returns: its stop settles all the same
+                }
+            }
 
-        foreach (var receiving in reattached)
-        {
-            AmqpEndpoints.CloseAtOnce(receiving.Session);
+            return;
         }
 
         try
         {
+            foreach (var receiving in reattached)
+            {
+                AmqpEndpoints.CloseAtOnce(receiving.Session);
+            }
+
             // * one connect timeout from its call, its whole stop: what is not answered within it
             // is not waited for, each end still sent
             using var bounded = new CancellationTokenSource(_options.ConnectTimeout, _platform);
@@ -1126,43 +1152,23 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
         finally
         {
-            End((link, null), stopped);
-        }
-    }
-
-    /// <summary>
-    /// Stops it, then ends it for good (decision 0003): a start after it is its application's
-    /// misuse, an <see cref="ObjectDisposedException"/>; a later dispose settles with the first.
-    /// </summary>
-    public async ValueTask DisposeAsync()
-    {
-        var disposing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task disposed;
-
-        lock (_gate)
-        {
-            _disposed ??= disposing.Task;
-            disposed = _disposed;
-        }
-
-        if (disposed == disposing.Task)
-        {
             try
             {
-                await Stop();
-                disposing.SetResult();
-            }
-            catch (Exception reason)
-            {
-                disposing.SetException(reason);
+                End((link, null), stopped);
             }
             finally
             {
-                _tls?.Dispose();
+                lock (_gate)
+                {
+                    if (_link == link)
+                    {
+                        _link = null;
+                    }
+                }
+
+                stopping.TrySetResult();
             }
         }
-
-        await disposed;
     }
 
     /// <summary>
@@ -1187,7 +1193,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// </summary>
     internal async Task SubscribeThrough((IReadOnlyList<string> Topic, string Queue) through)
     {
-        var link = LinkOpen();
+        var link = await LinkOpen(CancellationToken.None);
         var receiving = await Asked((link, CancellationToken.None), Declared((link, through.Topic, through.Queue), CancellationToken.None));
 
         lock (_gate)
@@ -1328,15 +1334,28 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         })];
     }
 
-    // the link, open; refused at once while it is down, so that no library holds what is asked
-    private Incarnation LinkOpen()
+    // the link, open; refused while it is down, so that no library holds what is asked. Its caller's
+    // token ends its wait
+    private async ValueTask<Incarnation> LinkOpen(CancellationToken token)
     {
+        Incarnation? link;
+
         lock (_gate)
         {
-            if (_link is { IsOpen: true, IsEnded: false, IsStopping: false } link && link.Connection is { IsClosed: false })
+            link = _link;
+
+            if (link is { IsOpen: true, IsEnded: false, IsStopping: false } && link.Connection is { IsClosed: false })
             {
                 return link;
             }
+        }
+
+        // ! a link its library knows closed, or whose end is under way, refuses what it is asked once
+        // its down was told, so that its participant judges that refusal on a lost link (spec 15.24)
+        if (link is { IsUp: true, IsStopping: false })
+        {
+            EndIfLost(link);
+            await link.Told.Task.WaitAsync(token);
         }
 
         throw new InvalidOperationException($"the link of {Id} is not up");
@@ -1373,11 +1392,12 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         var (link, password) = linking;
         var uri = _options.Uri;
         var isTls = uri.Scheme == "amqps";
-        var certificates = _tls?.Certificates;
+        var tls = TlsOf(link);
+        var certificates = tls?.Certificates;
 
         // * a connect of Bead's: its broker's name raced, a localhost name connected to the loopback
         // asking no resolver (spec 13.4), its TLS the settings set on its factory below
-        var connecting = new RacingTransportProvider(_platform, token);
+        var connecting = link.Connecting = new RacingTransportProvider(_platform, token);
         var factory = new ConnectionFactory([connecting]);
 
         factory.AMQP.ContainerId = Id;
@@ -1389,7 +1409,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         {
             factory.SSL.RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
             {
-                return _tls is null ? errors == SslPolicyErrors.None : _tls.IsTrusted((certificate, chain), errors);
+                return tls is null ? errors == SslPolicyErrors.None : tls.IsTrusted((certificate, chain), errors);
             };
 
             // ! a collection, which the platform presents as its leaf alone, or none, where it builds
@@ -1434,7 +1454,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         catch
         {
             // ! its library's cancel reaches its TCP connect alone: a connection that opens after its
-            // start gave up is closed
+            // start gave up is closed, and one its link's end lets go of before then fails unheard
+            LateFailures.Observe(opening);
             _ = opening.ContinueWith(
                 (opened) =>
                 {
@@ -1446,6 +1467,35 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
             throw;
         }
+    }
+
+    // what a link's TLS presents and trusts, its key among it, made for that link and let go of at its
+    // end: an adapter whose link is down holds its options' text, and no key of the platform's, which
+    // Windows writes to a file
+    private TlsCredentials? TlsOf(Incarnation link)
+    {
+        if (_options.Tls is not { } given)
+        {
+            return null;
+        }
+
+        var tls = Tls.CredentialsOf(given);
+
+        lock (_gate)
+        {
+            // ! its link's end lets go of what the link holds by then: what is read after it is let
+            // go of here
+            if (!link.IsEnded)
+            {
+                link.Tls = tls;
+
+                return tls;
+            }
+        }
+
+        tls.Dispose();
+
+        throw new IOException($"the link of {Id} stopped");
     }
 
     // ! its connection lost under it: its library ends each of its endpoints, lowest channel first,
@@ -2008,7 +2058,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         lock (_gate)
         {
-            if (link.IsEnded || link.IsStopping || receiving.IsEnded)
+            if (link.IsEnded || receiving.IsEnded)
             {
                 return;
             }
@@ -2018,7 +2068,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             receiving.Unsettled = 0;
             receiving.Settled.TrySetResult();
 
-            if (receiving.IsLetGo || receiving.IsDeleting)
+            if (link.IsStopping || receiving.IsLetGo || receiving.IsDeleting)
             {
                 return;
             }
@@ -2095,12 +2145,19 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     }
 
     // a receiver let go: what it held unsettled counted no more
-    private void Forget(Receiving receiving)
+    private void Forget((Incarnation Link, Receiving Receiving) forgotten)
     {
+        var (link, receiving) = forgotten;
+
         lock (_gate)
         {
             receiving.IsEnded = true;
-            Interlocked.Add(ref _unsettled, -receiving.Unsettled);
+
+            if (!link.IsEnded)
+            {
+                Interlocked.Add(ref _unsettled, -receiving.Unsettled);
+            }
+
             receiving.Unsettled = 0;
         }
 
@@ -2227,31 +2284,46 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             link.Ended ??= reason;
             wasUp = link.IsUp;
 
-            if (_link == link)
-            {
-                _link = null;
-            }
-
             Interlocked.Exchange(ref _unsettled, 0);
         }
 
         // * told before what its end fails, so that its participant hears its link down before any
         // failure of it; what its library fails as its connection ends, EndIfLost told it before
-        if (wasUp && down is not null && !link.IsStopping)
-        {
-            Down?.Invoke(down);
-        }
-
         try
         {
-            link.Life.Cancel();
+            if (wasUp && down is not null && !link.IsStopping)
+            {
+                ListenerGuard.Dropping.Tell(Down, down);
+            }
         }
-        catch (AggregateException)
+        finally
         {
-            // a registration's throw: what it cancelled ended all the same
+            link.Told.TrySetResult();
+
+            try
+            {
+                link.Life.Cancel();
+            }
+            catch (AggregateException)
+            {
+                // a registration's throw: what it cancelled ended all the same
+            }
+
+            _ = LetGo(link);
+            link.Tls?.Dispose();
+        }
+    }
+
+    // its connection closed, and ended once its broker answered its CLOSE, or 5 seconds later (AMQP
+    // 1.0 §2.4.3, spec 15.33); one that never opened, at once
+    private async Task LetGo(Incarnation link)
+    {
+        if (link.Connection is { } connection)
+        {
+            await AmqpEndpoints.Ending(connection, (CloseTimeout, _platform)).ConfigureAwait(false);
         }
 
-        AmqpEndpoints.CloseAtOnce(link.Connection);
+        link.Connecting?.LetGo();
     }
 
     // what its library tells of its connection: its OPEN's hostname its virtual host's alone, its
@@ -2428,6 +2500,9 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         public CancellationTokenSource Life { get; } = new();
 
+        // its end told, its down first where it was up
+        public TaskCompletionSource Told { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public CancellationToken StartTimeout { get; set; }
 
         public bool EndedAfterStartTimeout { get; set; }
@@ -2487,6 +2562,15 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         public bool IsEnded { get; set; }
 
         public bool IsStopping { get; set; }
+
+        // its one stop, which a stop asked again settles with, and a start is refused until it settles
+        public Task? Stopping { get; set; }
+
+        // what dialed it, which ends its network connection
+        public RacingTransportProvider? Connecting { get; set; }
+
+        // what its TLS holds, its key among it, let go of at its end
+        public TlsCredentials? Tls { get; set; }
 
         // its stop's drain ended: an outcome its library gives from now on is none its broker gave
         public bool IsEnding { get; set; }

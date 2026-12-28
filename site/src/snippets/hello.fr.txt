@@ -28,6 +28,7 @@ const hello = new HelloServer({
 });
 
 hello.on('sayHello', sayHello(dependencies, hello));
+hello.on('countDown', countDown(dependencies, hello)); // son résolveur, dans son fichier
 hello.offer(server);
 
 // le client : répond à la commande du serveur, appelle, et suit un abonnement à son rythme

@@ -493,6 +493,24 @@ test.describe('memory broker', () => {
     expect(downs).toEqual([{ isTakenOver: true }, { isTakenOver: false }]);
   });
 
+  test('tells a down in memory to each listener though one throws (spec 15.24)', async () => {
+    const broker = createMemoryBroker();
+    const ada = broker.adapter({ id: 'ada' });
+    const downs: { isTakenOver: boolean }[] = [];
+
+    ada.on('down', () => {
+      throw new Error('a listener that throws');
+    });
+    ada.on('down', (down) => {
+      downs.push(down);
+    });
+    await ada.start();
+    ada.lose();
+    await settled();
+
+    expect(downs).toEqual([{ isTakenOver: false }]);
+  });
+
   // spec 15.16, 15.24
   test('refuses as it is asked, and never hands on, a publication or a subscription to a topic that is not of tokens', async () => {
     const broker = createMemoryBroker();

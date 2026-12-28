@@ -198,6 +198,9 @@ async fn hands_on_what_came_before_its_broker_s_disconnect_in_one_read_and_nothi
     let script = script().await;
     let adapter = adapter_of(&options_of(&script));
     let heard = heard_of(&adapter);
+
+    adapter.listen(Arc::new(Settling::default()));
+
     let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
     let publishing = spawn(adapter.publish(publication(name(), &[1])));
     let sent = link.next(Some(Kind::Publish), PATIENCE).await.unwrap();
@@ -222,6 +225,8 @@ async fn hands_on_what_came_before_its_broker_s_disconnect_in_one_read_and_nothi
     rest(Duration::from_millis(100)).await;
     assert_eq!(heard.downs(), vec![down(true)], "taken over, once");
     assert_eq!(payloads_heard(&heard), vec![vec![1], vec![2]]);
+    // * its owner hears a settle in a later turn, its link over then (docs/support.md)
+    assert!(!link.kinds().contains(&Kind::Puback), "no PUBACK");
     adapter.stop().await;
 }
 

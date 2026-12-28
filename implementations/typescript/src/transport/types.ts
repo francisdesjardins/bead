@@ -38,8 +38,8 @@ export interface IEmitter<E extends EmitterEventMap<E>> {
   ): boolean;
   /** How many registrations `event` has: a `once` counts until it fires. */
   listenerCount(event: keyof E): number;
-  off<K extends keyof E>(event: K, listener: EmitterListener<E[K]>): void;
-  on<K extends keyof E>(event: K, listener: EmitterListener<E[K]>): void;
+  off<K extends keyof E>(this: void, event: K, listener: EmitterListener<E[K]>): void;
+  on<K extends keyof E>(this: void, event: K, listener: EmitterListener<E[K]>): void;
   once<K extends keyof E>(event: K, listener: EmitterListener<E[K]>): void;
   removeAllListeners(event?: keyof E): void;
 }
@@ -325,7 +325,8 @@ export interface IBrokerAdapter {
    * Ends its link cleanly, so no will goes: what it was handed to publish before it sent first,
    * within a bound of its own, and what has not gone by then failed; settled once its broker let go
    * of each subscription of its link, as its unsubscription lets one go, so that its broker then
-   * hands it nothing; a later start a new link (spec 15.24).
+   * hands it nothing; a later start a new link (spec 15.24). An adapter has no dispose: its stop
+   * lets go of what it holds (decision 0003).
    */
   stop(): Promise<void>;
   /** Holds a subscription, settling once its broker holds it. */

@@ -21,7 +21,7 @@ import {
   REFUSAL_EVENT,
 } from '../transport/constants';
 import { createPromise } from '../runtime/create-promise';
-import { notServedOf, ProgrammerError } from '../transport/errors';
+import { ProgrammerError } from '../transport/errors';
 import { gaugesOf } from '../transport/gauges';
 import { transferableOf } from '../runtime/transferable';
 import type { IBrokerPeer } from '../transport/types';
@@ -257,10 +257,7 @@ export const createBrokerTransportServer = (
         report(error, undefined);
       };
 
-      participant.on('error', hear);
-      unlisten = () => {
-        participant.off('error', hear);
-      };
+      unlisten = port.relay(hear);
 
       // every connection it holds, half-open ones among them, by its opener's id and half
       const held = new Map<string, IHeld>();
@@ -305,8 +302,8 @@ export const createBrokerTransportServer = (
       };
 
       // * only a change of its group's fullness asks its names or lets them go: a name left unheld
-      // stays so until its server's next start, its group's next return under its bound, or its
-      // participant's next link (spec 15.21)
+      // stays so until its server's next start, its group's next return under its bound, or a later
+      // link (spec 15.21)
       const replace = (): void => {
         const wasFull = isFull;
 
@@ -318,7 +315,7 @@ export const createBrokerTransportServer = (
 
         for (const name of served) {
           wantOf(name).catch((reason: unknown) => {
-            report(notServedOf(name, reason), undefined);
+            port.unserved(name, reason);
           });
         }
       };
@@ -349,6 +346,7 @@ export const createBrokerTransportServer = (
           {
             isSecure: isOwnLegSecure,
             maximumUnsentBytes,
+            name,
             owner: {
               connectionHandle: () => {
                 return entry.handle;
@@ -565,7 +563,7 @@ export const createBrokerTransportServer = (
         }
       };
 
-      const serving: IBrokerServing = { answerHeld, endHeld, offer };
+      const serving: IBrokerServing = { answerHeld, endHeld, offer, report: hear };
 
       const entryOf = (handle: TransportServerConnectionHandle): IHeld | undefined => {
         return held.values().find((entry) => {
@@ -670,40 +668,46 @@ export const createBrokerTransportServer = (
         // * settles once its broker holds each name it serves, and fails on one refused; links anew
         // a participant whose link was taken over
         start: async ({ signal }) => {
-          // ! its signal ends its own wait alone: its participant's link goes on, which every server
-          // and client of that participant shares
-          await createPromise(
-            (resolve, reject) => {
-              port.linked({ isStart: true }).then(resolve, reject);
-            },
-            { signal }
-          );
-
-          for (const name of served) {
-            port.serve(name, serving);
-          }
-
-          isServing = true;
-          isFull = isInGroup && openCount() >= maximumConnections;
+          const settled = port.starting(served);
 
           try {
+            // ! its signal ends its own wait alone: its participant's link goes on, which every
+            // server and client of that participant shares
             await createPromise(
               (resolve, reject) => {
-                place().then(resolve, reject);
+                port.linked({ isStart: true }).then(resolve, reject);
               },
               { signal }
             );
-          } catch (reason) {
-            // * a start that fails serves nothing: each name its broker granted it, or grants it
-            // late, let go as its stop lets it go, handed before it fails, and wanted no more (spec
-            // 15.21); a stop that met it lets them go itself, asking each once
-            isServing = false;
 
-            if (!server.isClosing()) {
-              void place();
+            for (const name of served) {
+              port.serve(name, serving);
             }
 
-            throw reason;
+            isServing = true;
+            isFull = isInGroup && openCount() >= maximumConnections;
+
+            try {
+              await createPromise(
+                (resolve, reject) => {
+                  place().then(resolve, reject);
+                },
+                { signal }
+              );
+            } catch (reason) {
+              // * a start that fails serves nothing: each name its broker granted it, or grants it
+              // late, let go as its stop lets it go, handed before it fails, and wanted no more
+              // (spec 15.21); a stop that met it lets them go itself, asking each once
+              isServing = false;
+
+              if (!server.isClosing()) {
+                void place();
+              }
+
+              throw reason;
+            }
+          } finally {
+            settled();
           }
 
           return { address: port.id, port: 0 };

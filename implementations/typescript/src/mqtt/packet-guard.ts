@@ -27,9 +27,8 @@ export interface IGuardedStream {
   push(chunk: Uint8Array | null, encoding?: string): boolean;
 }
 
-/** An acknowledgement of a Reason Code of 0x80 or more that its table does not name. */
-export interface IAcknowledgementRefusal {
-  /** Its broker's own Reason Code, which the library reads as 0x80. */
+/** An acknowledgement as it is read, its Reason Code its broker's own. */
+export interface IAcknowledgement {
   code: number;
   /** Its Packet Identifier. */
   identifier: number;
@@ -55,11 +54,16 @@ export interface IPacketGuardOptions {
   maximumPacketSize: number;
   /**
    * Told once, a DISCONNECT, or a first packet that is no CONNACK, whatever its body holds past its
-   * Reason Code: what came before it in that read handed on already, nothing after it ever.
+   * Reason Code: what came before it handed on already, nothing after it ever.
    */
   onEnded: (end: IPacketEnd) => void;
   /** Told each refusal its table does not name, before its packet is handed on. */
-  onRefusal?: ((refusal: IAcknowledgementRefusal) => void) | undefined;
+  onRefusal?: ((refusal: IAcknowledgement) => void) | undefined;
+  /**
+   * Told each acknowledgement's Reason Code as it is read, ahead of a message its library still
+   * holds before it.
+   */
+  onAcknowledged?: ((acknowledgement: IAcknowledgement) => void) | undefined;
   /**
    * Told once, with what its broker sent: `a packet of N bytes, past its Maximum Packet Size, M
    * bytes`, `an AUTH (first byte 0xF0), which its client does not read`, `a malformed packet: a
@@ -67,6 +71,11 @@ export interface IPacketGuardOptions {
    * SUBACK of 2 Reason Codes for one filter`, `an UNSUBACK of no Reason Code`.
    */
   onTripped: (reason: string) => void;
+}
+
+export interface IPacketGuard {
+  /** The packets it handed on whole. */
+  readonly handed: number;
 }
 
 // an acknowledgement's body, followed byte by byte but for its properties
@@ -93,9 +102,6 @@ type Said =
   | { readonly kind: 'tripped'; readonly reason: string };
 
 // constants
-
-// a DISCONNECT of no Reason Code, 0x00 (MQTT 5.0 §3.14.2.1)
-const DISCONNECT_MARK = Object.freeze([DISCONNECT << PACKET_TYPE_SHIFT, 0]);
 
 // a Packet Identifier, a Two Byte Integer
 const IDENTIFIER_BYTES = 2;
@@ -181,7 +187,8 @@ const codeOf = (
     at,
     chunk,
     onRefusal,
-  }: { at: number; chunk: Uint8Array; onRefusal: IPacketGuardOptions['onRefusal'] }
+    onAcknowledged,
+  }: { at: number; chunk: Uint8Array } & Pick<IPacketGuardOptions, 'onRefusal' | 'onAcknowledged'>
 ): Said => {
   const code = chunk[at] ?? 0;
   const verdict = acknowledgementVerdictOf(judged.type, code);
@@ -191,6 +198,8 @@ const codeOf = (
       `${NAMES[judged.type]} of 0x${code.toString(16).padStart(2, '0').toUpperCase()}, a Reason Code its table does not name`
     );
   }
+
+  onAcknowledged?.({ code, identifier: judged.identifier, type: judged.type });
 
   if (verdict === ACKNOWLEDGEMENT_VERDICTS.REFUSAL) {
     // ! mqtt-packet refuses a code outside its tables, and the link with it: the library reads
@@ -205,7 +214,10 @@ const codeOf = (
 // one byte of an acknowledgement's body, its identifier, Property Length or Reason Code
 const stepOf = (
   judged: IAcknowledgementBody,
-  context: { at: number; chunk: Uint8Array; onRefusal: IPacketGuardOptions['onRefusal'] }
+  context: { at: number; chunk: Uint8Array } & Pick<
+    IPacketGuardOptions,
+    'onRefusal' | 'onAcknowledged'
+  >
 ): Said => {
   const byte = context.chunk[context.at] ?? 0;
 
@@ -217,6 +229,13 @@ const stepOf = (
 
       // * a PUBACK's code follows its identifier; a SUBACK's and an UNSUBACK's, their properties
       if (judged.offset === IDENTIFIER_BYTES) {
+        // * a PUBACK of no Reason Code is one of 0x00 (MQTT 5.0 §3.4.2.1)
+        if (judged.length === IDENTIFIER_BYTES) {
+          context.onAcknowledged?.({ code: 0, identifier: judged.identifier, type: judged.type });
+
+          return JUDGED;
+        }
+
         judged.phase = judged.type === ACKNOWLEDGEMENT_TYPES.PUBACK ? 'code' : 'property-length';
       }
 
@@ -231,9 +250,8 @@ const stepOf = (
 // definition
 
 /**
- * `stream`, each packet it receives judged as it comes (spec 15.29), holding no byte and splitting a
- * chunk only behind a CONNACK, so that its library handles that CONNACK before it parses what
- * follows (spec 15.26):
+ * `stream`, each packet it receives judged as it comes (spec 15.29) and handed on apart, holding no
+ * byte, so that its library handles a packet before it parses the next (spec 15.26):
  *
  * - at its first byte, by its type and its flags (`mqttFirstBytes`): one its client does not read
  *   trips;
@@ -245,19 +263,21 @@ const stepOf = (
  *   SUBACK or an UNSUBACK whose count of codes is not one, as its Property Length ends;
  * - a CONNACK at its acknowledge flags: one of a reserved bit set trips;
  * - a DISCONNECT, or a first packet that is no CONNACK, once whole: told to `onEnded` by its Reason
- *   Code alone, whatever follows that code. In a DISCONNECT's place a DISCONNECT of 0x00 is handed
- *   on, so that its library tells when it handled what came before.
+ *   Code alone, whatever follows that code.
  *
- * A packet that trips hands on only what came before its first byte in that read, tells
- * `onTripped` why, and every later chunk is dropped, so that nothing of it reaches the library; one
- * told to `onEnded` does too, its stream read on to its end. A
+ * A packet that trips tells `onTripped` why, and every later chunk is dropped, so that nothing of it
+ * reaches the library; one told to `onEnded` does too, its stream read on to its end. Its library may
+ * not have handled yet what came before either: `handed` says how many packets it was given whole. A
  * length it cannot follow — a Remaining Length or a Property Length still continuing at its fourth
  * byte, or a Property Length past its body — is left to the library, which refuses it, its link then
  * lost: nothing more is judged on that stream. It arms no timer and writes nothing; its end,
  * `push(null)`, always passes.
  */
-export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOptions): void => {
-  const { isDropping, maximumPacketSize, onEnded, onRefusal, onTripped } = options;
+export const guardPackets = (
+  stream: IGuardedStream,
+  options: IPacketGuardOptions
+): IPacketGuard => {
+  const { isDropping, maximumPacketSize, onEnded, onRefusal, onAcknowledged, onTripped } = options;
   const push = stream.push.bind(stream);
   // * MQTT 5.0 §2.1.4: a first byte, then a Remaining Length of one to four bytes (§1.5.5), then
   // that many bytes
@@ -277,6 +297,7 @@ export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOption
   let isEnded = false;
   let isTripped = false;
   let isJudging = true;
+  let handed = 0;
 
   // ! every stream MQTT.js builds feeds what it receives through its own `push` (`net.Socket`,
   // `TLSSocket`, `ws`'s duplex, the browser's `BufferedDuplex` or its proxy): a bump of MQTT.js
@@ -299,47 +320,40 @@ export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOption
       return push(chunk, encoding);
     }
 
-    // where, in this chunk, the packet whose fixed header is read began, and what is not yet
-    // handed on
-    let start = 0;
+    // where, in this chunk, what is not yet handed on begins, and whether its library asks for more
     let from = 0;
+    let isAsked = true;
     let at = 0;
+    const handOn = (to: number): void => {
+      isAsked = push(
+        from === 0 && to === chunk.length ? chunk : chunk.subarray(from, to),
+        encoding
+      );
+      from = to;
+    };
     const trip = (reason: string): boolean => {
       isTripped = true;
-
-      if (start > from) {
-        push(chunk.subarray(from, start), encoding);
-      }
-
       onTripped(reason);
 
       return false;
     };
-    // * a packet that ends its link, come whole: what came before it handed on, then told
+    // * a packet that ends its link, come whole
     const end = (): boolean => {
-      const isDisconnect = first >> PACKET_TYPE_SHIFT === DISCONNECT;
-
       isEnded = true;
-
-      if (start > from) {
-        push(chunk.subarray(from, start), encoding);
-      }
-
-      onEnded({ code: isDisconnect ? (opening ?? 0) : undefined, isFirst: !isOpened });
-
-      if (isDisconnect && isOpened) {
-        push(Uint8Array.from(DISCONNECT_MARK), encoding);
-      }
+      onEnded({
+        code: first >> PACKET_TYPE_SHIFT === DISCONNECT ? (opening ?? 0) : undefined,
+        isFirst: !isOpened,
+      });
 
       return true;
     };
     const rest = (): boolean => {
       // * nothing of a packet that ends its link is handed on, its first bytes neither
-      if (isEnding) {
-        return start > from ? push(chunk.subarray(from, start), encoding) : true;
+      if (!isEnding && from < chunk.length) {
+        handOn(chunk.length);
       }
 
-      return push(from === 0 ? chunk : chunk.subarray(from), encoding);
+      return isAsked;
     };
 
     while (at < chunk.length) {
@@ -364,7 +378,7 @@ export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOption
             judged.offset += passed;
           }
         } else {
-          const said = stepOf(judged, { at, chunk, onRefusal });
+          const said = stepOf(judged, { at, chunk, onRefusal, onAcknowledged });
 
           at += 1;
           body -= 1;
@@ -388,7 +402,6 @@ export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOption
           judged = undefined;
         }
       } else if (header === 0) {
-        start = at;
         first = chunk[at] ?? 0;
 
         const refusal = firstByteRefusalOf(first);
@@ -439,9 +452,8 @@ export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOption
           // * a first packet that is no CONNACK is told by what it is, its body never judged
           if (isAcknowledgement(type) && !isEnding) {
             if (type === ACKNOWLEDGEMENT_TYPES.PUBACK) {
-              // * a PUBACK of no Reason Code is 0x00; one too short for its identifier, the
-              // library's, which reads it as answering nothing
-              if (length > IDENTIFIER_BYTES) {
+              // * one too short for its identifier is the library's, which reads it as answering nothing
+              if (length >= IDENTIFIER_BYTES) {
                 judged = bodyOf(type, length);
               }
             } else if (length <= IDENTIFIER_BYTES) {
@@ -458,25 +470,26 @@ export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOption
         return end();
       }
 
-      // ! MQTT.js drops every packet it parsed in a read once its parser refuses one behind
-      // them, a CONNACK among them: handed on alone, that CONNACK is handled before what follows it
-      // is parsed, its packets judged in the order they came (spec 15.26)
-      if (isConnack && header === 0 && body === 0) {
-        isConnack = false;
+      // ! MQTT.js drops every packet it parsed in a read once its parser refuses one behind them:
+      // handed on alone, each is handled before the next is parsed (spec 15.29)
+      if (header === 0 && body === 0) {
         isOpened = true;
+        handed += 1;
+        handOn(at);
 
-        if (at < chunk.length) {
-          push(chunk.subarray(from, at), encoding);
-          from = at;
-
-          // * a CONNACK whose judgment has what follows it dropped
-          if (isDropping?.() === true) {
-            return true;
-          }
+        // * a packet whose judgment has what follows it dropped
+        if (at < chunk.length && isDropping?.() === true) {
+          return true;
         }
       }
     }
 
     return rest();
+  };
+
+  return {
+    get handed() {
+      return handed;
+    },
   };
 };

@@ -1614,6 +1614,61 @@ async fn sends_one_close_of_1000_over_its_mqtt_websocket_when_it_loses_its_link_
     adapter.stop().await;
 }
 
+// spec 15.26, 15.29
+#[tokio::test]
+async fn hands_on_every_message_read_whole_before_its_broker_s_close_over_an_mqtt_websocket_whether_its_disconnect_a_packet_its_client_cannot_read_or_nothing_comes_ahead_of_that_close()
+ {
+    let ends: [&[u8]; 3] = [&[0xE0, 0x01, 0x8B], &[0x00, 0x00], &[]];
+
+    for (end, is_joined) in ends.into_iter().flat_map(|end| [(end, false), (end, true)]) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adapter = closing_adapter_of(&listener, (None, None));
+        let heard = Arc::new(Settling::default());
+
+        adapter.listen(Arc::<Settling>::clone(&heard));
+
+        let mut broker = linked_over(&adapter, &listener).await;
+        let mut packets: Vec<Vec<u8>> = [1, 2, 3]
+            .into_iter()
+            .map(|id| {
+                publish(&Publish {
+                    topic: "bead/i/ada".to_owned(),
+                    payload: vec![id; 20_000],
+                    identifier: Some(u16::from(id)),
+                    ..Publish::default()
+                })
+            })
+            .collect();
+
+        if !end.is_empty() {
+            packets.push(end.to_vec());
+        }
+
+        // * each packet its own WebSocket message, or all in one, the close right behind
+        if is_joined {
+            packets = vec![packets.concat()];
+        }
+
+        let mut sent: Vec<u8> = packets.iter().flat_map(|packet| frame_of(packet)).collect();
+
+        sent.extend(close_frame_of(&[0x03, 0xE8]));
+        broker.write(&sent).await;
+        until(|| !heard.downs.lock().unwrap().is_empty()).await;
+
+        let read: Vec<u8> = heard
+            .messages
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|message| message.payload()[0])
+            .collect();
+
+        assert_eq!(read, [1, 2, 3], "{end:02X?}, joined {is_joined}");
+        broker.end().await;
+        adapter.stop().await;
+    }
+}
+
 // * Mosquitto's takeover, in one write: its DISCONNECT of 0x8E, its close of 1000, its FIN
 #[tokio::test]
 async fn answers_its_broker_s_close_behind_a_disconnect_of_0x8e_over_an_mqtt_websocket_its_link_taken_over()
@@ -1903,8 +1958,7 @@ async fn ends_its_stop_over_an_mqtt_websocket_once_its_connect_timeout_passed_it
 
     let read = held.broker.read_on().await;
 
-    // * a row of docs/support.md: a broker that reads slowly holds no socket past the bound
-    assert_eq!(read.end, Some(ReadEnd::Reset), "reset");
+    assert_eq!(read.end, Some(ReadEnd::Fin), "closed, never reset");
     assert!(read.controls().is_empty(), "no close");
     // no DISCONNECT among them
     assert_mebibytes(&read.packets(), &taken_of(held.many).await);
@@ -2338,4 +2392,57 @@ pub(super) async fn loses_its_link_at_its_broker_s_end() {
     assert!(read.controls().is_empty(), "no close");
     assert_eq!(read.end, Some(ReadEnd::Fin), "its end, no reset");
     held.ended(&read).await;
+}
+
+// spec 15.21, 15.27
+#[tokio::test]
+async fn fails_a_start_whose_name_its_mqtt_broker_refuses_behind_a_message_over_a_websocket_it_closes_behind_that_refusal()
+ {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let participant = relinking_over(&options_over(&listener));
+    let (offered, _offers) = mpsc::unbounded_channel();
+    let peer = spawn(async move {
+        let mut peer = accepted(&listener, offered).await;
+
+        assert_eq!(binary_of(&mut peer).await[0], 0x10, "a CONNECT");
+        peer.send(Message::Binary(Bytes::from(connack(&Connack::default()))))
+            .await
+            .unwrap();
+
+        let inbox = binary_of(&mut peer).await;
+
+        peer.send(Message::Binary(Bytes::from(suback(
+            u16::from_be_bytes([inbox[2], inbox[3]]),
+            1,
+        ))))
+        .await
+        .unwrap();
+
+        let name = binary_of(&mut peer).await;
+        // * a PUBLISH of QoS 1 to its inbox, the refusal, then its close
+        let mut bytes = vec![0x32, 17, 0, 10];
+
+        bytes.extend_from_slice(b"bead/i/ada");
+        bytes.extend_from_slice(&[0, 9, 0, 1, 2]);
+        bytes.extend(suback(u16::from_be_bytes([name[2], name[3]]), 0x87));
+        peer.send(Message::Binary(Bytes::from(bytes)))
+            .await
+            .unwrap();
+        peer.close(None).await.ok();
+        while let Some(Ok(_)) = peer.next().await {}
+    });
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["admin"]))
+        .unwrap();
+    let refused = patience(PATIENCE, server.start())
+        .await
+        .unwrap()
+        .unwrap_err();
+
+    assert_eq!(
+        refused.to_string(),
+        "the broker of ada refused the subscription to bead/s/admin: 0x87"
+    );
+    participant.dispose().await;
+    patience(PATIENCE, peer).await.unwrap().unwrap();
 }

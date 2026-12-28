@@ -252,7 +252,7 @@ export const presentsJwtOf = (credential: DefaultCredential | undefined): boolea
 // a credential of the scheme Bearer (RFC 6750 section 2.1), its scheme read without regard to case
 const BEARER = /^bearer +([A-Za-z0-9._~+/-]+=*)$/iu;
 
-/** The token of a `Bearer` credential; none of any other, or without a verifier of access tokens. */
+/** The token of a `Bearer` credential; none of any other. */
 export const bearerTokenOf = (carried: string): string | undefined => {
   return BEARER.exec(carried)?.[1];
 };

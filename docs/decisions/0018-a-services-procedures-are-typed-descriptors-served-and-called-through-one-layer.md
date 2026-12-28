@@ -406,8 +406,9 @@ _Conformance:_ none; a window asked for goes on the wire as PACED. _Matrix:_ non
   extends `IBeadServer`, and a service is offered on the second. The two transport servers hold `RequireCredential` and `ShareLegBSession`, and give
   their transport to the interface as an `IServerTransport` by an explicit implementation.
   `IClient` holds what every client shares: its router, its services, `Disconnect`, `Reconnect` and
-  its disposal; `Connect` stays each client's own, since each takes its transport's options
-  record, where the TypeScript side's `IClient` reads them from its transport's type.
+  its disposal. `IClient<TTransport>` names its transport too, and one extension,
+  `ClientExtensions.Connect`, connects it with that transport's own options, as the TypeScript
+  side's `IClient` reads them from its transport's type.
 
   Its name. `IServer<TData>` maps name for name onto the TypeScript side's `IServer`, but ASP.NET
   Core's `Microsoft.AspNetCore.Hosting.Server.IServer` is imported and called in the very projects
@@ -457,11 +458,14 @@ _Conformance:_ none. _Matrix:_ none; `Connect` outside `IClient` is a type's sha
   ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)),
   10 since a client's dispose disposes its transport after its router
   ([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)),
-  and 11 since a call takes its payload and its options together, a service's server has no session
+  11 since a call takes its payload and its options together, a service's server has no session
   type and names its connections by helpers, and a wiring calls a participant's `client` and `server`
   and, on the C# and Rust sides, `JoinedTransportServer`; on the TypeScript side, a service's file
   also calls `definersOf`, and a wiring leaves out a server transport's `createServer` and
-  `WebSocketServer`;
+  `WebSocketServer`; 12 since a client typed by its transport connects through itself, by
+  `IClient<TTransport>` and `ClientExtensions.Connect` on the C# side and by `Client<T>` on the Rust
+  side
+  ([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md));
   and 5 beside it,
   `GENERATED_CODE_SUPPORTS_VERSION_5` of `./transcoding` and
   `GeneratedCode.SupportsVersion5`, for an output that writes a route table, which names the
@@ -1461,7 +1465,7 @@ as another name, revision, deprecation or limit is: a `ProgrammerError` naming b
 already a notification with window 4, not 1`), and on the C# side an `InvalidOperationException`,
 as "asked for otherwise" is. The same window, or none twice, gives the same notification.
 
-**The C# side has a server's interface and `IClient`.**
+**The C# side has a server's interface, `IClient` and `IClient<TTransport>`.**
 
 ```csharp
 /// <summary>A server of Bead, whatever its sessions hold: its layers, its admissions, and what it holds.</summary>
@@ -1491,15 +1495,23 @@ public interface IClient : IAsyncDisposable
     Task Disconnect(TransportClientDisconnectOptions? options = null);
     Task Reconnect(TransportClientReconnectOptions? options = null);
 }
+
+/// <summary>A client over a transport it names: ClientExtensions.Connect connects it, with that transport's own options.</summary>
+public interface IClient<out TTransport> : IClient
+    where TTransport : IClientTransport
+{
+    TTransport Transport { get; }
+}
 ```
 
 `Server<TData>`, `WebSocketServer<TData>` and `HttpServer<TData>` implement `IBeadServer<TData>`, the
 last two holding `RequireCredential` and `ShareLegBSession` and giving their transport by an explicit
-implementation; `WebSocketClient` and `BeadHttpClient` implement `IClient`. The three live in
-`Bead.Core`. Each
+implementation. `Client<TTransport>` implements `IClient<TTransport>`, `WebSocketClient` implements
+`IClient<WebSocketTransportClient>` and `BeadHttpClient` implements `IClient<HttpTransportClient>`.
+The four interfaces live in `Bead.Core`. Each class
 gives its services by its side's interface, its own `Services` property too: `Server<TData>`,
-`WebSocketServer<TData>` and `HttpServer<TData>` an `IServiceManagerServer`, `WebSocketClient` and
-`BeadHttpClient` an `IServiceManagerClient`.
+`WebSocketServer<TData>` and `HttpServer<TData>` an `IServiceManagerServer`, `Client<TTransport>`,
+`WebSocketClient` and `BeadHttpClient` an `IServiceManagerClient`.
 
 **A side's services are typed by its side.** A client's carry the manager's `isDebugging`, its three
 events, `debug`, `deprecated` and `dropped`, and a client's three makers, `getRequest`,
@@ -1648,7 +1660,7 @@ doc holds one example that compiles, `client.services().get_request(…)` and
 **The TypeScript side's service layer is one entry**, `"./service": "./src/service/service.ts"` in
 `package.json`'s `exports`: `createServiceServer`, `createServiceClient`, `requestOf`, `commandOf`,
 `definersOf`, `failuresOf`, `payloadCodecOf`, `PAYLOAD_CODECS`, `ProcedureKind`,
-`GENERATED_CODE_SUPPORTS_VERSION_8` and `_11`, the violations' `violationsOf`,
+`GENERATED_CODE_SUPPORTS_VERSION_8`, `_11` and `_12`, the violations' `violationsOf`,
 `violationsDetailOf`, `wordsOf` and `detailBoundOf`, `FailureError`, `ProgrammerError`,
 `errorLineOf`, `escapedOf`, and their types. A generated service's file imports nothing else of
 Bead's but `./proto`'s codec and validators, where it binds `proto`
@@ -1656,19 +1668,19 @@ Bead's but `./proto`'s codec and validators, where it binds `proto`
 a route table, `bead_http.ts`, imports `./transcoding`
 ([0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)).
 
-**Generated code names the contract it needs.** `GENERATED_CODE_SUPPORTS_VERSION_11` in `./service`,
-`true`; `GeneratedCode.SupportsVersion11`, a `const bool` on a static class in `Bead.Core`;
-`bead::GENERATED_CODE_SUPPORTS_VERSION_11`, a `bool` constant `true` in the Rust core, which answers
-for `bead-protobuf`'s calls too
+**Generated code names the contract it needs.** `GENERATED_CODE_SUPPORTS_VERSION_11` and
+`_12` in `./service`, each `true`; `GeneratedCode.SupportsVersion11` and `SupportsVersion12`, each a
+`const bool` on a static class in `Bead.Core`; `bead::GENERATED_CODE_SUPPORTS_VERSION_12`, a `bool`
+constant `true` in the Rust core, which answers for `bead-protobuf`'s calls too
 ([0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)):
 one number a contract, every side's, moved together, as gRPC-Go's is its package's; and, for a
 route table, `GENERATED_CODE_SUPPORTS_VERSION_5` in `./transcoding` (`src/transcoding/routes.ts`)
 and `GeneratedCode.SupportsVersion5` beside it, and `bead::GENERATED_CODE_SUPPORTS_VERSION_5` under
 the Rust core's feature `gateway`
 ([0052](0052-the-rust-sides-gateway-is-a-feature-of-its-core-its-json-mapping-a-feature-of-its-proto-codec-and-a-head-never-holds-a-stream.md)).
-A generated file names the highest it needs, `void GENERATED_CODE_SUPPORTS_VERSION_11;`, in C# a
-private constant of its runtime's, and in Rust
-`const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;`, which fails with E0425 where the
+A generated file names the highest it needs: in TypeScript `void GENERATED_CODE_SUPPORTS_VERSION_11;`,
+in C# a private constant of its runtime's, `SupportsVersion11` or `SupportsVersion12`, and in Rust
+`const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;`, which fails with E0425 where the
 runtime lacks it. The
 counter moves only when generated code needs something the runtime did not have: 2 for the layer's
 options typed by the service, `IServiceClientOptions` and the client side's Bead client apart on the
@@ -1700,14 +1712,23 @@ call that takes its options beside its payload, a service's server with no sessi
 that name a connection with the types of what they give, and the names a wiring calls, a
 participant's `client` and `server` and, on the C# and Rust sides, `JoinedTransportServer`; on the
 TypeScript side, for `definersOf` and `ServiceDefiners`, which a service's file calls, and for a
-server transport that needs neither `createServer` nor `WebSocketServer`.
+server transport that needs neither `createServer` nor `WebSocketServer`; 12 for a client typed by its
+transport and connected through itself: on the C# side `IClient<TTransport>`, which
+`Client<TTransport>` implements, and `ClientExtensions.Connect`; on the Rust side `Client<T>` and its
+`connect`
+([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)).
 
-On every side a file of services and a wiring name 11, the file of the procedures a server's
-transports take 8, and a route table 5. An older constant stays while the runtime still serves the
+A service's file names 11 on the TypeScript and C# sides, and 12 on the Rust side, whose client class
+takes a `Client<T>`. The wiring names 11 on the TypeScript side, and 12 on the C# and Rust sides. On
+every side the file of the procedures a server's transports take names 8, and a route table 5. A
+number is every side's, so the TypeScript runtime holds 12, though no generated TypeScript file names it.
+The Rust runtime does not hold 11: a wiring written under it connects its client in a way the runtime
+no longer has. An older constant stays while the runtime still serves the
 code that names it: before 1.0.0, it goes once the code that names it no longer conforms through the
-runtime, and from 1.0.0 it stays for the whole major. So the TypeScript and C# runtimes hold 5, 8 and
-11, and the Rust runtime 8 and 11, and 5 under its core's feature `gateway`: a route table calls no
-codec, and a list of procedures is data. They hold none of the others: code that names 6, 7, 9 or 10
+runtime, and from 1.0.0 it stays for the whole major. The TypeScript and C# runtimes hold 5, 8,
+11 and 12, and the Rust runtime 8 and 12, and 5 under its core's feature `gateway`: a route
+table calls no codec, and a list of procedures is data. They hold none of the others: code
+that names 6, 7, 9 or 10
 makes a call in two, or names a type, a function or an option that is gone; code that names 4 judges
 no required field, code that names 3 judges no request by its rules, and code that names 2 reads a
 `proto` payload unchecked. A file of a later beadc, built against a runtime that lacks its constant,
@@ -1725,7 +1746,8 @@ fails on the counter (TS2724, CS0117, E0425), not on a signature.
 `ProcedureBindings`, `AdmissionRule`, `AdmissionHook`), `FailureCatalogue.cs` (with
 `IApplicationFailure`, `NoFailure`, `AdmissionFailure`), `PayloadCodecs.cs` (public, over the
 internal `Payloads`), `GeneratedCode.cs`, `IBeadServer.cs`, `IClient.cs`,
-`IServiceManagerClient.cs`, `IServiceManagerServer.cs`; `ProcedureKind` in `RouterTypes.cs`,
+`ClientExtensions.cs`, `IServiceManagerClient.cs`, `IServiceManagerServer.cs`;
+`ProcedureKind` in `RouterTypes.cs`,
 `Subscriber`, `NotifyRequest`, `Recipients` and `CommandRequester` beside `NotifyOptions`, the
 kind's check in `Identity.cs`, run by the core and each router. The Rust side: the two newtypes in
 `service/manager.rs`, with `CommandRequester`, `Command`, `Notifier`, `resolver_of` and

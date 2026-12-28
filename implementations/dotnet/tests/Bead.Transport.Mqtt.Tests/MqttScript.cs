@@ -344,7 +344,14 @@ internal sealed class ScriptedLink
     /// <summary>Ends its own side alone, and reads on: the adapter reads its broker's end.</summary>
     public void EndWriting()
     {
-        _socket.Shutdown(SocketShutdown.Send);
+        try
+        {
+            _socket.Shutdown(SocketShutdown.Send);
+        }
+        catch (Exception reason) when (reason is SocketException or ObjectDisposedException)
+        {
+            // closed already, the adapter's end read first
+        }
     }
 
     /// <summary>

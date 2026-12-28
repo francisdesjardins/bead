@@ -364,8 +364,8 @@ export const FAILURES = Object.freeze([
     1,
     ['reported', 'gate'],
     [
-      "The bytes do not form an envelope this layout reads, or an envelope that reads comes where none can, such as a REQUEST or a CANCEL of the receiver's own parity, or a REQUEST on an open callId.",
-      'Les octets ne forment pas une enveloppe que cette disposition lit, ou une enveloppe lisible arrive là où aucune ne peut, comme une REQUEST ou un CANCEL de la parité du récepteur, ou une REQUEST sur un callId ouvert.',
+      "The bytes do not form an envelope this layout reads. Or the envelope reads, but comes where it cannot: a REQUEST on an open callId, for example, or a REQUEST or a CANCEL on a callId of the receiver's own parity.",
+      "Les octets ne forment pas une enveloppe que cette disposition lit. Ou l'enveloppe se lit, mais arrive là où elle ne le peut pas : une REQUEST sur un callId ouvert, par exemple, ou une REQUEST ou un CANCEL sur un callId de la parité du récepteur.",
     ],
   ],
   [
@@ -544,8 +544,8 @@ export const FAILURES = Object.freeze([
     64,
     'answered',
     [
-      "The procedure, its admission or a credential's verifier failed, a rule could not judge, or the result does not write or is too large to go.",
-      "La procédure, son admission ou le vérificateur d'un justificatif a échoué, une règle n'a pas pu juger, ou le résultat ne s'écrit pas ou est trop gros pour partir.",
+      "The procedure, its admission or a credential's verifier failed, or a rule could not judge. The same code answers when the result does not write, or is too large to go.",
+      "La procédure, son admission ou le vérificateur d'un justificatif a échoué, ou une règle n'a pas pu juger. Le même code répond quand le résultat ne s'écrit pas, ou est trop gros pour partir.",
     ],
   ],
   [
@@ -553,8 +553,8 @@ export const FAILURES = Object.freeze([
     65,
     'answered',
     [
-      'The relay lost its destination after sending: the procedure may have run.',
-      "Le relais a perdu sa destination après l'envoi : la procédure a peut-être tourné.",
+      'The relay had sent the request, then an error kept the answer from it, such as a timeout or a lost connection: the procedure may have run.',
+      "Le relais avait envoyé la requête, puis une erreur l'a privé de la réponse, comme un délai expiré ou une connexion perdue : la procédure a peut-être tourné.",
     ],
   ],
 ]);

@@ -47,11 +47,45 @@ internal sealed record MqttPacketGuardOptions
     /// </summary>
     public Action? ReadsEnded { get; init; }
 
+    /// <summary>
+    /// Awaited before what ends its reads is told, and before MQTTnet hears their end: settles once
+    /// each message read before was handed on, MQTTnet dispatching them from a queue of its own; none
+    /// awaits nothing.
+    /// </summary>
+    public Func<Task>? CaughtUp { get; init; }
+
+    /// <summary>
+    /// Told as a PUBLISH is decoded, before MQTTnet queues it to hand on, so that a wait of
+    /// <see cref="CaughtUp"/> counts none MQTTnet could not decode; none tells nothing.
+    /// </summary>
+    public Action? Published { get; init; }
+
+    /// <summary>Told once a packet is written whole; none tells nothing.</summary>
+    public Action? PacketWritten { get; init; }
+
+    /// <summary>
+    /// The Keep Alive its CONNECT announces, in seconds, which MQTTnet is told nothing of: its own
+    /// loop dates a packet from its ask, not from its write (spec 15.26); none leaves MQTTnet its own.
+    /// </summary>
+    public ushort? KeepAlive { get; init; }
+
+    /// <summary>Told its CONNACK's Server Keep Alive, in seconds, 0 where it names none; none tells nothing.</summary>
+    public Action<ushort>? ServerKeepAlive { get; init; }
+
     /// <summary>Awaited before a DISCONNECT is written; none awaits nothing.</summary>
     public Func<CancellationToken, Task>? Disconnecting { get; init; }
 
     /// <summary>Told once a DISCONNECT is written; none tells nothing.</summary>
     public Action? Disconnected { get; init; }
+
+    /// <summary>Told its CONNACK as it is read, before MQTTnet has it; none tells nothing.</summary>
+    public Action<MqttConnAckPacket>? Answered { get; init; }
+
+    /// <summary>Told each packet as it goes, its Packet Identifier drawn; none tells nothing.</summary>
+    public Action<MqttPacket>? Sending { get; init; }
+
+    /// <summary>Told each packet as it is read, its CONNACK and a PUBLISH aside, before MQTTnet has it; none tells nothing.</summary>
+    public Action<MqttPacket>? Read { get; init; }
 
     /// <summary>
     /// Given each PUBCOMP's write as it is asked, which its client is told done; none leaves its
@@ -65,6 +99,19 @@ internal sealed record MqttPacketGuardOptions
     /// client's dispose; none waits for nothing.
     /// </summary>
     public Task? Connected { get; init; }
+
+    /// <summary>Tells <see cref="Refused"/> what its broker sent, once what came before it was handed on.</summary>
+    public async Task Refuse(string sent)
+    {
+        await Caught().ConfigureAwait(false);
+        Refused?.Invoke(sent);
+    }
+
+    /// <summary>Settles once what was read so far was handed on, at once where nothing says it.</summary>
+    public Task Caught()
+    {
+        return CaughtUp?.Invoke() ?? Task.CompletedTask;
+    }
 }
 
 /// <summary>
@@ -76,6 +123,9 @@ internal sealed class GuardedAdapterFactory(MqttPacketGuardOptions guarded, WebS
 {
     /// <summary>The channel over a WebSocket it made last, which its link's stop marks; none over TCP.</summary>
     public RacingWebSocketChannel? WebSocket { get; private set; }
+
+    /// <summary>What its link's TLS presents and trusts under <c>wss</c>, set before it connects; none without it.</summary>
+    public TlsCredentials? Tls { get; set; }
 
     /// <summary>
     /// A channel over TCP or a WebSocket, as its options say, guarded, under MQTTnet's own reader: a
@@ -89,7 +139,7 @@ internal sealed class GuardedAdapterFactory(MqttPacketGuardOptions guarded, WebS
         IMqttChannel channel = options.ChannelOptions switch
         {
             MqttClientTcpOptions => new MqttTcpChannel(options),
-            MqttClientWebSocketOptions upgraded => WebSocket = new RacingWebSocketChannel(upgraded, webSocket) { Refused = guarded.Refused },
+            MqttClientWebSocketOptions upgraded => WebSocket = new RacingWebSocketChannel(upgraded, webSocket with { Tls = Tls }) { Refused = guarded.Refused is null ? null : guarded.Refuse },
             _ => throw new NotSupportedException(string.Create(CultureInfo.InvariantCulture, $"MQTTnet carries no channel of {options.ChannelOptions?.GetType().Name}")),
         };
         var formatter = new MqttPacketFormatterAdapter(options.ProtocolVersion, new MqttBufferWriter(options.WriterBufferSize, options.WriterBufferSizeMax));
@@ -100,7 +150,7 @@ internal sealed class GuardedAdapterFactory(MqttPacketGuardOptions guarded, WebS
             PacketInspector = packetInspector,
         };
 
-        return guarded is { ReadsEnded: null, Connected: null, Disconnecting: null, Disconnected: null, Completing: null } ? adapter : new ReceivingAdapter(adapter, guarded);
+        return new ReceivingAdapter(adapter, guarded);
     }
 }
 
@@ -108,8 +158,9 @@ internal sealed class GuardedAdapterFactory(MqttPacketGuardOptions guarded, WebS
 /// MQTTnet's adapter of a channel, which holds its receive loop until its connect returned, and
 /// tells its reads' end before MQTTnet hears it: MQTTnet fails what awaits its link on that end, and
 /// says that link disconnected only after (spec 15.29), so what reads its end then knows its link
-/// lost, its client still saying it connected. It holds each DISCONNECT until what goes before it
-/// went, and tells it written.
+/// lost, its client still saying it connected. That end waits for what came before it to be handed
+/// on. It holds each DISCONNECT until what goes before it went, and tells it written; and it keeps
+/// the Keep Alive its CONNECT announces, and its CONNACK's, from MQTTnet.
 /// </summary>
 internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuardOptions guarded) : IMqttChannelAdapter
 {
@@ -219,18 +270,35 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
         }
         catch
         {
-            guarded.ReadsEnded?.Invoke();
+            await ReadsEnded(cancellationToken).ConfigureAwait(false);
 
             throw;
         }
 
         if (packet is null)
         {
-            guarded.ReadsEnded?.Invoke();
+            await ReadsEnded(cancellationToken).ConfigureAwait(false);
         }
-        else if (packet is MqttConnAckPacket)
+        else if (packet is MqttPublishPacket)
+        {
+            guarded.Published?.Invoke();
+        }
+        else if (packet is MqttConnAckPacket answer)
         {
             _isConnAckRead = true;
+            guarded.ServerKeepAlive?.Invoke(answer.ServerKeepAlive);
+
+            // ! MQTTnet starts its own loop on a Server Keep Alive too (MqttClient.cs 146-155)
+            if (guarded.KeepAlive is not null)
+            {
+                answer.ServerKeepAlive = 0;
+            }
+
+            guarded.Answered?.Invoke(answer);
+        }
+        else
+        {
+            guarded.Read?.Invoke(packet);
         }
 
         return packet;
@@ -245,6 +313,13 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
     /// <inheritdoc/>
     public Task SendPacketAsync(MqttPacket packet, CancellationToken cancellationToken)
     {
+        if (packet is MqttConnectPacket connect && guarded.KeepAlive is { } keepAlive)
+        {
+            connect.KeepAlivePeriod = keepAlive;
+        }
+
+        guarded.Sending?.Invoke(packet);
+
         return packet switch
         {
             MqttDisconnectPacket => Disconnect(packet, cancellationToken),
@@ -257,6 +332,14 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
     public void Dispose()
     {
         inner.Dispose();
+    }
+
+    // its reads' end told, then what came before it handed on, before MQTTnet hears that end and stops
+    // what hands it on; its client's own end waits for nothing
+    private async Task ReadsEnded(CancellationToken cancellationToken)
+    {
+        guarded.ReadsEnded?.Invoke();
+        await guarded.Caught().WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 
     // ! MQTTnet answers a PUBREL by itself, as it reads it: nothing goes once a DISCONNECT was asked
@@ -272,9 +355,7 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
         // it is read (MQTT 5.0 §2.2.1, spec 15.29)
         if (packet.PacketIdentifier == 0)
         {
-            guarded.Refused?.Invoke("a malformed packet: a Packet Identifier of 0");
-
-            return Task.CompletedTask;
+            return guarded.Refuse("a malformed packet: a Packet Identifier of 0");
         }
 
         lock (_gate)
@@ -326,7 +407,8 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
 /// no CONNACK, withheld, then told once whole by its Reason Code alone (spec 15.26, 15.29). Every
 /// other packet passes untouched, in the reads it came in; a Remaining Length whose fourth byte
 /// still has its continuation bit, malformed, passes on to MQTTnet, which refuses it, and nothing
-/// more is judged. It writes nothing. The TypeScript side's <c>mqtt-packet-guard</c> reads alike.
+/// more is judged. What ends its reads is told once what came before it was handed on. It writes
+/// nothing of its own, and tells each packet written whole. The TypeScript side's <c>mqtt-packet-guard</c> reads alike.
 /// </summary>
 internal sealed class MqttPacketGuard(IMqttChannel inner, MqttPacketGuardOptions options) : IMqttChannel
 {
@@ -401,9 +483,14 @@ internal sealed class MqttPacketGuard(IMqttChannel inner, MqttPacketGuardOptions
     }
 
     /// <inheritdoc/>
-    public Task WriteAsync(ReadOnlySequence<byte> buffer, bool isEndOfPacket, CancellationToken cancellationToken)
+    public async Task WriteAsync(ReadOnlySequence<byte> buffer, bool isEndOfPacket, CancellationToken cancellationToken)
     {
-        return inner.WriteAsync(buffer, isEndOfPacket, cancellationToken);
+        await inner.WriteAsync(buffer, isEndOfPacket, cancellationToken).ConfigureAwait(false);
+
+        if (isEndOfPacket)
+        {
+            options.PacketWritten?.Invoke();
+        }
     }
 
     /// <summary>
@@ -435,6 +522,7 @@ internal sealed class MqttPacketGuard(IMqttChannel inner, MqttPacketGuardOptions
         }
 
         _isTripped = true;
+        await options.Caught().ConfigureAwait(false);
         await _trip().ConfigureAwait(false);
 
         return 0;

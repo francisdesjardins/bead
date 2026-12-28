@@ -1,12 +1,4 @@
 #nullable enable
-Bead.ClientExtensions
-Bead.IClient<TTransport>
-Bead.IClient<TTransport>.Transport.get -> TTransport
-Bead.IClientTransport.ReadyState.get -> Bead.ReadyState
-Bead.IClientTransport<TConnectOptions>
-Bead.IClientTransport<TConnectOptions>.Connect(TConnectOptions options) -> System.Threading.Tasks.Task!
-const Bead.GeneratedCode.SupportsVersion12 = true -> bool
-static Bead.ClientExtensions.Connect<TConnectOptions>(this Bead.IClient<Bead.IClientTransport<TConnectOptions>!>! client, TConnectOptions options) -> System.Threading.Tasks.Task!
 *REMOVED*Bead.Credentials.Audience.get -> string?
 *REMOVED*Bead.Credentials.Audience.init -> void
 *REMOVED*Bead.SessionIdentifier.Scheme.get -> Bead.CredentialScheme

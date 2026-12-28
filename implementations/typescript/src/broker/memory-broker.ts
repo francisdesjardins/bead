@@ -6,6 +6,7 @@ import { isOfTokens } from './parcel';
 import { type IClock, PLATFORM_CLOCK } from '../runtime/clock';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_BROKER } from '../transport/constants';
 import { createEmitter } from '../runtime/emitter';
+import { noop } from '../runtime/noop';
 import { byteCountOf, GenericError, ProgrammerError, toError } from '../transport/errors';
 import type {
   BrokerDelivery,
@@ -405,7 +406,8 @@ export const createMemoryBroker = (options?: IMemoryBrokerOptions): IMemoryBroke
         // ! an unsubscription that waited on its queue settles once its down was told: its
         // participant reads the loss first
         queueMicrotask(() => {
-          emitter.emit('down', down);
+          // ! each within a guard: its participant hears its loss though a listener ahead of it throws
+          emitter.emitEach('down', { onError: noop, params: [down] });
 
           for (const settle of lettings) {
             settle();
@@ -433,18 +435,8 @@ export const createMemoryBroker = (options?: IMemoryBrokerOptions): IMemoryBroke
         maximumPayloadBytes: () => {
           return maximumMessageBytes;
         },
-        off: (
-          event: 'down' | 'message',
-          listener: ((down: IBrokerDown) => void) | ((message: IBrokerMessage) => void)
-        ) => {
-          emitter.off(event, listener as never);
-        },
-        on: (
-          event: 'down' | 'message',
-          listener: ((down: IBrokerDown) => void) | ((message: IBrokerMessage) => void)
-        ) => {
-          emitter.on(event, listener as never);
-        },
+        off: emitter.off,
+        on: emitter.on,
         publish: (publication) => {
           return publishing({ ...publication, isRetained: false });
         },

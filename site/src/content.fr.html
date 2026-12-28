@@ -8,8 +8,8 @@
     </p>
     <p class="intro">
       Un service se déclare une fois, dans un <code>.proto</code>. <code>beadc</code> en génère le
-      serveur et le client typés dans chaque langage. Une passerelle qu'offre chaque côté sert les
-      mêmes procédures en HTTP et en JSON, pour les équipes qui ne parlent pas Bead. Une
+      serveur et le client typés dans chaque langage. Chaque côté a aussi une passerelle, qui sert
+      les mêmes procédures en HTTP et en JSON aux équipes qui ne parlent pas Bead. Une
       spécification tient les côtés à un même comportement, et chacun joue ses fichiers de
       conformance. La liaison AMQP 1.0 du côté Rust est à venir, et avec elle les cas d'AMQP 1.0
       de ces fichiers. La matrice de support liste chaque endroit où les côtés diffèrent encore.
@@ -163,14 +163,18 @@
     déploiement.
   </p>
   <p>
-    Une équipe écrit le <code>.proto</code> avec les options de Bead, un <code>beadc.yaml</code>,
-    les résolveurs, les admissions, les appels et un <code>main</code>. Pour commencer, <code>beadc init</code> écrit, dans
-    le langage et sur le transport qu'on lui donne, un service qui compile, démarre et répond. Le contrat qu'il écrit a une seule procédure, <code>Echo</code>,
-    qui répond par le texte de sa requête. Pour toute autre procédure, comme celles d'un contrat que
-    l'équipe nomme avec <code class="flag">--contract</code>, il écrit un résolveur qui fait échouer son appel
-    tant que l'équipe ne l'a pas écrit. <code>beadc</code> écrit le reste, dans chaque langage : les messages, le serveur et le client
-    typés, les validateurs et le câblage qui les joint à leurs transports. Pour une passerelle, il
-    écrit aussi la table des routes, le document OpenAPI et le client HTTP.
+    Une équipe écrit le <code>.proto</code> avec les options de Bead, un <code>beadc.yaml</code>, les
+    résolveurs, les admissions, les appels et un <code>main</code>. <code>beadc</code> écrit le reste, dans
+    chaque langage : les messages, le serveur et le client typés, les validateurs et le câblage qui les
+    joint à leurs transports. Pour une passerelle, il écrit aussi la table des routes, le document OpenAPI
+    et le client HTTP.
+  </p>
+  <p>
+    Pour commencer, <code>beadc init</code> écrit, dans le langage et sur le transport qu'on lui donne, un
+    service qui compile, démarre et répond. Le contrat qu'il écrit a une seule procédure,
+    <code>Echo</code>, qui répond par le texte de sa requête. Pour toute autre procédure, comme celles d'un
+    contrat que l'équipe nomme avec <code class="flag">--contract</code>, il écrit un résolveur qui fait
+    échouer son appel tant que l'équipe ne l'a pas écrit.
   </p>
   <p>
     Les règles d'une charge font aussi partie du contrat, écrites avec les options de protovalidate
@@ -190,9 +194,10 @@
     blueprint. Le blueprint est un fichier JSON qui décrit l'API sans dépendre d'aucun langage.
     <code>beadc check</code> le juge par ses règles, et place chaque refus à sa ligne et sa colonne
     dans le <code>.proto</code>. La cible de chaque langage écrit ensuite son code à partir du
-    blueprint, et <code>beadc breaking</code> le tient à <a href="#versions">une version
-    antérieure</a>. <code>beadc</code> tourne dans une image Docker. Chaque version la publie sur le
-    registre de conteneurs de GitHub, attestée et signée. Un contrat donne plusieurs paquets, chacun avec sa sélection de procédures.
+    blueprint. <code>beadc breaking</code> compare le contrat à <a href="#versions">une de ses
+    versions antérieures</a>. <code>beadc</code> tourne dans une image Docker. Chaque version la publie sur le
+    registre de conteneurs de GitHub, attestée et signée. Un contrat peut donner plusieurs paquets,
+    chacun avec sa sélection de procédures.
     <a href="/playground/#packages">L'onglet Packages de la démo</a> découpe un blueprint en
     paquets avec le code même de <code>beadc</code>.
   </p>
@@ -226,13 +231,14 @@
     <code>localhost</code> par défaut, ou se monte dans le serveur web de l'application.
   </p>
   <p>
-    Par une passerelle, la session d'une connexion finit avec son échange, et aucune commande
-    n'atteint l'appelant. L'appelant ne nomme pas non plus de fenêtre : la passerelle crédite un
-    flux dans une fenêtre à elle, 16 par défaut. Chacun de ces trois points est une ligne du
+    La passerelle a ses limites. La session d'une connexion finit avec son échange (§2.5 du
+    compagnon), et c'est <a href="{{blob path="docs/support.md"}}#beads-own-choices">un choix de
+    Bead</a>. Les commandes du serveur n'atteignent pas l'appelant (§2.6). L'appelant ne choisit pas
+    la fenêtre d'un flux : la passerelle la fixe, à 16 notifications par défaut (§8.8). Un flux
+    coupé ne reprend pas, bien que les Server-Sent Events le permettent, car un abonnement Bead ne
+    garde aucune notification après sa fin (§8.3). Ces trois derniers points sont des lignes du
     registre <a href="{{blob path="docs/support.md"}}#leveled-down">« Leveled down »</a> de la
-    matrice de support (§2.5, §2.6 et §8.8 du compagnon). La reprise d'un flux y a aussi sa ligne
-    (§8.3) : les Server-Sent Events l'offrent, et un abonnement Bead ne garde aucune notification
-    après sa fin.
+    matrice de support.
   </p>
   <figure class="figure">
     <figcaption>Une connexion par échange : ce qu'elle tient finit avec lui</figcaption>
@@ -253,10 +259,11 @@
     Chaque procédure qu'un client appelle répond à
     <code>POST /api/&lt;Service&gt;/&lt;procédure&gt;</code>. Elle répond aussi à <code>GET</code>
     quand le <code>.proto</code> la marque <code>idempotency_level = NO_SIDE_EFFECTS</code>, la
-    règle du protocole Connect. Ce <code>GET</code> n'existe pas quand la requête tient un champ
-    qu'une chaîne de requête ne peut porter, une map ou un message répété par exemple. Chaque règle
+    règle du protocole Connect. Ce <code>GET</code> n'existe pas quand la requête n'est pas une
+    charge <code>proto</code>, ou quand elle tient un champ qu'une chaîne de requête ne peut porter,
+    une map ou un message répété par exemple. Chaque règle
     <code>google.api.http</code> de sa méthode ajoute aussi une route REST à côté des routes par
-    défaut. Ces règles sont la norme que lisent grpc-gateway et Envoy. Un chemin inconnu reçoit 404,
+    défaut, sauf une règle <code>custom</code>, que <code>beadc</code> refuse. Ces règles sont la norme que lisent grpc-gateway et Envoy. Un chemin inconnu reçoit 404,
     une méthode refusée 405.
   </p>
   <details class="more">
@@ -294,7 +301,8 @@
   <p>
     La passerelle répond à chaque échec par un problème de la RFC 9457,
     <code>application/problem+json</code>. <code>code</code> et <code>scope</code> portent ce que le
-    fil porte, et <code>detail</code> le détail de l'échec. Le statut dépend de là où l'échec est
+    fil porte, et <code>detail</code> le détail de l'échec. Un échec de la passerelle elle-même,
+    comme un appel qui dépasse son délai, n'a ni <code>code</code> ni <code>scope</code>. Le statut dépend de là où l'échec est
     né : ce que l'appelant peut réparer donne un 4xx, et ce qu'il ne peut pas réparer, dans le
     serveur, dans la passerelle ou entre les deux, un 5xx.
   </p>
@@ -320,8 +328,9 @@
     demande <code>text/event-stream</code>. Le résultat part en premier, <code>event: result</code>. Chaque notification suit
     sans nom d'évènement, pour qu'un <code>EventSource</code> l'entende sur
     <code>onmessage</code>. L'échec qui finit l'abonnement part en <code>event: failure</code>. La
-    passerelle cadence l'abonnement au rythme où le lecteur prend les évènements, et un lecteur en
-    retard tient la file du serveur, jamais la mémoire de la passerelle.
+    passerelle cadence l'abonnement au rythme où le lecteur prend les évènements. Quand le retard
+    d'un lecteur dépasse la fenêtre de la passerelle, les notifications attendent dans la file du
+    serveur, qui est bornée.
   </p>
   {{code of="events" language="plaintext"}}
   <details class="more" id="transcodage-portes">
@@ -330,8 +339,9 @@
       La passerelle juge une requête par les portes du transport HTTP, dans le même ordre. Après
       celle de l'origine, elle ajoute une porte de Fetch Metadata : une requête sans
       <code>origin</code> dont le <code>sec-fetch-site</code> est <code>same-site</code> ou
-      <code>cross-site</code> est refusée 403, sauf une navigation <code>GET</code> vers
-      <code>/openapi.json</code> ou vers une procédure marquée <code>NO_SIDE_EFFECTS</code>. Un appel attend
+      <code>cross-site</code> est refusée 403, sauf une navigation <code>GET</code>, qui ne vient ni
+      d'un <code>object</code> ni d'un <code>embed</code>, vers <code>/openapi.json</code> ou vers
+      une procédure marquée <code>NO_SIDE_EFFECTS</code>. Un appel attend
       sa réponse 5 s par défaut, puis reçoit 504, et aucun champ de la requête ne change ce délai.
       Une requête abandonnée ferme sa connexion, et le serveur annule ses appels.
     </p>
@@ -358,11 +368,11 @@
     <code>beadc breaking</code> tient un <code>.proto</code> à la version antérieure que
     nomme <code class="flag">--against</code>, et liste
     ce qui casse : une procédure supprimée, un message remplacé par un autre, une admission
-    resserrée, une route masquée. Sous <code>WIRE</code>, un pair bâti sur la version précédente
+    resserrée, une route masquée. Sous <code>WIRE</code>, un pair bâti sur la version antérieure
     doit encore parler avec un pair bâti sur la courante. Sous <code>API</code>, la catégorie par
-    défaut, chaque règle de <code>WIRE</code> tient, et le code écrit contre l'API générée
-    précédente doit en plus encore compiler et vouloir dire la même chose. Sous l'une comme sous
-    l'autre, un client des routes HTTP de la version précédente doit encore joindre chacune d'elles.
+    défaut, chaque règle de <code>WIRE</code> tient, et le code écrit contre l'API générée de la
+    version antérieure doit en plus encore compiler et vouloir dire la même chose. Sous l'une comme sous
+    l'autre, un client des routes HTTP de la version antérieure doit encore joindre chacune d'elles.
   </p>
   <p>
     Les identifiants sont pour la vie. Une version garde l'identifiant d'un service et celui d'une
@@ -425,9 +435,9 @@
   <p class="space">
     Dans une page ou dans Node, le côté TypeScript ne dépend d'aucun paquet. Un projet ajoute les pairs facultatifs qu'il utilise : protobuf-es, MQTT.js,
     rhea ou undici. Un serveur WebSocket dans Node a aussi besoin de <code>ws</code>, que son
-    application installe et que le serveur charge lui-même. Un client WebSocket dans Node en a besoin
-    aussi pour l'option <code>tls</code>, un justificatif sur sa poignée de main ou un battement de
-    cœur à lui. Son application lui donne alors le <code>WebSocket</code> de <code>ws</code>.
+    application installe et que le serveur charge lui-même. Un client WebSocket dans Node en a
+    besoin aussi pour l'option <code>tls</code>, un justificatif sur sa poignée de main, un
+    battement de cœur à lui, une borne sur les messages qu'il lit ou un délai sur sa fermeture. Son application lui donne alors le <code>WebSocket</code> de <code>ws</code>.
   </p>
 </section>
 
@@ -451,17 +461,18 @@
   <p class="space">
     La parité tient jusqu'au champ. Là où une plateforme ne peut pas ce qu'une autre peut, l'écart
     reste entre les côtés ou il est nivelé : tous les côtés s'en tiennent alors à ce que cette
-    plateforme peut. Un champ de 64 bits, la position d'un morceau par exemple, est nivelé : il s'arrête
-    partout à 2<sup>53</sup> − 1, ce qu'un nombre de JavaScript tient exactement.
-    <a href="{{blob path="docs/support.md"}}">La matrice de support</a> garde chacune de ces limites
-    dans son registre « Leveled down ».
+    plateforme peut. <a href="{{blob path="docs/support.md"}}">La matrice de support</a> garde chacune
+    de ces limites dans son registre « Leveled down ». Bead en fixe d'autres par choix : un champ de
+    64 bits, la position d'un morceau par exemple, s'arrête partout à 2<sup>53</sup> − 1, ce qu'un
+    nombre de JavaScript tient exactement.
   </p>
   <p>
     Les côtés se mesurent aussi. TypeScript et C# mesurent les mêmes couches dans les mêmes
     unités : le codec de l'enveloppe, une charge JSON, le mapping JSON de protobuf, un
-    <code>echo</code> sur HTTP, sur WebSocket et en mémoire, des notifications cadencées et un
-    écho de 20 Mio. Rust mesure son codec, son mapping JSON et son <code>echo</code> en
-    mémoire ; ses couches sur la boucle locale sont à venir. Sur la
+    <code>echo</code> sur HTTP, sur WebSocket et en mémoire, une connexion ouverte en mémoire pour
+    un seul <code>echo</code> puis fermée, des notifications cadencées et un écho de 20 Mio. Rust
+    mesure son codec, son mapping JSON et, en mémoire, son <code>echo</code> et cette courte
+    connexion ; ses couches sur la boucle locale sont à venir. Sur la
     branche de chaque sortie, la CI mesure chaque côté contre la sortie précédente. Elle fait
     tourner les deux arbres tour à tour sur une même machine et les compare. Une régression est lue
     et jugée, jamais une porte.
@@ -484,8 +495,9 @@
         <code>pathname</code> qu'il refuse ; l'hôte auquel un client se connecte, tel qu'il le lit,
         et chaque hôte ou port qu'il refuse ; les verdicts d'un JWT et les justificatifs refusés ;
         les parcelles d'un courtier ; la PUBLISH de MQTT 5 et le message d'AMQP 1.0 qui portent une
-        parcelle, comptés à l'octet ; les drapeaux et les propriétés d'un CONNECT de MQTT 5 ; et les
-        Reason Codes que nomme chaque accusé de MQTT 5.</li>
+        parcelle, comptés à l'octet ; les drapeaux et les propriétés d'un CONNECT de MQTT 5 ; le
+        premier octet de chaque paquet MQTT 5 qu'un client lit ou refuse ; et les Reason Codes que
+        nomme chaque accusé de MQTT 5.</li>
       <li><strong>Les conversations</strong> : {{fact of="conversations"}}, chacune un script entre
         des clients et le serveur d'interop, relais compris.</li>
       <li><strong>Les cas des transports</strong> : {{fact of="transportCases"}}, chacun au bord
@@ -571,8 +583,9 @@
     <li>Un différentiel contre protovalidate-es, pour les règles d'une charge.</li>
     <li>
       Une campagne de fuzzing chaque semaine sur les analyseurs de chaque côté, guidée par la
-      couverture, et des planchers de couverture.
+      couverture.
     </li>
+    <li>Les tests de chaque côté tenus à un plancher de couverture.</li>
     <li>
       La surface publique de chaque côté fixée à sa liste, et chaque nom public apparié d'un langage
       à l'autre.
@@ -608,8 +621,8 @@
     Un serveur dit aussi ce qu'il tient. <code>gauges()</code> compte, couche par couche, les
     appels, les transferts, les abonnements et les sessions. <code>health()</code> en tire un
     verdict au format du brouillon IETF des health checks : une couche qui garde quelque chose pour
-    une connexion disparue est une fuite, et échoue. Chaque test de bout en bout finit sur un
-    serveur revenu à zéro.
+    une connexion disparue est une fuite, et échoue. Des tests de bout en bout sur WebSocket et sur
+    HTTP cherchent ces fuites une fois leurs clients partis.
   </p>
   <p>
     Le débogage reste à côté du fil. Il a son propre document, <code>spec/debugging.md</code>, et
@@ -625,10 +638,10 @@
 
   <h3 id="debogage-devtools">L'extension DevTools</h3>
   <p>
-    Un panneau Bead dans les DevTools de Chrome montre les appels, les enveloppes et les métriques
-    de chaque client qu'une page construit. Il montre aussi les appels qu'une page fait à un
-    serveur dans un Web Worker. L'onglet Réseau ne voit pas ces messages. Le panneau Bead a aussi
-    une vue Broker, qui suit les participants d'un courtier et leurs parcelles. Un client s'annonce
+    Un panneau Bead dans les DevTools de Chrome montre les appels et les enveloppes de chaque client
+    qu'une page construit, et ses métriques quand le client a un registre. Il montre aussi les
+    appels qu'une page fait à un serveur dans un Web Worker, que l'onglet Réseau ne voit pas. Sa vue
+    Broker suit les participants de courtier que la page construit, et leurs parcelles. Un client s'annonce
     de lui-même à l'extension, sauf avec <code>devtools: false</code>. L'extension est sur le <a href="https://chromewebstore.google.com/detail/bead-devtools/pdlhlgpjgmcckfahnhmankffnpjkgplc">Chrome Web Store</a>, et se
     construit aussi depuis <a href="{{tree path="implementations/typescript/devtools"}}">le dépôt</a>.
   </p>
@@ -1182,7 +1195,8 @@
   </div>
   <p class="space">
     Un pair aiguille chaque enveloppe lisible par son genre. Une REQUEST passe ses contrôles (§9.2), puis va
-    à sa procédure. Un RESULT ou une FAILURE règle l'appel qui attend ce callId. Une NOTIFICATION
+    à sa procédure. Un RESULT ou une FAILURE règle l'appel qui attend ce callId, et une FAILURE peut
+    aussi terminer un abonnement. Une NOTIFICATION
     va à l'abonnement de ce callId. Un CHUNK se place dans son transfert, et un CREDIT fait avancer
     un transfert envoyé ou un abonnement cadencé. Un CANCEL fait oublier l'appel. Une commande, la
     requête du serveur à son client, n'est qu'une REQUEST sur un callId pair.
@@ -1309,8 +1323,8 @@
 <section id="regles" data-toc="Les règles d'une charge">
   <h2 id="regles-h">Les règles d'une charge</h2>
   <p class="gist">
-    Une requête doit souvent tenir plus que son encodage : un compte de 10 au plus, un nom de 1 à
-    63 caractères. Ces règles s'écrivent dans le <code>.proto</code> avec les options de
+    Une requête a souvent des règles que son encodage ne dit pas : un compte de 10 au plus, un nom
+    de 1 à 63 caractères. Ces règles s'écrivent dans le <code>.proto</code> avec les options de
     protovalidate, la norme de l'écosystème protobuf. <code>beadc</code> les compile en
     validateurs natifs, en TypeScript, en C# et en Rust.
   </p>
@@ -1879,7 +1893,7 @@
     page ou de Node, n'en envoie aucun, et les pings du serveur en tiennent lieu. Un client qui utilise le <code>WebSocket</code> de sa plateforme, dans une page ou par défaut
     dans Node, suit les limites de messages et de trames de cette plateforme.
     Là où Bead applique ses propres limites, un message au-delà de <code>maximumMessageBytes</code> ferme la connexion
-    avec le code 1009 (RFC 6455), un message au-delà de <code>maximumMessageFrames</code> avec 1008, et une trame que la RFC 6455 interdit avec 1002. Là où sa plateforme lui montre la tête d'une trame, un bout juge la trame à ce moment, avant que sa charge arrive.
+    avec le code 1009 (RFC 6455), un message au-delà de <code>maximumMessageFrames</code> avec 1008, et une trame que la RFC 6455 interdit avec 1002. Là où sa plateforme lui montre la tête d'une trame, un bout juge la trame à ce moment, avant que sa charge arrive. Le client TypeScript sur <code>ws</code> s'en écarte sur deux points : il ne juge une trame au-delà de <code>maximumMessageFrames</code> qu'une fois sa charge arrivée, et il ferme avec 1009, et non 1002, sur une longueur de 64 bits dont le bit de poids fort est à 1.
   </p>
   <p>
     Un <code>POST</code> sans corps connecte. Le serveur répond 201 avec un jeton de 16 octets dans
@@ -1913,9 +1927,10 @@
   </p>
   <p>
     Une écoute perdue reprend là où elle en était, aussitôt, puis après 1, 2, 4 s et jusqu'à 30, chaque attente
-    tirée au hasard. Une brève coupure ne coûte donc rien : la même connexion, sa session, ses
-    abonnements, et tout ce qui est arrivé entre-temps, dans l'ordre. C'est une écoute longue
-    (RFC 6202) : aucun battement, et rien qu'un intermédiaire tamponne.
+    tirée au hasard. Une brève coupure de l'écoute ne coûte donc rien : la même connexion, sa
+    session, ses abonnements, et tout ce qui est arrivé entre-temps, dans l'ordre. C'est une écoute
+    longue (RFC 6202) : aucun battement, et rien qu'un intermédiaire tamponne. Un <code>POST</code>
+    que le réseau coupe est un échange perdu, et ferme la connexion.
   </p>
   <figure class="figure">
     <figcaption>Une écoute longue : un lot, son accusé, puis rien</figcaption>
@@ -2037,8 +2052,7 @@
     <p>
       Un arrêt envoie le DISCONNECT de MQTT, si bien que le courtier ne publie pas le testament.
       Sur un WebSocket, une trame de fermeture de code 1000 le suit. Quel que soit le transport du
-      lien, l'arrêt attend ensuite la fin de la connexion, dans la limite de cinq secondes et du
-      temps qui reste au DISCONNECT. Un échec du démarrage ou une perte du lien est signalé
+      lien, l'arrêt attend ensuite la fin de la connexion, cinq secondes au plus. Un échec du démarrage ou une perte du lien est signalé
       aussitôt.
     </p>
     <h3 id="courtier-amqp">Sur AMQP 1.0</h3>

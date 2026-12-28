@@ -2,7 +2,7 @@
 
 Start here if you have never used Bead. You go from an empty folder to a server and a client that talk,
 then add a call of your own. Allow about ten minutes, and a little more for the first download, 110 MB.
-This guide uses Bead 0.20.0. Its files and outputs come from a project built and run this way.
+This guide uses Bead 0.21.0. Its files and outputs come from a project built and run this way.
 
 > Bead's libraries come from its GitHub release and `beadc` from GitHub's container registry. Nothing is
 > on npm, NuGet or crates.io yet ([Installing Bead](installing.md)). Bead has not run in production, and
@@ -18,14 +18,14 @@ TypeScript that carries them. It comes as a Docker image, which a small script r
 
 ```sh
 mkdir greeter && cd greeter
-docker run --rm ghcr.io/francisdesjardins/beadc:0.20.0 wrapper beadc.sh > beadc.sh
+docker run --rm ghcr.io/francisdesjardins/beadc:0.21.0 wrapper beadc.sh > beadc.sh
 bash beadc.sh init greeter --language typescript --server websocket --client websocket
 ```
 
 ```powershell
 # in PowerShell 7.6 (pwsh), not Windows PowerShell
 mkdir greeter; cd greeter
-docker run --rm ghcr.io/francisdesjardins/beadc:0.20.0 wrapper beadc.ps1 > beadc.ps1
+docker run --rm ghcr.io/francisdesjardins/beadc:0.21.0 wrapper beadc.ps1 > beadc.ps1
 ./beadc.ps1 init greeter --language typescript --server websocket --client websocket
 ```
 
@@ -48,18 +48,18 @@ Download Bead's library, which `package.json` expects in `bead-release/`, and ch
 
 ```sh
 mkdir -p bead-release && cd bead-release
-curl -fsSLO https://github.com/francisdesjardins/bead/releases/download/v0.20.0/francisdesjardins-bead-0.20.0.tgz
-curl -fsSLO https://github.com/francisdesjardins/bead/releases/download/v0.20.0/SHA256SUMS
+curl -fsSLO https://github.com/francisdesjardins/bead/releases/download/v0.21.0/francisdesjardins-bead-0.21.0.tgz
+curl -fsSLO https://github.com/francisdesjardins/bead/releases/download/v0.21.0/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
 cd ..
 ```
 
-It prints `francisdesjardins-bead-0.20.0.tgz: OK`. PowerShell runs the same lines, except `sha256sum`.
+It prints `francisdesjardins-bead-0.21.0.tgz: OK`. PowerShell runs the same lines, except `sha256sum`.
 Leave that one out, and run these two after `cd ..`. They print `True`:
 
 ```powershell
-$sum = (Get-FileHash bead-release/francisdesjardins-bead-0.20.0.tgz).Hash
-[bool](Select-String -Path bead-release/SHA256SUMS -Pattern "$sum  francisdesjardins-bead-0.20.0.tgz" -SimpleMatch)
+$sum = (Get-FileHash bead-release/francisdesjardins-bead-0.21.0.tgz).Hash
+[bool](Select-String -Path bead-release/SHA256SUMS -Pattern "$sum  francisdesjardins-bead-0.21.0.tgz" -SimpleMatch)
 ```
 
 [Installing Bead](installing.md#check-the-releases-archives) also checks who made the file. Git ignores
@@ -148,9 +148,9 @@ earlier `npm start` is still running: stop it with Ctrl-C.
 
 The steps are the same, each project in a folder of its own, and its `BEADC-TODO.md` gives its commands.
 
-- C#: `--language csharp`, with the .NET 10 SDK. Messages of your own need two packages more,
-  `FrancisDesjardins.Bead.Protobuf`, which you download into `bead-release/` like the first ones, and
-  `Google.Protobuf`.
+- C#: `--language csharp`, with the .NET 10 SDK. Messages of your own need one package more,
+  `FrancisDesjardins.Bead.Protobuf`, which you download into `bead-release/` like the first ones. It
+  brings `Google.Protobuf`.
 - Rust: `--language rust`, with Rust 1.99.1 or later. Cargo downloads Bead for you. Messages of your own need
   three crates more, which [Installing Bead](installing.md#rust) names.
 

@@ -159,6 +159,8 @@ A document that cites a test copies its title to the byte.
   most two parameters then at most one options object, always last, optional unless a member of it
   is required (no `?`, at most two, never the operand), a conditional type where that depends on a
   type parameter, no tuple on the public surface, frozen objects over `enum`;
+- every emitter listened to is typed, so a misspelled event fails `yarn check`, the tests' own
+  listeners aside: `Listened` (`src/runtime/listened.ts`) types one whose library takes any name;
 - one test file per module, named after it, in a `__tests__/` folder beside it
   (`src/runtime/create-promise.ts` →
   `src/runtime/__tests__/create-promise.test.ts`).

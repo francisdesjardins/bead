@@ -2,15 +2,8 @@
 
 // dependencies
 
-import rhea, {
-  type Connection,
-  type ConnectionOptions,
-  type Delivery,
-  type EventContext,
-  type Receiver,
-  type Sender,
-  type Session,
-} from 'rhea';
+import rhea, { type ConnectionOptions, type Delivery, type EventContext } from 'rhea';
+import type { Connection, Container, Receiver, Sender, Session } from './endpoints';
 import {
   answerDetach,
   bindInbox,
@@ -286,6 +279,8 @@ interface IIncarnation {
   readonly sending: { inboxes: ISending | undefined; names: ISending | undefined };
   /** Its stop under way, which a later stop shares. */
   stopping: Promise<void> | undefined;
+  /** Its deliveries handed on and still unsettled, undefined once its connection ends. */
+  unsettled: number | undefined;
   /** What waits for a channel, first in, first out: a held name attached again, a sending session, a name asked. */
   readonly waiting: Record<'again' | 'asked' | 'sending', IWaiting[]>;
 }
@@ -423,13 +418,13 @@ const abandon = (connection: Connection): void => {
   setImmediate(() => {
     const { abort_socket: abort, socket } = connection as unknown as {
       abort_socket?: (socket: unknown) => void;
-      socket?: unknown;
+      socket?: { on?: (event: 'error', listener: () => void) => void };
     };
 
     if (socket !== undefined) {
       abort?.call(connection, socket);
       // ! rhea lets go of its socket's errors as it aborts it: a write still under way fails unheard
-      (socket as { on?: (event: string, listener: () => void) => void }).on?.('error', () => {
+      socket.on?.('error', () => {
         // the connection is abandoned
       });
     }
@@ -631,7 +626,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     noSubscriber: !isAtMostOnce,
   });
   // * a container of its own, whose errors no endpoint heard are its own: none reaches the process
-  const container = rhea.create_container({ id });
+  const container: Container = rhea.create_container({ id });
 
   container.on('error', () => {
     // each endpoint's end is heard where it is held
@@ -701,6 +696,13 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     });
   };
 
+  const forgetUnsettled = (incarnation: IIncarnation): void => {
+    if (incarnation.unsettled !== undefined) {
+      unsettled -= incarnation.unsettled;
+      incarnation.unsettled = undefined;
+    }
+  };
+
   // * its stop, once, within one bounded shutdown: no down told, a stop is no loss, and no
   // publication taken from it; what it was handed sent first, then what is left failed, each
   // receiver detached, each session ended and its CLOSE sent
@@ -721,23 +723,19 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     const bounded = Promise.withResolvers<void>();
     const timer = afterConnectTimeout(bounded.resolve);
     const gone = new Promise<void>((resolve) => {
-      connection.once('connection_close', () => {
+      const ended = (): void => {
+        forgetUnsettled(incarnation);
         resolve();
-      });
-      connection.once('disconnected', () => {
-        resolve();
-      });
+      };
+
+      connection.once('connection_close', ended);
+      connection.once('disconnected', ended);
     });
 
     // ! before what waits is failed below: what it was handed goes first, its outcome awaited
     await Promise.race([bounded.promise, gone, drain(incarnation)]);
     incarnation.drained = undefined;
     incarnation.isRetired = true;
-
-    if (current === incarnation) {
-      current = undefined;
-      unsettled = 0;
-    }
 
     const stopped = new GenericError(`the link of ${id} stopped`);
 
@@ -821,6 +819,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     }
 
     platform.clearTimeout(timer);
+    forgetUnsettled(incarnation);
     abandon(connection);
   };
 
@@ -849,15 +848,18 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       }
     }
 
+    forgetUnsettled(incarnation);
     abandon(incarnation.connection);
 
-    if (current === incarnation) {
+    // ! one its stop still ends is let go of by that stop, so that a stop asked again settles with
+    // it and a start is refused until then
+    if (current === incarnation && incarnation.stopping === undefined) {
       current = undefined;
-      unsettled = 0;
     }
 
     if (wasUp) {
-      emitter.emit('down', { isTakenOver: false });
+      // ! each within a guard: its participant hears its loss though a listener ahead of it throws
+      emitter.emitEach('down', { onError: noop, params: [{ isTakenOver: false }] });
     }
   };
 
@@ -872,7 +874,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
   // a session to begin at once, counted until rhea freed its channel
   const sessionOf = (incarnation: IIncarnation, { isName }: { isName: boolean }): Session => {
     const { channels, connection, nameChannels } = incarnation;
-    const session = connection.create_session();
+    const session: Session = connection.create_session();
 
     channels.add(session);
 
@@ -1061,7 +1063,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         return !sending.isEnded;
       },
       use: (session) => {
-        const sender = session.open_sender({
+        const sender: Sender = session.open_sender({
           rcv_settle_mode: 0,
           snd_settle_mode: isAtMostOnce ? 1 : 0,
           target: {},
@@ -1109,6 +1111,10 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     incarnation: IIncarnation,
     { context, receiving }: { context: EventContext; receiving: IReceiving }
   ): void => {
+    if (incarnation.unsettled === undefined) {
+      return;
+    }
+
     const { delivery: received, message, receiver } = context;
     const payload = payloadOf(message);
     const isTaken =
@@ -1118,6 +1124,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
     if (!isSettledAlready) {
       unsettled += 1;
+      incarnation.unsettled += 1;
       receiving.handedOn += 1;
     }
 
@@ -1133,8 +1140,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         // * a message of a lost receiver is never settled on its successor, nor on it once it
         // ended, what it handed on counted no more
         if (
-          current !== incarnation ||
-          incarnation.isRetired ||
+          incarnation.unsettled === undefined ||
           receiving.receiver !== receiver ||
           receiver === undefined ||
           !receiver.is_open()
@@ -1144,11 +1150,12 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
         if (!isSettledAlready) {
           unsettled -= 1;
+          incarnation.unsettled -= 1;
           receiving.handedOn -= 1;
           received?.accept();
         }
 
-        if (!receiving.isLeaving) {
+        if (!receiving.isLeaving && !incarnation.isRetired) {
           receiver.add_credit(1);
         } else if (receiving.handedOn === 0) {
           receiving.drained?.();
@@ -1171,7 +1178,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     return new Promise<void>((resolve, reject) => {
       let isHeld = false;
       let isEnded = false;
-      const receiver = session.open_receiver({
+      const receiver: Receiver = session.open_receiver({
         autoaccept: false,
         credit_window: 0,
         rcv_settle_mode: 0,
@@ -1187,8 +1194,9 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
         // * what it handed on is settled on it no more, nor counted
         if (receiving.receiver === receiver) {
-          if (current === incarnation && !incarnation.isRetired) {
+          if (incarnation.unsettled !== undefined) {
             unsettled -= receiving.handedOn;
+            incarnation.unsettled -= receiving.handedOn;
           }
 
           receiving.handedOn = 0;
@@ -1753,7 +1761,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         ? { username: id, ...(secret === undefined ? {} : { password: secret }) }
         : {}),
     };
-    const connection = container.connect(connectionOptions);
+    const connection: Connection = container.connect(connectionOptions);
     const held: IIncarnation = {
       channelMax: 65_535,
       channels: new Set(),
@@ -1771,6 +1779,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       reattached: new Set(),
       sending: { inboxes: undefined, names: undefined },
       stopping: undefined,
+      unsettled: 0,
       waiting: { again: [], asked: [], sending: [] },
     };
 
@@ -1934,18 +1943,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
       return largestPayload(exchangeAddressOf(topic), bound) ?? 0;
     },
-    off: (
-      event: 'down' | 'message',
-      listener: ((down: IBrokerDown) => void) | ((message: IBrokerMessage) => void)
-    ) => {
-      emitter.off(event, listener as never);
-    },
-    on: (
-      event: 'down' | 'message',
-      listener: ((down: IBrokerDown) => void) | ((message: IBrokerMessage) => void)
-    ) => {
-      emitter.on(event, listener as never);
-    },
+    off: emitter.off,
+    on: emitter.on,
     publish: (publication: IBrokerPublication) => {
       const { expiresAfter, payload, signal, topic } = publication;
 
@@ -2086,7 +2085,13 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         return;
       }
 
-      incarnation.stopping ??= endOf(incarnation);
+      // ! its link held until then, so that a stop asked again settles with this one and a start is
+      // refused meanwhile
+      incarnation.stopping ??= endOf(incarnation).finally(() => {
+        if (current === incarnation) {
+          current = undefined;
+        }
+      });
       await incarnation.stopping;
     },
     subscribe: (topic, subscription?: IBrokerSubscription) => {

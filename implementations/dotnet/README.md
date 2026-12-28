@@ -490,7 +490,7 @@ a `TimeoutException`, after 10 seconds by default.
 When the link is lost, every connection of the participant closes, and the participant links itself again. It
 tries without end unless `Reconnect` bounds it, or stays down with `Reconnects = false`. When another link
 takes over its id, it stays down until you start it again. You can start a participant again after `Stop`, not
-after its dispose. You dispose of its adapter yourself.
+after its dispose. Its adapter needs no dispose of its own.
 
 `MemoryBroker` is a whole broker in one process, for tests. `Fault` makes it hold, drop or repeat a message,
 and an adapter's `Lose` and `TakeOver` end its link.

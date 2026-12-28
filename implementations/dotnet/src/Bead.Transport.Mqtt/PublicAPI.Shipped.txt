@@ -2,7 +2,6 @@
 Bead.Transport.Mqtt.MqttBrokerAdapter
 Bead.Transport.Mqtt.MqttBrokerAdapter.Capabilities.get -> Bead.BrokerCapabilities
 Bead.Transport.Mqtt.MqttBrokerAdapter.Delivery.get -> Bead.BrokerDelivery
-Bead.Transport.Mqtt.MqttBrokerAdapter.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Bead.Transport.Mqtt.MqttBrokerAdapter.Down -> System.Action<Bead.BrokerDown!>?
 Bead.Transport.Mqtt.MqttBrokerAdapter.Id.get -> string!
 Bead.Transport.Mqtt.MqttBrokerAdapter.IsLinked.get -> bool
