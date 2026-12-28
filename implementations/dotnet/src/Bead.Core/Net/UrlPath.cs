@@ -5,17 +5,22 @@ namespace Bead;
 /// <summary>
 /// A transport's path as spec 15.40 writes its <c>pathname</c>: as the WHATWG URL Standard's
 /// <c>pathname</c> setter writes a special URL's path, by its path start and path states, its
-/// single-dot and double-dot segments and its path percent-encode set, but for <c>|</c>. That one
-/// is written <c>%7C</c>, as a Chromium page's fetch and WebSocket write it, which
-/// <c>docs/support.md</c> holds under "Leveled down". The TypeScript and Rust sides port the same
-/// rule by hand, and none calls its platform's setter.
+/// single-dot and double-dot segments and its path percent-encode set, held to RFC 3986 §3.3: the
+/// <c>[</c>, <c>]</c>, <c>|</c> and <c>%</c> that opens no escape, which the setter keeps, are
+/// percent-encoded too. A broker's request target is written by the same rule (spec 15.26). The
+/// TypeScript and Rust sides port it by hand as well, and none calls its platform's setter.
 /// </summary>
 internal static class UrlPath
 {
     // constants
 
-    // the visible ASCII of the path percent-encode set, and |, which every side writes %7C
-    private const string Encoded = " \"#<>?^`{}|";
+    // the visible ASCII a path percent-encodes: the URL Standard's path percent-encode set, and [, ]
+    // and |, which RFC 3986 §3.3 leaves out of a path
+    private const string PathEncoded = " \"#<>?[]^`{|}";
+
+    // the visible ASCII a broker's query percent-encodes: the special-query percent-encode set, and
+    // what RFC 3986 §3.4 leaves out of a query
+    private const string QueryEncoded = " \"#'<>[]^`{|}";
 
     private const string Hexadecimal = "0123456789ABCDEF";
 
@@ -37,16 +42,35 @@ internal static class UrlPath
             || segment.Equals("%2e%2e", StringComparison.OrdinalIgnoreCase);
     }
 
-    // a segment with each code point of the set written as its UTF-8 octets, %XX in upper case
-    // (RFC 3986 §2.1); a lone surrogate reads as U+FFFD, as Encoding.UTF8 writes it
-    private static string EncodedOf(string segment)
+    // whether the % at index opens an escape: two hexadecimal digits follow it (RFC 3986 §2.1)
+    private static bool IsEscapeAt(string text, int index)
     {
-        var written = new StringBuilder(segment.Length);
+        return index + 2 < text.Length && text[index] == '%' && char.IsAsciiHexDigit(text[index + 1]) && char.IsAsciiHexDigit(text[index + 2]);
+    }
+
+    // the text with each % that opens no escape written %25
+    private static string WithoutLonePercents(string text)
+    {
+        var written = new StringBuilder(text.Length);
+
+        for (var index = 0; index < text.Length; index += 1)
+        {
+            written.Append(text[index] == '%' && !IsEscapeAt(text, index) ? "%25" : text[index]);
+        }
+
+        return written.ToString();
+    }
+
+    // the text with each code point of the set, or past ~, written as its UTF-8 octets, %XX in upper
+    // case (RFC 3986 §2.1); a lone surrogate reads as U+FFFD, as Encoding.UTF8 writes it
+    private static string EncodedOf(string text, string encoded)
+    {
+        var written = new StringBuilder(text.Length);
         Span<byte> octets = stackalloc byte[4];
 
-        foreach (var rune in segment.EnumerateRunes())
+        foreach (var rune in WithoutLonePercents(text).EnumerateRunes())
         {
-            var isKept = rune.Value is > 0x1f and < 0x7f && !Encoded.Contains((char)rune.Value, StringComparison.Ordinal);
+            var isKept = rune.Value is > 0x1f and < 0x7f && !encoded.Contains((char)rune.Value, StringComparison.Ordinal);
 
             if (isKept)
             {
@@ -66,23 +90,19 @@ internal static class UrlPath
         return written.ToString();
     }
 
-    // definition
-
-    /// <summary>
-    /// The path <paramref name="pathname"/> writes (spec 15.40): ASCII tabs and newlines removed, a
-    /// first <c>/</c> or <c>\</c> taken as the path's start, every other <c>\</c> read as <c>/</c>,
-    /// dot segments resolved, and the path percent-encode set and <c>|</c> percent-encoded. A
-    /// <c>%</c> is kept as given. None when the written path holds <c>%00</c>, which no Bead server
-    /// takes.
-    /// </summary>
-    public static string? PathnameOf(string pathname)
+    // the text without its ASCII tabs and newlines, as the URL Standard removes them first
+    private static string WithoutTabsOrBreaks(string text)
     {
-        ArgumentNullException.ThrowIfNull(pathname);
-
-        var given = pathname
+        return text
             .Replace("\t", "", StringComparison.Ordinal)
             .Replace("\n", "", StringComparison.Ordinal)
             .Replace("\r", "", StringComparison.Ordinal);
+    }
+
+    // the path the text writes
+    private static string PathOf(string text)
+    {
+        var given = WithoutTabsOrBreaks(text);
         var rest = given.StartsWith('/') || given.StartsWith('\\') ? given[1..] : given;
         var segments = rest.Replace('\\', '/').Split('/');
         var kept = new List<string>(segments.Length);
@@ -114,14 +134,56 @@ internal static class UrlPath
             }
             else
             {
-                kept.Add(EncodedOf(segment));
+                kept.Add(EncodedOf(segment, PathEncoded));
             }
         }
 
-        var written = $"/{string.Join('/', kept)}";
+        return $"/{string.Join('/', kept)}";
+    }
+
+    // definition
+
+    /// <summary>
+    /// The path <paramref name="pathname"/> writes (spec 15.40): ASCII tabs and newlines removed, a
+    /// first <c>/</c> or <c>\</c> taken as the path's start, every other <c>\</c> read as <c>/</c>,
+    /// dot segments resolved, and whatever RFC 3986 §3.3 leaves out of a path percent-encoded, a
+    /// <c>%</c> that opens no escape among it. An escape is kept as given. None when the written path
+    /// holds <c>%00</c>, which no Bead server takes.
+    /// </summary>
+    public static string? PathnameOf(string pathname)
+    {
+        ArgumentNullException.ThrowIfNull(pathname);
+
+        var written = PathOf(pathname);
 
         // * judged on the written path: no escape's two hex digits can take the % of a %00
         return written.Contains("%00", StringComparison.Ordinal) ? null : written;
+    }
+
+    /// <summary>
+    /// The request target a broker's WebSocket <paramref name="url"/> writes (spec 15.26), the URL of
+    /// the form its adapter judged: its path as <see cref="PathnameOf"/> writes one, <c>%00</c> among
+    /// what it may hold, then its query, each in RFC 3986's grammar, its fragment left out.
+    /// </summary>
+    public static string BrokerTargetOf(string url)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+
+        var text = WithoutTabsOrBreaks(url);
+        var end = text.Length;
+
+        while (end > 0 && text[end - 1] <= ' ')
+        {
+            end -= 1;
+        }
+
+        var rest = text[(text.IndexOf("://", StringComparison.Ordinal) + 3)..end].Split('#', 2)[0];
+        var query = rest.IndexOf('?', StringComparison.Ordinal);
+        var named = query < 0 ? rest : rest[..query];
+        var slash = named.IndexOf('/', StringComparison.Ordinal);
+        var path = PathOf(slash < 0 ? "" : named[slash..]);
+
+        return query < 0 ? path : $"{path}?{EncodedOf(rest[(query + 1)..], QueryEncoded)}";
     }
 
     /// <summary>
