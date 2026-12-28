@@ -37,7 +37,7 @@ import {
   assertHosts,
   assertListeningAddress,
   assertOrigins,
-  hasVisibleFields,
+  hasTakenFields,
   isListedOrigin,
   isTakenHost,
   isTakenOrigin,
@@ -1066,11 +1066,11 @@ export const createHTTPTransportServer = (
         // * over HTTP/2, a stream whose answer is written before its body ended is reset behind it
         resetOn(response, { clock: platform });
 
-        // * a field or a target past visible ASCII, or a target holding a #, before anything else:
+        // * a field or a target it does not take, a # in one among them, before anything else:
         // Node's parser answers a control character itself and hands a # on, nghttp2 in :path too,
         // and drops a padded field over HTTP/2 unless `strictFieldWhitespaceValidation` is false
         if (
-          !hasVisibleFields(request.rawHeaders) ||
+          !hasTakenFields(request.rawHeaders) ||
           !isVisibleTarget(request.url) ||
           // and a Transfer-Encoding section 15.12 refuses, which Node hands on over HTTP/1.0, or one
           // beside a Content-Length, which it hands on under `insecureHTTPParser`, and a

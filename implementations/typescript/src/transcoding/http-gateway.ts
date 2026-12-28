@@ -47,7 +47,7 @@ import {
   assertListeningAddress,
   assertOrigins,
   credentialOf,
-  hasVisibleFields,
+  hasTakenFields,
   isListedOrigin,
   isTakenHost,
   isTakenOrigin,
@@ -1910,12 +1910,12 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
       live.delete(end);
     });
 
-    // 1: what HTTP refuses of its own, unmarked: a field or a target past visible ASCII, a # in its
+    // 1: what HTTP refuses of its own, unmarked: a field or a target it does not take, a # in its
     // target, a Transfer-Encoding 15.12 refuses, which Node hands on over HTTP/1.0 or under
     // `insecureHTTPParser`, or a Content-Length past 2⁶³ − 1, its refusal closing its connection
     // (RFC 9112 §6.1)
     const named =
-      hasVisibleFields(request.rawHeaders) &&
+      hasTakenFields(request.rawHeaders) &&
       isVisibleTarget(request.url) &&
       isTransferEncodingTaken(request) &&
       isContentLengthCounted(request) &&

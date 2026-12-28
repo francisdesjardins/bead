@@ -125,15 +125,15 @@ public sealed partial class HttpTransportServer
             return isHttp1 ? HostsAndOrigins.TargetAuthorityOf(context.Features.Get<IHttpRequestFeature>()?.RawTarget) : null;
         }
 
-        // whether every field value of a request is one a server reads (spec 15.12): visible ASCII, SP
-        // and HTAB alone, neither SP nor HTAB at either end
-        internal static bool HasVisibleFields(HttpRequest request)
+        // whether a server takes every field of a request (spec 15.12), as HostsAndOrigins.IsTakenField
+        // says
+        internal static bool HasTakenFields(HttpRequest request)
         {
             return request.Headers.All((field) =>
             {
                 return field.Value.All((value) =>
                 {
-                    return HostsAndOrigins.IsVisibleField(value ?? "");
+                    return HostsAndOrigins.IsTakenField(field.Key, value ?? "");
                 });
             });
         }

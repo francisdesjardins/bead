@@ -19,6 +19,7 @@ import {
   isTransferEncodingFramed,
   requestTargetOf,
   type IAuthority,
+  type ReadField,
 } from '../screening/hosts-and-origins';
 import { followAnswerOf, lingerOn } from '../transport/server-bounds';
 import type {
@@ -177,7 +178,10 @@ export const UNKNOWN_CONNECTION: IEnd = Object.freeze({
 
 // the first line of the field `name` as Node keeps it in `headers`: read for a field's presence
 // and for what HTTP holds to one line, never for a field spec 15.12 joins
-export const headerOf = (request: IHTTPRequestLike, name: string): string | undefined => {
+export const headerOf = (
+  request: IHTTPRequestLike,
+  name: ReadField | ':authority'
+): string | undefined => {
   const value = request.headers[name];
 
   return Array.isArray(value) ? value[0] : value;
@@ -202,7 +206,7 @@ export const hasBody = (request: IHTTPRequestLike): boolean => {
 
 // the values of every line of the field `name` a request carries, as they came: `headers` keeps
 // the first of two, so they are counted where each stands
-export const linesOf = (request: IHTTPRequestLike, name: string): string[] => {
+export const linesOf = (request: IHTTPRequestLike, name: ReadField): string[] => {
   const values: string[] = [];
   const { rawHeaders } = request;
 
@@ -249,7 +253,7 @@ export const isContentLengthCounted = (request: IHTTPRequestLike): boolean => {
 
 // a field's lines joined in their order by `, ` (RFC 9110 §5.3, spec 15.12); none without a line
 // ! from `rawHeaders`: over HTTP/2, `headers` keeps a single-value field's first line alone
-export const joinedOf = (request: IHTTPRequestLike, name: string): string | undefined => {
+export const joinedOf = (request: IHTTPRequestLike, name: ReadField): string | undefined => {
   const lines = linesOf(request, name);
 
   return lines.length === 0 ? undefined : lines.join(', ');
@@ -477,7 +481,7 @@ export const isUnencoded = (request: IHTTPRequestLike): boolean => {
 // a field a request carries read as an Item of RFC 9651, its lines joined by `, ` first (§4.2, RFC
 // 9110 §5.3): its bare item, its parameters ignored (§2.3); `null` when the request carries none,
 // `undefined` when it does not parse, two lines of it among them
-const bareItemOf = (request: IHTTPRequestLike, name: string): BareItem | null | undefined => {
+const bareItemOf = (request: IHTTPRequestLike, name: ReadField): BareItem | null | undefined => {
   const lines = linesOf(request, name);
 
   return lines.length === 0 ? null : parseItem(lines.join(', '))?.bareItem;
@@ -487,7 +491,7 @@ const bareItemOf = (request: IHTTPRequestLike, name: string): BareItem | null | 
 // none where it `isRequired`
 export const countOf = (
   request: IHTTPRequestLike,
-  name: string,
+  name: ReadField,
   { isRequired = false }: { isRequired?: boolean } = {}
 ): number | undefined => {
   const bareItem = bareItemOf(request, name);

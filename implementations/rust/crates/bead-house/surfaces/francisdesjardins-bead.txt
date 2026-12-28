@@ -2064,7 +2064,7 @@ crate::screening::hosts_and_origins
   fn assert_listening_address(address: &str) -> Result<(), ProgrammerError>
   fn is_visible_field(value: &str) -> bool
   fn credential_of<'a>(lines: &[&'a str]) -> Option<&'a str>
-  fn has_visible_fields(raw: &[&str]) -> bool
+  fn has_taken_fields(raw: &[&str]) -> bool
   fn is_visible_target(target: Option<&str>) -> bool
   fn origin_of(lines: &[&str]) -> Option<String>
   fn is_authority(value: &str) -> bool

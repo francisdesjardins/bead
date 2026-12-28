@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Bead.Tests;
 
 /// <summary>
@@ -620,6 +622,53 @@ public sealed class HostsAndOriginsTests
             return HostsAndOrigins.IsVisibleField($"a{character}b");
         });
         Assert.Equal(31 + 129, others.Count);
+    }
+
+    [Fact]
+    public void Names_the_fields_it_reads_as_spec_transports_json_does()
+    {
+        using var cases = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "transports.json")));
+        var read = cases.RootElement.GetProperty("readFields");
+        var names = read.GetProperty("names").EnumerateArray().Select((name) =>
+        {
+            return name.GetString()!;
+        });
+        var prefixes = read.GetProperty("prefixes").EnumerateArray().Select((prefix) =>
+        {
+            return prefix.GetString()!;
+        });
+
+        Assert.Equal(names.Order(StringComparer.Ordinal), HostsAndOrigins.ReadFields.Order(StringComparer.Ordinal));
+        Assert.Equal(["bead-"], prefixes);
+    }
+
+    [Fact]
+    public void IsOpaqueField_takes_HTAB_SP_visible_ASCII_and_what_is_past_it_and_refuses_each_other_control_character_and_DEL_and_a_space_or_a_tab_at_either_end()
+    {
+        var refused = Enumerable.Range(0, 0x100).Where((code) =>
+        {
+            return !HostsAndOrigins.IsOpaqueField($"a{(char)code}b");
+        });
+
+        Assert.Equal([.. Enumerable.Range(0, 0x20).Where((code) => { return code != '\t'; }), 0x7F], refused);
+        Assert.True(HostsAndOrigins.IsOpaqueField(""));
+        Assert.True(HostsAndOrigins.IsOpaqueField("é"));
+        Assert.DoesNotContain((string[])[" é", "é ", "\té", "é\t", " ", "\t"], HostsAndOrigins.IsOpaqueField);
+    }
+
+    [Fact]
+    public void IsTakenField_refuses_an_octet_past_ASCII_in_a_field_a_server_reads_and_takes_it_in_any_other_their_names_in_any_case()
+    {
+        foreach (var name in (string[])[.. HostsAndOrigins.ReadFields, "bead-listen", "bead-of-no-one", "Origin", "BEAD-After"])
+        {
+            Assert.Equal((name, true, false), (name, HostsAndOrigins.IsTakenField(name, "a"), HostsAndOrigins.IsTakenField(name, "é")));
+        }
+
+        // a name that only starts or ends as one read does
+        foreach (var name in (string[])["cookie", "User-Agent", "x-origin", "accept-language", "bead"])
+        {
+            Assert.Equal((name, true, false), (name, HostsAndOrigins.IsTakenField(name, "é"), HostsAndOrigins.IsTakenField(name, "a\u0007b")));
+        }
     }
 
     [Fact]

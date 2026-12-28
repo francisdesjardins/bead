@@ -1956,8 +1956,8 @@
       après sa réponse, ou une session HTTP/2 sans rien en cours, se ferme passé
       <code>keepAliveTimeout</code>, qui vaut <code>headersTimeout</code> tant que vous ne le donnez pas. Un corps doit venir à 240 octets par seconde au moins, passé un délai de
       grâce de 5 s, sinon il reçoit 408 <code>too-slow</code>. Un champ qui porte un caractère de
-      contrôle autre qu'une tabulation, ou un octet au-delà de l'ASCII, est refusé avant tout le
-      reste, 400 non marqué sur HTTP/1.1 (§15.12).
+      contrôle autre qu'une tabulation, ou un octet au-delà de l'ASCII là où le serveur lit ce champ,
+      est refusé avant tout le reste, 400 non marqué sur HTTP/1.1 (§15.12).
     </p>
     <p>
       La poignée de main de WebSocket est une requête HTTP. Le serveur WebSocket la juge par ses

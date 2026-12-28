@@ -780,7 +780,7 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_empty_authority_comes_
 }
 
 #[tokio::test]
-async fn resets_over_http_2_the_stream_of_a_request_with_a_field_holding_an_octet_past_ascii_protocol_error_and_tells_nothing()
+async fn resets_over_http_2_the_stream_of_a_request_with_an_octet_past_ascii_in_a_field_it_reads_protocol_error_and_tells_nothing()
  {
     let started = started_secure(&HttpTransportServerOptions::default()).await;
     let port = started.port;
@@ -795,7 +795,7 @@ async fn resets_over_http_2_the_stream_of_a_request_with_a_field_holding_an_octe
     for value in ["café", utf8] {
         assert_eq!(
             [
-                http2_of(port, &[own, bead, ("x-other", value)]).await,
+                http2_of(port, &[own, bead, ("accept", value)]).await,
                 http2_of(
                     port,
                     &[
@@ -814,6 +814,11 @@ async fn resets_over_http_2_the_stream_of_a_request_with_a_field_holding_an_octe
         );
     }
 
+    assert_eq!(
+        http2_of(port, &[own, bead, ("content-length", "0é")]).await,
+        TlsAnswer::reset(PROTOCOL_ERROR),
+        "a content-length"
+    );
     assert!(started.recorder.told().refusals.is_empty(), "nothing told");
     // a tab is taken
     assert_eq!(
@@ -1059,6 +1064,70 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_content_length_is_sign
 }
 
 #[tokio::test]
+async fn takes_over_http_2_a_request_with_an_octet_past_ascii_in_a_field_it_does_not_read_its_session_kept()
+ {
+    let started = started_secure(&HttpTransportServerOptions::default()).await;
+    let own = format!("{HOST}:{}", started.port);
+    let own = (":authority", own.as_str());
+    let bead = ("content-type", BEAD_MEDIA_TYPE);
+    let mut session = TlsWire::open(started.port).await;
+
+    // one refused resets its stream alone, so both come on the one session
+    assert_eq!(
+        session.ask(&[own, bead, ("accept", "é")]).await,
+        TlsAnswer::reset(PROTOCOL_ERROR),
+        "in a field it reads"
+    );
+    assert_eq!(
+        session.ask(&[own, bead, ("cookie", "city=Montréal")]).await,
+        TlsAnswer::of(201, None),
+        "in a cookie"
+    );
+    started.stop().await;
+}
+
+// h2's own (docs/support.md, "Differences")
+#[tokio::test]
+async fn ends_over_http_2_the_session_of_an_exchange_whose_trailer_holds_a_control_character_goaway_protocol_error_as_h2_does_and_answers_one_whose_trailer_holds_an_octet_past_ascii()
+ {
+    let started = started_secure(&HttpTransportServerOptions::default()).await;
+    let port = started.port;
+    let own = format!("{HOST}:{port}");
+    let cancel = envelope_of(CANCEL, (5, 0));
+
+    let ended = TlsAnswer {
+        ended: Some(PROTOCOL_ERROR),
+        ..TlsAnswer::default()
+    };
+
+    for (value, answer) in [
+        ("é", TlsAnswer::of(204, None)),
+        ("a\0b", ended.clone()),
+        ("a\u{1}b", ended.clone()),
+        ("a\u{7F}b", ended),
+    ] {
+        // its own connection: one that lost an exchange closes
+        let token = drawn_over_http_2(&session_of(port).await, port).await;
+        let fields = [
+            (":authority", own.as_str()),
+            ("content-type", BEAD_MEDIA_TYPE),
+            (CONNECTION_TOKEN_HEADER, token.as_str()),
+        ];
+
+        assert_eq!(
+            TlsWire::open(port)
+                .await
+                .ask_trailed(&fields, (&cancel, &[("x-other", value)]))
+                .await,
+            answer,
+            "{value:?}"
+        );
+    }
+
+    started.stop().await;
+}
+
+#[tokio::test]
 async fn resets_over_http_2_the_stream_of_a_request_whose_target_holds_a_control_character_a_space_del_or_an_octet_past_ascii_protocol_error_and_tells_nothing()
  {
     let started = started_secure(&HttpTransportServerOptions::default()).await;
@@ -1087,8 +1156,7 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_target_holds_a_control
         );
     }
 
-    // ! a lone 0xE9, no UTF-8, h2 refuses of its own, ending the session, PROTOCOL_ERROR, as
-    // Kestrel does
+    // ! a lone 0xE9, no UTF-8, h2 refuses of its own, ending the session, PROTOCOL_ERROR
     assert_eq!(
         http2_of(port, &[(":path", "/bead?é"), own, bead]).await,
         TlsAnswer {
@@ -1123,9 +1191,9 @@ async fn resets_over_http_2_the_stream_of_a_request_with_a_field_whose_value_sta
     let bead = ("content-type", BEAD_MEDIA_TYPE);
 
     // a value with a space or a tab at either end (RFC 9113 §8.2.1), which Node's parser drops
-    // under its default; and a lone 0xE9, no UTF-8, where Kestrel ends the session: the transport
-    // resets the stream of each, PROTOCOL_ERROR
-    for (name, value) in [("x-other", " a"), ("x-other", "a\t"), ("x-other", "café")] {
+    // under its default; and a lone 0xE9, no UTF-8, in a field it reads: the transport resets the
+    // stream of each, PROTOCOL_ERROR
+    for (name, value) in [("x-other", " a"), ("x-other", "a\t"), ("accept", "café")] {
         assert_eq!(
             http2_of(port, &[own, bead, (name, value)]).await,
             TlsAnswer::reset(PROTOCOL_ERROR),

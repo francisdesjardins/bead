@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { ProgrammerError } from '../../transport/errors';
 import {
@@ -5,10 +6,12 @@ import {
   assertListeningAddress,
   assertOrigins,
   credentialOf,
-  hasVisibleFields,
+  hasTakenFields,
   HOST_REFUSAL,
   isCountedLength,
   isIPAddress,
+  isOpaqueField,
+  isTakenField,
   isIPv4Address,
   isListedOrigin,
   isTakenHost,
@@ -16,6 +19,7 @@ import {
   isTransferEncodingFramed,
   isVisibleField,
   isVisibleTarget,
+  READ_FIELDS,
   isWellFormedHost,
   ORIGIN_REFUSAL,
   originOf,
@@ -708,11 +712,6 @@ test.describe('hosts and origins', () => {
       })
     ).toEqual([]);
     expect(others).toHaveLength(31 + 129);
-    // a request's fields as they came, each name before its value: the values alone are read
-    expect(hasVisibleFields(['Host', 'bead.test', 'Origin', 'http://a.example\tb'])).toBe(true);
-    expect(hasVisibleFields(['Host', 'bead.test', 'x-other', 'café'])).toBe(false);
-    expect(hasVisibleFields(['Host', 'bead.test', 'x-other', 'a\u0007b'])).toBe(false);
-    expect(hasVisibleFields(['Host', 'bead.test', 'bead-after', '0 '])).toBe(false);
   });
 
   test('isVisibleTarget takes visible ASCII and a percent-encoded octet, NUL in a query and an encoded # among them, and refuses each control character, SP, DEL and 0x80 to 0xFF, a # anywhere, a character a browser always encodes where it stands, and NUL percent-encoded in a path', () => {
@@ -944,5 +943,63 @@ test.describe('hosts and origins', () => {
       { authority: undefined, path: '/bead#', query: '' },
       { authority: 'bead.test', path: '/', query: 'x' },
     ]);
+  });
+
+  test('names the fields it reads as spec/transports.json does', () => {
+    const cases: unknown = JSON.parse(
+      readFileSync(new URL('../../../../../spec/transports.json', import.meta.url), 'utf8')
+    );
+
+    expect(cases).toMatchObject({ readFields: { names: READ_FIELDS, prefixes: ['bead-'] } });
+  });
+
+  test('isOpaqueField takes HTAB, SP, visible ASCII and what is past it, and refuses each other control character and DEL, and a space or a tab at either end', () => {
+    const controls = [
+      ...Array.from({ length: 0x20 }, (_, code) => {
+        return code;
+      }).filter((code) => {
+        return code !== 9;
+      }),
+      0x7f,
+    ];
+
+    expect(
+      Array.from({ length: 0x100 }, (_, code) => {
+        return code;
+      }).filter((code) => {
+        return !isOpaqueField(`a${String.fromCodePoint(code)}b`);
+      })
+    ).toEqual(controls);
+    expect(isOpaqueField('')).toBe(true);
+    expect(isOpaqueField('é')).toBe(true);
+    expect(
+      [' é', 'é ', '\té', 'é\t', ' ', '\t'].filter((value) => {
+        return isOpaqueField(value);
+      })
+    ).toEqual([]);
+  });
+
+  test('isTakenField refuses an octet past ASCII in a field a server reads and takes it in any other, their names in any case', () => {
+    for (const name of [...READ_FIELDS, 'bead-listen', 'bead-of-no-one', 'Origin', 'BEAD-After']) {
+      expect([name, isTakenField(name, 'a'), isTakenField(name, 'é')]).toEqual([name, true, false]);
+    }
+
+    // a name that only starts or ends as one read does
+    for (const name of ['cookie', 'User-Agent', 'x-origin', 'accept-language', 'bead']) {
+      expect([name, isTakenField(name, 'é'), isTakenField(name, 'a\u0007b')]).toEqual([
+        name,
+        true,
+        false,
+      ]);
+    }
+
+    // `rawHeaders` holds a pseudo-header of HTTP/2 among the fields
+    expect(isTakenField(':scheme', 'é')).toBe(false);
+    // a request's fields as they came, each name before its value
+    expect(hasTakenFields(['Host', 'bead.test', 'Cookie', 'city=Montréal'])).toBe(true);
+    expect(hasTakenFields(['Host', 'bead.test', 'Origin', 'http://a.example\tb'])).toBe(true);
+    expect(hasTakenFields(['Cookie', 'city=Montréal', 'Origin', 'http://é.example'])).toBe(false);
+    expect(hasTakenFields(['Host', 'bead.test', 'x-other', 'a\u0007b'])).toBe(false);
+    expect(hasTakenFields(['Host', 'bead.test', 'bead-after', '0 '])).toBe(false);
   });
 });

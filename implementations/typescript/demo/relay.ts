@@ -93,7 +93,8 @@ export const relayUpgrades = ({
     // written before the socket connects, which keeps them first, and in order
     const upstream = connect(target.port, target.address);
 
-    upstream.write(headOf(request));
+    // ! Node reads a field's octets as Latin-1: written as UTF-8, one past ASCII would become two
+    upstream.write(headOf(request), 'latin1');
     upstream.write(head);
     pipeline(socket, upstream, socket, () => {
       socket.destroy();

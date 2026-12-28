@@ -3213,7 +3213,7 @@ test('answers a request that carries close with its own answer, and reads nothin
   }
 });
 
-test('resets over HTTP/2 the stream of a request whose target or a field holds an octet past visible ASCII, PROTOCOL_ERROR, nothing written', async () => {
+test('resets over HTTP/2 the stream of a request whose target or a field it reads holds an octet past visible ASCII, PROTOCOL_ERROR, nothing written', async () => {
   await using fixture = await startTranscoding();
   await using gateway = createHTTPGateway({
     createServer: (listener) => {
@@ -3255,7 +3255,7 @@ test('resets over HTTP/2 the stream of a request whose target or a field holds a
   try {
     // ! nghttp2 resets a control character in :path before the gateway reads the request; é, the one
     // octet of its Latin-1 code, a NUL percent-encoded in its path, a path no route matches among
-    // them, and a field past ASCII the gateway resets, before its path is matched
+    // them, and a field it reads past ASCII the gateway resets, before its path is matched
     expect(
       await Promise.all(
         [
@@ -3263,7 +3263,7 @@ test('resets over HTTP/2 the stream of a request whose target or a field holds a
           { ':path': '/v1/books/é' },
           { ':path': '/v1/books/a%00b' },
           { ':path': '/nowhere%00' },
-          { ':path': '/v1/books/2', 'x-other': 'café' },
+          { ':path': '/v1/books/2', accept: 'café' },
         ].map(answerOf)
       )
     ).toEqual(
@@ -3271,6 +3271,11 @@ test('resets over HTTP/2 the stream of a request whose target or a field holds a
         return http2Constants.NGHTTP2_PROTOCOL_ERROR;
       })
     );
+    // a field it does not read holds opaque data
+    expect(await answerOf({ ':path': '/v1/books/2', cookie: 'city=Montréal' })).toEqual([
+      200,
+      '{"name":"2","title":"A tale"}',
+    ]);
     // what its target percent-encodes is no octet of it
     expect(await answerOf({ ':path': '/v1/books/a%01b' })).toEqual([
       200,
@@ -6986,6 +6991,62 @@ test("mounted on a server routeExpectations took, judges Expect as on its own se
         });
       });
     }
+  }
+});
+
+// spec 15.12; Node's parser hands on each octet, whoever made the server
+test("mounted on an application's server, takes an octet past ASCII in a field or a trailer it does not read, and answers 400 unmarked one in a field it reads", async () => {
+  await using fixture = await startTranscoding();
+  await using mounted = createHTTPGateway({ routes: HTTP_ROUTES, transport: fixture.memory });
+  const application = createNodeServer((request, response) => {
+    mounted.listener(request, response);
+  });
+
+  await new Promise<void>((resolve) => {
+    application.listen(0, '127.0.0.1', resolve);
+  });
+
+  try {
+    const address = application.address();
+    const port = typeof address === 'object' && address !== null ? address.port : 0;
+    // each character is one octet: é is the lone 0xE9, and é in UTF-8 its two
+    const answerOf = async (
+      field: string,
+      framed = 'content-length: 2\r\n\r\n{}'
+    ): Promise<string> => {
+      const text = await closedTextOn(
+        port,
+        [
+          'POST /api/Transcoding/echo HTTP/1.1',
+          `host: 127.0.0.1:${String(port)}`,
+          'content-type: application/json',
+          'connection: close',
+          field,
+          framed,
+        ].join('\r\n')
+      );
+
+      return `${text.slice(9, 12)}${/^bead-refusal:/imu.test(text) ? ' marked' : ''}`;
+    };
+    const trailed = (trailer: string): Promise<string> => {
+      return answerOf('transfer-encoding: chunked', `\r\n2\r\n{}\r\n0\r\n${trailer}\r\n\r\n`);
+    };
+
+    expect(await answerOf('cookie: city=Montr\u00e9al')).toBe('200');
+    expect(await answerOf('cookie: city=\u00c3\u0089vry')).toBe('200');
+    expect(await answerOf('x-other: a\u009bb')).toBe('200');
+    expect(await answerOf('accept: \u00e9')).toBe('400');
+    expect(await answerOf('connection: \u00c3\u00a9')).toBe('400');
+    expect(await trailed('x-other: \u00e9')).toBe('200');
+    expect(await trailed('connection: \u00e9')).toBe('200');
+    expect(await trailed('connection: a\u0000b')).toBe('400');
+  } finally {
+    application.closeAllConnections();
+    await new Promise<void>((resolve) => {
+      application.close(() => {
+        resolve();
+      });
+    });
   }
 });
 

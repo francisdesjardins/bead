@@ -1786,11 +1786,11 @@ request at its WebSocket's address in this order, and answers the first that app
 
 1. What HTTP refuses of its own, a `Host` missing or repeated, a target in absolute-form it does not
    read, an authority that is no host, a target that holds an octet other than visible ASCII or a
-   path whose percent-decoding holds NUL, a field that holds a control character or an octet past
-   US-ASCII, a `Content-Length` that frames no body, one whose number passes 2⁶³ − 1 or one beside
-   a `Transfer-Encoding`, or a `Transfer-Encoding` whose final coding is not `chunked`, that lists a
-   coding before its `chunked` or anything after its first `chunked`, or one an HTTP/1.0 request
-   carries (section 15.12), its HTTP server answers, unmarked.
+   path whose percent-decoding holds NUL, a field that holds a control character, a field a side reads
+   that holds an octet past US-ASCII, a `Content-Length` that frames no body, one whose number passes
+   2⁶³ − 1 or one beside a `Transfer-Encoding`, or a `Transfer-Encoding` whose final coding is not
+   `chunked`, that lists a coding before its `chunked` or anything after its first `chunked`, or one an
+   HTTP/1.0 request carries (section 15.12), its HTTP server answers, unmarked.
 2. A server takes an upgrade from the hosts an HTTP exchange is taken from (section 15.12): a
    request whose authority names a host it does not take, or none, is refused 403, its
    `bead-refusal` `host-refused`, whatever else it holds, since a page that rebinds its name to the
@@ -2380,16 +2380,29 @@ judged as any field's, by the rule that follows. One platform's HTTP/2 resets th
 request whose `host` beside its `:authority` is empty or comes in two lines, and drops one holding a
 character outside its authority set; another's never shows that `host` to its server
 (`docs/support.md`, "Differences"). A field value that holds
-a control character other than HTAB, or an octet past US-ASCII, is answered alike, 400 unmarked over
-HTTP/1.1, with none of the fields every response on the path carries, as an HTTP server writes its
-own before the transport reads the request, and its stream reset over HTTP/2, before anything else
-of the request is judged: [RFC 9110 §5.5](https://www.rfc-editor.org/rfc/rfc9110#section-5.5) calls
-the first invalid, and keeps the second, historical ISO-8859-1 content, out of every field defined
-since; an origin is ASCII ([RFC 6454 §6.2](https://www.rfc-editor.org/rfc/rfc6454#section-6.2)), and
-so is every field Bead reads. A field value that starts or ends with a space or a tab is malformed
-too ([RFC 9113 §8.2.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.2.1)): over HTTP/2 its
-stream is reset `PROTOCOL_ERROR`, judged with the rest of this rule, before anything else of the
-request; over HTTP/1.1 and at a WebSocket's address, the parser strips that whitespace first, no
+a control character other than HTAB, an octet from 0x00 to 0x1F or 0x7F, is answered alike, 400
+unmarked over HTTP/1.1, with none of the fields every response on the path carries, as an HTTP
+server writes its own before the transport reads the request, and its stream reset over HTTP/2,
+before anything else of the request is judged:
+[RFC 9110 §5.5](https://www.rfc-editor.org/rfc/rfc9110#section-5.5) calls it invalid. So is an octet
+past US-ASCII in a field a side reads: `host`, `origin`, `authorization`, `connection`, `upgrade`,
+`keep-alive`, `proxy-connection`, `content-length`, `transfer-encoding`, `te`, `expect`,
+`content-type`, `content-encoding`, `accept`, `if-none-match`, `last-event-id`, `x-forwarded-for`,
+`access-control-request-method`, `access-control-request-headers`, `sec-fetch-site`,
+`sec-fetch-mode`, `sec-fetch-dest`, `sec-websocket-key`, `sec-websocket-version`,
+`sec-websocket-protocol`, `sec-websocket-extensions`, and every field whose name starts with
+`bead-`, the `readFields` of `spec/transports.json`. An origin is ASCII
+([RFC 6454 §6.2](https://www.rfc-editor.org/rfc/rfc6454#section-6.2)), and a side compares each of
+these as ASCII, so that no two sides read one value two ways. In any other field a side takes an
+octet past US-ASCII, 0x80 to 0x9F among them, as opaque data
+([RFC 9110 §5.5](https://www.rfc-editor.org/rfc/rfc9110#section-5.5)), and decides nothing of the
+request by it. A trailer decides nothing of its request: an octet past US-ASCII is taken in any but
+one that names how its body is framed, and over HTTP/1.1 one that holds a NUL is answered 400
+unmarked (`docs/support.md`, "Differences", for what one platform's HTTP refuses of a trailer and
+another's takes). A field value that starts or ends with a space or a tab is malformed too
+([RFC 9113 §8.2.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.2.1)): over HTTP/2 its stream
+is reset `PROTOCOL_ERROR`, judged with the rest of this rule, before anything else of the request;
+over HTTP/1.1 and at a WebSocket's address, the parser strips that whitespace first, no
 part of the value ([RFC 9110 §5.5](https://www.rfc-editor.org/rfc/rfc9110#section-5.5)). A target
 that holds an octet other than visible ASCII — a control character, HTAB among them, a space, DEL,
 or an octet past US-ASCII — in its path or its query, in origin-form or absolute-form, is answered

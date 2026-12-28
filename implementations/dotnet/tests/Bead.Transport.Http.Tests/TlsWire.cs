@@ -459,6 +459,19 @@ internal sealed class TlsWire : IAsyncDisposable
         await _tls.WriteAsync(FrameOf((Data, isLast ? EndStream : (byte)0, _nextStream - 2), data), Cancelled);
     }
 
+    /// <summary>
+    /// The stream left open last ended by a trailer section of the fields given (RFC 9113 §8.1): what it
+    /// was answered next, or reset or ended with.
+    /// </summary>
+    public async Task<TlsAnswer> EndWithTrailers(IReadOnlyList<(string Name, string Value)> trailers)
+    {
+        var streamId = _nextStream - 2;
+
+        await _tls.WriteAsync(FrameOf((Headers, EndStream | EndHeaders, streamId), BlockOf(trailers)), Cancelled);
+
+        return await AnswerOf(streamId);
+    }
+
     /// <summary>What the stream left open last was answered next, a 100 among it.</summary>
     public async Task<TlsAnswer> Next()
     {

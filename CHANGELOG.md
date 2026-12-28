@@ -173,7 +173,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   writes (spec 15.7, 15.12): each `send` fails then, and each HTTP/2 stream is reset with
   `INTERNAL_ERROR`. Each waited for a deadline of its own before, on a connection already closed. An
   HTTP/2 session of one connection whose client reads nothing more is idle from its first drop, and
-  closes past `keepAliveTimeout` as an idle one does. A session that several connections share, and a
+  closes past `headersTimeout` as an idle one does. A session that several connections share, and a
   gateway's, still lose their answers one after another.
 - On the Rust side, an answer late at an HTTP/2 window of exactly 0, a gateway's among them, no longer
   closes its session, with every other client on it. Its bytes are let go at its deadline, a gateway's
@@ -181,6 +181,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the Rust side, a server that stops gives 2 seconds to an answer its HTTP/2 socket holds and no pace does,
   at a `minimumSendBytesPerSecond` of 0 or with no body, as over HTTP/1.1. One under way at the stop was
   waited for with no bound.
+- An octet past ASCII in a request's field is taken, as opaque data, in a field no Bead server reads: a
+  page's cookie that holds `Montréal`, or a proxy's field that names a city. It was answered 400, or
+  its HTTP/2 stream was reset. In a field a server reads it still is (spec 15.12).
+- An HTTP answer that waits past its deadline takes with it each other answer its connection still
+  writes (spec 15.7, 15.12): each `send` fails then, and each HTTP/2 stream is reset with
+  `INTERNAL_ERROR`. Each waited for a deadline of its own before, on a connection already closed. An
+  HTTP/2 session of one connection whose client reads nothing more is idle from its first drop, and
+  closes past `keepAliveTimeout` as an idle one does. A session that several connections share, and a
+  gateway's, still lose their answers one after another.
 - **Breaking:** on the TypeScript side, a server your `createServer` builds with a `keepAliveTimeout`
   of its own fails the start, where Bead set another over it. Give Bead `keepAliveTimeout` instead.
   Node's default, 5,000, is taken as none.
@@ -244,6 +253,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that session for good.
 - On the TypeScript side, an HTTP/2 session in clear, a gateway's among them, whose client reads
   nothing more ends as one under TLS does. Its socket stayed open until its client went.
+- On the C# side, a trailer that holds an octet past ASCII no longer answers its exchange 500, and one
+  that holds a NUL is answered 400. A gateway told its application an error for each.
+- On the C# side, a gateway mounted under ASP.NET Core's test server answers its routes. It answered 404
+  to each, since that server gives no raw target.
+- On the C# side, a cookie that holds an octet that is no UTF-8 no longer ends the HTTP/2 session, with
+  every other request on it.
+- On the C# side, a `Connection` that lists a control character or an octet past ASCII beside `close`,
+  `keep-alive` or `upgrade` is answered 400, as on the TypeScript and Rust sides.
 - On the C# side, a connection whose session opens while its message is still being taken stays open past
   the server's own `ConnectionInactivityTimeout`. A loaded server could close it there, with its calls,
   though its session was live.

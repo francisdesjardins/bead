@@ -33,7 +33,7 @@ use crate::runtime::duration::{hold, hold_finite};
 use crate::runtime::lock::locked;
 use crate::runtime::platform::{self, Handle};
 use crate::screening::head::{Head, HeadRead, begins_head, read_head};
-use crate::screening::hosts_and_origins::{assert_hosts, assert_origins, credential_of};
+use crate::screening::hosts_and_origins::{ReadField, assert_hosts, assert_origins, credential_of};
 use crate::screening::trusted_proxies::{
     ClientAddressOptions, TrustedProxies, client_address_of, trusted_proxies_of,
 };
@@ -278,12 +278,12 @@ impl fmt::Debug for WebSocketTransportServer {
 }
 
 // the values of each line of the field `name`, as they came
-fn lines_of<'a>(fields: &[&'a str], name: &str) -> Vec<&'a str> {
+fn lines_of<'a>(fields: &[&'a str], name: ReadField) -> Vec<&'a str> {
     fields
         .as_chunks::<2>()
         .0
         .iter()
-        .filter(|[field, _]| field.eq_ignore_ascii_case(name))
+        .filter(|[field, _]| field.eq_ignore_ascii_case(name.name()))
         .map(|[_, value]| *value)
         .collect()
 }
@@ -531,7 +531,7 @@ impl ServerInner {
             HeadCame::Gone => return,
         };
         let fields = head.fields();
-        let forwarded = lines_of(&fields, "x-forwarded-for").join(", ");
+        let forwarded = lines_of(&fields, ReadField::XForwardedFor).join(", ");
         // the client's address: the socket's, or, behind the proxies it names and counts, the
         // `X-Forwarded-For` entry of its upgrade the walk reaches (spec 15.12)
         let address = client_address_of(
@@ -581,9 +581,9 @@ impl ServerInner {
 
         // ! an upgrade that carries an `Origin` carries no credential: a page's browser writes its
         // own authentication on it (Fetch, credentials mode `include`)
-        let credential = lines_of(&fields, "origin")
+        let credential = lines_of(&fields, ReadField::Origin)
             .is_empty()
-            .then(|| credential_of(&lines_of(&fields, "authorization")).map(str::to_owned))
+            .then(|| credential_of(&lines_of(&fields, ReadField::Authorization)).map(str::to_owned))
             .flatten();
 
         self.run(
@@ -636,7 +636,7 @@ impl ServerInner {
 
     // the 101 of an upgrade taken (RFC 6455 §4.2.2): no subprotocol, no extension
     async fn upgrade(&self, socket: &mut TcpStream, fields: &[&str]) -> io::Result<()> {
-        let key = lines_of(fields, "sec-websocket-key")
+        let key = lines_of(fields, ReadField::SecWebsocketKey)
             .first()
             .map_or_default(|key| key.trim_matches([' ', '\t']).to_owned());
         let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
