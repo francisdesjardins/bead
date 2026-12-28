@@ -420,6 +420,10 @@ When the link is lost, every connection of the participant closes, and the parti
 tries without end unless `reconnect` bounds it, or stays down with `reconnects` at `Some(false)`. When another
 link takes over its id, it stays down until you start it again.
 
+A server transport's `on_error` also tells each report of its participant, after the transport's own dispose
+too, until you drop that transport. Close what its listeners use, a log for instance, once the participant's
+dispose settled.
+
 `MemoryBroker` is a whole broker in one process, for tests. Its `fault` can hold, drop or repeat a message.
 
 `MqttBrokerAdapterOptions::new(url, id)` links to an MQTT 5 broker, by an `mqtt`, `mqtts`, `ws` or `wss` URL.

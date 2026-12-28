@@ -7,6 +7,7 @@
     reason = "a twin plays its sentence whole, as the other sides' twins do"
 )]
 
+use crate::JoinedTransportServer;
 use crate::transport::ClientTransport as _;
 use core::time::Duration;
 use std::collections::{BTreeMap, VecDeque};
@@ -2858,11 +2859,7 @@ async fn tells_nothing_of_its_participants_reports_once_it_is_disposed_and_dropp
     let (sender, _) = peer_of(&broker, ("sender", &[])).await;
     let reported: Arc<Mutex<Vec<String>>> = Arc::default();
     let told = Arc::new(ServerTold::default());
-    let server = participant
-        .server(&BrokerTransportServerOptions::new(["a"]))
-        .expect("a server");
 
-    server.listen(Arc::new(AtServer(Arc::clone(&told))));
     participant.on_error({
         let reported = Arc::clone(&reported);
 
@@ -2870,12 +2867,32 @@ async fn tells_nothing_of_its_participants_reports_once_it_is_disposed_and_dropp
             locked(&reported).push(error.to_string());
         })
     });
+
+    // * a join's listeners go with the join, though the transport it joined is kept
+    let kept = participant
+        .server(&BrokerTransportServerOptions::new(["a"]))
+        .expect("a server");
+    let join = JoinedTransportServer::new(vec![Arc::new(kept.clone())]).expect("a join");
+
+    join.listen(Arc::new(AtServer(Arc::clone(&told))));
+    kept.start().await.expect("started");
+    join.dispose().await.expect("disposed");
+    drop(join);
+    publish_to(&sender, (["bead", "i", "server"], vec![0])).await;
+    until(|| !locked(&reported).is_empty(), "its report").await;
+
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["a"]))
+        .expect("a server");
+
+    server.listen(Arc::new(AtServer(Arc::clone(&told))));
     server.start().await.expect("started");
     server.dispose().await.expect("disposed");
     drop(server);
     publish_to(&sender, (["bead", "i", "server"], vec![0])).await;
-    until(|| !locked(&reported).is_empty(), "its report").await;
+    until(|| locked(&reported).len() > 1, "its second report").await;
     participant.dispose().await;
+    drop(kept);
 
     assert!(locked(&told.errors).is_empty(), "the dropped one hears it");
 }

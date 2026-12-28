@@ -3411,6 +3411,11 @@ impl BrokerParticipant {
     /// A server transport over it, with its names until its dispose settles or it is dropped.
     /// A name its broker refuses to let go is freed by this participant's stop.
     ///
+    /// Its listeners' `on_error` tells each report of this participant too, after its own dispose as
+    /// well while no other server transport of this participant stands, until you drop it or the
+    /// [`JoinedTransportServer`](crate::JoinedTransportServer) that listens to it. Keep what a
+    /// listener uses until this participant's dispose settles.
+    ///
     /// # Errors
     ///
     /// A [`ProgrammerError`] for a name its options give twice, or one another of its server
