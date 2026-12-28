@@ -496,3 +496,12 @@ pub fn envelope_of(envelope: &VectorEnvelope) -> Result<Envelope, String> {
         EnvelopeHeader::Cancel(header) => Envelope::Cancel { header },
     })
 }
+
+/// A WebSocket connect's subprotocol list and whether the client offers it.
+#[cfg(test)]
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct SubprotocolListVector {
+    pub(crate) name: String,
+    pub(crate) protocols: Vec<String>,
+    pub(crate) taken: bool,
+}

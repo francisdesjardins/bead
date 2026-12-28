@@ -11,6 +11,24 @@ use super::{
     WebSocketRefusals, refusal_of_handshake, told_of_handshake,
 };
 
+#[test]
+fn the_subprotocol_lists() {
+    use crate::testing::vectors;
+
+    let lists: Vec<vectors::SubprotocolListVector> =
+        vectors::of("subprotocolLists").expect("the subprotocol lists");
+
+    assert!(!lists.is_empty());
+    for list in lists {
+        assert_eq!(
+            super::is_offered_list(&list.protocols),
+            list.taken,
+            "{}",
+            list.name
+        );
+    }
+}
+
 const KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
 
 // RFC 6455 §1.3's handshake, from a host and an origin the server takes
