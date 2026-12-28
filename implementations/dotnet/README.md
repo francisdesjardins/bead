@@ -567,7 +567,10 @@ The gateway takes the hosts, origins, proxies and bounds an HTTP server takes. B
 
 To answer on your own ASP.NET Core application, map it with `endpoints.MapBeadGateway(gateway)` in place of
 `Start`. It is the application's fallback, and answers 404 to a path that is not its own. A middleware that
-reads the body before the gateway must buffer it with `EnableBuffering`, or the call is answered 500. Mounting
+reads the body before the gateway must buffer it with `EnableBuffering`, or the call is answered 500. Your
+application's Kestrel decodes a request's fields, and by default answers 400 to one that is not UTF-8. If you
+give it a `RequestHeaderEncodingSelector`, return `null` for `Content-Length`: with an encoding given for that
+field, Kestrel takes a control character beside its digits. Mounting
 the WebSocket or HTTP server in an application of yours is ahead.
 
 The generated `<Service>HttpClient` calls a gateway through `HttpClient`, on the default routes. Each procedure

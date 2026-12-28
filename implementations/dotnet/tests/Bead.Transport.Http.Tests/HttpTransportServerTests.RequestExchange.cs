@@ -276,6 +276,27 @@ public sealed partial class HttpTransportServerTests
         Assert.Empty(_refusals);
     }
 
+    // Kestrel's own (docs/support.md, "Differences"): the other sides refuse the same trailer
+    [Fact]
+    public async Task Takes_a_chunked_request_whose_trailer_holds_a_control_character_but_NUL_as_Kestrel_does()
+    {
+        await Start();
+
+        var (connectionToken, _) = await Connect();
+
+        foreach (var trailer in (string[])["X-Other: a\u0001b", "X-Other: a\u001bb", "X-Other: a\u007fb"])
+        {
+            using var wire = await Wire.Open(_port);
+
+            await wire.Write(PostHead(connectionToken, "Transfer-Encoding: chunked"));
+            await wire.Write([.. ChunkOf(EnvelopeOf(EnvelopeKind.Cancel, 5)), .. Encoding.ASCII.GetBytes($"0\r\n{trailer}\r\n\r\n")]);
+
+            Assert.Equal((trailer, 204), (trailer, (await wire.ReadHead()).Status));
+        }
+
+        Assert.Empty(_refusals);
+    }
+
     [Fact]
     public async Task Answers_a_request_an_answer_comes_for_as_its_body_still_comes_at_once_never_handing_it_on()
     {

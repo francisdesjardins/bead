@@ -706,7 +706,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         foreach (var request in new[]
         {
             $"GET / HTTP/1.1\r\nHost: bead.test\r\nHost: elsewhere.test\r\n{upgrade}Sec-WebSocket-Version: 13\r\n\r\n",
-            $"GET / HTTP/1.1\r\nHost: bead.test\r\nX-Other: caf\u00e9\r\n{upgrade}Sec-WebSocket-Version: 13\r\n\r\n",
+            $"GET / HTTP/1.1\r\nHost: bead.test\r\naccept: caf\u00e9\r\n{upgrade}Sec-WebSocket-Version: 13\r\n\r\n",
             $"GET / HTTP/1.1\r\nHost: localhost:\r\n{upgrade}Sec-WebSocket-Version: 13\r\n\r\n",
             "GET / HTTP/1.1\r\nHost: a.test\r\nHost: b.test\r\n\r\n",
             $"GET / HTTP/1.1\r\nHost: a.test\r\nHost: b.test\r\n{upgrade}Sec-WebSocket-Version: 13\r\n\r\n",
@@ -745,7 +745,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Answers_400_unmarked_with_none_of_the_path_s_fields_a_field_holding_a_control_character_other_than_HTAB_or_an_octet_past_ASCII_and_tells_nothing()
+    public async Task Answers_400_unmarked_with_none_of_the_path_s_fields_a_control_character_other_than_HTAB_in_any_field_or_an_octet_past_ASCII_in_one_it_reads_and_tells_nothing()
     {
         await Start(new WebSocketTransportServerOptions { Hosts = ["bead.test"] });
 
@@ -760,8 +760,8 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             "X-Other: a\u0007b",
             "Origin: http://a.example\u007f",
             "Origin: http://caf\u00e9.example",
-            "X-Other: caf\u00e9",
-            $"X-Other: {Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("caf\u00e9"))}",
+            "accept: caf\u00e9",
+            $"accept: {Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("caf\u00e9"))}",
         })
         {
             var (status, fields, _) = await AnswerOf(Encoding.Latin1.GetBytes($"GET / HTTP/1.1\r\nHost: {own}\r\n{field}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {Key}\r\nSec-WebSocket-Version: 13\r\n\r\n"));
@@ -4477,12 +4477,12 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Reads_a_head_whole_its_method_its_target_and_its_fields_as_they_came_an_octet_past_ASCII_refused_400_unmarked()
+    public async Task Reads_a_head_whole_its_method_its_target_and_its_fields_as_they_came_an_octet_past_ASCII_in_one_it_reads_refused_400_unmarked()
     {
         await Start(new WebSocketTransportServerOptions { Hosts = ["bead.test"] });
 
         Assert.Equal(101, await StatusOf(Latin1HandshakeOf("GET /bead?x=1 HTTP/1.1", "X-Other:  caf\t")));
-        Assert.Equal(400, await StatusOf(Latin1HandshakeOf("GET / HTTP/1.1", "X-Other: café")));
+        Assert.Equal(400, await StatusOf(Latin1HandshakeOf("GET / HTTP/1.1", "accept: café")));
     }
 
     [Fact]
