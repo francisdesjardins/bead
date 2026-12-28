@@ -18,7 +18,7 @@ import type {
  * What a part of a program reports. `line` is the whole of it, for a console; the other members are
  * what a structured log takes apart.
  */
-export interface IReport {
+export interface IPartReport {
   /**
    * The report on one line, as `errorLineOf` writes one: after the connection's handle or
    * `no connection` for a server's, after its part's name for any other's; `refused`, the status
@@ -50,7 +50,7 @@ export interface IReport {
  */
 export const reporterOf = (
   part: string,
-  report: (report: IReport) => void
+  report: (report: IPartReport) => void
 ): ((error: Error) => void) => {
   return (error) => {
     report({ line: `${part}: ${errorLineOf(error)}`, part, error });
@@ -69,7 +69,7 @@ export const reporterOf = (
  */
 export const attachReporter = (
   server: Pick<IServer, 'router' | 'transport'>,
-  report: (report: IReport) => void
+  report: (report: IPartReport) => void
 ): void => {
   const onError = (error: Error, connectionHandle?: TransportServerConnectionHandle): void => {
     const line = `${connectionHandle ?? 'no connection'}: ${errorLineOf(error)}`;

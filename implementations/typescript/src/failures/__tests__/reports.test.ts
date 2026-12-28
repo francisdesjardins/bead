@@ -4,14 +4,14 @@ import { createMemoryBroker } from '../../broker/memory-broker';
 import { createMemoryTransportClient } from '../../memory/memory-transport-client';
 import { createMemoryTransportServer } from '../../memory/memory-transport-server';
 import { createServer } from '../../server';
-import { attachReporter, type IReport, reporterOf } from '../reports';
+import { attachReporter, type IPartReport, reporterOf } from '../reports';
 
 // definition
 
 test.describe('a report', () => {
   test("gives one function a server's reports under their connection, and a part's under its name", async () => {
-    const told: IReport[] = [];
-    const report = (each: IReport): void => {
+    const told: IPartReport[] = [];
+    const report = (each: IPartReport): void => {
       told.push(each);
     };
     const thrown = new Error('one line\nand another');
@@ -43,7 +43,7 @@ test.describe('a report', () => {
 
   // spec 15.1: a wiring listens to no server's participant of its own
   test("hears once, through its server's transport, what a broker's participant reports", async () => {
-    const told: IReport[] = [];
+    const told: IPartReport[] = [];
     const broker = createMemoryBroker();
     const peer = broker.adapter({ id: 'peer' });
     const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
@@ -74,6 +74,29 @@ test.describe('a report', () => {
         "no connection: a message to the inbox of ada is no parcel: 1 byte, under a parcel's 28",
         'server',
       ],
+    ]);
+  });
+
+  test("hears through its server's transport, disposed first, the reconnection a broker's participant's stop ends (spec 15.21)", async () => {
+    const told: string[] = [];
+    const broker = createMemoryBroker();
+    const adapter = broker.adapter({ id: 'ada' });
+    const participant = createBrokerParticipant({ adapter, reconnect: { delay: 60_000 } });
+    const server = createServer({ transport: participant.server({ names: ['interop'] }) });
+
+    attachReporter(server, ({ line }) => {
+      told.push(line);
+    });
+    await server.transport.start();
+    // * its link lost, each attempt refused until its stop
+    adapter.lose();
+    await adapter.start();
+    await server[Symbol.asyncDispose]();
+    expect(told).toEqual([]);
+    await participant[Symbol.asyncDispose]();
+
+    expect(told).toEqual([
+      'no connection: the link of ada went down, and its reconnection ended: the reconnection was cancelled',
     ]);
   });
 });

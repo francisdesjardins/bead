@@ -84,7 +84,7 @@
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
   INTAKE_DEFAULTS	src/envelope/constants.ts
-  IReport	src/failures/reports.ts
+  IPartReport	src/failures/reports.ts
   IRouterClientOptions	src/router/client-types.ts
   IRouterLimits	src/router/types.ts
   IntakeLimitsOptions	src/router/types.ts
@@ -134,7 +134,7 @@
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
   INTAKE_DEFAULTS	src/envelope/constants.ts
-  IReport	src/failures/reports.ts
+  IPartReport	src/failures/reports.ts
   IRouterClientOptions	src/router/client-types.ts
   IRouterLimits	src/router/types.ts
   IntakeLimitsOptions	src/router/types.ts
@@ -208,8 +208,8 @@
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
   INTAKE_DEFAULTS	src/envelope/constants.ts
   IPacingLimits	src/router/server-types.ts
+  IPartReport	src/failures/reports.ts
   IRelayOptions	src/router/server-types.ts
-  IReport	src/failures/reports.ts
   IRouterLimits	src/router/types.ts
   IRouterServerOptions	src/router/server-types.ts
   IServer	src/server-types.ts
@@ -620,11 +620,11 @@
   INotificationRegistration	src/router/types.ts
   INotifier	src/router/types.ts
   INotifyOptions	src/router/types.ts
+  IPartReport	src/failures/reports.ts
   IPayloadCodec	src/envelope/payloads.ts
   IProcedure	src/router/types.ts
   IReadViolations	src/failures/violations.ts
   IRegistrationOptions	src/router/types.ts
-  IReport	src/failures/reports.ts
   IRequest	src/router/types.ts
   IRequestInit	src/service/descriptors.ts
   IRequestProps	src/router/types.ts
@@ -842,8 +842,8 @@
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
   INTAKE_DEFAULTS	src/envelope/constants.ts
   IPacingLimits	src/router/server-types.ts
+  IPartReport	src/failures/reports.ts
   IRelayOptions	src/router/server-types.ts
-  IReport	src/failures/reports.ts
   IRouterLimits	src/router/types.ts
   IRouterServerOptions	src/router/server-types.ts
   IServer	src/server-types.ts
@@ -1020,7 +1020,7 @@
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
   INTAKE_DEFAULTS	src/envelope/constants.ts
-  IReport	src/failures/reports.ts
+  IPartReport	src/failures/reports.ts
   IRouterClientOptions	src/router/client-types.ts
   IRouterLimits	src/router/types.ts
   IWebSocketClientOptions	src/websocket/websocket-client.ts
@@ -1077,8 +1077,8 @@
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
   INTAKE_DEFAULTS	src/envelope/constants.ts
   IPacingLimits	src/router/server-types.ts
+  IPartReport	src/failures/reports.ts
   IRelayOptions	src/router/server-types.ts
-  IReport	src/failures/reports.ts
   IRouterLimits	src/router/types.ts
   IRouterServerOptions	src/router/server-types.ts
   IServer	src/server-types.ts
@@ -1196,7 +1196,7 @@
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
   INTAKE_DEFAULTS	src/envelope/constants.ts
-  IReport	src/failures/reports.ts
+  IPartReport	src/failures/reports.ts
   IRouterClientOptions	src/router/client-types.ts
   IRouterLimits	src/router/types.ts
   IWorkerClientOptions	src/worker/worker-client.ts
@@ -1253,8 +1253,8 @@
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
   INTAKE_DEFAULTS	src/envelope/constants.ts
   IPacingLimits	src/router/server-types.ts
+  IPartReport	src/failures/reports.ts
   IRelayOptions	src/router/server-types.ts
-  IReport	src/failures/reports.ts
   IRouterLimits	src/router/types.ts
   IRouterServerOptions	src/router/server-types.ts
   IServer	src/server-types.ts
@@ -1679,17 +1679,17 @@ src/failures/errors.ts FailureError
     isProtocol(codes: ProtocolCode | readonly ProtocolCode[], side?: RouterSide): boolean
 src/failures/escaped.ts escapedOf
   const escapedOf(text: string): string
-src/failures/reports.ts IReport
-  interface IReport
+src/failures/reports.ts IPartReport
+  interface IPartReport
     readonly line: string
     readonly part: string
     readonly error?: Error | undefined
     readonly connectionHandle?: TransportServerConnectionHandle | undefined
     readonly refusal?: ITransportServerRefusal | undefined
 src/failures/reports.ts attachReporter
-  const attachReporter(server: Pick<IServer, 'router' | 'transport'>, report: (report: IReport) => void): void
+  const attachReporter(server: Pick<IServer, 'router' | 'transport'>, report: (report: IPartReport) => void): void
 src/failures/reports.ts reporterOf
-  const reporterOf(part: string, report: (report: IReport) => void): ((error: Error) => void)
+  const reporterOf(part: string, report: (report: IPartReport) => void): ((error: Error) => void)
 src/failures/violations.ts IJudged
   interface IJudged
     readonly more: number

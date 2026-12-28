@@ -63,7 +63,7 @@ export { ProcedureKind } from '../envelope/constants';
 export { FailureError } from '../failures/errors';
 export { errorLineOf } from '../failures/error-line';
 export { attachReporter, reporterOf } from '../failures/reports';
-export type { IReport } from '../failures/reports';
+export type { IPartReport } from '../failures/reports';
 export { escapedOf } from '../failures/escaped';
 export { ProgrammerError } from '../transport/errors';
 export type {
