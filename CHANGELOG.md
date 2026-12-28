@@ -28,6 +28,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with `ADMISSION_UNIQUE` and compares their order with `PROCEDURE_SAME_ADMISSION_ORDER`.
 - The TypeScript side exports `routeExpectations` from `./http-gateway`. Call it once on the
   server that mounts the gateway to have the gateway judge `Expect` as on its own listener.
+- On the TypeScript side, a server's options take `sessions`, the defaults of a session stored without
+  its timeouts, as on the two other sides, and the wiring beadc generates hands them on. A facade's
+  `sessions` takes those defaults or the function that builds the sessions. `createServer` refuses the
+  two together.
 
 ### Changed
 
@@ -150,6 +154,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   procedure of that service with `PROCEDURE_UNKNOWN`.
 - **Breaking** Deleting a session on the Rust side gives a `Result`. A connection that authenticated
   refuses an application session deletion.
+- **Breaking:** an offer is taken whole or refused whole, on every side. One its server refuses leaves
+  none of the service's resolvers on it, and none of its names in the metrics' registry. The procedures
+  before the one at fault used to stay registered, and to answer. An application that catches that
+  refusal and goes on loses them. The service is spent: `on` is refused too, where it registered on
+  that server. Mend what was refused, then build another service and offer that one. A service manager
+  over a router you wrote yourself still registers one procedure at a time.
+- **Breaking:** on the TypeScript side, a notification asked for again with another payload is refused,
+  as `1/8 is already a notification of other payloads`: its own payload, its request's or its result's,
+  read by the codecs Bead makes. The first one's codecs were used, and nothing said so. A codec you
+  wrote yourself is compared with nothing. The C# side compares the result's type as well, and says it
+  by the same words.
 - `beadc check` warns with `ADMISSION_RULE_LEFT_OUT` when an admission adds a rule and leaves one
   out from the admission it replaces.
 - An OpenAPI operation with a hook lists its 403 response. The credential is required when its
