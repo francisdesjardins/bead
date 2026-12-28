@@ -7,6 +7,8 @@
 
 // dependencies
 
+import { writtenOf } from '../../src/failures/escaped';
+
 import { CredentialScheme, FailureScope, ProtocolCode } from '../../src/router/router-client';
 import { EnvelopeKind } from '../../src/envelope/constants';
 import { type IReadViolations, type IViolation, violationsOf } from '../../src/failures/violations';
@@ -56,12 +58,17 @@ const kindOf = (header: PlainHeader): number => {
   return Number(header['kind']);
 };
 
-// ! drawn on one line: a message its JSON escaped may hold a line break
-const oneLineOf = (text: string): string => {
-  return text.replace(/[\n\v\f\r\p{Zl}\p{Zp}]+/gu, ' ');
-};
-
 // definition
+
+/**
+ * A peer's text as the panel shows it, in the form of an error's line (decision 0060): `"` and `\` stay as
+ * they are, so a message whose detail is escaped already reads the same.
+ */
+export const shownOf = (text: string): string => {
+  return writtenOf(text, (unit) => {
+    return unit !== 0x22 && unit !== 0x5c;
+  });
+};
 
 /** A number, grouped, to three decimals at most. */
 export const numberOf = (value: number): string => {
@@ -177,7 +184,7 @@ export const envelopeLineOf = (header: PlainHeader): string => {
 /** The name of an error a step told, as a person reads it, its code's where a failure gives one. */
 export const failureWordsOf = (error: IErrorRecord): string => {
   if (error.code === undefined) {
-    return error.name;
+    return shownOf(error.name);
   }
 
   const relays =
@@ -230,7 +237,7 @@ export const violationsReadOf = (failure: IFailureWords): IReadViolations | unde
 
 /** A violation's field: its path, the message's own where it names none, a map key's said so. */
 export const violationFieldOf = (violation: IViolation): string => {
-  const field = violation.fieldPath ?? '(the message)';
+  const field = shownOf(violation.fieldPath ?? '(the message)');
 
   return violation.forKey === true ? `${field} (its key)` : field;
 };
@@ -266,26 +273,24 @@ export const failureLineOf = (failure: IFailureWords & { code: number }): string
   const read = violationsReadOf(failure);
 
   if (read === undefined) {
-    return oneLineOf(
-      failure.detail === undefined || failure.detail === '' ? name : `${name}: ${failure.detail}`
-    );
+    return failure.detail === undefined || failure.detail === ''
+      ? name
+      : `${name}: ${shownOf(failure.detail)}`;
   }
 
   const [first] = read.violations;
   const count = read.violations.length;
   const more = read.more === undefined || read.more === 0 ? [] : [`+${numberOf(read.more)}`];
 
-  return oneLineOf(
-    [
-      name,
-      `${numberOf(count)} ${count === 1 ? 'violation' : 'violations'}`,
-      ...(first === undefined
-        ? more
-        : [
-            [`${violationFieldOf(first)}: ${first.message ?? first.ruleId}`, ...more].join(
-              more.length === 0 ? '' : ' … '
-            ),
-          ]),
-    ].join(' · ')
-  );
+  return [
+    name,
+    `${numberOf(count)} ${count === 1 ? 'violation' : 'violations'}`,
+    ...(first === undefined
+      ? more
+      : [
+          [`${violationFieldOf(first)}: ${shownOf(first.message ?? first.ruleId)}`, ...more].join(
+            more.length === 0 ? '' : ' … '
+          ),
+        ]),
+  ].join(' · ');
 };

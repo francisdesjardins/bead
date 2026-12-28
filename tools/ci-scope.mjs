@@ -150,13 +150,14 @@ const RUST_RUNTIME = [
   'protovalidate-differential',
 ];
 // beadc's sources: the demo imports them, so `typescript` and `mqtt` read them; the examples and both
-// conformance jobs generate with them; spec/check.py reads their tests
+// conformance jobs generate with them, and init writes projects with them; spec/check.py reads their tests
 const BUILDER_SOURCE = [
   'spec',
   'builder',
   'typescript',
   'mqtt',
   'examples',
+  'init',
   'protobuf-conformance',
   'protovalidate-differential',
 ];
@@ -250,7 +251,7 @@ export const RULES = Object.freeze([
   {
     why: 'the TypeScript release tarball and the tests of its preparation',
     patterns: tool('pack-typescript'),
-    areas: ['commits', 'typescript'],
+    areas: ['commits', 'typescript', 'init'],
   },
   {
     why: 'the versions, which spec/check.py reads too',
@@ -270,7 +271,7 @@ export const RULES = Object.freeze([
   {
     why: "the brokers' fixtures, which every side's broker tests start and init's broker files follow",
     patterns: tool('mqtt-broker', 'broker-fixture'),
-    areas: ['commits', 'mqtt', 'amqp', 'builder'],
+    areas: ['commits', 'mqtt', 'amqp', 'builder', 'init'],
   },
   {
     why: "the AMQP 1.0 broker's fixture, which init's broker files follow",
@@ -278,9 +279,9 @@ export const RULES = Object.freeze([
     areas: ['commits', 'amqp', 'builder'],
   },
   {
-    why: "the loopback ports the MQTT broker's native fixture and init's projects listen on",
+    why: "the loopback ports the MQTT broker, init's projects and hello's pairs listen on",
     patterns: tool('free-port'),
-    areas: ['commits', 'mqtt', 'builder', 'init'],
+    areas: ['commits', 'mqtt', 'builder', 'examples', 'init'],
   },
   {
     why: 'what beadc generates for the spec, held in the builder job',
@@ -378,17 +379,12 @@ export const RULES = Object.freeze([
   {
     why: "protoc-gen-buffa's pin, for the Rust messages beadc generates",
     patterns: ['builder/protoc-gen-buffa.json', 'builder/tools/fetch-protoc-gen-buffa.mjs'],
-    areas: ['builder', 'examples', 'protovalidate-differential'],
+    areas: ['builder', 'examples', 'init', 'protovalidate-differential'],
   },
   {
     why: "the wrappers' templates, which beadc init writes into the examples",
     patterns: ['builder/wrappers/**'],
     areas: ['builder', 'examples'],
-  },
-  {
-    why: "beadc's init and the wiring it writes, which init's projects run",
-    patterns: ['builder/src/init/**', 'builder/src/targets/*/wiring.ts'],
-    areas: [...BUILDER_SOURCE, 'init'],
   },
   {
     why: "beadc's sources and its packages",
@@ -435,6 +431,11 @@ export const RULES = Object.freeze([
       'implementations/typescript/demo/generated/**',
     ],
     areas: ['typescript', 'mqtt', 'builder'],
+  },
+  {
+    why: 'the highlighter the demo and the site build import',
+    patterns: ['implementations/typescript/demo/highlight.ts'],
+    areas: ['typescript', 'mqtt', 'site'],
   },
   {
     why: 'the demo, the DevTools extension and their skin, which the MQTT 5 job plays over a broker',
@@ -1024,6 +1025,11 @@ export const LOCAL = Object.freeze({
     step('examples/hello', 'node ../../builder/src/cli.ts generate'),
     step('examples/hello', 'node ../../tools/check-unchanged.mjs .'),
     step('examples/hello/typescript', 'yarn install --immutable'),
+    step('examples/hello', 'node ../../builder/node_modules/@bufbuild/buf/bin/buf lint'),
+    step(
+      'examples/hello',
+      'node ../../builder/node_modules/@bufbuild/buf/bin/buf format --diff --exit-code'
+    ),
     step('examples/hello/typescript', 'yarn check'),
     step('examples/hello/typescript', 'yarn build'),
     step(
