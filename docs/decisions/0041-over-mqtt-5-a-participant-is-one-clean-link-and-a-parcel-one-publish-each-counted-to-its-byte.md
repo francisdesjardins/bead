@@ -471,7 +471,11 @@ waits its reconnection's delay, a second at the least, before it links again (sp
 is not: where the link had published at QoS 0 before that name's SUBSCRIBE, or a publication sent
 before it awaits its PUBACK, a DISCONNECT of 0x87 may refuse that publication. The refused start then
 settles started and the whole participant stays down, reporting the refusal at each link, until its
-application stops that server (spec 15.27).
+application stops that server (spec 15.27). Such a DISCONNECT refuses every name left unanswered.
+EMQX and NanoMQ set to `disconnect` sent it for the first name asked, at each of the 480 links
+measured, but to refuse that one alone does worse. A second name the broker refuses would count as
+unanswered: its start would settle started, and each later link would end on that name. A start
+failed in place of another's is one its application makes again.
 
 **Ahead**: an Authentication Method, MQTT 5's enhanced authentication (§4.12), and EMQX played
 beside Mosquitto by a weekly job, never by a push; Mosquitto under TLS played, a client certificate

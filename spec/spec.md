@@ -3463,7 +3463,11 @@ publication whose packet, counted as section
 sent.
 
 15.29. A participant acknowledges a PUBLISH of QoS 1 with a PUBACK of Reason Code 0x00 once its core
-took its parcel (section 15.19), never with one of 0x80 or more. It drops in silence, and
+took its parcel (section 15.19), never with one of 0x80 or more. One handed on as its link ends may
+go unacknowledged, and which do is each side's ([`docs/support.md`](../docs/support.md),
+"Differences"): its broker keeps no session to send it again to that participant ([MQTT 5.0
+§4.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), and section 15.26 says what
+becomes of one of a group. It drops in silence, and
 acknowledges, a PUBLISH whose RETAIN is 1. It asks for no message of QoS 2 (section 15.27). One that
 comes all the same it drops in silence too, its link kept, and completes its exchange: a PUBREC of
 Reason Code 0x00 answers its PUBLISH, and a PUBCOMP of 0x00 its PUBREL ([MQTT 5.0
