@@ -47,17 +47,6 @@ const contractOf = (root = join(BUILDER, ROOT), files?: readonly string[]) => {
   return { blueprint, set, diagnostics };
 };
 
-// the messages of the procedures `sides` names, which reach no Any
-const selectedOf = (set: Uint8Array, blueprint: IBlueprint) => {
-  const selected = selectedMessagesOf(set, blueprint);
-
-  if (selected === undefined) {
-    throw new Error('the selection must reach no Any');
-  }
-
-  return selected;
-};
-
 // an output's configuration, each line of `outputs` one output's
 const configOf = (outputs: readonly string[], settings: readonly string[] = []) => {
   return parseConfig(
@@ -89,7 +78,7 @@ const needsMessagesOf = (language: 'typescript' | 'csharp' | 'rust'): void => {
 test('keeps the reached nested type, map entry, oneof and comments at their new descriptor paths', () => {
   const { blueprint, set } = contractOf();
   const cut = cutOf(blueprint, { server: { procedures: [{ include: [READ] }] } });
-  const selected = selectedOf(set, cut.blueprint);
+  const selected = selectedMessagesOf(set, cut.blueprint);
   const descriptors = fromBinary(FileDescriptorSetSchema, selected.set);
   const registry = createFileRegistry(descriptors);
   const shared = registry.getFile('selection/v1/shared.proto')?.proto;
@@ -166,7 +155,7 @@ test('includes an extension declared in a file that imports its selected extende
       },
     ],
   };
-  const selected = selectedOf(compile([root]), selection);
+  const selected = selectedMessagesOf(compile([root]), selection);
   const registry = createFileRegistry(fromBinary(FileDescriptorSetSchema, selected.set));
 
   expect([...selected.files]).toEqual(['root.proto', 'extension.proto']);
@@ -211,7 +200,7 @@ for (const header of [
       'message Box { reserved 3; string id = 1; Lid lid = 2; message Value { string name = 1; } } message Lid { string color = 1; } message Omitted {}'
     );
     const cut = cutOf(blueprint, { client: { procedures: [{ include: ['Pair/read'] }] } });
-    const selected = selectedOf(set, cut.blueprint);
+    const selected = selectedMessagesOf(set, cut.blueprint);
     const registry = createFileRegistry(fromBinary(FileDescriptorSetSchema, selected.set));
     const box = registry.getMessage('pair.v1.Box');
 
@@ -231,16 +220,62 @@ test('selects no messages of its own where the procedures reach an Any, by a fie
     'syntax = "proto2";',
     'message Box { extensions 100; message Value { optional string name = 1; } } extend Box { optional google.protobuf.Any extra = 100; }'
   );
-  const selectionOf = (procedure: string) => {
+  const setOf = (procedure: string): Uint8Array => {
     const cut = cutOf(blueprint, { client: { procedures: [{ include: [procedure] }] } });
 
-    return selectedMessagesOf(set, cut.blueprint);
+    return selectedMessagesOf(set, cut.blueprint).set;
   };
 
-  expect(selectionOf('Pair/hold')).toBeUndefined();
-  expect(selectionOf('Pair/open')).toBeUndefined();
-  expect(selectionOf('Pair/read')).toBeUndefined();
+  expect(setOf('Pair/hold')).toBe(set);
+  expect(setOf('Pair/open')).toBe(set);
+  expect(setOf('Pair/read')).toBe(set);
 });
+
+for (const language of ['typescript', 'csharp', 'rust'] as const) {
+  test(`${language} keeps an extension in a file nothing imports once a procedure that reaches an Any joins the selection`, () => {
+    needsMessagesOf(language);
+
+    const filesOf = (looked: string) => {
+      const root = writeRoot('svc.proto', {
+        root: `any${String(looked.length)}`,
+        text: `syntax = "proto2"; package svc.v1; import "bead/options.proto"; import "google/protobuf/any.proto"; option (bead.file) = { admission: { none: {} } }; service SvcService { option (bead.service) = { id: 1 revision: 1 }; rpc Read(Asked) returns (Found) { option (bead.procedure) = { id: 1 }; } ${looked} } message Asked { extensions 100; } message Found { optional string text = 1; } message Held { optional google.protobuf.Any item = 1; }`,
+      });
+
+      writeRoot('extra.proto', {
+        root: `any${String(looked.length)}`,
+        text: 'syntax = "proto2"; package svc.v1; import "svc.proto"; message Trace { optional string id = 1; } extend Asked { optional Trace trace = 100; }',
+      });
+      writeRoot('other.proto', {
+        root: `any${String(looked.length)}`,
+        text: 'syntax = "proto2"; package svc.v1; import "bead/options.proto"; option (bead.file) = { admission: { none: {} } }; service OtherService { option (bead.service) = { id: 2 revision: 1 }; rpc Read(OtherAsked) returns (OtherAsked) { option (bead.procedure) = { id: 1 }; } } message OtherAsked { optional string name = 1; }',
+      });
+
+      return planOf(
+        configOf([
+          `{ language: ${language}, out: gen, client: { procedures: { include: [Svc/*] } } }`,
+        ]),
+        contractOf(root)
+      ).files.map(({ path: file }) => {
+        return relative(test.info().outputPath('gen'), file);
+      });
+    };
+    const holds = (files: readonly string[], name: RegExp): boolean => {
+      return files.some((file) => {
+        return name.test(file);
+      });
+    };
+    const before = filesOf('');
+    const after = filesOf(
+      'rpc Look(Asked) returns (Held) { option (bead.procedure) = { id: 2 }; }'
+    );
+
+    expect(holds(before, /extra/iu)).toBe(true);
+    expect(holds(before, /other/iu)).toBe(false);
+    expect(after).toEqual(expect.arrayContaining(before));
+    // the payload may be a message of a service the output does not select
+    expect(holds(after, /other/iu)).toBe(true);
+  });
+}
 
 const languageGenerators = {
   typescript: (data: ReturnType<typeof contractOf>) => {
@@ -283,7 +318,7 @@ for (const variant of ['selected-service', 'selected-procedure'] as const) {
 
       if (language === 'rust') {
         const cut = cutOf(checked.blueprint, config.outputs?.[0] ?? {});
-        const selection = selectedOf(checked.set, cut.blueprint);
+        const selection = selectedMessagesOf(checked.set, cut.blueprint);
         const request = buffaRequestOf(selection.set, {
           blueprint: checked.blueprint,
           messageFiles: selection.files,
@@ -470,14 +505,18 @@ for (const [side, sides] of Object.entries({
   }
 }
 
+// what a whole output leaves in a narrowed one's folder: beadc's own, and the message generator's
 const LEFT = {
-  typescript: ['selection/v1/beta_bead.ts', 'selection/v1/beta_pb.ts'],
-  csharp: ['Selection/V1/Beta.cs', 'Selection/V1/BetaBead.cs'],
-  rust: ['messages/selection.v1.beta.__view.rs', 'messages/selection.v1.beta.rs'],
+  typescript: { own: ['selection/v1/beta_bead.ts'], messages: ['selection/v1/beta_pb.ts'] },
+  csharp: { own: ['Selection/V1/BetaBead.cs'], messages: ['Selection/V1/Beta.cs'] },
+  rust: {
+    own: [],
+    messages: ['messages/selection.v1.beta.__view.rs', 'messages/selection.v1.beta.rs'],
+  },
 };
 
 for (const language of ['typescript', 'csharp', 'rust'] as const) {
-  test(`${language} names a message file of the contract its procedures no longer reach, and takes it out under clean`, () => {
+  test(`${language} leaves unnamed a message file its procedures no longer reach, and takes it out under clean`, () => {
     needsMessagesOf(language);
 
     const checked = contractOf();
@@ -496,7 +535,9 @@ for (const language of ['typescript', 'csharp', 'rust'] as const) {
       // * protoc-gen-es writes a .proto's licence above its own header
       write(
         file.path,
-        file.path.endsWith('beta_pb.ts') ? `// A licence.\n\n${file.content}` : file.content
+        file.path.endsWith('beta_pb.ts')
+          ? `// A licence.\n//     source: elsewhere\n\n${file.content}`
+          : file.content
       );
     }
 
@@ -516,10 +557,16 @@ for (const language of ['typescript', 'csharp', 'rust'] as const) {
 
     const narrowed = `{ language: ${language}, out: gen, client: { procedures: { include: [Alpha/*] } } }`;
     const other = { typescript: 'other_pb.ts', csharp: 'Other.cs', rust: 'messages/other.rs' };
+    const { own, messages } = LEFT[language];
+    const { stale } = planOf(configOf([narrowed], ['clean: true']), checked);
 
-    expect(namesOf(planOf(configOf([narrowed]), checked).left)).toEqual(LEFT[language]);
+    // * a message file under these headers may be the project's own, so none is named without clean
+    expect(namesOf(planOf(configOf([narrowed]), checked).left)).toEqual(own);
+    expect(namesOf(stale).toSorted()).toEqual([...own, ...messages, other[language]].toSorted());
     expect(
-      namesOf(planOf(configOf([narrowed], ['clean: true']), checked).stale).toSorted()
-    ).toEqual([...LEFT[language], other[language]].toSorted());
+      stale.every(({ path: file, source }) => {
+        return source.endsWith(/other/iu.test(file) ? 'other.proto' : 'beta.proto');
+      })
+    ).toBe(true);
   });
 }

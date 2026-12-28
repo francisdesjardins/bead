@@ -29,7 +29,7 @@ import {
 } from '@bufbuild/protobuf/wkt';
 
 import { InputError } from './diagnostics.ts';
-import { WELL_KNOWN } from './file-descriptors.ts';
+import { messageRootsOf, WELL_KNOWN } from './file-descriptors.ts';
 import { enumNamed } from './front-end/blueprint-of.ts';
 import { serviceOptionsOf } from './front-end/options.ts';
 import type { IBlueprint } from './model/blueprint.ts';
@@ -37,6 +37,14 @@ import { bindingsOf } from './model/service.ts';
 import { BEADC_FILES } from './roots.ts';
 import { lowerFirst } from './targets/names.ts';
 import { temporaryFolderOf } from './work-area.ts';
+
+// types
+
+/** What an output writes its messages from. */
+export interface ISelectedMessages {
+  readonly set: Uint8Array;
+  readonly files: ReadonlySet<string>;
+}
 
 // helpers
 
@@ -230,24 +238,40 @@ const rootsOf = (
 // definition
 
 /**
- * The descriptor set and message files of the procedures this output writes; none where a type they
- * reach holds an `Any`, whose payload may be any message of the contract.
+ * The descriptor set and message files of the procedures this output writes. Where a type they reach
+ * holds an `Any`, whose payload may be any message of the contract, its whole message files join them.
  */
-export const selectedMessagesOf = (
-  set: Uint8Array,
-  blueprint: IBlueprint
-): { readonly set: Uint8Array; readonly files: ReadonlySet<string> } | undefined => {
+export const selectedMessagesOf = (set: Uint8Array, blueprint: IBlueprint): ISelectedMessages => {
   const original = fromBinary(FileDescriptorSetSchema, set);
   const registry = createFileRegistry(original);
   const types = rootsOf(blueprint, registry);
   const filtered = reachedOf(set, { types, registry });
+  const bindings = new Set(
+    [...types].flatMap((name) => {
+      const message = registry.getMessage(name);
+      return message === undefined ? [] : [message.file.name];
+    })
+  );
+  const reached = filtered
+    .filter((file) => {
+      return (
+        (!BEADC_FILES.has(file.name) || bindings.has(file.name)) &&
+        !file.name.startsWith(WELL_KNOWN) &&
+        (file.messageType.length > 0 || file.enumType.length > 0 || file.extension.length > 0)
+      );
+    })
+    .map(({ name }) => {
+      return name;
+    });
 
   if (
     filtered.some(({ name }) => {
       return name === ANY_FILE;
     })
   ) {
-    return undefined;
+    // ! the filter alone reaches an extension in a file nothing imports: without its files, a type an
+    // output has would go when a procedure that reaches an Any joins its selection
+    return { set, files: new Set([...messageRootsOf(blueprint), ...reached]) };
   }
 
   const files = new Map(
@@ -282,26 +306,9 @@ export const selectedMessagesOf = (
       return file === undefined ? [] : [file];
     }),
   });
-  const bindings = new Set(
-    [...types].flatMap((name) => {
-      const message = registry.getMessage(name);
-      return message === undefined ? [] : [message.file.name];
-    })
-  );
-  const generated = filtered.filter((file) => {
-    return (
-      (!BEADC_FILES.has(file.name) || bindings.has(file.name)) &&
-      !file.name.startsWith(WELL_KNOWN) &&
-      (file.messageType.length > 0 || file.enumType.length > 0 || file.extension.length > 0)
-    );
-  });
 
   return {
     set: toBinary(FileDescriptorSetSchema, descriptors),
-    files: new Set(
-      generated.map(({ name }) => {
-        return name;
-      })
-    ),
+    files: new Set(reached),
   };
 };
