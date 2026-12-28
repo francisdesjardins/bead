@@ -32,7 +32,7 @@ import {
   serverVariablesOf,
 } from './environment.ts';
 import type { IPlannedService, IProject } from './init.ts';
-import { holds, sidesOf } from './sides.ts';
+import { holds, isWritten, leavesOf, sidesOf } from './sides.ts';
 import { BEAD_GIT, RUST_VERSIONS } from './versions.ts';
 
 // constants
@@ -96,15 +96,12 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
         ]
       : [`// TODO: answer ${procedure.procedureName}`];
   };
-  const isOwnEcho = (procedure: IProcedureEntry): boolean => {
-    return project.own && procedure.procedureName === 'echo';
-  };
   // a resolver's closure in the record of a file, its first line its own: init's own echo answered,
   // every other failing its call
   const closureOf = (procedure: IProcedureEntry, sent: string): string[] => {
     const indent = '        ';
 
-    if (isOwnEcho(procedure)) {
+    if (isWritten(project, procedure)) {
       return [
         'Arc::new(|request, response| {',
         `${indent}    // * init's own contract: it answers its request's text`,
@@ -128,7 +125,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
     details: { readonly procedure: IProcedureEntry; readonly command: boolean }
   ): string => {
     const { procedure, command } = details;
-    const own = isOwnEcho(procedure);
+    const own = isWritten(project, procedure);
 
     return [
       `//! The resolver of ${service.name}'s ${command ? 'command ' : ''}\`${procedure.procedureName}\`.`,
@@ -203,15 +200,13 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
           return `"${feature}"`;
         })
         .join(', ')}] }`,
-      ...(project.proto
-        ? [
-            project.gateway
-              ? `bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "${BEAD_GIT}", tag = "${tag}", features = ["transcoding"] }`
-              : `bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "${BEAD_GIT}", tag = "${tag}" }`,
-            `buffa = { version = "${RUST_VERSIONS.buffa}", default-features = false, features = ["std"] }`,
-            `buffa-descriptor = { version = "${RUST_VERSIONS.buffa}", default-features = false, features = ["std", "reflect"] }`,
-          ]
-        : []),
+      '# what the generated code of a message names',
+      project.gateway
+        ? `bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "${BEAD_GIT}", tag = "${tag}", features = ["transcoding"] }`
+        : `bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "${BEAD_GIT}", tag = "${tag}" }`,
+      `buffa = { version = "${RUST_VERSIONS.buffa}", default-features = false, features = ["std"] }`,
+      `buffa-descriptor = { version = "${RUST_VERSIONS.buffa}", default-features = false, features = ["std", "reflect"] }`,
+      `buffa-types = { version = "${RUST_VERSIONS.buffa}", default-features = false, features = ["std", "reflect"] }`,
       `tokio = { version = "${RUST_VERSIONS.tokio}", features = ["macros", "rt-multi-thread", "signal"] }`,
       '',
     ].join('\n')
@@ -249,7 +244,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       about: [
         "//! The resolvers of each service this server answers, over the application's dependencies and what",
         '//! the service sends: `notify()`, and `to()`, `to_each()` and `to_others()`, which name the',
-        '//! connections it sends to. Each fails its call until it is written.',
+        '//! connections it sends to.',
       ],
       modules: [
         '//! The resolvers of each service this server answers, a module a service and a file a',
@@ -263,7 +258,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       given: 'Client',
       about: [
         "//! The resolvers of each command a server asks of this client, over the application's",
-        "//! dependencies and the service's client. Each fails its call until it is written.",
+        "//! dependencies and the service's client.",
       ],
       modules: [
         '//! The resolvers of each command a server asks of this client, a module a service and a file a',
@@ -302,15 +297,14 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
           return service.hooks.length > 0;
         });
       const failing = services.some((service) => {
-        return proceduresOf(service).some((procedure) => {
-          return !isOwnEcho(procedure);
-        });
+        return leavesOf(project, proceduresOf(service));
       });
 
       files.set(
         `src/${name}.rs`,
         [
-          ...about,
+          ...about.slice(0, -1),
+          `${about.at(-1) ?? ''}${failing ? ' Each fails its call until it is written.' : ''}`,
           '',
           'use std::sync::Arc;',
           '',
@@ -500,10 +494,9 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
               const name = snakeIdentifierOf(procedure.procedureName);
               // * init's own contract's Echo is sent the text `bead`, so its answer shows the text
               // crossed both ways; every other its request's default
-              const request =
-                project.own && procedure.procedureName === 'echo'
-                  ? 'String::from("bead")'
-                  : 'Default::default()';
+              const request = isWritten(project, procedure)
+                ? 'String::from("bead")'
+                : 'Default::default()';
 
               return [
                 '',

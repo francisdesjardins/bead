@@ -1,7 +1,9 @@
 // ── Versions ──────────────────────────────────────────────────────────────────
 
-// The dependencies a service init writes, each the least its choices need and each at the floor its
-// side states (decision 0058): the TypeScript side's `peerDependencies` and devDependency ranges,
+// The dependencies a service init writes (decision 0058): those its choices need, and those the
+// generated code of a message names, written from the start so that a project's first message
+// compiles. Each is at the floor its side states: the TypeScript side's `peerDependencies` and
+// devDependency ranges,
 // `protoc.json`'s Google.Protobuf, `protoc-gen-buffa.json`'s Buffa, and the Rust workspace's
 // `rust-version` and tokio's major. `tools/check-examples.mjs` holds each to its source, so this
 // module states plain data and imports nothing: the gate reads it as Node strips its types. Bead's
@@ -15,7 +17,7 @@ export const TYPESCRIPT_VERSIONS = Object.freeze({
   typescript: '^7.1.2',
   /** The side's devDependency `@types/node`. */
   nodeTypes: '^24.19.5',
-  /** The side's peer `@bufbuild/protobuf`, for a `proto` binding. */
+  /** The side's peer `@bufbuild/protobuf`, for a message and for the gateway. */
   protobuf: '^2.17.0',
   /** The side's peer `ws`, for a WebSocket server or client. */
   ws: '^8.23.4',
@@ -35,7 +37,7 @@ export const TYPESCRIPT_VERSIONS = Object.freeze({
 export const CSHARP_VERSIONS = Object.freeze({
   /** The target framework. */
   framework: 'net10.0',
-  /** `protoc.json`'s Google.Protobuf, for a `proto` binding. */
+  /** `protoc.json`'s Google.Protobuf, for a message. */
   googleProtobuf: '3.36.2',
 });
 
@@ -47,9 +49,12 @@ export const RUST_VERSIONS = Object.freeze({
   edition: '2024',
   /** tokio's major, the workspace's. */
   tokio: '1',
-  /** `protoc-gen-buffa.json`'s Buffa, for a `proto` binding: `buffa` and `buffa-descriptor`. */
+  /** `protoc-gen-buffa.json`'s Buffa, for a message: `buffa`, `buffa-descriptor` and `buffa-types`. */
   buffa: '=0.9.2',
 });
 
 /** Where Bead's Rust crates come from, by their release's git tag. */
 export const BEAD_GIT = 'https://github.com/francisdesjardins/bead';
+
+/** Where a release's archives are, each under its tag. */
+export const BEAD_RELEASES = 'https://github.com/francisdesjardins/bead/releases/download';

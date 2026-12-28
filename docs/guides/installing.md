@@ -1,8 +1,8 @@
 # Installing Bead
 
-Bead's libraries come from its GitHub releases. Nothing is on npm, NuGet or crates.io yet. You download
-the TypeScript tarball or the C# packages, or point Cargo at the release's Git tag, and your project
-pins that version. Everything else a library needs comes from its usual registry.
+Bead's libraries come from its GitHub releases. Nothing is on npm, NuGet or crates.io yet. You give npm
+the address of the release's tarball, download the C# packages, or point Cargo at the release's Git tag,
+and your project pins that version. Everything else a library needs comes from its usual registry.
 
 Pick a version on the [releases page](https://github.com/francisdesjardins/bead/releases) whose files
 include the libraries and `SHA256SUMS`, and put it in place of `X.Y.Z` below.
@@ -43,10 +43,35 @@ In PowerShell, `Get-FileHash <archive> -Algorithm SHA256` gives the sum to compa
 
 ## TypeScript
 
-You need Node 24.9 or later. From your application's folder, install the tarball you checked:
+You need Node 24.9 or later. npm 12 installs from an address only where your project allows it, so add
+this line to the `.npmrc` beside your `package.json`, or to the one at the root of an npm workspace:
+
+```ini
+allow-remote=root
+```
+
+Then install the release's tarball by its address, from your application's folder:
 
 ```sh
-npm install --save-exact ./bead-release-X.Y.Z/francisdesjardins-bead-X.Y.Z.tgz
+npm install https://github.com/francisdesjardins/bead/releases/download/vX.Y.Z/francisdesjardins-bead-X.Y.Z.tgz
+```
+
+Commit `.npmrc` and `package-lock.json`. The lock holds the tarball's sha512 as its `integrity`, and
+`npm ci` refuses any other file. An image that runs `npm ci` copies `.npmrc` with them.
+
+npm downloaded that tarball itself. To know that it is the one you checked above, compare the two. These
+lines print the same value, the checked file's then the lock's:
+
+```sh
+node -p "'sha512-' + crypto.createHash('sha512').update(fs.readFileSync('bead-release-X.Y.Z/francisdesjardins-bead-X.Y.Z.tgz')).digest('base64')"
+node -p "JSON.parse(fs.readFileSync('package-lock.json')).packages['node_modules/@francisdesjardins/bead'].integrity"
+```
+
+You can also install the file you checked, by its path, with no `.npmrc`. Every clone, CI job and image
+then needs that file at that path:
+
+```sh
+npm install ./bead-release-X.Y.Z/francisdesjardins-bead-X.Y.Z.tgz
 ```
 
 The package is `@francisdesjardins/bead`, and you import from its subpaths, such as
@@ -69,6 +94,20 @@ If your application is in TypeScript, also install `@types/node`, and `@types/ws
 
 The packages target .NET 10. Keep all the release's `.nupkg` files in one folder, because the libraries
 refer to each other at that version.
+
+NuGet restores from a feed or a folder, never from a file's address. Commit the `.nupkg` files your
+application restores, so a clone can build. The `.gitignore` that `dotnet new gitignore` writes leaves `*.nupkg` out: add
+`!bead-release-X.Y.Z/*.nupkg` at its end.
+
+Set `<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>` in your project, and commit the
+`packages.lock.json` it writes. It holds the sha512 of each package the first restore took, and a later one
+refuses any other. If your machine's NuGet folder already held a package of that version, that one was
+taken: compare, in base64, the sha512 of each file you checked with its `contentHash` in the lock.
+
+If your project keeps binaries out of git, as
+[NuGet's guidance](https://learn.microsoft.com/en-us/nuget/consume-packages/packages-and-source-control)
+has it, commit the lock alone and have your pipeline download the same files into the folder before it
+restores. The lock refuses any others.
 
 Save this as `nuget.config` in your application's folder. It takes every `FrancisDesjardins.Bead.*`
 package from the folder you checked, and everything else from nuget.org:
@@ -120,6 +159,7 @@ When a restore goes wrong, the code says why:
 | ------ | ---------------------------------------------------------------------------------------------------------------------- |
 | NU1101 | The package is not in the folder. It is never looked for on nuget.org.                                                 |
 | NU1102 | You asked for a version above the folder's.                                                                            |
+| NU1403 | A package is not the one your `packages.lock.json` holds.                                                              |
 | NU1603 | You asked for a version below the folder's and got the folder's. A warning, or an error under `TreatWarningsAsErrors`. |
 
 A package already in your machine's global packages folder is used from there, without a lookup.
@@ -140,6 +180,7 @@ Git URL and tag.
 
 The messages beadc generates also need `buffa` and `buffa-descriptor`, at the exact version that beadc's
 release generates for. [`examples/hello/rust/Cargo.toml`](../../examples/hello/rust/Cargo.toml) has both
-lines, with their features.
+lines, with their features. A message that uses one of protobuf's own types, `google.protobuf.Timestamp`
+say, needs `buffa-types` too, at that version and with the same features as `buffa-descriptor`.
 
 Commit your `Cargo.lock`. It pins the commit the tag resolved to.

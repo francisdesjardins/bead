@@ -29,6 +29,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `beadc init` writes a TypeScript project that takes Bead by its release's address: `npm install`
+  is the whole step, in a clone, a CI job or an image as well. The project's `.npmrc` holds
+  `allow-remote=root`, which npm 12 asks for. A project written before keeps its `file:` dependency
+  until you change it.
+- `beadc init` has a C# project commit the packages of `bead-release/`, so a clone builds without
+  downloading them again. `BEADC-TODO.md` downloads them by lines that are the same in bash and in
+  PowerShell. A project written before takes the line `bead-release/` out of its `.gitignore` first.
+- A C# project `beadc init` writes sets `RestorePackagesWithLockFile`: `packages.lock.json` holds
+  the sha512 of each package, and a later restore refuses any other. `BEADC-TODO.md` compares it
+  with the files you checked.
+- A project `beadc init` writes holds from the start the packages a first message needs, in the
+  three languages.
+- `BEADC-TODO.md` gives the steps that add a procedure, by the files the project's choices give, and
+  ends on the commands that run it. The files say that a resolver fails until it is written only
+  where one is left to write.
 - **Breaking:** the metrics take OpenTelemetry's names for RPC. The durations are
   `rpc_client_call_duration_seconds` and `rpc_server_call_duration_seconds`, labelled
   `rpc_system_name="bead"`, `rpc_method="1/echo"`, `error_type` and `rpc_status_code`, in the
@@ -149,6 +164,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The DevTools extension keeps a subscription's notifications in its one row of Calls after Clear, or
   when the panel opens after the page. Each notification took a row of its own, and the subscription
   read as a request still waiting.
+- A second `beadc init` tells a project of another release of Bead to move its library line.
+  `BEADC-TODO.md` gives the line the project's manifest holds and the one that replaces it, which
+  keeps what you wrote on it. Where the manifest gives Bead in a form init does not read, it gives
+  the line to match. It gave lines that left the older version in place, and in Rust a dependency
+  named twice.
+- The lines a second `beadc init` gives for a file you own have three lines of context on each side,
+  as `diff -u` does, and more above where another part of the file has the same. With one, several
+  places in `main` could match.
+- A Rust project `beadc init` writes names `buffa-types`, which a message with one of protobuf's own
+  types needs.
 - On the C# side, over MQTT 5 and AMQP 1.0, a server's start made as its broker closes the link no
   longer fails. Its names are asked at the next link.
 - On the C# side, a stop called once an MQTT 5 broker's CONNACK is read sends its DISCONNECT, so that
