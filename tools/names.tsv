@@ -583,6 +583,7 @@ ResolverCallback	-	-	ResolverCallback [function type]	alone
 ResolverFailure	ResolverFailure [choice]	-	-	alone
 ResolverOf	-	-	ResolverOf [record]	alone
 RETRY_DELAYS	RETRY_DELAYS [constant]	-	-	alone
+routeExpectations	routeExpectations [function]	-	-	own: Node answers Expect before a listener while Kestrel and hyper leave it to the handler (0026)
 routeOf	routeOf [function]	-	route_of [function]	same
 ROUTER_CLIENT_EVENTS	ROUTER_CLIENT_EVENTS [choice]	-	-	alone
 ROUTER_SERVER_EVENTS	ROUTER_SERVER_EVENTS [choice]	-	-	alone

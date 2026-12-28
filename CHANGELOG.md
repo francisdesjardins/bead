@@ -36,9 +36,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   an earlier beadc refuses as `FEATURE_UNKNOWN`. Its generated service file names contract 13.
 - An access refusal tells the hook name from the contract. beadc checks repeated admission rules
   with `ADMISSION_UNIQUE` and compares their order with `PROCEDURE_SAME_ADMISSION_ORDER`.
+- The TypeScript side exports `routeExpectations` from `./http-gateway`. Call it once on the
+  server that mounts the gateway to have the gateway judge `Expect` as on its own listener.
 
 ### Changed
 
+- **Breaking:** a WebSocket client refuses its connect before anything moves if a subprotocol
+  is not a token or two are alike in any ASCII case (spec 15.2, 15.15). The programmer's error
+  names none of the subprotocols.
+- **Breaking:** a connect over HTTP or WebSocket and a gateway caller refuse port 0, as a
+  broker's URL does (spec 15.15, transcoding 12.2). Give a custom `fetch` or handler a port in
+  the same range. In memory, 0 is still a port.
+- `beadc init` writes a TypeScript project that takes Bead by its release's address: `npm install`
+  is the whole step, in a clone, a CI job or an image as well. The project's `.npmrc` holds
+  `allow-remote=root`, which npm 12 asks for. A project written before keeps its `file:` dependency
+  until you change it.
+- `beadc init` has a C# project commit the packages of `bead-release/`, so a clone builds without
+  downloading them again. `BEADC-TODO.md` downloads them by lines that are the same in bash and in
+  PowerShell. A project written before takes the line `bead-release/` out of its `.gitignore` first.
+- A C# project `beadc init` writes sets `RestorePackagesWithLockFile`: `packages.lock.json` holds
+  the sha512 of each package, and a later restore refuses any other. `BEADC-TODO.md` compares it
+  with the files you checked.
+- A project `beadc init` writes holds from the start the packages a first message needs, in the
+  three languages.
+- `BEADC-TODO.md` gives the steps that add a procedure, by the files the project's choices give, and
+  ends on the commands that run it. The files say that a resolver fails until it is written only
+  where one is left to write.
 - **Breaking:** the metrics take OpenTelemetry's names for RPC. The durations are
   `rpc_client_call_duration_seconds` and `rpc_server_call_duration_seconds`, labelled
   `rpc_system_name="bead"`, `rpc_method="1/echo"`, `error_type` and `rpc_status_code`, in the
@@ -54,6 +77,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   else writes either `rpc_*` family into your exposition. DevTools 0.22 tells a page of an earlier
   release that it does not read its metrics; DevTools 0.21 shows a page of 0.22 one row with no name
   and false counts, so update the extension first.
+- **Breaking:** a `pathname` is written in RFC 3986's grammar: `[` as `%5B`, `]` as `%5D`, and a `%`
+  that opens no escape as `%25` (spec 15.40). An escape is kept as given. Over HTTP, a client of
+  0.21 and a server of 0.22 given such a `pathname` no longer meet, nor do a client of 0.22 and a
+  server of 0.21, so no order of upgrade avoids it. To cross, spell the escape yourself at both
+  ends, `bead%5Bpath%5D` or `bead%25`, which both releases take. On 0.21 that is another path than
+  `bead[path]`, so changing one end first breaks them too. With no stop, start a second server at
+  the new spelling, move the clients to it, stop the first, then upgrade in any order. An nginx
+  that rewrites the path, by `proxy_pass http://up/` or `rewrite … break`, hands the brackets on
+  raw, and a server of 0.22 answers that path 404, however it is spelled: name the path without
+  brackets, or use a `proxy_pass` with no URI. Over a WebSocket the two ends still meet, and a proxy
+  or a `connection` listener that compares the request's path sees the new spelling.
+- **Breaking:** an MQTT 5 broker reached over a WebSocket is sent one request target on every side,
+  written from its URL's text in RFC 3986's grammar (spec 15.26). On the C# and Rust sides `'` in a
+  query is now `%27`. On the C# side `[` and `]` are percent-encoded, `%41` is kept, where it was
+  sent as `A`, and a tab is removed, where it was sent as `%09`. On the Rust side the dot segments
+  are resolved, what the grammar leaves out is percent-encoded, and a URL holding a space or a
+  character past ASCII is taken, where its start failed. On the TypeScript side a `%` that opens no
+  escape is `%25`, and a `?` with nothing after it is kept. HiveMQ CE compares the whole target with
+  its listener's path, so `ws://broker/mqtt?`, which linked there from the TypeScript side, no
+  longer does: leave that `?` out. Compare the target with what your broker or its gateway signs or routes on.
+- **Breaking:** a gateway's caller writes the path of its base URL in RFC 3986's grammar on every
+  side (transcoding 12.2): `|`, `[`, `]` and a `%` that opens no escape are percent-encoded, and
+  every final slash is kept. On the C# side `%41` is kept, where it was sent as `A`, and a base that
+  ends in `//`, which it read as one slash, now calls `//api/…`, which a Bead gateway answers 404:
+  drop the second slash. On the Rust side `%2e` is resolved, and a
+  character past ASCII is percent-encoded.
 - **Breaking:** a call that opens a subscription, answered once its connection's session
   ended, gets its answer and then the failure `SESSION_REQUIRED` that ends the subscription
   (spec 13.6).
@@ -130,9 +179,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On the C# side, the HTTP transport and gateway send no 100 to an HTTP/2 request whose
+  `Content-Length` is 0, even while its stream stays open (spec 15.12).
 - The DevTools extension keeps a subscription's notifications in its one row of Calls after Clear, or
   when the panel opens after the page. Each notification took a row of its own, and the subscription
   read as a request still waiting.
+- A second `beadc init` tells a project of another release of Bead to move its library line.
+  `BEADC-TODO.md` gives the line the project's manifest holds and the one that replaces it, which
+  keeps what you wrote on it. Where the manifest gives Bead in a form init does not read, it gives
+  the line to match. It gave lines that left the older version in place, and in Rust a dependency
+  named twice.
+- The lines a second `beadc init` gives for a file you own have three lines of context on each side,
+  as `diff -u` does, and more above where another part of the file has the same. With one, several
+  places in `main` could match.
+- A Rust project `beadc init` writes names `buffa-types`, which a message with one of protobuf's own
+  types needs.
 - On the C# side, over MQTT 5 and AMQP 1.0, a server's start made as its broker closes the link no
   longer fails. Its names are asked at the next link.
 - On the C# side, a stop called once an MQTT 5 broker's CONNACK is read sends its DISCONNECT, so that

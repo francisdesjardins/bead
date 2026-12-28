@@ -41,7 +41,7 @@ export interface ITransportClientConnectOptions {
 export interface ITransportClientAddressOptions extends ITransportClientConnectOptions {
   /** The host to reach. */
   host: string;
-  /** The port to reach it on. */
+  /** The port to reach it on, a whole number from 1 to 65,535. */
   port: number;
 }
 
@@ -487,11 +487,15 @@ export interface IWebSocketTransportClientConnectOptions extends ITransportClien
   credential?: CredentialSource | undefined;
   /**
    * The path the server answers on, written as spec 15.40 writes it: the URL Standard's `pathname`
-   * setter, `|` as `%7C`; `/` by default. One whose written path holds `%00` is a
-   * {@link ConnectError} at its connect, before anything moves.
+   * setter, held to RFC 3986, an escape as given; `/` by default. One whose written path holds
+   * `%00` is a {@link ConnectError} at its connect, before anything moves.
    */
   pathname?: string | undefined;
-  /** The subprotocols offered in the handshake. */
+  /**
+   * The subprotocols offered in the handshake, in the given order. Each is a token and no two
+   * are alike in any ASCII case. An invalid list is a {@link ProgrammerError} at its connect,
+   * before anything moves (spec 15.2, 15.15).
+   */
   protocols?: string[] | undefined;
   /** `wss` rather than `ws`. */
   secured?: boolean | undefined;
@@ -622,8 +626,8 @@ export interface IFetchResponseLike {
 export interface IHTTPTransportClientConnectOptions extends ITransportClientAddressOptions {
   /**
    * The path the server answers on, written as spec 15.40 writes it: the URL Standard's `pathname`
-   * setter, `|` as `%7C`; `/bead` by default. One whose written path holds `%00` is a
-   * {@link ConnectError} at its connect, before anything moves.
+   * setter, held to RFC 3986, an escape as given; `/bead` by default. One whose written path holds
+   * `%00` is a {@link ConnectError} at its connect, before anything moves.
    */
   pathname?: string | undefined;
   /** `https` rather than `http`. */

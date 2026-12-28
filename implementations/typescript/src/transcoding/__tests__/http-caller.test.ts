@@ -126,6 +126,8 @@ test('refuses a URL whose host is no host name as it is built, as -a.example', (
 // transcoding 12.2 (RFC 3986 §3.2.3; the URL Standard's port)
 test('refuses a URL whose port is none, or whose IP literal is followed by no port, as it is built', () => {
   for (const url of [
+    'http://h:0/',
+    'http://h:00/',
     'http://127.0.0.1:65536',
     'http://127.0.0.1:65616',
     'http://127.0.0.1:99999/api',
@@ -887,11 +889,18 @@ test("takes the forms of a base URL that its platform's parser takes", () => {
   ).toEqual([]);
 });
 
-// docs/support.md
-test("writes a base URL's path as its platform's parser does", async () => {
+// transcoding 12.2; spec 15.40
+test("writes a base URL's path as spec 15.40 writes one, its final slashes kept", async () => {
+  const written = {
+    '/api%41|x/./b/': '/api%41%7Cx/b/',
+    '/a[b]%': '/a%5Bb%5D%25/',
+    '/a//': '/a//',
+    '/%2e%2E/c': '/c/',
+    '/é"{}': '/%C3%A9%22%7B%7D/',
+  };
   const called: string[] = [];
 
-  for (const path of ['/api%41|x/./b/', '/é/', '/"{}/']) {
+  for (const path of Object.keys(written)) {
     const client = new TranscodingHttpClient(`http://localhost${path}`, {
       fetch: (url) => {
         called.push(new URL(url as string).pathname);
@@ -905,11 +914,49 @@ test("writes a base URL's path as its platform's parser does", async () => {
     await client.json(null);
   }
 
-  expect(called).toEqual([
-    '/api%41|x/b/api/Transcoding/json',
-    '/%C3%A9/api/Transcoding/json',
-    '/%22%7B%7D/api/Transcoding/json',
-  ]);
+  expect(called).toEqual(
+    Object.values(written).map((path) => {
+      return `${path}api/Transcoding/json`;
+    })
+  );
+});
+
+// transcoding 12.2; RFC 3986 §5.2
+test('resolves a default route against its base as RFC 3986 does, and refuses one off its origin', async () => {
+  const generated = HTTP_ROUTES.find((route) => {
+    return route.procedure.procedure.procedureName === 'json';
+  });
+  const template = generated?.routes[0];
+
+  if (generated === undefined || template === undefined) {
+    throw new Error('json has a generated default route');
+  }
+
+  const called: string[] = [];
+  const calling = (reference: string): Promise<unknown> => {
+    const route = { ...generated, routes: [{ ...template, template: reference }] };
+    const caller = createHTTPCaller([route], 'http://localhost/api%41/', {
+      fetch: (url) => {
+        called.push(new URL(url as string).pathname);
+
+        return Promise.resolve(
+          new Response('null', { headers: { 'content-type': 'application/json' } })
+        );
+      },
+    });
+
+    return caller.call(route, null);
+  };
+
+  for (const taken of ['/a.B/C', '/../C', '//C', '/http://localhost/C']) {
+    await calling(taken);
+  }
+
+  for (const refused of ['///elsewhere.example/C', 'https://elsewhere.example/C']) {
+    await expect(calling(refused)).rejects.toThrow('an HTTP route stays on its gateway origin');
+  }
+
+  expect(called).toEqual(['/api%41/a.B/C', '/C', '/C', '/C']);
 });
 
 test('reads a leading stream BOM and media types without case', async () => {

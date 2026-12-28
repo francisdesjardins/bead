@@ -454,7 +454,7 @@ for _, detail in escaped_details:
 # ── A transport's path (section 15.40) ──────────────────────────────────────────────────────────
 
 # a transport's pathname and the path 15.40 writes of it, written once by the URL Standard's pathname setter,
-# Node's, then each `|` as %7C, and kept here
+# Node's, then each `[`, `]`, `|` and `%` that opens no escape percent-encoded, and kept here
 pathnames = [
     ('an empty pathname, written as the root', '', '/'),
     ('the root', '/', '/'),
@@ -469,8 +469,15 @@ pathnames = [
     ('the escape of a percent sign, kept as given and never decoded', 'bead%2520path', '/bead%2520path'),
     ('the escape of an unreserved letter, kept as given', 'bead%41path', '/bead%41path'),
     ('an escape in lower case, kept as given', 'bead%7epath', '/bead%7epath'),
-    ('a percent sign before no hex digits, kept as given', 'bead%zzpath', '/bead%zzpath'),
-    ('a final percent sign, kept as given', 'bead%', '/bead%'),
+    ('a percent sign before no hex digits, percent-encoded', 'bead%zzpath', '/bead%25zzpath'),
+    ('a final percent sign, percent-encoded', 'bead%', '/bead%25'),
+    ('a percent sign before one hex digit alone, percent-encoded', 'a%2', '/a%252'),
+    ('a percent sign before one hex digit and a letter past f, percent-encoded', 'a%fg', '/a%25fg'),
+    ('a percent sign before two full-width digits, percent-encoded, which are no hex digits', 'a%２５', '/a%25%EF%BC%92%EF%BC%95'),
+    ('a percent sign before a square bracket, each percent-encoded', 'a%[41', '/a%25%5B41'),
+    ('a percent sign before an escape, percent-encoded, the escape kept as given', 'a%%41', '/a%25%41'),
+    ('a percent sign whose second hex digit is past a slash, percent-encoded', 'a%2/5', '/a%252/5'),
+    ('a tab inside an escape, removed before the escape is read', 'a%\t41', '/a%41'),
     ('a quotation mark, percent-encoded', 'bead"path', '/bead%22path'),
     ('angle brackets, percent-encoded', 'bead<path>', '/bead%3Cpath%3E'),
     ('a grave accent, percent-encoded', 'bead`path', '/bead%60path'),
@@ -482,7 +489,8 @@ pathnames = [
     ('a vertical line as a whole segment, written %7C', 'a/|', '/a/%7C'),
     ('a letter and a vertical line, which a special URL reads as no drive letter, written %7C', 'C|/b', '/C%7C/b'),
     ('the escape of a vertical line, kept as given', 'bead%7cpath', '/bead%7cpath'),
-    ('square brackets, kept', 'bead[path]', '/bead[path]'),
+    ('square brackets, percent-encoded', 'bead[path]', '/bead%5Bpath%5D'),
+    ('the escapes of square brackets, kept as given', 'bead%5Bpath%5d', '/bead%5Bpath%5d'),
     ('a C0 control, percent-encoded', 'bead\x01path', '/bead%01path'),
     ('the last C0 control, percent-encoded in upper case', 'bead\x1fpath', '/bead%1Fpath'),
     ('DEL, percent-encoded', 'bead\x7fpath', '/bead%7Fpath'),
@@ -534,12 +542,70 @@ pathname_refusals = [
 # ! a written path holds %00 exactly where its pathname is refused
 assert not [given for _, given, path in pathnames if '%00' in path]
 
+# RFC 3986 §3.3's path and §3.4's query, what every written target holds and nothing else
+PCHAR = r"(?:[A-Za-z0-9\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})"
+WRITTEN_PATH = re.compile(rf'(?:/{PCHAR}*)+')
+WRITTEN_TARGET = re.compile(rf'(?:/{PCHAR}*)+(?:\?(?:{PCHAR}|[/?])*)?')
+
+assert all(WRITTEN_PATH.fullmatch(path) for _, _, path in pathnames)
+
+# ── The target of a broker's WebSocket (section 15.26) ──────────────────────────────────────────
+
+# a broker's URL and the target its link's upgrade asks
+broker_targets = [
+    ('a URL with no path, its target the root', 'ws://broker.test', '/'),
+    ('a path and a query, as they are', 'ws://broker.test/mqtt?token=x', '/mqtt?token=x'),
+    ('a path past an IPv6 address and its port', 'wss://[::1]:8443/mqtt?token=x', '/mqtt?token=x'),
+    ('two first slashes, the second kept as an empty segment', 'ws://broker.test//mqtt', '//mqtt'),
+    ('a query with no path before it, put after the root', 'ws://broker.test?token=x', '/?token=x'),
+    ('an empty query, its question mark kept', 'ws://broker.test/mqtt?', '/mqtt?'),
+    ('a fragment, left out, a question mark in it no query', 'ws://broker.test/mqtt#f?token=x', '/mqtt'),
+    ('a fragment that holds a number sign, left out from the first', 'ws://broker.test/mqtt#a#b', '/mqtt'),
+    ('a fragment past a query, left out', 'ws://broker.test/mqtt?token=x#f', '/mqtt?token=x'),
+    ('an empty query before a fragment, its question mark kept', 'ws://broker.test/mqtt?#f', '/mqtt?'),
+    ('square brackets and a vertical line, percent-encoded in a path and in a query', 'ws://broker.test/[a]|?[b]|', '/%5Ba%5D%7C?%5Bb%5D%7C'),
+    ('a circumflex accent, a grave accent and curly brackets, percent-encoded in a path and in a query', 'ws://broker.test/^`{}?^`{}', '/%5E%60%7B%7D?%5E%60%7B%7D'),
+    ('a quotation mark, angle brackets and a space, percent-encoded in a path and in a query', 'ws://broker.test/"< >?"< >', '/%22%3C%20%3E?%22%3C%20%3E'),
+    ('an apostrophe, kept in a path and percent-encoded in a query', "ws://broker.test/a'b?a'b", "/a'b?a%27b"),
+    ('the other sub-delimiters, a colon and a commercial at, kept', 'ws://broker.test/!$&()*+,;=:@?!$&()*+,;=:@', '/!$&()*+,;=:@?!$&()*+,;=:@'),
+    ('a slash and a question mark in a query, kept', 'ws://broker.test/mqtt?a/b?c', '/mqtt?a/b?c'),
+    ('a code point past ~, its UTF-8 octets percent-encoded in a path and in a query', 'ws://broker.test/é?😀', '/%C3%A9?%F0%9F%98%80'),
+    ('C0 controls and DEL, percent-encoded in a path and in a query', 'ws://broker.test/\x01a\x7f?\x1fb\x7f', '/%01a%7F?%1Fb%7F'),
+    ('escapes, kept as given in a path and in a query', 'ws://broker.test/a%2fb/%41?t=%7e%2D%41%2f%5b', '/a%2fb/%41?t=%7e%2D%41%2f%5b'),
+    ('percent signs that open no escape, percent-encoded in a path and in a query', 'ws://broker.test/a%zz/b%?t=%zz%', '/a%25zz/b%25?t=%25zz%25'),
+    ('a percent sign before one hex digit and one before two full-width digits, percent-encoded in a query', 'ws://broker.test/?a%2&b%２５', '/?a%252&b%25%EF%BC%92%EF%BC%95'),
+    ('a percent sign whose second hex digit is past the question mark, percent-encoded', 'ws://broker.test/a%2?5', '/a%252?5'),
+    ('dot segments, resolved in a path and kept in a query', 'ws://broker.test/a/../b/./c/%2e%2e/d?x=/../y', '/b/d?x=/../y'),
+    ('the escape of NUL, kept as given in a path and in a query', 'ws://broker.test/a%00b?%00', '/a%00b?%00'),
+    ('a NUL, percent-encoded in a path and in a query', 'ws://broker.test/a\x00b?a\x00b', '/a%00b?a%00b'),
+    ('tabs and line breaks, removed before an escape or a segment is read', 'ws://broker.test/a/.\t./%4\r1?%4\n1', '/%41?%41'),
+    ('the C0 controls and spaces at either end of its URL, set aside', ' \x01ws://broker.test/a?b \x1f', '/a?b'),
+]
+
+assert all(WRITTEN_TARGET.fullmatch(target) for _, _, target in broker_targets)
+
 
 # ── A connect's target (sections 13.4 and 15.15) ────────────────────────────────────────────────
 
 # the rows of docs/support.md a connect's target crosses
-PORT_ROW = 'A port outside 0 to 65,535, or not a whole number'
+PORT_ROW = 'A port outside 1 to 65,535, or not a whole number'
 IDNA_ROW = "A host's IDNA reading"
+
+subprotocol_lists = [
+    ('no subprotocol', [], True),
+    ('one token', ['echo'], True),
+    ('two tokens, in the order given', ['v2.echo', 'echo'], True),
+    ('a token of every mark a token holds', ["!#$%&'*+-.^_`|~"], True),
+    ('an empty subprotocol', [''], False),
+    ('a subprotocol that holds a space', ['a b'], False),
+    ('a subprotocol that holds a comma', ['a,b'], False),
+    ('a subprotocol that holds a slash', ['a/b'], False),
+    ('a subprotocol past ASCII', ['é'], False),
+    ('a subprotocol that holds a line break', ['a\r\nb'], False),
+    ('two equal subprotocols', ['a', 'a'], False),
+    ('two subprotocols that part on case alone', ['a', 'A'], False),
+    ('a list whose last subprotocol alone is no token', ['a', 'b c'], False),
+]
 
 # what the URL parser reads around a host, where the host parser refuses it: no host read holds one
 AROUND_A_HOST = '\t\n\r/?#\\@'
@@ -604,7 +670,7 @@ connect_targets = [
      'ｌｏｃａｌｈｏｓｔ', 8080, 'localhost', True, True),
     ('a label outside ASCII under .localhost, written in Punycode', ['13.4.1'], 'bücher.localhost', 8080,
      'xn--bcher-kva.localhost', True, True),
-    ('port 0, the lowest', ['15.15'], 'localhost', 0, 'localhost', True, True),
+    ('port 1, the lowest', ['15.15'], 'localhost', 1, 'localhost', True, True),
     ('port 65535, the highest', ['15.15'], 'localhost', 65535, 'localhost', True, True),
     ('an underscore that opens a label, kept', ['13.4.1'], '_a.localhost', 8080, '_a.localhost', True, True),
     ('a label of 63 octets, the longest', ['13.4.1'], 'a' * 63 + '.localhost', 8080, 'a' * 63 + '.localhost', True,
@@ -739,9 +805,10 @@ except UnicodeError:
 else:
     raise AssertionError('xn--ab--c decodes')
 
-# a connect's port outside 0 to 65,535 or no whole number, refused as its timeout is (15.15); the
+# a connect's port outside 1 to 65,535 or no whole number, refused as its timeout is (15.15); the
 # last, of a host refused too, refused for its port, which comes first
 connect_port_refusals = [
+    ('port 0', 'localhost', 0, []),
     ('a port under 0', 'localhost', -1, ['Rust']),
     ('a port past 65535', 'localhost', 65536, ['Rust']),
     ('a port that is no whole number', 'localhost', 1.5, ['C#', 'Rust']),
@@ -1591,8 +1658,9 @@ document = {
         "side is the side that reads: a failure says which side raised it.",
         "An escaped detail is what a side writes of a failure's detail into the message of the error that is that failure: record its failure, escaped its detail as section 7.7 writes it.",
         "A pathname is what an application gives a transport's client or its HTTP server, and path the path section 15.40 writes of it, which a client sends and a server answers at; a pathname refusal is one whose written path holds %00, which a client refuses at its connect and a server as it is built, in the words: the pathname \"<pathname escaped as section 7.7 escapes it>\" writes a path that holds %00, which no Bead server takes.",
+        "A broker target is the URL an application gives an MQTT 5 broker's adapter, and target the request target its link's upgrade asks over a WebSocket (section 15.26).",
         "A connect target is the host and the port an application gives a transport client over HTTP or over a WebSocket, read once as section 13.4 reads a host: read, the host as its URL writes it, an IPv6 one in brackets, which the client judges, connects, names and hands on; loopback, whether 13.4 judges it on the loopback without TLS; and localhostName, whether the client connects it by its localhost name, asking no resolver; and tlsServerName, the name the client sends under TLS and checks its server's certificate against, the domain read without its final dot, null for an IP address.",
-        "A connect target refusal is one a transport client refuses before anything of its connect moves, in section 15.15's order: refused host, a host the host parser fails on or reads outside a host name (section 13.4), a connect refusal in the words: the host given is no host name a client dials; refused port, a port outside 0 to 65,535 or no whole number, refused as its timeout is, in the words: a connect's port is a whole number from 0 to 65535, not <port>, the port written as the side writes a number.",
+        "A connect target refusal is one a transport client refuses before anything of its connect moves, in section 15.15's order: refused host, a host the host parser fails on or reads outside a host name (section 13.4), a connect refusal in the words: the host given is no host name a client dials; refused port, a port outside 1 to 65,535 or no whole number, refused as its timeout is, in the words: a connect's port is a whole number from 1 to 65535, not <port>, the port written as the side writes a number.",
         "An entry's differs names the rows of docs/support.md it crosses, each with the side it excuses: that side's player plays what its row states.",
         'clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.',
         "A JWT verdict gives a token, the keys, each a JWK with its issuer and its algorithm, the receiver's audience, or the set of them a relay that verifies holds, an array, any of which aud may name, and now, the wall clock's reading, which a test gives as W; then whether the token holds, with its session's identifier, its claims set and its end, in milliseconds since the epoch, or why it does not: the step of section 13.8 that refused it.",
@@ -1628,6 +1696,7 @@ document = {
                        for name, detail in escaped_details],
     'pathnames': [{'name': name, 'clauses': ['15.40'], 'pathname': pathname, 'path': path} for name, pathname, path in pathnames],
     'pathnameRefusals': [{'name': name, 'clauses': ['15.40'], 'pathname': pathname} for name, pathname in pathname_refusals],
+    'brokerTargets': [{'name': name, 'clauses': ['15.26'], 'url': url, 'target': target} for name, url, target in broker_targets],
     'connectTargets': [connect_target(*target) for target in connect_targets],
     'connectTargetRefusals': [
         *[{'name': name, 'clauses': ['13.4.1'], 'host': host, 'port': 8080, 'refused': 'host'}
@@ -1636,9 +1705,11 @@ document = {
            'differs': [{'row': IDNA_ROW, 'language': language}]}
           for name, host, language in idna_refusals],
         *[{'name': name, 'clauses': ['15.15'], 'host': host, 'port': port, 'refused': 'port',
-           'differs': [{'row': PORT_ROW, 'language': language} for language in languages]}
+           **({'differs': [{'row': PORT_ROW, 'language': language} for language in languages]} if languages else {})}
           for name, host, port, languages in connect_port_refusals],
     ],
+    'subprotocolLists': [{'name': name, 'clauses': ['15.2', '15.15'], 'protocols': protocols, 'taken': taken}
+                         for name, protocols, taken in subprotocol_lists],
     'jwtVerdicts': [{'name': name, 'clauses': [unit if isinstance(unit, str) else f'13.8.{unit}' for unit in units], 'token': token,
                      'keys': keys, 'audience': audience, 'now': instant(now), 'verdict': verdict}
                     for audience, verdicts in ((AUDIENCE, jwt_verdicts), (AUDIENCES, jwt_verdicts_against_a_set))

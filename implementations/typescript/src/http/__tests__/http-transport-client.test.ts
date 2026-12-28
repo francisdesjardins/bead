@@ -108,7 +108,7 @@ const CONNECT_TARGET_REFUSALS = VECTORS.connectTargetRefusals.filter(({ differs 
 /** The class and the words a connect target refusal of the vectors is refused with (spec 15.15). */
 const connectRefusalOf = ({ port, refused }: { port: number; refused: 'host' | 'port' }) => {
   return refused === 'port'
-    ? [ProgrammerError, `a connect's port is a whole number from 0 to 65535, not ${String(port)}`]
+    ? [ProgrammerError, `a connect's port is a whole number from 1 to 65535, not ${String(port)}`]
     : [ConnectError, NO_HOST];
 };
 
@@ -117,7 +117,8 @@ const PATHS_WRITTEN = [
   ['bead path ', '/bead%20path%20'],
   ['bead%41path', '/bead%41path'],
   ['bead|path', '/bead%7Cpath'],
-  ['bead%zzpath', '/bead%zzpath'],
+  ['bead%zzpath', '/bead%25zzpath'],
+  ['bead[path]%', '/bead%5Bpath%5D%25'],
   ['//bead', '//bead'],
   ['beadé"path', '/bead%C3%A9%22path'],
   ['a/../bead\\x', '/bead/x'],
@@ -333,6 +334,8 @@ test('connects to a server given the same pathname, however it is written', asyn
     '/bead path ',
     'bead%41path',
     'bead|path',
+    'bead[path]%',
+    'bead%zz',
     'a/../bead',
     'bead?x',
     '//bead',
@@ -4410,7 +4413,7 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
       // its port before its host
       [
         { host: 'x y', port: 65_536 },
-        "a connect's port is a whole number from 0 to 65535, not 65536",
+        "a connect's port is a whole number from 1 to 65535, not 65536",
       ],
       // its host before its path
       [{ host: 'x y', pathname: 'bead%00path', port: 8_080 }, NO_HOST],
@@ -4557,6 +4560,49 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
 
       expect(versions.slice(0, 1)).toEqual(['POST 2.0']);
       expect(new Set(versions)).toEqual(new Set(['POST 2.0', 'DELETE 2.0']));
+    } finally {
+      server.close();
+    }
+  });
+
+  // spec 15.40; RFC 9113 §8.3.1
+  test('sends the path its pathname writes over HTTP/2, in its POST and its DELETE', async () => {
+    const asked: string[] = [];
+    const server = createSecureServer(
+      { cert: PKI.server, key: PKI.serverKey },
+      (request, response) => {
+        const isConnect = request.headers[CONNECTION_TOKEN_HEADER] === undefined;
+
+        asked.push(`${request.method} ${request.httpVersion} ${request.url}`);
+        request.resume();
+        response.writeHead(
+          isConnect ? 201 : 204,
+          isConnect ? { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) } : {}
+        );
+        response.end();
+      }
+    );
+
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+
+    try {
+      for (const [pathname, path] of PATHS_WRITTEN) {
+        const client = createHTTPTransportClient({
+          isListening: false,
+          tls: { authorities: PKI.root },
+        });
+
+        asked.length = 0;
+        await client.connect({
+          host,
+          pathname,
+          port: (server.address() as AddressInfo).port,
+          secured: true,
+        });
+        await client[Symbol.asyncDispose]();
+        expect(asked, JSON.stringify(pathname)).toEqual([`POST 2.0 ${path}`, `DELETE 2.0 ${path}`]);
+      }
     } finally {
       server.close();
     }

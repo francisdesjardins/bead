@@ -1473,6 +1473,8 @@ async fn refuses_a_url_whose_host_is_no_host_name_as_it_is_built_as_a_example() 
 async fn refuses_a_url_whose_port_is_none_or_whose_ip_literal_is_followed_by_no_port_as_it_is_built()
  {
     for url in [
+        "http://h:0/",
+        "http://h:00/",
         "http://127.0.0.1:65536",
         "http://127.0.0.1:65616",
         "http://127.0.0.1:99999/api",

@@ -228,6 +228,16 @@ fn is_key(text: &str) -> bool {
         })
 }
 
+/// Whether a client offers these tokens, each distinct in any ASCII case (spec 15.2).
+#[cfg(feature = "websocket")]
+pub(crate) fn is_offered_list(protocols: &[String]) -> bool {
+    let mut seen = std::collections::HashSet::with_capacity(protocols.len());
+
+    protocols
+        .iter()
+        .all(|protocol| is_token(protocol) && seen.insert(protocol.to_ascii_lowercase()))
+}
+
 // whether a list of subprotocols is of distinct tokens (RFC 6455 §4.1 item 10), none empty
 fn is_protocol_list(lines: &[&str]) -> bool {
     let elements = elements_of(lines);

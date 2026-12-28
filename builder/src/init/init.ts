@@ -61,7 +61,7 @@ import {
   type IWiredTransport,
   type TransportKind,
 } from '../model/selection.ts';
-import { bindsMessages, serviceModelOf } from '../model/service.ts';
+import { serviceModelOf } from '../model/service.ts';
 import { BEADC_FILES, HTTP_FOLDER, VALIDATE_FILE } from '../roots.ts';
 import { pascalOfSnake } from '../targets/names.ts';
 import { WRAPPERS, wrapperText } from '../wrappers.ts';
@@ -84,9 +84,11 @@ import {
   type Layout,
   recordText,
 } from './record.ts';
+import { manifestHeldOf } from './manifest.ts';
 import { REPORT_SINCE } from './reports.ts';
+import { leavesOf, sidesOf } from './sides.ts';
 import { stagingOf, sweepStaging } from './staging.ts';
-import { TODO_FILE, todoText } from './todo.ts';
+import { type IProcedurePlaces, TODO_FILE, todoText } from './todo.ts';
 
 // types
 
@@ -159,8 +161,6 @@ export interface IProject {
   readonly gateway: boolean;
   /** Whether the contract is init's own, whose `echo` is written whole. */
   readonly own: boolean;
-  /** Whether a message of the contract is a protobuf message. */
-  readonly proto: boolean;
   /** A message's C# type, by its full name, qualified from `global::`. */
   readonly csharpTypeOf: (fullName: string) => string;
   /** A message's Rust path, by its full name, from the crate's root. */
@@ -197,6 +197,8 @@ const UTF8_BOM = [0xef, 0xbb, 0xbf] as const;
 
 const LANGUAGES: readonly string[] = Object.values(Language);
 const KINDS: readonly string[] = ['websocket', 'http', 'mqtt', 'amqp'];
+// the lines of context a run of a diff takes, those of POSIX `diff -u`
+const CONTEXT = 3;
 // the key a transport of a kind takes in beadc.yaml
 const KEYS: Readonly<Record<TransportKind, string>> = Object.freeze({
   websocket: 'webSocket',
@@ -235,7 +237,7 @@ const BUF = [
   '',
 ].join('\n');
 
-// the lines each kind of project owes git, each appended when absent
+// the lines each kind of project adds to files it may already hold, each appended when absent
 const CONTRACT_GIT: ReadonlyMap<string, readonly string[]> = new Map([
   ['.gitignore', ['.beadc/']],
   [
@@ -244,9 +246,20 @@ const CONTRACT_GIT: ReadonlyMap<string, readonly string[]> = new Map([
   ],
 ]);
 
+// the folder a C# service keeps its release's packages in
+const PACKAGES = 'bead-release/';
+
+// ! npm 12 installs an archive by its address only where the project allows it, and `root` allows
+// those package.json names, never a dependency's own
+const NPMRC = [
+  '# Bead comes by the address of its release, which npm 12 installs only where this line allows it',
+  'allow-remote=root',
+];
+
 const SERVICE_IGNORED: Readonly<Record<Language, readonly string[]>> = Object.freeze({
-  [Language.TYPESCRIPT]: ['node_modules/', 'bead-release/', '.beadc/', '.env', TODO_FILE],
-  [Language.CSHARP]: ['bin/', 'obj/', 'bead-release/', '.beadc/', '.env', TODO_FILE],
+  [Language.TYPESCRIPT]: ['node_modules/', '.beadc/', '.env', TODO_FILE],
+  // * the packages committed, which `dotnet new gitignore` leaves out by `*.nupkg`
+  [Language.CSHARP]: ['bin/', 'obj/', `!${PACKAGES}*.nupkg`, '.beadc/', '.env', TODO_FILE],
   [Language.RUST]: ['/target/', '.beadc/', '.env', TODO_FILE],
 });
 
@@ -279,6 +292,11 @@ const protoOf = (name: string): string => {
     `package ${name}.v1;`,
     '',
     'import "bead/options.proto";',
+    '',
+    // ! above the service, a blank line after it: a comment right above a declaration is its
+    // description (decision 0022), in the blueprint and in every language's generated code
+    '// To add a procedure, write it in the service below, with an id of its own, then generate its code:',
+    '// bash beadc.sh generate, or ./beadc.ps1 generate in PowerShell.',
     '',
     `// ${pascal}'s service: its procedures, each with its id, which a peer calls it by.`,
     `service ${pascal}Service {`,
@@ -316,6 +334,18 @@ const makeExecutable = (path: string): void => {
   }
 };
 
+// ! the mode a file is written with: .env its owner's alone, and one that is there its own, since an
+// .npmrc may hold a token
+const modeOf = (folder: string, path: string): { readonly mode: number } | undefined => {
+  const there = join(folder, ...path.split('/'));
+
+  return path === ENV_FILE
+    ? { mode: 0o600 }
+    : existsSync(there)
+      ? { mode: statSync(there).mode & 0o777 }
+      : undefined;
+};
+
 // the lines of `lines` that `text` does not hold yet
 const absentOf = (text: string, lines: readonly string[]): readonly string[] => {
   const held = new Set(
@@ -327,6 +357,11 @@ const absentOf = (text: string, lines: readonly string[]): readonly string[] => 
   return lines.filter((line) => {
     return !held.has(line);
   });
+};
+
+// whether the file at `path` holds `line`
+const holdsLine = (path: string, line: string): boolean => {
+  return existsSync(path) && absentOf(readFileSync(path, 'utf8'), [line]).length === 0;
 };
 
 // the kinds a side's flag gives, each once, in the order given
@@ -604,12 +639,14 @@ const mergedOf = (before: IChoices, given: IChoices): IChoices => {
   };
 };
 
-// what a second init's choices add to a file the first init wrote, as a unified diff's lines (POSIX
-// `diff -u`'s marks): each run of lines `after` adds to `before`, by their longest common
-// subsequence, `+` before each, after the line it follows; none where it adds none
+// what a second init's choices add to a file the first init wrote, as a unified diff's lines without its
+// headers (POSIX `diff -u`): each run of lines `after` adds to `before`, by their longest common
+// subsequence, `+` before each and `-` before each one they replace, among the lines around it; `...`
+// between two hunks; none where it adds none
 const linesAddedOf = (before: string, after: string): string[] => {
-  const was = before.split('\n');
-  const is = after.split('\n');
+  // * the last line's end opens no other
+  const was = before.replace(/\n$/u, '').split('\n');
+  const is = after.replace(/\n$/u, '').split('\n');
   // * the longest common subsequence's length of each pair of suffixes
   const common = Array.from({ length: was.length + 1 }, () => {
     return Array.from({ length: is.length + 1 }, () => {
@@ -628,39 +665,78 @@ const linesAddedOf = (before: string, after: string): string[] => {
     }
   }
 
-  const lines: string[] = [];
+  // * each line marked: ` ` kept, `-` replaced, `+` added
+  const marked: string[] = [];
   let one = 0;
   let other = 0;
-  let previous: string | undefined;
-  let adding = false;
 
-  while (other < is.length) {
-    const line = is[other] ?? '';
-
-    if (one < was.length && was[one] === line) {
-      previous = line;
-      adding = false;
+  while (one < was.length || other < is.length) {
+    if (one < was.length && other < is.length && was[one] === is[other]) {
+      marked.push(` ${was[one] ?? ''}`);
       one += 1;
       other += 1;
     } else if (
-      one < was.length &&
-      (common[one + 1]?.[other] ?? 0) >= (common[one]?.[other + 1] ?? 0)
+      other === is.length ||
+      (one < was.length && (common[one + 1]?.[other] ?? 0) >= (common[one]?.[other + 1] ?? 0))
     ) {
+      marked.push(`-${was[one] ?? ''}`);
       one += 1;
     } else {
-      // * a run's first line names the line it follows
-      if (!adding && previous !== undefined) {
-        lines.push(...(lines.length === 0 ? [] : ['...']), ` ${previous}`);
-      }
-
-      adding = true;
-      lines.push(`+${line}`);
+      marked.push(`+${is[other] ?? ''}`);
       other += 1;
     }
   }
 
-  return lines.filter((line, index) => {
-    return line !== '+' || index < lines.length - 1;
+  // ! one line of context places no run in main, whose `},` are many
+  const shown = marked.map((_, index) => {
+    return marked.slice(Math.max(0, index - CONTEXT), index + CONTEXT + 1).some((line) => {
+      return !line.startsWith(' ');
+    });
+  });
+
+  // ! two services alike have their three lines alike: a hunk takes the lines above it until it has one
+  // place, in the file as it was and as the hunks above it leave it
+  const sideOf = (lines: readonly string[], mark: string): string[] => {
+    return lines.flatMap((line) => {
+      return line.startsWith(mark) ? [] : [line.slice(1)];
+    });
+  };
+  const isPlaced = (start: number, end: number): boolean => {
+    const old = sideOf(marked.slice(start, end), '+');
+
+    return [
+      was,
+      [...sideOf(marked.slice(0, start), '-'), ...sideOf(marked.slice(start), '+')],
+    ].every((text) => {
+      return (
+        text.filter((_, at) => {
+          return old.every((line, index) => {
+            return text[at + index] === line;
+          });
+        }).length === 1
+      );
+    });
+  };
+
+  for (let end = marked.length; end > 0; end -= 1) {
+    let start = end;
+
+    while (
+      shown[end] !== true &&
+      start > 0 &&
+      (shown[start - 1] === true || (start < end && !isPlaced(start, end)))
+    ) {
+      start -= 1;
+      shown[start] = true;
+    }
+  }
+
+  return marked.flatMap((line, index) => {
+    const opens = shown[index] === true && shown[index - 1] === false;
+
+    return shown[index] === true
+      ? [...(opens && shown.indexOf(true) < index ? ['...'] : []), line]
+      : [];
   });
 };
 
@@ -703,6 +779,51 @@ const plannedOf = (details: {
       calling: client !== undefined,
     };
   });
+};
+
+// the files each language's resolvers and calls are written in
+const PLACES = Object.freeze({
+  [Language.TYPESCRIPT]: {
+    file: 'src/resolvers.ts',
+    folder: 'src/resolvers/<service>/',
+    index: 'src/resolvers/<service>.ts',
+    calls: 'src/calls.ts',
+  },
+  [Language.CSHARP]: {
+    file: 'Resolvers.cs',
+    folder: 'Resolvers/<Service>/',
+    index: 'Resolvers/<Service>ResolversOf.cs',
+    calls: 'Calls.cs',
+  },
+  [Language.RUST]: {
+    file: 'src/resolvers.rs',
+    folder: 'src/resolvers/<service>/',
+    index: 'src/resolvers/<service>.rs',
+    calls: 'src/calls.rs',
+  },
+});
+
+// where a new procedure's parts go, by the project's language, its layout and its sides
+const placesOf = (
+  project: IProject,
+  details: Pick<IProcedurePlaces, 'proto' | 'selected'> & { readonly language: Language }
+): IProcedurePlaces => {
+  const { language, ...given } = details;
+  const { served, calling } = sidesOf(project);
+  const { file, folder, index, calls } = PLACES[language];
+
+  return {
+    ...given,
+    ...(served.length === 0
+      ? {}
+      : {
+          resolver:
+            project.layout === 'file'
+              ? `\`${file}\``
+              : `a file of its own under \`${folder}\`, which \`${index}\` names`,
+        }),
+    ...(calling.length === 0 ? {} : { calls }),
+  };
 };
 
 // definition
@@ -822,7 +943,7 @@ export const initProject = async (
     }
   }
 
-  const gitLines = new Map(CONTRACT_GIT);
+  const ownedLines = new Map(CONTRACT_GIT);
 
   if (choices.language === undefined) {
     // * a contract alone: its beadc.yaml, no output
@@ -836,7 +957,7 @@ export const initProject = async (
       replaces: false,
     });
 
-    return commit(folder, { planned, kept, gitLines, notes, version, rename });
+    return commit(folder, { planned, kept, ownedLines, notes, version, rename });
   }
 
   // * a service: its contract read, its output planned, generate's files planned beside init's
@@ -997,7 +1118,6 @@ export const initProject = async (
         ...(chosen.client === undefined ? {} : { client: chosen.client }),
         gateway: chosen.gateway && chosen.server !== undefined,
         own,
-        proto: blueprint.services.some(bindsMessages),
         csharpTypeOf: (fullName) => {
           return csharpTypes.get(fullName) ?? fullName;
         },
@@ -1036,9 +1156,17 @@ export const initProject = async (
         return [];
       }
 
-      const lines = linesAddedOf(was, text);
+      const there = join(folder, ...path.split('/'));
+      // ! a manifest as the project has it: an earlier beadc's names another release of Bead, and
+      // may lack a dependency today's names from the start
+      const held = existsSync(there)
+        ? manifestHeldOf(was, { path, held: readFileSync(there, 'utf8'), after: text })
+        : { was, after: text, unread: [] };
+      const lines = linesAddedOf(held.was, held.after);
 
-      return lines.length === 0 ? [] : [{ path, lines }];
+      return lines.length === 0 && held.unread.length === 0
+        ? []
+        : [{ path, lines, unread: held.unread }];
     });
 
     for (const [path, text] of mine) {
@@ -1082,11 +1210,31 @@ export const initProject = async (
       }
     }
 
+    const npmrc = join(folder, '.npmrc');
+    const [, allowsRemote] =
+      language === 'typescript' && existsSync(npmrc)
+        ? (/^\s*allow-remote\s*=\s*(\S*)/mu.exec(readFileSync(npmrc, 'utf8')) ?? [])
+        : [];
     const todo = todoText({
       language,
       name,
       version,
-      proto: project.proto,
+      procedure: placesOf(project, {
+        language,
+        ...(own ? { proto: `proto/${name}/v1/${name}.proto` } : {}),
+        // ! a selector of a service whole takes each procedure the service gains
+        selected: merged.procedures.some((selector) => {
+          return !selector.endsWith('/*');
+        }),
+      }),
+      leaves: project.services.some((service) => {
+        return (
+          (service.serving && (service.hooks.length > 0 || leavesOf(project, service.resolved))) ||
+          leavesOf(project, service.commands)
+        );
+      }),
+      ignoresPackages: language === 'csharp' && holdsLine(join(folder, '.gitignore'), PACKAGES),
+      ...(allowsRemote === undefined ? {} : { allowsRemote }),
       ...(choices.contract === undefined
         ? {}
         : { contract: { path: choices.contract, version: contractVersion } }),
@@ -1104,26 +1252,32 @@ export const initProject = async (
     });
 
     planned.set(TODO_FILE, { text: todo, replaces: true });
-    gitLines.set('.gitignore', [
-      ...new Set([...(gitLines.get('.gitignore') ?? []), ...SERVICE_IGNORED[language]]),
+
+    // ! a project that says itself what npm may fetch keeps its own word
+    if (language === 'typescript' && allowsRemote === undefined) {
+      ownedLines.set('.npmrc', NPMRC);
+    }
+
+    ownedLines.set('.gitignore', [
+      ...new Set([...(ownedLines.get('.gitignore') ?? []), ...SERVICE_IGNORED[language]]),
     ]);
 
-    gitLines.set('.gitattributes', [
+    ownedLines.set('.gitattributes', [
       ...new Set([
-        ...(gitLines.get('.gitattributes') ?? []),
+        ...(ownedLines.get('.gitattributes') ?? []),
         `${out}/** text eol=lf linguist-generated=true`,
       ]),
     ]);
 
     if (brokerKindsOf(project).length > 0) {
-      gitLines.set('.gitattributes', [
-        ...(gitLines.get('.gitattributes') ?? []),
+      ownedLines.set('.gitattributes', [
+        ...(ownedLines.get('.gitattributes') ?? []),
         BROKER_SCRIPTS_ATTRIBUTES,
       ]);
     }
 
     return {
-      ...commit(folder, { planned, kept, gitLines, appends, notes, version, stage, rename }),
+      ...commit(folder, { planned, kept, ownedLines, appends, notes, version, stage, rename }),
       todo,
     };
   } finally {
@@ -1145,7 +1299,7 @@ const commit = (
   details: {
     readonly planned: Map<string, IPlanned>;
     readonly kept: readonly string[];
-    readonly gitLines: ReadonlyMap<string, readonly string[]>;
+    readonly ownedLines: ReadonlyMap<string, readonly string[]>;
     /** The files planned whole that only add lines to one there, `.env` among them. */
     readonly appends?: readonly string[];
     readonly notes: readonly string[];
@@ -1158,7 +1312,7 @@ const commit = (
   const { planned } = details;
   const appended: string[] = [...(details.appends ?? [])];
 
-  for (const [file, lines] of details.gitLines) {
+  for (const [file, lines] of details.ownedLines) {
     const path = join(folder, file);
     const before = existsSync(path) ? readFileSync(path, 'utf8') : '';
     const absent = absentOf(before, lines);
@@ -1193,11 +1347,7 @@ const commit = (
       const target = join(staged, ...path.split('/'));
 
       mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(
-        target,
-        planned.get(path)?.text ?? '',
-        path === ENV_FILE ? { mode: 0o600 } : undefined
-      );
+      writeFileSync(target, planned.get(path)?.text ?? '', modeOf(folder, path));
     }
 
     for (const path of order) {

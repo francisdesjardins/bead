@@ -34,15 +34,15 @@ import {
 } from './environment.ts';
 import type { IPlannedService, IProject } from './init.ts';
 import { REPORT_LINES } from './reports.ts';
-import { holds, sidesOf } from './sides.ts';
+import { holds, isWritten, leavesOf, sidesOf } from './sides.ts';
 import { CSHARP_VERSIONS } from './versions.ts';
 
 // constants
 
 const NUGET_CONFIG = `<?xml version="1.0" encoding="utf-8"?>
 <configuration>
-  <!-- Bead's packages from the release's, downloaded into bead-release/ and checked by its
-       SHA256SUMS; every other from nuget.org -->
+  <!-- Bead's packages from bead-release/, where this project keeps its release's; every other from
+       nuget.org -->
   <packageSources>
     <clear />
     <add key="bead-release" value="bead-release" />
@@ -150,9 +150,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
   // what the calls send a procedure: init's own contract's Echo the text `bead`, so its answer
   // shows the text crossed both ways; every other its request's default
   const requestOf = (procedure: IProcedureEntry): string => {
-    return project.own && procedure.procedureName === 'echo'
-      ? '"bead"'
-      : defaultOf(procedure.request);
+    return isWritten(project, procedure) ? '"bead"' : defaultOf(procedure.request);
   };
   const failureOf = (service: IPlannedService, procedure: IProcedureEntry): string => {
     return procedure.failures.length === 0
@@ -175,7 +173,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
   ): string[] => {
     const { indent } = details;
 
-    if (project.own && procedure.procedureName === 'echo') {
+    if (isWritten(project, procedure)) {
       return [
         '(request, response) =>',
         `${indent}{`,
@@ -243,6 +241,8 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       '    <Nullable>enable</Nullable>',
       '    <ImplicitUsings>enable</ImplicitUsings>',
       '    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>',
+      '    <!-- packages.lock.json holds the sha512 of each package taken: each later restore refuses any other -->',
+      '    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>',
       `    <RootNamespace>${root}</RootNamespace>`,
       '  </PropertyGroup>',
       '',
@@ -251,12 +251,9 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       ...packages.map((name) => {
         return `    <PackageReference Include="${name}" Version="${project.version}" />`;
       }),
-      ...(project.proto
-        ? [
-            `    <PackageReference Include="FrancisDesjardins.Bead.Protobuf" Version="${project.version}" />`,
-            `    <PackageReference Include="Google.Protobuf" Version="${CSHARP_VERSIONS.googleProtobuf}" />`,
-          ]
-        : []),
+      '    <!-- what the generated code of a message names -->',
+      `    <PackageReference Include="FrancisDesjardins.Bead.Protobuf" Version="${project.version}" />`,
+      `    <PackageReference Include="Google.Protobuf" Version="${CSHARP_VERSIONS.googleProtobuf}" />`,
       '  </ItemGroup>',
       '</Project>',
       '',
@@ -292,7 +289,6 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       about: [
         "// The resolvers of each service this server answers, over the application's dependencies and what",
         '// the service sends: Notify, and To, ToEach and ToOthers, which name the connections it sends to.',
-        '// Each fails its call until it is written.',
       ],
     },
     {
@@ -302,7 +298,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       given: 'Client',
       about: [
         "// The resolvers of each command a server asks of this client, over the application's dependencies",
-        "// and the service's client class. Each fails its call until it is written.",
+        "// and the service's client class.",
       ],
     },
   ] as const) {
@@ -330,6 +326,11 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
         `${name}.cs`,
         [
           ...about,
+          ...(services.some((service) => {
+            return leavesOf(project, proceduresOf(service));
+          })
+            ? ['// Each fails its call until it is written.']
+            : []),
           ...usings,
           `namespace ${root};`,
           ...services.flatMap((service) => {

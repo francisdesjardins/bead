@@ -30,22 +30,36 @@ namespace Bead.Transport.Http.Tests;
 /// </summary>
 public sealed partial class HttpTransportServerTests : IAsyncLifetime
 {
+    // a pathname, a target's path, and what its server answers there, as every side's twin plays it
+    private static readonly (string Pathname, string Target, int Status, string? Refusal)[] PathsAnswered =
+    [
+        ("/bead path", "/bead%20path", 201, null),
+        ("a/../bead", "/bead", 201, null),
+        ("bead|path", "/bead%7Cpath", 201, null),
+        ("bead|path", "/bead|path", 404, HttpRefusals.Path),
+        ("bead[path]", "/bead%5Bpath%5D", 201, null),
+        ("bead[path]", "/bead[path]", 404, HttpRefusals.Path),
+        ("bead[path]", "/bead%5bpath%5d", 404, HttpRefusals.Path),
+        ("bead%", "/bead%25", 201, null),
+        ("bead%", "/bead%", 404, HttpRefusals.Path),
+        ("bead%", "/bead%2525", 404, HttpRefusals.Path),
+        ("bead%zz", "/bead%zz", 404, HttpRefusals.Path),
+        ("/bead", "/b%65ad", 404, HttpRefusals.Path),
+        ("/bead%41path", "/bead%41path", 201, null),
+        ("/bead%41path", "/beadApath", 404, HttpRefusals.Path),
+        ("/bead%7cpath", "/bead%7cpath", 201, null),
+        ("/bead%7cpath", "/bead%7Cpath", 404, HttpRefusals.Path),
+        ("/a%2fb", "/a/b", 404, HttpRefusals.Path),
+        ("/b", "/a/%2e%2e/b", 404, HttpRefusals.Path),
+    ];
+
     // spec 15.40; RFC 3986 §6.2.1
     [Fact]
     public async Task Answers_at_the_path_its_pathname_writes_octet_for_octet()
     {
-        (string Pathname, string Target, int Status, string? Refusal)[] cases =
-        [
-            ("/bead path", "/bead%20path", 201, null),
-            ("a/../bead", "/bead", 201, null),
-            ("/bead%41path", "/bead%41path", 201, null),
-            ("/bead%41path", "/beadApath", 404, HttpRefusals.Path),
-            ("bead|path", "/bead%7Cpath", 201, null),
-            ("bead|path", "/bead|path", 404, HttpRefusals.Path),
-        ];
         var observed = new List<(string Pathname, string Target, int Status, string? Refusal)>();
 
-        foreach (var (pathname, target, _, _) in cases)
+        foreach (var (pathname, target, _, _) in PathsAnswered)
         {
             await Start(new HttpTransportServerOptions { Pathname = pathname });
             using var wire = await Wire.Open(_port);
@@ -57,7 +71,21 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
             observed.Add((pathname, target, head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader)));
         }
 
-        Assert.Equal(cases, observed);
+        Assert.Equal(PathsAnswered, observed);
+    }
+
+    // spec 15.40; RFC 3986 §6.2.1; RFC 9113 §8.3.1
+    [Fact]
+    public async Task Answers_over_HTTP_2_at_the_path_its_pathname_writes_octet_for_octet()
+    {
+        foreach (var (pathname, target, status, refusal) in PathsAnswered)
+        {
+            await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, Pathname = pathname });
+
+            var answered = await Http2Of((":path", target), (":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType));
+
+            Assert.Equal((pathname, target, new TlsAnswer(status, refusal, null)), (pathname, target, answered));
+        }
     }
 
     // spec 15.40, 7.7
@@ -5705,7 +5733,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
 
     // spec 15.12; RFC 9110 §10.1.1; docs/support.md, the platform row "A 100 over HTTP/2"
     [Fact]
-    public async Task Sends_100_over_HTTP_2_to_an_admitted_request_that_expects_it_in_any_case_before_its_body_comes_and_to_one_whose_content_length_is_0_until_its_stream_ends()
+    public async Task Sends_100_over_HTTP_2_to_an_admitted_request_that_expects_it_in_any_case_before_its_body_comes_and_none_to_one_whose_content_length_is_0()
     {
         // ! a bodyGracePeriod of 5 seconds given here, whatever the default: the 100 owed goes as the
         // body is awaited, at once, and no 408 comes before the client's own bound of 10 seconds
@@ -5719,7 +5747,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         {
             using var drew = await Fetch(http, Over(PostOf(SecureUrl, (null, null)), HttpVersion.Version20));
 
-            return HeaderOf(drew, HttpTransport.ConnectionTokenHeader)!;
+            return HeaderOf(drew, HttpTransport.ConnectionTokenHeader) ?? throw new InvalidOperationException("the connection drew a token");
         }
 
         // its body withheld, its stream left open: a 100 read, in any case of the expectation
@@ -5747,15 +5775,19 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
                 ((int)answered.StatusCode, Convert.ToHexString(await answered.Content.ReadAsByteArrayAsync(bound.Token))));
         }
 
-        // ! a content-length of 0, its stream open: Kestrel awaits the stream's end as a body, so a
-        // 100 goes first, where spec 15.12 says such a request declares no body and is sent none;
-        // its refusal comes once the stream ends
+        // a stream left open with a length of 0: silence until its end, then the refusal
         await using (var wire = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2)))
         {
-            var answer = await wire.AskOpen([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, await Drawn()), ("content-length", "0"), ("expect", "100-continue")]);
-            var ended = await wire.EndOpen();
+            await wire.Withhold([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, await Drawn()), ("content-length", "0"), ("expect", "100-continue")]);
+            var answer = wire.Next();
+            await Assert.ThrowsAsync<TimeoutException>(() =>
+            {
+                return answer.WaitAsync(TimeSpan.FromMilliseconds(1_500), Cancelled);
+            });
 
-            Assert.Equal((new TlsAnswer(100, null, null), new TlsAnswer(400, HttpRefusals.Malformed, null)), (answer, ended));
+            await wire.Send([], isLast: true);
+
+            Assert.Equal(new TlsAnswer(400, HttpRefusals.Malformed, null), await answer);
         }
 
         // its stream ended with its head: its refusal the first response, no 100 before it

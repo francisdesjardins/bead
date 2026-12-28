@@ -1,3 +1,4 @@
+import { connect as connectTcp } from 'node:net';
 import { once } from 'node:events';
 import { connect, type ConnectionOptions } from 'node:tls';
 import { expect } from '@playwright/test';
@@ -282,7 +283,8 @@ export const streamEndOf = (frames: readonly IRawFrame[], stream: number): IRawS
 };
 
 /**
- * A raw HTTP/2 session under TLS to the server on `port`, its dynamic table held at 0 octets: each
+ * A raw HTTP/2 session to the server on `port`, under TLS unless `cleartext` is set, its
+ * dynamic table held at 0 octets: each
  * frame it reads past the first HEADERS of a stream kept, so that a reset behind a whole answer is
  * seen, and a stream ended by the client alone when a request says so. Each stream's window is
  * `initialWindowSize`, the protocol's own 65,535 octets unless given, and neither a stream's nor the
@@ -290,15 +292,20 @@ export const streamEndOf = (frames: readonly IRawFrame[], stream: number): IRawS
  */
 export const rawSessionOverHTTP2 = async (
   port: number,
-  { initialWindowSize = 65_535 }: { initialWindowSize?: number } = {}
+  {
+    cleartext = false,
+    initialWindowSize = 65_535,
+  }: { cleartext?: boolean; initialWindowSize?: number } = {}
 ) => {
-  const socket = connectTestTLS({
-    ALPNProtocols: ['h2'],
-    ca: TLS_FIXTURE.cert,
-    host,
-    port,
-    servername: 'localhost',
-  });
+  const socket = cleartext
+    ? connectTcp({ host, port })
+    : connectTestTLS({
+        ALPNProtocols: ['h2'],
+        ca: TLS_FIXTURE.cert,
+        host,
+        port,
+        servername: 'localhost',
+      });
   const frames: IRawFrame[] = [];
   let read = Buffer.alloc(0);
 
@@ -344,7 +351,7 @@ export const rawSessionOverHTTP2 = async (
       }
     }
   });
-  await once(socket, 'secureConnect');
+  await once(socket, cleartext ? 'connect' : 'secureConnect');
   // its preface, then a SETTINGS whose SETTINGS_HEADER_TABLE_SIZE is 0, its
   // SETTINGS_INITIAL_WINDOW_SIZE beside it (RFC 9113 §6.5.2)
   const settings = Buffer.from([0x0, 0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x4, 0x0, 0x0, 0x0, 0x0]);
@@ -366,7 +373,7 @@ export const rawSessionOverHTTP2 = async (
     ) => {
       const head = [
         [':method', method],
-        [':scheme', 'https'],
+        [':scheme', cleartext ? 'http' : 'https'],
         [':authority', `${host}:${String(port)}`],
         [':path', path],
         ...fields,

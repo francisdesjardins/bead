@@ -1619,7 +1619,9 @@ crate::net::url_host
   fn is_host_name(read: &str) -> bool
   fn tls_server_name_of(read: &str) -> Option<&str>
 crate::net::url_path
+  fn written_path_of(text: &str) -> String
   fn pathname_of(pathname: &str) -> Option<String>
+  fn broker_target_of(url: &str) -> String
   fn pathname_refusal_of(pathname: &str) -> String
 crate::notifications
   struct PacingLimits #[non_exhaustive]

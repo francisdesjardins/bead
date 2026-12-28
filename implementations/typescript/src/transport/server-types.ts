@@ -938,7 +938,9 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
    * since one kept alone serves one loopback. A port drawn again listens again on the servers it
    * built, never calling it again. A server that listens to `checkContinue` or `checkExpectation`
    * itself answers `Expect` itself, the transport leaving it each event; otherwise the transport
-   * takes both, and hands each request to `listener` once. A request listener hands on the response
+   * takes both, and hands each request to `listener` once. An application that mounts a gateway on
+   * its own server calls `routeExpectations` from `./http-gateway` for the same behavior. A request
+   * listener hands on the response
    * it is given, the same object: the 100 owed is kept against it. A request the listener keeps for
    * a route of the application's own is handed on with its `Expect` as it came. A `100-continue`
    * alone gets its 100 as the route first reads the body, once, whether the read or the route's own
@@ -1048,8 +1050,9 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
   origins?: readonly string[] | undefined;
   /**
    * The path the server answers on, written as spec 15.40 writes it: the URL Standard's `pathname`
-   * setter, `|` as `%7C`; {@link PATHNAME} by default. A request at any other path is 404, and a
-   * `pathname` whose written path holds `%00` is a {@link ProgrammerError} as the server is built.
+   * setter, held to RFC 3986, an escape as given; {@link PATHNAME} by default. A request at any
+   * other path is 404, compared octet for octet, and a `pathname` whose written path holds `%00` is
+   * a {@link ProgrammerError} as the server is built.
    */
   pathname?: string | undefined;
   /**

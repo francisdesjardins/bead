@@ -192,8 +192,14 @@ A name is in lower snake case, 57 characters at most. Rust refuses `amqp`, which
 [support matrix](../docs/support.md) lists as ahead.
 
 The service is written for you to edit, but for the generated code, in `generated/`, or `src/generated/` in
-Rust. Read `BEADC-TODO.md` first, which git ignores. It says how to download and check Bead's libraries, which
-variables the service reads with their defaults, and which commands build and run it.
+Rust. Read `BEADC-TODO.md` first, which git ignores. It says where Bead's libraries come from and how to
+check them, which variables the service reads with their defaults, how to add a procedure, what to commit,
+and which commands build and run it.
+
+A TypeScript project takes Bead by its release's address, so `npm install` is enough. Its `.npmrc` holds
+`allow-remote=root`, which npm 12 asks for. A C# project restores Bead from `bead-release/`: you download
+the packages there once and commit them, with `packages.lock.json`, which holds each one's sha512. A Rust project takes the crates by their git tag. The packages a
+message needs are there from the start.
 
 The service runs before you write anything:
 
@@ -222,8 +228,9 @@ configuration under `broker/`, and `.env`, which git ignores, with passwords dra
 brokers with `docker compose up -d --wait`. After an edit of `.env`, add `--force-recreate`.
 
 Run `init` again to add a side, a transport, a gateway or a procedure. It adds only the new files, and
-`BEADC-TODO.md` gives the lines to add to the files you own, as a diff. The same choices again write
-nothing. A contrary name, language, layout or contract is refused, with each difference named.
+`BEADC-TODO.md` gives the lines to add to the files you own and those they replace, as a diff. The same
+choices again write nothing. A contrary name, language, layout or contract is refused, with each difference
+named.
 
 `init` plans every file before it writes any. It refuses to run if one of them is there already and is not
 beadc's own, and puts back what it replaced if a write fails.

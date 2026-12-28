@@ -27,7 +27,7 @@ internal sealed record ConnectTargetRefusal
         get
         {
             return IsPort
-                ? string.Create(CultureInfo.InvariantCulture, $"a connect's port is a whole number from 0 to 65535, not {Port}")
+                ? string.Create(CultureInfo.InvariantCulture, $"a connect's port is a whole number from 1 to 65535, not {Port}")
                 : "the host given is no host name a client dials";
         }
     }

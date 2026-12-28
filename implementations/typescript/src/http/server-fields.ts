@@ -350,12 +350,13 @@ const continueOnRead = (request: IReadableRequestLike, response: IExpectedRespon
 };
 
 /**
- * Takes a server's `checkContinue` and `checkExpectation` (spec 15.12), once per server, so that
- * no 100 goes before the transport or the gateway judged the request's head, and hands every
- * request on as any request: `isExpectationFailed` says which they answer 417. A request whose
- * `Expect` is `100-continue` alone and that declares a body is owed a 100, sent as its body is
- * first read, whoever reads it. An event that another listener of the application's own hears is
- * left to it.
+ * Routes `Expect` on a Node server that mounts a gateway (spec 15.12). Call it once before or
+ * after the server listens. Calling it again has no effect. Each route sends its 100 as the body
+ * is first read when a request declares a body and its sole expectation is `100-continue`.
+ * Other expectations reach the application's request listeners, which can answer them. Node
+ * otherwise answers them 417 itself. Over HTTP/1.1, a final response to a `100-continue` request
+ * whose body is left unread closes its connection, since the client may still send that body.
+ * An event with an application listener of its own stays with that listener.
  */
 export const routeExpectations = (instance: IHTTPServerLike): void => {
   // * its `on` overloads name none of the events taken here, which Node's servers emit all the same

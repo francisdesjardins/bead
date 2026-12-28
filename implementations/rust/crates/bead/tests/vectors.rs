@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use bead::internal::connect_target::connect_target_of;
 use bead::internal::url_host::tls_server_name_of;
-use bead::internal::url_path::{pathname_of, pathname_refusal_of};
+use bead::internal::url_path::{broker_target_of, pathname_of, pathname_refusal_of};
 use bead::internal::{
     JwtAgainst, JwtSessionIdentifier, JwtVerdict, LARGEST_PACKET_SIZE, LARGEST_REMAINING_LENGTH,
     MAXIMUM_DETAIL_BYTES, MqttPacket, MqttPublish, MqttPublishShapeOptions, MqttReading,
@@ -19,9 +19,9 @@ use bead::testing::instants;
 use bead::testing::is_excused;
 use bead::testing::parcels::{self, ParcelReading, ParcelRefusalVector, ParcelVector};
 use bead::testing::vectors::{
-    self, ConnectTargetRefusalVector, ConnectTargetVector, EnvelopeVector, EscapedDetailVector,
-    FailureRefusalVector, FailureVector, HeaderVector, PathnameRefusalVector, PathnameVector,
-    PrefixVector, ReadVector, RefusalVector,
+    self, BrokerTargetVector, ConnectTargetRefusalVector, ConnectTargetVector, EnvelopeVector,
+    EscapedDetailVector, FailureRefusalVector, FailureVector, HeaderVector, PathnameRefusalVector,
+    PathnameVector, PrefixVector, ReadVector, RefusalVector,
 };
 use bead::{Failure, FailureOrigin, FailureScope, JwtAlgorithm, JwtKey, RouterSide, json};
 use std::sync::Arc;
@@ -374,6 +374,25 @@ fn pathnames() -> Result<Vec<Trial>, String> {
         .collect())
 }
 
+fn broker_targets() -> Result<Vec<Trial>, String> {
+    let entries: Vec<BrokerTargetVector> = vectors::of("brokerTargets")?;
+
+    Ok(entries
+        .into_iter()
+        .map(|vector| {
+            Trial::test(
+                format!("writes the broker target of {}", vector.name),
+                move || {
+                    let target = broker_target_of(&vector.url);
+
+                    hold(target == vector.target, || format!("wrote {target:?}"))
+                },
+            )
+            .with_kind("brokerTargets")
+        })
+        .collect())
+}
+
 fn pathname_refusals() -> Result<Vec<Trial>, String> {
     let entries: Vec<PathnameRefusalVector> = vectors::of("pathnameRefusals")?;
 
@@ -456,23 +475,20 @@ fn connect_target_refusals() -> Result<Vec<Trial>, String> {
             Trial::test(
                 format!("refuses the connect target {}", vector.name),
                 move || {
-                    // * a u16 holds no port to refuse: each such entry is a row's
-                    hold(vector.refused == "host", || {
-                        format!("refused for its {}", vector.refused)
-                    })?;
-
                     let refused = connect_target_of(&vector.host, port_of(&vector.port)?);
-                    let Err(bead::TransportError::Connect(error)) = &refused else {
-                        return Err(format!("{refused:?}").into());
+                    let matches = match (vector.refused.as_str(), &refused) {
+                        ("host", Err(bead::TransportError::Connect(error))) => {
+                            error.message() == "the host given is no host name a client dials"
+                                && std::error::Error::source(error).is_none()
+                        }
+                        ("port", Err(bead::TransportError::Refused(error))) => {
+                            error.to_string()
+                                == "a connect's port is a whole number from 1 to 65535, not 0"
+                        }
+                        _ => false,
                     };
-
-                    // * the words name nothing of the host, and no reading of it is their cause
-                    hold(
-                        error.message() == "the host given is no host name a client dials",
-                        || format!("said {:?}", error.message()),
-                    )?;
-                    hold(std::error::Error::source(error).is_none(), || {
-                        "caused".to_owned()
+                    hold(matches, || {
+                        format!("refused for its {}: {refused:?}", vector.refused)
                     })
                 },
             )
@@ -1282,6 +1298,7 @@ fn main() -> ExitCode {
         escaped_details(),
         pathnames(),
         pathname_refusals(),
+        broker_targets(),
         connect_targets(),
         connect_target_refusals(),
         jwt_verdicts(),

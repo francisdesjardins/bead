@@ -26,10 +26,6 @@ use futures_util::stream::FuturesUnordered;
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 
-#[cfg(feature = "mqtt")]
-use crate::failures::errors::TransportError;
-#[cfg(feature = "mqtt")]
-use crate::net::connect_target::{ConnectTarget, connect_target_of};
 use crate::net::security::is_localhost_name;
 use crate::router::types::BoxFuture;
 use crate::runtime::clock::{Schedule, SharedClock};
@@ -151,20 +147,6 @@ async fn attempted(address: SocketAddr) -> io::Result<TcpStream> {
     socket.set_nodelay(true)?;
 
     Ok(socket)
-}
-
-/// The host a connect names, as the URL Standard's host parser reads it, an IPv6 one bracketed:
-/// what its URL writes, and what it resolves or connects to, bare.
-///
-/// # Errors
-///
-/// A [`crate::ConnectError`] for a host no host name holds, in words that name nothing of it.
-#[cfg(feature = "mqtt")]
-pub(crate) fn host_of(host: &str) -> Result<(String, String), TransportError> {
-    // the port carried and never judged, so any does: a broker's URL holds its own
-    let ConnectTarget { host, bare, .. } = connect_target_of(host, 0)?;
-
-    Ok((host, bare))
 }
 
 /// The loopback's addresses, which a localhost name connects to in this order: IPv4 first.

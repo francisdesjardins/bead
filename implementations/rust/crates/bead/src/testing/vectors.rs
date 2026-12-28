@@ -263,6 +263,20 @@ pub struct PathnameRefusalVector {
     pub pathname: String,
 }
 
+/// A broker's URL, and the request target it writes over a WebSocket (spec 15.26).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrokerTargetVector {
+    /// Its name.
+    pub name: String,
+    /// The units it checks.
+    pub clauses: Vec<String>,
+    /// The URL given.
+    pub url: String,
+    /// The request target it writes.
+    pub target: String,
+}
+
 /// A connect's host and port, and the target a transport client reads of them (spec 13.4).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -495,4 +509,13 @@ pub fn envelope_of(envelope: &VectorEnvelope) -> Result<Envelope, String> {
         EnvelopeHeader::Credit(header) => Envelope::Credit { header },
         EnvelopeHeader::Cancel(header) => Envelope::Cancel { header },
     })
+}
+
+/// A WebSocket connect's subprotocol list and whether the client offers it.
+#[cfg(all(test, feature = "websocket"))]
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct SubprotocolListVector {
+    pub(crate) name: String,
+    pub(crate) protocols: Vec<String>,
+    pub(crate) taken: bool,
 }

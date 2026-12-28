@@ -40,6 +40,7 @@ use crate::net::racing::{RacingOptions, Resolve};
 use crate::net::security::is_secure;
 use crate::net::tls::ClientTls;
 use crate::net::url_host::{is_host_name, url_host_of};
+use crate::net::url_path::written_path_of;
 use crate::router::types::BoxFuture;
 use crate::runtime::clock::{HyperTimer, SystemClock};
 use crate::runtime::platform::{self, Handle};
@@ -169,7 +170,7 @@ impl fmt::Debug for HttpCaller {
 }
 
 // whether what follows a host is its port, or nothing: a `:` alone is the scheme's port, and any
-// other text is a whole number of 0 to 65,535, its leading zeros aside (RFC 3986 §3.2.3)
+// other text is a whole number from 1 to 65,535, its leading zeros aside (RFC 3986 §3.2.3)
 fn is_port(after: &str) -> bool {
     let Some(digits) = after.strip_prefix(':') else {
         return after.is_empty();
@@ -177,7 +178,7 @@ fn is_port(after: &str) -> bool {
     let number = digits.trim_start_matches('0');
 
     digits.bytes().all(|byte| byte.is_ascii_digit())
-        && (number.is_empty() || number.parse::<u16>().is_ok())
+        && (digits.is_empty() || number.parse::<u16>().is_ok())
 }
 
 // an authority, its host read as the URL Standard's host parser reads it and its port as given:
@@ -219,13 +220,20 @@ fn base_of(url: &str) -> Option<(String, String, String)> {
     // on, `foo.123` among them, or reads outside a host name, `-a.example`, is refused as it is
     // built
     let authority = authority_of(authority)?;
+
+    // ! a URL that ends in a space or a C0 control is still refused: written, it would be taken as `%20`
+    if path.ends_with(|character: char| character <= ' ') {
+        return None;
+    }
+
+    let path = written_path_of(path);
     // ! the whole URL as http reads it: a host it holds, its characters a URI's
     let uri = Uri::try_from(format!("{scheme}://{authority}{path}")).ok()?;
 
     uri.host()?;
 
     let path = if path.ends_with('/') {
-        path.to_owned()
+        path
     } else {
         format!("{path}/")
     };

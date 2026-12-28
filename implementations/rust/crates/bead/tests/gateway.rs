@@ -4993,6 +4993,68 @@ async fn http2_session_watched(
     (session, ended)
 }
 
+// spec 15.12; RFC 9113 §8.1.1
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sends_no_100_over_http_2_to_a_request_whose_content_length_is_0_answers_it_once_its_stream_ends_and_makes_no_call_for_one_whose_octets_come()
+ {
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.tls = Some(bead::testing::tls::server_config().expect("the server's config"));
+            options.body_grace_period = Some(Duration::from_secs(5));
+        },
+        true,
+    ))
+    .await;
+    let port = fixture.port;
+    let drawn = drawn_by(&fixture);
+    let silence = Duration::from_millis(1_500);
+
+    for body in [Bytes::new(), Bytes::from_static(b"hello")] {
+        let session = http2_session(port).await;
+        let request = http::Request::builder()
+            .method("POST")
+            .uri(format!("https://{HOST}:{port}/api/Transcoding/raw"))
+            .header("content-type", "application/octet-stream")
+            .header("content-length", "0")
+            .header("expect", "100-continue")
+            .body(())
+            .expect("a request");
+        let mut ready = session.ready().await.expect("a ready session");
+        let (mut response, mut sending) = ready.send_request(request, false).expect("sent");
+        let is_empty = body.is_empty();
+
+        if is_empty {
+            let heard = poll_fn(|cx| response.poll_informational(cx));
+            assert!(
+                patience(silence, heard).await.is_err(),
+                "silence with the stream open"
+            );
+            assert_eq!(drawn.count.load(Ordering::SeqCst), 0);
+        }
+
+        sending.send_data(body, true).expect("the stream ends");
+        let answered = patience(PATIENCE, response)
+            .await
+            .expect("the stream settles");
+
+        if is_empty {
+            let response = answered.expect("an answer");
+            assert_eq!(response.status().as_u16(), 200);
+            assert_eq!(http2_body_of(response.into_body()).await, Vec::<u8>::new());
+        } else {
+            assert_eq!(
+                answered.expect_err("reset").reason(),
+                Some(h2::Reason::PROTOCOL_ERROR)
+            );
+            rest(silence).await;
+        }
+
+        assert_eq!(drawn.count.load(Ordering::SeqCst), 1);
+    }
+
+    fixture.dispose().await.expect("disposed");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resets_over_http_2_the_stream_of_a_request_whose_content_length_names_one_number_twice() {
     // * h2 keeps every line of one number, and the gateway resets the stream (spec 15.12) before

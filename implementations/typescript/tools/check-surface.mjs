@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ── The package's surface, pinned to its list, its options and tuples judged ─
 // Reads each entry of `package.json`'s `exports` through TypeScript 7's checker (its
-// `unstable/sync` API, at the version the lockfile pins) and holds four things (decisions 0047 and
+// `sync` API, at the version the lockfile pins) and holds four things (decisions 0047 and
 // 0006):
 //
 // - the surface: each entry's exports, then each declaration they name, with its members — a
@@ -52,10 +52,8 @@ const require = createRequire(join(ROOT, 'package.json'));
 const moduleOf = (specifier) => {
   return import(pathToFileURL(require.resolve(specifier)).href);
 };
-const { API, ElementFlags, SignatureKind, SymbolFlags } = await moduleOf(
-  'typescript-7/unstable/sync'
-);
-const is = await moduleOf('typescript-7/unstable/ast/is');
+const { API, ElementFlags, SignatureKind, SymbolFlags } = await moduleOf('typescript-7/sync');
+const is = await moduleOf('typescript-7/ast/is');
 
 // `typeToString`'s `NoTruncation`: a type printed whole, however long
 const NO_TRUNCATION = 1;
@@ -906,7 +904,7 @@ let summary;
 
 try {
   const project = client
-    .updateSnapshot({ openProjects: [join(ROOT, isCases ? CASES_PROJECT : 'tsconfig.json')] })
+    .createSnapshot({ openProjects: [join(ROOT, isCases ? CASES_PROJECT : 'tsconfig.json')] })
     .getProjects()[0];
   const entries = isCases ? [['cases', CASES]] : entriesOf();
   const walked = walk(project, { entries, isCases });

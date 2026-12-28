@@ -247,6 +247,10 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
   // server gives it or its own: what that application does with it from within one is taken in a
   // later turn (spec 9.0; decision 0045)
   const telling = options?.[TELLING] ?? createTelling();
+  // what a server's sessions give their router, absent from a router alone
+  const hasSessionEnded = options?.[HAS_SESSION_ENDED];
+  const cameIn = options?.[SESSION_CAME_IN];
+  const heldSessionOf = options?.[CONNECTION_SESSION_OF];
   const emitter = toldOf(createEmitter<RouterServerEventMap>(), telling);
   // what it counts its calls and notifications through, attached to the registry it was given
   const metrics = attachedTo(options?.metricsRegistry);
@@ -541,9 +545,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
         );
       },
       hasSessionEnded: (session) => {
-        return (
-          authentications.hasEnded(session) || options?.[HAS_SESSION_ENDED]?.(session) === true
-        );
+        return authentications.hasEnded(session) || hasSessionEnded?.(session) === true;
       },
       // an answer of a session that ended leaves no subscription: its failure goes right behind
       onAnsweredPastSession: ({ callId, connectionHandle }) => {
@@ -837,7 +839,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
 
     // a connection that speaks is open, even one opened before the router was built
     connections.set(connectionHandle, connectionHandle);
-    core.receive(message, connectionHandle, { sessionCameIn: options?.[SESSION_CAME_IN]?.() });
+    core.receive(message, connectionHandle, { sessionCameIn: cameIn?.() });
   };
 
   const onConnection = (
@@ -1007,7 +1009,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
           sessionOf:
             filter === undefined || subscription.identifier !== undefined
               ? undefined
-              : options?.[CONNECTION_SESSION_OF]?.(subscription.connectionHandle),
+              : heldSessionOf?.(subscription.connectionHandle),
           subscription,
         };
       })
