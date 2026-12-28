@@ -14,6 +14,9 @@ public sealed class BeadWiringOptions<TData>
     /// <summary>The server's options: its credentials, its limits, its registry and its timeouts among them. Its limits bound its router alone. Each socket transport's message, body, outbox and unsent bounds, the exchanges an HTTP connection may hold waiting, and the gateway's limits, body bound and unsent bound are that part's own options, which main sets beside them. HTTP carries no transfer, so over HTTP the router takes a request and sends an answer whole up to its chunk alone, 1 MiB by default. To carry more over HTTP, main raises the chunk to the envelope's bound and the window to twice the chunk, as the HTTP facade does, and sets every client of the wiring's other transports alike (spec 12.2). A clock given must be its transports'.</summary>
     public global::Bead.ServerOptions? Server { get; init; }
 
+    /// <summary>Hears each report of these parts once: <c>server</c>, <c>gateway</c>, <c>webSocket client</c>, <c>http client</c>, <c>mqtt client</c>, <c>mqttReport client</c>, <c>amqp client</c>, <c>mqtt client participant</c>, <c>amqp client participant</c>. Without it, a report no listener of its part's own hears is lost. It is called, never waited for, so an async one catches its own errors. Several threads may call it at once.</summary>
+    public global::System.Action<global::Bead.PartReport>? Report { get; init; }
+
     /// <summary>Each service, by its name.</summary>
     public required BeadWiringServices<TData> Services { get; init; }
 
@@ -525,6 +528,24 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
                 Station = amqpStationService,
             },
         };
+
+        if (options.Report is { } report)
+        {
+            global::Bead.Reporter.Attach(Server, report);
+            Gateway.Error += global::Bead.Reporter.Of("gateway", report);
+            webSocketClient.Router.Error += global::Bead.Reporter.Of("webSocket client", report);
+            webSocketClient.Transport.Error += global::Bead.Reporter.Of("webSocket client", report);
+            httpClient.Router.Error += global::Bead.Reporter.Of("http client", report);
+            httpClient.Transport.Error += global::Bead.Reporter.Of("http client", report);
+            mqttClient.Router.Error += global::Bead.Reporter.Of("mqtt client", report);
+            mqttClient.Transport.Error += global::Bead.Reporter.Of("mqtt client", report);
+            mqttReportClient.Router.Error += global::Bead.Reporter.Of("mqttReport client", report);
+            mqttReportClient.Transport.Error += global::Bead.Reporter.Of("mqttReport client", report);
+            amqpClient.Router.Error += global::Bead.Reporter.Of("amqp client", report);
+            amqpClient.Transport.Error += global::Bead.Reporter.Of("amqp client", report);
+            mqttClientParticipant.Error += global::Bead.Reporter.Of("mqtt client participant", report);
+            amqpClientParticipant.Error += global::Bead.Reporter.Of("amqp client participant", report);
+        }
     }
 
     /// <summary>The server, over its transports joined.</summary>
@@ -609,5 +630,5 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 file static class GeneratedCodeContract
 {
-    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion12;
+    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion14;
 }

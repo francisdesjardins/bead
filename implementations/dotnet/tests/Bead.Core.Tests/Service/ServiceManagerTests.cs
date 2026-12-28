@@ -128,13 +128,17 @@ public sealed partial class ServiceManagerTests
 
     // ! what a call made, a request answered, a notification sent and one heard allocate while
     // nobody listens, in bytes: the allocation gate's pin, which sees a field, a copy or a closure
-    // added to a step's path. Measured on .NET 10.0.12, the runtime of the SDK global.json names,
-    // x64, in the Debug build `dotnet test` makes, on Windows and on Linux alike. A runtime that
-    // moves them is pinned anew, by hand: run the gate, take the bytes its failure prints, and name
-    // the runtime, and why each step moved, in the commit. A call made holds the refusal its rules
-    // may judge it with, which its router's request carries (decision 0035); a request answered, the
-    // refusal its payload's codec may give, whose reason its answer carries (spec 17.2)
+    // added to a step's path. Debug and Release have their own pins, measured on .NET 10.0.12 x64,
+    // the runtime of the SDK global.json names. A runtime that moves them is pinned anew, by hand:
+    // run the gate in both configurations and name the runtime and why each step moves in the
+    // commit. A call made holds the refusal its rules may judge it with, which its router's request
+    // carries (decision 0035); a request answered, the refusal its payload's codec may give, whose
+    // reason its answer carries (spec 17.2).
+#if DEBUG
     private static readonly long[] AllocatedWhileNobodyListens = [1264, 992, 544, 672];
+#else
+    private static readonly long[] AllocatedWhileNobodyListens = [952, 696, 272, 480];
+#endif
 
     // helpers
 

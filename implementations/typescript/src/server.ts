@@ -49,6 +49,8 @@ import type {
   IServerTransportLike,
 } from './server-types';
 
+export { attachReporter, reporterOf } from './failures/reports';
+export type { IPartReport } from './failures/reports';
 export {
   CLIENT_FAILURES,
   createMetricsRegistry,

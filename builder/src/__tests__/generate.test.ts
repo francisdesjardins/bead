@@ -1645,7 +1645,7 @@ test('an output with wiring writes it beside the procedures served, and clean ta
   // * one call a set: the resolvers of the server's pick, the commands of the client's
   expect(wiring).toContain('shopService.on(shopResolvers);');
   expect(wiring).toContain('webSocketShop.on(webSocketShopCommands);');
-  expect(wiring).toContain('void GENERATED_CODE_SUPPORTS_VERSION_11;');
+  expect(wiring).toContain('void GENERATED_CODE_SUPPORTS_VERSION_14;');
   expect(findingsOf(folder)).toEqual([]);
 
   // * wiring taken off: its file is a run's no longer, and clean takes it out

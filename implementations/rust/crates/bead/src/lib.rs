@@ -100,6 +100,7 @@ pub use failures::errors::{
 };
 pub use failures::escaped::escaped_of;
 pub use failures::failure::{Failure, FailureOrigin, ProcedureAddress};
+pub use failures::reports::{PartReport, ReportListener, Reporter, attach_reporter, reporter_of};
 pub use failures::violations::{
     CLOSING_BYTES, Judged, ReadViolations, Violation, ViolationHolder, detail_bound_of,
     violations_detail_of, violations_of, words_of,
@@ -170,7 +171,7 @@ pub use server::{
 pub use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_5;
 pub use service::generated_code::{
     GENERATED_CODE_SUPPORTS_VERSION_8, GENERATED_CODE_SUPPORTS_VERSION_12,
-    GENERATED_CODE_SUPPORTS_VERSION_13,
+    GENERATED_CODE_SUPPORTS_VERSION_13, GENERATED_CODE_SUPPORTS_VERSION_14,
 };
 pub use service::identity::{DeclarationWay, Deprecation, IdentityRefusal, Procedure};
 pub use service::manager::{

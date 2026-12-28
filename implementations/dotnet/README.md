@@ -393,6 +393,10 @@ message.
 A log that puts the line in a quoted or a JSON field encodes it as it does any text, since a `"` in it is left as
 it is.
 
+`Reporter.Attach(server, report)` gives one function what a server's router and its transport report, a `PartReport`
+each: its `Line`, and the error, the connection or the refusal it comes from. `Reporter.Of("client", report)` is a
+listener of `Error` that gives it what a client's router or its transport reports.
+
 `hello.Notifications.CountDown.Register(payload, callback)` subscribes, and the registration's
 `Unregister()` takes the callback away. With a window of 1, as in the client above, the server sends the next
 notification once your callback's task has completed. Without one, callbacks start in order and can overlap.
@@ -492,6 +496,9 @@ When the link is lost, every connection of the participant closes, and the parti
 tries without end unless `Reconnect` bounds it, or stays down with `Reconnects = false`. When another link
 takes over its id, it stays down until you start it again. You can start a participant again after `Stop`, not
 after its dispose. Its adapter needs no dispose of its own.
+
+A server transport's `Error` also tells each report of its participant, after the transport's own dispose too.
+Declare what its handlers use, a log for instance, before the participant, so that `await using` closes it last.
 
 `MemoryBroker` is a whole broker in one process, for tests. `Fault` makes it hold, drop or repeat a message,
 and an adapter's `Lose` and `TakeOver` end its link.
