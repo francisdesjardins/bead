@@ -304,7 +304,7 @@ export const RULES = Object.freeze([
   },
   {
     why: "beadc init's projects, and the rows they are written by",
-    patterns: [...tool('check-init', 'init-rows'), 'tools/init-rows.json'],
+    patterns: [...tool('check-init', 'init-rows', 'release-address'), 'tools/init-rows.json'],
     areas: ['commits', 'init'],
   },
   {
