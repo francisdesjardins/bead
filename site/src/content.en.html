@@ -466,12 +466,12 @@
       <li><strong>The units</strong>: {{fact of="units"}} for the specification,
         {{fact of="unitsDebugging"}} for debugging and {{fact of="unitsTranscoding"}} for
         transcoding, each held by the sha256 fingerprint of its text.</li>
-      <li><strong>The vectors</strong>: {{fact of="vectors"}}, in {{fact of="vectorGroups"}}
-        groups. They hold the bytes of headers, envelopes and failures, and what a reader refuses
-        of them; a failure's detail as each side escapes it into its error's message; the path a
-        transport writes of a <code>pathname</code>, and each <code>pathname</code> it refuses;
-        the host a client connects to, as it reads it, and each host or port it refuses; a
-        JWT's verdicts and the credentials refused; a broker's parcels; the MQTT 5 PUBLISH and the
+      <li><strong>The vectors</strong>: {{fact of="vectors"}}, in {{fact of="vectorGroups"}} groups.
+        They hold the bytes of headers, envelopes and failures, and what a reader refuses of them; a
+        failure's detail as each side escapes it into its error's message; the path a transport
+        writes of a <code>pathname</code>, and each <code>pathname</code> it refuses; the
+        request target a broker's URL writes over WebSocket; the host a client connects to, as it
+        reads it, and each host or port it refuses; a JWT's verdicts and the credentials refused; a broker's parcels; the MQTT 5 PUBLISH and the
         AMQP 1.0 message that carry a parcel, counted to the byte; an MQTT 5 CONNECT's flags and
         properties; the first byte of each MQTT 5 packet a client reads or refuses; and the Reason
         Codes each MQTT 5 acknowledgement names.</li>
