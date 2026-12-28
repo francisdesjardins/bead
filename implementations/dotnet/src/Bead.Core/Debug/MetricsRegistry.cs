@@ -541,7 +541,6 @@ public sealed class MetricsRegistry
         // * held to the end, so that no other declaration is judged by one that is taken back
         lock (_gate)
         {
-            var around = _withdrawing;
             List<Action> withdrawing = [];
 
             _withdrawing = withdrawing;
@@ -549,7 +548,6 @@ public sealed class MetricsRegistry
             try
             {
                 declare();
-                around?.AddRange(withdrawing);
             }
             catch
             {
@@ -562,7 +560,7 @@ public sealed class MetricsRegistry
             }
             finally
             {
-                _withdrawing = around;
+                _withdrawing = null;
             }
         }
     }

@@ -1040,19 +1040,15 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     }
 
     /// <summary>
-    /// Runs <paramref name="register"/>, whose resolvers and requesters its router keeps together,
-    /// all or none. A router written by hand, which registers one at a time, keeps those before the
-    /// one it refuses.
+    /// Its router when it is Bead's own, which keeps the resolvers and the requesters of a service
+    /// together, all or none; none for one written by hand, which registers one at a time and keeps
+    /// those before the one it refuses.
     /// </summary>
-    internal void Together(Action register)
+    internal RouterServer? OwnRouter
     {
-        if (_router is RouterServer router)
+        get
         {
-            router.Together(register);
-        }
-        else
-        {
-            register();
+            return _router as RouterServer;
         }
     }
 

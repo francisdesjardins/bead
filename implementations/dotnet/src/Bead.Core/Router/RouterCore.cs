@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -73,9 +74,9 @@ internal sealed partial class RouterCore : IDisposable
     // the resolvers registered together, none otherwise; under the lock
     private Dictionary<ProcedureAddress, Registered>? _together;
 
-    // ! replaced whole, never changed: a request reads it without the lock, and meets all of the
-    // resolvers registered together or none
-    private volatile ResolverTable _resolvers = new([]);
+    // ! replaced whole as resolvers are registered together: a request reads it without the lock, and
+    // meets all of them or none. One registered alone goes in the table as it is
+    private volatile ResolverTable _resolvers = new();
 
     // the handler each request was routed to, by the very header dispatched
     private readonly ConditionalWeakTable<RequestHeader, IRequestHandler> _handlers = [];
@@ -1173,7 +1174,7 @@ internal sealed partial class RouterCore : IDisposable
     {
         var resolvers = _resolvers;
 
-        return resolvers.Services.Contains(serviceId) && resolvers.ByAddress.Keys.Where((address) =>
+        return resolvers.Services.ContainsKey(serviceId) && resolvers.ByAddress.Keys.Where((address) =>
         {
             return address.ServiceId == serviceId;
         }).OrderBy((address) =>
@@ -2009,7 +2010,7 @@ internal sealed partial class RouterCore : IDisposable
             }
             else
             {
-                _resolvers = _resolvers.With([registered]);
+                _resolvers.Add(registered);
             }
         }
     }
@@ -2017,14 +2018,14 @@ internal sealed partial class RouterCore : IDisposable
     /// <summary>
     /// Runs <paramref name="register"/>, whose resolvers and requesters this thread registers and
     /// declares are kept together: one that throws leaves none of them on the router, nor in its
-    /// registry. A resolver another thread registers waits for its end.
+    /// registry. A resolver another thread registers waits for its end. Nothing of the application's
+    /// runs in it, so none is run within another.
     /// </summary>
     internal void Together(Action register)
     {
         lock (_registering)
         {
-            var around = _together;
-            Dictionary<ProcedureAddress, Registered> together = around is null ? [] : new(around);
+            Dictionary<ProcedureAddress, Registered> together = [];
 
             _together = together;
 
@@ -2038,18 +2039,12 @@ internal sealed partial class RouterCore : IDisposable
                 {
                     register();
                 }
-            }
-            catch
-            {
-                _together = around;
 
-                throw;
+                _resolvers = _resolvers.With(together.Values);
             }
-
-            if (around is null)
+            finally
             {
                 _together = null;
-                _resolvers = _resolvers.With(together.Values);
             }
         }
     }
@@ -2059,7 +2054,7 @@ internal sealed partial class RouterCore : IDisposable
     {
         lock (_registering)
         {
-            _resolvers = _resolvers.With([new Registered(resolver, _metrics?.DeclareResolver(resolver.Procedure, false))]);
+            _resolvers.Add(new Registered(resolver, _metrics?.DeclareResolver(resolver.Procedure, false)));
         }
     }
 
@@ -2360,29 +2355,35 @@ internal sealed partial class RouterCore : IDisposable
     private sealed record Registered(IRequestResolver Resolver, ResolverSeries? Series);
 
     // the resolvers a router answers by, and the services they are of, the protocol's own aside
-    private sealed class ResolverTable(Dictionary<ProcedureAddress, Registered> resolvers)
+    private sealed class ResolverTable
     {
-        public IReadOnlyDictionary<ProcedureAddress, Registered> ByAddress { get; } = resolvers;
+        public ConcurrentDictionary<ProcedureAddress, Registered> ByAddress { get; } = new();
 
-        public HashSet<ushort> Services { get; } = [.. resolvers.Keys.Select((address) =>
+        public ConcurrentDictionary<ushort, bool> Services { get; } = new();
+
+        public void Add(Registered registered)
         {
-            return address.ServiceId;
-        }).Where((serviceId) =>
-        {
-            return serviceId != Authentication.ProtocolService;
-        })];
+            var address = registered.Resolver.Procedure.Address;
+
+            ByAddress[address] = registered;
+
+            if (address.ServiceId != Authentication.ProtocolService)
+            {
+                Services[address.ServiceId] = true;
+            }
+        }
 
         // this table and what is registered, in a table of their own
         public ResolverTable With(IReadOnlyCollection<Registered> registered)
         {
-            var all = new Dictionary<ProcedureAddress, Registered>(resolvers);
+            var all = new ResolverTable();
 
-            foreach (var one in registered)
+            foreach (var one in ByAddress.Values.Concat(registered))
             {
-                all[one.Resolver.Procedure.Address] = one;
+                all.Add(one);
             }
 
-            return new ResolverTable(all);
+            return all;
         }
     }
 

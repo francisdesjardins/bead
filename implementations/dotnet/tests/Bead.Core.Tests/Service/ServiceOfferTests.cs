@@ -32,6 +32,14 @@ public sealed class ServiceOfferTests
         return response.Answer(request.Payload);
     }
 
+    // one a call in a session is admitted to, so that its registration reads its server's admission
+    private static RequestProcedure<MeetingProcedures, string, string, NoFailure> InSession(int id, string name)
+    {
+        return new RequestProcedure<MeetingProcedures, string, string, NoFailure>(
+            At(id, name).Procedure,
+            new ProcedureBindings<string, string> { Admission = AdmissionRule.Session, Request = PayloadCodecs.Text, Result = PayloadCodecs.Text });
+    }
+
     // the server side of `answered`, each given its resolver, and of `others`, which are not
     private static ServiceServer<MeetingProcedures> ServiceOf(
         IReadOnlyList<RequestProcedure<MeetingProcedures, string, string, NoFailure>> answered,
@@ -249,10 +257,12 @@ public sealed class ServiceOfferTests
 
         foreach (var server in new[] { link.Server, other.Server })
         {
-            Assert.Throws<InvalidOperationException>(() =>
+            var refused = Assert.Throws<InvalidOperationException>(() =>
             {
                 service.Offer(server);
             });
+
+            Assert.Equal("a service is offered on one server, once", refused.Message);
         }
 
         Assert.Equal(ProtocolCode.ProcedureUnknown, await CodeOf(link, late));
@@ -315,9 +325,7 @@ public sealed class ServiceOfferTests
     public async Task A_resolver_given_as_its_service_is_being_offered_joins_the_offer(bool isRefused)
     {
         await using var link = await ServiceLink.Open();
-        var first = new RequestProcedure<MeetingProcedures, string, string, NoFailure>(
-            At(1, "first").Procedure,
-            new ProcedureBindings<string, string> { Admission = AdmissionRule.Session, Request = PayloadCodecs.Text, Result = PayloadCodecs.Text });
+        var first = InSession(1, "first");
         var (late, taken) = (At(2, "late"), At(3, "taken"));
         var service = ServiceOf([first], late, taken);
 
@@ -337,6 +345,147 @@ public sealed class ServiceOfferTests
         Assert.Equal(isRefused, RefusalOf(service, asked) is not null);
         Assert.True(isGiven);
         Assert.Equal(isRefused ? ProtocolCode.ProcedureUnknown : null, await CodeOf(link, late));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_offer_made_as_another_is_under_way_stands_whatever_the_other_s_end(bool isRefused)
+    {
+        var registry = new MetricsRegistry();
+        await using var link = await ServiceLink.Open(registry);
+        await using var elsewhere = await ServiceLink.Open(registry);
+        var (first, after) = (InSession(1, "first"), At(2, "after"));
+        var (mine, other) = (At(3, "mine"), At(4, "other"));
+        var service = ServiceOf([first, after]);
+
+        if (isRefused)
+        {
+            ServiceOf([after]).Offer(link.Server);
+        }
+
+        await using var asked = new AskedServer(link.Server, () =>
+        {
+            ServiceOf([mine]).Offer(link.Server);
+            ServiceOf([other]).Offer(elsewhere.Server);
+        });
+
+        Assert.Equal(isRefused, RefusalOf(service, asked) is not null);
+        Assert.Null(await CodeOf(link, mine));
+        Assert.Null(await CodeOf(elsewhere, other));
+        Assert.Equal(isRefused ? ProtocolCode.ProcedureUnknown : ProtocolCode.SessionRequired, await CodeOf(link, first));
+
+        // counted, on either server
+        foreach (var name in new[] { "9/mine", "9/other" })
+        {
+            Assert.Contains($"bead_server_call_started_total{{rpc_method=\"{name}\"}} 1", registry.Exposition().Text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task A_resolver_another_thread_gives_as_its_service_is_being_offered_joins_the_offer_which_may_wait_for_it()
+    {
+        await using var link = await ServiceLink.Open();
+        var (first, late) = (InSession(1, "first"), At(2, "late"));
+        var service = ServiceOf([first], late);
+        var isGiven = false;
+        await using var asked = new AskedServer(link.Server, () =>
+        {
+            isGiven = OnThread(() =>
+            {
+                service.On(late, Answered);
+
+                return true;
+            }).Wait(Patience, Cancelled);
+        });
+
+        service.Offer(asked);
+
+        Assert.True(isGiven);
+        Assert.Null(await CodeOf(link, late));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_router_written_by_hand_registers_with_no_lock_of_the_service_held(bool isOffered)
+    {
+        await using var link = await ServiceLink.Open();
+        var (first, late) = (At(1, "first"), At(2, "late"));
+        var service = ServiceOf([], first, late);
+        await using var server = new InterceptedServer(link.Server);
+        var isGiven = false;
+
+        // the resolver another thread gives as the first is registered, by the offer or after it
+        Action giving = () =>
+        {
+            server.Intercepted.Registering = null;
+            isGiven = OnThread(() =>
+            {
+                service.On(late, Answered);
+
+                return true;
+            }).Wait(Patience, Cancelled);
+        };
+
+        if (isOffered)
+        {
+            service.Offer(server);
+        }
+
+        server.Intercepted.Registering = giving;
+        service.On(first, Answered);
+
+        if (!isOffered)
+        {
+            service.Offer(server);
+        }
+
+        Assert.True(isGiven);
+        Assert.Null(await CodeOf(link, first));
+        Assert.Null(await CodeOf(link, late));
+    }
+
+    [Fact]
+    public async Task A_resolver_a_router_written_by_hand_refuses_after_the_offer_is_kept_by_neither()
+    {
+        await using var link = await ServiceLink.Open();
+        var late = At(1, "late");
+        var service = ServiceOf([], late);
+        await using var server = new InterceptedServer(link.Server);
+
+        service.Offer(server);
+        server.Intercepted.Registering = () =>
+        {
+            server.Intercepted.Registering = null;
+
+            throw new ArgumentException("no room", nameof(server));
+        };
+        Assert.Throws<ArgumentException>(() =>
+        {
+            service.On(late, Answered);
+        });
+        Assert.Equal([late.Procedure], service.ProceduresWithoutResolver());
+
+        service.On(late, Answered);
+        Assert.Null(await CodeOf(link, late));
+    }
+
+    [Fact]
+    public async Task A_server_is_asked_for_its_sessions_admission_by_a_service_that_asks_for_a_session_alone()
+    {
+        await using var link = await ServiceLink.Open();
+        var asked = 0;
+        await using var server = new AskedServer(link.Server, () =>
+        {
+            asked += 1;
+        });
+
+        ServiceOf([At(1, "open")]).Offer(server);
+        Assert.Equal(0, asked);
+
+        ServiceOf([InSession(2, "guarded")]).Offer(server);
+        Assert.Equal(1, asked);
     }
 
     [Fact]
