@@ -4,6 +4,7 @@ import {
   type IncomingHttpHeaders,
   ClientRequest,
   type IncomingMessage,
+  type Server,
   type ServerResponse,
 } from 'node:http';
 import {
@@ -266,6 +267,29 @@ const platformFramingOf = async ({
 };
 
 // definition
+
+// a server whose route answers at once, reads a part of its body and stops
+const createAbandoningServer = (): Server => {
+  return createServer((request, response) => {
+    response.end('taken');
+    request.once('data', () => {
+      request.pause();
+    });
+  });
+};
+
+// a request to that route, its body's last byte written once the route stopped reading
+const writeAbandoned = async (socket: Socket, read: { readonly text: string }): Promise<void> => {
+  socket.write(`POST /upload HTTP/1.1\r\nHost: ${host}\r\nContent-Length: 2\r\n\r\n`);
+  await expect
+    .poll(() => {
+      return statusesOf(read.text);
+    })
+    .toEqual(['200']);
+  socket.write('x');
+  await sleep(200);
+  socket.write('x');
+};
 
 test.describe('createHTTPTransportServer', () => {
   test.afterAll(async () => {
@@ -754,6 +778,71 @@ test.describe('createHTTPTransportServer', () => {
       // its socket is kept from its end, and closes in its turn
       expectIdleEnd(await closedAfter(socket));
       expect(statusesOf(read.text)).toEqual(['200']);
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  // spec 15.12
+  test("holds to keep-alive timeout a socket whose route of the application's own answered at once and stops reading its body, empty lines or none", async () => {
+    await using started = await startTransport({
+      createServer: createAbandoningServer,
+      headersTimeout: 3_000,
+      keepAliveTimeout: 3_000,
+    });
+
+    const [silent, spoken] = await Promise.all(
+      [false, true].map(async (isSpeaking) => {
+        const { read, socket } = await rawSocketOn(portOf(started.url));
+
+        try {
+          await writeAbandoned(socket, read);
+          const whole = performance.now();
+
+          if (isSpeaking) {
+            await sleep(1_000);
+            socket.write('\r\n');
+            await sleep(3_000);
+            socket.write('\r\n');
+          }
+
+          await closedAfter(socket, 12_000);
+          expect(statusesOf(read.text)).toEqual(['200']);
+
+          return performance.now() - whole;
+        } finally {
+          socket.destroy();
+        }
+      })
+    );
+
+    // Node's own time would take 8 s, from the last line where there is one
+    expect(silent).toBeGreaterThan(3_000);
+    expect(silent).toBeLessThan(6_500);
+    expect(spoken).toBeLessThan(10_500);
+  });
+
+  // spec 15.12
+  test("gives a head begun just behind a body its route of the application's own stopped reading its headers timeout", async () => {
+    await using started = await startTransport({
+      createServer: createAbandoningServer,
+      headersTimeout: 8_000,
+      keepAliveTimeout: 1_000,
+    });
+    const { read, socket } = await rawSocketOn(portOf(started.url));
+
+    try {
+      await writeAbandoned(socket, read);
+      await sleep(50);
+      socket.write('GET /next HTTP/1.1\r\n');
+      // past its keep-alive timeout, a check and a second more
+      await sleep(4_000);
+      socket.write(`Host: ${host}\r\n\r\n`);
+      await expect
+        .poll(() => {
+          return statusesOf(read.text);
+        })
+        .toEqual(['200', '200']);
     } finally {
       socket.destroy();
     }

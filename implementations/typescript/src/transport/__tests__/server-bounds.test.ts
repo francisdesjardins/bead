@@ -537,8 +537,8 @@ test.describe('boundKeptOf', () => {
       return request;
     });
 
-    // its body still comes: nothing times it but Node
-    expect(delaysOn(platform)).toEqual([]);
+    // its body still comes: nothing times it but Node, whose parser is asked each half second
+    expect(delaysOn(platform)).toEqual([500, 500]);
 
     for (const request of requests) {
       request.complete = true;
@@ -546,7 +546,7 @@ test.describe('boundKeptOf', () => {
     }
 
     requests[0]?.emit('end');
-    expect(delaysOn(platform)).toEqual([3_000]);
+    expect(delaysOn(platform)).toEqual([500, 3_000]);
 
     // a request behind it answered before the application read the end of that body
     answeredOn(server, later);
@@ -557,6 +557,54 @@ test.describe('boundKeptOf', () => {
     expect([reading.destroys, later.destroys]).toEqual([0, 0]);
     await platform.tickAsync(1);
     expect([reading.destroys, later.destroys]).toEqual([1, 1]);
+  });
+
+  test('times a socket answered early whose route reads no end of its body by the longer of its two times once that body is whole, and asks nothing of one that closed', async () => {
+    const platform = createTestClock();
+    const server = createBoundServer();
+    const options = { headersTimeout: 5_000, keepAliveTimeout: 2_000, platform };
+
+    boundHeadOf(server, options);
+    boundKeptOf(server, options);
+
+    const [abandoned, closed] = [createKeptSocket(), createKeptSocket()];
+
+    // its close was listened to as its first request came, ahead of its later answers'
+    answeredOn(server, closed);
+
+    const [request, cut] = [abandoned, closed].map((socket) => {
+      return {
+        request: Object.assign(new EventEmitter(), {
+          complete: false,
+          httpVersionMajor: 1,
+          socket,
+        }),
+        response: new EventEmitter(),
+      };
+    });
+
+    server.emit('request', request?.request, request?.response);
+    server.emit('request', cut?.request, cut?.response);
+    abandoned.timeout = server.keepAliveTimeout + server.keepAliveTimeoutBuffer;
+    request?.response.emit('close');
+    closed.emit('close');
+    cut?.response.emit('close');
+    expect(delaysOn(platform)).toEqual([500]);
+
+    await platform.tickAsync(500);
+    expect(delaysOn(platform)).toEqual([500]);
+    Object.assign(request?.request ?? {}, { complete: true });
+    // the body's last bytes, and a head's first ones maybe, which has 5 s then
+    abandoned.bytesRead += 1_000;
+    await platform.tickAsync(500);
+    expect(delaysOn(platform)).toEqual([6_000]);
+    // its end read later times nothing again
+    request?.request.emit('end');
+    expect(delaysOn(platform)).toEqual([6_000]);
+    await platform.tickAsync(5_999);
+    expect(abandoned.destroys).toBe(0);
+    await platform.tickAsync(1);
+    expect(abandoned.destroys).toBe(1);
   });
 
   test("follows an answer its server's request event does not tell, one told twice once, and none on a server it does not bind", async () => {

@@ -432,10 +432,15 @@ export const boundKeptOf = (
     return next;
   };
 
-  // times a socket from its answer's end, `bytesRead` what it had read with its request
+  // times a socket from its answer's end, `bytesRead` what it had read with its request, `silence`
+  // what it has for its next read
   const idle = (
     socket: IKeptSocketLike,
-    { bytesRead, current }: { readonly bytesRead: number; readonly current: IKeptSpan }
+    {
+      bytesRead,
+      current,
+      silence = keepAliveTimeout,
+    }: { readonly bytesRead: number; readonly current: IKeptSpan; readonly silence?: number }
   ): void => {
     // * Node times a socket once its last answer ended, none pipelined behind it; a body read to
     // its end after a later request is told times nothing
@@ -464,7 +469,7 @@ export const boundKeptOf = (
       socket.destroy();
     };
 
-    wait(keepAliveTimeout + CHECK_MILLISECONDS, () => {
+    wait(silence + CHECK_MILLISECONDS, () => {
       if (socket.bytesRead === bytesRead) {
         end();
       } else {
@@ -496,6 +501,28 @@ export const boundKeptOf = (
     let isWhole = false;
     let isOwed = false;
 
+    // ! a route that stops reading its body hears no `end`, so Node's parser is asked too, each half
+    // second to keep within 15.12's 2 seconds. A head begun since that body's end is not told from
+    // it: the socket has a head's time where that is the longer
+    const ask = (): void => {
+      if (kept.get(socket) !== current) {
+        return;
+      }
+
+      if (request.complete === false) {
+        current.timer = unrefOf(platform.setTimeout(ask, CHECK_MILLISECONDS / 2));
+
+        return;
+      }
+
+      isOwed = false;
+      idle(socket, {
+        bytesRead: socket.bytesRead,
+        current,
+        silence: Math.max(keepAliveTimeout, headersTimeout),
+      });
+    };
+
     // ! a request with no body, or its body in its head's read, is whole once Node's parser returns:
     // its `end` waits for a reader, the answer's end at the latest, and what came between is no
     // longer told from it
@@ -509,6 +536,7 @@ export const boundKeptOf = (
       }
 
       if (isOwed) {
+        platform.clearTimeout(current.timer);
         idle(socket, { bytesRead, current });
       }
     });
@@ -517,7 +545,9 @@ export const boundKeptOf = (
       // own time holds the socket, moved by each read of that body
       isOwed = !isWhole && request.complete === false;
 
-      if (!isOwed) {
+      if (isOwed) {
+        ask();
+      } else {
         idle(socket, { bytesRead: isWhole ? bytesRead : socket.bytesRead, current });
       }
     });
