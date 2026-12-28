@@ -764,6 +764,28 @@ impl Offering {
     }
 }
 
+// ! an offer that unwinds, an application's codec panicking as it is copied, spends its service as one
+// refused does: left under way, it would take each resolver given after, keep it and register none
+struct Unwinding<'service>(&'service ServiceServer);
+
+impl Drop for Unwinding<'_> {
+    fn drop(&mut self) {
+        let given = {
+            let mut inner = locked(&self.0.inner);
+
+            if !matches!(inner.offer, Offer::Underway) {
+                return;
+            }
+
+            inner.offer = Offer::Refused;
+            inner.given()
+        };
+
+        // * dropped with the lock let go of, as a refusal drops them
+        drop((given, self.0.unneeded_hooks()));
+    }
+}
+
 /// The server of one service: its resolvers registered by descriptor, offered on one server, its
 /// commands made and its notifications sent there.
 #[derive(Clone)]
@@ -1087,6 +1109,7 @@ impl ServiceServer {
                 inner.validates,
             )
         };
+        let _unwinding = Unwinding(self);
         let mut offering = Offering::default();
 
         offering.make_commands(server, (&procedures, (validates, bound.fail_fast)));

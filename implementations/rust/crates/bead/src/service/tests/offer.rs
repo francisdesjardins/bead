@@ -6,6 +6,7 @@
 )]
 
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::time::Duration;
 
@@ -520,6 +521,63 @@ async fn a_resolver_another_thread_gives_as_its_service_is_being_offered_joins_t
 
     service.offer(&pair.server).expect("offered");
     assert_eq!(failure_of(&pair, &late).await, None);
+}
+
+#[tokio::test]
+async fn an_offer_whose_application_s_code_fails_spends_its_service() {
+    let pair = pair().await;
+    let called = Called::default();
+    let (first, late) = (copied(&called), described(2, "late"));
+    let service = ServiceServer::new(
+        vec![
+            ServiceProcedure::from(&first),
+            ServiceProcedure::from(&late),
+        ],
+        &ServiceServerOptions::default(),
+    )
+    .expect("a service");
+
+    service
+        .on(
+            &first,
+            Arc::new(|request, response| response.answer(request.payload)),
+        )
+        .expect("its resolver");
+
+    // one given as it is under way, which holds its service, as one that notifies does
+    let (giving, joining) = (service.clone(), late.clone());
+
+    *locked(&called) = Some(Box::new(move || {
+        let held = giving.clone();
+
+        giving
+            .on(
+                &joining,
+                Arc::new(move |_request, response| {
+                    response.answer(held.procedures_without_resolver().len().to_string())
+                }),
+            )
+            .expect("its resolver");
+
+        panic!("it fails");
+    }));
+
+    catch_unwind(AssertUnwindSafe(|| service.offer(&pair.server))).expect_err("a panic");
+
+    assert_eq!(
+        service.on(&late, answer()).expect_err("refused").message(),
+        "late is given to a service whose offer was refused"
+    );
+    assert_eq!(
+        failure_of(&pair, &late).await,
+        Some(ProtocolCode::SERVICE_UNKNOWN)
+    );
+
+    // * nothing it was given holds it once its owner let it go
+    let inner = Arc::downgrade(&service.inner);
+
+    drop(service);
+    assert!(inner.upgrade().is_none(), "the service let go of");
 }
 
 // a text codec of the application's, whose drop asks something once it is armed
