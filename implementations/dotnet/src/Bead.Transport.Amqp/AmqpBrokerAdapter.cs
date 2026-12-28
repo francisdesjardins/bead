@@ -376,7 +376,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             {
                 throw new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"the link of {Id} had no OPEN and no sessions within {_options.ConnectTimeout.TotalMilliseconds} ms, its connectTimeout"), reason);
             }
-            catch (Exception reason) when (reason is not (OperationCanceledException or IOException) || (reason is OperationCanceledException && !token.IsCancellationRequested))
+            // * its stop's failure, whichever of its ends came first
+            catch (Exception reason) when (reason is not (OperationCanceledException or IOException) || (reason is IOException && link.IsStopping) || (reason is OperationCanceledException && !token.IsCancellationRequested))
             {
                 throw new IOException(link.Ended?.Message ?? $"the link of {Id} ended before its OPEN and sessions: {reason.Message}", reason);
             }
@@ -386,7 +387,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
                 // ! lost as it opened: its start fails, and nothing of it reaches the next
                 if (link.IsEnded || link.Connection.IsClosed)
                 {
-                    throw new IOException($"the link of {Id} was lost as it opened");
+                    throw new IOException(link.IsStopping && link.Ended is { } stopped ? stopped.Message : $"the link of {Id} was lost as it opened");
                 }
 
                 link.IsOpen = true;

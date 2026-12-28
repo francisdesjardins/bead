@@ -41,6 +41,7 @@ import { EdgesSchema, TickSchema } from './generated/transcoding_pb';
 import { NeedsSchema } from './generated/transcoding-required_pb';
 import {
   type HTTP2TestServer,
+  answeredOn,
   connectHTTP2,
   closedAfter,
   closingAnswerOf,
@@ -2911,22 +2912,11 @@ test('answers every request pipelined behind a call in its turn once its timeout
     `POST /api/Transcoding/hang HTTP/1.1\r\nhost: ${own}\r\ncontent-type: application/json\r\n` +
       `content-length: 2\r\n\r\n{}${book.repeat(PIPELINED)}`
   );
-  await expect
-    .poll(
-      () => {
-        return statusesOf(read.text).length;
-      },
-      { timeout: 8_000 }
-    )
-    .toBe(PIPELINED + 1);
+  expect(await answeredOn(read, PIPELINED + 1)).toHaveLength(PIPELINED + 1);
 
   // the socket kept: one more answered on it
   socket.write(book);
-  await expect
-    .poll(() => {
-      return statusesOf(read.text).length;
-    })
-    .toBe(PIPELINED + 2);
+  expect(await answeredOn(read, PIPELINED + 2)).toHaveLength(PIPELINED + 2);
 
   expect(statusesOf(read.text)).toEqual([
     '504',
@@ -3009,14 +2999,7 @@ test("answers every request pipelined behind a call on a mounted gateway in its 
       `POST /api/Transcoding/hang HTTP/1.1\r\nhost: ${own}\r\ncontent-type: application/json\r\n` +
         `content-length: 2\r\n\r\n{}${pair.repeat(PIPELINED / 2)}`
     );
-    await expect
-      .poll(
-        () => {
-          return statusesOf(read.text).length;
-        },
-        { timeout: 8_000 }
-      )
-      .toBe(PIPELINED + 1);
+    expect(await answeredOn(read, PIPELINED + 1)).toHaveLength(PIPELINED + 1);
 
     expect(statusesOf(read.text)).toEqual([
       '504',
