@@ -82,8 +82,8 @@ public sealed partial class HttpCallerTests
             Assert.Throws<UriFormatException>(() => { return new Uri(url); });
         }
 
-        // * .NET's Uri builds both, what follows the bracket dropped: the refusal is the caller's own
-        foreach (var url in new[] { "http://[::1]80", "http://[::1]x/api" })
+        // * .NET's Uri accepts port zero and drops text after a bracket. The caller judges both.
+        foreach (var url in new[] { "http://h:0/", "http://h:00/", "http://[::1]80", "http://[::1]x/api" })
         {
             var refused = Assert.Throws<ArgumentException>(() => { return new TranscodingHttpClient(new Uri(url)); });
             Assert.Equal((url, "an HTTP client URL uses HTTP or HTTPS without user information, query or fragment (Parameter 'url')"), (url, refused.Message));

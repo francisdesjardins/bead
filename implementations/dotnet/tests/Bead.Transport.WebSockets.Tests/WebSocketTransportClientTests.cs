@@ -1873,7 +1873,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         (string Case, WebSocketTransportClientConnectOptions Given, string Refusal)[] cases =
         [
             ("its timeout before its port", new() { Host = "localhost", Port = 65_536, Timeout = TimeSpan.Zero }, "a connect's timeout is a number of milliseconds from 1 to 2147483647, or infinite for never, not 0"),
-            ("its port before its host", new() { Host = "x y", Port = 65_536 }, "a connect's port is a whole number from 0 to 65535, not 65536"),
+            ("its port before its host", new() { Host = "x y", Port = 65_536 }, "a connect's port is a whole number from 1 to 65535, not 65536"),
             ("its host before its path", new() { Host = "x y", Port = 8_080, Pathname = "bead%00path" }, NoHost),
             ("its path before its subprotocols", new() { Host = "evil.example", Port = 8_080, Pathname = "bead%00path", Protocols = ["a b"], Credential = Bearer }, "the pathname \"bead%00path\" writes a path that holds %00, which no Bead server takes"),
             ("its subprotocols before its credential", new() { Host = "evil.example", Port = 8_080, Protocols = ["a b"], Credential = $" {Bearer}" }, SubprotocolRefusal),
