@@ -12,6 +12,7 @@ use crate::envelope::constants::EnvelopeKind;
 use crate::http::peer::*;
 use crate::http::server_fields::{HTTP_REFUSALS, LISTEN_HEADER, SEQUENCE_HEADER};
 use crate::http::transport_server::{HttpTransportServerOptions, judged};
+use crate::screening::hosts_and_origins::ReadField;
 use crate::testing::SteppingClock;
 use crate::testing::wire::ResponseHead;
 
@@ -135,9 +136,11 @@ async fn checks_every_request_field_for_visible_bytes_and_edge_whitespace_before
         ),
         ("x-other", b"x \ty", 201, None),
         ("x-other", b"", 201, None),
+        ("x-other", "café".as_bytes(), 201, None),
+        ("x-other", b"x ", 400, None),
     ];
 
-    for name in ["host", "origin", "x-other", "bead-after"] {
+    for name in ["host", "origin", "bead-after"] {
         for value in ["café".as_bytes(), b"x "] {
             cases.push((name, value, 400, None));
         }
@@ -178,7 +181,7 @@ async fn checks_every_request_field_for_visible_bytes_and_edge_whitespace_before
         assert_eq!((answer.status, answer.refusal), (400, None), "{name}: BEL");
     }
 
-    assert_eq!(started.server.clients().len(), 2, "two drawn");
+    assert_eq!(started.server.clients().len(), 3, "three drawn");
     assert_eq!(
         started
             .recorder
@@ -693,7 +696,7 @@ async fn names_no_origin_to_its_own_to_a_request_with_none_to_one_it_does_not_ta
     // target that names no host
     for fields in [
         format!("Host: {authority}\r\n"),
-        "X-Other: café\r\n".to_owned(),
+        "accept: café\r\n".to_owned(),
         "X-Other: a\u{7}b\r\n".to_owned(),
     ] {
         let answer = raw_answer_of(
@@ -746,7 +749,7 @@ async fn names_no_origin_to_its_own_to_a_request_with_none_to_one_it_does_not_ta
 }
 
 #[tokio::test]
-async fn answers_400_unmarked_with_none_of_the_path_s_fields_a_field_holding_a_control_character_other_than_htab_or_an_octet_past_ascii_and_tells_nothing()
+async fn answers_400_unmarked_with_none_of_the_path_s_fields_a_control_character_other_than_htab_in_any_field_or_an_octet_past_ascii_in_one_it_reads_and_tells_nothing()
  {
     for origins in [None, Some(vec!["http://a.example".to_owned()])] {
         let started = started(&HttpTransportServerOptions {
@@ -763,8 +766,8 @@ async fn answers_400_unmarked_with_none_of_the_path_s_fields_a_field_holding_a_c
             b"X-Other: a\x07b\r\n".to_vec(),
             b"Origin: http://a.example\x7F\r\n".to_vec(),
             latin1("Origin: http://café.example\r\n"),
-            latin1("X-Other: café\r\n"),
-            "X-Other: café\r\n".as_bytes().to_vec(),
+            latin1("accept: café\r\n"),
+            "accept: café\r\n".as_bytes().to_vec(),
         ];
 
         // each from a page the server names besides, which none of them names
@@ -878,7 +881,7 @@ fn reads_a_field_by_its_first_line_or_all_of_them_a_count_and_a_listen_as_rfc_96
     let counted = |values: &[&str]| {
         let lines: Vec<(&str, &str)> = values.iter().map(|value| ("bead-after", *value)).collect();
 
-        read_of(&request_of(&lines)).count_of(("bead-after", false))
+        read_of(&request_of(&lines)).count_of((ReadField::BeadAfter, false))
     };
     let listening = |values: &[&str]| {
         let lines: Vec<(&str, &str)> = values.iter().map(|value| (LISTEN_HEADER, *value)).collect();
@@ -888,19 +891,19 @@ fn reads_a_field_by_its_first_line_or_all_of_them_a_count_and_a_listen_as_rfc_96
     let twice = request_of(&[("Authorization", BEARER), ("authorization", "Basic")]);
 
     assert_eq!(
-        read_of(&twice).first_line_of("authorization"),
+        read_of(&twice).first_line_of(ReadField::Authorization),
         Some(BEARER),
         "its first"
     );
     assert_eq!(
-        read_of(&twice).lines_of("authorization"),
+        read_of(&twice).lines_of(ReadField::Authorization),
         vec![BEARER, "Basic"],
         "all of them"
     );
     assert_eq!(
         [
-            read_of(&twice).joined_of("authorization"),
-            read_of(&request_of(&[])).joined_of("authorization")
+            read_of(&twice).joined_of(ReadField::Authorization),
+            read_of(&request_of(&[])).joined_of(ReadField::Authorization)
         ],
         [Some(format!("{BEARER}, Basic")), None],
         "them joined, and none of a field absent"
@@ -917,7 +920,7 @@ fn reads_a_field_by_its_first_line_or_all_of_them_a_count_and_a_listen_as_rfc_96
         "counts"
     );
     assert_eq!(
-        read_of(&request_of(&[])).count_of(("bead-after", true)),
+        read_of(&request_of(&[])).count_of((ReadField::BeadAfter, true)),
         None,
         "one required"
     );

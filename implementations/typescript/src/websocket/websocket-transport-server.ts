@@ -54,6 +54,7 @@ import {
   assertListeningAddress,
   assertOrigins,
   credentialOf,
+  type ReadField,
 } from '../screening/hosts-and-origins';
 import { ignoreExpectations } from '../http/server-fields';
 import {
@@ -197,7 +198,7 @@ const closeListener = (listener: IListener): void => {
 
 // the values of every line of the field `name` an upgrade carries, as they came: `headers` keeps
 // the first of two, or joins them, so they are read where each stands
-const linesOf = (request: IIncomingMessageLike, name: string): string[] => {
+const linesOf = (request: IIncomingMessageLike, name: ReadField): string[] => {
   const lines: string[] = [];
   const { rawHeaders } = request;
 

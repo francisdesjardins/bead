@@ -2888,21 +2888,21 @@ public sealed class HttpGatewayTests
     }
 
     [Fact]
-    public async Task Resets_over_HTTP_2_the_stream_of_a_request_whose_target_or_a_field_holds_an_octet_past_visible_ASCII_PROTOCOL_ERROR_nothing_written()
+    public async Task Resets_over_HTTP_2_the_stream_of_a_request_whose_target_or_a_field_it_reads_holds_an_octet_past_visible_ASCII_PROTOCOL_ERROR_nothing_written()
     {
         await using var service = await TranscodingService.Start();
         await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
 
         // an exchange over HTTP/2 as Kestrel hands it on, its :path its target as it came: a control
         // character, é, a NUL percent-encoded in its path, a path no route matches among them, and a
-        // field past ASCII, each reset before its path is matched
+        // field it reads past ASCII, each reset before its path is matched
         (string Target, (string, string)[] Fields)[] requests =
         [
             ("/v1/books/a\u0001b", []),
             ("/v1/books/é", []),
             ("/v1/books/a%00b", []),
             ("/nowhere%00", []),
-            ("/v1/books/2", [("x-other", "café")]),
+            ("/v1/books/2", [("accept", "café")]),
         ];
 
         foreach (var request in requests)
@@ -2911,6 +2911,9 @@ public sealed class HttpGatewayTests
 
             Assert.Equal((StatusCodes.Status200OK, 0x1, ""), (status, reset, body));
         }
+
+        // a field it does not read holds opaque data
+        Assert.Equal((StatusCodes.Status200OK, (int?)null, "{\"name\":\"2\",\"title\":\"A tale\"}"), await Http2Of(gateway, ("/v1/books/2", [("cookie", "city=Montréal")])));
 
         // what its target percent-encodes is no octet of it
         Assert.Equal((StatusCodes.Status200OK, (int?)null, "{\"name\":\"a\\u0001b\",\"title\":\"A tale\"}"), await Http2Of(gateway, ("/v1/books/a%01b", [])));
@@ -4173,6 +4176,98 @@ public sealed class HttpGatewayTests
         await silent.Answer(asked);
 
         Assert.Equal((StatusCodes.Status404NotFound, "path-unknown"), (asked.Response.StatusCode, asked.Response.Headers["bead-refusal"].ToString()));
+    }
+
+    // transcoding 7.6; the last is a trailer Kestrel cannot decode under a middleware's stream, which
+    // nothing tells from a fault of the application's
+    [Fact]
+    public async Task Answers_500_and_reports_a_fault_of_the_stream_a_middleware_puts_in_the_body_s_place_never_400()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var told = new ConcurrentQueue<Exception>();
+
+        gateway.Error += (reason) => { told.Enqueue(reason); };
+
+        var (application, port) = await MountedBehindReader(gateway);
+
+        await using (application)
+        {
+            foreach (var sent in (string[][])
+                [
+                    ["synchronous", "content-length: 2", "{}"],
+                    ["synchronous", "transfer-encoding: chunked", "2\r\n{}\r\n0\r\n\r\n"],
+                    ["buffering", "transfer-encoding: chunked", "2\r\n{}\r\n0\r\nx-other: a\0b\r\n\r\n"],
+                ])
+            {
+                using var socket = await Opened(port, EchoOctetsOf(port, (["connection: close", $"x-reader: {sent[0]}", sent[1]], sent[2])));
+                var head = await new Exchanges.Reader(socket).ReadHead().WaitAsync(Patience, Cancelled);
+
+                Assert.Equal((sent[0], sent[1], 500), (sent[0], sent[1], head.Status));
+                Assert.True(told.TryDequeue(out var reason) && reason is InvalidOperationException && told.IsEmpty);
+            }
+
+            await application.StopAsync(Cancelled);
+        }
+    }
+
+    [Fact]
+    public async Task Answers_mounted_on_a_server_that_gives_no_raw_target_as_ASP_NET_Core_s_test_server_does()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+
+        var (application, port) = await MountedBehindReader(gateway);
+
+        await using (application)
+        {
+            using var socket = await Opened(port, EchoOctetsOf(port, (["connection: close", "x-reader: untargeted", "content-length: 2"], "{}")));
+
+            Assert.Equal(200, (await new Exchanges.Reader(socket).ReadHead().WaitAsync(Patience, Cancelled)).Status);
+
+            await application.StopAsync(Cancelled);
+        }
+    }
+
+    // spec 15.12; Kestrel's own (docs/support.md, "Differences"): an application's decodes a request's
+    // fields as UTF-8 by default
+    [Fact]
+    public async Task Answers_400_unmarked_on_an_application_s_own_Kestrel_an_octet_that_is_no_UTF_8_in_any_field_or_trailer_and_takes_the_UTF_8_of_a_character_in_a_field_it_does_not_read()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var told = new ConcurrentQueue<string>();
+
+        gateway.Error += (reason) => { told.Enqueue(reason.Message); };
+
+        var (application, port) = await BesideRoutes(gateway, null);
+
+        await using (application)
+        {
+            async Task<(int Status, string? Refusal, string Body)> Answered(string field, string framed)
+            {
+                using var socket = await Opened(port, Encoding.Latin1.GetBytes($"POST /api/Transcoding/echo HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\n{field}Connection: close\r\n{framed}"));
+                var reader = new Exchanges.Reader(socket);
+                var head = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+
+                return (head.Status, head.Fields.GetValueOrDefault("bead-refusal"), Encoding.UTF8.GetString(await reader.ReadBody(head).WaitAsync(Patience, Cancelled)));
+            }
+
+            const string Whole = "Content-Length: 2\r\n\r\n{}";
+            var character = Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("é"));
+
+            Assert.Equal((400, null, ""), await Answered("Cookie: city=Montréal\r\n", Whole));
+            Assert.Equal((400, null, ""), await Answered("Accept: é\r\n", Whole));
+            Assert.Equal((400, null, ""), await Answered($"Accept: {character}\r\n", Whole));
+            Assert.Equal((200, null, "{}"), await Answered($"Cookie: city=Montr{character}al\r\n", Whole));
+            Assert.Equal((400, null, ""), await Answered("", "Transfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\nX-Other: é\r\n\r\n"));
+            Assert.Equal((200, null, "{}"), await Answered("", $"Transfer-Encoding: chunked\r\n\r\n2\r\n{{}}\r\n0\r\nX-Other: {character}\r\n\r\n"));
+
+            // * nothing told, past Kestrel's heartbeat, a second, and the linger behind each answer
+            await Task.Delay(LingerBound + TimeSpan.FromSeconds(1.5), Cancelled);
+            Assert.Empty(told);
+            await application.StopAsync(Cancelled);
+        }
     }
 
     // spec 15.12, transcoding 10.1
@@ -6915,8 +7010,9 @@ public sealed class HttpGatewayTests
 
     // a request's body read before the gateway takes it, by its x-reader: taken whole, two bytes
     // peeked, its reader completed, its first read examined and left, or buffered and read whole,
-    // in part or through its reader, copied into a stream of the middleware's own, or its next read
-    // cancelled; any other, untouched
+    // in part, through its reader or not at all, copied into a stream of the middleware's own, one that
+    // reads it synchronously put in its place, or its next read cancelled; or its raw target emptied; any
+    // other, untouched
     private static async Task ReadBefore(HttpContext context, RequestDelegate next)
     {
         var request = context.Request;
@@ -6924,6 +7020,12 @@ public sealed class HttpGatewayTests
 
         switch (request.Headers["x-reader"].ToString())
         {
+            case "untargeted":
+                {
+                    context.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget = "";
+
+                    break;
+                }
             case "taken":
                 {
                     await request.Body.CopyToAsync(Stream.Null, aborted);
@@ -6958,6 +7060,12 @@ public sealed class HttpGatewayTests
 
                     break;
                 }
+            case "buffering":
+                {
+                    request.EnableBuffering();
+
+                    break;
+                }
             case "buffered-partial":
                 {
                     request.EnableBuffering();
@@ -6978,6 +7086,12 @@ public sealed class HttpGatewayTests
 
                     await request.Body.CopyToAsync(copy, aborted);
                     request.Body = copy;
+
+                    break;
+                }
+            case "synchronous":
+                {
+                    request.Body = new SynchronousBody(request.Body);
 
                     break;
                 }
@@ -7085,6 +7199,21 @@ public sealed class HttpGatewayTests
         public string Body { get; init; } = "";
 
         public string? Reason { get; init; }
+    }
+
+    // a middleware's stream over the server's that overrides Read alone, which Kestrel refuses of its
+    // own body with an InvalidOperationException
+    private sealed class SynchronousBody(Stream body) : MemoryStream
+    {
+        public override bool CanSeek
+        {
+            get { return false; }
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            return ValueTask.FromResult(body.Read(buffer.Span));
+        }
     }
 
     // a clock whose time breaks as it is read

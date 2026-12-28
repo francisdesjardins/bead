@@ -21,6 +21,15 @@ PROTOCOL = 0
 DESTINATION_UNREACHABLE, SUBSCRIPTION_UNSUPPORTED, SESSION_REQUIRED, PAYLOAD_TOO_LARGE = 17, 22, 32, 34
 PROCEDURE_FAILED, DESTINATION_LOST = 64, 65
 
+# the request's fields a server reads (spec 15.12), beside each whose name starts with bead-
+READ_FIELDS = (
+    'host', 'origin', 'authorization', 'connection', 'upgrade', 'keep-alive', 'proxy-connection', 'content-length',
+    'transfer-encoding', 'te', 'expect', 'content-type', 'content-encoding', 'accept', 'if-none-match',
+    'last-event-id', 'x-forwarded-for', 'access-control-request-method', 'access-control-request-headers',
+    'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest', 'sec-websocket-key', 'sec-websocket-version',
+    'sec-websocket-protocol', 'sec-websocket-extensions',
+)
+
 BEAD = 'application/prs.bead'
 BATCH = 'application/prs.bead-batch'
 SLOW = '{"milliseconds":3600000}'
@@ -193,6 +202,49 @@ def drawn(on='connect', *, listening=False, fields=None):
     return [connect(on, listen=listening, fields=fields), expect(on, 201, fields={
         'bead-connection-token': {'capture': 'token', 'shape': 'token'},
         'bead-listen': '?1' if listening else None})]
+
+
+# octets past ASCII in a field no transport reads: a lone octet that is no UTF-8, one of the C1
+# controls of Latin-1 among them, and the UTF-8 of é and of É, whose second octet is another
+OPAQUE = [('lone', 'x-other', 'caf\xe9'), ('control', 'x-other', 'a\x9bb'),
+          ('acute', 'cookie', 'city=Montr\xc3\xa9al'), ('capital', 'cookie', 'city=\xc3\x89vry')]
+# a Connection's lines, each list one option a server knows beside what no list holds
+MARRED = [('pair', ['close, \xc3\xa9']), ('control', ['close, \x01']), ('after', ['close', '\xe9']),
+          ('before', ['\xe9', 'keep-alive'])]
+MARRED_LENGTHS = [('before', '\x0b0'), ('after', '0\x0b'), ('feed', '0\x0c'), ('nul', '0\0'), ('octet', '0\xe9')]
+TRAILER_CONTROL_CASE = 'a chunked request whose trailer holds a control character other than HTAB is answered 400 unmarked'
+TRAILER_FRAMING_CASE = ('a chunked request whose trailer names a Content-Length or a Transfer-Encoding is answered as one '
+                        'without it')
+TRAILERS_ROW = 'A trailer that holds a control character, or that names how its body is framed'
+
+
+def on_of(field):
+    """The exchange that sends a field, by the field's name."""
+    return field.replace('-', '')
+
+
+def read_with_octet(field):
+    """A connect that carries an octet past ASCII in a field a server reads, in the place of its own
+    when it has one."""
+    on, value = on_of(field), 'x\xe9'
+
+    if field == 'host':
+        return connect(on, host=value)
+
+    if field == 'content-length':
+        return send(on, 'POST', fields={'content-type': BEAD}, length=value)
+
+    if field == 'transfer-encoding':
+        return send(on, 'POST', fields={'content-type': BEAD, field: 'chunked\xe9'}, length=[], body=LAST_CHUNK)
+
+    return send(on, 'POST', fields={'content-type': BEAD, field: value}, close=field != 'connection')
+
+
+def trailing(on, call_id, name, value):
+    """A cancel posted in one chunk, a trailer behind it: its name, and its value in hexadecimal."""
+    return send(on, 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD),
+                                    ('transfer-encoding', 'chunked')], length=[],
+                body=' '.join([text('8\r\n'), cancel(call_id), text(f'\r\n0\r\n{name}: '), value, text('\r\n\r\n')]))
 
 
 def until(gauge, value):
@@ -909,14 +961,57 @@ cases = [
          refused('empty', 403, 'host-refused')]),
     # 15.12: a field value of visible ASCII, spaces and tabs, as both HTTP servers take it; the
     # escape, the bell and the delete are the octets themselves, and so is the one past ASCII
-    ('a field holding a control character other than HTAB, or an octet past ASCII, is answered 400 unmarked, in Origin and in a field the transport never reads, and no refusal is told; a tab is taken',
+    ('a field holding a control character other than HTAB, in Origin or in a field the transport never reads, or an octet past ASCII in a field it reads, is answered 400 unmarked, and no refusal is told; a tab is taken',
      ['15.1', '15.12'], None, [
          connect('escape', fields={'origin': 'http://a.example\x1b[2J'}), unmarked('escape'),
          connect('bell', fields={'x-other': 'a\x07b'}), unmarked('bell'),
          connect('delete', fields={'origin': 'http://a.example\x7f'}), unmarked('delete'),
          connect('latin', fields={'origin': 'http://café.example'}), unmarked('latin'),
-         connect('other', fields={'x-other': 'café'}), unmarked('other'),
          connect('tab', fields={'origin': 'http://a.example	b'}), refused('tab', 403, 'origin-refused')]),
+    # 15.12: a field's characters are its octets, so é is the lone octet E9, and its UTF-8 is written as
+    # its two. É's second octet and 9B stand among the C1 controls of Latin-1, which are no control here
+    ("an octet past ASCII in a field the transport does not read, a cookie's among them, is taken, those from 80 to 9F among them",
+     ['15.12'], None, [
+         *[step for on, field, value in OPAQUE
+           for step in (connect(on, fields={field: value}),
+                        expect(on, 201, fields={'bead-connection-token': {'capture': on, 'shape': 'token'}}))],
+         connect('delete', fields={'cookie': 'city=Montr\xe9al\x7f'}), unmarked('delete')]),
+    ('an octet past ASCII in each field a side reads is answered 400 unmarked',
+     ['15.12'], None, [
+         step for field in (*READ_FIELDS, 'bead-other') for step in (read_with_octet(field), unmarked(on_of(field)))]),
+    # ! a list one platform's HTTP writes again as the one option it knows, the octet gone with the rest,
+    # before the transport reads it: so beside that option, in one line and in two
+    ('a Connection that lists an octet past ASCII or a control character beside an option, in one line or in two, is answered 400 unmarked',
+     ['15.12'], None, [
+         step for on, lines in MARRED for step in (
+             send(on, 'POST', fields=[('content-type', BEAD), *(('connection', line) for line in lines)], close=False),
+             unmarked(on))]),
+    # an octet refused beside its digits, none of it whitespace a parser strips (RFC 9110 §5.5), and
+    # never the length they write: RFC 9112 §6.3 calls such a length an unrecoverable error
+    ('a Content-Length that holds a VT, a FF, a NUL or an octet past ASCII beside its digits is answered 400 unmarked, and its connection closed',
+     ['15.12'], None, [
+         step for on, length in MARRED_LENGTHS for step in (
+             send(on, 'POST', fields={'content-type': BEAD}, length=length, close=False), unmarked(on),
+             {'expect': {'end': True}, 'on': on})]),
+    ('a chunked request whose trailer holds an octet past ASCII, in a Connection among them, is answered as one without it',
+     ['15.12'], None, [
+         *drawn(),
+         *[step for call_id, on, name, octets_ in (
+             (5, 'lone', 'x-other', 'E9'), (7, 'pair', 'x-other', 'C3 A9'),
+             (9, 'connection', 'connection', 'E9'), (11, 'twice', 'connection', 'C3 A9'))
+           for step in (trailing(on, call_id, name, octets_), expect(on, 204))]]),
+    ('a chunked request whose trailer holds a NUL is answered 400 unmarked',
+     ['15.12'], None, [*drawn(), trailing('nul', 5, 'x-other', '61 00 62'), unmarked('nul')]),
+    # ! a connection of its own, since the refusal above lost the first; a Connection, which a side may decode
+    # its own way
+    ('a chunked request whose trailer is a Connection that holds a NUL is answered 400 unmarked',
+     ['15.12'], None, [*drawn(), trailing('nul', 5, 'connection', '61 00 62'), unmarked('nul')]),
+    # ! two cases of their own, since a differs excuses a whole case
+    (TRAILER_CONTROL_CASE, ['15.12'], None, [
+        *drawn(), trailing('escape', 5, 'x-other', '61 1B 62'), unmarked('escape')]),
+    (TRAILER_FRAMING_CASE, ['15.12'], None, [
+        *drawn(), trailing('length', 5, 'content-length', '38'), expect('length', 204),
+        trailing('coding', 7, 'transfer-encoding', text('chunked')), expect('coding', 204)]),
     # 15.12: a target of visible ASCII, a URI's characters (RFC 3986 §2), as both HTTP servers take
     # it; each octet the target holds is the character itself, é the one octet of its Latin-1 code
     ('a target holding an octet other than visible ASCII — a control character, HTAB, a bare CR or DEL — in its path or its query, or a path whose percent-decoding holds NUL, is answered 400 unmarked before its host, its path or its origin is judged, and no refusal is told; one percent-encoded, %00 in a query among them, is taken',
@@ -1480,6 +1575,9 @@ def asked(on='socket', fields=None, *, method='GET', target='/', http='HTTP/1.1'
     return {'send': {'head': '\r\n'.join(lines) + '\r\n\r\n', **({'body': body} if body else {})}, 'on': on}
 
 
+# each field of a handshake, by the name its request takes it under
+HANDSHAKE_FIELDS = {'host': 'host', 'upgrade': 'upgrade', 'connection': 'connection', 'sec-websocket-key': 'key',
+                    'sec-websocket-version': 'version'}
 # a request that asks no WebSocket: none of a handshake's fields
 PLAIN = {'upgrade': None, 'connection': None, 'key': None, 'version': None}
 
@@ -2099,14 +2197,29 @@ websocket = [
          unmarked('elsewhere'), {'expect': {'end': True}, 'on': 'elsewhere'},
          asked('plain', [('transfer-encoding', 'chunked')], http='HTTP/1.0', body=LAST_CHUNK, **PLAIN),
          unmarked('plain'), {'expect': {'end': True}, 'on': 'plain'}]),
-    ('a request at a WebSocket\'s address with a field holding a control character other than HTAB, or an octet past ASCII, is answered 400 unmarked, in Origin and in a field the transport never reads, and no refusal is told; a tab is taken',
+    ('a request at a WebSocket\'s address with a field holding a control character other than HTAB, in Origin or in a field the transport never reads, or an octet past ASCII in a field it reads, is answered 400 unmarked, and no refusal is told; a tab is taken',
      ['15.1', '15.2', '15.2.1', '15.12'], {}, [
          handshake('escape', {'origin': 'http://a.example\x1b[2J'}), unmarked('escape'),
          handshake('bell', {'x-other': 'a\x07b'}), unmarked('bell'),
          handshake('delete', {'origin': 'http://a.example\x7f'}), unmarked('delete'),
          handshake('latin', {'origin': 'http://café.example'}), unmarked('latin'),
-         handshake('other', {'x-other': 'café'}), unmarked('other'),
          handshake('tab', {'origin': 'http://a.example	b'}), refused('tab', 403, 'origin-refused', UPGRADE_REFUSED)]),
+    ("an upgrade with an octet past ASCII in a field the transport does not read, a cookie's among them, is taken, those from 80 to 9F among them",
+     ['15.2', '15.2.1', '15.12'], {}, [step for on, field, value in OPAQUE for step in upgrade(on, {field: value})]),
+    ("a request at a WebSocket's address with an octet past ASCII in each field a side reads is answered 400 unmarked",
+     ['15.2', '15.2.1', '15.12'], {}, [
+         step for field in (*READ_FIELDS, 'bead-other') for step in (
+             asked(on_of(field), {} if field in HANDSHAKE_FIELDS else {field: 'x\xe9'},
+                   **({HANDSHAKE_FIELDS[field]: 'x\xe9'} if field in HANDSHAKE_FIELDS else {})),
+             unmarked(on_of(field)))]),
+    ("a Connection at a WebSocket's address that lists an octet past ASCII or a control character beside its upgrade, in one line or in two, is answered 400 unmarked",
+     ['15.2', '15.2.1', '15.12'], {}, [
+         step for on, lines in MARRED for step in (
+             asked(on, connection=[re.sub('close|keep-alive', 'Upgrade', line) for line in lines]), unmarked(on))]),
+    ('an upgrade whose Content-Length holds a VT, a FF, a NUL or an octet past ASCII beside its digits is answered 400 unmarked, and its connection closed',
+     ['15.2', '15.2.1', '15.12'], {}, [
+         step for on, length in MARRED_LENGTHS for step in (
+             handshake(on, [('content-length', length)]), unmarked(on), {'expect': {'end': True}, 'on': on})]),
     ('a request at a WebSocket\'s address whose target holds an octet other than visible ASCII — a control character, HTAB or DEL — in its path or its query, or whose path\'s percent-decoding holds NUL, is answered 400 unmarked, and no refusal is told; one percent-encoded, %00 in a query among them, is upgraded',
      ['15.2', '15.2.1', '15.12'], {}, [
          handshake('query', target='/?a\x01b'), unmarked('query'),
@@ -3898,7 +4011,9 @@ HTTP_REAL_TIME = {OLD_EXPECT_CASE,
 assert HTTP_REAL_TIME <= {name for name, *_ in cases}
 # the cases over HTTP a row of docs/support.md excuses a side from, by their names
 HTTP_DIFFERS = {HASH: HASHES, SCHEME_CASE: SCHEMES_CASE, METHOD_CASE: METHODS_CASE, LENGTHS_CASE: LENGTHS,
-                CL_TE_CASE: CL_TE, SIGNED_CASE: SIGNED, EDGES_CASE: EDGES_ROW}
+                CL_TE_CASE: CL_TE, SIGNED_CASE: SIGNED, EDGES_CASE: EDGES_ROW,
+                TRAILER_CONTROL_CASE: [{'row': TRAILERS_ROW, 'language': 'C#'}],
+                TRAILER_FRAMING_CASE: [{'row': TRAILERS_ROW, 'language': 'TypeScript'}]}
 assert set(HTTP_DIFFERS) <= {name for name, *_ in cases}
 
 for _name, _clauses, _options, _steps in cases:
@@ -3930,11 +4045,13 @@ document = {
         "lose loses the link of that participant, the one under test or a peer, without a clean end: in memory its adapter's lose, over MQTT 5 and AMQP 1.0 its relay cut, its broker publishing its will where it leaves one. takeover takes the link of the participant under test over by another link of its id: in memory its adapter's takeOver, its subscriptions dropped and its will published; over MQTT 5 a link of the player's own under its id, which subscribes nothing, stopped clean once the case ends; no case over AMQP 1.0 asks one. leave has a peer let its inbox go, its unsubscription settled, over AMQP 1.0 its inbox deleted through its broker's management, so that the next parcel to it finds no subscriber. expect placed reads that each OPEN of the openers given, their halves, reached the server under test or the participant with, its twin, never both and never neither: the server's ACCEPT read on the opener's inbox, the twin's OPEN read on the name. expect lives reads what the side under test asked its adapter of each publication's life, by an adapter the player wraps around the side's, in milliseconds on the clock given, exactly: open, an OPEN's; credential, a DATA's that carries a credential; other, every other parcel's, null for none.",
         'clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.',
         f"Each realTime case on a headersTimeout of {HEAD_TIMEOUT:,} ms takes after {HEAD_408_AFTER:,} and within {HEAD_408_WITHIN:,}: {HEAD_408_EARLY:,} ms before its time, for a server whose count starts before the step does, at its accept or at its last answer's end, and {REAL_CLOCK_MARGIN:,} ms past spec 15.12's {HEAD_408_LATE // 1000} seconds, for the real clock. How early or late each platform answers a head or closes an idle socket is a row of docs/support.md.",
+        'readFields names the request\'s fields a server reads, in lower case, and what else a read field\'s name starts with: an octet past US-ASCII is refused in each, and taken as opaque data in any other (spec 15.12).',
         'Each item of differs names a row of docs/support.md a case crosses, which names the case, and the language it excuses: what that language\'s platform does otherwise before the transport reads the request. A harness plays every case but those a differs excuses its language from.',
     ],
     'specVersion': spec_version(),
     'wallClock': WALL_CLOCK,
     'defaults': DEFAULTS,
+    'readFields': {'names': list(READ_FIELDS), 'prefixes': ['bead-']},
     'responses': [response_entry(*entry) for entry in responses],
     'cases': [
         {'name': name, 'clauses': citing_no_detail(clauses, steps), 'transport': 'http', **({'options': options} if options else {}),

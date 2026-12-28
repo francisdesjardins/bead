@@ -3545,35 +3545,52 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
   });
 
   test('keeps a peer whose echo waits behind a frame longer than its heartbeat, each read of that frame starting its wait again', async () => {
-    await using started = await startDated({ heartbeat: 300 });
+    const heartbeat = 300;
+    const platform = createTestClock();
+    await using started = await startDated({ [PLATFORM]: platform, heartbeat });
     const { port, server } = started;
     const connection = nextServerEvent(server, 'connection');
     const exchange = openExchange(
       { answersPings: false, host, port },
       encoder.encode(upgradeRequest())
     );
-    await connection;
+    const [{ socket }] = await connection;
     const delivered = nextServerEvent(server, 'message');
+    const answered = Promise.withResolvers<Uint8Array>();
+    socket.on('pong', (data) => {
+      answered.resolve(data);
+    });
 
     try {
+      await platform.tickAsync(heartbeat);
       const pinged = await exchange.next(2_000);
 
       expect(pinged).toEqual({ ping: expect.any(Uint8Array) as unknown });
 
-      // The echo waits behind a frame sent over four heartbeats.
+      // The echo waits behind one frame for four heartbeats. Each write reaches the
+      // heartbeat's clock before time moves again.
       const frame = frameOf({ fin: true, opcode: OPCODES.BINARY, payload: new Uint8Array(4_096) });
-      const part = Math.ceil(frame.length / 40);
+      const part = Math.ceil(frame.length / 5);
 
       for (let at = 0; at < frame.length; at += part) {
+        await platform.tickAsync((4 * heartbeat) / 5);
+        const readings = platform.readings.monotonic;
         exchange.write(frame.subarray(at, at + part));
-        await sleep(30);
-      }
-
-      if (pinged !== undefined && 'ping' in pinged) {
-        exchange.send([{ fin: true, opcode: OPCODES.PONG, payload: pinged.ping }]);
+        await expect
+          .poll(() => {
+            return platform.readings.monotonic;
+          })
+          .toBeGreaterThan(readings);
       }
 
       expect(bytesOf((await delivered)[0].data)).toBe(4_096);
+
+      if (pinged !== undefined && 'ping' in pinged) {
+        exchange.send([{ fin: true, opcode: OPCODES.PONG, payload: pinged.ping }]);
+        expect(await answered.promise).toEqual(pinged.ping);
+      }
+
+      await platform.tickAsync(heartbeat);
       expect(await exchange.next(2_000)).toEqual({ ping: expect.any(Uint8Array) as unknown });
     } finally {
       exchange.destroy();
@@ -3865,7 +3882,7 @@ test.describe('WebSocketTransportServer, the refusals it tells', () => {
     // what HTTP refuses of its own, told by none: two hosts, an octet past ASCII
     for (const request of [
       requestOf('GET / HTTP/1.1', ['Host: bead.test', 'Host: elsewhere.test']),
-      requestOf('GET / HTTP/1.1', ['X-Other: café']),
+      requestOf('GET / HTTP/1.1', ['accept: café']),
       requestOf('GET / HTTP/1.1', ['Host: localhost:']),
       requestOf('GET / HTTP/1.1', ['Host: a.test', 'Host: b.test']),
       'GET / HTTP/1.1\r\nHost: a.test\r\nHost: b.test\r\n\r\n',
@@ -4010,7 +4027,7 @@ test.describe('WebSocketTransportServer, the refusals it tells', () => {
     }
   });
 
-  test("answers 400 unmarked, with none of the path's fields, a field holding a control character other than HTAB or an octet past ASCII, and tells nothing", async () => {
+  test("answers 400 unmarked, with none of the path's fields, a control character other than HTAB in any field or an octet past ASCII in one it reads, and tells nothing", async () => {
     await using started = await startDated({ hosts: ['bead.test'] });
     const { port, server } = started;
     const refusals = refusalsOf(server);
@@ -4021,8 +4038,8 @@ test.describe('WebSocketTransportServer, the refusals it tells', () => {
       'X-Other: a\u0007b',
       'Origin: http://a.example\u007F',
       'Origin: http://café.example',
-      'X-Other: café',
-      'X-Other: caf\u00c3\u00a9',
+      'accept: café',
+      'accept: caf\u00c3\u00a9',
     ];
 
     for (const field of fields) {
@@ -5043,7 +5060,7 @@ test.describe('WebSocketTransportServer, a connection its router paused', () => 
 
 // * the head is Node's to read: what it takes, waits for and refuses, as the Rust side's own read
 test.describe('WebSocketTransportServer, the head it reads', () => {
-  test('reads a head whole, its method, its target and its fields as they came, an octet past ASCII refused 400 unmarked', async () => {
+  test('reads a head whole, its method, its target and its fields as they came, an octet past ASCII in one it reads refused 400 unmarked', async () => {
     await using started = await startDated({ hosts: ['bead.test'] });
     const { port, server } = started;
     const connection = nextServerEvent(server, 'connection');
@@ -5055,7 +5072,7 @@ test.describe('WebSocketTransportServer, the head it reads', () => {
 
     expect([opened.answer, request.method, request.url]).toEqual([[101, null], 'GET', '/bead?x=1']);
     expect(
-      (await answerFromOf(port, requestOf('GET / HTTP/1.1', ['X-Other: café']))).answer
+      (await answerFromOf(port, requestOf('GET / HTTP/1.1', ['accept: café']))).answer
     ).toEqual([400, null]);
   });
 

@@ -399,6 +399,12 @@ export const rawSessionOverHTTP2 = async (
         );
       }
     },
+    /** Ends `stream` by a trailer section of `fields` (RFC 9113 §8.1). */
+    trailers: (stream: number, fields: readonly (readonly [string, string])[]) => {
+      socket.write(
+        frameOf(0x1, { flags: 0x5, payload: Buffer.concat(fields.map(literalOf)), stream })
+      );
+    },
     /** Gives `octets` back to the window of `stream`, the session's when 0 (RFC 9113 §6.9). */
     widen: (stream: number, octets: number) => {
       const payload = Buffer.alloc(4);

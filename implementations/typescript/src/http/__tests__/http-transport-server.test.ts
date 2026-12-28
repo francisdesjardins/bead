@@ -3479,7 +3479,7 @@ test.describe('createHTTPTransportServer, over TLS', () => {
     expect(told).toEqual([]);
   });
 
-  test('resets over HTTP/2 the stream of a request with a field holding an octet past ASCII, PROTOCOL_ERROR, and tells nothing', async () => {
+  test('resets over HTTP/2 the stream of a request with an octet past ASCII in a field it reads, PROTOCOL_ERROR, and tells nothing', async () => {
     await using started = await startSecure();
     const { server, session } = started;
     const told: unknown[] = [];
@@ -3490,10 +3490,13 @@ test.describe('createHTTPTransportServer, over TLS', () => {
 
     expect(
       await Promise.all([
-        resetOf(session, { 'x-other': 'café' }),
+        resetOf(session, { accept: 'café' }),
         resetOf(session, { origin: 'http://café.example' }),
       ])
     ).toEqual([PROTOCOL_ERROR, PROTOCOL_ERROR]);
+    expect(await rawResetOverHTTP2(started.port, [['content-length', '0\u00e9']])).toBe(
+      PROTOCOL_ERROR
+    );
     expect(told).toEqual([]);
     // a tab is taken
     expect(await answerOverHTTP2(session, { 'x-other': 'a\tb' })).toEqual([201, undefined]);
@@ -3509,6 +3512,47 @@ test.describe('createHTTPTransportServer, over TLS', () => {
         JSON.stringify({ pathname, target })
       ).toEqual([status, refusal ?? undefined]);
     }
+  });
+
+  test('takes over HTTP/2 a request with an octet past ASCII in a field it does not read, its session kept', async () => {
+    await using started = await startSecure();
+    const { session } = started;
+
+    expect(await answerOverHTTP2(session, { cookie: 'city=Montréal' })).toEqual([201, undefined]);
+    expect(await answerOverHTTP2(session, {})).toEqual([201, undefined]);
+  });
+
+  // Node's own (docs/support.md, "Differences"): nghttp2 drops a field that holds a
+  // control character, where the other sides end the session
+  test("answers over HTTP/2 an exchange whose trailer holds a control character as one without it, as Node's parser does, and one whose trailer holds an octet past ASCII", async () => {
+    await using started = await startSecure();
+    const token = await drawnOverHTTP2(started.session);
+    await using raw = await rawSessionOverHTTP2(started.port);
+    const values = ['\u00e9', 'a\u0000b', 'a\u0001b', 'a\u007fb'];
+
+    for (const [index, value] of values.entries()) {
+      const stream = 2 * index + 1;
+
+      raw.request(stream, {
+        body: envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 5 }),
+        fields: [
+          ['content-type', BEAD_MEDIA_TYPE],
+          [CONNECTION_TOKEN_HEADER, token],
+        ],
+        isOpen: true,
+        path: '/bead',
+      });
+      raw.trailers(stream, [['x-other', value]]);
+      await raw.until((frames) => {
+        return streamEndOf(frames, stream).isWhole;
+      }, 10_000);
+    }
+
+    expect(
+      values.map((_, index) => {
+        return streamEndOf(raw.frames, 2 * index + 1).status;
+      })
+    ).toEqual([204, 204, 204, 204]);
   });
 
   test('resets over HTTP/2 the stream of a request whose target holds a control character, a space, DEL or an octet past ASCII, PROTOCOL_ERROR, and tells nothing', async () => {
@@ -4008,6 +4052,35 @@ test.describe('createHTTPTransportServer, over TLS', () => {
 });
 
 test.describe('createHTTPTransportServer, its edges', () => {
+  // Node's own (docs/support.md, "Differences"): the other sides take the same trailer
+  test("answers 400 unmarked a chunked request whose trailer names a Content-Length or a Transfer-Encoding, as Node's parser does, and its connection closes", async () => {
+    await using started = await startTransport();
+    const cancel = Buffer.from(envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 5 })).toString('latin1');
+
+    // a connection for each, which a request cut before its end closes
+    for (const trailer of ['Content-Length: 8', 'Transfer-Encoding: chunked']) {
+      const { connectionToken } = await connect(started.url, started.server);
+      const { read, socket } = await rawSocketOn(portOf(started.url));
+
+      socket.write(
+        `POST /bead HTTP/1.1\r\nHost: ${host}\r\nContent-Type: ${BEAD_MEDIA_TYPE}\r\n` +
+          `${CONNECTION_TOKEN_HEADER}: ${connectionToken}\r\nTransfer-Encoding: chunked\r\n\r\n` +
+          `${cancel.length.toString(16)}\r\n${cancel}\r\n0\r\n${trailer}\r\n\r\n`,
+        'latin1'
+      );
+      await expect
+        .poll(() => {
+          return read.isClosed;
+        })
+        .toBe(true);
+
+      expect(read.text).toMatch(/^HTTP\/1\.1 400 /u);
+      expect(read.text.toLowerCase()).not.toContain(REFUSAL_HEADER);
+    }
+
+    expect(namesOf(started.events, 'message')).toEqual([]);
+  });
+
   // spec 15.12
   test('refuses 400 unmarked a Content-Length beside a Transfer-Encoding, in either order, over HTTP/1.0 too, and closes its connection before a request smuggled behind it is read', async () => {
     await using started = await startTransport();
@@ -6284,7 +6357,7 @@ test.describe('createHTTPTransportServer, the refusals it tells', () => {
 
       // what HTTP refuses of its own, told by none: two hosts, an octet past ASCII
       fake.exchange({ headers: { host: ['bead.test', 'bead.test'] }, socket });
-      fake.exchange({ headers: { host: 'bead.test', 'x-other': 'café' }, socket });
+      fake.exchange({ headers: { host: 'bead.test', accept: 'café' }, socket });
       // nor what is no refusal: a connect drawn, a DELETE
       fake.exchange({
         headers: { [CONNECTION_TOKEN_HEADER]: connectionToken },

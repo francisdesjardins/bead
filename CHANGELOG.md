@@ -184,6 +184,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   names no `procedures`, and where the procedures reach a protobuf `Any`. `generate` names the message
   files an earlier run left there, and `generate --check` fails on them: take them out, or set
   `clean: true`.
+- An octet past ASCII in a request's field is taken, as opaque data, in a field no Bead server reads: a
+  page's cookie that holds `Montréal`, or a proxy's field that names a city. It was answered 400, or
+  its HTTP/2 stream was reset. In a field a server reads it still is (spec 15.12).
 
 ### Fixed
 
@@ -191,6 +194,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   opens with a comment, such as a licence. It left the file and said nothing.
 - On the C# side, an AMQP adapter's start stopped as its sessions begin fails with its stop. Its error
   sometimes named a session's end instead.
+- On the C# side, a broker participant's reconnection that a stop ends always names that stop as its
+  cause. It sometimes named a cancelled task instead (spec 15.21).
 - On the C# side, the HTTP transport and gateway send no 100 to an HTTP/2 request whose
   `Content-Length` is 0, even while its stream stays open (spec 15.12).
 - The DevTools extension keeps a subscription's notifications in its one row of Calls after Clear, or
@@ -237,6 +242,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that session for good.
 - On the TypeScript side, an HTTP/2 session in clear, a gateway's among them, whose client reads
   nothing more ends as one under TLS does. Its socket stayed open until its client went.
+- On the C# side, a trailer that holds an octet past ASCII no longer answers its exchange 500, and one
+  that holds a NUL is answered 400. A gateway told its application an error for each.
+- On the C# side, a gateway mounted under ASP.NET Core's test server answers its routes. It answered 404
+  to each, since that server gives no raw target.
+- On the C# side, a cookie that holds an octet that is no UTF-8 no longer ends the HTTP/2 session, with
+  every other request on it.
+- On the C# side, a `Connection` that lists a control character or an octet past ASCII beside `close`,
+  `keep-alive` or `upgrade` is answered 400, as on the TypeScript and Rust sides.
 
 ## [0.21.0] - 2026-12-27
 

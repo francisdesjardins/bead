@@ -631,6 +631,7 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
                 }
 
                 kestrel.AddServerHeader = false;
+                kestrel.RequestHeaderEncodingSelector = RequestFields.EncodingOf;
 
                 // * an origin server MUST take an absolute-form target's authority over its Host (RFC
                 // 9112 §3.2.2), where Kestrel refuses 400 a Host that differs from it by default

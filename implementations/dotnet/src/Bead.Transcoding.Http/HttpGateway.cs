@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Pipelines;
 using System.Net;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
@@ -15,6 +16,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -479,15 +481,15 @@ public sealed class HttpGateway : IAsyncDisposable
     {
         var request = context.Request;
 
-        // 1. what HTTP refuses of its own, unmarked (spec 15.12): a field or a target past visible
-        // ASCII, which Kestrel takes, a Content-Length beside a Transfer-Encoding, or a
-        // Transfer-Encoding that lists a coding before its chunked or anything after its first, or
-        // that an HTTP/1.0 request carries, its connection closed behind it over HTTP/1.x, and a
-        // connection-specific field over HTTP/2, which Kestrel hands on, and an HTTP/2 request that
-        // names no host, with neither :authority nor host or an empty one, and a Host that is no
-        // authority, brackets that hold no IPv6 address among them, which Kestrel hands on too,
-        // whatever its hosts, * among them; over HTTP/2 its stream reset
-        if (!HasVisibleFields(request)
+        // 1. what HTTP refuses of its own, unmarked (spec 15.12): a field Bead does not take or a
+        // target past visible ASCII, which Kestrel takes, a Content-Length beside a
+        // Transfer-Encoding, or a Transfer-Encoding that lists a coding before its chunked or anything
+        // after its first, or that an HTTP/1.0 request carries, its connection closed behind it over
+        // HTTP/1.x, and a connection-specific field over HTTP/2, which Kestrel hands on, and an HTTP/2
+        // request that names no host, with neither :authority nor host or an empty one, and a Host
+        // that is no authority, brackets that hold no IPv6 address among them, which Kestrel hands on
+        // too, whatever its hosts, * among them; over HTTP/2 its stream reset
+        if (!HasTakenFields(request)
             || !IsVisibleTarget(context)
             || !IsTakenTarget(context)
             || IsLengthBesideTransferEncoding(request)
@@ -1028,7 +1030,19 @@ public sealed class HttpGateway : IAsyncDisposable
                         System.Threading.Timeout.InfiniteTimeSpan);
                 }
 
-                var result = await coming;
+                ReadResult result;
+
+                try
+                {
+                    result = await coming;
+                }
+                catch (InvalidOperationException) when (IsTrailerKestrels(context.Request, reader))
+                {
+                    // ! an application's own Kestrel, which decodes a trailer as its options say, throws
+                    // here on one it cannot, by default an octet that is no UTF-8: the request's fault
+                    return new Refused(StatusCodes.Status400BadRequest, "", "") { IsHttp = true };
+                }
+
                 var pieces = result.Buffer;
 
                 if (result.IsCanceled)
@@ -2013,18 +2027,28 @@ public sealed class HttpGateway : IAsyncDisposable
         return context.Features.Get<IHttpMaxRequestBodySizeFeature>()?.IsReadOnly == true;
     }
 
+    // whether a read that fails may fail by the request's trailer: a chunked body's, through Kestrel's
+    // own reader
+    // ! a middleware's stream in the body's place is read through another, and throws the same type for
+    // the application's own faults, a synchronous read say: those are told, and answered 500. So is a
+    // trailer Kestrel cannot decode under such a stream: the type is all that is read of a failure
+    private static bool IsTrailerKestrels(HttpRequest request, PipeReader reader)
+    {
+        return request.Headers.TransferEncoding.Count > 0 && reader.GetType().Assembly == typeof(KestrelServerOptions).Assembly;
+    }
+
     private static bool HasBody(HttpRequest request)
     {
         return request.ContentLength is > 0 || request.Headers.ContainsKey(HeaderNames.TransferEncoding);
     }
 
-    private static bool HasVisibleFields(HttpRequest request)
+    private static bool HasTakenFields(HttpRequest request)
     {
         return request.Headers.All((field) =>
         {
             return field.Value.All((value) =>
             {
-                return HostsAndOrigins.IsVisibleField(value ?? "");
+                return HostsAndOrigins.IsTakenField(field.Key, value ?? "");
             });
         });
     }
@@ -2064,10 +2088,11 @@ public sealed class HttpGateway : IAsyncDisposable
 
     // a request's target as it came (3.6): an absolute-form target's path and query, its authority
     // aside (spec 15.12)
-    // ! never Request.Path, which decodes it, but where Kestrel gives no RawTarget
+    // ! never Request.Path, which decodes it, but where the server gives no RawTarget: ASP.NET Core's
+    // test server gives an empty one
     private static string RawTargetOf(HttpContext context)
     {
-        var raw = context.Features.Get<IHttpRequestFeature>()?.RawTarget ?? (context.Request.Path + context.Request.QueryString).ToString();
+        var raw = context.Features.Get<IHttpRequestFeature>()?.RawTarget is { Length: > 0 } target ? target : (context.Request.Path + context.Request.QueryString).ToString();
 
         return HostsAndOrigins.TargetRestOf(raw);
     }
@@ -2137,6 +2162,7 @@ public sealed class HttpGateway : IAsyncDisposable
             builder.WebHost.ConfigureKestrel((kestrel) =>
             {
                 kestrel.AddServerHeader = false;
+                kestrel.RequestHeaderEncodingSelector = RequestFields.EncodingOf;
 
                 // * an origin server MUST take an absolute-form target's authority over its Host (RFC 9112 §3.2.2)
                 kestrel.AllowHostHeaderOverride = true;
@@ -2338,6 +2364,13 @@ public static class HttpGatewayEndpoints
     /// Maps <paramref name="gateway"/> as the endpoint that answers what no other endpoint of the
     /// application answers: its routes, its document, and its 404 to any other path.
     /// </summary>
+    /// <remarks>
+    /// The application's Kestrel decodes the fields of a request before the gateway judges them, and
+    /// by default refuses 400 one that holds an octet that is no UTF-8. An application that gives
+    /// Kestrel a <c>RequestHeaderEncodingSelector</c> answers <see langword="null"/> for
+    /// <c>Content-Length</c>: under an encoding given for it, Kestrel takes a control character beside
+    /// the digits, or cuts the connection past twenty of them.
+    /// </remarks>
     public static IEndpointConventionBuilder MapBeadGateway(this IEndpointRouteBuilder endpoints, HttpGateway gateway)
     {
         ArgumentNullException.ThrowIfNull(endpoints);

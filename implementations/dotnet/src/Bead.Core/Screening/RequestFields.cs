@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 
 namespace Bead;
 
@@ -12,6 +13,29 @@ namespace Bead;
 /// </summary>
 internal static class RequestFields
 {
+    private static readonly ConnectionEncoding Connection = new();
+
+    /// <summary>
+    /// How a server of Bead's own has Kestrel decode a request's field, by its name: as Latin-1, one
+    /// character an octet, as Node reads one, where Kestrel's own UTF-8 refuses an octet that is none.
+    /// A <c>Connection</c>, which Kestrel may write again before the application reads it, goes by
+    /// <see cref="ConnectionEncoding"/>. A <c>Content-Length</c> is Kestrel's own to read,
+    /// <see langword="null"/>.
+    /// </summary>
+    public static Encoding? EncodingOf(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+
+        // ! under an encoding given for it, whichever, Kestrel takes a VT, a FF or a NUL beside a
+        // Content-Length's digits, and throws past twenty octets, its connection cut without a word
+        if (name.Equals("content-length", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return name.Equals("connection", StringComparison.OrdinalIgnoreCase) ? Connection : Encoding.Latin1;
+    }
+
     /// <summary>
     /// The connection-specific fields that make a request over HTTP/2 malformed (RFC 9113 §8.2.2)
     /// and that Kestrel hands on: a <c>connection</c>, and a <c>te</c> but <c>trailers</c>, it

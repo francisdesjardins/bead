@@ -261,7 +261,19 @@ public sealed partial class HttpTransportServer
                             Timeout.InfiniteTimeSpan);
                     }
 
-                    var result = await coming;
+                    ReadResult result;
+
+                    try
+                    {
+                        result = await coming;
+                    }
+                    catch (InvalidOperationException reason)
+                    {
+                        // ! Kestrel throws so on a trailer it cannot decode, one that holds a NUL say:
+                        // HTTP's own refusal, never the 500 of a failure of Bead's
+                        throw new Microsoft.AspNetCore.Http.BadHttpRequestException(reason.Message, StatusCodes.Status400BadRequest, reason);
+                    }
+
                     var pieces = result.Buffer;
 
                     // ! its read ended before its body: what it brought stays its reader's, which the
