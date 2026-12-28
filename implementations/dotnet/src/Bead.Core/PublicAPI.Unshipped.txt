@@ -47,3 +47,26 @@ static Bead.ListedAdmissionRule.Hook(string! name) -> Bead.ListedAdmissionRule!
 static Bead.ListedAdmissionRule.Session.get -> Bead.ListedAdmissionRule!
 static Bead.ListedAdmissionRule.operator !=(Bead.ListedAdmissionRule? left, Bead.ListedAdmissionRule? right) -> bool
 static Bead.ListedAdmissionRule.operator ==(Bead.ListedAdmissionRule? left, Bead.ListedAdmissionRule? right) -> bool
+Bead.Report
+Bead.Report.<Clone>$() -> Bead.Report!
+Bead.Report.ConnectionHandle.get -> string?
+Bead.Report.ConnectionHandle.init -> void
+Bead.Report.Equals(Bead.Report? other) -> bool
+Bead.Report.Error.get -> System.Exception?
+Bead.Report.Error.init -> void
+Bead.Report.Line.get -> string!
+Bead.Report.Line.init -> void
+Bead.Report.Part.get -> string!
+Bead.Report.Part.init -> void
+Bead.Report.Refusal.get -> Bead.TransportServerRefusal?
+Bead.Report.Refusal.init -> void
+Bead.Report.Report() -> void
+Bead.Reporter
+override Bead.Report.Equals(object? obj) -> bool
+override Bead.Report.GetHashCode() -> int
+override Bead.Report.ToString() -> string!
+static Bead.Report.operator !=(Bead.Report? left, Bead.Report? right) -> bool
+static Bead.Report.operator ==(Bead.Report? left, Bead.Report? right) -> bool
+static Bead.Reporter.Attach(Bead.IBeadServer! server, System.Action<Bead.Report!>! report) -> void
+static Bead.Reporter.Of(string! part, System.Action<Bead.Report!>! report) -> System.Action<System.Exception!>!
+const Bead.GeneratedCode.SupportsVersion14 = true -> bool

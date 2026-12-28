@@ -393,6 +393,10 @@ message.
 A log that puts the line in a quoted or a JSON field encodes it as it does any text, since a `"` in it is left as
 it is.
 
+`Reporter.Attach(server, report)` gives one function what a server's router and its transport report, a `Report`
+each: its `Line`, and the error, the connection or the refusal it comes from. `Reporter.Of("client", report)` is a
+listener of `Error` that gives it what a client's router or its transport reports.
+
 `hello.Notifications.CountDown.Register(payload, callback)` subscribes, and the registration's
 `Unregister()` takes the callback away. With a window of 1, as in the client above, the server sends the next
 notification once your callback's task has completed. Without one, callbacks start in order and can overlap.
