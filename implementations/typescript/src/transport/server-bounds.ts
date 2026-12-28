@@ -515,6 +515,9 @@ export const boundKeptOf = (
         return;
       }
 
+      // ! a timer that fired still holds its callback, and this request with it: `idle` puts none in
+      // its place on a socket upgraded meanwhile
+      current.timer = undefined;
       isOwed = false;
       idle(socket, {
         bytesRead: socket.bytesRead,

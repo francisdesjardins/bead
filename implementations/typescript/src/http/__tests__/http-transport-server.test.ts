@@ -15,7 +15,7 @@ import {
 } from 'node:http2';
 import { Agent, request as requestHTTPS } from 'node:https';
 import { connect as connectTcp, type Socket } from 'node:net';
-import type { Readable } from 'node:stream';
+import type { Duplex, Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
@@ -267,6 +267,17 @@ const platformFramingOf = async ({
 };
 
 // definition
+
+// what collects what this process no longer holds
+const createCollector = (): (() => void) => {
+  setFlagsFromString('--expose_gc');
+
+  const collect = runInNewContext('gc') as () => void;
+
+  setFlagsFromString('--no-expose_gc');
+
+  return collect;
+};
 
 // a server whose route answers at once, reads a part of its body and stops
 const createAbandoningServer = (): Server => {
@@ -703,9 +714,7 @@ test.describe('createHTTPTransportServer', () => {
 
   // spec 15.12: what a socket idles on is its silence, never the request answered before it
   test('keeps nothing of a request it answered while its socket idles', async () => {
-    setFlagsFromString('--expose_gc');
-    const collect = runInNewContext('gc') as () => void;
-    setFlagsFromString('--no-expose_gc');
+    const collect = createCollector();
     const requests: WeakRef<object>[] = [];
 
     await using started = await startTransport({
@@ -844,6 +853,82 @@ test.describe('createHTTPTransportServer', () => {
         })
         .toEqual(['200', '200']);
     } finally {
+      socket.destroy();
+    }
+  });
+
+  // docs/support.md, "An idle socket's close": Node reads no further than that buffer
+  test("leaves to Node's own time a socket whose route of the application's own stopped reading a body its request's buffer does not hold", async () => {
+    await using started = await startTransport({
+      createServer: createAbandoningServer,
+      headersTimeout: 1_000,
+    });
+    const { read, socket } = await rawSocketOn(portOf(started.url));
+
+    try {
+      const body = 'x'.repeat(1_000_000);
+
+      socket.write(
+        `POST /upload HTTP/1.1\r\nHost: ${host}\r\nContent-Length: ${String(body.length)}\r\n\r\n${body}`
+      );
+      const written = performance.now();
+
+      await closedAfter(socket, 8_000);
+      const elapsed = performance.now() - written;
+
+      expect(statusesOf(read.text)).toEqual(['200']);
+      // both times and 2 s; a body found whole has 2.5 s at most
+      expect(elapsed).toBeGreaterThan(3_000);
+      expect(elapsed).toBeLessThan(6_000);
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  test("keeps nothing of a request whose route of the application's own stopped reading its body once its socket is upgraded", async () => {
+    const collect = createCollector();
+    const taken: { request?: WeakRef<object>; upgraded?: Duplex } = {};
+
+    await using started = await startTransport({
+      createServer: () => {
+        const server = createAbandoningServer();
+
+        server.once('request', (request) => {
+          taken.request = new WeakRef(request);
+        });
+
+        return server.on('upgrade', (_request, socket) => {
+          taken.upgraded = socket;
+          socket.write(
+            'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: probe\r\n\r\n'
+          );
+        });
+      },
+      headersTimeout: 1_000,
+    });
+    const { read, socket } = await rawSocketOn(portOf(started.url));
+
+    try {
+      await writeAbandoned(socket, read);
+      socket.write(
+        `GET /socket HTTP/1.1\r\nHost: ${host}\r\nConnection: Upgrade\r\nUpgrade: probe\r\n\r\n`
+      );
+      await expect
+        .poll(() => {
+          return statusesOf(read.text);
+        })
+        .toEqual(['200', '101']);
+      await expect
+        .poll(async () => {
+          collect();
+          await sleep(0);
+
+          return taken.request?.deref() === undefined;
+        })
+        .toBe(true);
+      expect(taken.upgraded?.destroyed).toBe(false);
+    } finally {
+      taken.upgraded?.destroy();
       socket.destroy();
     }
   });
