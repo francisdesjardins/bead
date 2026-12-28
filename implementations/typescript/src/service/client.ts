@@ -124,9 +124,10 @@ type AnyCallback = (
  * The client side of a service, over `client`: a requester of each procedure its server answers
  * and a notification of each that notifies, each made once as it is built, at the window
  * `options.windows` gives it — unpaced when none — and `on`, for the commands it answers. Two
- * procedures at one address are a {@link ProgrammerError}, before any is made. A window for a
- * procedure that does not notify, or one that is not a whole number above 0, is a
- * {@link ProgrammerError}, and so is a second client side over one Bead client at another window.
+ * procedures at one address, of two service ids or of one name (spec 16.6) are a
+ * {@link ProgrammerError}, before any is made. A window for a procedure that does not notify, or one
+ * that is not a whole number above 0, is a {@link ProgrammerError}, and so is a second client side
+ * over one Bead client at another window.
  * With `validates`, each requester judges its value by its descriptor's `validate` before it writes
  * it: a value its rules refuse fails its call before anything goes, PAYLOAD_INVALID (spec 18.2). A
  * command it answers is judged by its rules before its resolver, always.

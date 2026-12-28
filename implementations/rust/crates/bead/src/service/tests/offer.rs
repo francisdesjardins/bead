@@ -166,17 +166,22 @@ async fn an_offer_its_server_refuses_registers_nothing_of_its_service_and_leaves
 
 #[tokio::test]
 async fn an_offer_its_registry_refuses_keeps_none_of_its_names_nor_its_places_under_the_ceiling() {
-    let registry = registry_of(2);
+    let registry = registry_of(3);
     let (pair, other) = (counted(&registry).await, counted(&registry).await);
+
+    service_of(&[described(6, "getHTTPStatus")])
+        .offer(&pair.server)
+        .expect("offered");
+
     let before = registry.exposition().text;
 
-    // each is taken alone: the first is what makes the second refused
+    // the name another service holds, after one of the offer's own
     assert_eq!(
         refusal_of(
-            &service_of(&[described(1, "getHTTPStatus"), described(2, "getHttpStatus")]),
+            &service_of(&[described(1, "first"), described(2, "getHttpStatus")]),
             &pair
         ),
-        "the metrics registry holds \"getHTTPStatus\" at 7/1, and is given \"getHttpStatus\" at 7/2: its name at another address"
+        "the metrics registry holds \"getHTTPStatus\" at 7/6, and is given \"getHttpStatus\" at 7/2: its name at another address"
     );
     assert_eq!(registry.exposition().text, before, "no name kept");
 
@@ -189,12 +194,12 @@ async fn an_offer_its_registry_refuses_keeps_none_of_its_names_nor_its_places_un
             ]),
             &pair
         ),
-        "the metrics registry's server families name 2 procedures at most, and 7/3 is one more: past the ceiling"
+        "the metrics registry's server families name 3 procedures at most, and 7/3 is one more: past the ceiling"
     );
     assert_eq!(registry.exposition().text, before, "no place kept");
 
     // the names and the places both refused offers asked for are there to take
-    service_of(&[described(4, "getHTTPStatus"), described(5, "third")])
+    service_of(&[described(4, "first"), described(5, "third")])
         .offer(&other.server)
         .expect("offered on another server of the registry");
 }

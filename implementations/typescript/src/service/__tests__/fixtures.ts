@@ -181,6 +181,94 @@ export const SHARED_ADDRESSES = Object.freeze([
   },
 ]);
 
+const revisedTo = (serviceRevision: number) => {
+  const { procedure, ...made } = madeAt(9, 2)('unrevised');
+
+  return requestOf({ ...made, procedure: { ...procedure, serviceRevision } });
+};
+
+const outOfItsRange = (named: string): string => {
+  return `${named}, is out of its range: a service and a procedure are from 1 to 65535, a revision from 1 to 2147483647 (spec 16.2)`;
+};
+
+const offItsForm = (named: string): string => {
+  return `${named} is off its form: a procedure's name is a lower-case ASCII letter, then up to 62 ASCII letters or digits (spec 16.4)`;
+};
+
+const ask = at(9, 1).request('ask');
+const elsewhere = at(10, 1).request('report');
+
+/**
+ * Services that hold a second service id, or one name at two addresses, each with the refusal it is
+ * given as it is built.
+ */
+export const REFUSED_LISTS = Object.freeze([
+  // * the first of the list is named, whatever its address
+  {
+    procedures: { hello: at(9, 2).request('hello'), other: ask, report: elsewhere },
+    refusal: 'report is at 10/1, where the service holds hello at 9/2: a service has one id',
+  },
+  {
+    procedures: {
+      first: at(9, 1).request('getHTTPStatus'),
+      second: at(9, 2).request('getHttpStatus'),
+    },
+    refusal:
+      'getHttpStatus is at 9/2, where the service holds getHTTPStatus at 9/1: a name has one address',
+  },
+  {
+    procedures: { ask, askBack: at(9, 2).command('ask') },
+    refusal: 'ask is at 9/2, where the service holds ask at 9/1: a name has one address',
+  },
+  // * its address, or its service's id, is told before its name
+  {
+    procedures: { ask, askToo: at(9, 2).request('ask'), other: elsewhere },
+    refusal: 'ask is at 9/2, where the service holds ask at 9/1: a name has one address',
+  },
+  {
+    procedures: { ask, other: at(9, 2).request('other'), again: at(9, 2).request('ask') },
+    refusal: 'ask is at 9/2, where the service holds other already',
+  },
+  {
+    procedures: { ask, askToo: at(10, 1).request('ask') },
+    refusal: 'ask is at 10/1, where the service holds ask at 9/1: a service has one id',
+  },
+  // * a procedure whose own identity is at fault is told of that, the first one of the list
+  {
+    procedures: { ask, zero: at(0, 1).request('zero') },
+    refusal: outOfItsRange('"zero" at 0/1, revision 1'),
+  },
+  {
+    procedures: { zero: at(0, 1).request('zero'), ask },
+    refusal: outOfItsRange('"zero" at 0/1, revision 1'),
+  },
+  {
+    procedures: { ask, unrevised: revisedTo(0), zero: at(0, 1).request('zero') },
+    refusal: outOfItsRange('"unrevised" at 9/2, revision 0'),
+  },
+  // * one after the procedure refused is not read
+  {
+    procedures: { ask, report: elsewhere, zero: at(0, 1).request('zero') },
+    refusal: 'report is at 10/1, where the service holds ask at 9/1: a service has one id',
+  },
+  {
+    procedures: { first: at(9, 1).request('Ask'), second: at(9, 2).request('ask') },
+    refusal: offItsForm('"Ask" at 9/1'),
+  },
+  // past the types: an id that is no number, and names left out
+  {
+    procedures: { ask, typed: at('9' as unknown as number, 2).request('typed') },
+    refusal: outOfItsRange('"typed" at 9/2, revision 1'),
+  },
+  {
+    procedures: {
+      first: at(9, 1).request(undefined as unknown as string),
+      second: at(9, 2).request(undefined as unknown as string),
+    },
+    refusal: offItsForm('"undefined" at 9/1'),
+  },
+]);
+
 /**
  * The room: `join`, which notifies what is said there, and `askName`, a command. `encoded` holds each
  * notification its codec writes.
