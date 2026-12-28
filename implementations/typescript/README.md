@@ -451,6 +451,11 @@ violation.
 acts on a terminal. A log that puts the line in a quoted or a JSON field encodes it as it does any text, since a
 `"` in it is left as it is.
 
+`attachReporter(server, report)`, from `server`, gives one function what a server's router and its transport
+report, an `IPartReport` each: its `line`, and the error, the connection or the refusal it comes from.
+`reporterOf('client', report)` is a listener of `error` that gives it what a client's router or its transport
+reports.
+
 ### Subscriptions
 
 `notifications.<name>(payload, callback, options?)` subscribes and gives a registration. `await using` or
@@ -631,6 +636,9 @@ It tries without end unless `reconnect` bounds it, or stays down with `reconnect
 takes over its id, it stays down until you start it again. You can start a participant again after `stop`,
 not after its dispose.
 
+A server transport's `error` also tells each report of its participant, after the transport's own dispose too.
+Close what its listeners use, a log for instance, once the participant's dispose settled.
+
 `createMemoryBroker()` is a whole broker in one process, for tests, which can hold, drop or repeat a
 message.
 
@@ -722,6 +730,16 @@ The gateway takes the hosts, origins, proxies and bounds an HTTP server takes. B
 not serve. To answer on a server of yours, mount `gateway.listener` there: it returns `false` for a path
 that is not its own. Put it before anything that reads a body, such as Express's body parsers, or call it
 from Fastify's `onRequest`. A body already read is answered 500.
+
+Call `routeExpectations(server)` from `@francisdesjardins/bead/http-gateway` on the server you mount
+the gateway on. It lets the gateway judge `Expect` as on its own listener. The call can come before
+or after the server listens.
+
+```ts
+import { routeExpectations } from '@francisdesjardins/bead/http-gateway';
+
+routeExpectations(server);
+```
 
 The generated `<Service>HttpClient` calls a gateway through `fetch`, on the default routes. Each procedure
 is a method, and one that notifies has a `subscribe…` method that you read with `for await`. It throws the

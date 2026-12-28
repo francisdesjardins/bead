@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Text.Json;
+using Bead.Tests;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 
@@ -11,6 +13,28 @@ namespace Bead.Transport.WebSockets.Tests;
 /// </summary>
 public sealed class WebSocketHandshakeTests
 {
+    [Fact]
+    public void The_subprotocol_lists()
+    {
+        foreach (var name in Vectors.NamesOf("subprotocolLists"))
+        {
+            var entry = Vectors.Of("subprotocolLists", name.Data);
+            Assert.Equal(entry.GetProperty("taken").GetBoolean(), WebSocketHandshake.IsOfferedList(ProtocolsOf(entry)));
+        }
+
+        Assert.True(WebSocketHandshake.IsOfferedList(null));
+        string[] withNull = new string[1];
+        Assert.False(WebSocketHandshake.IsOfferedList(withNull));
+    }
+
+    internal static string[] ProtocolsOf(JsonElement entry)
+    {
+        return [.. entry.GetProperty("protocols").EnumerateArray().Select((protocol) =>
+        {
+            return protocol.GetString() ?? throw new InvalidOperationException("a vector's subprotocol is a string");
+        })];
+    }
+
     // constants
 
     // RFC 6455 §1.3's handshake, at a host the server takes

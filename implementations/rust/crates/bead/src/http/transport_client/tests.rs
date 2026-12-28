@@ -825,11 +825,12 @@ async fn http_client_diagnostics_name_its_state_without_its_tls_or_connection() 
 }
 
 // what each pathname writes, and the target it gives (spec 15.40)
-const WRITTEN: [(&str, &str); 8] = [
+const WRITTEN: [(&str, &str); 9] = [
     ("bead path ", "/bead%20path%20"),
     ("bead%41path", "/bead%41path"),
     ("bead|path", "/bead%7Cpath"),
-    ("bead%zzpath", "/bead%zzpath"),
+    ("bead%zzpath", "/bead%25zzpath"),
+    ("bead[path]%", "/bead%5Bpath%5D%25"),
     ("//bead", "//bead"),
     ("beadé\"path", "/bead%C3%A9%22path"),
     ("a/../bead\\x", "/bead/x"),
@@ -894,6 +895,8 @@ async fn connects_to_a_server_given_the_same_pathname_however_it_is_written() {
         "bead?x",
         "//bead",
         "beadé{path}",
+        "bead[path]%",
+        "bead%zz",
     ] {
         let server = started(&HttpTransportServerOptions {
             pathname: Some(pathname.to_owned()),
@@ -1123,10 +1126,16 @@ fn refuses_each_connect_target_refusal_of_the_vectors_before_anything_moves_its_
         )));
 
         assert_eq!(handle.metrics().num_alive_tasks(), 0, "{name}: no dial");
-        assert!(
-            matches!(&refused, Err(TransportError::Connect(error)) if error.message() == NO_HOST && std::error::Error::source(error).is_none()),
-            "{name}: {refused:?}"
-        );
+        let matches = match (vector.refused.as_str(), &refused) {
+            ("host", Err(TransportError::Connect(error))) => {
+                error.message() == NO_HOST && std::error::Error::source(error).is_none()
+            }
+            ("port", Err(TransportError::Refused(error))) => {
+                error.to_string() == "a connect's port is a whole number from 1 to 65535, not 0"
+            }
+            _ => false,
+        };
+        assert!(matches, "{name}: {refused:?}");
         assert_eq!(
             client.ready_state(),
             ReadyState::Uninitialized,
@@ -1177,7 +1186,7 @@ async fn refuses_a_connect_whose_signal_has_already_ended_before_anything_moves_
     client.dispose().await.expect("disposed");
 }
 
-// spec 15.15: a port, a u16, is none to refuse
+// spec 15.15
 #[tokio::test]
 async fn refuses_what_a_connect_is_given_in_15_15s_order_the_first_that_fails() {
     let out_of_bounds = hold("a connect's timeout", Duration::ZERO)
@@ -1185,13 +1194,18 @@ async fn refuses_what_a_connect_is_given_in_15_15s_order_the_first_that_fails() 
         .to_string();
 
     for (given, words) in [
-        // its timeout before its host
+        // its timeout before its port
         (
             HttpTransportClientConnectOptions {
                 timeout: Some(Duration::ZERO),
-                ..HttpTransportClientConnectOptions::new("x y", 8_080)
+                ..HttpTransportClientConnectOptions::new("x y", 0)
             },
             out_of_bounds.as_str(),
+        ),
+        // its port before its host
+        (
+            HttpTransportClientConnectOptions::new("x y", 0),
+            "a connect's port is a whole number from 1 to 65535, not 0",
         ),
         // its host before its path
         (

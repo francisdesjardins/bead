@@ -289,8 +289,8 @@ writes both whole ([0048](0048-one-contract-gives-several-packages-and-a-servers
 file names its runtime's contract, one number a contract, every side's, moved together. A service's
 file names `GENERATED_CODE_SUPPORTS_VERSION_11`, `GeneratedCode.SupportsVersion11` or
 `bead::GENERATED_CODE_SUPPORTS_VERSION_12`, or 13 on every side where a procedure it writes is admitted
-by several rules, and the wiring `GENERATED_CODE_SUPPORTS_VERSION_11`,
-`GeneratedCode.SupportsVersion12` or `bead::GENERATED_CODE_SUPPORTS_VERSION_12`. The file of the
+by several rules, and the wiring `GENERATED_CODE_SUPPORTS_VERSION_14`,
+`GeneratedCode.SupportsVersion14` or `bead::GENERATED_CODE_SUPPORTS_VERSION_14`. The file of the
 procedures a server's transports take names 8, and a route table 5, `./transcoding`'s
 `GENERATED_CODE_SUPPORTS_VERSION_5` or
 `GeneratedCode.SupportsVersion5`

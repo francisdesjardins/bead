@@ -28,6 +28,7 @@ import {
   serverVariablesOf,
 } from './environment.ts';
 import type { IPlannedService, IProject } from './init.ts';
+import { REPORT_LINES } from './reports.ts';
 import { holds, leavesOf, sidesOf } from './sides.ts';
 import { BEAD_RELEASES, TYPESCRIPT_VERSIONS } from './versions.ts';
 
@@ -642,6 +643,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
             ]
           : []),
         `await using wiring = createWiring${server.length > 0 ? '<unknown>' : ''}({`,
+        ...indented('  ', REPORT_LINES.typescript),
         '  services: {',
         ...serviceEntries,
         '  },',
@@ -727,60 +729,6 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
         '  },',
         '});',
         '',
-        ...(client.length > 0
-          ? [
-              "// * each client's router reports and its transport's errors, under its key, and each broker",
-              "// kind's client participant's reports",
-            ]
-          : []),
-        ...client.flatMap((transport) => {
-          return [
-            `wiring.clients.${transport.key}.client.router.on('error', (error) => {`,
-            `  process.stderr.write(\`${transport.key}: \${errorLineOf(error)}\\n\`);`,
-            '});',
-          ];
-        }),
-        ...client.flatMap((transport) => {
-          return [
-            `wiring.clients.${transport.key}.client.transport.on('error', (error) => {`,
-            `  process.stderr.write(\`${transport.key}: \${errorLineOf(error)}\\n\`);`,
-            '});',
-          ];
-        }),
-        ...brokers
-          .filter((kind) => {
-            return holds(client, kind);
-          })
-          .flatMap((kind) => {
-            return [
-              `wiring.participants.${kind}.client.on('error', (error) => {`,
-              `  process.stderr.write(\`${kind} client participant: \${errorLineOf(error)}\\n\`);`,
-              '});',
-            ];
-          }),
-        ...(client.length > 0 ? [''] : []),
-        ...(server.length > 0
-          ? [
-              "// * the server's router reports, its transport's errors and refusals, and the gateway's",
-              "wiring.server.router.on('error', (error, connectionHandle) => {",
-              "  process.stderr.write(`${String(connectionHandle ?? 'no connection')}: ${errorLineOf(error)}\\n`);",
-              '});',
-              "wiring.server.transport.on('error', (error, connectionHandle) => {",
-              "  process.stderr.write(`${connectionHandle ?? 'no connection'}: ${errorLineOf(error)}\\n`);",
-              '});',
-              "wiring.server.transport.on('refusal', ({ reason, status }) => {",
-              '  process.stderr.write(`refused ${String(status)} ${reason}\\n`);',
-              '});',
-              ...(project.gateway
-                ? [
-                    "wiring.gateway.on('error', (error) => {",
-                    '  process.stderr.write(`gateway: ${errorLineOf(error)}\\n`);',
-                    '});',
-                  ]
-                : []),
-              '',
-            ]
-          : []),
         ...(server.length > 0
           ? [
               '// * served until SIGINT or SIGTERM, each heard from here on, the start and the calls among it',

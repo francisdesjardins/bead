@@ -200,7 +200,9 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     /// parcel its broker refused — with its handle, none for a half-open one; what its participant
     /// reports of no connection — a message that is no parcel, an OPEN that does not read, a parcel
     /// of no connection its broker refused — with none (spec 15.1, 15.21); and what a listener of
-    /// its events threw.
+    /// its events threw. Its participant's reports come after its own dispose too, while no other
+    /// server transport of that participant stands. Keep what a listener uses until that
+    /// participant's dispose settles, or take the listener off first.
     /// </summary>
     public event Action<Exception, string?>? Error;
 

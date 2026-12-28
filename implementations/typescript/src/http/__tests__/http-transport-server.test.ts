@@ -94,6 +94,7 @@ import { createSlowRelay } from './slow-relay';
 import { TLS_FIXTURE } from '../../net/__tests__/tls-fixture';
 import {
   type HTTP2TestSession,
+  answeredOn,
   connectHTTP2,
   BEARER,
   PAGE,
@@ -136,16 +137,31 @@ interface IRead {
   text: string;
 }
 
+/** A `pathname`, a target's path, and what its server answers there, as every side's twin plays it. */
+const PATHS_ANSWERED = [
+  ['/bead path', '/bead%20path', [201, null]],
+  ['a/../bead', '/bead', [201, null]],
+  ['bead|path', '/bead%7Cpath', [201, null]],
+  ['bead|path', '/bead|path', [404, HTTP_REFUSALS.PATH]],
+  ['bead[path]', '/bead%5Bpath%5D', [201, null]],
+  ['bead[path]', '/bead[path]', [404, HTTP_REFUSALS.PATH]],
+  ['bead[path]', '/bead%5bpath%5d', [404, HTTP_REFUSALS.PATH]],
+  ['bead%', '/bead%25', [201, null]],
+  ['bead%', '/bead%', [404, HTTP_REFUSALS.PATH]],
+  ['bead%', '/bead%2525', [404, HTTP_REFUSALS.PATH]],
+  ['bead%zz', '/bead%zz', [404, HTTP_REFUSALS.PATH]],
+  ['/bead', '/b%65ad', [404, HTTP_REFUSALS.PATH]],
+  ['/bead%41path', '/bead%41path', [201, null]],
+  ['/bead%41path', '/beadApath', [404, HTTP_REFUSALS.PATH]],
+  ['/bead%7cpath', '/bead%7cpath', [201, null]],
+  ['/bead%7cpath', '/bead%7Cpath', [404, HTTP_REFUSALS.PATH]],
+  ['/a%2fb', '/a/b', [404, HTTP_REFUSALS.PATH]],
+  ['/b', '/a/%2e%2e/b', [404, HTTP_REFUSALS.PATH]],
+] as const;
+
 // spec 15.40; RFC 3986 §6.2.1
 test('answers at the path its pathname writes, octet for octet', async () => {
-  for (const [pathname, target, answer] of [
-    ['/bead path', '/bead%20path', [201, null]],
-    ['a/../bead', '/bead', [201, null]],
-    ['/bead%41path', '/bead%41path', [201, null]],
-    ['/bead%41path', '/beadApath', [404, HTTP_REFUSALS.PATH]],
-    ['bead|path', '/bead%7Cpath', [201, null]],
-    ['bead|path', '/bead|path', [404, HTTP_REFUSALS.PATH]],
-  ] as const) {
+  for (const [pathname, target, answer] of PATHS_ANSWERED) {
     await using server = createHTTPTransportServer({ createServer, pathname });
     const { port } = await server.start({ address: host, findOpenPort: true });
     const response = await rawAnswerOf(
@@ -1813,22 +1829,11 @@ const pipelinedBehindListen = async ({
   const other = `GET /other HTTP/1.1\r\nHost: ${host}\r\n\r\n`;
 
   socket.write(`${listenOf(connectionToken, 1_000)}${other.repeat(PIPELINED)}`, 'latin1');
-  await expect
-    .poll(
-      () => {
-        return statusesOf(read.text).length;
-      },
-      { timeout: 8_000 }
-    )
-    .toBe(PIPELINED + 1);
+  expect(await answeredOn(read, PIPELINED + 1)).toHaveLength(PIPELINED + 1);
 
   // the socket kept: one more answered on it
   socket.write(other, 'latin1');
-  await expect
-    .poll(() => {
-      return statusesOf(read.text).length;
-    })
-    .toBe(PIPELINED + 2);
+  expect(await answeredOn(read, PIPELINED + 2)).toHaveLength(PIPELINED + 2);
 
   expect(statusesOf(read.text)).toEqual([
     '204',
@@ -3492,6 +3497,18 @@ test.describe('createHTTPTransportServer, over TLS', () => {
     expect(told).toEqual([]);
     // a tab is taken
     expect(await answerOverHTTP2(session, { 'x-other': 'a\tb' })).toEqual([201, undefined]);
+  });
+
+  // spec 15.40; RFC 3986 §6.2.1; RFC 9113 §8.3.1
+  test('answers over HTTP/2 at the path its pathname writes, octet for octet', async () => {
+    for (const [pathname, target, [status, refusal]] of PATHS_ANSWERED) {
+      await using started = await startSecure({ pathname });
+
+      expect(
+        await answerOverHTTP2(started.session, { ':path': target }),
+        JSON.stringify({ pathname, target })
+      ).toEqual([status, refusal ?? undefined]);
+    }
   });
 
   test('resets over HTTP/2 the stream of a request whose target holds a control character, a space, DEL or an octet past ASCII, PROTOCOL_ERROR, and tells nothing', async () => {
@@ -7724,7 +7741,7 @@ test.describe("createHTTPTransportServer, on a request's Expect", () => {
 
   // spec 15.12; RFC 9110 §10.1.1
   test('sends 100 over HTTP/2 to an admitted request that expects it, in any case, before its body comes, and none to one whose content-length is 0', async () => {
-    await using over = await startOverHTTP2();
+    await using over = await startOverHTTP2({ bodyGracePeriod: 5_000 });
     const { session } = over;
     const connectionToken = await drawnOverHTTP2(session);
 
@@ -7756,6 +7773,8 @@ test.describe("createHTTPTransportServer, on a request's Expect", () => {
       await once(empty.stream, 'ready');
     }
 
+    await sleep(1_500);
+    expect(empty.heard).toEqual([]);
     empty.stream.end();
     await empty.until(1);
     expect(empty.heard).toEqual(['400']);

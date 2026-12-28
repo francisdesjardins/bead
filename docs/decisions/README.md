@@ -112,10 +112,6 @@ that meets the Tenth Man:
   test holds its answer to a request HTTP/2 refuses
   ([0004](0004-one-behaviour-in-every-language.md),
   [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md));
-- what [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md)
-  keeps ahead of a request's `Expect`: `routeExpectations` exported, which an application that
-  mounts a gateway calls on its own server; and the C# server answering a request whose
-  `Content-Length` is 0, on an HTTP/2 stream left open, without reading its body;
 - what [0004](0004-one-behaviour-in-every-language.md) keeps ahead of the header refusals'
   details: one byte after each chunk's header, a record after each failure's, and the vectors of
   the kept bit 0x01 on a request, a result and a failure failing their flag alone, so that each
@@ -270,11 +266,9 @@ that meets the Tenth Man:
   without undici, by a round of its own;
 - what
   [0049](0049-the-rust-sides-sockets-are-features-of-its-core-and-a-target-is-read-as-a-pages-browser-writes-it.md)
-  keeps ahead of a path: one rule on every side for the path of a gateway caller's base URL, which
-  the C# side canonicalizes and the others keep as given, by a round of its own; and of a connect: a
-  host's IDNA reading alike on every side, a subprotocol that is no token refused before anything
-  moves, and a host's final dot left out of the TLS server name of the TypeScript HTTP client and
-  caller in Node;
+  keeps ahead of a connect: a host's IDNA reading alike on every side, a subprotocol that is no
+  token refused before anything moves, and a host's final dot left out of the TLS server name of the
+  TypeScript HTTP client and caller in Node;
 - what
   [0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)
   keeps ahead of a gateway's problems, each a round of its own: a report's context, the exchange and
@@ -285,7 +279,7 @@ that meets the Tenth Man:
   keeps ahead of `beadc init` and the wiring: several services in one folder; a local workspace of
   several services; a contract fetched by the wrappers from a git commit, and a contract as a
   package; a service in a page; removing a choice by init; Rust's init over AMQP 1.0, which Rust's
-  AMQP 1.0 binding brings; `main` printing each server participant's reports; the joined server
+  AMQP 1.0 binding brings; the joined server
   placing whole envelopes on a connection whose transport carries no transfer, so that an HTTP
   client and a WebSocket client at their defaults both reach one wiring past 1 MiB; a `check-init`
   row that compiles a Rust client whose keys are all brokers; and, each by a round of its own, the

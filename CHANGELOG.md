@@ -9,6 +9,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The wiring beadc writes takes `report`, one function that hears each report of its server, its gateway, its
+  clients and its brokers' client participants, once each, as a record: the report on one line, the part it
+  comes from, and the error, the connection or the refusal. The mains `beadc init` writes give it in place of a
+  listener for each part, and a client's line now begins with `webSocket client:` where it began with
+  `webSocket:`. A main written before it keeps its own listeners. To move it, give the wiring a `report` and
+  take those listeners out, or each report is told twice; `BEADC-TODO.md` says so when an `init` adds a part.
+- `attachReporter` and `reporterOf` on the TypeScript side, `Reporter.Attach` and `Reporter.Of` on the C# side,
+  `attach_reporter` and `reporter_of` on the Rust side give one function what a server and any other part
+  report, as an `IPartReport` or a `PartReport`. A generated wiring calls them and names the contract 14, so it
+  needs a library of this version.
 - DevTools: the columns of the Calls and Envelopes lists take the width you drag them to, and keep it.
   A double click on a column's edge, or Enter on it, fits the column to its widest cell. The arrows
   move it too, and a column never goes under its heading's width.
@@ -26,12 +36,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   an earlier beadc refuses as `FEATURE_UNKNOWN`. Its generated service file names contract 13.
 - An access refusal tells the hook name from the contract. beadc checks repeated admission rules
   with `ADMISSION_UNIQUE` and compares their order with `PROCEDURE_SAME_ADMISSION_ORDER`.
+- The TypeScript side exports `routeExpectations` from `./http-gateway`. Call it once on the
+  server that mounts the gateway to have the gateway judge `Expect` as on its own listener.
 
 ### Changed
 
-- **Breaking:** With `messages: generate`, a narrowed beadc output writes only the protobuf
-  types its selected procedures reach. An application that uses an unselected type loses it from
-  that output. A gateway that reads protobuf `Any` keeps the contract's message files.
+- **Breaking:** a WebSocket client refuses its connect before anything moves if a subprotocol
+  is not a token or two are alike in any ASCII case (spec 15.2, 15.15). The programmer's error
+  names none of the subprotocols.
+- **Breaking:** a connect over HTTP or WebSocket and a gateway caller refuse port 0, as a
+  broker's URL does (spec 15.15, transcoding 12.2). Give a custom `fetch` or handler a port in
+  the same range. In memory, 0 is still a port.
 - `beadc init` writes a TypeScript project that takes Bead by its release's address: `npm install`
   is the whole step, in a clone, a CI job or an image as well. The project's `.npmrc` holds
   `allow-remote=root`, which npm 12 asks for. A project written before keeps its `file:` dependency
@@ -62,6 +77,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   else writes either `rpc_*` family into your exposition. DevTools 0.22 tells a page of an earlier
   release that it does not read its metrics; DevTools 0.21 shows a page of 0.22 one row with no name
   and false counts, so update the extension first.
+- **Breaking:** a `pathname` is written in RFC 3986's grammar: `[` as `%5B`, `]` as `%5D`, and a `%`
+  that opens no escape as `%25` (spec 15.40). An escape is kept as given. Over HTTP, a client of
+  0.21 and a server of 0.22 given such a `pathname` no longer meet, nor do a client of 0.22 and a
+  server of 0.21, so no order of upgrade avoids it. To cross, spell the escape yourself at both
+  ends, `bead%5Bpath%5D` or `bead%25`, which both releases take. On 0.21 that is another path than
+  `bead[path]`, so changing one end first breaks them too. With no stop, start a second server at
+  the new spelling, move the clients to it, stop the first, then upgrade in any order. An nginx
+  that rewrites the path, by `proxy_pass http://up/` or `rewrite … break`, hands the brackets on
+  raw, and a server of 0.22 answers that path 404, however it is spelled: name the path without
+  brackets, or use a `proxy_pass` with no URI. Over a WebSocket the two ends still meet, and a proxy
+  or a `connection` listener that compares the request's path sees the new spelling.
+- **Breaking:** an MQTT 5 broker reached over a WebSocket is sent one request target on every side,
+  written from its URL's text in RFC 3986's grammar (spec 15.26). On the C# and Rust sides `'` in a
+  query is now `%27`. On the C# side `[` and `]` are percent-encoded, `%41` is kept, where it was
+  sent as `A`, and a tab is removed, where it was sent as `%09`. On the Rust side the dot segments
+  are resolved, what the grammar leaves out is percent-encoded, and a URL holding a space or a
+  character past ASCII is taken, where its start failed. On the TypeScript side a `%` that opens no
+  escape is `%25`, and a `?` with nothing after it is kept. HiveMQ CE compares the whole target with
+  its listener's path, so `ws://broker/mqtt?`, which linked there from the TypeScript side, no
+  longer does: leave that `?` out. Compare the target with what your broker or its gateway signs or routes on.
+- **Breaking:** a gateway's caller writes the path of its base URL in RFC 3986's grammar on every
+  side (transcoding 12.2): `|`, `[`, `]` and a `%` that opens no escape are percent-encoded, and
+  every final slash is kept. On the C# side `%41` is kept, where it was sent as `A`, and a base that
+  ends in `//`, which it read as one slash, now calls `//api/…`, which a Bead gateway answers 404:
+  drop the second slash. On the Rust side `%2e` is resolved, and a
+  character past ASCII is percent-encoded.
 - **Breaking:** a call that opens a subscription, answered once its connection's session
   ended, gets its answer and then the failure `SESSION_REQUIRED` that ends the subscription
   (spec 13.6).
@@ -106,6 +147,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   connects again at its RESET finds the name served.
 - On the TypeScript side, a name its broker refuses as a participant links again is reported by the
   server transport that has it, no longer by the participant and its other transports.
+- The spec says that a server's transport over a broker tells its participant's reports (spec 15.1).
 - The spec asks a deployment's MQTT 5 broker to keep the link as it refuses a subscription or a
   publication (spec 15.31). The matrix gives the setting of each broker measured.
 - **Breaking** A session identifier uses issuer and `sub`, issuer and `sid`, or `id`. Ending by
@@ -135,9 +177,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the Rust side, a server that stops gives 2 seconds to an answer its HTTP/2 socket holds and no pace does,
   at a `minimumSendBytesPerSecond` of 0 or with no body, as over HTTP/1.1. One under way at the stop was
   waited for with no bound.
+- **Breaking:** with `messages: generate`, a narrowed beadc output writes only the protobuf
+  types its selected procedures reach. An application that uses an unselected type loses it from
+  that output. A gateway that reads protobuf `Any` keeps the contract's message files.
 
 ### Fixed
 
+- On the C# side, an AMQP adapter's start stopped as its sessions begin fails with its stop. Its error
+  sometimes named a session's end instead.
+- On the C# side, the HTTP transport and gateway send no 100 to an HTTP/2 request whose
+  `Content-Length` is 0, even while its stream stays open (spec 15.12).
 - The DevTools extension keeps a subscription's notifications in its one row of Calls after Clear, or
   when the panel opens after the page. Each notification took a row of its own, and the subscription
   read as a request still waiting.
@@ -166,6 +215,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, a broker's server transport no longer repeats on its `error` what a listener of its
   participant's `debug` throws, and the participant's own `error` listeners hear each report before the
   transport's do, as on the C# and Rust sides.
+- A broker's server transport repeats its participant's reports once it is disposed too, while no other server
+  transport of that participant stands. A server disposed before its participant told nothing of the reconnection
+  that participant's stop ended. A listener of that transport's `error` can therefore be called after the
+  transport's dispose, until its participant's settles. Close what it uses, a log for instance, after that, or
+  take the listener off first.
 - `beadc check` refuses a command whose resolved admission asks a hook (`ADMISSION_HOOK_COMMAND`).
 - Every generated OpenAPI operation lists a 401 response with `WWW-Authenticate` for a credential that does not hold.
 - On the Rust side, a gateway's response dropped past `maximumUnsentBytes` at an HTTP/2 window of

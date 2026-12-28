@@ -5,4 +5,5 @@ pub(crate) mod error_line;
 pub(crate) mod errors;
 pub(crate) mod escaped;
 pub(crate) mod failure;
+pub(crate) mod reports;
 pub(crate) mod violations;

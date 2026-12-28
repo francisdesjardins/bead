@@ -997,6 +997,13 @@ public sealed class HttpGateway : IAsyncDisposable
         }
 
         var headAt = _clock.GetTimestamp();
+        if (context.Request.ContentLength == 0)
+        {
+            // ! a request that declares no body is sent no 100 (spec 15.12). Kestrel sends
+            // one as an HTTP/2 read waits on an open stream while its fields hold Expect
+            context.Request.Headers.Remove("Expect");
+        }
+
         var reader = context.Request.BodyReader;
         long charged = 0;
         var isTooSlow = false;

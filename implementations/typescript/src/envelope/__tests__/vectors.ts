@@ -227,8 +227,11 @@ export interface IVectors {
   }[];
   authenticationAnswers: (INamed & { endsIn?: number; refused?: boolean })[];
   authentications: (INamed & { token: string | null; written?: false })[];
+  subprotocolLists: { name: string; protocols: string[]; taken: boolean }[];
   amqpMessages: IAmqpMessageVector[];
   amqpPublishBounds: IAmqpPublishBoundVector[];
+  /** A broker's URL, and the request target it writes over a WebSocket (spec 15.26). */
+  brokerTargets: { clauses: string[]; name: string; target: string; url: string }[];
   connectTargetRefusals: IConnectTargetRefusalVector[];
   connectTargets: IConnectTargetVector[];
   credentialRefusals: ICredentialRefusalVector[];

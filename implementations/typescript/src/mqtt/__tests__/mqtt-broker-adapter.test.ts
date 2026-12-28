@@ -2291,20 +2291,23 @@ test.describe('createMqttBrokerAdapter', () => {
     }
   });
 
-  test('sends a WebSocket request target as its side does', async () => {
-    await using broker = await wsBrokerOf();
-    const adapter = createMqttBrokerAdapter({
-      id: ID,
-      url: broker.url.replace('/mqtt', "/a%2fb/%41[c]?token=a|b'c[d]{e}"),
-    });
+  // spec 15.26
+  test('sends the request target its URL writes in its upgrade', async () => {
+    for (const [given, target] of [
+      ["/a%2fb/%41[c]?token=a|b'c[d]{e}", '/a%2fb/%41%5Bc%5D?token=a%7Cb%27c%5Bd%5D%7Be%7D'],
+      ['/a/../é%zz?t=%#f', '/%C3%A9%25zz?t=%25'],
+      ['/a%00b?', '/a%00b?'],
+      ['?%7e', '/?%7e'],
+    ] as const) {
+      await using broker = await wsBrokerOf();
+      const adapter = createMqttBrokerAdapter({ id: ID, url: broker.url.replace('/mqtt', given) });
 
-    try {
-      await adapter.start();
-      expect((await broker.captured).target).toBe(
-        '/a%2fb/%41%5Bc%5D?token=a%7Cb%27c%5Bd%5D%7Be%7D'
-      );
-    } finally {
-      await adapter.stop();
+      try {
+        await adapter.start();
+        expect((await broker.captured).target, given).toBe(target);
+      } finally {
+        await adapter.stop();
+      }
     }
   });
 

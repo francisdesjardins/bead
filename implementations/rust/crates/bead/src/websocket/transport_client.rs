@@ -38,6 +38,7 @@ use crate::runtime::clock::{SharedClock, SystemClock};
 use crate::runtime::duration::hold;
 use crate::runtime::lock::locked;
 use crate::runtime::platform::{self, Handle};
+use crate::screening::websocket_handshake::is_offered_list;
 use crate::transport::life::{ClientLife, ConnectEnd, FirstEnd};
 use crate::transport::server_bounds::hold_count;
 use crate::transport::{
@@ -134,8 +135,8 @@ pub struct WebSocketTransportClientConnectOptions {
     /// The server's port.
     pub port: u16,
     /// The path the server listens on, written as spec 15.40 writes it: the URL Standard's
-    /// `pathname` setter, `|` as `%7C`. `/` when none. One whose path holds `%00` is refused at
-    /// the connect.
+    /// `pathname` setter, held to RFC 3986, an escape as given. `/` when none. One whose path holds
+    /// `%00` is refused at the connect.
     pub pathname: Option<String>,
     /// Whether the connection is over TLS: `false` when none.
     pub secured: Option<bool>,
@@ -156,7 +157,9 @@ pub struct WebSocketTransportClientConnectOptions {
     /// cause; a value it hands that is no field value is refused, which a reconnection does not try
     /// again.
     pub credential: Option<CredentialSource>,
-    /// The subprotocols its upgrade offers: none when none.
+    /// The subprotocols its upgrade offers, in the given order. Each is a token and no two
+    /// are alike in any ASCII case. An invalid list refuses the connect before anything moves
+    /// (spec 15.2, 15.15).
     pub protocols: Option<Vec<String>>,
 }
 
@@ -1055,9 +1058,8 @@ impl WebSocketTransportClient {
             "a connect's timeout",
             options.timeout.unwrap_or(CONNECT_TIMEOUT),
         )?;
-        // * its host, then its path, then its credential, refused before anything moves in 15.15's
-        // order: its state, its security and the target a reconnection replays stay as they were
-        // (spec 13.4 and 15.40); a port, a u16, is none to refuse
+        // * its host, path, subprotocols and credential are judged in 15.15's order before its
+        // state, its security or the target a reconnection replays can move
         let scheme = if options.secured.unwrap_or(false) {
             "wss"
         } else {
@@ -1065,6 +1067,12 @@ impl WebSocketTransportClient {
         };
         let pathname = options.pathname.as_deref().unwrap_or(PATHNAME);
         let target = target_of((scheme, &options.host), (options.port, pathname))?;
+
+        if !is_offered_list(options.protocols.as_deref().unwrap_or_default()) {
+            return Err(TransportError::Refused(ProgrammerError::new(
+                "a connect's subprotocols are tokens, no two alike in any ASCII case",
+            )));
+        }
 
         // * held before anything moves or is kept, so a reconnection connects again with them held
         assert_credential(&target.read, options)?;

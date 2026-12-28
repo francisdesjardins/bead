@@ -320,12 +320,12 @@ for (const each of SERVERS) {
     test('a page connects at a pathname that needs encoding, |, a space and é among it, and calls', async ({
       page,
     }) => {
-      // a server of its own, at the path `bead|path é` writes on every side
+      // a server of its own, at the path `bead|path é[]%` writes on every side
       test.setTimeout(60_000);
 
       const started = await startServer(each, {
         origin: `http://localhost:${String(served?.port)}`,
-        pathname: '/bead|path é',
+        pathname: '/bead|path é[]%',
       });
       const exited = once(started.server, 'exit');
       const proxy = await startNotingProxy(started.httpPort);
@@ -344,12 +344,12 @@ for (const each of SERVERS) {
 
             return echoAcrossOrigins(given);
           },
-          { host: HOST, pathname: 'bead|path é', port: proxy.port }
+          { host: HOST, pathname: 'bead|path é[]%', port: proxy.port }
         );
 
         expect([report, proxy.noted.targets]).toEqual([
-          { disconnected: true, echoed: { at: 'bead|path é' } },
-          new Set(['/bead%7Cpath%20%C3%A9']),
+          { disconnected: true, echoed: { at: 'bead|path é[]%' } },
+          new Set(['/bead%7Cpath%20%C3%A9%5B%5D%25']),
         ]);
       } finally {
         proxy.close();

@@ -290,6 +290,35 @@ async fn answers_a_preflight_over_http_2_as_over_http_1_1() {
     started.stop().await;
 }
 
+// spec 15.40; RFC 3986 §6.2.1; RFC 9113 §8.3.1
+#[tokio::test]
+async fn answers_over_http_2_at_the_path_its_pathname_writes_octet_for_octet() {
+    for (pathname, target, (status, refusal)) in PATHS_ANSWERED {
+        let started = started_secure(&HttpTransportServerOptions {
+            pathname: Some(pathname.to_owned()),
+            ..HttpTransportServerOptions::default()
+        })
+        .await;
+        let port = started.port;
+        let own = format!("{HOST}:{port}");
+
+        assert_eq!(
+            http2_of(
+                port,
+                &[
+                    (":path", target),
+                    (":authority", &own),
+                    ("content-type", BEAD_MEDIA_TYPE)
+                ]
+            )
+            .await,
+            TlsAnswer::of(status, refusal),
+            "{pathname:?}, {target:?}"
+        );
+        started.stop().await;
+    }
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "each request judged in turn, as the other sides' twins judge them"

@@ -1108,6 +1108,24 @@ test.describe('createAmqpBrokerAdapter', () => {
     await adapter.stop();
   });
 
+  test('fails a start with its stop when stopped as its sessions begin', async () => {
+    script.policy.begin = () => {
+      return 'hold';
+    };
+
+    const adapter = adapterOf(script);
+    const { downs } = heardOf(adapter);
+    const starting = settledOf(adapter.start());
+    const link = await script.link();
+
+    await until(() => {
+      return link.beginsHeld.length > 0;
+    });
+    await adapter.stop();
+    expect(await starting).toEqual(new GenericError('the link of ada stopped'));
+    expect([adapter.isLinked, downs]).toEqual([false, []]);
+  });
+
   test('ends a start stopped before its socket opens and starts a fresh link afterwards', async () => {
     const adapter = adapterOf(script);
     const { downs } = heardOf(adapter);

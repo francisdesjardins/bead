@@ -2,7 +2,7 @@
 //! refused, a binary message's payload given as its bytes come, a control frame held until whole
 //! and nothing held past it, and a 101 judged as RFC 6455 §4.1 has a client judge one.
 
-use std::io::{self, Cursor};
+use std::io::Cursor;
 
 use bytes::{Bytes, BytesMut};
 use tungstenite::handshake::derive_accept_key;
@@ -335,7 +335,7 @@ fn writes_each_frame_final_and_masked_its_payload_as_given() {
 #[test]
 fn asks_its_upgrade_of_subprotocol_mqtt_offering_no_extension_its_host_with_a_port_not_its_scheme_s()
  {
-    let request = request_of(&address_of("ws://broker.test/mqtt?x=1").unwrap(), KEY).unwrap();
+    let request = request_of(&address_of("ws://broker.test/mqtt?x=1").unwrap(), KEY);
 
     assert_eq!(
         request,
@@ -348,20 +348,18 @@ fn asks_its_upgrade_of_subprotocol_mqtt_offering_no_extension_its_host_with_a_po
     );
     assert!(
         request_of(&address_of("wss://[::1]:8443/").unwrap(), KEY)
-            .unwrap()
             .contains("\r\nHost: [::1]:8443\r\n"),
         "a port not its scheme's named"
     );
     assert!(
         request_of(&address_of("wss://broker.test:443").unwrap(), KEY)
-            .unwrap()
             .contains("\r\nHost: broker.test\r\n"),
         "its scheme's port left out"
     );
-    assert_eq!(
-        request_of(&address_of("ws://broker.test/a b").unwrap(), KEY).map_err(|error| error.kind()),
-        Err(io::ErrorKind::InvalidInput),
-        "a path that would split its request refused"
+    assert!(
+        request_of(&address_of("ws://broker.test/a b\r\nX: y").unwrap(), KEY)
+            .starts_with("GET /a%20bX:%20y HTTP/1.1\r\nHost: broker.test\r\n"),
+        "a path that splits no request"
     );
 }
 
@@ -569,10 +567,25 @@ fn fails_an_upgrade_s_answer_past_the_bounds_of_a_head() {
     );
 }
 
+// spec 15.26
 #[test]
-fn sends_a_websocket_request_target_as_its_side_does() {
-    let address = address_of("ws://127.0.0.1:1883/a%2fb/%41[c]?token=a|b'c[d]{e}").unwrap();
-    let request = request_of(&address, KEY).unwrap();
+fn sends_the_request_target_its_url_writes_in_its_upgrade() {
+    for (given, target) in [
+        (
+            "/a%2fb/%41[c]?token=a|b'c[d]{e}",
+            "/a%2fb/%41%5Bc%5D?token=a%7Cb%27c%5Bd%5D%7Be%7D",
+        ),
+        ("/a/../é%zz?t=%#f", "/%C3%A9%25zz?t=%25"),
+        ("/a%00b?", "/a%00b?"),
+        ("?%7e", "/?%7e"),
+    ] {
+        let address = address_of(&format!("ws://127.0.0.1:1883{given}")).unwrap();
+        let request = request_of(&address, KEY);
 
-    assert!(request.starts_with("GET /a%2fb/%41[c]?token=a|b'c[d]{e} HTTP/1.1\r\n"));
+        assert_eq!(
+            request.lines().next(),
+            Some(format!("GET {target} HTTP/1.1").as_str()),
+            "{given:?}"
+        );
+    }
 }

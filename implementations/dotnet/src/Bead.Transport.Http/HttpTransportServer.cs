@@ -339,9 +339,10 @@ public sealed record HttpTransportServerOptions
 
     /// <summary>
     /// The path the server answers on, written as spec 15.40 writes it: the URL Standard's
-    /// <c>pathname</c> setter, <c>|</c> as <c>%7C</c>; <see cref="HttpTransport.Pathname"/> by
-    /// default. A request at any other path is 404, and a pathname whose written path holds
-    /// <c>%00</c> is an <see cref="ArgumentException"/> as the server is built.
+    /// <c>pathname</c> setter, held to RFC 3986, an escape as given;
+    /// <see cref="HttpTransport.Pathname"/> by default. A request at any other path is 404,
+    /// compared octet for octet, and a pathname whose written path holds <c>%00</c> is an
+    /// <see cref="ArgumentException"/> as the server is built.
     /// </summary>
     public string Pathname { get; init; } = HttpTransport.Pathname;
 
@@ -1565,7 +1566,8 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         }
 
         // ! the path as it came (spec 15.12), octet for octet against the one its pathname writes
-        // (spec 15.40): Kestrel's Request.Path decodes it
+        // (spec 15.40): Kestrel's Request.Path decodes it, so /b%65ad would pass a filter in front that
+        // keeps /bead
         if (HttpServerFields.PathOf(context) != _pathname)
         {
             await Finish(context, new End(StatusCodes.Status404NotFound, HttpRefusals.Path));

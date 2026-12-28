@@ -14,6 +14,7 @@ AdmissionRule	AdmissionRule [choice]	AdmissionRule [record]	AdmissionRule [choic
 AmqpBrokerAdapter	IAmqpBrokerAdapter [record], createAmqpBrokerAdapter [function]	AmqpBrokerAdapter [record]	-	same
 AmqpBrokerAdapterOptions	IAmqpBrokerAdapterOptions [record]	AmqpBrokerAdapterOptions [record]	-	same
 ApplicationFailure	IApplicationFailure [record]	IApplicationFailure [record]	-	same
+attachReporter	attachReporter [function]	Reporter.Attach [function]	attach_reporter [function]	rendered: verb (0007, 0044)
 BeadServer	-	IBeadServer [record], IBeadServer<> [record]	-	own: the interface each C# server implements, over WebSocket, over HTTP and over any transport, which a service is offered on, and that interface with its sessions, as the TypeScript side's servers are each an IServer (0018)
 BeforeRequest	IBeforeRequest [record]	BeforeRequest [record]	BeforeRequest [record]	same
 BindingOptions	IBindingOptions [record]	BindingOptions [record]	BindingOptions [record]	same
@@ -120,6 +121,7 @@ GENERATED_CODE_SUPPORTS_VERSION_8	GENERATED_CODE_SUPPORTS_VERSION_8 [constant]	G
 GENERATED_CODE_SUPPORTS_VERSION_11	GENERATED_CODE_SUPPORTS_VERSION_11 [constant]	GeneratedCode.SupportsVersion11 [constant]	-	rendered: constant (0007)
 GENERATED_CODE_SUPPORTS_VERSION_12	GENERATED_CODE_SUPPORTS_VERSION_12 [constant]	GeneratedCode.SupportsVersion12 [constant]	GENERATED_CODE_SUPPORTS_VERSION_12 [constant]	rendered: constant (0007)
 GENERATED_CODE_SUPPORTS_VERSION_13	GENERATED_CODE_SUPPORTS_VERSION_13 [constant]	GeneratedCode.SupportsVersion13 [constant]	GENERATED_CODE_SUPPORTS_VERSION_13 [constant]	rendered: constant (0007)
+GENERATED_CODE_SUPPORTS_VERSION_14	GENERATED_CODE_SUPPORTS_VERSION_14 [constant]	GeneratedCode.SupportsVersion14 [constant]	GENERATED_CODE_SUPPORTS_VERSION_14 [constant]	rendered: constant (0007)
 HEAD_DELAY_MILLISECONDS	HEAD_DELAY_MILLISECONDS [constant]	-	-	own: the delay of a request's head, a constant of spec 15.7 its tests import as they import BURIAL_MILLISECONDS, which the other sides keep private and write as the spec states it (0020)
 HEADERS_TIMEOUT	HEADERS_TIMEOUT [constant]	-	HEADERS_TIMEOUT [constant]	same
 Health	IHealth [record]	Health [record]	Health [record]	same
@@ -226,6 +228,7 @@ parseDebugFilter	parseDebugFilter [function]	-	parse_debug_filter [function]	sam
 ParticipantDebugEvent	IParticipantDebugEvent [record]	ParticipantDebugEvent [record]	ParticipantDebugEvent [record]	same
 ParticipantDebugListener	-	-	ParticipantDebugListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ParticipantErrorListener	-	-	ParticipantErrorListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
+PartReport	IPartReport [record]	PartReport [record]	PartReport [record]	same
 PatternTable	IPatternTable [record]	PatternTable [record]	PatternTable [record]	same
 PayloadCodec	IPayloadCodec [record]	IPayloadCodec [record]	PayloadCodec [record]	same
 Procedure	IProcedure [record]	Procedure [record]	Procedure [record]	same
@@ -245,6 +248,9 @@ RefusalListener	-	-	RefusalListener [function type]	own: a listener the Rust sid
 RegistrationOptions	IRegistrationOptions [record]	RegistrationOptions [record]	RegistrationOptions [record]	same
 RelayOptions	IRelayOptions [record]	RelayOptions [record]	RelayOptions [record]	same
 RelayTarget	RelayTarget [choice]	-	RelayTarget [choice]	same
+Reporter	-	-	Reporter [record]	own: a listener the Rust side registers for an event the other sides emit (0044)
+reporterOf	reporterOf [function]	Reporter.Of [function]	reporter_of [function]	rendered: of (0007, 0044)
+ReportListener	-	-	ReportListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 Request	IRequest [function type]	Request [function type]	Request [record]	rendered: callable (0044)
 REQUEST_DEFAULTS	REQUEST_DEFAULTS [constant]	-	REQUEST_DEFAULTS [constant]	same
 RequestCredential	RequestCredential [choice]	-	RequestCredential [choice]	same
@@ -577,6 +583,7 @@ ResolverCallback	-	-	ResolverCallback [function type]	alone
 ResolverFailure	ResolverFailure [choice]	-	-	alone
 ResolverOf	-	-	ResolverOf [record]	alone
 RETRY_DELAYS	RETRY_DELAYS [constant]	-	-	alone
+routeExpectations	routeExpectations [function]	-	-	own: Node answers Expect before a listener while Kestrel and hyper leave it to the handler (0026)
 routeOf	routeOf [function]	-	route_of [function]	same
 ROUTER_CLIENT_EVENTS	ROUTER_CLIENT_EVENTS [choice]	-	-	alone
 ROUTER_SERVER_EVENTS	ROUTER_SERVER_EVENTS [choice]	-	-	alone

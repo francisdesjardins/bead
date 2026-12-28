@@ -1684,6 +1684,8 @@ of its own, an answer of another type, an exchange lost or a listen given up pas
 timeout: each one's close tells it, unclean, but for a client's own `disconnect` left unanswered,
 whose close is told as the `disconnect` asked, and for a server's peer that had closed first with
 1000, whose close is told clean (section 15.3).
+What its participant reports of its own, its reconnection ended and its link taken over among it
+(section 15.21), a server's transport over a broker tells on its `error` too, with no connection.
 A server's transport tells each refusal it judges of its own: a request it refuses as it arrives,
 in section 15.6's order, or whose body it refuses as it comes, marked in `bead-refusal`. It never
 tells the 404 that ends an exchange or a listen it had taken as their connection closes (section
@@ -1727,9 +1729,14 @@ counts as a message its router has not taken by the bytes it came as (section 15
 is required. A server selects none: its 101 names no `Sec-WebSocket-Protocol` and no
 `Sec-WebSocket-Extensions`, whatever its upgrade offers
 ([RFC 6455 §4.2.2](https://www.rfc-editor.org/rfc/rfc6455#section-4.2.2)). A client offers the
-subprotocols it is given, none otherwise. One that offered some fails an upgrade whose 101 does not
-carry `Sec-WebSocket-Protocol` in exactly one field line, its value one it offered, compared byte
-for byte ([WHATWG WebSockets §2.2](https://websockets.spec.whatwg.org/#websocket-opening-handshake);
+subprotocols it is given, none otherwise. Each is a token
+([RFC 9110 §5.6.2](https://www.rfc-editor.org/rfc/rfc9110#section-5.6.2)) and no two are equal
+([RFC 6455 §4.1](https://www.rfc-editor.org/rfc/rfc6455#section-4.1)) in any ASCII case, a leveling
+of what platforms can offer ([`docs/support.md`](../docs/support.md), "Leveled down"). A client
+refuses any other list at its connect (section 15.15), in words that name nothing of it, since a
+subprotocol may hold a credential. One that offered some fails an upgrade whose 101 does
+not carry `Sec-WebSocket-Protocol` in exactly one field line, its value one it offered, compared
+byte for byte ([WHATWG WebSockets §2.2](https://websockets.spec.whatwg.org/#websocket-opening-handshake);
 [RFC 6455 §4.1](https://www.rfc-editor.org/rfc/rfc6455#section-4.1),
 [§4.3](https://www.rfc-editor.org/rfc/rfc6455#section-4.3),
 [§11.3.4](https://www.rfc-editor.org/rfc/rfc6455#section-11.3.4)); one that offered none fails a 101
@@ -2678,7 +2685,7 @@ own: one port for two transports comes from a proxy in front of them.
 
 ### A connect
 
-_Vectors: `connectTargets`, `connectTargetRefusals`._
+_Vectors: `connectTargets`, `connectTargetRefusals`, `subprotocolLists`._
 
 15.15. A client's connect ends in one of five ways: its connection opens; it is cancelled; its time,
 `transportClient.connectTimeout`, runs out; its application disposes of its client, ending the attempt
@@ -2710,12 +2717,14 @@ or not, a client is closed, whatever its state before it, one never connected am
 transport client judges these before anything of its connect moves, in this order, and the first
 that fails refuses it: its dispose; its timeout (section 1.4); what its transport is given to reach
 its server; its state; then a signal that has already ended it. Over HTTP or over a WebSocket, what
-it is given is its port, a whole number from 0 to 65,535, refused as its timeout is; its host
-(section 13.4); its path (section 15.40); over a WebSocket, a credential that is no field value
+it is given is its port, a whole number from 1 to 65,535, refused as its timeout is; its host
+(section 13.4); its path (section 15.40); over a WebSocket, a list of subprotocols a client does
+not offer (section 15.2), then a credential that is no field value
 (section 15.5), then one, given or still to be asked of its provider, that it would carry off the
 machine in the clear, judged on the host it read; then a credential its platform's WebSocket cannot
 write ([`docs/support.md`](../docs/support.md), "Differences"). In memory it is its server, its
-address, then its port; over a broker, its server's name, then its participant's dispose (section
+address, then its port where it gives one, a whole number from 0 to 65,535; over a broker, its
+server's name, then its participant's dispose (section
 15.21); over a Web Worker, nothing. A connect so refused moves nothing of its client: its state, its
 security and the target a reconnection connects to stay as they were. A refusal of its host names
 nothing of it, nor carries a reading of it as its cause, as no refusal of a broker's URL does
@@ -3155,7 +3164,7 @@ leaves the process, so it is secure.
 
 ### MQTT 5
 
-_Vectors: `mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttFirstBytes`, `mqttConnect`._
+_Vectors: `mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttFirstBytes`, `mqttConnect`, `brokerTargets`._
 
 15.25. A broker of MQTT 5.0
 ([OASIS MQTT 5.0](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)) carries a
@@ -3357,6 +3366,19 @@ for `mqtts` ([MQTT 5.0 §4.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt
 for `ws` and 443 for `wss` ([RFC 6455 §3](https://www.rfc-editor.org/rfc/rfc6455#section-3)). Then
 its scheme, and its host read once as section 13.4 reads a client's. No refusal of its URL names
 anything of it, nor carries a reading of it as its cause.
+
+Over a WebSocket, its upgrade's target is written from that text, past its authority and up to its
+first `#`, in the grammar of [RFC 3986 §3.3](https://www.rfc-editor.org/rfc/rfc3986#section-3.3) and
+[§3.4](https://www.rfc-editor.org/rfc/rfc3986#section-3.4). Its path, up to the first `?`, is written
+as section 15.40 writes a `pathname`, an empty one as `/`. A `%00` in it goes as it is written, since
+what a path may hold is its broker's to say. Its query follows its `?`. A lone surrogate in it is
+written as U+FFFD, then each code point of the
+[special-query percent-encode set](https://url.spec.whatwg.org/#special-query-percent-encode-set) as
+the percent-encoding of its UTF-8 octets, in upper case: the C0 controls, the space, `"`, `#`, `'`,
+`<`, `>`, and every code point past `~`. `[`, `]`, `^`, `` ` ``, `{`, `|`, `}` and a `%` that opens
+no escape are percent-encoded as well, since RFC 3986 §3.4 has none of them. An escape is kept as
+given, in its path and in its query, and so is a `?` with nothing after it
+([RFC 3986 §6.2.3](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.3)).
 
 15.27. A participant subscribes each topic in a SUBSCRIBE of its own, at QoS 1, No Local 0, Retain
 As Published 0 and Retain Handling 2, with no Subscription Identifier. A subscription is held once
@@ -3761,27 +3783,39 @@ client takes none.
 _Vectors: `pathnames`, `pathnameRefusals`._
 
 15.40. A transport client's `pathname`, over HTTP and over a WebSocket, and an HTTP transport
-server's `pathname` are written alike on every side, once, as the
+server's `pathname` are written alike on every side, once, as a path of
+[RFC 3986 §3.3](https://www.rfc-editor.org/rfc/rfc3986#section-3.3): as the
 [URL Standard's `pathname` setter](https://url.spec.whatwg.org/#dom-url-pathname) writes a special
-URL's path, but for `|`. First, a lone surrogate is written as U+FFFD and ASCII tabs and newlines
-are removed. A first `/` or `\` starts the path, and a `/` is put there when there is none. Every
-other `\` reads as `/`. A segment `.` or `..`, with `%2e` in any ASCII case among its spellings, is
-resolved: a `..` above the root is dropped, and a final `.` or `..` leaves the path ending in `/`.
-Each code point of the
+URL's path, with what that path leaves outside the RFC's grammar percent-encoded too. First, a lone
+surrogate is written as U+FFFD and ASCII tabs and newlines are removed. A first `/` or `\` starts
+the path, and a `/` is put there when there is none. Every other `\` reads as `/`. A segment `.`
+or `..`, with `%2e` in any ASCII case among its spellings, is resolved: a `..` above the root is
+dropped, and a final `.` or `..` leaves the path ending in `/`. Each code point of the
 [path percent-encode set](https://url.spec.whatwg.org/#path-percent-encode-set) is written as the
 percent-encoding of its UTF-8 octets, in upper case
 ([RFC 3986 §2.1](https://www.rfc-editor.org/rfc/rfc3986#section-2.1)): the C0 controls, the space,
 `"`, `#`, `<`, `>`, `?`, `^`, `` ` ``, `{`, `}`, and every code point past `~`.
 
-`|` is written `%7C` as well, at a client and at a server. The URL Standard keeps it, but a Chromium
-page's fetch and WebSocket write it `%7C` whatever they are given, so a server that kept it would be
-reached by no Chromium page ([`docs/support.md`](../docs/support.md), "Leveled down"). Every other
-character is kept as given, a `%` among them: `%2520` stays `%2520`, `%41` stays `%41` and `%7c`
-stays `%7c`.
+The visible characters the URL Standard keeps and RFC 3986 §3.3 does not are percent-encoded as
+well: `[` as `%5B`, `]` as `%5D`, `|` as `%7C`, and as `%25` a `%` that opens no escape, one that
+two of `0` to `9`, `A` to `F` and `a` to `f` do not follow. Every other character is kept as given,
+an escape among them, in its own case: `%2520` stays `%2520`, `%41` stays `%41` and `%7c` stays
+`%7c`. A path so written, written again, is itself.
 
 A client sends the path so written as the target of each of its requests, or of its upgrade. A
 server takes a request at its path when the path of its target is the one its `pathname` writes,
-octet for octet ([RFC 3986 §6.2.1](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.1)).
+octet for octet ([RFC 3986 §6.2.1](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.1)). It
+normalizes no target, as a gateway normalizes none ([`transcoding.md`](transcoding.md) 3.6): a filter
+in front of it may have let that target by for its text, so a server at `/bead` is at no `/b%65ad`.
+It corrects none either ([RFC 9112 §3.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2)): a
+server at `bead[path]` is at no raw `/bead[path]`.
+
+A proxy on the way may normalize the path it hands on
+([RFC 9110 §4.2.3](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.3)). A `pathname` that crosses
+such a proxy is given with its escapes in upper case
+([RFC 3986 §6.2.2.1](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.2.1)) and its unreserved
+characters unescaped ([§6.2.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.2.2)): behind it a
+server at `beadA%7C` is reached, and one at `bead%41%7c` is not.
 
 Every Bead server takes a path so written (section 15.12), unless it holds `%00`, whose
 percent-decoding holds NUL. The written path is what is judged: a NUL in a segment that a dot

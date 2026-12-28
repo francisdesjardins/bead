@@ -1,6 +1,8 @@
 // dependencies
 
 import { setTimeout as sleep } from 'node:timers/promises';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { expect, test } from '@playwright/test';
 import { createRouterClient } from '../../router/router-client';
 import { FailureError } from '../../router/router-server';
@@ -1763,6 +1765,99 @@ test.describe('createBrokerTransportServer', () => {
         await peer.stop();
         await participant[Symbol.asyncDispose]();
       }
+    }
+  });
+
+  test("tells its participant's reports once it is disposed too, while no other server transport of that participant stands", async () => {
+    const broker = createMemoryBroker();
+    const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
+    const sender = broker.adapter({ id: 'sender' });
+    const heard: string[] = [];
+    const serverOf = (name: string): ReturnType<typeof participant.server> => {
+      const server = participant.server({ names: [name] });
+
+      server.on('error', () => {
+        heard.push(name);
+      });
+
+      return server;
+    };
+    // a message that is no parcel, which its participant reports
+    const reported = async (count: number): Promise<void> => {
+      await sender.publish({ topic: ['bead', 'i', 'server'], payload: Uint8Array.of(0) });
+      await untilHolds(() => {
+        return heard.length >= count;
+      });
+    };
+
+    await sender.start();
+
+    const first = serverOf('a');
+
+    await first.start();
+    await first[Symbol.asyncDispose]();
+    await reported(1);
+
+    const second = serverOf('b');
+
+    await reported(2);
+    await second[Symbol.asyncDispose]();
+    // * a later dispose gives nothing back
+    await first[Symbol.asyncDispose]();
+    await reported(3);
+    await participant[Symbol.asyncDispose]();
+    await sender.stop();
+
+    expect(heard).toEqual(['a', 'b', 'b']);
+  });
+
+  test("holds no server transport disposed while another stands, nor once its participant's dispose settled", async () => {
+    setFlagsFromString('--expose_gc');
+    const collect = runInNewContext('gc') as () => void;
+    setFlagsFromString('--no-expose_gc');
+
+    for (const ends of ['another stands', 'another is built', "its participant's dispose"]) {
+      const participant = createBrokerParticipant({
+        adapter: createMemoryBroker().adapter({ id: 'server' }),
+      });
+
+      if (ends === 'another stands') {
+        await participant.server({ names: ['b'] }).start();
+      }
+
+      // * what its listener holds, reached through that transport alone
+      const held = await (async (): Promise<WeakRef<object>> => {
+        const pool = { reports: 0 };
+        const server = participant.server({ names: ['a'] });
+
+        server.on('error', () => {
+          pool.reports += 1;
+        });
+        await server.start();
+        await server[Symbol.asyncDispose]();
+
+        return new WeakRef(pool);
+      })();
+
+      if (ends === 'another is built') {
+        await participant.server({ names: ['a'] }).start();
+      } else if (ends === "its participant's dispose") {
+        await participant[Symbol.asyncDispose]();
+      }
+
+      await expect
+        .poll(
+          async () => {
+            collect();
+            await sleep(0);
+
+            return held.deref();
+          },
+          { message: ends }
+        )
+        .toBeUndefined();
+      // * the participant referenced to here, a later dispose of it settling with the first
+      await participant[Symbol.asyncDispose]();
     }
   });
 

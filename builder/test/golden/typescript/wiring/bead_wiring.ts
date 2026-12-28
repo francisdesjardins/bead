@@ -15,6 +15,8 @@ import type { IHTTPGateway, IHTTPGatewayOptions, IHTTPGatewayStartOptions } from
 import { createHTTPGateway } from "@francisdesjardins/bead/http-gateway";
 import type { IServer, IServerOptions } from "@francisdesjardins/bead/server";
 import { createServer } from "@francisdesjardins/bead/server";
+import type { IPartReport } from "@francisdesjardins/bead/service";
+import { attachReporter, GENERATED_CODE_SUPPORTS_VERSION_14, reporterOf } from "@francisdesjardins/bead/service";
 import type { IJoinedTransportServer } from "@francisdesjardins/bead/joined-transport-server";
 import { joinTransports } from "@francisdesjardins/bead/joined-transport-server";
 import type { StationClientOptions, StationCommandResolvers, StationOutbound, StationResolvers, StationServerOptions } from "./station_bead.ts";
@@ -33,7 +35,6 @@ import type { IHTTPTransportClientConnectOptions } from "@francisdesjardins/bead
 import { SERVED_PROCEDURES } from "./bead_served.ts";
 import { createMemoryTransportServer } from "@francisdesjardins/bead/memory-transport-server";
 import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from "./bead_http.ts";
-import { GENERATED_CODE_SUPPORTS_VERSION_11 } from "@francisdesjardins/bead/service";
 
 /**
  * A key of a broker kind on the server: the name its broker serves it as.
@@ -157,6 +158,12 @@ export interface IWiringOptions<Data = unknown> {
    * client of the wiring's other transports alike (spec 12.2).
    */
   readonly server?: Omit<IServerOptions, 'clock'>;
+  /**
+   * Hears each report of these parts once: `server`, `gateway`, `webSocket client`, `http client`, `mqtt client`, `mqttReport client`, `amqp client`, `mqtt client participant`, `amqp client participant`.
+   * Without it, a report no listener of its part's own hears is lost.
+   * It is called, never waited for, so an async one catches its own errors.
+   */
+  readonly report?: (report: IPartReport) => void;
   /**
    * Each service, by its name.
    */
@@ -385,7 +392,7 @@ export interface IWiring<Data> extends AsyncDisposable {
  * Makes the wiring of Station: each transport by its kind's factory, one a broker kind, the server and each service offered with its resolvers, the gateway, and each client with its services.
  */
 export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWiring<Data> => {
-  const { services, transports } = options;
+  const { report, services, transports } = options;
   const webSocketTransport = createWebSocketTransportServer({
     ...transports.server.webSocket.transport,
     procedures: SERVED_PROCEDURES.webSocket,
@@ -478,6 +485,23 @@ export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWi
 
   amqpStation.on(amqpStationCommands);
 
+  if (report !== undefined) {
+    attachReporter(server, report);
+    gateway.on('error', reporterOf('gateway', report));
+    webSocketClient.router.on('error', reporterOf('webSocket client', report));
+    webSocketClient.transport.on('error', reporterOf('webSocket client', report));
+    httpClient.router.on('error', reporterOf('http client', report));
+    httpClient.transport.on('error', reporterOf('http client', report));
+    mqttClient.router.on('error', reporterOf('mqtt client', report));
+    mqttClient.transport.on('error', reporterOf('mqtt client', report));
+    mqttReportClient.router.on('error', reporterOf('mqttReport client', report));
+    mqttReportClient.transport.on('error', reporterOf('mqttReport client', report));
+    amqpClient.router.on('error', reporterOf('amqp client', report));
+    amqpClient.transport.on('error', reporterOf('amqp client', report));
+    mqttClientParticipant.on('error', reporterOf('mqtt client participant', report));
+    amqpClientParticipant.on('error', reporterOf('amqp client participant', report));
+  }
+
   const start = async (): Promise<IWiringAddresses> => {
     const webSocketAddress = await webSocketTransport.start(transports.server.webSocket.start);
     const httpAddress = await httpTransport.start(transports.server.http.start);
@@ -546,4 +570,4 @@ export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWi
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 // oxlint-disable-next-line typescript/no-meaningless-void-operator
-void GENERATED_CODE_SUPPORTS_VERSION_11;
+void GENERATED_CODE_SUPPORTS_VERSION_14;

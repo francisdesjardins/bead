@@ -33,7 +33,7 @@ import { testProcess, createTestClock } from '../../transport/__tests__/fixtures
 import type { IClock } from '../../runtime/clock';
 import { CancelError, GenericError, ProgrammerError } from '../../transport/errors';
 import { nextTask } from '../../runtime/later-task';
-import { createHTTPGateway, type IHTTPGateway } from '../http-gateway';
+import { createHTTPGateway, type IHTTPGateway, routeExpectations } from '../http-gateway';
 import type { IHttpRouteInit } from '../routes';
 import { HTTP_ROUTES, OPENAPI_DOCUMENT } from './generated/bead_http';
 import { TranscodingProcedures } from './generated/transcoding_bead';
@@ -41,6 +41,7 @@ import { EdgesSchema, TickSchema } from './generated/transcoding_pb';
 import { NeedsSchema } from './generated/transcoding-required_pb';
 import {
   type HTTP2TestServer,
+  answeredOn,
   connectHTTP2,
   closedAfter,
   closingAnswerOf,
@@ -2911,22 +2912,11 @@ test('answers every request pipelined behind a call in its turn once its timeout
     `POST /api/Transcoding/hang HTTP/1.1\r\nhost: ${own}\r\ncontent-type: application/json\r\n` +
       `content-length: 2\r\n\r\n{}${book.repeat(PIPELINED)}`
   );
-  await expect
-    .poll(
-      () => {
-        return statusesOf(read.text).length;
-      },
-      { timeout: 8_000 }
-    )
-    .toBe(PIPELINED + 1);
+  expect(await answeredOn(read, PIPELINED + 1)).toHaveLength(PIPELINED + 1);
 
   // the socket kept: one more answered on it
   socket.write(book);
-  await expect
-    .poll(() => {
-      return statusesOf(read.text).length;
-    })
-    .toBe(PIPELINED + 2);
+  expect(await answeredOn(read, PIPELINED + 2)).toHaveLength(PIPELINED + 2);
 
   expect(statusesOf(read.text)).toEqual([
     '504',
@@ -3009,14 +2999,7 @@ test("answers every request pipelined behind a call on a mounted gateway in its 
       `POST /api/Transcoding/hang HTTP/1.1\r\nhost: ${own}\r\ncontent-type: application/json\r\n` +
         `content-length: 2\r\n\r\n{}${pair.repeat(PIPELINED / 2)}`
     );
-    await expect
-      .poll(
-        () => {
-          return statusesOf(read.text).length;
-        },
-        { timeout: 8_000 }
-      )
-      .toBe(PIPELINED + 1);
+    expect(await answeredOn(read, PIPELINED + 1)).toHaveLength(PIPELINED + 1);
 
     expect(statusesOf(read.text)).toEqual([
       '504',
@@ -5111,6 +5094,76 @@ test("resets over HTTP/2 the response left unread past its deadline, and keeps o
   ]);
 });
 
+// spec 15.12; RFC 9113 §8.1.1
+test('sends no 100 over HTTP/2 to a request whose content-length is 0, answers it once its stream ends, and makes no call for one whose octets come', async () => {
+  test.setTimeout(20_000);
+  await using fixture = await startTranscoding({
+    bodyGracePeriod: 5_000,
+    createServer: (listener) => {
+      return createHTTP2Server((request, response) => {
+        listener(request, response);
+      });
+    },
+  });
+  let connections = 0;
+  fixture.memory.on('connection', () => {
+    connections += 1;
+  });
+
+  for (const body of [Buffer.alloc(0), Buffer.from('hello')]) {
+    await using raw = await rawSessionOverHTTP2(fixture.port, { cleartext: true });
+    raw.request(1, {
+      fields: [
+        ['content-type', 'application/octet-stream'],
+        ['content-length', '0'],
+        ['expect', '100-continue'],
+      ],
+      isOpen: true,
+      path: '/api/Transcoding/raw',
+    });
+
+    if (body.length === 0) {
+      await sleep(1_500);
+      expect(raw.frames).toEqual([]);
+      expect(connections).toBe(0);
+    }
+
+    raw.data(1, { body });
+
+    if (body.length === 0) {
+      await raw.until((frames) => {
+        return streamEndOf(frames, 1).isWhole;
+      }, 10_000);
+      expect(
+        raw.frames.flatMap(({ status }) => {
+          return status === undefined ? [] : [status];
+        })
+      ).toEqual([200]);
+    } else {
+      // Node 26 ends the session, Node 24 the stream alone (RFC 9113 §8.1.1)
+      const refused = () => {
+        return raw.frames.flatMap(({ type, code }) => {
+          return type === 'GOAWAY' || type === 'RST_STREAM' ? [`${type} ${String(code)}`] : [];
+        });
+      };
+
+      await expect.poll(refused, { timeout: 5_000 }).toHaveLength(1);
+      await sleep(1_500);
+      expect([
+        [`GOAWAY ${String(http2Constants.NGHTTP2_INTERNAL_ERROR)}`],
+        [`RST_STREAM ${String(http2Constants.NGHTTP2_PROTOCOL_ERROR)}`],
+      ]).toContainEqual(refused());
+      expect(
+        raw.frames.filter(({ type }) => {
+          return type === 'HEADERS';
+        })
+      ).toEqual([]);
+    }
+
+    expect(connections).toBe(1);
+  }
+});
+
 // spec 15.12; transcoding 10.2; RFC 9113 §6.9.1, §9.1
 test('ends an HTTP/2 session at its own listener whose client never gives its window back within 2 seconds of headers timeout past a response it read whole', async () => {
   // ! the response fills its session's window, 65,535 octets, which its client never gives back
@@ -6803,6 +6856,62 @@ test("hands a request that expects 100 to the listener the application's createS
 
   expect(statuses).toEqual([['200'], ['100', '200'], ['100', '200'], ['417']]);
   expect(seen, 'the requests its listener saw').toBe(4);
+});
+
+// spec 15.12; transcoding 10.1
+test("mounted on a server routeExpectations took, judges Expect as on its own server: no 100 before a refusal from its head, and its 417 after HTTP's own refusals", async () => {
+  test.setTimeout(30_000);
+  await using fixture = await startTranscoding();
+  await using mounted = createHTTPGateway({ routes: HTTP_ROUTES, transport: fixture.memory });
+
+  for (const routeBeforeListen of [true, false]) {
+    const application = createNodeServer((request, response) => {
+      mounted.listener(request, response);
+    });
+    if (routeBeforeListen) {
+      routeExpectations(application);
+    }
+
+    await new Promise<void>((resolve) => {
+      application.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      routeExpectations(application);
+      routeExpectations(application);
+      const address = application.address();
+
+      if (address === null || typeof address === 'string') {
+        throw new Error('the application listens on the loopback');
+      }
+
+      const { port } = address;
+      const head = echoHeadOf(port, { expects: ['100-continue'], isClosing: true });
+      const read = await continuedOn(port, { body: '{x', head });
+      const refusal = await closedTextOn(
+        port,
+        head.replace('content-type: application/json', 'content-type: text/plain')
+      );
+
+      expect(statusesOf(read)).toEqual(['100', '400']);
+      expect(statusesOf(refusal)).toEqual(['415']);
+
+      for (const [options, status] of [
+        [{ authority: 'a@b', expects: ['foo'] }, '400'],
+        [{ expects: ['foo'] }, '417'],
+        [{ expects: [','] }, '200'],
+      ] as const) {
+        const octets = echoHeadOf(port, { ...options, isClosing: true });
+        expect(statusesOf(await closedTextOn(port, octets + '{}'))).toEqual([status]);
+      }
+    } finally {
+      application.closeAllConnections();
+      await new Promise<void>((resolve) => {
+        application.close(() => {
+          resolve();
+        });
+      });
+    }
+  }
 });
 
 // spec 15.12; transcoding 10.1

@@ -145,6 +145,27 @@ internal static class WebSocketHandshake
         });
     }
 
+    /// <summary>Whether a client offers these tokens, each distinct in any ASCII case (spec 15.2).</summary>
+    internal static bool IsOfferedList(IReadOnlyList<string>? protocols)
+    {
+        if (protocols is null)
+        {
+            return true;
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var protocol in protocols)
+        {
+            if (protocol is null || !IsToken(protocol) || !seen.Add(protocol))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // whether a Sec-WebSocket-Protocol, across its field lines, is a list of distinct tokens: its
     // elements MUST be non-empty, which an empty element or an empty field breaks (RFC 6455 §4.1
     // item 10, §11.3.4)

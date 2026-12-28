@@ -2679,10 +2679,10 @@ impl GatewayPlayed {
 // the sides whose server is started anew at a pathname of its own
 const PATHNAME_SIDES: [Side; 2] = [Side::TypeScript, Side::CSharp];
 
-// the server's pathname, and the client's, which writes the same path, `/bead%20path/%C3%A9%7Cx`
-// (spec 15.40)
-const SERVED_PATHNAME: &str = "/bead path/é|x";
-const CONNECTED_PATHNAME: &str = "bead path/é|x";
+// the server's pathname, and the client's, which writes the same path,
+// `/bead%20path/%C3%A9%7C%5Bx%5D%25` (spec 15.40)
+const SERVED_PATHNAME: &str = "/bead path/é|[x]%";
+const CONNECTED_PATHNAME: &str = "bead path/é|[x]%";
 
 // the TypeScript side's sentence, in snake case
 const AT_A_PATHNAME: &str = "connects_at_a_pathname_that_needs_encoding";

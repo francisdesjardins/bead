@@ -10,8 +10,9 @@
     "side is the side that reads: a failure says which side raised it.",
     "An escaped detail is what a side writes of a failure's detail into the message of the error that is that failure: record its failure, escaped its detail as section 7.7 writes it.",
     "A pathname is what an application gives a transport's client or its HTTP server, and path the path section 15.40 writes of it, which a client sends and a server answers at; a pathname refusal is one whose written path holds %00, which a client refuses at its connect and a server as it is built, in the words: the pathname \"<pathname escaped as section 7.7 escapes it>\" writes a path that holds %00, which no Bead server takes.",
+    "A broker target is the URL an application gives an MQTT 5 broker's adapter, and target the request target its link's upgrade asks over a WebSocket (section 15.26).",
     "A connect target is the host and the port an application gives a transport client over HTTP or over a WebSocket, read once as section 13.4 reads a host: read, the host as its URL writes it, an IPv6 one in brackets, which the client judges, connects, names and hands on; loopback, whether 13.4 judges it on the loopback without TLS; and localhostName, whether the client connects it by its localhost name, asking no resolver; and tlsServerName, the name the client sends under TLS and checks its server's certificate against, the domain read without its final dot, null for an IP address.",
-    "A connect target refusal is one a transport client refuses before anything of its connect moves, in section 15.15's order: refused host, a host the host parser fails on or reads outside a host name (section 13.4), a connect refusal in the words: the host given is no host name a client dials; refused port, a port outside 0 to 65,535 or no whole number, refused as its timeout is, in the words: a connect's port is a whole number from 0 to 65535, not <port>, the port written as the side writes a number.",
+    "A connect target refusal is one a transport client refuses before anything of its connect moves, in section 15.15's order: refused host, a host the host parser fails on or reads outside a host name (section 13.4), a connect refusal in the words: the host given is no host name a client dials; refused port, a port outside 1 to 65,535 or no whole number, refused as its timeout is, in the words: a connect's port is a whole number from 1 to 65535, not <port>, the port written as the side writes a number.",
     "An entry's differs names the rows of docs/support.md it crosses, each with the side it excuses: that side's player plays what its row states.",
     "clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.",
     "A JWT verdict gives a token, the keys, each a JWK with its issuer and its algorithm, the receiver's audience, or the set of them a relay that verifies holds, an array, any of which aud may name, and now, the wall clock's reading, which a test gives as W; then whether the token holds, with its session's identifier, its claims set and its end, in milliseconds since the epoch, or why it does not: the step of section 13.8 that refused it.",
@@ -2415,20 +2416,76 @@
       "path": "/bead%7epath"
     },
     {
-      "name": "a percent sign before no hex digits, kept as given",
+      "name": "a percent sign before no hex digits, percent-encoded",
       "clauses": [
         "15.40"
       ],
       "pathname": "bead%zzpath",
-      "path": "/bead%zzpath"
+      "path": "/bead%25zzpath"
     },
     {
-      "name": "a final percent sign, kept as given",
+      "name": "a final percent sign, percent-encoded",
       "clauses": [
         "15.40"
       ],
       "pathname": "bead%",
-      "path": "/bead%"
+      "path": "/bead%25"
+    },
+    {
+      "name": "a percent sign before one hex digit alone, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a%2",
+      "path": "/a%252"
+    },
+    {
+      "name": "a percent sign before one hex digit and a letter past f, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a%fg",
+      "path": "/a%25fg"
+    },
+    {
+      "name": "a percent sign before two full-width digits, percent-encoded, which are no hex digits",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a%２５",
+      "path": "/a%25%EF%BC%92%EF%BC%95"
+    },
+    {
+      "name": "a percent sign before a square bracket, each percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a%[41",
+      "path": "/a%25%5B41"
+    },
+    {
+      "name": "a percent sign before an escape, percent-encoded, the escape kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a%%41",
+      "path": "/a%25%41"
+    },
+    {
+      "name": "a percent sign whose second hex digit is past a slash, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a%2/5",
+      "path": "/a%252/5"
+    },
+    {
+      "name": "a tab inside an escape, removed before the escape is read",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a%\t41",
+      "path": "/a%41"
     },
     {
       "name": "a quotation mark, percent-encoded",
@@ -2519,12 +2576,20 @@
       "path": "/bead%7cpath"
     },
     {
-      "name": "square brackets, kept",
+      "name": "square brackets, percent-encoded",
       "clauses": [
         "15.40"
       ],
       "pathname": "bead[path]",
-      "path": "/bead[path]"
+      "path": "/bead%5Bpath%5D"
+    },
+    {
+      "name": "the escapes of square brackets, kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%5Bpath%5d",
+      "path": "/bead%5Bpath%5d"
     },
     {
       "name": "a C0 control, percent-encoded",
@@ -2861,6 +2926,224 @@
       "pathname": "bead/%00/a/.."
     }
   ],
+  "brokerTargets": [
+    {
+      "name": "a URL with no path, its target the root",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test",
+      "target": "/"
+    },
+    {
+      "name": "a path and a query, as they are",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/mqtt?token=x",
+      "target": "/mqtt?token=x"
+    },
+    {
+      "name": "a path past an IPv6 address and its port",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "wss://[::1]:8443/mqtt?token=x",
+      "target": "/mqtt?token=x"
+    },
+    {
+      "name": "two first slashes, the second kept as an empty segment",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test//mqtt",
+      "target": "//mqtt"
+    },
+    {
+      "name": "a query with no path before it, put after the root",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test?token=x",
+      "target": "/?token=x"
+    },
+    {
+      "name": "an empty query, its question mark kept",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/mqtt?",
+      "target": "/mqtt?"
+    },
+    {
+      "name": "a fragment, left out, a question mark in it no query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/mqtt#f?token=x",
+      "target": "/mqtt"
+    },
+    {
+      "name": "a fragment that holds a number sign, left out from the first",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/mqtt#a#b",
+      "target": "/mqtt"
+    },
+    {
+      "name": "a fragment past a query, left out",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/mqtt?token=x#f",
+      "target": "/mqtt?token=x"
+    },
+    {
+      "name": "an empty query before a fragment, its question mark kept",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/mqtt?#f",
+      "target": "/mqtt?"
+    },
+    {
+      "name": "square brackets and a vertical line, percent-encoded in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/[a]|?[b]|",
+      "target": "/%5Ba%5D%7C?%5Bb%5D%7C"
+    },
+    {
+      "name": "a circumflex accent, a grave accent and curly brackets, percent-encoded in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/^`{}?^`{}",
+      "target": "/%5E%60%7B%7D?%5E%60%7B%7D"
+    },
+    {
+      "name": "a quotation mark, angle brackets and a space, percent-encoded in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/\"< >?\"< >",
+      "target": "/%22%3C%20%3E?%22%3C%20%3E"
+    },
+    {
+      "name": "an apostrophe, kept in a path and percent-encoded in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/a'b?a'b",
+      "target": "/a'b?a%27b"
+    },
+    {
+      "name": "the other sub-delimiters, a colon and a commercial at, kept",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/!$&()*+,;=:@?!$&()*+,;=:@",
+      "target": "/!$&()*+,;=:@?!$&()*+,;=:@"
+    },
+    {
+      "name": "a slash and a question mark in a query, kept",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/mqtt?a/b?c",
+      "target": "/mqtt?a/b?c"
+    },
+    {
+      "name": "a code point past ~, its UTF-8 octets percent-encoded in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/é?😀",
+      "target": "/%C3%A9?%F0%9F%98%80"
+    },
+    {
+      "name": "C0 controls and DEL, percent-encoded in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/\u0001a\u007f?\u001fb\u007f",
+      "target": "/%01a%7F?%1Fb%7F"
+    },
+    {
+      "name": "escapes, kept as given in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/a%2fb/%41?t=%7e%2D%41%2f%5b",
+      "target": "/a%2fb/%41?t=%7e%2D%41%2f%5b"
+    },
+    {
+      "name": "percent signs that open no escape, percent-encoded in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/a%zz/b%?t=%zz%",
+      "target": "/a%25zz/b%25?t=%25zz%25"
+    },
+    {
+      "name": "a percent sign before one hex digit and one before two full-width digits, percent-encoded in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/?a%2&b%２５",
+      "target": "/?a%252&b%25%EF%BC%92%EF%BC%95"
+    },
+    {
+      "name": "a percent sign whose second hex digit is past the question mark, percent-encoded",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/a%2?5",
+      "target": "/a%252?5"
+    },
+    {
+      "name": "dot segments, resolved in a path and kept in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/a/../b/./c/%2e%2e/d?x=/../y",
+      "target": "/b/d?x=/../y"
+    },
+    {
+      "name": "the escape of NUL, kept as given in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/a%00b?%00",
+      "target": "/a%00b?%00"
+    },
+    {
+      "name": "a NUL, percent-encoded in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/a\u0000b?a\u0000b",
+      "target": "/a%00b?a%00b"
+    },
+    {
+      "name": "tabs and line breaks, removed before an escape or a segment is read",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/a/.\t./%4\r1?%4\n1",
+      "target": "/%41?%41"
+    },
+    {
+      "name": "the C0 controls and spaces at either end of its URL, set aside",
+      "clauses": [
+        "15.26"
+      ],
+      "url": " \u0001ws://broker.test/a?b \u001f",
+      "target": "/a?b"
+    }
+  ],
   "connectTargets": [
     {
       "name": "localhost, read as given",
@@ -3067,12 +3350,12 @@
       "tlsServerName": "xn--bcher-kva.localhost"
     },
     {
-      "name": "port 0, the lowest",
+      "name": "port 1, the lowest",
       "clauses": [
         "15.15"
       ],
       "host": "localhost",
-      "port": 0,
+      "port": 1,
       "read": "localhost",
       "loopback": true,
       "localhostName": true,
@@ -3687,6 +3970,15 @@
       ]
     },
     {
+      "name": "port 0",
+      "clauses": [
+        "15.15"
+      ],
+      "host": "localhost",
+      "port": 0,
+      "refused": "port"
+    },
+    {
       "name": "a port under 0",
       "clauses": [
         "15.15"
@@ -3696,7 +3988,7 @@
       "refused": "port",
       "differs": [
         {
-          "row": "A port outside 0 to 65,535, or not a whole number",
+          "row": "A port outside 1 to 65,535, or not a whole number",
           "language": "Rust"
         }
       ]
@@ -3711,7 +4003,7 @@
       "refused": "port",
       "differs": [
         {
-          "row": "A port outside 0 to 65,535, or not a whole number",
+          "row": "A port outside 1 to 65,535, or not a whole number",
           "language": "Rust"
         }
       ]
@@ -3726,11 +4018,11 @@
       "refused": "port",
       "differs": [
         {
-          "row": "A port outside 0 to 65,535, or not a whole number",
+          "row": "A port outside 1 to 65,535, or not a whole number",
           "language": "C#"
         },
         {
-          "row": "A port outside 0 to 65,535, or not a whole number",
+          "row": "A port outside 1 to 65,535, or not a whole number",
           "language": "Rust"
         }
       ]
@@ -3745,10 +4037,157 @@
       "refused": "port",
       "differs": [
         {
-          "row": "A port outside 0 to 65,535, or not a whole number",
+          "row": "A port outside 1 to 65,535, or not a whole number",
           "language": "Rust"
         }
       ]
+    }
+  ],
+  "subprotocolLists": [
+    {
+      "name": "no subprotocol",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [],
+      "taken": true
+    },
+    {
+      "name": "one token",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "echo"
+      ],
+      "taken": true
+    },
+    {
+      "name": "two tokens, in the order given",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "v2.echo",
+        "echo"
+      ],
+      "taken": true
+    },
+    {
+      "name": "a token of every mark a token holds",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "!#$%&'*+-.^_`|~"
+      ],
+      "taken": true
+    },
+    {
+      "name": "an empty subprotocol",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        ""
+      ],
+      "taken": false
+    },
+    {
+      "name": "a subprotocol that holds a space",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a b"
+      ],
+      "taken": false
+    },
+    {
+      "name": "a subprotocol that holds a comma",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a,b"
+      ],
+      "taken": false
+    },
+    {
+      "name": "a subprotocol that holds a slash",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a/b"
+      ],
+      "taken": false
+    },
+    {
+      "name": "a subprotocol past ASCII",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "é"
+      ],
+      "taken": false
+    },
+    {
+      "name": "a subprotocol that holds a line break",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a\r\nb"
+      ],
+      "taken": false
+    },
+    {
+      "name": "two equal subprotocols",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a",
+        "a"
+      ],
+      "taken": false
+    },
+    {
+      "name": "two subprotocols that part on case alone",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a",
+        "A"
+      ],
+      "taken": false
+    },
+    {
+      "name": "a list whose last subprotocol alone is no token",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a",
+        "b c"
+      ],
+      "taken": false
     }
   ],
   "jwtVerdicts": [

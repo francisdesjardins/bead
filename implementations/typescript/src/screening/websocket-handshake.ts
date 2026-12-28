@@ -16,6 +16,7 @@ import {
   ownAuthorityOf,
   requestTargetOf,
 } from './hosts-and-origins';
+import { isToken } from '../transport/subprotocols';
 
 // types
 
@@ -56,9 +57,6 @@ const KEY = /^[\d+/A-Za-z]{22}==$/u;
 
 // a `Content-Length` of no content, read as the number it is, `00` among them
 const NO_CONTENT = /^0+$/u;
-
-// a `token` (RFC 9110 §5.6.2)
-const TOKEN = /^[\d!#$%&'*+\-.^_`|~A-Za-z]+$/u;
 
 // helpers
 
@@ -166,7 +164,7 @@ const isProtocolList = (lines: readonly string[]): boolean => {
 
   return (
     elements.every((element) => {
-      return TOKEN.test(element);
+      return isToken(element);
     }) && new Set(elements).size === elements.length
   );
 };

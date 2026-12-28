@@ -84,6 +84,7 @@
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
   INTAKE_DEFAULTS	src/envelope/constants.ts
+  IPartReport	src/failures/reports.ts
   IRouterClientOptions	src/router/client-types.ts
   IRouterLimits	src/router/types.ts
   IntakeLimitsOptions	src/router/types.ts
@@ -105,6 +106,7 @@
   createMetricsRegistry	src/debug/metrics-registry.ts
   errorLineOf	src/failures/error-line.ts
   escapedOf	src/failures/escaped.ts
+  reporterOf	src/failures/reports.ts
 ./http-client
   AccessTokenProvider	src/credentials/authenticating.ts
   CLIENT_FAILURES	src/envelope/constants.ts
@@ -132,6 +134,7 @@
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
   INTAKE_DEFAULTS	src/envelope/constants.ts
+  IPartReport	src/failures/reports.ts
   IRouterClientOptions	src/router/client-types.ts
   IRouterLimits	src/router/types.ts
   IntakeLimitsOptions	src/router/types.ts
@@ -154,6 +157,7 @@
   createMetricsRegistry	src/debug/metrics-registry.ts
   errorLineOf	src/failures/error-line.ts
   escapedOf	src/failures/escaped.ts
+  reporterOf	src/failures/reports.ts
 ./http-gateway
   DOCUMENT_PATH	src/transcoding/http-gateway.ts
   HTTPGatewayEventMap	src/transcoding/http-gateway.ts
@@ -165,6 +169,7 @@
   TIMEOUT	src/transcoding/http-gateway.ts
   WINDOW	src/transcoding/http-gateway.ts
   createHTTPGateway	src/transcoding/http-gateway.ts
+  routeExpectations	src/http/server-fields.ts
 ./http-server
   AccessRefusalStage	src/router/types.ts
   AdmissionFailure	src/router/types.ts
@@ -204,6 +209,7 @@
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
   INTAKE_DEFAULTS	src/envelope/constants.ts
   IPacingLimits	src/router/server-types.ts
+  IPartReport	src/failures/reports.ts
   IRelayOptions	src/router/server-types.ts
   IRouterLimits	src/router/types.ts
   IRouterServerOptions	src/router/server-types.ts
@@ -237,11 +243,13 @@
   TimeoutId	src/runtime/clock.ts
   TransportServerConnectionHandle	src/transport/server-types.ts
   WARNING_RATIO	src/health.ts
+  attachReporter	src/failures/reports.ts
   createHTTPServer	src/http/http-server.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createServer	src/server.ts
   errorLineOf	src/failures/error-line.ts
   escapedOf	src/failures/escaped.ts
+  reporterOf	src/failures/reports.ts
   requireCredential	src/credentials/admissions.ts
   requireSession	src/credentials/admissions.ts
   shareLegBSession	src/credentials/admissions.ts
@@ -593,6 +601,7 @@
   GENERATED_CODE_SUPPORTS_VERSION_11	src/service/generated-code.ts
   GENERATED_CODE_SUPPORTS_VERSION_12	src/service/generated-code.ts
   GENERATED_CODE_SUPPORTS_VERSION_13	src/service/generated-code.ts
+  GENERATED_CODE_SUPPORTS_VERSION_14	src/service/generated-code.ts
   GENERATED_CODE_SUPPORTS_VERSION_8	src/service/generated-code.ts
   GivenOf	src/service/descriptors.ts
   HookName	src/service/descriptors.ts
@@ -612,6 +621,7 @@
   INotificationRegistration	src/router/types.ts
   INotifier	src/router/types.ts
   INotifyOptions	src/router/types.ts
+  IPartReport	src/failures/reports.ts
   IPayloadCodec	src/envelope/payloads.ts
   IProcedure	src/router/types.ts
   IReadViolations	src/failures/violations.ts
@@ -646,6 +656,7 @@
   ServiceResolvers	src/service/server.ts
   ServiceServerOptions	src/service/server.ts
   ValueOf	src/service/descriptors.ts
+  attachReporter	src/failures/reports.ts
   commandOf	src/service/descriptors.ts
   createServiceClient	src/service/client.ts
   createServiceServer	src/service/server.ts
@@ -655,6 +666,7 @@
   escapedOf	src/failures/escaped.ts
   failuresOf	src/service/failures.ts
   payloadCodecOf	src/envelope/payloads.ts
+  reporterOf	src/failures/reports.ts
   requestOf	src/service/descriptors.ts
   violationsDetailOf	src/failures/violations.ts
   violationsOf	src/failures/violations.ts
@@ -831,6 +843,7 @@
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
   INTAKE_DEFAULTS	src/envelope/constants.ts
   IPacingLimits	src/router/server-types.ts
+  IPartReport	src/failures/reports.ts
   IRelayOptions	src/router/server-types.ts
   IRouterLimits	src/router/types.ts
   IRouterServerOptions	src/router/server-types.ts
@@ -864,10 +877,12 @@
   TimeoutId	src/runtime/clock.ts
   TransportServerConnectionHandle	src/transport/server-types.ts
   WARNING_RATIO	src/health.ts
+  attachReporter	src/failures/reports.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createServer	src/server.ts
   errorLineOf	src/failures/error-line.ts
   escapedOf	src/failures/escaped.ts
+  reporterOf	src/failures/reports.ts
   requireCredential	src/credentials/admissions.ts
   requireSession	src/credentials/admissions.ts
   shareLegBSession	src/credentials/admissions.ts
@@ -1006,6 +1021,7 @@
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
   INTAKE_DEFAULTS	src/envelope/constants.ts
+  IPartReport	src/failures/reports.ts
   IRouterClientOptions	src/router/client-types.ts
   IRouterLimits	src/router/types.ts
   IWebSocketClientOptions	src/websocket/websocket-client.ts
@@ -1030,6 +1046,7 @@
   createWebSocketClient	src/websocket/websocket-client.ts
   errorLineOf	src/failures/error-line.ts
   escapedOf	src/failures/escaped.ts
+  reporterOf	src/failures/reports.ts
 ./websocket-server
   AccessRefusalStage	src/router/types.ts
   AdmissionFailure	src/router/types.ts
@@ -1061,6 +1078,7 @@
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
   INTAKE_DEFAULTS	src/envelope/constants.ts
   IPacingLimits	src/router/server-types.ts
+  IPartReport	src/failures/reports.ts
   IRelayOptions	src/router/server-types.ts
   IRouterLimits	src/router/types.ts
   IRouterServerOptions	src/router/server-types.ts
@@ -1096,11 +1114,13 @@
   TransportServerConnectionHandle	src/transport/server-types.ts
   WARNING_RATIO	src/health.ts
   WebSocketServer	src/websocket/websocket-server.ts
+  attachReporter	src/failures/reports.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createServer	src/server.ts
   createWebSocketServer	src/websocket/websocket-server.ts
   errorLineOf	src/failures/error-line.ts
   escapedOf	src/failures/escaped.ts
+  reporterOf	src/failures/reports.ts
   requireCredential	src/credentials/admissions.ts
   requireSession	src/credentials/admissions.ts
   shareLegBSession	src/credentials/admissions.ts
@@ -1177,6 +1197,7 @@
   IMetricsRegistry	src/debug/metrics-registry.ts
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
   INTAKE_DEFAULTS	src/envelope/constants.ts
+  IPartReport	src/failures/reports.ts
   IRouterClientOptions	src/router/client-types.ts
   IRouterLimits	src/router/types.ts
   IWorkerClientOptions	src/worker/worker-client.ts
@@ -1201,6 +1222,7 @@
   createWorkerClient	src/worker/worker-client.ts
   errorLineOf	src/failures/error-line.ts
   escapedOf	src/failures/escaped.ts
+  reporterOf	src/failures/reports.ts
 ./worker-server
   AccessRefusalStage	src/router/types.ts
   AdmissionFailure	src/router/types.ts
@@ -1232,6 +1254,7 @@
   IMetricsRegistryOptions	src/debug/metrics-registry.ts
   INTAKE_DEFAULTS	src/envelope/constants.ts
   IPacingLimits	src/router/server-types.ts
+  IPartReport	src/failures/reports.ts
   IRelayOptions	src/router/server-types.ts
   IRouterLimits	src/router/types.ts
   IRouterServerOptions	src/router/server-types.ts
@@ -1267,11 +1290,13 @@
   TransportServerConnectionHandle	src/transport/server-types.ts
   WARNING_RATIO	src/health.ts
   WorkerServer	src/worker/worker-server.ts
+  attachReporter	src/failures/reports.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createServer	src/server.ts
   createWorkerServer	src/worker/worker-server.ts
   errorLineOf	src/failures/error-line.ts
   escapedOf	src/failures/escaped.ts
+  reporterOf	src/failures/reports.ts
   requireCredential	src/credentials/admissions.ts
   requireSession	src/credentials/admissions.ts
   shareLegBSession	src/credentials/admissions.ts
@@ -1655,6 +1680,17 @@ src/failures/errors.ts FailureError
     isProtocol(codes: ProtocolCode | readonly ProtocolCode[], side?: RouterSide): boolean
 src/failures/escaped.ts escapedOf
   const escapedOf(text: string): string
+src/failures/reports.ts IPartReport
+  interface IPartReport
+    readonly line: string
+    readonly part: string
+    readonly error?: Error | undefined
+    readonly connectionHandle?: TransportServerConnectionHandle | undefined
+    readonly refusal?: ITransportServerRefusal | undefined
+src/failures/reports.ts attachReporter
+  const attachReporter(server: Pick<IServer, 'router' | 'transport'>, report: (report: IPartReport) => void): void
+src/failures/reports.ts reporterOf
+  const reporterOf(part: string, report: (report: IPartReport) => void): ((error: Error) => void)
 src/failures/violations.ts IJudged
   interface IJudged
     readonly more: number
@@ -1788,6 +1824,8 @@ src/http/server-fields.ts ENVELOPE_PREFIX
   const ENVELOPE_PREFIX: Readonly<{bytes: 8; firstLayout: 161; lastLayout: 175}>
 src/http/server-fields.ts HTTP_REFUSALS
   const HTTP_REFUSALS: Readonly<{BUSY: "busy"; CALL_WAITING: "call-waiting"; CONNECTION_UNKNOWN: "connection-unknown"; HOST: "host-refused"; LISTEN_UNDECLARED: "listen-undeclared"; MALFORMED: "malformed"; METHOD: "method-refused"; ORIGIN: "origin-refused"; PATH: "path-unknown"; TOO_LARGE: "too-large"; TOO_SLOW: "too-slow"; TYPE: "type-refused"}>
+src/http/server-fields.ts routeExpectations
+  const routeExpectations(instance: IHTTPServerLike): void
 src/memory/memory-transport-client.ts CONNECT_DEFAULTS
   const CONNECT_DEFAULTS: Readonly<{address: string; timeout: number}>
 src/memory/memory-transport-client.ts createMemoryTransportClient
@@ -2895,6 +2933,8 @@ src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_12
   const GENERATED_CODE_SUPPORTS_VERSION_12: true
 src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_13
   const GENERATED_CODE_SUPPORTS_VERSION_13: true
+src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_14
+  const GENERATED_CODE_SUPPORTS_VERSION_14: true
 src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_8
   const GENERATED_CODE_SUPPORTS_VERSION_8: true
 src/service/requester.ts REQUEST_DEFAULTS
