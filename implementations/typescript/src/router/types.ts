@@ -1034,6 +1034,10 @@ export interface IRouterLike<Handle extends string = ConnectionHandle> {
    * {@link ProgrammerError}, as one already registered does.
    */
   registerNotification(notification: INotificationLike): Promise<unknown>;
+  /**
+   * Registers a resolver, which the router calls once this returned: one called within it runs at
+   * once, and what is notified to its subscribers before this returned is sent to nobody.
+   */
   registerResolver(resolver: IRequestResolver<Handle>): unknown;
   /**
    * Reports what went wrong that no call waits on through the router's `error` event — with the

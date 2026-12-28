@@ -85,8 +85,10 @@ export interface IServiceServer<S extends ServiceProcedures> extends IServiceOut
   /**
    * Offers every resolver, now and later, on `server`, its commands made there. An offer the server
    * refuses, for one procedure, is a {@link ProgrammerError}, and leaves none of them there nor in
-   * its registry: its service is then offered nowhere, and takes no other resolver. A second offer
-   * is a {@link ProgrammerError}.
+   * its registry: its service is then offered nowhere, and takes no other resolver. A router an
+   * application wrote takes them one at a time, and keeps those before the one it refuses. A server
+   * that gives no `requireSession`, for a service that asks for a session, and a second offer are
+   * each a {@link ProgrammerError}.
    */
   offer: (server: OfferedServer) => void;
   /**
@@ -212,6 +214,24 @@ const registerTogether = ({ router }: OfferedOn, register: () => void): void => 
   } else {
     router[TOGETHER](register);
   }
+};
+
+/**
+ * `server`'s admission of a session, for a service that asks for one; a server that gives none is a
+ * {@link ProgrammerError}.
+ */
+const sessionOf = (server: OfferedServer): IServer['requireSession'] => {
+  // ! judged here: a server an application wrote may give none, and a rule left without its admission
+  // admits every call
+  const requireSession = server.requireSession as IServer['requireSession'] | undefined;
+
+  if (typeof requireSession !== 'function') {
+    throw new ProgrammerError(
+      'the server gives no admission of a session, which a procedure of the service asks for'
+    );
+  }
+
+  return requireSession;
 };
 
 /**
@@ -637,7 +657,7 @@ export const createServiceServer = <const S extends ServiceProcedures>(
         on = {
           router: server.router,
           services: server.services,
-          ...(asksForSession ? { requireSession: server.requireSession } : {}),
+          ...(asksForSession ? { requireSession: sessionOf(server) } : {}),
         };
         registerTogether(on, () => {
           registerAll(on);
