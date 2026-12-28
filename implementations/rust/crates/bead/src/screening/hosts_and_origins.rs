@@ -248,17 +248,107 @@ pub fn credential_of<'a>(lines: &[&'a str]) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
-/// Whether every field value of a request, as it came — each name before its value — is one
-/// [`is_visible_field`] takes, none padded at either end.
+/// Whether a field's value, its octets, is one a server takes in a field it does not read (spec
+/// 15.12): what [`is_visible_field`] takes, and any octet past ASCII, opaque data to a recipient
+/// (RFC 9110 §5.5).
+#[must_use]
+pub(crate) fn is_opaque_field(value: &[u8]) -> bool {
+    let is_edge = |octet: Option<&u8>| matches!(octet, Some(b' ' | b'\t'));
+
+    // ! by code, never by `char::is_control`, which is true of 0x80 to 0x9F: half of UTF-8's accented
+    // letters hold one of these octets
+    !is_edge(value.first())
+        && !is_edge(value.last())
+        && value
+            .iter()
+            .all(|&octet| octet == b'\t' || (octet >= b' ' && octet != 0x7F))
+}
+
+// each field a server reads, once: the variant its readers take, and its name in lower case
+macro_rules! read_fields {
+    ($($field:ident => $name:literal,)*) => {
+        /// A request's field a server reads (spec 15.12). Each reader of a field takes one, so that no
+        /// field is read without being judged as one.
+        #[derive(Clone, Copy, Debug)]
+        pub(crate) enum ReadField {
+            $(#[doc = concat!("`", $name, "`")] $field,)*
+        }
+
+        impl ReadField {
+            /// Its name, in lower case.
+            pub(crate) const fn name(self) -> &'static str {
+                match self {
+                    $(Self::$field => $name,)*
+                }
+            }
+        }
+
+        // the name of each
+        const READ_FIELDS: &[&str] = &[$(ReadField::$field.name(),)*];
+    };
+}
+
+read_fields! {
+    Host => "host",
+    Origin => "origin",
+    Authorization => "authorization",
+    Connection => "connection",
+    Upgrade => "upgrade",
+    KeepAlive => "keep-alive",
+    ProxyConnection => "proxy-connection",
+    ContentLength => "content-length",
+    TransferEncoding => "transfer-encoding",
+    Te => "te",
+    Expect => "expect",
+    ContentType => "content-type",
+    ContentEncoding => "content-encoding",
+    Accept => "accept",
+    IfNoneMatch => "if-none-match",
+    LastEventId => "last-event-id",
+    XForwardedFor => "x-forwarded-for",
+    AccessControlRequestMethod => "access-control-request-method",
+    AccessControlRequestHeaders => "access-control-request-headers",
+    SecFetchSite => "sec-fetch-site",
+    SecFetchMode => "sec-fetch-mode",
+    SecFetchDest => "sec-fetch-dest",
+    SecWebsocketKey => "sec-websocket-key",
+    SecWebsocketVersion => "sec-websocket-version",
+    SecWebsocketProtocol => "sec-websocket-protocol",
+    SecWebsocketExtensions => "sec-websocket-extensions",
+    BeadAfter => "bead-after",
+    BeadConnectionToken => "bead-connection-token",
+    BeadListen => "bead-listen",
+    BeadWait => "bead-wait",
+}
+
+/// Whether a server takes a request's field (spec 15.12): visible ASCII in one it reads, each whose
+/// name starts with `bead-` among them, and any octet past ASCII besides in one it does not.
+#[must_use]
+pub(crate) fn is_taken_field(name: &str, value: &[u8]) -> bool {
+    let is_read = || {
+        READ_FIELDS
+            .iter()
+            .any(|read| name.eq_ignore_ascii_case(read))
+            || name
+                .get(..5)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("bead-"))
+    };
+
+    core::str::from_utf8(value).is_ok_and(is_visible_field)
+        || (!is_read() && is_opaque_field(value))
+}
+
+/// Whether a server takes every field of a request, as it came, each name before its value, none
+/// padded at either end.
 ///
 /// A request that holds another is answered 400 unmarked, as HTTP answers a malformed field, or
 /// over HTTP/2 its stream reset, before anything else of it is judged.
 #[must_use]
-pub fn has_visible_fields(raw: &[&str]) -> bool {
-    raw.iter()
-        .skip(1)
-        .step_by(2)
-        .all(|value| is_visible_field(value))
+pub fn has_taken_fields(raw: &[&str]) -> bool {
+    raw.as_chunks::<2>()
+        .0
+        .iter()
+        .all(|[name, value]| is_taken_field(name, value.as_bytes()))
 }
 
 // a target's path and its query, at its first `?`
