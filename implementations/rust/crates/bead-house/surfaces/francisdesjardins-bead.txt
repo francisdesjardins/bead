@@ -263,7 +263,6 @@ crate
   use server::WARNING_RATIO
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_5 #[cfg(feature = "gateway")]
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_8
-  use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_11
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_12
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_13
   use service::identity::DeclarationWay
@@ -2343,7 +2342,6 @@ crate::service
 crate::service::generated_code
   const GENERATED_CODE_SUPPORTS_VERSION_5: bool
   const GENERATED_CODE_SUPPORTS_VERSION_8: bool
-  const GENERATED_CODE_SUPPORTS_VERSION_11: bool
   const GENERATED_CODE_SUPPORTS_VERSION_12: bool
   const GENERATED_CODE_SUPPORTS_VERSION_13: bool
 crate::service::identity

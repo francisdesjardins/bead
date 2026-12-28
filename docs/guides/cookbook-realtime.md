@@ -2,7 +2,7 @@
 
 These recipes pick up where [the getting-started project](getting-started.md) ends: who may call, how a
 resolver signs someone in, whom to notify, what happens when a connection drops, how to test a resolver, how
-to watch the server, and how to see a page's calls. They use Bead 0.20.0. Most build on the project's
+to watch the server, and how to see a page's calls. They use Bead 0.21.0. Most build on the project's
 `StationService` and its C# server over WebSocket. The recipes on sessions and roles use an
 [office's service](#the-offices-service), and the one on tests uses [`examples/hello`](../../examples/hello).
 
@@ -159,7 +159,7 @@ A client outside a browser can also write an `Authorization` header on its WebSo
 `ELSEWHERE` stands for a credential the transport carries like that, beside the envelope.
 
 **The server verifies.** `ServerOptions.Credentials` holds the keys and the audience list. This
-compiles against the 0.20.0 packages, beside the getting-started project's `MetricsRegistry`:
+compiles against the 0.21.0 packages, beside the getting-started project's `MetricsRegistry`:
 
 ```csharp
     public static ServerOptions Options(JsonElement jwk, MetricsRegistry metrics)
@@ -225,7 +225,7 @@ its wiring takes, `Options = HelloResolversOf.ServerOptions(dependencies)`:
 
 **A hook reads the call's session.** A hook is synchronous: it sees the request's connection and
 header, never its payload, and its call's session, `request.Session`. A `JWT`'s session data is
-its claims set, a `JsonElement`, so a hook admits on a claim. This one compiles against the 0.20.0
+its claims set, a `JsonElement`, so a hook admits on a claim. This one compiles against the 0.21.0
 packages too:
 
 ```csharp
@@ -248,9 +248,9 @@ packages too:
 
 A call a hook refuses is answered `ACCESS_DENIED`, with the hook's `Detail`.
 
-**The client presents.** A TypeScript client gives its default credential as it is built, and
-renews it when a call is refused `SESSION_REQUIRED`: the router withdraws it, and every call that
-would present it fails before it goes until the application gives it another. From the
+**The client presents.** A TypeScript client gives its default credential as it is built. When a call that
+presented it is refused `SESSION_REQUIRED`, the router withdraws it. A call that would present it then fails
+before it goes, until the application gives another. From the
 [TypeScript side's README](../../implementations/typescript/README.md#credentials):
 
 ```ts
@@ -278,8 +278,8 @@ What to know before shipping it:
   that serves the network in the clear says `Secure = false`. Behind a proxy, `TrustedProxies` and
   `UnnamedProxies` say whose `X-Forwarded-For` the server believes
   ([the C# side's README](../../implementations/dotnet/README.md#hosts-origins-and-proxies)).
-- A token renewed that resolves to the same identifier, its issuer with its `sid` or its `sub`,
-  keeps the subscriptions its session bounds.
+- A renewed token keeps the subscriptions of its session when it has the same issuer and the same `sid`, or
+  the same `sub` where the tokens have no `sid`.
 
 ## Open or end a session from a resolver
 
@@ -939,9 +939,11 @@ A connection's life, on the client:
 - **A command resolver stays.** What `station.on('promptOperator', …)` registered answers on the
   new connection too.
 - **A peer gone without a word** is dropped by an end that pings. That end pings when the connection has been
-  silent for a heartbeat, 30 s by default, and drops it when no answer comes within another. Timers may run
-  late, so the drop comes within four heartbeats at most ([the specification](../../spec/spec.md#websocket), 15.3). The C# server pings. A
-  client on the global `WebSocket`, in a page or in Node, cannot ping, but it answers the server's.
+  silent for a heartbeat, 30 s by default, and drops it when the answer to its ping does not come within
+  another. Each part of a message it reads meanwhile starts that wait again. Timers may run late, so a peer
+  that sends nothing more is dropped within four heartbeats at most
+  ([the specification](../../spec/spec.md#websocket), 15.3). The C# server pings. A client on the global
+  `WebSocket`, in a page or in Node, cannot ping, but it answers the server's.
 - **The server closes a connection that breaks its bounds**, and reports it through
   `server.Transport.Error` with the bound and its value:
 
@@ -1168,7 +1170,7 @@ public sealed class SayHelloTests
         {
             await response.Answer(new AskNameResponse { Name = "Ada" });
         });
-        await client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = memory });
+        await client.Connect(new MemoryTransportClientConnectOptions { Server = memory });
 
         var answer = await caller.SayHello(new SayHelloRequest());
 
@@ -1209,7 +1211,7 @@ async fn asks_the_name_it_is_not_given() -> Result<(), Box<dyn Error>> {
     memory.start().await?;
 
     let transport = MemoryTransportClient::new(&MemoryTransportClientOptions::default())?;
-    let client = Client::new(Arc::new(transport.clone()), &ClientOptions::default())?;
+    let client = Client::new(Arc::new(transport), &ClientOptions::default())?;
     let caller = HelloClient::new(&client, &HelloClientOptions::default())?;
 
     caller.on_ask_name(|_request, response| {
@@ -1218,7 +1220,7 @@ async fn asks_the_name_it_is_not_given() -> Result<(), Box<dyn Error>> {
             ..AskNameResponse::default()
         })
     })?;
-    transport
+    client
         .connect(&MemoryTransportClientConnectOptions::new(memory))
         .await?;
 
@@ -1614,7 +1616,7 @@ The release attaches no extension. To run the panel of the same release as the p
 build it from Bead's sources at the release's tag:
 
 ```sh
-git clone --branch v0.20.0 https://github.com/francisdesjardins/bead bead-source
+git clone --branch v0.21.0 https://github.com/francisdesjardins/bead bead-source
 cd bead-source/implementations/typescript
 node .yarn/releases/yarn-4.18.1.cjs install --immutable
 node .yarn/releases/yarn-4.18.1.cjs devtools:build   # unpacked, into devtools/dist/
@@ -1622,7 +1624,7 @@ node .yarn/releases/yarn-4.18.1.cjs devtools:build   # unpacked, into devtools/d
 
 Yarn 4 is vendored under `.yarn/releases/`; where `yarn` is installed, `yarn install --immutable`
 and `yarn devtools:build` are the same. The extension's manifest names the package's version,
-0.20.0. Then, in Chrome, open `chrome://extensions`, turn on developer mode, choose
+0.21.0. Then, in Chrome, open `chrome://extensions`, turn on developer mode, choose
 **Load unpacked**, and pick `devtools/dist/`.
 
 The panel shows what came after it opened, and the getting-started page makes its calls as it

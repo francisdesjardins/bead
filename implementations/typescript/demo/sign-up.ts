@@ -349,7 +349,9 @@ export const mountSignUp = (client: IClient, { reasonOf }: ISignUpOptions): void
 
   // a field changed is judged anew when sent: its messages go
   for (const field of Object.values(fields)) {
-    field.input.addEventListener('input', () => {
+    const input: HTMLElement = field.input;
+
+    input.addEventListener('input', () => {
       clearField(field);
       showRequest();
     });

@@ -49,7 +49,7 @@ calls still waiting reject with a `DisconnectError`, and the transport connects 
 
 A browser's `WebSocket` and Node's global one work as they are. In Node, you can give the client `ws`'s
 instead, as `transport: { WebSocket }`. Only `ws` lets a WebSocket client send heartbeats of its own, bound
-the messages it reads, take `tls`, or present a credential on the upgrade.
+the messages it reads or the time its close takes, take `tls`, or present a credential on the upgrade.
 
 ### Reconnecting
 

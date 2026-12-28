@@ -7,7 +7,8 @@
 
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
-import rhea, { type Connection, type Sender } from 'rhea';
+import rhea from 'rhea';
+import type { Connection, Container, Sender } from '../endpoints';
 import { CancelError, GenericError } from '../../transport/errors';
 import { bindInbox, declareInbox, deleteInbox, requestOf } from '../management';
 import { createAmqpScript, type IAmqpScript, type IAmqpScriptedLink } from './script';
@@ -19,13 +20,13 @@ const connectionTo = async (
   script: IAmqpScript
 ): Promise<{ connection: Connection; link: IAmqpScriptedLink }> => {
   const url = new URL(script.url);
-  const container = rhea.create_container({ id: 'management-test' });
+  const container: Container = rhea.create_container({ id: 'management-test' });
 
   container.on('error', () => {
     // read where it is held
   });
 
-  const connection = container.connect({
+  const connection: Connection = container.connect({
     host: url.hostname,
     password: 'secret',
     port: Number(url.port),

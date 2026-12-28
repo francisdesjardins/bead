@@ -12,7 +12,7 @@ import { InteropClient } from '../interop/generated/interop_bead';
 import { createClient } from '../src/client';
 import { CredentialScheme } from '../src/envelope/constants';
 import { createBrokerParticipant } from '../src/broker/broker-participant';
-import { BROKER_PUBLISHED } from '../src/transport/constants';
+import { BROKER_DELIVERIES, BROKER_PUBLISHED } from '../src/transport/constants';
 import { createMqttBrokerAdapter } from '../src/mqtt/mqtt-broker-adapter';
 import { createHTTPTransportClient } from '../src/http/http-transport-client';
 import { createWebSocketTransportClient } from '../src/websocket/websocket-transport-client';
@@ -111,6 +111,170 @@ const burstOverMqtt = async (
     return { failure: String(error) };
   } finally {
     await adapter.stop();
+  }
+};
+
+/**
+ * Links `target.id` to a broker that reads nothing past its CONNECT and publishes at most once 64
+ * times 1 MiB, all in one turn: how many it is told taken.
+ */
+const holdOverMqtt = async (target: Omit<IMqttPageTarget, 'server'>): Promise<number> => {
+  const adapter = createMqttBrokerAdapter({ delivery: BROKER_DELIVERIES.AT_MOST_ONCE, ...target });
+  let taken = 0;
+
+  await adapter.start();
+
+  const publishing = Array.from({ length: 64 }, async () => {
+    await adapter.publish({ payload: new Uint8Array(1_048_576), topic: ['bead', 'i', 'bob'] });
+    taken += 1;
+  });
+
+  await Promise.race([
+    Promise.all(publishing),
+    new Promise((resolve) => {
+      setTimeout(resolve, 5_000);
+    }),
+  ]);
+
+  return taken;
+};
+
+/**
+ * Links `target.id` to a broker that reads nothing past its CONNECT, publishes at most once 1 MiB,
+ * then 100 times 32 bytes, each in a turn of its own: how many of those it is told taken, and the
+ * bytes its WebSocket was given of them.
+ */
+const holdSmallOverMqtt = async (
+  target: Omit<IMqttPageTarget, 'server'>
+): Promise<{ given: number; taken: number }> => {
+  // oxlint-disable-next-line typescript/unbound-method -- called on its own WebSocket below
+  const { send } = WebSocket.prototype;
+  let given = 0;
+  let taken = 0;
+
+  WebSocket.prototype.send = function (this: WebSocket, data) {
+    given += (data as Uint8Array).byteLength;
+    send.call(this, data);
+  };
+
+  const adapter = createMqttBrokerAdapter({ delivery: BROKER_DELIVERIES.AT_MOST_ONCE, ...target });
+  const topic = ['bead', 'i', 'bob'];
+
+  await adapter.start();
+  await adapter.publish({ payload: new Uint8Array(1_048_576), topic });
+  given = 0;
+
+  for (let index = 0; index < 100; index += 1) {
+    adapter.publish({ payload: new Uint8Array(32), topic }).then(
+      () => {
+        taken += 1;
+      },
+      () => {}
+    );
+    await new Promise((resolve) => {
+      setTimeout(resolve, 2);
+    });
+  }
+
+  return { given, taken };
+};
+
+/**
+ * Links `target.id` to its broker over its WebSocket, settles nothing it hands on, waits until its
+ * browser says its broker's close came, then publishes at most once in each of 20 turns until its
+ * link is down: how many messages it handed on, how many publications it asked while its WebSocket
+ * was closing, and how many of those it is told failed and taken.
+ */
+const closeOverMqtt = async (
+  target: Omit<IMqttPageTarget, 'server'>
+): Promise<{ asked: number; failed: number; heard: number; taken: number }> => {
+  const { WebSocket: original } = globalThis;
+  const sockets: WebSocket[] = [];
+
+  globalThis.WebSocket = class extends original {
+    constructor(url: string | URL, protocols?: string | string[]) {
+      super(url, protocols);
+      sockets.push(this);
+    }
+  };
+
+  const adapter = createMqttBrokerAdapter({ delivery: BROKER_DELIVERIES.AT_MOST_ONCE, ...target });
+  const downs: unknown[] = [];
+  const told: boolean[] = [];
+  let heard = 0;
+  let asked = 0;
+
+  adapter.on('message', () => {
+    heard += 1;
+  });
+  adapter.on('down', (down) => {
+    downs.push(down);
+  });
+
+  try {
+    await adapter.start();
+
+    while (downs.length === 0) {
+      if (sockets[0]?.readyState === original.CLOSING && asked < 20) {
+        asked += 1;
+        adapter.publish({ payload: Uint8Array.of(asked), topic: ['bead', 'i', 'bob'] }).then(
+          () => {
+            told.push(true);
+          },
+          () => {
+            told.push(false);
+          }
+        );
+      }
+
+      await new Promise((resolve) => {
+        setTimeout(resolve, 1);
+      });
+    }
+
+    const taken = told.filter(Boolean).length;
+
+    return { asked, failed: told.length - taken, heard, taken };
+  } finally {
+    globalThis.WebSocket = original;
+    await adapter.stop();
+  }
+};
+
+/**
+ * Links `target.id` to its broker over its WebSocket, publishes at most once 256 times 64 KiB, all
+ * in one turn, and stops, each timer of the page a second at least, as a browser holds those of a
+ * hidden page: how many were taken, and how long its stop took.
+ */
+const stopOverMqtt = async (
+  target: Omit<IMqttPageTarget, 'server'>
+): Promise<{ taken: number; took: number }> => {
+  const adapter = createMqttBrokerAdapter({ delivery: BROKER_DELIVERIES.AT_MOST_ONCE, ...target });
+  const { setTimeout: original } = globalThis;
+
+  await adapter.start();
+  // oxlint-disable-next-line max-params, bead/options-last -- the platform's own function
+  globalThis.setTimeout = ((callback: () => void, delay = 0, ...given: []) => {
+    return original(callback, Math.max(delay, 1_000), ...given);
+  }) as typeof setTimeout;
+
+  try {
+    const publishing = Array.from({ length: 256 }, () => {
+      return adapter.publish({ payload: new Uint8Array(65_536), topic: ['bead', 'i', 'bob'] });
+    });
+    const settling = Promise.allSettled(publishing);
+    const began = performance.now();
+
+    await adapter.stop();
+
+    const took = performance.now() - began;
+    const taken = (await settling).filter(({ status }) => {
+      return status === 'fulfilled';
+    }).length;
+
+    return { taken, took };
+  } finally {
+    globalThis.setTimeout = original;
   }
 };
 
@@ -228,9 +392,13 @@ const refuseTcp = (): string[] => {
 Object.assign(globalThis, {
   burstOverMqtt,
   callOverMqtt,
+  closeOverMqtt,
   endOverMqtt,
+  holdOverMqtt,
+  holdSmallOverMqtt,
   linkOverMqtt,
   refuseCertificate,
   refuseTcp,
   refuseTls,
+  stopOverMqtt,
 });

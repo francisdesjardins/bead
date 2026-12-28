@@ -506,16 +506,22 @@ test.describe('the hook, the bridge and the background', () => {
     }
 
     await expect(panel.locator('#source option')).toHaveText(['All clients', 'Client 1']);
+    // the metrics the page reads each second name every code, SESSION_REQUIRED among them
+    const refused = panel.locator('#calls tr.call', {
+      hasNotText: 'metrics',
+      hasText: 'SESSION_REQUIRED',
+    });
+
     // a call a row, its steps and its envelopes together
     await expect(panel.locator('#calls tr.call', { hasText: 'whoami' })).toHaveCount(1);
-    await expect(panel.locator('#calls tr.call', { hasText: 'SESSION_REQUIRED' })).toHaveCount(1);
+    await expect(refused).toHaveCount(1);
 
     await panel.locator('#calls tr.call', { hasText: 'whoami' }).click();
     await panel.click('[data-detail="payload"]');
     await expect(panel.locator('#detail')).toContainText('Answer');
 
     // the stack that made a call reaches the page's own script, the hook's frames left out
-    await panel.locator('#calls tr.call', { hasText: 'SESSION_REQUIRED' }).click();
+    await refused.click();
     await panel.click('[data-detail="trace"]');
     await expect(panel.locator('#detail .frames').first()).toContainText(new URL(served.url).host);
     expect(await panel.locator('#detail').textContent()).not.toContain('hook.js');

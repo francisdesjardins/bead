@@ -274,6 +274,7 @@
         "tools/check-comment-budget.mjs",
         "tools/check-examples.mjs",
         "tools/check-oxlint-plugin.mjs",
+        "tools/check-listeners.mjs",
         "tools/check-surface.mjs",
         "tools/bench.mjs",
         "tools/check-protobuf.mjs"
@@ -307,6 +308,8 @@
     "tools/wire-literal.cases.ts",
     // the surface's cases, refused on purpose: `tools/check-surface.mjs --cases` reads them apart
     "tools/surface.cases.ts",
+    // the listeners' cases, refused on purpose: `tools/check-listeners.mjs --cases` reads them apart
+    "tools/listeners.cases.ts",
     // what beadc generates for spec/validations.proto, committed as it writes it:
     // the root's `tools/check-validations.mjs` holds it to its generator, `tsconfig.validations.json`
     // types it

@@ -13,7 +13,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use crate::mqtt::websocket::{MqttFrameEvent, MqttFrameReader, binary_of, close_of, pong_of};
 use crate::net::dial::{ClientSocket, dial};
 use crate::net::racing::{RacingOptions, host_of};
-use crate::net::resettable::{ResetOnDrop, Resettable, Resetter};
 use crate::net::security::is_secure;
 use crate::net::tls::{ClientTls, config_of, http1_config_of};
 
@@ -133,11 +132,11 @@ pub(crate) fn address_of(url: &str) -> Option<Address> {
 
 /// What a link's network connection is read by.
 pub(crate) enum Reader {
-    Stream(ReadHalf<Resettable<ClientSocket>>),
+    Stream(ReadHalf<ClientSocket>),
     /// Over a WebSocket: its socket's read half, its frame reader, and the bytes read and not yet
     /// taken by it.
     WebSocket {
-        half: ReadHalf<Resettable<ClientSocket>>,
+        half: ReadHalf<ClientSocket>,
         frames: MqttFrameReader,
         buffer: BytesMut,
     },
@@ -146,8 +145,8 @@ pub(crate) enum Reader {
 /// What a link's network connection is written by: over a WebSocket, its socket's write half, each
 /// frame written whole.
 pub(crate) enum Writer {
-    Stream(WriteHalf<Resettable<ClientSocket>>),
-    WebSocket(WriteHalf<Resettable<ClientSocket>>),
+    Stream(WriteHalf<ClientSocket>),
+    WebSocket(WriteHalf<ClientSocket>),
 }
 
 /// What came on a link's network connection.
@@ -163,12 +162,10 @@ pub(crate) enum Incoming {
     Close(Bytes),
 }
 
-/// A link's network connection, open: its halves, and what resets it at once.
+/// A link's network connection, open: its halves.
 pub(crate) struct Opened {
     pub(crate) reader: Reader,
     pub(crate) writer: Writer,
-    /// What readies its socket to be reset once its halves are dropped.
-    pub(crate) resetter: Resetter,
 }
 
 impl Reader {
@@ -261,12 +258,6 @@ impl Writer {
     }
 }
 
-impl ResetOnDrop for ClientSocket {
-    fn ready_reset(&self) {
-        self.reset_on_drop();
-    }
-}
-
 /// How a link's network connection is opened: its race and its TLS.
 pub(crate) struct OpenOptions<'options> {
     pub(crate) racing: &'options RacingOptions,
@@ -296,8 +287,6 @@ pub(crate) async fn open(address: &Address, options: &OpenOptions<'_>) -> io::Re
 
     if address.scheme.is_websocket() {
         let (socket, buffer) = crate::mqtt::websocket::open((address, socket)).await?;
-        let socket = Resettable::new(socket);
-        let resetter = socket.resetter();
         let (half, writer) = tokio::io::split(socket);
 
         return Ok(Opened {
@@ -307,17 +296,13 @@ pub(crate) async fn open(address: &Address, options: &OpenOptions<'_>) -> io::Re
                 buffer,
             },
             writer: Writer::WebSocket(writer),
-            resetter,
         });
     }
 
-    let socket = Resettable::new(socket);
-    let resetter = socket.resetter();
     let (reader, writer) = tokio::io::split(socket);
 
     Ok(Opened {
         reader: Reader::Stream(reader),
         writer: Writer::Stream(writer),
-        resetter,
     })
 }

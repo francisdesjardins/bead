@@ -243,6 +243,7 @@ impl ClientInner {
             maximum_unsent: self.maximum_unsent,
             is_half_open: false,
             paused: Arc::clone(&self.paused),
+            name: None,
         });
         state.open(pair);
         *locked(&attempt.pair) = Some(pair);

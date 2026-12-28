@@ -6,13 +6,8 @@
 
 // dependencies
 
-import rhea, {
-  type Connection,
-  type EventContext,
-  type Receiver,
-  type Sender,
-  type Session,
-} from 'rhea';
+import rhea, { type EventContext } from 'rhea';
+import type { Connection, Receiver, Sender, Session } from './endpoints';
 import { GenericError, toCancelError } from '../transport/errors';
 import { laterTask } from '../runtime/later-task';
 
@@ -230,7 +225,7 @@ export const requestOf = (
         return;
       }
 
-      const session = connection.create_session();
+      const session: Session = connection.create_session();
 
       current = session;
       session.on('session_error', ended('session'));
@@ -265,7 +260,11 @@ export const requestOf = (
           return;
         }
 
-        const receiver = session.open_receiver({ ...common, autoaccept: false, credit_window: 0 });
+        const receiver: Receiver = session.open_receiver({
+          ...common,
+          autoaccept: false,
+          credit_window: 0,
+        });
 
         // ! its credit granted with its ATTACH, before its request goes: rhea writes a session's
         // transfers before its links' FLOWs, and RabbitMQ ends a session asked with none

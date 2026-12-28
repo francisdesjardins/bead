@@ -7,9 +7,25 @@
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { connect as connectTcp, type AddressInfo, type Socket } from 'node:net';
-import { createServer as createTlsServer, type TLSSocket } from 'node:tls';
+import { createServer as createTlsServer, type Server, type TLSSocket } from 'node:tls';
+import type { Listened } from '../../runtime/listened';
 
 // interfaces
+
+interface ITestTlsSocketEvents {
+  close: [hadError: boolean];
+  data: [chunk: Buffer];
+  error: [error: Error];
+  secureConnect: [];
+}
+
+interface ITestTlsServerEvents {
+  connection: [socket: Socket];
+  tlsClientError: [error: Error, socket: TLSSocket];
+}
+
+export type TestTlsSocket = Listened<TLSSocket, ITestTlsSocketEvents>;
+export type TestTlsServer = Listened<Server, ITestTlsServerEvents>;
 
 /** How a front stands: whose certificate it serves, whether it asks for one, its highest version. */
 export interface ITlsFrontOptions {
@@ -77,7 +93,7 @@ export const createTlsFront = async (port: number, options?: ITlsFrontOptions) =
   let piped = 0;
   // how many of its connections have ended, and who waits on a count of them
   const ends = { count: 0, waiting: [] as { count: number; resolve: () => void }[] };
-  const front = createTlsServer(
+  const front: TestTlsServer = createTlsServer(
     {
       ...SERVED[serves],
       maxVersion,
@@ -88,7 +104,7 @@ export const createTlsFront = async (port: number, options?: ITlsFrontOptions) =
         done(null, undefined);
       },
     },
-    (accepted: TLSSocket) => {
+    (accepted: TestTlsSocket) => {
       const plain = connectTcp(port, '127.0.0.1');
 
       piped += 1;
@@ -107,7 +123,7 @@ export const createTlsFront = async (port: number, options?: ITlsFrontOptions) =
   // a handshake refused is the test's outcome, never the front's failure
   front.on('tlsClientError', () => {});
   // * a connection ends by its raw socket's close, whether its handshake completed or not
-  front.on('connection', (raw: Socket) => {
+  front.on('connection', (raw) => {
     sockets.add(raw);
     raw.once('close', () => {
       ends.count += 1;

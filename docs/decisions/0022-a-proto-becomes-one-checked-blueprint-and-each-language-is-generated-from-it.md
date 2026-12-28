@@ -286,11 +286,13 @@ under `notifications`, at the windows its caller gives, unpaced by default
 ([0002](0002-a-subscription-goes-at-its-clients-pace.md)), and `on` for the commands it answers.
 Each class holds what its output's `server` or `client` selects, and an output that names neither
 writes both whole ([0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md)). A
-file names its runtime's contract, one number a contract, every side's, moved together: a service's
-file and the wiring `GENERATED_CODE_SUPPORTS_VERSION_11`, `GeneratedCode.SupportsVersion11` or
-`bead::GENERATED_CODE_SUPPORTS_VERSION_11`, a service's file 13 where a procedure it writes is admitted
-by several rules, the file of the procedures a server's transports take 8,
-and a route table 5, `./transcoding`'s `GENERATED_CODE_SUPPORTS_VERSION_5` or
+file names its runtime's contract, one number a contract, every side's, moved together. A service's
+file names `GENERATED_CODE_SUPPORTS_VERSION_11`, `GeneratedCode.SupportsVersion11` or
+`bead::GENERATED_CODE_SUPPORTS_VERSION_12`, or 13 on every side where a procedure it writes is admitted
+by several rules, and the wiring `GENERATED_CODE_SUPPORTS_VERSION_11`,
+`GeneratedCode.SupportsVersion12` or `bead::GENERATED_CODE_SUPPORTS_VERSION_12`. The file of the
+procedures a server's transports take names 8, and a route table 5, `./transcoding`'s
+`GENERATED_CODE_SUPPORTS_VERSION_5` or
 `GeneratedCode.SupportsVersion5`
 ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)); a
 service's file imports nothing of Bead's but `./service`, and `./proto` where it binds `proto`, a

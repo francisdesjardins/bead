@@ -411,6 +411,13 @@ export interface ISessionManager<Data> {
    */
   [IS_ACTIVITY_HEARD]?(): boolean;
   /**
+   * What its server calls as it is built, giving whether a connection authenticated: such a one
+   * keeps no session here.
+   *
+   * @internal
+   */
+  [HAS_AUTHENTICATED]?(has: (connectionHandle: TransportServerConnectionHandle) => boolean): void;
+  /**
    * What its server calls as it is built, giving where to report what a listener of its events
    * throws, with the session's connection, and what the server does of an event as it happens,
    * ahead of every listener. A manager without it reports nowhere, and tells its server as it tells
@@ -418,13 +425,6 @@ export interface ISessionManager<Data> {
    *
    * @internal
    */
-  /**
-   * What its server calls as it is built, giving whether a connection authenticated: such a one
-   * keeps no session here.
-   *
-   * @internal
-   */
-  [HAS_AUTHENTICATED]?(has: (connectionHandle: TransportServerConnectionHandle) => boolean): void;
   [REPORT_TO]?(
     report: (error: Error, connectionHandle?: TransportServerConnectionHandle) => void,
     react: (

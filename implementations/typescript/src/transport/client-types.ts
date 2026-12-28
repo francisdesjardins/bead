@@ -89,7 +89,10 @@ export interface ITransportClientReconnectOptions {
    * is not cut short.
    */
   signal?: AbortSignal | undefined;
-  /** Told the wait and the number of the attempt that failed, before waiting. */
+  /**
+   * Told the wait and the number of the attempt that failed, before waiting; 0 for a broker
+   * participant's wait behind a link lost too soon.
+   */
   tap?: TransportClientReconnectTapCallback | undefined;
 }
 

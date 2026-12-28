@@ -81,7 +81,7 @@ interface IPausableSocketLike {
   on?(event: 'resume', listener: () => void): unknown;
   once?(event: 'close', listener: () => void): unknown;
   pause?(): unknown;
-  removeListener?(event: string, listener: () => void): unknown;
+  removeListener?(event: 'finish' | 'resume', listener: () => void): unknown;
   resume?(): unknown;
 }
 

@@ -19,10 +19,17 @@ import type {
 import { offer, offerIdentity, SILENCE_MILLISECONDS } from './offer';
 import { credentialsOf, drawSecret, keyOf } from './token';
 
+// interfaces
+
+// the part of a shared worker's scope read here, which the page's own types leave out
+interface ISharedScopeLike {
+  addEventListener(type: 'connect', listener: (event: Event) => void): void;
+}
+
 // helpers
 
 /** The scope a shared worker's tabs make together: what any of them posts, heard as one. */
-const sharedScopeOf = (worker: EventTarget): IWorkerScopeLike => {
+const sharedScopeOf = (worker: ISharedScopeLike): IWorkerScopeLike => {
   const listeners = new Set<(event: IWorkerMessageEventLike) => void>();
 
   worker.addEventListener('connect', (event) => {

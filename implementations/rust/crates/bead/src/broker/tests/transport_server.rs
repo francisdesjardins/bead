@@ -2507,8 +2507,8 @@ async fn fails_its_start_at_the_first_name_refused_another_s_answer_still_awaite
     }
 }
 
-// spec 15.21; docs/support.md, "Differences": two servers that start their participant share its
-// start, and what fails it fails both
+// spec 15.21: two servers that start their participant share its start, and a name refused fails its
+// own server's alone
 #[tokio::test]
 async fn fails_a_server_s_start_at_its_name_s_refusal_as_another_server_s_name_awaits_its_answer_both_asked_at_once()
  {
@@ -2538,7 +2538,14 @@ async fn fails_a_server_s_start_at_its_name_s_refusal_as_another_server_s_name_a
             "both names asked before any answer",
         )
         .await;
-        refuse_at(&calling, 1);
+
+        // * no order holds between the names of starts that joined one link (spec 15.21)
+        let echo = locked(&calling.name_subscriptions)
+            .iter()
+            .position(|(name, _)| name == "echo")
+            .expect("asked");
+
+        refuse_at(&calling, echo);
         assert_eq!(
             failure_of(failing).await,
             ECHO_REFUSED,
@@ -2546,23 +2553,15 @@ async fn fails_a_server_s_start_at_its_name_s_refusal_as_another_server_s_name_a
         );
         assert_eq!(calling.naming(), 1, "unanswered still");
 
-        if is_linked_first {
-            assert!(!starting.is_finished(), "the other start goes on");
-            assert!(calling.grant_name(), "its name granted");
-            starting.await.expect("joined").expect("started");
-            assert_eq!(
-                (names_of(&first), names_of(&second)),
-                (Some(1), Some(0)),
-                "the first alone serves its name"
-            );
-        } else {
-            assert_eq!(
-                failure_of(starting).await,
-                ECHO_REFUSED,
-                "the start they share fails both"
-            );
-            assert!(!participant.is_linked(), "the link it started ended");
-        }
+        assert!(!starting.is_finished(), "the other start goes on");
+        assert!(calling.grant_name(), "its name granted");
+        starting.await.expect("joined").expect("started");
+        assert_eq!(
+            (names_of(&first), names_of(&second)),
+            (Some(1), Some(0)),
+            "the first alone serves its name"
+        );
+        assert!(participant.is_linked(), "its link kept");
 
         participant.stop().await;
     }
@@ -2593,7 +2592,7 @@ async fn refuses_503_an_open_to_a_name_its_broker_granted_while_its_server_s_sta
         until(|| calling.naming() == 2, "each name asked").await;
         assert!(calling.grant_name(), "the first granted");
         until(|| names_of(&server) == Some(1), "the first held").await;
-        assert_eq!(participant.is_linked(), is_linked_first, "its link");
+        assert!(participant.is_linked(), "its link up, whoever started it");
         publish_to(&peer, (NAME, open_of(half_of(1)))).await;
         until(|| !heard.parcels().is_empty(), "its OPEN answered").await;
         assert!(!starting.is_finished(), "starting still");

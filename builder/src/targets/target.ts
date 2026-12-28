@@ -107,9 +107,9 @@ export const marksDeprecation = (service: IServiceEntry): boolean => {
 };
 
 /**
- * The contract a file of `services` names, the services of its output's cut: 12 where one of their
- * procedures holds an admission of several rules, which an older runtime does not know, and 11
- * otherwise.
+ * The contract a file of `services` names, the services of its output's cut: 13 where one of their
+ * procedures holds an admission of several rules, which an older runtime does not know, and
+ * `baseline` otherwise.
  *
  * ! Read off the services, never off `requires`, which a cut keeps whole.
  */

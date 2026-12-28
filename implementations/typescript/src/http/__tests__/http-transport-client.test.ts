@@ -4,6 +4,7 @@ import { createSecureServer } from 'node:http2';
 import type { AddressInfo, Socket } from 'node:net';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { expect, test } from '@playwright/test';
+import type { HTTP2TestServer } from './http-transport-server-fixtures';
 import {
   createHTTPTransportServer,
   ENVELOPE_KINDS,
@@ -4485,8 +4486,9 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
         });
         response.end();
       }
-    );
-    server.on('connection', (socket: Socket) => {
+    ) as HTTP2TestServer;
+
+    server.on('connection', (socket) => {
       sockets.add(socket);
     });
     server.listen(0, '127.0.0.1');
@@ -4764,9 +4766,9 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
         );
         response.end();
       }
-    );
+    ) as HTTP2TestServer;
 
-    h2.on('connection', (socket: Socket) => {
+    h2.on('connection', (socket) => {
       sockets.add(socket);
     });
     h2.listen(0, '127.0.0.1');

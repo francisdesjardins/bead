@@ -15,7 +15,7 @@ import {
 import type { ActivityRecord, BackgroundMessage } from '../messages';
 import type { ILog } from '../model/log';
 import { assertBuilt, EXTENSION } from './fixtures';
-import { IDS, REFUSED_INVALID, T0, TRAFFIC } from './traffic';
+import { IDS, REFUSED_INVALID, T0, TRAFFIC, TRAFFIC_HEARD_LATE } from './traffic';
 
 // interfaces
 
@@ -1313,6 +1313,50 @@ test.describe('the panel', () => {
     await expect(splitter).toHaveAttribute('aria-valuenow', String(dragged));
   });
 
+  test("resizes a column by its grip, fits it on a double click, and keeps each table's widths across a reload of its page", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ height: 800, width: 1600 });
+    await openWithTraffic(page);
+
+    const widthOf = async (name: string): Promise<number> => {
+      return page.locator(`th[data-column="${name}"]:visible`).evaluate((heading) => {
+        return Math.round(heading.getBoundingClientRect().width);
+      });
+    };
+    const procedure = page.getByRole('separator', { name: 'Width of Procedure' });
+    const natural = await widthOf('procedure');
+    const box = await procedure.boundingBox();
+
+    if (box === null) {
+      throw new Error('the grip has no box');
+    }
+
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.up();
+    expect(Math.abs((await widthOf('procedure')) - natural - 90)).toBeLessThanOrEqual(1);
+
+    await procedure.dblclick();
+    expect(await widthOf('procedure')).toBeLessThanOrEqual(natural);
+
+    const fitted = await widthOf('procedure');
+
+    await page.getByRole('radio', { name: 'Envelopes' }).click();
+    await page.getByRole('separator', { name: 'Width of Time' }).press('ArrowRight');
+
+    const time = await widthOf('time');
+
+    await page.reload();
+    await deliver(page, { type: 'page-connected' });
+    await deliver(page, { sources: [{ id: 1, protocol: 1, side: 'client' }], type: 'sources' });
+    await deliver(page, { dropped: 0, records: [...TRAFFIC], type: 'records' });
+    expect(await widthOf('procedure')).toBe(fitted);
+    await page.getByRole('radio', { name: 'Envelopes' }).click();
+    expect(await widthOf('time')).toBe(time);
+  });
+
   test("keeps its defaults, and its choices for the page's life, when its storage refuses", async ({
     page,
   }) => {
@@ -1462,6 +1506,27 @@ test.describe('the panel', () => {
     await deliver(page, { dropped: 1, records: [], type: 'records' });
     await expect(page.locator('#footer')).toContainText('1 record let go');
     await expect(page.locator('#calls tr.marker.gap')).toContainText('1 record let go here');
+  });
+
+  test('keeps a subscription one row once its list is cleared, its notifications in it', async ({
+    page,
+  }) => {
+    await openWithTraffic(page);
+
+    await page.click('#clear');
+    await expect(page.locator('#calls tr.call')).toHaveCount(0);
+    // the counter's two notifications, each with its credit
+    await deliver(page, { dropped: 0, records: TRAFFIC_HEARD_LATE.slice(0, 6), type: 'records' });
+    await expect(page.locator('#calls tr.call')).toHaveCount(1);
+    await expect(rowOf(page, 'counter')).toContainText('subscription, paced');
+    await expect(rowOf(page, 'counter')).toContainText('2 heard');
+    await expect(page.locator('#footer')).toContainText('1 subscription, 1 open');
+
+    await rowOf(page, 'counter').click();
+    await page.click('[data-detail="payload"]');
+    await expect(page.locator('#detail')).toContainText(
+      'Not heard: it went before the panel listened.'
+    );
   });
 
   test('unfolds a call into its envelopes in words, and lists every envelope in its Envelopes mode', async ({
@@ -1863,7 +1928,7 @@ test.describe('the panel', () => {
   }) => {
     const expositionOf = (count: number): string => {
       return Array.from({ length: 300 }, (_, at) => {
-        return `bead_client_call_started_total{service="1",procedure="p${String(at)}",type="request"} ${String(count)}`;
+        return `bead_client_call_started_total{rpc_method="1/p${String(at)}"} ${String(count)}`;
       }).join('\n');
     };
     const placeOf = () => {
@@ -1891,7 +1956,7 @@ test.describe('the panel', () => {
       expositions: [{ source: 1, text: expositionOf(2) }],
       type: 'expositions',
     });
-    await expect(page.locator('#metrics details.raw pre')).toContainText('"p0",type="request"} 2');
+    await expect(page.locator('#metrics details.raw pre')).toContainText('"1/p0"} 2');
     expect(await placeOf()).toEqual({ isOpen: true, top: 200 });
 
     await page.locator('#metrics details.raw summary').click();
@@ -1899,7 +1964,7 @@ test.describe('the panel', () => {
       expositions: [{ source: 1, text: expositionOf(3) }],
       type: 'expositions',
     });
-    await expect(page.locator('#metrics details.raw pre')).toContainText('"p0",type="request"} 3');
+    await expect(page.locator('#metrics details.raw pre')).toContainText('"1/p0"} 3');
     expect((await placeOf()).isOpen).toBe(false);
   });
 
