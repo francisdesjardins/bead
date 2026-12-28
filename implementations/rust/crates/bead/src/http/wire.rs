@@ -91,6 +91,10 @@ struct Gate {
     is_lost: bool,
     // the bytes of that piece until h2 takes them, let go as it is lost
     kept: Option<Bytes>,
+    // its last piece went, which carries its end, and what tells that its bytes wait: until that piece is
+    // written
+    is_ending: bool,
+    left: Option<Arc<AtomicU64>>,
     // what wakes its body, while hyper waits on it
     waker: Option<Waker>,
     // its answer under way, and what is told whether it was taken whole: as hyper lets its body go,
@@ -163,14 +167,24 @@ impl Buf for Through {
 
 impl Drop for Through {
     fn drop(&mut self) {
-        let (waker, kept) = {
+        // ! before its body is woken: that body's end says that its bytes wait again
+        drop(self.bytes.take());
+
+        let (waker, kept, left) = {
             let mut gate = locked(&self.stream.gate);
 
             gate.is_held = false;
-            (gate.waker.take(), gate.kept.take())
+
+            let left = gate.is_ending.then(|| gate.left.take()).flatten();
+
+            (gate.waker.take(), gate.kept.take(), left)
         };
 
         drop(kept);
+
+        if let Some(left) = left {
+            left.store(self.stream.flushes(), Ordering::SeqCst);
+        }
 
         if let Some(waker) = waker {
             waker.wake();
@@ -294,6 +308,21 @@ impl Flow {
         })
     }
 
+    // its end on its way through its gate, a piece of no octet: what it sent waits until h2 wrote it
+    fn ending(self: Arc<Self>) -> Result<Through, Cut> {
+        {
+            let mut gate = locked(&self.gate);
+
+            gate.is_ending = true;
+
+            if let Some(left) = &gate.left {
+                left.store(HELD, Ordering::SeqCst);
+            }
+        }
+
+        self.through(Bytes::new())
+    }
+
     // its socket's: its own, or its session's
     fn line(&self) -> &Self {
         self.session.as_deref().unwrap_or(self)
@@ -321,6 +350,9 @@ impl Flow {
     /// `bytes` on their way to its socket, and what tells whether they wait for it still.
     pub(crate) fn sending(self: &Arc<Self>, bytes: Bytes) -> (Bytes, Sending) {
         let left = Arc::new(AtomicU64::new(HELD));
+
+        locked(&self.gate).left = Some(Arc::clone(&left));
+
         let sending = Sending {
             flow: Arc::clone(self),
             left: Arc::clone(&left),
@@ -802,7 +834,13 @@ impl Body for AnswerBody {
                 ))
             }
             Poll::Ready(Some(Err(cut))) => Poll::Ready(Some(Err(cut))),
-            Poll::Ready(None) => Poll::Ready(None),
+            // ! its end goes as a piece too: the socket can take its last octet and not the frame that ends
+            // it, and its client then has no whole answer
+            Poll::Ready(None) => Poll::Ready(Some(
+                stream
+                    .ending()
+                    .map(|through| Frame::data(Handed::Through(through))),
+            )),
             Poll::Pending => match stream.awaits(context.waker()) {
                 Ok(()) => Poll::Pending,
                 Err(cut) => Poll::Ready(Some(Err(cut))),
@@ -811,10 +849,12 @@ impl Body for AnswerBody {
     }
 
     fn is_end_stream(&self) -> bool {
-        if let Some(stream) = &self.stream
-            && locked(&stream.gate).is_held
-        {
-            return false;
+        if let Some(stream) = &self.stream {
+            let gate = locked(&stream.gate);
+
+            if gate.is_held || gate.is_ending {
+                return gate.is_ending;
+            }
         }
 
         match &self.carried {
@@ -1234,9 +1274,8 @@ where
                 .ok()
         };
         let mut lingering: Option<Arc<dyn Timer>> = None;
-        // what its socket held as a stop first found nothing under way, which goes at its pace, as over
-        // HTTP/1.1
-        let mut held: Option<Vec<SendPace>> = None;
+        // the last answers of a stop that found some under way, which go at their pace once none is
+        let mut held: Option<Vec<SendPace>> = (!flow.is_answering()).then(Vec::new);
 
         connection.as_mut().graceful_shutdown();
 
@@ -1250,13 +1289,7 @@ where
             // as its client likes. Once nothing was under way, no head holds the linger back nor lets it
             // go: a client that leaves its GOAWAY's PING unanswered would hold its session for good
             if lingering.is_none() && (held.is_some() || !flow.is_answering()) {
-                let held = held.get_or_insert_with(|| {
-                    if flow.stop.is_cancelled() {
-                        flow.waiting()
-                    } else {
-                        Vec::new()
-                    }
-                });
+                let held = held.get_or_insert_with(|| flow.waiting());
 
                 if !held.iter().any(SendPace::is_waiting) {
                     lingering = linger();

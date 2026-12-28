@@ -312,13 +312,8 @@ fn keeps_the_session_of_a_late_answer_whose_body_hyper_let_go() {
         "held until h2 wrote them"
     );
     drop(piece);
-    assert!(
-        matches!(
-            Pin::new(&mut body).poll_frame(&mut context),
-            Poll::Ready(None)
-        ),
-        "whole"
-    );
+    assert_eq!(given_by(&mut body), Some(0), "its end, a piece of its own");
+    assert!(body.is_end_stream(), "whole");
     drop(body);
     stream.abort();
     assert!(!session.abort.is_cancelled(), "its session kept");
@@ -401,13 +396,8 @@ fn tells_an_answer_taken_whole_once_h2_wrote_it_while_its_blocked_socket_holds_i
 
     assert!(matches!(&piece, Poll::Ready(Some(Ok(_)))), "its bytes");
     drop(piece);
-    assert!(
-        matches!(
-            Pin::new(&mut body).poll_frame(&mut context),
-            Poll::Ready(None)
-        ),
-        "whole"
-    );
+    assert_eq!(given_by(&mut body), Some(0), "its end, a piece of its own");
+    assert!(body.is_end_stream(), "whole");
     drop(body);
     assert_eq!(
         (*locked(&taken), sending.is_waiting()),
@@ -625,11 +615,12 @@ async fn ends_a_stopped_http_2_session_2_seconds_past_its_last_loss_while_anothe
     patience(PATIENCE, driven).await.unwrap().ok();
 }
 
-// spec 15.12: over HTTP/2 as over HTTP/1.1, a stop lets the last answer of a socket go whole, at its pace
+// spec 15.12: over HTTP/2 an answer is whole with the frame that ends its stream, which hyper writes apart
+// once its last octet went: a client that stalls between the two, within its pace, still reads that end
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn writes_the_last_answer_of_an_http_2_session_whole_as_its_server_stops_a_client_that_stalls_within_its_pace()
+async fn writes_the_end_of_the_last_answer_of_a_stopped_http_2_session_whose_socket_took_its_last_octet_alone()
  {
-    let (client, socket) = tokio::io::duplex(64);
+    let (mut client, socket) = tokio::io::duplex(64);
     let flow = Arc::new(Flow::default());
     let told = Arc::clone(&flow);
     let watched = Watched {
@@ -638,16 +629,16 @@ async fn writes_the_last_answer_of_an_http_2_session_whole_as_its_server_stops_a
     };
     let platform: SharedClock = Arc::new(platform_clock().unwrap());
     let pacing = Arc::clone(&platform);
+    let answers = Arc::new(Notify::new());
+    let answering = Arc::clone(&answers);
     let options = WireOptions {
         runtime: runtime_of(None, "a test").unwrap(),
         platform,
         headers_timeout: PATIENCE,
         tls: None,
     };
-    let answering = Arc::new(Notify::new());
-    let told_to_answer = Arc::clone(&answering);
     let exchange = move |_request: Request<Incoming>, stream: &Arc<Flow>| -> Answered {
-        let (bytes, sending) = stream.sending(Bytes::from(vec![b'a'; 200]));
+        let (bytes, sending) = stream.sending(Bytes::from(vec![b'a'; 1_000]));
         let pace = SendPace::new(
             SendPaceHooks {
                 queue: None,
@@ -657,74 +648,106 @@ async fn writes_the_last_answer_of_an_http_2_session_whole_as_its_server_stops_a
             (
                 SendPaceOptions {
                     minimum_send_bytes_per_second: 240,
-                    send_grace_period: Duration::from_secs(5),
+                    send_grace_period: Duration::from_secs(8),
                 },
                 Arc::clone(&pacing),
             ),
         );
 
-        pace.hand(200);
+        pace.hand(1_000);
         stream.pace(pace);
 
         let answer = response_of(200, (&[], AnswerBody::whole(Some(bytes))));
-
-        let told_to_answer = Arc::clone(&told_to_answer);
+        let answering = Arc::clone(&answering);
 
         Box::pin(async move {
-            told_to_answer.notified().await;
+            answering.notified().await;
 
             Ok(answer)
         })
     };
     let ended = crate::testing::spawn(serve_http2((watched, flow), (options, exchange)));
-    let (session, connection) = h2::client::handshake(client).await.unwrap();
-    let mut connection = pin!(connection);
-    let request = ::http::Request::builder()
-        .uri(format!("https://{HOST}/"))
-        .body(())
-        .unwrap();
-    let (response, _sending) = session
-        .clone()
-        .ready()
-        .await
-        .unwrap()
-        .send_request(request, true)
-        .unwrap();
 
-    tokio::select! {
-        _gone = &mut connection => panic!("its session kept"),
-        () = until_counted(&told, (1, 0)) => {},
-    }
+    client.write_all(OPENING).await.unwrap();
+    client.write_all(&get_of(1)).await.unwrap();
+    until_counted(&told, (1, 0)).await;
+    told.stop();
 
-    // * its client reads nothing from here: its answer is let go by h2, and waits in its socket
-    answering.notify_one();
+    // * its client leaves 64 octets of its answer unread, what the pipe holds: its end waits alone
+    patience(PATIENCE, async {
+        loop {
+            let head = head_of(&mut client).await.unwrap();
+
+            if head.kind == 0 {
+                assert_eq!(head.length, 1_000, "its answer in one frame");
+                client.read_exact(&mut [0_u8; 936]).await.unwrap();
+
+                break;
+            }
+
+            // ! an answer given sooner has the GOAWAY behind its last octet, which hides that its end waits
+            if head.kind == 7 {
+                answers.notify_one();
+            }
+
+            client
+                .read_exact(&mut vec![0_u8; head.length])
+                .await
+                .unwrap();
+        }
+    })
+    .await
+    .unwrap();
     until_counted(&told, (1, 1)).await;
     rest(Duration::from_millis(50)).await;
+    assert!(told.is_blocked(), "its end still to be taken");
+    // its client stalls past the 2 s of its close and a second of a check, and within the 8 s its answer has
+    rest(Duration::from_secs(4)).await;
+    client.read_exact(&mut [0_u8; 64]).await.unwrap();
 
-    assert!(told.is_blocked(), "its answer still to be taken");
-    told.stop();
-    // its client stalls past the 2 s of its close, and within the 5 s its answer has
-    rest(Duration::from_secs(3)).await;
+    let is_whole = patience(PATIENCE, async {
+        while let Some(head) = head_of(&mut client).await {
+            if head.kind == 0 {
+                return head.is_last;
+            }
 
-    let read = async {
-        let mut body = response
-            .await
-            .map_err(|error| error.to_string())?
-            .into_body();
-        let mut length = 0_usize;
-
-        while let Some(data) = body.data().await {
-            length = length.saturating_add(data.map_err(|error| error.to_string())?.len());
+            client
+                .read_exact(&mut vec![0_u8; head.length])
+                .await
+                .unwrap();
         }
 
-        Ok::<usize, String>(length)
-    };
-    let (outcome, _ended) = patience(PATIENCE, async { tokio::join!(read, &mut connection) })
-        .await
-        .unwrap();
+        false
+    })
+    .await
+    .unwrap();
 
-    assert_eq!(outcome, Ok(200), "its answer whole");
+    assert!(is_whole, "its end read");
+    drop(client);
     patience(PATIENCE, ended).await.unwrap().unwrap();
+}
+
+// what the head of a frame says of it (RFC 9113 §4.1)
+struct FrameHead {
+    length: usize,
+    kind: u8,
+    // its END_STREAM flag, over a DATA frame
+    is_last: bool,
+}
+
+// the head of the next frame `client` reads, none once its session ended
+async fn head_of(client: &mut tokio::io::DuplexStream) -> Option<FrameHead> {
+    let mut head = [0_u8; 9];
+
+    client.read_exact(&mut head).await.ok()?;
+
+    let [high, middle, low, kind, flags, ..] = head;
+
+    Some(FrameHead {
+        length: usize::try_from(u32::from_be_bytes([0, high, middle, low])).unwrap(),
+        kind,
+        is_last: flags & 1 == 1,
+    })
 }
 
 // * h2 may hold the last of an answer before its socket was found full, and a pace runs up to a second
@@ -814,7 +837,75 @@ async fn ends_a_stopped_http_2_session_2_seconds_past_its_goaway_whatever_its_cl
     patience(PATIENCE, ended).await.unwrap().unwrap();
 }
 
-// spec 15.12: a stop waits for what its socket held then, never for what its client asks behind it
+// * its answers settled, a stop finds nothing under way: whatever their paces, the linger alone is left
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ends_a_stopped_http_2_session_in_2_seconds_whatever_answers_its_socket_alone_still_holds()
+{
+    let (client, socket) = tokio::io::duplex(64);
+    let flow = Arc::new(Flow::default());
+    let told = Arc::clone(&flow);
+    let watched = Watched {
+        socket,
+        flow: Arc::clone(&flow),
+    };
+    let platform: SharedClock = Arc::new(platform_clock().unwrap());
+    let pacing = Arc::clone(&platform);
+    let options = WireOptions {
+        runtime: runtime_of(None, "a test").unwrap(),
+        platform,
+        headers_timeout: PATIENCE,
+        tls: None,
+    };
+    let exchange = move |_request: Request<Incoming>, stream: &Arc<Flow>| -> Answered {
+        let (bytes, sending) = stream.sending(Bytes::from(vec![b'a'; 20]));
+        let pace = SendPace::new(
+            SendPaceHooks {
+                queue: None,
+                unsent: Box::new(move || u64::from(sending.is_waiting())),
+                late: Box::new(|| {}),
+            },
+            (
+                SendPaceOptions {
+                    minimum_send_bytes_per_second: 240,
+                    send_grace_period: Duration::from_secs(8),
+                },
+                Arc::clone(&pacing),
+            ),
+        );
+
+        pace.hand(20);
+        stream.pace(pace);
+
+        let answer = response_of(200, (&[], AnswerBody::whole(Some(bytes))));
+
+        Box::pin(async move { Ok(answer) })
+    };
+    let ended = crate::testing::spawn(serve_http2((watched, flow), (options, exchange)));
+    let (_unread, mut asking) = tokio::io::split(client);
+
+    asking.write_all(OPENING).await.unwrap();
+
+    for stream in (1_u32..80).step_by(2) {
+        asking.write_all(&get_of(stream)).await.unwrap();
+    }
+
+    until_counted(&told, (40, 40)).await;
+    assert!(!told.waiting().is_empty(), "its answers still to be taken");
+    told.stop();
+
+    let stopped = crate::testing::Instant::now();
+
+    patience(PATIENCE, ended).await.unwrap().unwrap();
+
+    let took = stopped.elapsed();
+
+    assert!(
+        took < Duration::from_millis(4_000),
+        "the 2 s of its close, a second of a check, and a margin: {took:?}"
+    );
+}
+
+// spec 15.12: a stop waits for the answers it found under way, never for what its client asks behind them
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ends_a_stopped_http_2_session_past_what_it_held_whatever_its_client_asks_and_leaves_unread()
  {
@@ -833,6 +924,8 @@ async fn ends_a_stopped_http_2_session_past_what_it_held_whatever_its_client_ask
         headers_timeout: PATIENCE,
         tls: None,
     };
+    let answers = Arc::new(Notify::new());
+    let answering = Arc::clone(&answers);
     let exchange = move |_request: Request<Incoming>, stream: &Arc<Flow>| -> Answered {
         let (bytes, sending) = stream.sending(Bytes::from(vec![b'a'; 200]));
         let pace = SendPace::new(
@@ -854,18 +947,28 @@ async fn ends_a_stopped_http_2_session_past_what_it_held_whatever_its_client_ask
         stream.pace(pace);
 
         let answer = response_of(200, (&[], AnswerBody::whole(Some(bytes))));
+        let answering = Arc::clone(&answering);
 
-        Box::pin(async move { Ok(answer) })
+        // held until the stop, and none past it
+        Box::pin(async move {
+            answering.notified().await;
+            answering.notify_one();
+
+            Ok(answer)
+        })
     };
     let ended = crate::testing::spawn(serve_http2((watched, flow), (options, exchange)));
     let (_unread, mut asking) = tokio::io::split(client);
 
     asking.write_all(OPENING).await.unwrap();
     asking.write_all(&get_of(1)).await.unwrap();
-    until_counted(&told, (1, 1)).await;
+    until_counted(&told, (1, 0)).await;
     told.stop();
 
     let stopped = crate::testing::Instant::now();
+
+    answers.notify_one();
+    until_counted(&told, (1, 1)).await;
 
     // a GET each second, whose answer has 3 s
     for stream in (3_u32..).step_by(2) {

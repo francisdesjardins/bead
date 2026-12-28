@@ -79,6 +79,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the Rust side, an answer late at an HTTP/2 window of exactly 0, a gateway's among them, no longer
   closes its session, with every other client on it. Its bytes are let go at its deadline, a gateway's
   place and Bead connection with them, and its stream is reset once its window opens.
+- On the Rust side, a server that stops gives 2 seconds to an answer its HTTP/2 socket holds and no pace does,
+  at a `minimumSendBytesPerSecond` of 0 or with no body, as over HTTP/1.1. One under way at the stop was
+  waited for with no bound.
 
 ### Fixed
 
@@ -97,10 +100,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the Rust side, a gateway's response dropped past `maximumUnsentBytes` at an HTTP/2 window of
   exactly 0 gives back its place and its Bead connection. A gateway that stops ends the HTTP/2 session or
   the HTTP/1.1 connection of a response it still writes and its client leaves unread. Each was held until
-  the client went. A response given whole goes on until its client took it, or until its deadline.
-- On the Rust side, a server that stops lets the last answer an HTTP/2 session's socket still holds go
-  whole, at its pace, as it does over HTTP/1.1. The session closed 2 seconds after the stop, and what its
-  socket had not taken by then was lost.
+  the client went. A response given whole goes on as an answer of the HTTP transport does.
+- On the Rust side, a server that stops with an answer under way over HTTP/2 closes its session 2 seconds
+  after its last answers went or were lost at their deadlines. A client that answered no PING could hold
+  that session for good.
 - On the TypeScript side, an HTTP/2 session in clear, a gateway's among them, whose client reads
   nothing more ends as one under TLS does. Its socket stayed open until its client went.
 
