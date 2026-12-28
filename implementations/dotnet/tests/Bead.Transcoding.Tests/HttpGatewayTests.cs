@@ -3382,6 +3382,46 @@ public sealed class HttpGatewayTests
         }
     }
 
+    // spec 15.12
+    [Fact]
+    public async Task Gives_a_head_begun_behind_the_answer_to_a_call_with_a_body_its_headers_timeout_at_its_own_listener()
+    {
+        var started = await Started((options) =>
+        {
+            return options with
+            {
+                HeadersTimeout = TimeSpan.FromSeconds(6),
+                KeepAliveTimeout = TimeSpan.FromSeconds(1),
+                Timeout = TimeSpan.FromSeconds(1),
+            };
+        });
+
+        try
+        {
+            using var socket = await Opened(started.Port, Encoding.ASCII.GetBytes($"POST /api/Transcoding/hang HTTP/1.1\r\nhost: 127.0.0.1:{started.Port}\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{{}}"));
+            var reader = new Exchanges.Reader(socket);
+
+            await Until(() =>
+            {
+                return started.Service.Hanging == 1;
+            });
+            await socket.SendAsync("GET /v1/books/2 HTTP"u8.ToArray(), Cancelled);
+            var ended = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+
+            await reader.ReadBody(ended).WaitAsync(Patience, Cancelled);
+            var answered = Stopwatch.StartNew();
+            var late = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+
+            Assert.Equal((504, 408), (ended.Status, late.Status));
+            // past its keep-alive timeout, 15.12's 2 seconds, a platform's check and a second more
+            Assert.True(answered.Elapsed > TimeSpan.FromSeconds(5), $"{answered.Elapsed}: its keep-alive timeout's");
+        }
+        finally
+        {
+            await Stopped(started);
+        }
+    }
+
     // spec 15.12; transcoding 10.1: the row "A signed `Content-Length`" of docs/support.md
     [Fact]
     public async Task Serves_a_body_under_a_signed_Content_Length_plus_2_as_Kestrel_does()

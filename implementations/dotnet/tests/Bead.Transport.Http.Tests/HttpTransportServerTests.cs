@@ -2912,6 +2912,29 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.True(answered.Elapsed > TimeSpan.FromMilliseconds(2500), $"{answered.Elapsed}: its keep-alive timeout's");
     }
 
+    // spec 15.12
+    [Fact]
+    public async Task Gives_a_head_begun_behind_the_answer_to_a_request_with_a_body_its_headers_timeout()
+    {
+        await Start(new HttpTransportServerOptions { HeadersTimeout = TimeSpan.FromSeconds(6), KeepAliveTimeout = IdleBound });
+        var (connectionToken, connectionHandle) = await Connect();
+        using var wire = await Wire.Open(_port);
+        var asked = EnvelopeOf(EnvelopeKind.Request, 1);
+
+        await wire.Write([.. Encoding.ASCII.GetBytes(PostHead(connectionToken, $"Content-Length: {asked.Length}")), .. asked]);
+        await Until(() => { return _messages.Count == 1; });
+        await wire.Write(ConnectHead[..20]);
+        await Task.Delay(TimeSpan.FromMilliseconds(300), Cancelled);
+        await _server.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Result, 1), false), connectionHandle).WaitAsync(Patience, Cancelled);
+        var (given, _) = await wire.Read();
+        var answered = Stopwatch.StartNew();
+        var (late, _) = await wire.Read();
+
+        Assert.Equal((200, 408), (given.Status, late.Status));
+        // past its keep-alive timeout, 15.12's 2 seconds, a platform's check and a second more
+        Assert.True(answered.Elapsed > TimeSpan.FromSeconds(5), $"{answered.Elapsed}: its keep-alive timeout's");
+    }
+
     // spec 15.12, RFC 9112 §2.2: an empty line before a request line begins no head
     [Fact]
     public async Task Closes_a_kept_alive_socket_that_sends_empty_lines_alone_without_another_response()
