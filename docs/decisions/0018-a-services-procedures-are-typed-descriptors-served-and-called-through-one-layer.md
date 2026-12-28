@@ -1192,11 +1192,15 @@ fault meets alone, in the order the service gives them, its commands first.
   resolver given to it is refused, `late is given to a service whose offer was refused`, its commands
   are refused as before an offer, and its notifiers send nothing. An application that has a way on
   builds another service, over what it changed.
-- A resolver given while the offer is under way joins it when the offer's own thread gives it. Given by
-  another thread it waits for the offer's end, then registers alone or is refused.
+- A resolver given while the offer is under way joins it, whichever thread gives it. One given as the
+  batch is taken waits for its end, then registers alone or is refused.
+- What the offer asks of its server is read before the batch, with no lock held, its admission of a
+  session only for a service that asks for one. A server an application writes may give a resolver
+  there, or wait on a thread that does. It may offer another service, whose offer is its own: taken,
+  it stands whatever becomes of the first.
 - The batch is the package's own: `IRouterLike` has no member for it. A service manager over a router
   an application writes registers one procedure at a time, so an offer refused there leaves those
-  before the one at fault.
+  before the one at fault. The C# side calls such a router with no lock of the service held.
 
 What an application registers in several calls is taken one call at a time: a set given to `on` after
 the offer, and a client side as it is built. One refused in the middle leaves those before it, as the
@@ -1525,11 +1529,12 @@ as "asked for otherwise" is. The same window, or none twice, gives the same noti
 payloads`, whichever of the three differs: the notification's, its request's or its result's. The C#
 side compares the three value types and the Rust side the three codecs' types. A TypeScript type is
 gone at run time, so there each codec Bead makes carries what it reads: `json`, `text`, `raw`, or its
-protobuf message's schema. Two copies of a generated file over one message ask for the same
-notification, and two messages do not. The mark is kept by the codec's functions, since a serializer
-is given those and never the codec, and `IPayloadCodec` gains no member. A codec an application wrote
-carries none, so it is compared with nothing: a component that writes its serializer in place and asks
-twice gets its notification, a row of the [matrix](../support.md).
+protobuf message's full name. One message asked for again gives the same notification, however many
+times its module is loaded, and two messages do not. JSON is one payload there, whatever its type:
+the two other sides tell two JSON types apart. The mark is kept by the codec's functions, since a
+serializer is given those and never the codec, and `IPayloadCodec` gains no member. A codec an
+application wrote carries none, so it is compared with nothing: a component that writes its
+serializer in place and asks twice gets its notification, a row of the [matrix](../support.md).
 
 **The C# side has a server's interface, `IClient` and `IClient<TTransport>`.**
 
@@ -2131,3 +2136,28 @@ registry and the relay of the three sides, with `payloads.ts` and `proto/codec.t
 `builder/test/consumer/use-wiring.ts` and its type test; `docs/support.md`, `tools/check-citations.mjs`,
 spec 14.1, 15.15, 16.6 and 16.10, `spec/debugging.md` 7, and the records 0018, 0044, 0047, 0058 and
 0063, at `99adfb593`; dissent by Opus 5.6 (`claude-opus-5-6`) at xhigh effort.
+
+### On an offer made within another, and a protobuf message loaded twice
+
+The code of the change above met one dissenter
+([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)) at xhigh effort, whose probes made an
+offer within another, gave resolvers from other threads and loaded one message twice. Each claim was
+played before its answer. Its objections, each with its answer:
+
+| Objection                                                                                                                                                 | Answer                                                                                                                                                                                                                                                                                                                                                                |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T1. On C#, a service offered within another's offer loses both: each offer returns as taken, and no resolver answers                                      | Accepted. Verified: five resolvers of five answered `SERVICE_UNKNOWN`. What an offer asks of its server is read before the batch, so nothing of the application's runs in one and none is made within another. One test plays it on every side                                                                                                                        |
+| T2. On C# and TypeScript, a service told as taken is withdrawn when the offer around it is refused                                                        | Accepted. Verified, its names gone from a registry two servers share. The TypeScript side reads its server before the batch too, and a run of its journal within another keeps its own additions. A `services` an application writes still runs within the batch there: a name that both offers declare to one registry stays the first one's, and goes with it       |
+| T3. On C#, an offer holds three locks over the application's code, so one that waits on another thread's `On` never ends                                  | Accepted, and revises round 1 (A6): a resolver given while the offer is under way joins it, whichever thread gives it, and only one given as the batch is taken waits. Verified: `On` had not returned after 3 seconds. The same wait was found in a router written by hand, which the C# side called under the service's lock, and it is gone from there as well     |
+| T4. On Rust, a resolver refused after the offer drops its codec under the service's lock, and a codec that asks its service as it drops blocks its thread | Accepted. Verified: `on` had not returned after 10 seconds. The notifier outlives the lock, as the batch does                                                                                                                                                                                                                                                         |
+| T5. On TypeScript, one protobuf message loaded twice is refused as two payloads                                                                           | Accepted, and revises round 1 (B1): the mark is the message's full name. protobuf-es holds two schemas of one name for one message (`isMessage`), where a message generated twice is two types on C# and Rust, whose notification is typed by them and cannot be handed out as another's. The difference is the platform's, in the row of the [matrix](../support.md) |
+| T6. A facade's `sessions` breaks a program that reads the member, and the CHANGELOG lists it as added                                                     | Accepted. Verified by compiling: a facade of the application's own that hands the member on stops compiling. The union stays, and the CHANGELOG has a **Breaking** line that says how to tell the two apart                                                                                                                                                           |
+| T7. `surface.txt` names the type of a facade's `sessions` and no longer says what it is                                                                   | Accepted. Verified: a break of the member passed the surface check. The union is written in the member, and the same break now fails                                                                                                                                                                                                                                  |
+| T8. On C#, each resolver registered alone copies the whole table                                                                                          | Accepted. Verified: 20,000 of them took 7.6 seconds or more and 5.9 GiB, and take 71 ms and 12 MiB. Only a batch replaces the table                                                                                                                                                                                                                                   |
+| T9. The record says of every message what holds for protobuf alone                                                                                        | Accepted. JSON is one payload on the TypeScript side, whatever its type. This record, the matrix and the CHANGELOG say so                                                                                                                                                                                                                                             |
+| T10. On C#, a service whose offer was refused is told it is offered already                                                                               | Accepted. The three sides say `a service is offered on one server, once`                                                                                                                                                                                                                                                                                              |
+
+Judged: the service, the service manager, the router's core and the metrics' registry of the three
+sides, with `journal.ts`, `payloads.ts`, `proto/codec.ts`, `server-types.ts`, the three facades and
+`surface.txt` on the TypeScript side; this record, `docs/support.md` and `CHANGELOG.md`, at
+`7f328c756`; dissent by Opus 5.6 (`claude-opus-5-6`) at xhigh effort.

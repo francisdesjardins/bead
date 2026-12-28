@@ -163,8 +163,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** on the TypeScript side, a notification asked for again with another payload is refused,
   as `1/8 is already a notification of other payloads`: its own payload, its request's or its result's,
   read by the codecs Bead makes. The first one's codecs were used, and nothing said so. A codec you
-  wrote yourself is compared with nothing. The C# side compares the result's type as well, and says it
-  by the same words.
+  wrote yourself is compared with nothing. A protobuf message is told by its full name, and JSON is
+  one payload whatever its type. The C# side compares the result's type as well, and says it by the
+  same words.
+- **Breaking:** on the TypeScript side, a facade's `sessions` is a function or an object of defaults.
+  A program that gives one compiles as it did. One that reads the member of
+  `IWebSocketServerOptions`, `IHTTPServerOptions` or `IWorkerServerOptions` tells the two apart
+  first, by `typeof sessions === 'function'`.
 - `beadc check` warns with `ADMISSION_RULE_LEFT_OUT` when an admission adds a rule and leaves one
   out from the admission it replaces.
 - An OpenAPI operation with a hook lists its 403 response. The credential is required when its
