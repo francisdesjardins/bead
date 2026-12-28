@@ -111,6 +111,9 @@ public sealed class MetricsRegistry
     private readonly Dictionary<ProcedureAddress, HearingSeries> _hearing = [];
     private readonly Dictionary<(ProcedureAddress Address, bool IsServer), DroppedSeries> _dropped = [];
 
+    // what takes back each addition of the declarations under way together, none otherwise
+    private List<Action>? _withdrawing;
+
     /// <summary>
     /// A registry, with its options: a ceiling outside 1 to 2,147,483,647 is an
     /// <see cref="ArgumentException"/> (debugging 7.4).
@@ -238,12 +241,31 @@ public sealed class MetricsRegistry
             }
         }
 
-        _names[address] = name;
+        if (_names.TryAdd(address, name))
+        {
+            Added(() =>
+            {
+                _names.Remove(address);
+            });
+        }
 
         foreach (var (addresses, _) in groups)
         {
-            addresses.Add(address);
+            if (addresses.Add(address))
+            {
+                Added(() =>
+                {
+                    addresses.Remove(address);
+                });
+            }
         }
+    }
+
+    // an addition, and what takes it back should the declarations it is among be refused; under the
+    // lock
+    private void Added(Action withdraw)
+    {
+        _withdrawing?.Add(withdraw);
     }
 
     // a procedure's subscriptions dropped, made at 0 under none and every code, once, whichever end
@@ -254,6 +276,10 @@ public sealed class MetricsRegistry
         {
             dropped = new DroppedSeries(LabelsOf(address), isServer);
             _dropped[(address, isServer)] = dropped;
+            Added(() =>
+            {
+                _dropped.Remove((address, isServer));
+            });
         }
 
         return dropped;
@@ -497,9 +523,48 @@ public sealed class MetricsRegistry
 
             series = new CallSeries(table, LabelsOf(call.Address));
             _calls[call] = series;
+            Added(() =>
+            {
+                _calls.Remove(call);
+            });
         }
 
         return series;
+    }
+
+    /// <summary>
+    /// Runs <paramref name="declare"/>, whose declarations this thread makes are kept together: one
+    /// that throws leaves no name, no place under the ceiling and no series of any of them.
+    /// </summary>
+    internal void Together(Action declare)
+    {
+        // * held to the end, so that no other declaration is judged by one that is taken back
+        lock (_gate)
+        {
+            var around = _withdrawing;
+            List<Action> withdrawing = [];
+
+            _withdrawing = withdrawing;
+
+            try
+            {
+                declare();
+                around?.AddRange(withdrawing);
+            }
+            catch
+            {
+                for (var index = withdrawing.Count - 1; index >= 0; index -= 1)
+                {
+                    withdrawing[index]();
+                }
+
+                throw;
+            }
+            finally
+            {
+                _withdrawing = around;
+            }
+        }
     }
 
     /// <summary>
@@ -529,6 +594,10 @@ public sealed class MetricsRegistry
             {
                 notifying = new NotifyingSeries(LabelsOf(address), dropped);
                 _notifying[address] = notifying;
+                Added(() =>
+                {
+                    _notifying.Remove(address);
+                });
             }
 
             return new ResolverSeries(calls, notifying);
@@ -566,6 +635,10 @@ public sealed class MetricsRegistry
             {
                 hearing = new HearingSeries(LabelsOf(address), dropped);
                 _hearing[address] = hearing;
+                Added(() =>
+                {
+                    _hearing.Remove(address);
+                });
             }
 
             return hearing;

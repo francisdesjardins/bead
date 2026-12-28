@@ -843,6 +843,53 @@ public sealed partial class ServiceManagerTests
     }
 
     [Fact]
+    public void Refuses_a_notification_asked_for_again_with_another_payload_its_request_s_its_result_s_or_its_own_and_gives_the_same_at_the_same()
+    {
+        var manager = new ServiceManager(new RecordingRouter(RouterSide.Client));
+        var json = PayloadCodecs.Json;
+        var text = PayloadCodecs.Text;
+
+        INotification<TRequest, TNotification> Ask<TRequest, TResponse, TNotification>(
+            IPayloadCodec<TRequest> request,
+            (IPayloadCodec<TResponse> Result, IPayloadCodec<TNotification> Notification) heard)
+        {
+            return manager.GetNotification(Echo, new NotificationDependencies<TRequest, TResponse, TNotification>
+            {
+                Serializer = new ClientNotificationCodecs<TRequest, TResponse, TNotification>(new ProcedureBindings<TRequest, TResponse, TNotification>
+                {
+                    Admission = AdmissionRule.None,
+                    Notification = heard.Notification,
+                    Request = request,
+                    Result = heard.Result,
+                }, null),
+            });
+        }
+
+        var known = Ask(json, (json, json));
+
+        foreach (var other in new Action[]
+        {
+            () =>
+            {
+                Ask(json, (json, text));
+            },
+            () =>
+            {
+                Ask(text, (json, json));
+            },
+            () =>
+            {
+                Ask(json, (text, json));
+            },
+        })
+        {
+            Assert.Equal("2/1 is already a notification of other payloads", Assert.Throws<InvalidOperationException>(other).Message);
+        }
+
+        Assert.Same(known, Ask(json, (json, json)));
+    }
+
+    [Fact]
     public async Task A_registration_under_way_when_its_notification_is_dropped_fails_with_a_disconnect_exception()
     {
         var router = new RecordingRouter(RouterSide.Client);

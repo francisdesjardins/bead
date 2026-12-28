@@ -110,11 +110,16 @@ public sealed class ServiceServer<TService>
     // what registers each resolver given, kept until the service is offered, and run at once after
     private readonly Dictionary<ProcedureAddress, Action<IBeadServer>> _resolvers = [];
 
+    // those its offer is still to register, while it is under way: a resolver given meanwhile, by
+    // what the offer calls, joins them
+    private readonly Queue<Action<IBeadServer>> _joining = [];
+
     // what the service holds once offered: its server, each hook's admission, each command's
     // requester, and the resolver of each procedure that notifies
     private readonly Dictionary<string, BeforeRequest> _admissions = new(StringComparer.Ordinal);
     private readonly Dictionary<ProcedureAddress, object> _commands = [];
     private readonly Dictionary<ProcedureAddress, object> _notifiers = [];
+    private Offering _offering = Offering.Awaited;
     private IBeadServer? _server;
 
     /// <summary>
@@ -165,7 +170,8 @@ public sealed class ServiceServer<TService>
 
     /// <summary>
     /// Registers the resolver of a request, before or after <see cref="Offer"/>: a procedure the
-    /// service lacks, or one given its resolver already, is an <see cref="ArgumentException"/>.
+    /// service lacks, or one given its resolver already, is an <see cref="ArgumentException"/>, and
+    /// one given to a service whose offer was refused, an <see cref="InvalidOperationException"/>.
     /// </summary>
     public void On<TRequest, TResult, TFailure>(
         RequestProcedure<TService, TRequest, TResult, TFailure> procedure,
@@ -225,48 +231,76 @@ public sealed class ServiceServer<TService>
                     return callback(request, new ServiceNotificationResponse<TResult, TFailure>(response));
                 });
 
-            lock (_gate)
-            {
-                _notifiers[procedure.Procedure.Address] = resolver;
-            }
+            _notifiers[procedure.Procedure.Address] = resolver;
         });
     }
 
     /// <summary>
     /// Offers the service on <paramref name="server"/>: each hook's admission made, each command's
-    /// requester made, and every resolver registered, now and as each is given. A second offer is an
+    /// requester made, and every resolver registered, now and as each is given. One its server
+    /// refuses, for one procedure, registers none of them there and declares none to its registry; its
+    /// service is then offered nowhere, and takes no other resolver. A second offer is an
     /// <see cref="InvalidOperationException"/>.
     /// </summary>
     public void Offer(IBeadServer server)
     {
         ArgumentNullException.ThrowIfNull(server);
 
-        List<Action<IBeadServer>> registering;
-
+        // ! held to the end: a resolver another thread gives meanwhile is registered by the offer or
+        // after it, never passed over by both
         lock (_gate)
         {
-            if (_server is not null)
+            if (_offering != Offering.Awaited)
             {
                 throw new InvalidOperationException("this service's server side is offered already");
             }
 
+            _offering = Offering.Underway;
+
+            try
+            {
+                server.Services.Manager.Together(() =>
+                {
+                    RegisterAll(server);
+                });
+            }
+            catch
+            {
+                _offering = Offering.Refused;
+                _joining.Clear();
+                _admissions.Clear();
+                _commands.Clear();
+                _notifiers.Clear();
+
+                throw;
+            }
+
+            _offering = Offering.Offered;
             _server = server;
+        }
+    }
 
-            // * each hook's admission built once, its refusal the router's own ACCESS_DENIED
-            foreach (var (name, hook) in _hooks)
-            {
-                _admissions[name] = new BeforeRequest(hook.Admits, Failure.OfProtocol(ProtocolCode.AccessDenied, hook.Detail)) { Hook = name };
-            }
-
-            foreach (var procedure in _procedures.Values.Where(ServiceLayer.IsCommand))
-            {
-                _commands[procedure.Procedure.Address] = ((IDescribedProcedure)procedure).RequesterOn(server.Services.Manager, _judging);
-            }
-
-            registering = [.. _resolvers.Values];
+    // makes what the service holds once offered, and registers every resolver given, those given
+    // meanwhile among them
+    private void RegisterAll(IBeadServer server)
+    {
+        // * each hook's admission built once, its refusal the router's own ACCESS_DENIED
+        foreach (var (name, hook) in _hooks)
+        {
+            _admissions[name] = new BeforeRequest(hook.Admits, Failure.OfProtocol(ProtocolCode.AccessDenied, hook.Detail)) { Hook = name };
         }
 
-        foreach (var register in registering)
+        foreach (var register in _resolvers.Values)
+        {
+            _joining.Enqueue(register);
+        }
+
+        foreach (var procedure in _procedures.Values.Where(ServiceLayer.IsCommand))
+        {
+            _commands[procedure.Procedure.Address] = ((IDescribedProcedure)procedure).RequesterOn(server.Services.Manager, _judging);
+        }
+
+        while (_joining.TryDequeue(out var register))
         {
             register(server);
         }
@@ -350,38 +384,46 @@ public sealed class ServiceServer<TService>
         }
     }
 
-    // a resolver given: kept, and registered at once once the service is offered; a second for its
-    // procedure refused, as the router refuses one
+    // a resolver given: kept, and registered at once once the service is offered; one given to a
+    // service whose offer was refused, and a second for its procedure, refused
     private void Register(IServiceProcedure<TService> procedure, Action<IBeadServer> register)
     {
         ServiceLayer.CheckKnown(_procedures, procedure);
 
-        IBeadServer? server;
-
         lock (_gate)
         {
+            if (_offering == Offering.Refused)
+            {
+                throw new InvalidOperationException($"{procedure.Procedure.ProcedureName} is given to a service whose offer was refused");
+            }
+
             if (_resolvers.ContainsKey(procedure.Procedure.Address))
             {
                 throw new ArgumentException($"{procedure.Procedure.ProcedureName} is already a registered resolver", nameof(procedure));
             }
 
-            server = _server;
-
-            if (server is null)
+            // registered first, so one the router refuses is not kept
+            if (_server is { } server)
             {
-                _resolvers[procedure.Procedure.Address] = register;
+                register(server);
+            }
 
-                return;
+            _resolvers[procedure.Procedure.Address] = register;
+
+            if (_offering == Offering.Underway)
+            {
+                _joining.Enqueue(register);
             }
         }
+    }
 
-        // registered first, so one the router refuses is not kept
-        register(server);
-
-        lock (_gate)
-        {
-            _resolvers[procedure.Procedure.Address] = register;
-        }
+    // where a service's one offer is: awaited, under way, taken whole by its server, or refused
+    private enum Offering
+    {
+        Awaited,
+        Underway,
+        Offered,
+        Refused,
     }
 
     // the admission of a rule on the server it is offered on: none for every call, the server's own

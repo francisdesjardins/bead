@@ -858,10 +858,17 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
             // the router holds one notification per procedure, so a second one would never be triggered
             if (_notifications.TryGetValue(procedure.Address, out var known))
             {
-                if (known.Procedure != procedure || known.Notification is not INotification<TRequest, TNotification> same)
+                if (known.Procedure != procedure)
                 {
                     throw new InvalidOperationException(
                         string.Create(CultureInfo.InvariantCulture, $"{procedure.ServiceId}/{procedure.ProcedureId} is already a notification, asked for otherwise"));
+                }
+
+                // its three payloads, its answer's among them, which its interface does not name
+                if (known.Notification is not Notification<TRequest, TResponse, TNotification> same)
+                {
+                    throw new InvalidOperationException(
+                        string.Create(CultureInfo.InvariantCulture, $"{procedure.ServiceId}/{procedure.ProcedureId} is already a notification of other payloads"));
                 }
 
                 // ! a window is the subscription's, unpaced and paced two of them: a second caller's
@@ -1030,6 +1037,23 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
 
             return resolver;
         };
+    }
+
+    /// <summary>
+    /// Runs <paramref name="register"/>, whose resolvers and requesters its router keeps together,
+    /// all or none. A router written by hand, which registers one at a time, keeps those before the
+    /// one it refuses.
+    /// </summary>
+    internal void Together(Action register)
+    {
+        if (_router is RouterServer router)
+        {
+            router.Together(register);
+        }
+        else
+        {
+            register();
+        }
     }
 
     // tells Debug's listeners one step of a call, what one throws reported with the call's connection
