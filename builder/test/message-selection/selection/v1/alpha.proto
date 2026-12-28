@@ -1,0 +1,51 @@
+syntax = "proto3";
+
+package selection.v1;
+
+import "bead/options.proto";
+import "google/api/annotations.proto";
+import "selection/v1/shared.proto";
+
+option (bead.file) = {
+  admission: {
+    none: {}
+  }
+};
+
+// Reads and watches records.
+service AlphaService {
+  option (bead.service) = {
+    id: 1
+    revision: 1
+  };
+
+  // Reads a record.
+  rpc ReadRecord(ReadRecordRequest) returns (Record) {
+    option (bead.procedure) = {
+      id: 1
+      admission: {hook: "reader"}
+    };
+    option (google.api.http) = {
+      post: "/selection/record"
+      body: "*"
+    };
+  }
+
+  // Reports changes to the record.
+  rpc Watch(WatchRequest) returns (Record) {
+    option (bead.procedure) = {
+      id: 2
+      notifies: {message: "Update"}
+    };
+  }
+}
+
+// The record to read.
+message ReadRecordRequest {
+  Record record = 1;
+}
+
+// The record to watch.
+message WatchRequest {
+  string name = 1;
+}

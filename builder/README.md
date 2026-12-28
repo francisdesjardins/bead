@@ -165,7 +165,11 @@ names. Messages that another run of the same generator wrote there carry the sam
 too, so give each output a folder of its own. `init` sets `clean`.
 
 Without `clean`, `generate` removes nothing. It names each leftover file that carries beadc's header, and
-`generate --check` fails on it.
+`generate --check` fails on it. It names no leftover message file, whose header is the message generator's
+and which may be yours. A selection that narrows can leave one that imports a type the files beside it no
+longer declare. A TypeScript build that takes it in fails, and so does a C# one where a message uses that
+type. Where only an rpc of its `.proto` does, the C# build passes and the file's descriptor throws when it
+is read. Take the file out, or set `clean`.
 
 ### Where beadc works
 
@@ -556,10 +560,34 @@ Each file opens with beadc's version, the source and a line that says not to edi
 version of the runtime's contract it needs, such as `GENERATED_CODE_SUPPORTS_VERSION_11`, or 13 in a file
 with an admission of several rules, so a library that lacks that version fails the build.
 
-With `messages: generate`, beadc also writes the protobuf messages, with the generator each language's
-developers already use. With `messages: external`, your own build writes them and the generated code imports
-them. The messages beadc writes carry neither protovalidate's options nor `google.api.http`, unless the
-output sets `keepValidateOptions` or `keepHttpOptions`.
+With `messages: generate`, beadc writes the protobuf messages with each language's generator. An
+output's messages follow the procedures it names. When each side it writes, `server`, `client` or
+`gateway`, names its `procedures`, the output gets the types of their requests, responses,
+notifications and commands, and the messages and enums those types refer to, across files. It also
+gets each message that encloses one of them, with its fields, and the extensions the contract
+declares of them, even in a file nothing imports. An output whose sides all name `[]` gets no message. A
+transport's selection limits what it serves. The server gets the messages of every procedure it
+serves.
+
+An output gets the contract's whole message files, and the files they import, in the two cases below.
+
+- One of its sides names no `procedures`, as `client: {}` or `gateway: {}`, or it names neither
+  `server` nor `client`. An extension declared in a file nothing imports is not among its messages.
+- Its procedures reach a protobuf `Any`. The payload gives its `@type` at run time and can name
+  any message of the contract. The output keeps the extensions of the messages its procedures reach,
+  as a narrowed one does. An `Any` in the message of a custom option set on what they reach
+  counts too, since Buf keeps that message.
+
+A service or a procedure added to the contract therefore takes no message out of an output. If your
+code uses a message that none of an output's procedures reach, leave `procedures` out of one of its
+sides, or write the messages yourself with `messages: external`.
+
+Each output has its own descriptors. If an application needs one registry shared by several
+outputs, it can supply one set of message definitions through `messages: external`.
+
+With `messages: external`, your own build chooses and writes the messages, and the generated code
+imports them. The messages beadc writes carry neither protovalidate's options nor
+`google.api.http`, unless the output sets `keepValidateOptions` or `keepHttpOptions`.
 [Messages your own build writes](#messages-your-own-build-writes) gives each language's setup.
 
 Writing the C# messages needs protoc, and writing the Rust ones protoc-gen-buffa, at the versions

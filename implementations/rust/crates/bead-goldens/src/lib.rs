@@ -18,6 +18,12 @@ pub mod keywords;
 #[path = "../../../../../builder/test/golden/rust/messages/mod.rs"]
 pub mod messages;
 
+#[path = "../../../../../builder/test/golden/rust/selected-procedure/mod.rs"]
+pub mod selected_procedure;
+
+#[path = "../../../../../builder/test/golden/rust/selected-service/mod.rs"]
+pub mod selected_service;
+
 #[path = "../../../../../builder/test/golden/rust/subsets/mod.rs"]
 pub mod subsets;
 
@@ -32,3 +38,22 @@ pub mod wiring;
 
 #[path = "../../../../../builder/test/golden/rust/keyword-wiring/mod.rs"]
 pub mod keyword_wiring;
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::{selected_procedure, selected_service};
+
+    #[test]
+    fn each_output_loads_its_own_definitions_of_the_shared_message() {
+        let procedure = selected_procedure::messages::selection::v1::descriptor_pool();
+        let service = selected_service::messages::selection::v1::descriptor_pool();
+
+        assert!(!Arc::ptr_eq(procedure, service));
+        assert!(procedure.message_by_name("selection.v1.Record").is_some());
+        assert!(service.message_by_name("selection.v1.Record").is_some());
+        assert!(procedure.message_by_name("selection.v1.Update").is_none());
+        assert!(service.message_by_name("selection.v1.Update").is_some());
+    }
+}

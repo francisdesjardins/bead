@@ -17,8 +17,19 @@ import type { IBlueprint } from './model/blueprint.ts';
 
 // constants
 
-// protobuf's well-known types, which each language's own library holds and no generator writes
-const WELL_KNOWN = 'google/protobuf/';
+/** Protobuf's well-known types, which each language's runtime supplies. */
+export const WELL_KNOWN = 'google/protobuf/';
+
+// types
+
+/** Which descriptors a message generator writes and which options it keeps. */
+export interface IMessageGeneration {
+  readonly blueprint: IBlueprint;
+  /** The files to start at, where the output's sides all name their procedures. */
+  readonly messageFiles?: ReadonlySet<string>;
+  readonly keepValidateOptions?: boolean;
+  readonly keepHttpOptions?: boolean;
+}
 
 // helpers
 
@@ -33,6 +44,13 @@ const messageFieldsOf = (message: DescriptorProto): FieldDescriptorProto[] => {
 };
 
 // definition
+
+/** The files declaring the messages a blueprint binds. */
+export const messageRootsOf = (blueprint: IBlueprint): readonly string[] => {
+  return (blueprint.proto?.messages ?? []).map(({ file }) => {
+    return file;
+  });
+};
 
 /** Every field and extension `file` declares, its messages' at any depth among them. */
 export const fieldsOf = (file: FileDescriptorProto): FieldDescriptorProto[] => {
@@ -77,12 +95,12 @@ export const dropImport = (file: FileDescriptorProto, imported: number): void =>
 };
 
 /**
- * The files the messages `blueprint` binds are written from, by their import paths: the ones that
- * declare them and every file of `set` those import, protobuf's well-known types never.
+ * The message files to generate and every file they import, with the well-known types left to
+ * the runtime. A whole output starts at the files that declare bindings in its blueprint.
  */
 export const messageFilesOf = (
   set: FileDescriptorSet,
-  blueprint: IBlueprint
+  options: IMessageGeneration
 ): ReadonlySet<string> => {
   const dependencies = new Map(
     set.file.map((file) => {
@@ -102,8 +120,8 @@ export const messageFilesOf = (
     }
   };
 
-  for (const message of blueprint.proto?.messages ?? []) {
-    want(message.file);
+  for (const file of options.messageFiles ?? messageRootsOf(options.blueprint)) {
+    want(file);
   }
 
   return wanted;
