@@ -29,6 +29,7 @@ import type {
   RequestCredential,
 } from '../types';
 import {
+  testProcess,
   createTestClock,
   delaysOn,
   timersUntil,
@@ -4398,7 +4399,7 @@ test.describe('createRouterClient', () => {
       unhandled.push(reason);
     };
 
-    process.on('unhandledRejection', onUnhandled);
+    testProcess.on('unhandledRejection', onUnhandled);
 
     try {
       for (const forms of [
@@ -4435,7 +4436,7 @@ test.describe('createRouterClient', () => {
       await nextTask();
       expect(unhandled).toEqual([]);
     } finally {
-      process.off('unhandledRejection', onUnhandled);
+      testProcess.off('unhandledRejection', onUnhandled);
     }
   });
 

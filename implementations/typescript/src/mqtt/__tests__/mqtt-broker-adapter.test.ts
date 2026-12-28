@@ -54,6 +54,7 @@ import { createLinkRelay } from '../../net/__tests__/link-relay';
 import { TLS_FIXTURE } from '../../net/__tests__/tls-fixture';
 import { createFrameRelay, unwholeOf } from './frame-relay';
 import {
+  type TestTcpSocket,
   closedPort,
   PROBE,
   replaceResolver,
@@ -63,7 +64,16 @@ import {
 } from '../../net/__tests__/loopbacks-fixtures';
 import { createMqttScript, type IMqttScript, type IScriptedLink } from './script';
 import { codesOf, createTlsFront, PKI } from '../../net/__tests__/tls-front';
-import { createTestClock, duesOn } from '../../transport/__tests__/fixtures';
+import { createTestClock, duesOn, nodeBufferOf } from '../../transport/__tests__/fixtures';
+import type { Listened } from '../../runtime/listened';
+
+// interfaces
+
+interface IPacketParserEvents {
+  packet: [packet: Packet];
+}
+
+type TestPacketParser = Listened<ReturnType<typeof parser>, IPacketParserEvents>;
 
 // constants
 
@@ -401,7 +411,7 @@ const wsBrokerOf = async (answer?: (socket: WsSocket) => void, options?: { host?
 
   await once(broker, 'listening');
   broker.on('connection', (socket, request) => {
-    const reader = parser({ protocolVersion: 5 });
+    const reader: TestPacketParser = parser({ protocolVersion: 5 });
 
     reader.once('packet', (connect: Packet) => {
       capture({ connect, host: request.headers.host ?? '', target: request.url ?? '' });
@@ -411,8 +421,8 @@ const wsBrokerOf = async (answer?: (socket: WsSocket) => void, options?: { host?
         answer(socket);
       }
     });
-    socket.on('message', (bytes: Buffer) => {
-      reader.parse(bytes);
+    socket.on('message', (data) => {
+      reader.parse(nodeBufferOf(data));
     });
   });
 
@@ -523,7 +533,7 @@ const UNUSED = 0x7777;
 const rawUpgradeOf = async (answer: (head: string) => string) => {
   const sockets = new Set<Socket>();
   let behind = 0;
-  const server = createServer((socket) => {
+  const server = createServer((socket: TestTcpSocket) => {
     sockets.add(socket);
     socket.on('error', () => {});
     let head = '';
@@ -666,7 +676,7 @@ const rawWsBrokerOf = async (options?: {
   onPacket?: (link: IRawWsLink, packet: Packet) => void;
 }) => {
   const links: IRawWsLink[] = [];
-  const server = createServer({ allowHalfOpen: true }, (socket) => {
+  const server = createServer({ allowHalfOpen: true }, (socket: TestTcpSocket) => {
     const link: IRawWsLink = {
       closes: [],
       end: { isFin: false, isReset: false },
@@ -686,7 +696,7 @@ const rawWsBrokerOf = async (options?: {
         }, 0);
       },
     };
-    const reader = parser({ protocolVersion: 5 });
+    const reader: TestPacketParser = parser({ protocolVersion: 5 });
     let head = '';
     // the bytes of frames not read yet, joined once `needed` of them came
     let chunks: Buffer[] = [];
@@ -3521,7 +3531,7 @@ test.describe('createMqttBrokerAdapter', () => {
 
     await once(broker, 'listening');
     broker.on('connection', (socket: WsSocket) => {
-      const reader = parser({ protocolVersion: 5 });
+      const reader: TestPacketParser = parser({ protocolVersion: 5 });
 
       reader.on('packet', (packet: Packet) => {
         if (packet.cmd === 'connect') {
@@ -3548,8 +3558,8 @@ test.describe('createMqttBrokerAdapter', () => {
           socket.close();
         }
       });
-      socket.on('message', (bytes: Buffer) => {
-        reader.parse(bytes);
+      socket.on('message', (data) => {
+        reader.parse(nodeBufferOf(data));
       });
     });
 
@@ -8821,17 +8831,20 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
       const read: Buffer[] = [];
 
       expect(socket).toBeDefined();
-      socket!.on('message', (data: Buffer) => {
-        read.push(data);
+      if (socket === undefined) {
+        throw new Error('the broker accepted no WebSocket');
+      }
+      socket.on('message', (data) => {
+        read.push(nodeBufferOf(data));
       });
 
-      const closed = once(socket!, 'close');
+      const closed = once(socket, 'close');
 
       // its fixed header and its topic's first bytes, then the rest, one message of two fragments
-      socket!.send(publish.subarray(0, 8), { binary: true, fin: false });
+      socket.send(publish.subarray(0, 8), { binary: true, fin: false });
       await sleep(100);
       expect([downs, adapter.isLinked], 'its first fragment held').toEqual([[], true]);
-      socket!.send(publish.subarray(8), { binary: true, fin: true });
+      socket.send(publish.subarray(8), { binary: true, fin: true });
       await until(() => {
         return downs.length > 0;
       });
@@ -8902,11 +8915,14 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
 
       await adapter.start();
 
-      const socket = [...broker.broker.clients].at(-1)!;
+      const socket = [...broker.broker.clients].at(-1);
+      if (socket === undefined) {
+        throw new Error('the broker accepted no WebSocket');
+      }
       const received: Buffer[] = [];
 
-      socket.on('message', (data: Buffer) => {
-        received.push(data);
+      socket.on('message', (data) => {
+        received.push(nodeBufferOf(data));
       });
 
       const closed = once(socket, 'close');
@@ -8927,16 +8943,19 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
       await adapter.start();
       const socket = [...broker.broker.clients][0];
       expect(socket).toBeDefined();
+      if (socket === undefined) {
+        throw new Error('the broker accepted no WebSocket');
+      }
       const received: Buffer[] = [];
-      socket!.on('message', (data: Buffer) => {
-        received.push(data);
+      socket.on('message', (data) => {
+        received.push(nodeBufferOf(data));
       });
       const closed = new Promise<number>((resolve) => {
-        socket!.once('close', (code) => {
+        socket.once('close', (code) => {
           resolve(code);
         });
       });
-      socket!.send(Buffer.from([0xc3, 0x28]), { binary: false });
+      socket.send(Buffer.from([0xc3, 0x28]), { binary: false });
       expect(await closed).toBe(1007);
       await until(() => {
         return downs.length > 0;

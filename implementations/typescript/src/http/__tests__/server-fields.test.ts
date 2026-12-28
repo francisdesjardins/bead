@@ -1,10 +1,6 @@
 import { EventEmitter, once } from 'node:events';
 import { createServer as createHTTPServer, type IncomingMessage } from 'node:http';
-import {
-  connect as connectHTTP2,
-  createServer as createHTTP2Server,
-  type Http2ServerRequest,
-} from 'node:http2';
+import { createServer as createHTTP2Server, type Http2ServerRequest } from 'node:http2';
 import { connect as connectTcp } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
@@ -48,6 +44,8 @@ import type {
   TransportServerConnectionHandle,
 } from '../../transport/server-types';
 import {
+  type ExpectedRequestEmitter,
+  connectHTTP2,
   BEARER,
   PAGE,
   batchOf,
@@ -1103,7 +1101,7 @@ test.describe('the fields a request carries', () => {
 
   // spec 15.12; RFC 9110 §10.1.1
   test('routeExpectations owes a 100 only to a request that declares a body: none to no length, to 00, or to an HTTP/2 length of 0', () => {
-    const server = new EventEmitter();
+    const server: ExpectedRequestEmitter<object> = new EventEmitter();
     const handed: object[] = [];
 
     server.on('request', (request: object) => {
@@ -1238,7 +1236,7 @@ test.describe('the fields a request carries', () => {
     // a server that counts no listeners, as a test's fake may not, is taken as heard by this one
     // alone; a response with no writeContinue of its own is owed a 100 that writes nothing, and a
     // request handed on with no Expect is never judged failed
-    const bare = new EventEmitter();
+    const bare: ExpectedRequestEmitter<object> = new EventEmitter();
     const bareHanded: object[] = [];
 
     bare.on('request', (request: object) => {
