@@ -960,7 +960,12 @@
           <tr>
             <td><code>headersTimeout</code></td>
             <td class="code-num">30 s</td>
-            <td>The time a request's head has to come, and an idle socket stays</td>
+            <td>The time a request's head has to come</td>
+          </tr>
+          <tr>
+            <td><code>keepAliveTimeout</code></td>
+            <td class="code-num">30 s</td>
+            <td>The time an idle HTTP socket stays past its last answer; <code>headersTimeout</code> when not given</td>
           </tr>
           <tr>
             <td><code>minimumBodyBytesPerSecond</code></td>
@@ -1867,8 +1872,10 @@
     <summary>A request's timeouts, and WebSocket's handshake</summary>
     <p>
       A request's head must come whole within 30 s, <code>headersTimeout</code>. Otherwise the HTTP
-      server answers 408, unmarked, before the transport reads anything. A socket or an HTTP/2 session with
-      nothing under way, or a TLS handshake, closes past the same 30 s. A body must come at 240 bytes a second at least, past a grace of 5 s, or it
+      server answers 408, unmarked, before the transport reads anything. A TLS
+      handshake, or a socket that sends nothing once open, closes past the same 30 s. A socket past its
+      answer, or an HTTP/2 session with nothing under way, closes past <code>keepAliveTimeout</code>, which
+      is <code>headersTimeout</code> until you give it. A body must come at 240 bytes a second at least, past a grace of 5 s, or it
       receives 408 <code>too-slow</code>. A field that holds a control character other than a tab,
       or a byte past ASCII, is refused before anything else, 400 unmarked over HTTP/1.1 (§15.12).
     </p>

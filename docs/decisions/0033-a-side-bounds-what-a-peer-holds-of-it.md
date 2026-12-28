@@ -331,24 +331,32 @@ off for Bead's rate. That body would hold its exchange and its share of `bodyByt
 its socket stays. A `minimumSendBytesPerSecond` of 0 stays, since `maximumUnsentBytes` still bounds
 what waits for a WebSocket's socket.
 
-**An idle socket closes past `headersTimeout`**, the head's own bound, on every socket an HTTP
-server reads heads on: the HTTP transport's, a gateway's own listener, and a WebSocket server's
-address before its upgrade (spec 15.12). A socket, or an HTTP/2 session, with no answer under way
-reads a request's head whole within `headersTimeout`, or is closed
-([RFC 9112 §9.5](https://www.rfc-editor.org/rfc/rfc9112#section-9.5)). The count starts at the
-socket's open, under TLS at its handshake's end, and again in full at the end of its last answer, or
-at its drop past its deadline, though its reset still waits for the socket. A head read whole stops
-it; a PING or a SETTINGS
+**An idle socket closes past a bound of its own, `keepAliveTimeout`**, apart from the head's
+`headersTimeout`, on every HTTP server that keeps a socket past an answer: the HTTP transport's and a
+gateway's own listener (spec 15.12, [RFC 9112 §9.5](https://www.rfc-editor.org/rfc/rfc9112#section-9.5)).
+An application behind a load balancer keeps its idle sockets longer than the balancer does, 60
+seconds say, and still gives a slow head 30. Node (`headersTimeout`, `keepAliveTimeout`), Kestrel
+(`RequestHeadersTimeout`, `KeepAliveTimeout`) and nginx (`client_header_timeout`,
+`keepalive_timeout`) each have the two. `keepAliveTimeout` not given is the `headersTimeout` that
+holds, a policy's among them, as Go's `IdleTimeout` follows its `ReadTimeout`: an application that
+sets one bound has it for both. A WebSocket's address keeps `headersTimeout` alone, since every
+refusal there closes its socket.
+
+Over HTTP/1.1, `headersTimeout` runs from the socket's open, under TLS at its handshake's end, to the
+first byte of its first head, and again in full from each head's first byte to its end;
+`keepAliveTimeout` runs from an answer's end to the next head's first byte. A head begun in time has
+its whole time, and is answered 408 past it. An empty line before a request line is no byte of a head
+([RFC 9112 §2.2](https://www.rfc-editor.org/rfc/rfc9112#section-2.2)). Over HTTP/2, `keepAliveTimeout`
+runs from the handshake's end, and again in full from the last answer's end, or its drop past its
+deadline, until a head is read whole: a session is a connection made to be kept, Kestrel's own timer
+ends a fresh one so, and no platform tells a head begun. A PING or a SETTINGS
 ([RFC 9113 §6.7](https://www.rfc-editor.org/rfc/rfc9113#section-6.7), §6.5) stops nothing. A session
-with an answer under way is kept, however long the answer takes. A head is answered 408 when it does
-not come whole within `headersTimeout` counted from its first byte at the latest; a platform may
-count it from the start of the idle span, as hyper does, a row of `docs/support.md`, "An idle
-socket's close". Under TLS, a handshake not done within `headersTimeout` is closed without a word.
-The close comes past its time, and within 2 seconds of it, on the platform's clock. Kestrel closes
-an HTTP/1.1 socket on its heartbeat, as it answers a head, a row of `docs/support.md`, "An idle
-socket's close". Over HTTP/1.1
-the socket closes without another response; one that sent nothing at all may get HTTP's 408 first,
-as its platform writes it
+with an answer under way is kept, however long the answer takes. A TLS handshake not done within
+`headersTimeout` is closed without a word.
+
+The close comes past its time, and within 2 seconds of it, on the platform's clock. Over HTTP/1.1
+the socket closes without another response; one that sent no head since its open may get HTTP's 408
+first, as its platform writes it
 ([RFC 9110 §15.5.9](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.9)). Over HTTP/2 the session
 ends by a GOAWAY of `NO_ERROR` where its platform writes one
 ([RFC 9113 §6.8](https://www.rfc-editor.org/rfc/rfc9113#section-6.8)), and its socket closes within
@@ -359,21 +367,30 @@ answer where that takes longer than the linger. Once nothing was under way, no l
 end off, since a client that never answers hyper's PING could hold its session for good. Keeping that answer is ahead on the Rust side. Such a close closes no Bead connection. Each
 head read whole marks one answer under way, and its end is marked once on every path: its body let
 go, its stream reset by either end, its exchange cut, its handler thrown. One left unmarked would
-keep a session for ever. The TypeScript transport sets `keepAliveTimeout` to `headersTimeout` on
-every server that has a `headersTimeout`, and times each `node:http2` session and each TLS handshake
-itself, the handshake from `'connection'` to `'secureConnection'`, since `handshakeTimeout` is a
-creation option of the application's server. The C# transports set Kestrel's
-`Limits.KeepAliveTimeout` and `HttpsConnectionAdapterOptions.HandshakeTimeout` to `HeadersTimeout`,
-and time each HTTP/2 connection in a `ListenOptions.Use` after `UseHttps`, ending it by
-`RequestClose()`, since a PING keeps a session alive on Kestrel's own timer. The Rust side keeps
-hyper's `header_read_timeout` and the handshake's deadline, and arms `serve_http2`'s deadline again
-in full as its last answer settles. Every client Bead builds lets an idle pooled socket go after
+keep a session for ever.
+
+On Node, `keepAliveTimeout` is a socket's time without a read: it ends a head begun in time, and an
+empty line moves it. The TypeScript transport puts it past both bounds by `keepAliveTimeoutBuffer`
+and ends each kept socket by a timer of its own, which reads the socket's `bytesRead`. It sets both
+on every server that has a `headersTimeout`, and a server the application built with a
+`keepAliveTimeout` of its own fails the start. It times each `node:http2`
+session and each TLS handshake itself, the handshake from `'connection'` to `'secureConnection'`, since
+`handshakeTimeout` is a creation option of the application's server. The C# transports set Kestrel's
+`Limits.KeepAliveTimeout` to `KeepAliveTimeout`, its `RequestHeadersTimeout` and
+`HttpsConnectionAdapterOptions.HandshakeTimeout` to `HeadersTimeout`, and hand Kestrel an HTTP/1.1
+connection once its first head begins, since Kestrel counts one just opened as kept; they time each
+HTTP/2 connection in a `ListenOptions.Use` after `UseHttps`, ending it by `RequestClose()`, since a
+PING keeps a session alive on Kestrel's own timer. The Rust side keeps hyper's `header_read_timeout`,
+whose sleep hyper arms as it starts to wait for a head, on a `Timer` of Bead's: it gives that sleep the
+bound that holds, and the first byte read moves it. It holds the handshake to a deadline, and arms
+`serve_http2`'s again in full as its last answer settles.
+
+Every client Bead builds lets an idle pooled socket go after
 4 s, under every server's bound at its default: the C# side's own `SocketsHttpHandler`s by
 `PooledConnectionIdleTimeout`, undici's own 4 s on the TypeScript side, `POOL_IDLE_TIMEOUT` on the
-Rust side. A `headersTimeout` under 5 s races a pool that no `Keep-Alive` hint tells, as Kestrel and
-hyper send none. One bound for a head and an idle span is Bead's leveling to hyper's one timer, a
-row of `docs/support.md`'s "Leveled down"; a bound of its own for the idle span is ahead, on
-every side at once.
+Rust side. A `keepAliveTimeout` under 5 s races a pool that no `Keep-Alive` hint tells, as Kestrel and
+hyper send none. How each platform times a head begun behind the answer under way, and an HTTP/2 head
+never ended, is a row of `docs/support.md`, "An idle socket's close".
 
 **Over HTTP/1, a server reads a socket no further than a bound of its own behind the answer under
 way, and keeps it** (spec 15.12, transcoding 10.2). Requests pipelined behind an answer under way
@@ -532,9 +549,8 @@ bound on the payload bytes of the calls a connection has answered, as HTTP/2's c
 raise of `maximumAnsweringCalls` for one trusted connection; a requester's queue past it; a budget
 of what waits for every socket together, as `bodyBytesBudget` is for bodies; 0030's fit of the bound
 per address, an IPv6 client keyed by its prefix and a value fit for a NAT, for both transports at
-once; and a bound of its own for an HTTP socket's idle span, apart from `headersTimeout`, on every
-side at once. A probe of a timer of the C# transport's own that watches a head's first byte, to
-learn whether it closes an idle HTTP/1.1 socket within 15.12's 2 seconds, is ahead too.
+once. A probe of a timer of the C# transport's own that watches a head's first byte, to learn
+whether it closes a kept HTTP/1.1 socket within 15.12's 2 seconds, is ahead too.
 
 **The gate.** `spec/conversations.json`, played by every side: a request past the calls its
 connection has its side answer refused while the others go on, and one taken once a call ends; a
@@ -553,9 +569,11 @@ behind a proxy it names, refused 503 and told, its origin judged first; a body s
 refused 408, its socket's end read and its Bead connection answering after; a head that does not
 come whole answered 408 at either transport, on the real clock, its `after` 100 ms short of its time
 and its `within` 4 seconds past it; and an HTTP socket kept alive with no head and no answer under
-way closed past `headersTimeout`, nothing written, on the same clock and between the same two.
-`spec/durations.json`: `sendGracePeriod`, `headersTimeout` and `bodyGracePeriod`, each refused for
-never; `spec/metrics.json`, the exits of a request past the bound and of one past the calls answered
+way closed past `headersTimeout`, nothing written, on the same clock and between the same two, one
+closed past a short `keepAliveTimeout` under a long `headersTimeout`, and one that answers its next
+request 4,500 ms after its last, past a short `headersTimeout` under a long `keepAliveTimeout`.
+`spec/durations.json`: `sendGracePeriod`, `headersTimeout`, `keepAliveTimeout` and
+`bodyGracePeriod`, each refused for never; `spec/metrics.json`, the exits of a request past the bound and of one past the calls answered
 and those their resolvers outlive. Twins by the same sentence
 ([0004](0004-one-behaviour-in-every-language.md)) hold what no runner plays: each router's `answers
 CAPACITY_EXCEEDED a request past the calls its peer has it answer on its connection, before its
@@ -648,7 +666,7 @@ its own listener that reads no request's head within headers timeout`, the C# ga
 serving HTTP/1.1 alone in clear; each WebSocket server's `closes a socket silent from its open at a
 WebSocket's address past headers timeout` and `keeps an upgraded WebSocket silent past headers
 timeout`. Each timing twin runs `headersTimeout` 1000, no end before 900 ms from where its count
-starts and an end within 5000 ms. Requests pipelined: `spec/transports.json` and
+starts and an end within 5000 ms. The two bounds apart: each HTTP server's `answers a head begun within keep-alive timeout and whole past it, within headers timeout`, `answers 408 a head begun behind the answer under way that does not come whole`, `closes a kept-alive socket that sends empty lines alone, without another response`, `holds a socket silent from its open to headers timeout, whatever its keep-alive timeout`, `reads whole, at its address and its WebSocket's, a first head begun late in its socket's silence, within headers timeout of its first byte`, `takes its policy's headersTimeout for a keepAliveTimeout neither gives`, `holds an HTTP/1.1 socket to both timeouts as one in clear, a first head begun late among them` and `holds an HTTP/2 session to keep-alive timeout, whatever its headers timeout`, and each gateway's `holds a kept-alive socket at its own listener to keep-alive timeout, and one silent from its open to headers timeout`. A twin that holds that something does not end waits 4,500 ms past a bound of a second: 15.12's 2 seconds, Node's check or Kestrel's heartbeat, and half a second. Requests pipelined: `spec/transports.json` and
 `spec/transcoding.json` write them in one write by the step `behind`, behind a listen held and
 behind a call its timeout ends, each answered in its turn and the socket kept; twins by the same
 sentence hold each server's stop, `stops reading requests pipelined behind a held listen, and keeps
@@ -1103,3 +1121,21 @@ Judged: the third round's Rust patch, the CHANGELOG, `docs/support.md`, this rec
 | On the Rust side what a session held at its stop falls one answer after another, where the session ended in 2 seconds, and nothing says so.             | Accepted; revises round 4. A stop that finds nothing under way ends the session in 2 seconds again, with 40 answers unread as with one: `ends_a_stopped_http_2_session_in_2_seconds_whatever_answers_its_socket_alone_still_holds` holds it. One that finds an answer under way waits for each in turn, and this record gives the times.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 Judged: the fourth round's Rust patch, `docs/support.md`, this record, the HTTP transport of the Rust side with its tests, hyper 1.13.1 and h2 0.4.21; the dissent by Opus 5.6, at xhigh effort.
+
+### On a bound of its own for an idle HTTP socket
+
+| Objection                                                                                                                                                                                                                                                                                                                                           | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| On Node a `keepAliveTimeout` under `headersTimeout` drops a head begun in time, with no 408: Node's own time is one without a read, taken off only once a head is whole.                                                                                                                                                                            | Accepted. Node's own time goes past both bounds by `keepAliveTimeoutBuffer`, and a timer of the TypeScript transport's own, `boundKeptOf`, ends a kept socket. `answers a head begun within keep-alive timeout and whole past it, within headers timeout` holds it, with twins.                                                                                                                                                                                                                                                                                                                                                    |
+| On Node empty lines keep a kept socket open for good, since each read moves that same timer and none begins a head.                                                                                                                                                                                                                                 | Accepted. The same timer ends it, with no read to move it, within `keepAliveTimeout`, `headersTimeout` and 2 s of its answer. No answer is lost: what is held is a socket. `closes a kept-alive socket that sends empty lines alone, without another response` holds it, with twins.                                                                                                                                                                                                                                                                                                                                               |
+| A `keepAliveTimeout` of 30 s when not given moves every application that set `headersTimeout` alone, and fails the shared case of an idle socket.                                                                                                                                                                                                   | Accepted. Not given, it is the `headersTimeout` that holds, a policy's among them, as Go's `IdleTimeout` follows `ReadTimeout`. `takes its policy's headersTimeout for a keepAliveTimeout neither gives` holds it, with twins.                                                                                                                                                                                                                                                                                                                                                                                                     |
+| On the Rust side a timer that counts bytes as they are read loses the 408 of a head begun behind a body or an answer.                                                                                                                                                                                                                               | In part. hyper keeps its own timer, whose sleep Bead's reads move, as the objection proposes, and those heads get their 408. The time it proposes for them, `keepAliveTimeout`, is lifted to `headersTimeout` from the answer's end behind a request with no body, as Kestrel gives it. Behind a request with a body it stays `keepAliveTimeout`, since hyper tells no body's end there: a row of `docs/support.md`. `answers 408 a head begun behind the answer under way that does not come whole` holds it, with twins.                                                                                                         |
+| A socket just opened awaits a head and is no idle socket: Node, hyper and Go hold it to the head's bound, and Kestrel alone counts it as kept.                                                                                                                                                                                                      | Accepted. `headersTimeout` runs from the open, or the handshake's end, to the first byte of the first head, and again in full from it. On the C# side `FirstHead` waits for that byte ahead of Kestrel's parser, in clear and under TLS, past empty lines, and ends with a stop. `holds a socket silent from its open to headers timeout, whatever its keep-alive timeout` holds it, with twins.                                                                                                                                                                                                                                   |
+| Over HTTP/2 no side sees a head begun, so a bound that a begun head stops cannot be kept.                                                                                                                                                                                                                                                           | In part. The span runs to a head read whole, on every side. The other half, `headersTimeout` from the handshake's end to the first head, is refused: Kestrel's own timer ends a fresh, silent session past its `KeepAliveTimeout` (`Http2Connection`), so the longer of the two could never hold there, and an HTTP/2 connection is made to be kept ([RFC 9113 §9.1](https://www.rfc-editor.org/rfc/rfc9113#section-9.1)). A HEADERS never ended, which Kestrel ends past its `HeadersTimeout`, is a row of `docs/support.md`. `holds an HTTP/2 session to keep-alive timeout, whatever its headers timeout` holds it, with twins. |
+| On the Rust side one empty line gets a kept socket a 408, where Node and Kestrel close it without a word.                                                                                                                                                                                                                                           | Accepted. A head begins at a byte that is neither CR nor LF ([RFC 9112 §2.2](https://www.rfc-editor.org/rfc/rfc9112#section-2.2)), for the 408 as for the time. The same test as for Node's empty lines holds it.                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| The TypeScript transport sets its own `keepAliveTimeout` over the one an application gave the server its `createServer` builds.                                                                                                                                                                                                                     | In part. The replacement was documented, so it was not silent. A server whose `keepAliveTimeout` is neither Node's 5,000 nor the bound now fails the start, instead of being kept as the objection proposes: one time in two places is refused in a policy too, and Node's own time cannot be the bound. Node's default given on purpose cannot be told from none, nor can any value on a `node:http2` server of Node 24, which shows none; the option's doc says so. `refuses a server whose keepAliveTimeout is neither Node's default nor the one that holds, and leaves it as it was` holds it.                                |
+| No shared case tells the two bounds apart.                                                                                                                                                                                                                                                                                                          | In part. `spec/transports.json` has two, each with 4,500 ms or more between a right end and a wrong one: a kept socket that closes past a short `keepAliveTimeout`, and one that answers past a short `headersTimeout`. The head that comes in two parts, which the objection wanted there, needs a step the file does not have for one behaviour, and is a twin on each side.                                                                                                                                                                                                                                                     |
+| A WebSocket server keeps no socket past an answer, and `KeepAliveTimeout` is already the wait for a pong there.                                                                                                                                                                                                                                     | Accepted. The option is the HTTP transport's, a gateway's own listener's and an HTTP policy's. Each refusal of a WebSocket server closes its socket, read in the code of the three sides.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Texts wrong before the change would go on: that Node times a first head from its open, that a WebSocket server on the C# side keeps a refused socket. The Rust WebSocket server counts a first head from the open. The longest time overflows Node's timer. No text warns of a time under the clients' own 4 s. Kestrel's close keeps its lateness. | Accepted, each checked. The two texts are mended. The Rust WebSocket server gives a first head its whole time from its first byte, which `reads whole, at its address and its WebSocket's, a first head begun late in its socket's silence, within headers timeout of its first byte` holds. Node's property is held under its timer's longest time. Spec 15.12 and the option's doc speak of the clients' pools. Kestrel's lateness for a kept socket stays a row of `docs/support.md`, as no option reaches its heartbeat.                                                                                                       |
+
+Judged: the draft of the change, spec 15.12, `docs/support.md`, this record, the HTTP and WebSocket transports and the gateway of the three sides, Node 26.15 and 24.9, Kestrel 10.0, hyper 1.13.1; the dissent by Opus 5.6, at xhigh effort.

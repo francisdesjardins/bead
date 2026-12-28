@@ -181,8 +181,7 @@ that meets the Tenth Man:
   other; a close on a rate of refusals past the first count, as Kestrel's; a bound on the payload
   bytes of the calls a connection has answered, as HTTP/2's connection window; a raise of
   `maximumAnsweringCalls` for one trusted connection; a requester's queue past it; a budget of
-  what waits for every socket together, as `bodyBytesBudget` is for bodies; a bound of its own for
-  an HTTP socket's idle span, apart from `headersTimeout`, on every side at once; an HTTP/2 session
+  what waits for every socket together, as `bodyBytesBudget` is for bodies; an HTTP/2 session
   ended sooner, once its socket took nothing for `headersTimeout` past a dropped answer, on every
   side; the connection of an answer lost another way, as its client goes or with its session, closed
   as spec 15.7 asks, on every side; the end of an HTTP/2 answer told on the TypeScript side to a

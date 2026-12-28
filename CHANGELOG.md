@@ -28,6 +28,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with `ADMISSION_UNIQUE` and compares their order with `PROCEDURE_SAME_ADMISSION_ORDER`.
 - The TypeScript side exports `routeExpectations` from `./http-gateway`. Call it once on the
   server that mounts the gateway to have the gateway judge `Expect` as on its own listener.
+- An HTTP server, a gateway's own listener and an HTTP policy take `keepAliveTimeout`, the time a
+  socket stays past its last answer and an HTTP/2 session with nothing under way. Behind a load
+  balancer, set it longer than the balancer's own idle time. Not given, it is `headersTimeout`, as
+  before (spec 15.12).
 
 ### Changed
 
@@ -158,7 +162,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   writes (spec 15.7, 15.12): each `send` fails then, and each HTTP/2 stream is reset with
   `INTERNAL_ERROR`. Each waited for a deadline of its own before, on a connection already closed. An
   HTTP/2 session of one connection whose client reads nothing more is idle from its first drop, and
-  closes past `headersTimeout` as an idle one does. A session that several connections share, and a
+  closes past `keepAliveTimeout` as an idle one does. A session that several connections share, and a
   gateway's, still lose their answers one after another.
 - On the Rust side, an answer late at an HTTP/2 window of exactly 0, a gateway's among them, no longer
   closes its session, with every other client on it. Its bytes are let go at its deadline, a gateway's
@@ -166,6 +170,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the Rust side, a server that stops gives 2 seconds to an answer its HTTP/2 socket holds and no pace does,
   at a `minimumSendBytesPerSecond` of 0 or with no body, as over HTTP/1.1. One under way at the stop was
   waited for with no bound.
+- **Breaking:** on the TypeScript side, a server your `createServer` builds with a `keepAliveTimeout`
+  of its own fails the start, where Bead set another over it. Give Bead `keepAliveTimeout` instead.
+  Node's default, 5,000, is taken as none.
+- A head has the whole of `headersTimeout` from its first byte, however late in its socket's silence
+  it begins. On the Rust side, at an HTTP server and at a WebSocket's, it had what that silence left
+  of it.
+- An HTTP socket kept past an answer that sends empty lines alone closes without another response. On
+  the TypeScript side those lines held it open, and on the Rust side it got a 408.
 
 ### Fixed
 

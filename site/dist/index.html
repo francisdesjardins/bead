@@ -2399,7 +2399,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   <details class="more">
     <summary>The conformance files, in figures</summary>
     <ul>
-      <li><strong>The units</strong>: 438 for the specification,
+      <li><strong>The units</strong>: 439 for the specification,
         197 for debugging and 193 for
         transcoding, each held by the sha256 fingerprint of its text.</li>
       <li><strong>The vectors</strong>: 763, in 29 groups.
@@ -2413,9 +2413,9 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
         Codes each MQTT 5 acknowledgement names.</li>
       <li><strong>The conversations</strong>: 260, each a script between
         clients and the interop server, relays included.</li>
-      <li><strong>The transports' cases</strong>: 342, each at a
+      <li><strong>The transports' cases</strong>: 344, each at a
         transport's edge, over HTTP, over WebSocket and over a broker, written byte by byte.</li>
-      <li><strong>The durations</strong>: 36 places that take a duration,
+      <li><strong>The durations</strong>: 37 places that take a duration,
         and what each makes of 19 inputs.</li>
       <li><strong>The limits</strong>: 126 cases of the 9
         byte bounds and counts a router is built with: each one's range, the order a router checks
@@ -3038,7 +3038,12 @@ rpc_server_call_duration_seconds_count{rpc_system_name="bead",rpc_method="1/echo
           <tr>
             <td><code>headersTimeout</code></td>
             <td class="code-num">30 s</td>
-            <td>The time a request's head has to come, and an idle socket stays</td>
+            <td>The time a request's head has to come</td>
+          </tr>
+          <tr>
+            <td><code>keepAliveTimeout</code></td>
+            <td class="code-num">30 s</td>
+            <td>The time an idle HTTP socket stays past its last answer; <code>headersTimeout</code> when not given</td>
           </tr>
           <tr>
             <td><code>minimumBodyBytesPerSecond</code></td>
@@ -3084,7 +3089,7 @@ rpc_server_call_duration_seconds_count{rpc_system_name="bead",rpc_method="1/echo
   <ul class="chips space" aria-label="In figures">
     <li>8-byte prefix</li>
     <li>23 failure codes</li>
-    <li>438 units in the spec</li>
+    <li>439 units in the spec</li>
   </ul>
   <p class="space">
     Three aims guide each choice. A decoder written by hand reads each field at its place, parsing
@@ -3970,8 +3975,10 @@ message CountDownRequest {
     <summary>A request's timeouts, and WebSocket's handshake</summary>
     <p>
       A request's head must come whole within 30 s, <code>headersTimeout</code>. Otherwise the HTTP
-      server answers 408, unmarked, before the transport reads anything. A socket or an HTTP/2 session with
-      nothing under way, or a TLS handshake, closes past the same 30 s. A body must come at 240 bytes a second at least, past a grace of 5 s, or it
+      server answers 408, unmarked, before the transport reads anything. A TLS
+      handshake, or a socket that sends nothing once open, closes past the same 30 s. A socket past its
+      answer, or an HTTP/2 session with nothing under way, closes past <code>keepAliveTimeout</code>, which
+      is <code>headersTimeout</code> until you give it. A body must come at 240 bytes a second at least, past a grace of 5 s, or it
       receives 408 <code>too-slow</code>. A field that holds a control character other than a tab,
       or a byte past ASCII, is refused before anything else, 400 unmarked over HTTP/1.1 (§15.12).
     </p>
@@ -4854,7 +4861,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   <details class="more">
     <summary>Les fichiers de conformance, en chiffres</summary>
     <ul>
-      <li><strong>Les unités</strong> : 438 pour la spécification,
+      <li><strong>Les unités</strong> : 439 pour la spécification,
         197 pour le débogage et 193 pour le
         transcodage, chacune tenue par l'empreinte sha256 de son texte.</li>
       <li><strong>Les vecteurs</strong> : 763, en 29
@@ -4869,9 +4876,9 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
         lit ou refuse ; et les Reason Codes que nomme chaque accusé de MQTT 5.</li>
       <li><strong>Les conversations</strong> : 260, chacune un script entre
         des clients et le serveur d'interop, relais compris.</li>
-      <li><strong>Les cas des transports</strong> : 342, chacun au bord
+      <li><strong>Les cas des transports</strong> : 344, chacun au bord
         d'un transport, sur HTTP, sur WebSocket et sur un courtier, écrit octet par octet.</li>
-      <li><strong>Les durées</strong> : 36 endroits qui prennent une
+      <li><strong>Les durées</strong> : 37 endroits qui prennent une
         durée, et ce que chacun fait de 19 entrées.</li>
       <li><strong>Les limites</strong> : 126 cas des 9
         bornes d'octets et compteurs avec lesquels un routeur se construit : la plage de chacun,
@@ -5520,7 +5527,12 @@ rpc_server_call_duration_seconds_count{rpc_system_name="bead",rpc_method="1/echo
           <tr>
             <td><code>headersTimeout</code></td>
             <td class="code-num">30 s</td>
-            <td>Le temps qu'a la tête d'une requête pour venir, et que reste un socket inactif</td>
+            <td>Le temps qu'a la tête d'une requête pour venir</td>
+          </tr>
+          <tr>
+            <td><code>keepAliveTimeout</code></td>
+            <td class="code-num">30 s</td>
+            <td>Le temps que reste un socket HTTP inactif après sa dernière réponse ; <code>headersTimeout</code> s'il n'est pas donné</td>
           </tr>
           <tr>
             <td><code>minimumBodyBytesPerSecond</code></td>
@@ -5566,7 +5578,7 @@ rpc_server_call_duration_seconds_count{rpc_system_name="bead",rpc_method="1/echo
   <ul class="chips space" aria-label="En chiffres">
     <li>8 octets de préfixe</li>
     <li>23 codes d'échec</li>
-    <li>438 unités dans la spécification</li>
+    <li>439 unités dans la spécification</li>
   </ul>
   <p class="space">
     Trois buts guident chaque choix. Un décodeur écrit à la main lit chaque champ à sa place, sans
@@ -6482,8 +6494,10 @@ message CountDownRequest {
     <summary>Les délais d'une requête, et la poignée de main de WebSocket</summary>
     <p>
       La tête d'une requête doit venir entière en 30 s, <code>headersTimeout</code>. Sinon le
-      serveur HTTP répond 408, non marqué, avant que le transport en lise quoi que ce soit. Un socket ou une session HTTP/2
-      sans rien en cours, ou une poignée de main TLS, se ferme passé les mêmes 30 s. Un corps doit venir à 240 octets par seconde au moins, passé un délai de
+      serveur HTTP répond 408, non marqué, avant que le transport en lise quoi que ce soit. Une poignée
+      de main TLS, ou un socket qui n'envoie rien une fois ouvert, se ferme passé les mêmes 30 s. Un socket
+      après sa réponse, ou une session HTTP/2 sans rien en cours, se ferme passé
+      <code>keepAliveTimeout</code>, qui vaut <code>headersTimeout</code> tant que vous ne le donnez pas. Un corps doit venir à 240 octets par seconde au moins, passé un délai de
       grâce de 5 s, sinon il reçoit 408 <code>too-slow</code>. Un champ qui porte un caractère de
       contrôle autre qu'une tabulation, ou un octet au-delà de l'ASCII, est refusé avant tout le
       reste, 400 non marqué sur HTTP/1.1 (§15.12).

@@ -2125,30 +2125,32 @@ again an envelope refused `busy` by `exchangeTimeout` (sections 15.6, 15.7), eac
 whether it may be without end alike; and each end of a connection, on every transport, paces its
 reads by `maximumUntakenEnvelopes` and `maximumUntakenBytes`:
 
-| Bound                          | By default                                                                                                                                    | Bounds                                                                                                                                                | Transports                         |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `maximumConnections`           | 10,000                                                                                                                                        | the connections a server holds, all of them                                                                                                           | HTTP, WebSocket, broker            |
-| `maximumConnectionsPerAddress` | 64                                                                                                                                            | the connections one address holds, over a broker one participant's id                                                                                 | HTTP, WebSocket, broker            |
-| `maximumWaitingExchanges`      | `maximumAnsweringCalls`                                                                                                                       | the requests waiting on one connection; the exchanges under way on it, twice that                                                                     | HTTP                               |
-| `bodyBytesBudget`              | 268,435,456                                                                                                                                   | the bytes of body a server reads at once, across its exchanges                                                                                        | HTTP                               |
-| `maximumBodyBytes`             | `maximumEnvelopeBytes`                                                                                                                        | a body                                                                                                                                                | HTTP                               |
-| `maximumOutboxBytes`           | twice `maximumEnvelopeBytes`                                                                                                                  | what one connection's outbox holds                                                                                                                    | HTTP                               |
-| `maximumWait`                  | 30 s                                                                                                                                          | the longest a server holds a listen                                                                                                                   | HTTP                               |
-| `exchangeTimeout`              | 5 min                                                                                                                                         | how long an exchange a server handed on waits for its answer, and how long a client sends again an envelope refused `busy`, from its first send       | HTTP                               |
-| `inactivityTimeout`            | 5 min                                                                                                                                         | how long a connection with no exchange under way stays                                                                                                | HTTP                               |
-| `connectionInactivityTimeout`  | 30 s                                                                                                                                          | the server's own connection timeout (section 13.7)                                                                                                    | HTTP                               |
-| `minimumSendBytesPerSecond`    | 240                                                                                                                                           | the slowest a socket may take what waits for it, once its grace passed; 0 holds none                                                                  | HTTP, WebSocket                    |
-| `sendGracePeriod`              | 5 s                                                                                                                                           | the least time an envelope is given to be taken                                                                                                       | HTTP, WebSocket                    |
-| `maximumUnsentBytes`           | 2 × `maximumAnsweringCalls` × `chunkBytes` + `maximumTransfers` × `windowBytes` + twice `maximumEnvelopeBytes`, at most 2⁵³ − 1 (section 1.2) | what waits for a WebSocket's socket, or for a broker at both ends                                                                                     | WebSocket, broker                  |
-| `headersTimeout`               | 30 s                                                                                                                                          | how long a TLS handshake or a request's head may take to come whole, and an HTTP socket or HTTP/2 session may go with no head and no answer under way | HTTP, WebSocket                    |
-| `minimumBodyBytesPerSecond`    | 240                                                                                                                                           | the slowest a body may come, an envelope's parts over a broker, or a WebSocket's message, once its grace passed; above 0                              | HTTP, WebSocket, broker            |
-| `bodyGracePeriod`              | 5 s                                                                                                                                           | how long a body comes, an envelope's parts over a broker, or a WebSocket's message, before its rate is held                                           | HTTP, WebSocket, broker            |
-| `maximumUntakenEnvelopes`      | 64                                                                                                                                            | the envelopes one connection's transport handed its router that no turn of it took yet                                                                | HTTP, WebSocket, broker, in memory |
-| `maximumUntakenBytes`          | 1,048,576                                                                                                                                     | their bytes                                                                                                                                           | HTTP, WebSocket, broker, in memory |
-| `messageBytesBudget`           | 268,435,456                                                                                                                                   | the bytes a WebSocket server holds of messages partway, across its connections                                                                        | WebSocket                          |
+| Bound                          | By default                                                                                                                                    | Bounds                                                                                                                                          | Transports                         |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `maximumConnections`           | 10,000                                                                                                                                        | the connections a server holds, all of them                                                                                                     | HTTP, WebSocket, broker            |
+| `maximumConnectionsPerAddress` | 64                                                                                                                                            | the connections one address holds, over a broker one participant's id                                                                           | HTTP, WebSocket, broker            |
+| `maximumWaitingExchanges`      | `maximumAnsweringCalls`                                                                                                                       | the requests waiting on one connection; the exchanges under way on it, twice that                                                               | HTTP                               |
+| `bodyBytesBudget`              | 268,435,456                                                                                                                                   | the bytes of body a server reads at once, across its exchanges                                                                                  | HTTP                               |
+| `maximumBodyBytes`             | `maximumEnvelopeBytes`                                                                                                                        | a body                                                                                                                                          | HTTP                               |
+| `maximumOutboxBytes`           | twice `maximumEnvelopeBytes`                                                                                                                  | what one connection's outbox holds                                                                                                              | HTTP                               |
+| `maximumWait`                  | 30 s                                                                                                                                          | the longest a server holds a listen                                                                                                             | HTTP                               |
+| `exchangeTimeout`              | 5 min                                                                                                                                         | how long an exchange a server handed on waits for its answer, and how long a client sends again an envelope refused `busy`, from its first send | HTTP                               |
+| `inactivityTimeout`            | 5 min                                                                                                                                         | how long a connection with no exchange under way stays                                                                                          | HTTP                               |
+| `connectionInactivityTimeout`  | 30 s                                                                                                                                          | the server's own connection timeout (section 13.7)                                                                                              | HTTP                               |
+| `minimumSendBytesPerSecond`    | 240                                                                                                                                           | the slowest a socket may take what waits for it, once its grace passed; 0 holds none                                                            | HTTP, WebSocket                    |
+| `sendGracePeriod`              | 5 s                                                                                                                                           | the least time an envelope is given to be taken                                                                                                 | HTTP, WebSocket                    |
+| `maximumUnsentBytes`           | 2 × `maximumAnsweringCalls` × `chunkBytes` + `maximumTransfers` × `windowBytes` + twice `maximumEnvelopeBytes`, at most 2⁵³ − 1 (section 1.2) | what waits for a WebSocket's socket, or for a broker at both ends                                                                               | WebSocket, broker                  |
+| `headersTimeout`               | 30 s                                                                                                                                          | how long a TLS handshake or a request's head may take to come whole, and a socket may go from its open with no head                             | HTTP, WebSocket                    |
+| `minimumBodyBytesPerSecond`    | 240                                                                                                                                           | the slowest a body may come, an envelope's parts over a broker, or a WebSocket's message, once its grace passed; above 0                        | HTTP, WebSocket, broker            |
+| `bodyGracePeriod`              | 5 s                                                                                                                                           | how long a body comes, an envelope's parts over a broker, or a WebSocket's message, before its rate is held                                     | HTTP, WebSocket, broker            |
+| `maximumUntakenEnvelopes`      | 64                                                                                                                                            | the envelopes one connection's transport handed its router that no turn of it took yet                                                          | HTTP, WebSocket, broker, in memory |
+| `maximumUntakenBytes`          | 1,048,576                                                                                                                                     | their bytes                                                                                                                                     | HTTP, WebSocket, broker, in memory |
+| `messageBytesBudget`           | 268,435,456                                                                                                                                   | the bytes a WebSocket server holds of messages partway, across its connections                                                                  | WebSocket                          |
+| `keepAliveTimeout`             | `headersTimeout`                                                                                                                              | how long an HTTP socket may go past its last answer, and an HTTP/2 session with no answer under way, before its next head                       | HTTP                               |
 
 `exchangeTimeout`, `inactivityTimeout` and `connectionInactivityTimeout` may be without end;
-`maximumWait`, `sendGracePeriod`, `headersTimeout` and `bodyGracePeriod` are never without end.
+`maximumWait`, `sendGracePeriod`, `headersTimeout`, `keepAliveTimeout` and `bodyGracePeriod` are never
+without end. A `keepAliveTimeout` not given is the `headersTimeout` its server holds, given or not.
 A server refuses each bound out of its range as it is built. Which of two it names first is not
 stated.
 
@@ -2225,22 +2227,34 @@ it before the transport reads anything of the request, so no refusal is told; it
 time, and within 2 seconds of it, on the platform's clock.
 
 A socket an HTTP server reads heads on — its transport's, a gateway's, a WebSocket's address before
-its upgrade — with no answer under way reads a request's head whole within `headersTimeout`, or its
-server closes it ([RFC 9112 §9.5](https://www.rfc-editor.org/rfc/rfc9112#section-9.5)). The time
-counts from its open, under TLS from its handshake's end, and again in full from the end of its last
-answer, or from its drop past its deadline; a head read whole stops it. Over HTTP/2 the same holds
-of a session: a PING
-([RFC 9113 §6.7](https://www.rfc-editor.org/rfc/rfc9113#section-6.7)) or a SETTINGS stops nothing,
-and a session with an answer under way is kept. An answer dropped past its deadline, or lost with
-one, is no longer under way, though its reset still waits for a socket that takes nothing. It closes
-past its time, and within 2 seconds of it, on the platform's clock: over HTTP/1.1 without another response, or with
-HTTP's 408 where the socket sent nothing, as its platform writes it; over HTTP/2 by a GOAWAY of
-`NO_ERROR` where its platform writes one
+its upgrade — waits for a head no longer than two times allow, and its server closes it past either
+([RFC 9112 §9.5](https://www.rfc-editor.org/rfc/rfc9112#section-9.5)). `headersTimeout` runs from the
+socket's open, under TLS from its handshake's end, to the first byte of its first head, and again in
+full from each head's first byte to its end. `keepAliveTimeout` runs from the end of an answer to the
+first byte of the next head: a head begun within it has its whole `headersTimeout`. An empty line
+before a request line ([RFC 9112 §2.2](https://www.rfc-editor.org/rfc/rfc9112#section-2.2)) is no
+byte of a head, and moves neither time. How each platform times a head begun behind the answer under
+way is a row of [`docs/support.md`](../docs/support.md).
+
+Over HTTP/2, `keepAliveTimeout` bounds a session with no answer under way, from its handshake's end
+and again in full from the end of its last answer, until it reads a request's head whole. A PING
+([RFC 9113 §6.7](https://www.rfc-editor.org/rfc/rfc9113#section-6.7)), a SETTINGS or a head begun and
+not ended ([RFC 9113 §4.3](https://www.rfc-editor.org/rfc/rfc9113#section-4.3)) stops nothing, and a
+session with an answer under way is kept. An answer dropped past its deadline, or lost with one, is no
+longer under way, though its reset still waits for a socket that takes nothing. A platform that ends a
+session for a head not ended, by its own time, is a row of
+[`docs/support.md`](../docs/support.md).
+
+Such a socket closes past its time, and within 2 seconds of it, on the platform's clock: over HTTP/1.1
+without another response, or with HTTP's 408 where the socket sent no head since its open, as its
+platform writes it; over HTTP/2 by a GOAWAY of `NO_ERROR` where its platform writes one
 ([RFC 9113 §6.8](https://www.rfc-editor.org/rfc/rfc9113#section-6.8)), its socket closed
 within 2 seconds more, a GOAWAY written or not. A TLS handshake not done within `headersTimeout` is
-closed without a word. A head's own time counts from its first byte at the latest; a platform that counts it from the start of the time above is a row of
-[`docs/support.md`](../docs/support.md). So is a platform that answers a head, or closes such a
-socket, before its time or later than 2 seconds past it. The close of such a socket closes no Bead connection.
+closed without a word. A platform that answers a head, or closes such a socket, before its time or
+later than 2 seconds past it is a row of [`docs/support.md`](../docs/support.md). The close of such a
+socket closes no Bead connection. A request may cross that close, so an application SHOULD give a
+`keepAliveTimeout` longer than its clients, or the proxy before it, keep an idle socket: a client of
+Bead's keeps one 4 seconds.
 
 A body is held, on the server's clock, to come at `minimumBodyBytesPerSecond` once `bodyGracePeriod`
 passed since its head: one that has brought _R_ bytes and none more by its head's reading plus
