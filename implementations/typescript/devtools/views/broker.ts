@@ -241,7 +241,7 @@ export const brokerViewOf = (options: {
                 ? '·'
                 : `${String(record.connection)}${record.connectionHandle === undefined ? '' : ` · ${escapedOf(record.connectionHandle)}`}`,
               record.sequence === undefined ? '·' : String(record.sequence),
-              record.topic?.join('/') ?? '·',
+              record.topic === undefined ? '·' : escapedOf(record.topic.join('/')),
               bytesOf(record.bytes ?? 0),
               partsWordsOf(record) ?? '·',
               record.verdict ?? 'attempt',
@@ -266,7 +266,7 @@ export const brokerViewOf = (options: {
             ? [
                 make('td', {
                   attributes: { colspan: String(heads.length) },
-                  text: `${clockOf(record.at)} · Participant ${String(record.source)} · ${record.event === 'report' ? `Error: ${record.report ?? ''}` : record.event === 'link' ? `Link ${record.state ?? ''}${record.ended === undefined ? '' : ` · ended ${record.ended.join(', ') || 'none'}`}` : `${record.name ?? ''} ${record.isHeld === true ? 'held' : 'let go'}`}`,
+                  text: `${clockOf(record.at)} · Participant ${String(record.source)} · ${record.event === 'report' ? `Error: ${escapedOf(record.report ?? '')}` : record.event === 'link' ? `Link ${record.state ?? ''}${record.ended === undefined ? '' : ` · ended ${record.ended.join(', ') || 'none'}`}` : `${escapedOf(record.name ?? '')} ${record.isHeld === true ? 'held' : 'let go'}`}`,
                 }),
               ]
             : fields.map((text, index) => {
