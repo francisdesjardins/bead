@@ -17,13 +17,13 @@ mod tests;
 /// `line` is the whole of it, for a console; the other fields are what a structured log takes apart.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
-pub struct Report<'report> {
+pub struct PartReport<'report> {
     /// The report on one line, as [`error_line_of`](crate::error_line_of) writes one: after the
     /// connection's handle or `no connection` for a server's, after its part's name for any other's;
     /// `refused`, the status and the mark for a refusal.
     pub line: &'report str,
     /// The part that reports: `server`, or the name [`reporter_of`] was given.
-    pub part: &'static str,
+    pub part: &'report str,
     /// What went wrong, none for a refusal.
     pub error: Option<&'report RouterError>,
     /// The connection a server's error names, where it names one.
@@ -33,7 +33,7 @@ pub struct Report<'report> {
 }
 
 /// What hears the reports of a program's parts: a listener as any other, called and never waited for.
-pub type ReportListener = Arc<dyn Fn(&Report<'_>) + Send + Sync>;
+pub type ReportListener = Arc<dyn Fn(&PartReport<'_>) + Send + Sync>;
 
 /// Gives what hears the reports each error of one part, as [`reporter_of`] makes it.
 ///
@@ -41,7 +41,7 @@ pub type ReportListener = Arc<dyn Fn(&Report<'_>) + Send + Sync>;
 /// gateway or a broker participant.
 #[derive(Clone)]
 pub struct Reporter {
-    part: &'static str,
+    part: Arc<str>,
     report: ReportListener,
 }
 
@@ -64,9 +64,9 @@ impl Reporter {
 
 impl ClientListener for Reporter {
     fn on_error(&self, error: &RouterError) {
-        (self.report)(&Report {
+        (self.report)(&PartReport {
             line: &format!("{}: {}", self.part, error_line_of(error)),
-            part: self.part,
+            part: &self.part,
             error: Some(error),
             connection_handle: None,
             refusal: None,
@@ -79,9 +79,9 @@ impl ClientListener for Reporter {
 ///
 /// What `report` panics is dropped, as what any listener of errors panics is (spec 9.0, 15.1).
 #[must_use]
-pub fn reporter_of(part: &'static str, report: &ReportListener) -> Reporter {
+pub fn reporter_of(part: &str, report: &ReportListener) -> Reporter {
     Reporter {
-        part,
+        part: Arc::from(part),
         report: Arc::clone(report),
     }
 }
@@ -91,7 +91,7 @@ struct ServerReporter(ReportListener);
 
 impl ServerListener for ServerReporter {
     fn on_refusal(&self, refusal: &TransportServerRefusal) {
-        (self.0)(&Report {
+        (self.0)(&PartReport {
             line: &format!("refused {} {}", refusal.status, refusal.reason),
             part: "server",
             error: None,
@@ -103,7 +103,7 @@ impl ServerListener for ServerReporter {
     fn on_error(&self, error: &RouterError, connection_handle: Option<&ConnectionHandle>) {
         let named = connection_handle.map_or("no connection", |handle| &**handle);
 
-        (self.0)(&Report {
+        (self.0)(&PartReport {
             line: &format!("{named}: {}", error_line_of(error)),
             part: "server",
             error: Some(error),

@@ -100,7 +100,7 @@ pub use failures::errors::{
 };
 pub use failures::escaped::escaped_of;
 pub use failures::failure::{Failure, FailureOrigin, ProcedureAddress};
-pub use failures::reports::{Report, ReportListener, Reporter, attach_reporter, reporter_of};
+pub use failures::reports::{PartReport, ReportListener, Reporter, attach_reporter, reporter_of};
 pub use failures::violations::{
     CLOSING_BYTES, Judged, ReadViolations, Violation, ViolationHolder, detail_bound_of,
     violations_detail_of, violations_of, words_of,

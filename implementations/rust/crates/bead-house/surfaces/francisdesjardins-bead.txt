@@ -128,7 +128,7 @@ crate
   use failures::failure::Failure
   use failures::failure::FailureOrigin
   use failures::failure::ProcedureAddress
-  use failures::reports::Report
+  use failures::reports::PartReport
   use failures::reports::ReportListener
   use failures::reports::Reporter
   use failures::reports::attach_reporter
@@ -1246,19 +1246,19 @@ crate::failures::failure
     implements Display, Error
     derives Clone, Debug
 crate::failures::reports
-  struct Report<'report> #[non_exhaustive]
+  struct PartReport<'report> #[non_exhaustive]
     pub line: &'report str
-    pub part: &'static str
+    pub part: &'report str
     pub error: Option<&'report RouterError>
     pub connection_handle: Option<&'report ConnectionHandle>
     pub refusal: Option<&'report TransportServerRefusal>
     derives Clone, Debug
-  type ReportListener = Arc<dyn Fn(&Report<'_>) + Send + Sync>
+  type ReportListener = Arc<dyn Fn(&PartReport<'_>) + Send + Sync>
   struct Reporter
     fn listener(self) -> Arc<dyn Fn(&RouterError) + Send + Sync>
     implements ClientListener, Debug
     derives Clone
-  fn reporter_of(part: &'static str, report: &ReportListener) -> Reporter
+  fn reporter_of(part: &str, report: &ReportListener) -> Reporter
   fn attach_reporter(server: &Server, report: &ReportListener)
 crate::failures::violations
   struct Violation

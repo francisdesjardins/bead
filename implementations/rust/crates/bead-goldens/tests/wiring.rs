@@ -20,10 +20,10 @@ use bead::{
     BrokerTransportServerOptions, CallError, ClientOptions, CommandOptions, ConnectionHandle,
     Credentials, ElsewhereSession, HttpClientOptions, HttpGatewayOptions, HttpGatewayStartOptions,
     HttpTransportClientConnectOptions, HttpTransportServerOptions, JsonCodec, MetricsRegistry,
-    MetricsRegistryOptions, MqttBrokerAdapter, MqttBrokerAdapterOptions, PayloadCodec,
-    ProtocolCode, Report, RequestCredential, RequestOptions, ResolverCall, ResolverCallback,
-    ResolverError, RouterLimitsOptions, ServerOptions, SessionManager, TextCodec,
-    TransportServerStartOptions, WebSocketClientOptions, WebSocketTransportClientConnectOptions,
+    MetricsRegistryOptions, MqttBrokerAdapter, MqttBrokerAdapterOptions, PartReport, PayloadCodec,
+    ProtocolCode, RequestCredential, RequestOptions, ResolverCall, ResolverCallback, ResolverError,
+    RouterLimitsOptions, ServerOptions, SessionManager, TextCodec, TransportServerStartOptions,
+    WebSocketClientOptions, WebSocketTransportClientConnectOptions,
     WebSocketTransportServerOptions, resolver_of,
 };
 use bead_goldens::keyword_wiring::bead_wiring::{
@@ -313,17 +313,17 @@ fn failing<Codec: PayloadCodec>(_: Codec) -> ResolverCallback<Codec, Codec> {
 #[derive(Debug, PartialEq, Eq)]
 struct Told {
     line: String,
-    part: &'static str,
+    part: String,
     connection_handle: Option<ConnectionHandle>,
     error: Option<String>,
     origin: Option<String>,
 }
 
-impl From<&Report<'_>> for Told {
-    fn from(report: &Report<'_>) -> Self {
+impl From<&PartReport<'_>> for Told {
+    fn from(report: &PartReport<'_>) -> Self {
         Self {
             line: report.line.to_owned(),
-            part: report.part,
+            part: report.part.to_owned(),
             connection_handle: report.connection_handle.cloned(),
             error: report.error.map(ToString::to_string),
             origin: report.refusal.and_then(|refusal| refusal.origin.clone()),
@@ -693,7 +693,7 @@ async fn a_wirings_report_hears_each_report_once_as_one_line_beside_a_listener_o
         failed,
         Told {
             line: format!("{connection_handle}: one line\\nand another"),
-            part: "server",
+            part: "server".to_owned(),
             connection_handle: Some(Arc::clone(&connection_handle)),
             error: Some(TWO_LINES.to_owned()),
             origin: None,
@@ -711,7 +711,7 @@ async fn a_wirings_report_hears_each_report_once_as_one_line_beside_a_listener_o
         told.recv_timeout(FIVE_SECONDS).expect("a report"),
         Told {
             line: "refused 403 origin-refused".to_owned(),
-            part: "server",
+            part: "server".to_owned(),
             connection_handle: None,
             error: None,
             origin: Some("https://page.example".to_owned()),

@@ -26,7 +26,7 @@ fn holds_the_constants_of_the_contracts_this_runtime_supports_5_8_12_13_and_14_a
         "5, 8, 12, 13 and 14 held"
     );
 
-    // * no other: the module declares those four, and the crate's root offers what it declares
+    // * no other: the module declares those five, and the crate's root offers what it declares
     let declared: Vec<&str> = SOURCE
         .lines()
         .filter_map(|line| line.strip_prefix(PREFIX))

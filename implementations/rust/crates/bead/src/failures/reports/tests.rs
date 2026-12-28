@@ -4,7 +4,7 @@
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::{Report, ReportListener, attach_reporter, reporter_of};
+use super::{PartReport, ReportListener, attach_reporter, reporter_of};
 use crate::memory::{
     MemoryTransportClient, MemoryTransportClientConnectOptions, MemoryTransportClientOptions,
     MemoryTransportServer, MemoryTransportServerOptions,
@@ -27,18 +27,18 @@ impl ServerListener for Throwing {
 #[derive(Debug, PartialEq, Eq)]
 struct Told {
     line: String,
-    part: &'static str,
+    part: String,
     has_error: bool,
     connection_handle: Option<ConnectionHandle>,
 }
 
-impl From<&Report<'_>> for Told {
-    fn from(report: &Report<'_>) -> Self {
+impl From<&PartReport<'_>> for Told {
+    fn from(report: &PartReport<'_>) -> Self {
         assert!(report.refusal.is_none(), "no refusal");
 
         Self {
             line: report.line.to_owned(),
-            part: report.part,
+            part: report.part.to_owned(),
             has_error: report.error.is_some(),
             connection_handle: report.connection_handle.cloned(),
         }
@@ -51,7 +51,7 @@ async fn gives_one_function_a_servers_reports_under_their_connection_and_a_parts
     let report: ReportListener = {
         let told = Arc::clone(&told);
 
-        Arc::new(move |report: &Report<'_>| {
+        Arc::new(move |report: &PartReport<'_>| {
             told.lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(Told::from(report));
@@ -80,26 +80,27 @@ async fn gives_one_function_a_servers_reports_under_their_connection_and_a_parts
     let error = RouterError::Other(Arc::new(io::Error::other("one line\nand another")));
 
     reporter_of("gateway", &report).listener()(&error);
-    reporter_of("client", &report).on_error(&error);
+    // * a name made as the program runs
+    reporter_of(&["cl", "ient"].concat(), &report).on_error(&error);
 
     assert_eq!(
         *told.lock().unwrap_or_else(PoisonError::into_inner),
         [
             Told {
                 line: format!("{connection_handle}: a listener panicked: one line\\nand another"),
-                part: "server",
+                part: "server".to_owned(),
                 has_error: true,
                 connection_handle: Some(connection_handle),
             },
             Told {
                 line: "gateway: one line\\nand another".to_owned(),
-                part: "gateway",
+                part: "gateway".to_owned(),
                 has_error: true,
                 connection_handle: None,
             },
             Told {
                 line: "client: one line\\nand another".to_owned(),
-                part: "client",
+                part: "client".to_owned(),
                 has_error: true,
                 connection_handle: None,
             },

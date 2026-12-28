@@ -34,7 +34,7 @@ use crate::envelope::Credential;
 use crate::envelope::constants::{ProtocolCode, RouterSide};
 use crate::failures::errors::{ProgrammerError, Refusal, TransportError};
 use crate::failures::failure::ProcedureAddress;
-use crate::failures::reports::{Report, ReportListener, attach_reporter};
+use crate::failures::reports::{PartReport, ReportListener, attach_reporter};
 use crate::router::types::{BoxFuture, ConnectionHandle, RouterError, TransportMessage};
 use crate::server::{Server, ServerOptions};
 use crate::service::identity::IdentityRefusal;
@@ -3006,7 +3006,7 @@ async fn refuses_procedures_given_for_a_name_it_does_not_serve_as_the_transport_
 // spec 15.1: a wiring listens to no server's participant of its own
 #[tokio::test]
 async fn hears_once_through_its_servers_transport_what_a_brokers_participant_reports() {
-    let told: Arc<Mutex<Vec<(String, &str)>>> = Arc::default();
+    let told: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
     let broker = broker();
     let participant = participant_of(
         &adapter_of(&broker, "ada"),
@@ -3021,8 +3021,8 @@ async fn hears_once_through_its_servers_transport_what_a_brokers_participant_rep
     let report: ReportListener = {
         let told = Arc::clone(&told);
 
-        Arc::new(move |report: &Report<'_>| {
-            locked(&told).push((report.line.to_owned(), report.part));
+        Arc::new(move |report: &PartReport<'_>| {
+            locked(&told).push((report.line.to_owned(), report.part.to_owned()));
         })
     };
 
@@ -3039,7 +3039,60 @@ async fn hears_once_through_its_servers_transport_what_a_brokers_participant_rep
         [(
             "no connection: a message to the inbox of ada is no parcel: 1 byte, under a parcel's 28"
                 .to_owned(),
-            "server"
+            "server".to_owned()
         )]
+    );
+}
+
+// spec 15.21
+#[tokio::test]
+async fn hears_through_its_servers_transport_disposed_first_the_reconnection_a_brokers_participants_stop_ends()
+ {
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let broker = broker();
+    let adapter = adapter_of(&broker, "ada");
+    let participant = participant_of(
+        &adapter,
+        &BrokerParticipantOptions {
+            reconnect: Some(TransportClientReconnectOptions {
+                delay: Some(TransportClientReconnectDelay::Resolver(Arc::new(
+                    |_previous, _attempt| Duration::from_secs(60),
+                ))),
+                ..TransportClientReconnectOptions::default()
+            }),
+            ..BrokerParticipantOptions::default()
+        },
+    );
+    let transport = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a transport");
+    let server =
+        Server::new(Arc::new(transport.clone()), &ServerOptions::default()).expect("a server");
+    let report: ReportListener = {
+        let told = Arc::clone(&told);
+
+        Arc::new(move |report: &PartReport<'_>| {
+            locked(&told).push(report.line.to_owned());
+        })
+    };
+
+    attach_reporter(&server, &report);
+    transport.start().await.expect("started");
+    // * its link lost, each attempt refused until its stop
+    adapter.lose();
+    adapter
+        .start(BrokerStart::default())
+        .await
+        .expect("started");
+    super::settle().await;
+    server.dispose().await.expect("disposed");
+    assert!(locked(&told).is_empty(), "nothing told before its stop");
+    participant.dispose().await;
+
+    assert_eq!(
+        *locked(&told),
+        [
+            "no connection: the link of ada went down, and its reconnection ended: the reconnection was cancelled"
+        ]
     );
 }
