@@ -2031,7 +2031,7 @@ public sealed class HttpGateway : IAsyncDisposable
     // own reader
     // ! a middleware's stream in the body's place is read through another, and throws the same type for
     // the application's own faults, a synchronous read say: those are told, and answered 500. So is a
-    // trailer Kestrel cannot decode under such a stream, since nothing tells the two apart
+    // trailer Kestrel cannot decode under such a stream: the type is all that is read of a failure
     private static bool IsTrailerKestrels(HttpRequest request, PipeReader reader)
     {
         return request.Headers.TransferEncoding.Count > 0 && reader.GetType().Assembly == typeof(KestrelServerOptions).Assembly;
@@ -2088,10 +2088,11 @@ public sealed class HttpGateway : IAsyncDisposable
 
     // a request's target as it came (3.6): an absolute-form target's path and query, its authority
     // aside (spec 15.12)
-    // ! never Request.Path, which decodes it, but where Kestrel gives no RawTarget
+    // ! never Request.Path, which decodes it, but where the server gives no RawTarget: ASP.NET Core's
+    // test server gives an empty one
     private static string RawTargetOf(HttpContext context)
     {
-        var raw = context.Features.Get<IHttpRequestFeature>()?.RawTarget ?? (context.Request.Path + context.Request.QueryString).ToString();
+        var raw = context.Features.Get<IHttpRequestFeature>()?.RawTarget is { Length: > 0 } target ? target : (context.Request.Path + context.Request.QueryString).ToString();
 
         return HostsAndOrigins.TargetRestOf(raw);
     }

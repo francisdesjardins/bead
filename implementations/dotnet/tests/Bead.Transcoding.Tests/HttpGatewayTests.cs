@@ -4211,6 +4211,24 @@ public sealed class HttpGatewayTests
         }
     }
 
+    [Fact]
+    public async Task Answers_mounted_on_a_server_that_gives_no_raw_target_as_ASP_NET_Core_s_test_server_does()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+
+        var (application, port) = await MountedBehindReader(gateway);
+
+        await using (application)
+        {
+            using var socket = await Opened(port, EchoOctetsOf(port, (["connection: close", "x-reader: untargeted", "content-length: 2"], "{}")));
+
+            Assert.Equal(200, (await new Exchanges.Reader(socket).ReadHead().WaitAsync(Patience, Cancelled)).Status);
+
+            await application.StopAsync(Cancelled);
+        }
+    }
+
     // spec 15.12; Kestrel's own (docs/support.md, "Differences"): an application's decodes a request's
     // fields as UTF-8 by default
     [Fact]
@@ -6993,7 +7011,8 @@ public sealed class HttpGatewayTests
     // a request's body read before the gateway takes it, by its x-reader: taken whole, two bytes
     // peeked, its reader completed, its first read examined and left, or buffered and read whole,
     // in part, through its reader or not at all, copied into a stream of the middleware's own, one that
-    // reads it synchronously put in its place, or its next read cancelled; any other, untouched
+    // reads it synchronously put in its place, or its next read cancelled; or its raw target emptied; any
+    // other, untouched
     private static async Task ReadBefore(HttpContext context, RequestDelegate next)
     {
         var request = context.Request;
@@ -7001,6 +7020,12 @@ public sealed class HttpGatewayTests
 
         switch (request.Headers["x-reader"].ToString())
         {
+            case "untargeted":
+                {
+                    context.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget = "";
+
+                    break;
+                }
             case "taken":
                 {
                     await request.Body.CopyToAsync(Stream.Null, aborted);

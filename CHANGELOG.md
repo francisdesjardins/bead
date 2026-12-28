@@ -217,6 +217,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   nothing more ends as one under TLS does. Its socket stayed open until its client went.
 - On the C# side, a trailer that holds an octet past ASCII no longer answers its exchange 500, and one
   that holds a NUL is answered 400. A gateway told its application an error for each.
+- On the C# side, a gateway mounted under ASP.NET Core's test server answers its routes. It answered 404
+  to each, since that server gives no raw target.
 - On the C# side, a cookie that holds an octet that is no UTF-8 no longer ends the HTTP/2 session, with
   every other request on it.
 - On the C# side, a `Connection` that lists a control character or an octet past ASCII beside `close`,
