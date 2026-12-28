@@ -229,6 +229,7 @@ fn is_key(text: &str) -> bool {
 }
 
 /// Whether a client offers these tokens, each distinct in any ASCII case (spec 15.2).
+#[cfg(feature = "websocket")]
 pub(crate) fn is_offered_list(protocols: &[String]) -> bool {
     let mut seen = std::collections::HashSet::with_capacity(protocols.len());
 

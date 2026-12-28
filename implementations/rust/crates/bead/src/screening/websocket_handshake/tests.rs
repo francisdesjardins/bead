@@ -11,6 +11,7 @@ use super::{
     WebSocketRefusals, refusal_of_handshake, told_of_handshake,
 };
 
+#[cfg(feature = "websocket")]
 #[test]
 fn the_subprotocol_lists() {
     use crate::testing::vectors;

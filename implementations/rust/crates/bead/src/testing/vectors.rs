@@ -498,7 +498,7 @@ pub fn envelope_of(envelope: &VectorEnvelope) -> Result<Envelope, String> {
 }
 
 /// A WebSocket connect's subprotocol list and whether the client offers it.
-#[cfg(test)]
+#[cfg(all(test, feature = "websocket"))]
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct SubprotocolListVector {
     pub(crate) name: String,
