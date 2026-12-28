@@ -119,7 +119,8 @@ A test that needs protoc or protoc-gen-buffa skips when beadc does not find it. 
 
 The goldens, `builder/test/golden/`, are what the targets write. After a change to a target,
 `BEADC_WRITE_GOLDEN=1 yarn test` writes them again. `yarn type-check` compiles the TypeScript ones, the C#
-solution its own, and the Rust workspace's `bead-goldens` the Rust ones. `yarn options:generate` writes the
+solution its own, and the Rust workspace's `bead-goldens` the Rust ones. The workspace's
+`bead-readme` compiles the Rust README examples with the generated Hello service. `yarn options:generate` writes the
 code that reads the options, and `yarn unicode:generate` the Unicode tables of a `pattern`.
 
 Each side's interop code is generated from that blueprint, as the root's [`beadc.yaml`](../beadc.yaml)

@@ -928,10 +928,13 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
    * Builds a server on the transport's listener: `node:http`'s `createServer` by default,
    * `(listener) => createServer({ key, cert }, listener)` from `node:https`, or
    * `createSecureServer({ allowHTTP1: true, … }, listener)` from `node:http2`. The transport sets
-   * its `headersTimeout` and its `keepAliveTimeout` to its own `headersTimeout`, its
-   * `requestTimeout` to 0 and its `connectionsCheckingInterval` to a second before it listens,
-   * where the server has them, as `node:http`'s, `node:https`'s and the secure one of `node:http2`
-   * do; it times each HTTP/2 session and each TLS handshake to its `headersTimeout` itself. It is
+   * its `headersTimeout` and its `keepAliveTimeout` to its own, its `keepAliveTimeoutBuffer` past
+   * both, its `requestTimeout` to 0 and its `connectionsCheckingInterval` to a second before it
+   * listens, where the server has them, as `node:http`'s, `node:https`'s and the secure one of
+   * `node:http2` do; it times each kept socket, each HTTP/2 session and each TLS handshake itself.
+   * A server given another `keepAliveTimeout` than the transport's fails the start with a
+   * {@link ProgrammerError}: give the transport's option. Node's default, 5,000, cannot be told from
+   * one given, nor any value of a `node:http2` server's on Node 24.9, which shows none. It is
    * called once per address the transport binds, told it as `address`: on `localhost`, twice,
    * `127.0.0.1` then `::1`, so every server it builds is to be configured alike — a certificate
    * rotated by `setSecureContext`, an SNI context added, a timeout, a `tlsClientError` listener —
@@ -975,11 +978,21 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
   /**
    * Milliseconds a request's head may take to come whole, judged each second by the server's own
    * parser, which answers it 408 past them, unmarked, its connection closed (spec 15.12): from 1 to
-   * 2³¹ − 1, rounded to the nearest whole one; 0 and `Infinity` are refused. A socket or an HTTP/2
-   * session with no head and no answer under way, and a TLS handshake, are closed past them too.
-   * Defaults to {@link HEADERS_TIMEOUT}.
+   * 2³¹ − 1, rounded to the nearest whole one; 0 and `Infinity` are refused. A TLS handshake, and a
+   * socket that sends no head from its open, are closed past them too. Defaults to
+   * {@link HEADERS_TIMEOUT}.
    */
   headersTimeout?: number | undefined;
+  /**
+   * Milliseconds a socket is kept past its last answer before the first byte of its next head, and
+   * an HTTP/2 session with no answer under way before a head whole, then closed without another
+   * response, within 2 seconds (spec 15.12): from 1 to 2³¹ − 1, rounded to the nearest whole one; 0
+   * and `Infinity` are refused. Behind a proxy or a load balancer, longer than it keeps an idle
+   * socket, or a request may cross the close; under 5 s, it may cross one of a Bead client's, which
+   * keeps an idle socket 4 s, or 2 s less than what the server's `Keep-Alive` field hints on the
+   * TypeScript side. Defaults to `headersTimeout`, given or not.
+   */
+  keepAliveTimeout?: number | undefined;
   /**
    * Milliseconds a connection may go with no exchange under way before it is closed: from 1 to
    * 2³¹ − 1, rounded to the nearest whole one, or `Infinity` for never; 0 is refused. It tells a

@@ -450,6 +450,12 @@ internal sealed class RouterSeries(MetricsRegistry registry)
     /// <summary>The calls it makes that carry no series.</summary>
     public CallSeries Made { get; } = registry.CallsOf((CallRole.Client, null));
 
+    /// <summary>Runs <paramref name="declare"/>, whose declarations its registry keeps together, all or none.</summary>
+    public void Together(Action declare)
+    {
+        registry.Together(declare);
+    }
+
     /// <summary>A resolver registered: its procedure to the server families, and to the notification families when it notifies.</summary>
     public ResolverSeries DeclareResolver(Procedure procedure, bool notifies)
     {

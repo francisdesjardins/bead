@@ -22,9 +22,8 @@ public sealed record ServiceClientOptions<TService>
 {
     /// <summary>
     /// The window of each procedure that notifies, above 0: its subscription paced at it (spec
-    /// 11.4). It paces every procedure of its name. One not given goes unpaced. A window for a
-    /// procedure the service lacks, or one that does not notify, is an
-    /// <see cref="ArgumentException"/>.
+    /// 11.4). One not given goes unpaced. A window for a procedure the service lacks, or one that
+    /// does not notify, is an <see cref="ArgumentException"/>.
     /// </summary>
     public IServiceWindows<TService>? Windows { get; init; }
 
@@ -70,9 +69,9 @@ public sealed class ServiceClient<TService>
 
     /// <summary>
     /// The client side of <paramref name="procedures"/>, over <paramref name="client"/>: two at one
-    /// address, one the service layer did not describe, and a window for a procedure the service
-    /// lacks or one that does not notify, are an <see cref="ArgumentException"/>; a window below 1
-    /// too, as its notification refuses it.
+    /// address, of two service ids or of one name (spec 16.6), one the service layer did not
+    /// describe, and a window for a procedure the service lacks or one that does not notify, are an
+    /// <see cref="ArgumentException"/>; a window below 1 too, as its notification refuses it.
     /// A procedure its client's services hold already at another window, a second client side over
     /// one Bead client, is an <see cref="InvalidOperationException"/>.
     /// </summary>

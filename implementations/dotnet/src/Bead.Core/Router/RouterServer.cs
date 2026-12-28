@@ -511,6 +511,15 @@ public sealed class RouterServer : IRouterLike, IDisposable
     }
 
     /// <summary>
+    /// Runs <paramref name="register"/>, whose resolvers and requesters are kept together, all or
+    /// none: a service's, as it is offered.
+    /// </summary>
+    internal void Together(Action register)
+    {
+        _core.Together(register);
+    }
+
+    /// <summary>
     /// Answers a request, as <see cref="IRouterLike.Respond"/> says, in a turn of its own behind what
     /// came before it (spec 9.0); once disposed, it fails unsent, a
     /// <see cref="DisconnectException"/>.

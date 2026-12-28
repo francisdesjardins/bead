@@ -333,7 +333,8 @@ among them, and a `.rs` in Rust, `bead_wiring.rs` among them. Without
 `clean`, such a file that the source no longer gives, which nothing but beadc writes, is named by
 `generate` and left, and fails `generate --check`, so a service a source dropped never ships in
 silence. A file under protoc's, protoc-gen-es's or Buffa's header, a project's own as much as
-beadc's, is not named. Under `clean` it takes out of each output's folder a file of a kind it
+beadc's, is not named. A path that is on disk a file the run writes, by another case or through a
+link, is not left over. Under `clean` it takes out of each output's folder a file of a kind it
 writes that this run does not, read by its first lines in every target, and prints each. Those
 kinds are the files beadc owns and, where messages are generated, a `_pb.ts` with protoc-gen-es's
 header, a `.cs` with protoc's at the path protoc gives its source and a `.rs` with Buffa's under a

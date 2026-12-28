@@ -701,7 +701,9 @@ public sealed class Server<TData> : IBeadServer<TData>
     {
         lock (_gate)
         {
-            if (_disposed is not null)
+            // ! a turn may have stored a session since this thread found none: its timers bound the
+            // connection, and nothing would stop one armed here
+            if (_disposed is not null || Sessions.Get(connectionHandle) is not null)
             {
                 return;
             }
@@ -934,6 +936,13 @@ public sealed class Server<TData> : IBeadServer<TData>
         lock (_gate)
         {
             isConnected = _connections.Contains(connectionHandle);
+
+            // ! another thread may have ended the session since it was stored, and told its end first:
+            // the server's own timer, which that end armed, is then all that bounds the connection
+            if (isConnected && Sessions.Get(connectionHandle) is not null)
+            {
+                StopWaiting(connectionHandle);
+            }
         }
 
         if (!isConnected)
@@ -943,7 +952,6 @@ public sealed class Server<TData> : IBeadServer<TData>
             return;
         }
 
-        StopWaiting(connectionHandle);
         OnSessionStored(connectionHandle);
     }
 

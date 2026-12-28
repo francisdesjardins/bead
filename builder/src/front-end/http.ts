@@ -575,7 +575,7 @@ export const checkHttp = (input: IProtoInput): IDiagnostic[] => {
         report('HTTP_ANY', {
           file: desc.file,
           path: fieldPathOf(field),
-          message: `${desc.typeName}.${field.name} holds a ${ANY}: a gateway writes one of a type among the blueprint's messages, and fails any other, 500`,
+          message: `${desc.typeName}.${field.name} holds a ${ANY}: a gateway writes one of a type its definitions hold, and fails any other, 500`,
         });
       }
     }

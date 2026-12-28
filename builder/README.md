@@ -165,7 +165,11 @@ names. Messages that another run of the same generator wrote there carry the sam
 too, so give each output a folder of its own. `init` sets `clean`.
 
 Without `clean`, `generate` removes nothing. It names each leftover file that carries beadc's header, and
-`generate --check` fails on it.
+`generate --check` fails on it. It names no leftover message file, whose header is the message generator's
+and which may be yours. A selection that narrows can leave one that imports a type the files beside it no
+longer declare. A TypeScript build that takes it in fails, and so does a C# one where a message uses that
+type. Where only an rpc of its `.proto` does, the C# build passes and the file's descriptor throws when it
+is read. Take the file out, or set `clean`.
 
 ### Where beadc works
 
@@ -556,10 +560,34 @@ Each file opens with beadc's version, the source and a line that says not to edi
 version of the runtime's contract it needs, such as `GENERATED_CODE_SUPPORTS_VERSION_11`, or 13 in a file
 with an admission of several rules, so a library that lacks that version fails the build.
 
-With `messages: generate`, beadc also writes the protobuf messages, with the generator each language's
-developers already use. With `messages: external`, your own build writes them and the generated code imports
-them. The messages beadc writes carry neither protovalidate's options nor `google.api.http`, unless the
-output sets `keepValidateOptions` or `keepHttpOptions`.
+With `messages: generate`, beadc writes the protobuf messages with each language's generator. An
+output's messages follow the procedures it names. When each side it writes, `server`, `client` or
+`gateway`, names its `procedures`, the output gets the types of their requests, responses,
+notifications and commands, and the messages and enums those types refer to, across files. It also
+gets each message that encloses one of them, with its fields, and the extensions the contract
+declares of them, even in a file nothing imports. An output whose sides all name `[]` gets no message. A
+transport's selection limits what it serves. The server gets the messages of every procedure it
+serves.
+
+An output gets the contract's whole message files, and the files they import, in the two cases below.
+
+- One of its sides names no `procedures`, as `client: {}` or `gateway: {}`, or it names neither
+  `server` nor `client`. An extension declared in a file nothing imports is not among its messages.
+- Its procedures reach a protobuf `Any`. The payload gives its `@type` at run time and can name
+  any message of the contract. The output keeps the extensions of the messages its procedures reach,
+  as a narrowed one does. An `Any` in the message of a custom option set on what they reach
+  counts too, since Buf keeps that message.
+
+A service or a procedure added to the contract therefore takes no message out of an output. If your
+code uses a message that none of an output's procedures reach, leave `procedures` out of one of its
+sides, or write the messages yourself with `messages: external`.
+
+Each output has its own descriptors. If an application needs one registry shared by several
+outputs, it can supply one set of message definitions through `messages: external`.
+
+With `messages: external`, your own build chooses and writes the messages, and the generated code
+imports them. The messages beadc writes carry neither protovalidate's options nor
+`google.api.http`, unless the output sets `keepValidateOptions` or `keepHttpOptions`.
 [Messages your own build writes](#messages-your-own-build-writes) gives each language's setup.
 
 Writing the C# messages needs protoc, and writing the Rust ones protoc-gen-buffa, at the versions
@@ -693,7 +721,7 @@ the JSON, the format, the features, the schema, then the rules that compare entr
 | `HTTP_UPDATE_MASK`              | warning: a `patch` whose `update_mask` is no `google.protobuf.FieldMask`                                                                                                                   | a gateway fills only a `FieldMask` from the body (AIP-134)                                           |
 | `HTTP_REQUIRED_UNBOUND`         | a rule that leaves unset, whatever its caller sends, a field protobuf requires                                                                                                             | a gateway would refuse every call to it (transcoding 5.2)                                            |
 | `HTTP_PATCH_REQUIRED`           | warning: a `patch` with an `update_mask` of type `FieldMask`, whose `body` names a message field, when that message holds a field protobuf requires that no variable binds                 | the derived mask names that field on every call, unless the caller sends its own (transcoding 4.5)   |
-| `HTTP_ANY`                      | warning: a `google.protobuf.Any` a binding reaches                                                                                                                                         | a gateway writes one only when its type is among the blueprint's messages, and otherwise answers 500 |
+| `HTTP_ANY`                      | warning: a `google.protobuf.Any` a binding reaches                                                                                                                                         | a gateway writes one only where its definitions hold the message it names, and otherwise answers 500 |
 
 ### On a `.proto` and on a blueprint
 
@@ -802,9 +830,11 @@ request. `http.prefix` in `beadc.yaml` changes `/api`. A command has no route.
 A method's `option (google.api.http)` adds the routes it states. beadc has googleapis' two files, so
 `import "google/api/annotations.proto";` resolves with no copy in the project.
 
-`openapi.out` writes one OpenAPI 3.1.1 document of the whole blueprint. It describes each route, each
-message in the JSON form Bead writes, the payload rules, the failures as RFC 9457 problems and one security
-scheme. Section 11 of the transcoding says what it holds.
+`openapi.out` writes one OpenAPI 3.1.1 document of every route of the blueprint. It describes each route,
+each message and enum a route reaches in the JSON form Bead writes, the payload rules, the failures as RFC
+9457 problems and one security scheme. A message that only a command uses is not in it. The payload of a
+`google.protobuf.Any` names its message at run time, so the document may not describe that message. Section
+11 of the transcoding says what it holds.
 
 An output with a `gateway` holds, in one file:
 

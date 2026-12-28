@@ -255,6 +255,8 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
           !GOLDEN_CONFIGS.has(name) &&
           !name.startsWith(HTTP_GOLDEN) &&
           !name.startsWith(SUBSETS_GOLDEN) &&
+          !name.startsWith('selected-service/') &&
+          !name.startsWith('selected-procedure/') &&
           !name.startsWith('keyword-wiring/') &&
           !name.startsWith(WIRING_GOLDEN)
         );
@@ -474,12 +476,12 @@ test("a function that gathers resolvers refuses one left out, a command's and ot
   );
 });
 
-test('a wiring refuses a record missing a resolver, options missing a transport, and a server given a clock or sessions', () => {
+test('a wiring refuses a record missing a resolver, options missing a transport, a server given a clock, and a broker transport given names', () => {
   const refused = refusedOf('use-wiring.ts', [
     "    // @ts-expect-error watch's resolver is missing\n",
     "    // @ts-expect-error the client's transports are missing\n",
     "        // @ts-expect-error the server's clock is its transports'\n",
-    "        // @ts-expect-error the server's sessions are its layers' on this side\n",
+    "      // @ts-expect-error a broker kind's names are its keys', which the wiring gives\n",
   ]);
 
   // * each by its missing member or its excess one
@@ -490,7 +492,7 @@ test('a wiring refuses a record missing a resolver, options missing a transport,
     /use-wiring\.ts\(\d+,\d+\): error TS2353: Object literal may only specify known properties, and 'clock'/u
   );
   expect(refused).toMatch(
-    /use-wiring\.ts\(\d+,\d+\): error TS2353: Object literal may only specify known properties, and 'sessions'/u
+    /use-wiring\.ts\(\d+,\d+\): error TS2353: Object literal may only specify known properties, and 'names'/u
   );
 });
 

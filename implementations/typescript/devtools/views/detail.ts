@@ -35,6 +35,7 @@ import {
   numberOf,
   originWordsOf,
   schemeNameOf,
+  shownOf,
   spanOf,
   violationFieldOf,
   violationsReadOf,
@@ -276,8 +277,8 @@ const violationsViewOf = (read: IReadViolations): Node[] => {
                   const cells = {
                     bounds: boundsWordsOf(violation),
                     field: violationFieldOf(violation),
-                    rule: violation.ruleId,
-                    words: violation.message ?? '',
+                    rule: shownOf(violation.ruleId),
+                    words: shownOf(violation.message ?? ''),
                   };
 
                   return make('tr', {
@@ -320,7 +321,10 @@ const overviewOf = (call: ICall, context: IDetailContext): Node[] => {
       `${typeWordsOf(call)}${subscription?.isPaced === true ? ', credited as it settles' : ''}`,
     ],
     ['Client', context.client],
-    ['Connection', call.connectionHandle],
+    [
+      'Connection',
+      call.connectionHandle === undefined ? undefined : shownOf(call.connectionHandle),
+    ],
     [
       'Destination',
       destination === undefined ? undefined : `${String(destination)}, through the server's relay`,
@@ -388,10 +392,12 @@ const overviewOf = (call: ICall, context: IDetailContext): Node[] => {
       after: violations === undefined ? [] : violationsViewOf(violations),
       more:
         error?.code === undefined
-          ? [error?.message ?? '']
+          ? [shownOf(error?.message ?? '')]
           : [
               `${error.scope === FailureScope.APPLICATION ? "The procedure's own code" : 'A protocol code'}${originWordsOf(error) === undefined ? '' : `, ${originWordsOf(error) ?? ''}`}${error.destinationId === undefined ? '' : `, for destination ${String(error.destinationId)}`}.`,
-              ...(error.detail === undefined || violations !== undefined ? [] : [error.detail]),
+              ...(error.detail === undefined || violations !== undefined
+                ? []
+                : [shownOf(error.detail)]),
             ],
       text: `Failed: ${outcomeOf(call)}.`,
     });

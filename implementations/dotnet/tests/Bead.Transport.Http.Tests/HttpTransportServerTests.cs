@@ -2862,6 +2862,203 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Empty(_messages);
     }
 
+    // how long a test waits past an IdleBound: spec 15.12's 2 seconds, a platform's second and half a
+    // second more, the other bound never near
+    private static readonly TimeSpan PastIdleBound = TimeSpan.FromMilliseconds(4500);
+    private static readonly TimeSpan OtherBound = TimeSpan.FromSeconds(10);
+
+    // a connect's head, whole; its answer keeps its socket
+    private static readonly string ConnectHead = $"POST /bead HTTP/1.1\r\nHost: {Host}\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n";
+
+    // writes a head, its first 20 bytes then, a time later, the others, and gives its answer's status
+    private static async Task<int> StatusInTwo(Wire wire, (string Head, TimeSpan Past) written)
+    {
+        await wire.Write(written.Head[..20]);
+        await Task.Delay(written.Past, Cancelled);
+        await wire.Write(written.Head[20..]);
+        var (head, _) = await wire.Read();
+
+        return head.Status;
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Answers_a_head_begun_within_keep_alive_timeout_and_whole_past_it_within_headers_timeout()
+    {
+        await Start(new HttpTransportServerOptions { HeadersTimeout = OtherBound, KeepAliveTimeout = IdleBound });
+        using var wire = await Wire.Open(_port);
+
+        Assert.Equal(201, await StatusInTwo(wire, (ConnectHead, TimeSpan.Zero)));
+        Assert.Equal(201, await StatusInTwo(wire, (ConnectHead, PastIdleBound)));
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Answers_408_a_head_begun_behind_the_answer_under_way_that_does_not_come_whole()
+    {
+        await Start(new HttpTransportServerOptions { HeadersTimeout = TimeSpan.FromSeconds(3), KeepAliveTimeout = IdleBound });
+        var (connectionToken, _) = await Connect(isListening: true);
+        using var wire = await Wire.Open(_port);
+
+        await wire.Write($"GET /bead HTTP/1.1\r\nHost: {Host}\r\n{HttpTransport.ConnectionTokenHeader}: {connectionToken}\r\n{HttpTransport.AfterHeader}: 0\r\n{HttpTransport.WaitHeader}: 1000\r\n\r\n");
+        await Until(() => { return Count("listens") == 1; });
+        await wire.Write(ConnectHead[..20]);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        var (ended, _) = await wire.Read();
+        var answered = Stopwatch.StartNew();
+        var (late, _) = await wire.Read();
+
+        Assert.Equal((204, 408), (ended.Status, late.Status));
+        Assert.True(answered.Elapsed > TimeSpan.FromMilliseconds(2500), $"{answered.Elapsed}: its keep-alive timeout's");
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Gives_a_head_begun_behind_the_answer_to_a_request_with_a_body_its_headers_timeout()
+    {
+        await Start(new HttpTransportServerOptions { HeadersTimeout = TimeSpan.FromSeconds(6), KeepAliveTimeout = IdleBound });
+        var (connectionToken, connectionHandle) = await Connect();
+        using var wire = await Wire.Open(_port);
+        var asked = EnvelopeOf(EnvelopeKind.Request, 1);
+
+        await wire.Write([.. Encoding.ASCII.GetBytes(PostHead(connectionToken, $"Content-Length: {asked.Length}")), .. asked]);
+        await Until(() => { return _messages.Count == 1; });
+        await wire.Write(ConnectHead[..20]);
+        await Task.Delay(TimeSpan.FromMilliseconds(300), Cancelled);
+        await _server.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Result, 1), false), connectionHandle).WaitAsync(Patience, Cancelled);
+        var (given, _) = await wire.Read();
+        var answered = Stopwatch.StartNew();
+        var (late, _) = await wire.Read();
+
+        Assert.Equal((200, 408), (given.Status, late.Status));
+        // past its keep-alive timeout, 15.12's 2 seconds, a platform's check and a second more
+        Assert.True(answered.Elapsed > TimeSpan.FromSeconds(5), $"{answered.Elapsed}: its keep-alive timeout's");
+    }
+
+    // spec 15.12, RFC 9112 §2.2: an empty line before a request line begins no head
+    [Fact]
+    public async Task Closes_a_kept_alive_socket_that_sends_empty_lines_alone_without_another_response()
+    {
+        await Start(new HttpTransportServerOptions { HeadersTimeout = IdleBound });
+        using var wire = await Wire.Open(_port);
+
+        Assert.Equal(201, await StatusInTwo(wire, (ConnectHead, TimeSpan.Zero)));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var idle = Stopwatch.StartNew();
+        var dribbling = Dribbled(wire, (string.Concat(Enumerable.Repeat("\r\n", 50)), stop.Token));
+
+        Assert.True(await wire.IsClosed());
+        Assert.InRange(idle.Elapsed, NoEndBefore, EndWithin);
+        await stop.CancelAsync();
+        await dribbling;
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Holds_a_socket_silent_from_its_open_to_headers_timeout_whatever_its_keep_alive_timeout()
+    {
+        await Start(new HttpTransportServerOptions { HeadersTimeout = IdleBound, KeepAliveTimeout = OtherBound });
+        using var ended = await Wire.Open(_port);
+        var silent = Stopwatch.StartNew();
+
+        await using var kept = new HttpTransportServer(new HttpTransportServerOptions { HeadersTimeout = OtherBound, KeepAliveTimeout = IdleBound });
+        using var open = await Wire.Open((await kept.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port);
+
+        Assert.True(await ended.IsClosed());
+        Assert.InRange(silent.Elapsed, NoEndBefore, EndWithin);
+        await Task.Delay(PastIdleBound, Cancelled);
+        Assert.Equal(201, await StatusInTwo(open, (ConnectHead, TimeSpan.Zero)));
+    }
+
+    // spec 15.12: Kestrel asks each connection to end, and waits for it as long as the stop's grace
+    [Fact]
+    public async Task Stops_with_a_socket_silent_from_its_open_before_its_grace_runs_out()
+    {
+        // * the grace is on the platform's clock, which nothing advances here
+        await Start(new HttpTransportServerOptions { Platform = _time });
+        using var wire = await Wire.Open(_port);
+
+        // the server has that socket once it answers another's
+        await Connect();
+        await _server.Stop().WaitAsync(Patience, Cancelled);
+        Assert.True(await wire.IsClosed());
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Reads_whole_at_its_address_and_its_WebSocket_s_a_first_head_begun_late_in_its_socket_s_silence_within_headers_timeout_of_its_first_byte()
+    {
+        var headersTimeout = TimeSpan.FromSeconds(3);
+
+        await Start(new HttpTransportServerOptions { HeadersTimeout = headersTimeout });
+        await using var webSocket = new WebSockets.WebSocketTransportServer(new WebSockets.WebSocketTransportServerOptions { HeadersTimeout = headersTimeout });
+        var webSocketPort = (await webSocket.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port;
+
+        // * at the WebSocket's address no upgrade, refused once its head is whole
+        var statuses = await Task.WhenAll(new[] { (_port, ConnectHead), (webSocketPort, $"GET / HTTP/1.1\r\nHost: {Host}\r\n\r\n") }.Select(async (late) =>
+        {
+            var (port, head) = late;
+            using var wire = await Wire.Open(port);
+
+            await Task.Delay(TimeSpan.FromSeconds(2), Cancelled);
+
+            return await StatusInTwo(wire, (head, TimeSpan.FromSeconds(2)));
+        }));
+
+        Assert.Equal([201, 426], statuses);
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Takes_its_policy_s_headersTimeout_for_a_keepAliveTimeout_neither_gives()
+    {
+        await Start(new HttpTransportServerOptions { Policy = HttpPolicy.Of(new HttpPolicyOptions { HeadersTimeout = IdleBound }) });
+        using var wire = await Wire.Open(_port);
+
+        Assert.Equal(201, await StatusInTwo(wire, (ConnectHead, TimeSpan.Zero)));
+        var idle = Stopwatch.StartNew();
+
+        Assert.True(await wire.IsClosed());
+        Assert.InRange(idle.Elapsed, NoEndBefore, EndWithin);
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Holds_an_HTTP_1_1_socket_to_both_timeouts_as_one_in_clear_a_first_head_begun_late_among_them()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, HeadersTimeout = TimeSpan.FromSeconds(5), KeepAliveTimeout = IdleBound });
+        using var wire = await Wire.OpenSecure(_port, Certificate.Value);
+        var late = TimeSpan.FromSeconds(2);
+
+        await Task.Delay(late * 2, Cancelled);
+        Assert.Equal(201, await StatusInTwo(wire, (ConnectHead, late)));
+        Assert.Equal(201, await StatusInTwo(wire, (ConnectHead, late)));
+        var idle = Stopwatch.StartNew();
+
+        Assert.True(await wire.IsClosed());
+        Assert.InRange(idle.Elapsed, NoEndBefore, EndWithin);
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Holds_an_HTTP_2_session_to_keep_alive_timeout_whatever_its_headers_timeout()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, HeadersTimeout = OtherBound, KeepAliveTimeout = IdleBound });
+        byte[] settled = [.. "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"u8, 0, 0, 0, 4, 0, 0, 0, 0, 0];
+
+        // from its handshake's end, no head read yet
+        await using (var held = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2)))
+        {
+            Assert.InRange(await held.EndsAfterRaw(settled, Patience) ?? TimeSpan.Zero, NoEndBefore, EndWithin);
+        }
+
+        await using var server = new HttpTransportServer(new HttpTransportServerOptions { Certificate = Certificate.Value, HeadersTimeout = IdleBound, KeepAliveTimeout = OtherBound });
+        var port = (await server.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port;
+        await using var kept = await TlsWire.Open(port, (Certificate.Value, SslApplicationProtocol.Http2));
+
+        Assert.Null(await kept.EndsAfterRaw(settled, PastIdleBound));
+    }
+
     // a head written a byte each 300 ms, the first at once, until its socket ends or the test stops it
     private static async Task Dribbled(Wire wire, (string Head, CancellationToken Token) dribble)
     {

@@ -20,7 +20,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::credentials::session_token::SessionToken;
 use crate::debug::DebugDirection;
-use crate::debug::metrics::{CallEnding, ProcedureSeries, ResolverSeries, RouterMetrics};
+use crate::debug::metrics::{
+    CallEnding, DeclaredSeries, Declaring, ProcedureSeries, ResolverSeries, RouterMetrics,
+};
 use crate::envelope::constants::{
     CredentialScheme, EnvelopeKind, EnvelopeLayout, FailureScope, ProtocolCode, RouterSide,
 };
@@ -3216,42 +3218,115 @@ pub(crate) fn register_resolver(
         (Option<&RouterMetrics>, &Disposal),
     ),
 ) -> Result<Option<ResolverSeries>, ProgrammerError> {
-    let address = (procedure.service_id, procedure.procedure_id);
+    let batch = Batch {
+        registrations: vec![Registration::new(procedure, handler)],
+        ..Batch::default()
+    };
+    let declared = register_all(resolvers, (&batch, (metrics, disposal)))?;
 
-    if handler.maximum_payload_bytes == Some(0) {
-        return Err(ProgrammerError::new(format!(
-            "{}'s payload limit is a whole number above 0, not 0",
-            procedure.procedure_name
-        )));
+    Ok(declared.and_then(|mut declared| declared.resolvers.pop()))
+}
+
+/// A resolver made and not yet registered: its procedure and its handler.
+pub(crate) struct Registration {
+    pub(crate) procedure: crate::service::identity::Procedure,
+    pub(crate) handler: Arc<Handler>,
+}
+
+impl Registration {
+    pub(crate) fn new(procedure: &crate::service::identity::Procedure, handler: Handler) -> Self {
+        Self {
+            procedure: procedure.clone(),
+            handler: Arc::new(handler),
+        }
     }
+}
 
-    // ! dropped once the table is let go of: its drop is the application's code, which may register
-    let handler = Arc::new(handler);
+/// What a service registers at once: the commands its server declares, its resolvers, and what
+/// refused the next one as it was made, told in its turn.
+#[derive(Default)]
+pub(crate) struct Batch {
+    pub(crate) requesters: Vec<crate::service::identity::Procedure>,
+    pub(crate) registrations: Vec<Registration>,
+    pub(crate) refused: Option<ProgrammerError>,
+}
+
+/// Registers a batch in `resolvers`, declared to the router's `metrics`, whole or not at all: each
+/// refusal comes in the order one registered alone would meet it, and leaves both as they were.
+//
+// ! the batch is lent, so that a handler refused, or registered once disposed, is dropped by the
+// caller with no lock held: its drop is the application's code, which may register
+pub(crate) fn register_all(
+    resolvers: &Resolvers,
+    (batch, (metrics, disposal)): (&Batch, (Option<&RouterMetrics>, &Disposal)),
+) -> Result<Option<DeclaredSeries>, ProgrammerError> {
+    // ! the table's lock, then the registry's, both held to the end: nothing registers between the
+    // last check and the first insertion
     let mut registered = locked(resolvers);
+    let declared = declare(batch, (&registered, metrics.map(RouterMetrics::declaring)))?;
+    // ! the mark read under the table's lock, which the dispose's job takes after it
+    let is_disposed = disposal.is_set();
 
-    if registered.contains_key(&address) {
-        return Err(ProgrammerError::new(format!(
-            "{} is already a registered resolver",
-            procedure.procedure_name
-        )));
+    for (at, Registration { procedure, handler }) in batch.registrations.iter().enumerate() {
+        registered.insert(
+            (procedure.service_id, procedure.procedure_id),
+            Registered {
+                handler: (!is_disposed).then(|| Arc::clone(handler)),
+                series: declared
+                    .as_ref()
+                    .and_then(|declared| declared.resolvers.get(at))
+                    .cloned(),
+            },
+        );
     }
 
-    // declared as it is registered: one the registry refuses is not registered either
-    let series = metrics
-        .map(|metrics| metrics.declare_resolver(procedure, handler.notifies))
-        .transpose()?;
-
-    registered.insert(
-        address,
-        Registered {
-            // ! the mark read under the table's lock, which the dispose's job takes after it
-            handler: (!disposal.is_set()).then(|| Arc::clone(&handler)),
-            series: series.clone(),
-        },
-    );
     drop(registered);
 
-    Ok(series)
+    Ok(declared)
+}
+
+// the series of a batch, each of its members judged against the resolvers registered, those before it
+// in the batch and the registry: one refused withdraws them all
+fn declare(
+    batch: &Batch,
+    (registered, mut declaring): (&BTreeMap<(u16, u16), Registered>, Option<Declaring<'_>>),
+) -> Result<Option<DeclaredSeries>, ProgrammerError> {
+    let mut given = BTreeSet::new();
+
+    for procedure in &batch.requesters {
+        if let Some(declaring) = &mut declaring {
+            declaring.requester(procedure)?;
+        }
+    }
+
+    for Registration { procedure, handler } in &batch.registrations {
+        let address = (procedure.service_id, procedure.procedure_id);
+
+        if handler.maximum_payload_bytes == Some(0) {
+            return Err(ProgrammerError::new(format!(
+                "{}'s payload limit is a whole number above 0, not 0",
+                procedure.procedure_name
+            )));
+        }
+
+        if registered.contains_key(&address) || !given.insert(address) {
+            return Err(ProgrammerError::new(format!(
+                "{} is already a registered resolver",
+                procedure.procedure_name
+            )));
+        }
+
+        // declared as it is registered: one the registry refuses is not registered either
+        if let Some(declaring) = &mut declaring {
+            declaring.resolver(procedure, handler.notifies)?;
+        }
+    }
+
+    if let Some(refused) = &batch.refused {
+        return Err(refused.clone());
+    }
+
+    Ok(declaring.map(Declaring::keep))
 }
 
 /// Rejects what waits for an answer — from `handle` only, when given — saying `reason`, forgets

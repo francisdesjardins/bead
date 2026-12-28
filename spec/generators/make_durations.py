@@ -341,6 +341,16 @@ places = [
         'ways': [way('options', "the transport server's options, as it is built"), GATEWAY, POLICY],
         'observed': 'refusal',
     },
+    # its default is another bound's value, which no harness reads here: a case and the twins hold it
+    {
+        'id': 'httpTransportServer.keepAliveTimeout',
+        'name': 'how long an HTTP server, or a gateway, keeps a socket past its last answer',
+        'kind': 'timeout',
+        'never': 'refused',
+        'neverClause': '15.12',
+        'ways': [way('options', "the transport server's options, as it is built"), GATEWAY, POLICY],
+        'observed': 'refusal',
+    },
     {
         'id': 'httpTransportServer.bodyGracePeriod',
         'name': "how long an HTTP server, or a gateway, lets a body come before its rate is held",

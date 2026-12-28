@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex};
 use super::locked;
 use super::server::{
     Greeter, NOT_EMPTY_DETAIL, TextDescriptor, answer, at, init, loud, not_empty, pair,
-    shared_addresses,
+    refused_lists, shared_addresses,
 };
 use crate::debug::DebugDirection;
 use crate::envelope::constants::{FailureScope, ProtocolCode, RouterSide};
 use crate::envelope::payloads::TextCodec;
-use crate::failures::errors::{CallError, ProgrammerError, ResolverError};
+use crate::failures::errors::{CallError, ProgrammerError, Refusal, ResolverError};
 use crate::failures::failure::{Failure, FailureOrigin, ProcedureAddress};
 use crate::failures::violations::{ReadViolations, Violation, violations_of};
 use crate::router::types::RouterError;
@@ -390,31 +390,19 @@ async fn refuses_two_procedures_at_one_address_under_two_names_or_one_before_its
 }
 
 #[tokio::test]
-async fn makes_the_requester_and_the_notification_of_each_of_two_procedures_of_one_name() {
+async fn refuses_a_second_service_id_and_one_name_at_two_addresses_before_its_windows() {
     let pair = pair().await;
-    let news = [(9, 1), (9, 2)]
-        .map(|address| notifying_of(at(address, "news"), TextCodec).expect("one that notifies"));
-    let client = ServiceClient::new(
-        news.iter().map(ServiceProcedure::from).collect(),
-        &pair.client,
-        &paced("news", 3),
-    )
-    .expect("its client side");
+    // * a window for no procedure that notifies, which a sound list is refused for
+    let gone = paced("gone", 1);
 
-    for described in &news {
-        let procedure = described.descriptor().procedure();
-        let notification = client.notification_of(described).expect("its notification");
+    for (procedures, reason, refusal) in refused_lists() {
+        for options in [&ServiceClientOptions::default(), &gone] {
+            let refused =
+                ServiceClient::new(procedures.clone(), &pair.client, options).expect_err(&refusal);
 
-        assert_eq!(notification.procedure(), procedure);
-        assert_eq!(
-            client
-                .requester_of(described.descriptor())
-                .expect("its requester")
-                .procedure(),
-            procedure
-        );
-        // * a window is given by name, so it paces both
-        assert_eq!(notification.as_like().window(), Some(3));
+            assert_eq!(refused.message(), refusal);
+            assert_eq!(refused.reason(), reason.map(Refusal::Identity));
+        }
     }
 }
 

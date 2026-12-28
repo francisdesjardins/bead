@@ -376,9 +376,10 @@ Kestrel bounds its line apart from its fields, so the spec states no figure: a r
 
 A head under way, or nothing on a connection that has answered nothing yet, is answered **408 by
 the transport** past `headers_timeout`, as Node answers a silent new connection; a kept-alive
-socket idle past the bound 15.12 states, `headers_timeout` from its last answer's end, is **closed
+socket idle past the bound 15.12 states, `keep_alive_timeout` from its last answer's end, is **closed
 without a word**, as Node and Kestrel close one. hyper's head timer is also its idle timer, so the
-transport tells the two by its own count of the responses it wrote, not by what hyper buffered.
+transport gives it the bound that holds, by a `Timer` of its own (0033), and tells the two by its own
+count of the responses it wrote and by a head's first byte: an empty line is none.
 Under TLS, hyper's timer starts once the handshake is done, so the handshake runs under
 `headers_timeout` too, closed without a word past it. Each platform's figures are a row of
 Differences, `An idle socket's close`.

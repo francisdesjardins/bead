@@ -848,27 +848,27 @@ async fn a_service_offered_on_a_disposed_server_lets_go_of_its_resolvers() {
 }
 
 #[tokio::test]
-async fn an_offer_refused_halfway_gives_its_refusal_and_lets_go_of_the_rest() {
+async fn an_offer_refused_gives_its_refusal_and_lets_go_of_all_its_service_was_given() {
     let pair = paired().await;
-    let (first, first_gone) = plain();
+    let (held, held_gone) = plain();
     let (kept, gone): (Vec<_>, Vec<_>) = [plain(), plain(), plain()].into_iter().unzip();
 
-    registered(pair.server.services(), (1, first)).expect("registered");
+    registered(pair.server.services(), (2, held)).expect("registered");
 
     let service = service_of(&pair.server, kept);
 
     assert_eq!(
         service
             .offer(&pair.server)
-            .expect_err("its first address is taken")
+            .expect_err("its second address is taken")
             .message(),
-        "p1 is already a registered resolver"
+        "p2 is already a registered resolver"
     );
     assert!(
         gone.iter().all(CancellationToken::is_cancelled),
-        "dropped where it was offered, the service kept"
+        "dropped where it was offered, the service kept, the one before the refusal among them"
     );
-    assert!(!first_gone.is_cancelled(), "the one that holds the address");
+    assert!(!held_gone.is_cancelled(), "the one that holds the address");
     drop(service);
 }
 

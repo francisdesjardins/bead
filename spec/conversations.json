@@ -13729,6 +13729,223 @@
       ]
     },
     {
+      "name": "register holds its destination and its audience: one refused registers nothing, and an integer is taken however its JSON writes it",
+      "clauses": [
+        "9.0",
+        "14.1"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0F | 7B 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 1,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 30 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 05  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 2D 31 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 5,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 07  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2E 35 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 7,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 09  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 34 32 39 34 39 36 37 32 39 36 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 9,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 0B  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 6E 75 6C 6C 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 11,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 0D  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 22 31 32 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 13,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 0F  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 74 72 75 65 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 15,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 11  00 01 00 0F | 7B 22 61 75 64 69 65 6E 63 65 22 3A 6E 75 6C 6C 2C 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 17,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 13  00 01 00 0F | 7B 22 61 75 64 69 65 6E 63 65 22 3A 37 2C 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 19,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 15  00 01 00 0F | 7B 22 61 75 64 69 65 6E 63 65 22 3A 22 61 22 2C 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2E 30 7D"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 21,
+            "payload": "31 32"
+          }
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 17  00 01 00 0F | 7B 22 61 75 64 69 65 6E 63 65 22 3A 37 2C 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 23,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        }
+      ]
+    },
+    {
       "name": "a result leg B brings that the relay's budget does not admit within its wait ends leg B, cancelled, and leg A is answered DESTINATION_LOST",
       "clauses": [
         "12.4",

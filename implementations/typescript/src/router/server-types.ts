@@ -57,6 +57,7 @@ import type {
   SESSION_CAME_IN,
   SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   TELLING,
+  TOGETHER,
   UPDATED_EVENT,
 } from './server-constants';
 
@@ -655,6 +656,14 @@ export interface IRouterServer<
    * @internal
    */
   [DISPOSE_FAILURE]?(): Error | undefined;
+  /**
+   * Runs `register`, whose resolvers and requesters are kept together: when it throws, none of them
+   * stays on the router nor in its registry. A router without it registers one at a time, and keeps
+   * those before the one it refuses.
+   *
+   * @internal
+   */
+  [TOGETHER]?(register: () => void): void;
   /**
    * What `using` calls: stops listening to the transport, forgets every connection and what it
    * subscribed to, rejects every request still waiting with a {@link DisconnectError}, and aborts

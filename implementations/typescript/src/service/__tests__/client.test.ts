@@ -24,6 +24,7 @@ import {
   NOT_EMPTY,
   NOT_EMPTY_DETAIL,
   notEmpty,
+  REFUSED_LISTS,
   SHARED_ADDRESSES,
 } from './fixtures';
 
@@ -338,19 +339,17 @@ test.describe('createServiceClient', () => {
     ).toBe(2);
   });
 
-  test('makes the requester and the notification of each of two procedures of one name', async () => {
+  test('refuses a second service id, and one name at two addresses, before its windows', async () => {
     await using connected = await connectWorker();
-    const client = createServiceClient(
-      { news: at(9, 1).notifying('news'), newsToo: at(9, 2).notifying('news') },
-      connected.client,
-      { windows: { news: 3 } }
-    );
-    const { news, newsToo } = client.notifications;
 
-    expect([news.procedureId, newsToo.procedureId]).toEqual([1, 2]);
-    expect([client.request.news.procedureId, client.request.newsToo.procedureId]).toEqual([1, 2]);
-    // * a window is given by its member's key, so the one left out goes unpaced
-    expect([news.window, newsToo.window]).toEqual([3, undefined]);
+    for (const { procedures, refusal } of REFUSED_LISTS) {
+      // * a window for no procedure that notifies, which a sound list is refused for
+      for (const options of [{}, { windows: { gone: 1 } }]) {
+        expect(() => {
+          return createServiceClient(procedures, connected.client, options as never);
+        }, refusal).toThrow(new ProgrammerError(refusal));
+      }
+    }
   });
 
   test('fails a call before it goes with PAYLOAD_INVALID, when its options say so, and sends nothing', async () => {

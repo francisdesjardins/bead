@@ -24,7 +24,8 @@ and it has not run in production.
 
 What is left to write is the resolvers and the calls. This is adapted from
 [`examples/hello`](examples/hello), whose C# and Rust halves do the same. There, the wiring beadc writes joins
-the parts:
+the parts. Here `server` listens on `port`, `dependencies` go to each resolver, and the `greeted`
+admission hook checks that `sayHello` has greeted the caller before `countDown` runs:
 
 ```ts
 // the server: a resolver in a file of its own, which asks its caller back before it answers

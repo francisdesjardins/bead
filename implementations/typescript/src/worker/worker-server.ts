@@ -8,17 +8,15 @@ import {
   type WorkerTransportServer,
 } from './worker-transport-server';
 import { createServer } from '../server';
-import type { IServer, IServerLayers, IServerOptions } from '../server-types';
+import { splitSessions } from '../facade-sessions';
+import type { IFacadeServerOptions, IServer } from '../server-types';
 
 export * from '../server';
 
 // interfaces
 
 /** A worker server's layers and options: the transport's, and the rest as a server takes them. */
-export interface IWorkerServerOptions<Data = unknown>
-  extends
-    Omit<IServerLayers<WorkerTransportServer, Data>, 'transport'>,
-    Omit<IServerOptions, 'clock'> {
+export interface IWorkerServerOptions<Data = unknown> extends IFacadeServerOptions<Data> {
   /** The transport's options: where the worker hears its page, its `self`; its clock, every layer's. */
   transport: IWorkerTransportServerOptions;
 }
@@ -43,11 +41,12 @@ export type WorkerServer<Data = unknown> = IServer<WorkerTransportServer, Data>;
 export const createWorkerServer = <Data = unknown>(
   options: IWorkerServerOptions<Data>
 ): WorkerServer<Data> => {
-  return createServer<WorkerTransportServer, Data>(
-    {
-      sessions: options.sessions,
-      transport: createWorkerTransportServer(options.transport),
-    },
+  const { options: serverOptions, sessions } = splitSessions<Data, IWorkerServerOptions<Data>>(
     options
+  );
+
+  return createServer<WorkerTransportServer, Data>(
+    { sessions, transport: createWorkerTransportServer(options.transport) },
+    serverOptions
   );
 };

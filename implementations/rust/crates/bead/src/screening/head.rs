@@ -62,6 +62,13 @@ fn latin1_of(bytes: &[u8]) -> String {
     bytes.iter().copied().map(char::from).collect()
 }
 
+/// Whether `bytes`, received where a head is awaited, begin one: an empty line before a request line
+/// is no part of it (RFC 9112 §2.2).
+#[cfg(any(feature = "http", feature = "websocket"))]
+pub(crate) fn begins_head(bytes: &[u8]) -> bool {
+    bytes.iter().any(|byte| !matches!(byte, b'\r' | b'\n'))
+}
+
 /// A head read from the bytes a connection received, from its first.
 #[must_use]
 pub fn read_head(bytes: &[u8]) -> HeadRead {

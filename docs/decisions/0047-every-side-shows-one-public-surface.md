@@ -159,8 +159,11 @@ emitter, so an application that took every listener off would leave its client d
 application writes a transport of its own by its interface, `IServerTransportLike` on the TypeScript
 side, `IServerTransport` on the C# side and `ServerTransport` on the Rust side.
 
-`IServerLayers` stays public on the TypeScript side, with `transport` and `sessions`: an application
-gives its server's sessions by it, as `IServerOptions` has no `sessions`, an open row of the matrix.
+`IServerLayers` stays public on the TypeScript side, with `transport` and `sessions`, the function that
+builds a server's sessions. `IServerOptions` has a `sessions` too, what a session stored without its
+timeouts takes, as `ServerOptions` has on the C# and Rust sides. A server given both is refused, since
+the defaults would reach nothing. A facade takes one `sessions`, which is either: a function builds the
+sessions, an object holds their defaults.
 
 A public name one side alone holds has its reason in its row of `tools/names.tsv`, or reads `alone`
 there until a reading places it. The service layer has names of one side alone, each with its reason:

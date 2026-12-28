@@ -52,8 +52,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="../../README.md" Link="Readmes/implementations/dotnet/README.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../builder/README.md" Link="Readmes/builder/README.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../examples/hello/README.md" Link="Readmes/examples/hello/README.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../examples/hello/dotnet/generated/**/*.cs" Link="ReadmeHello/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- the goldens and their consumer, read as text and compiled by the test, never by this project -->
-    <Content Include="../../../../builder/test/golden/csharp/**/*.cs" Link="Golden/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../builder/test/golden/csharp/**/*.cs" Exclude="../../../../builder/test/golden/csharp/selected-*/**/*.cs" Link="Golden/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../../builder/test/consumer/UseDeprecated.cs" Link="Consumer/UseDeprecated.cs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

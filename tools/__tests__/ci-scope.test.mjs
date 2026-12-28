@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, posix, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 
 import {
@@ -21,6 +21,7 @@ import {
   ROOT,
   RULES,
   ruleOf,
+  rulesOf,
   runSteps,
   QUIET_TAIL,
   stepsOf,
@@ -59,6 +60,47 @@ const jobsOf = (text) => {
 const CI = jobsOf(readFileSync(join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8'));
 
 describe('ci.yml', () => {
+  test('a job reaches its Node tools and the files they import', () => {
+    for (const [job, { body }] of CI) {
+      const area = PARTS[job]?.area ?? job;
+      if (!AREAS.includes(area)) {
+        continue;
+      }
+      const scripts = [...body.matchAll(/\bnode (?:\.\.\/)*((?:site|tools)\/[\w-]+\.mjs)\b/gu)].map(
+        ([, file]) => {
+          const path = [file, 'builder/' + file, 'implementations/rust/' + file].find(
+            (candidate) => {
+              return existsSync(join(ROOT, candidate));
+            }
+          );
+          assert.ok(path, job + ': ' + file);
+          return path;
+        }
+      );
+      if (area === 'site') {
+        scripts.push('site/check.mjs', 'site/layout.mjs');
+      }
+      if (area === 'init') {
+        const { scripts: packageScripts } = JSON.parse(
+          readFileSync(join(ROOT, 'implementations/typescript/package.json'), 'utf8')
+        );
+        const prepack = /^node \.\.\/\.\.\/(tools\/[\w-]+\.mjs)$/u.exec(packageScripts.prepack);
+        assert.ok(prepack, 'the TypeScript tarball prepack command');
+        scripts.push(prepack[1]);
+      }
+      const files = new Set(scripts);
+      for (const path of files) {
+        assert.ok(areasOf([path]).includes(area), job + ': ' + path);
+        const source = readFileSync(join(ROOT, path), 'utf8');
+        for (const [, child] of source.matchAll(
+          /^(?:import .*?from |\} from |import )['"](\.{1,2}\/[^'"]+)['"]/gmu
+        )) {
+          files.add(posix.join(posix.dirname(path), child));
+        }
+      }
+    }
+  });
+
   test('the spec job runs each generator as a step of its own, in their order', () => {
     // ! a generator on a continuation line folds into the step above it, and runs as its argument
     const steps = CI.get('spec')
@@ -372,18 +414,19 @@ const CASES = [
   ['docs/decisions/0001-the-envelope-sits-at-fixed-offsets.md', ['commits']],
   ['.github/workflows/drift.yml', ['commits']],
   ['.github/workflows/packages.yml', ['commits']],
-  ['tools/pack-typescript.mjs', ['commits', 'typescript']],
-  ['README.md', ['commits']],
+  ['tools/pack-typescript.mjs', ['commits', 'typescript', 'init']],
+  ['README.md', ['commits', 'typescript']],
   ['spec/README.md', ['commits', 'spec']],
   ['tools/twins.tsv', ['commits']],
   ['tools/wire-names.tsv', ['commits', 'typescript', 'dotnet', 'rust']],
   ['tools/check-versions.mjs', ['commits', 'spec']],
   ['tools/coverage-floors.json', ['commits', 'typescript', 'dotnet', 'rust']],
   ['tools/__tests__/check-a11y.test.mjs', ['commits', 'typescript']],
-  ['tools/broker-fixture.mjs', ['commits', 'mqtt', 'amqp', 'builder']],
+  ['tools/broker-fixture.mjs', ['commits', 'mqtt', 'amqp', 'builder', 'init']],
+  ['tools/mqtt-broker.mjs', ['commits', 'mqtt', 'amqp', 'builder', 'init']],
   ['tools/amqp-broker.mjs', ['commits', 'amqp', 'builder']],
-  ['tools/free-port.mjs', ['commits', 'mqtt', 'builder', 'init']],
-  ['tools/__tests__/free-port.test.mjs', ['commits', 'mqtt', 'builder', 'init']],
+  ['tools/free-port.mjs', ['commits', 'mqtt', 'builder', 'examples', 'init']],
+  ['tools/__tests__/free-port.test.mjs', ['commits', 'mqtt', 'builder', 'examples', 'init']],
   ['tools/check-transcoding.mjs', ['commits', 'builder']],
   ['tools/cargo-lock-align.mjs', ['commits', 'rust']],
   ['tools/check-examples.mjs', ['commits', 'examples']],
@@ -401,6 +444,7 @@ const CASES = [
       'typescript',
       'mqtt',
       'examples',
+      'init',
       'protobuf-conformance',
       'protovalidate-differential',
       'rust',
@@ -428,12 +472,13 @@ const CASES = [
       'typescript',
       'mqtt',
       'examples',
+      'init',
       'protobuf-conformance',
       'protovalidate-differential',
       'rust',
     ],
   ],
-  ['builder/protoc-gen-buffa.json', ['builder', 'examples', 'protovalidate-differential']],
+  ['builder/protoc-gen-buffa.json', ['builder', 'examples', 'init', 'protovalidate-differential']],
   ['builder/wrappers/beadc.sh', ['builder', 'examples']],
   [
     'builder/src/cli.ts',
@@ -443,6 +488,7 @@ const CASES = [
       'typescript',
       'mqtt',
       'examples',
+      'init',
       'protobuf-conformance',
       'protovalidate-differential',
     ],
@@ -479,6 +525,7 @@ const CASES = [
   ['examples/hello/beadc.yaml', ['examples', 'builder']],
   ['tools/hello-pairs.mjs', ['commits', 'examples']],
   ['tools/hello-transcript.txt', ['commits', 'examples']],
+  ['implementations/typescript/demo/highlight.ts', ['typescript', 'mqtt', 'site']],
   ['implementations/typescript/README.md', ['commits', 'typescript', 'examples']],
   [
     'implementations/typescript/demo/proto/demo/v1/sign_up.proto',
@@ -522,6 +569,7 @@ const CASES = [
     ['protovalidate-differential'],
   ],
   ['implementations/dotnet/tools/Hello.External/packages.lock.json', ['examples']],
+  ['implementations/dotnet/README.md', ['commits', 'dotnet']],
   ['implementations/dotnet/tools/Bead.Benchmarks/Program.cs', ['dotnet']],
   [
     'implementations/dotnet/tests/Shared/Vectors.cs',
@@ -555,6 +603,7 @@ const CASES = [
       'protovalidate-differential',
     ],
   ],
+  ['implementations/rust/README.md', ['commits', 'rust']],
   ['implementations/rust/tools/protobuf-conformance/src/main.rs', ['rust', 'protobuf-conformance']],
   [
     'implementations/rust/tools/protovalidate-differential/src/main.rs',
@@ -579,6 +628,10 @@ const CASES = [
 ];
 
 describe('the rules', () => {
+  test('the Hello README reaches the Rust job', () => {
+    assert.ok(areasOf(['examples/hello/README.md']).includes('rust'));
+  });
+
   test('each path reaches the areas of its rule', () => {
     for (const [path, areas] of CASES) {
       assert.deepEqual([...reachOf(path)].sort(), [...areas].sort(), path);
@@ -587,8 +640,8 @@ describe('the rules', () => {
 
   test('each rule has a case', () => {
     const covered = new Set(
-      CASES.map(([path]) => {
-        return ruleOf(path);
+      CASES.flatMap(([path]) => {
+        return rulesOf(path);
       })
     );
     for (const rule of RULES) {
@@ -638,15 +691,10 @@ describe('the rules', () => {
       areasOf([
         'CHANGELOG.md',
         'CLAUDE.md',
-        'README.md',
         'docs/building.md',
         'docs/decisions/README.md',
         'docs/guides/getting-started.md',
         'docs/maintaining.md',
-        'builder/README.md',
-        'implementations/dotnet/README.md',
-        'implementations/rust/README.md',
-        'examples/hello/README.md',
       ]),
       ['commits']
     );
@@ -663,6 +711,17 @@ describe('the rules', () => {
     ]);
   });
 
+  test('each README with TypeScript blocks reaches the TypeScript job', () => {
+    for (const path of [
+      'README.md',
+      'builder/README.md',
+      'examples/hello/README.md',
+      'implementations/typescript/README.md',
+    ]) {
+      assert.ok(areasOf([path]).includes('typescript'), path);
+    }
+  });
+
   test('the fuzz locks run commits alone, their manifests keep their own checks, and a runtime stays in scope', () => {
     const paths = [
       'implementations/typescript/tools/fuzz/package.json',
@@ -674,6 +733,16 @@ describe('the rules', () => {
     assert.deepEqual(areasOf(paths), ['playwright', 'typescript', 'builder', 'commits']);
     const runtime = 'implementations/typescript/src/router/router.ts';
     assert.deepEqual(areasOf([...paths, runtime]), areasOf([runtime]));
+  });
+
+  test('each README with C# blocks reaches the .NET job', () => {
+    for (const path of [
+      'builder/README.md',
+      'examples/hello/README.md',
+      'implementations/dotnet/README.md',
+    ]) {
+      assert.ok(areasOf([path]).includes('dotnet'), path);
+    }
   });
 
   test('--explain reads a file list and prints each path, its areas and its reason', () => {
@@ -1059,7 +1128,20 @@ describe('the local commands', () => {
           ]
         );
         assert.equal(steps[5].command, 'yarn install --immutable');
-        assert.equal(steps[6].command, 'yarn check');
+        const ci = CI.get('examples').body;
+        const buf = ['buf lint', 'buf format --diff --exit-code'];
+        assert.deepEqual(
+          steps.slice(6, 8).map(({ command }) => {
+            return command.replace('node ../../builder/node_modules/@bufbuild/buf/bin/', '');
+          }),
+          buf
+        );
+        for (const command of buf) {
+          const at = ci.indexOf('../../builder/node_modules/.bin/' + command);
+          assert.ok(at > ci.indexOf('node ../../builder/src/cli.ts generate\n'));
+          assert.ok(at < ci.indexOf('run: $YARN check'));
+        }
+        assert.equal(steps[8].command, 'yarn check');
       }
     }
   });

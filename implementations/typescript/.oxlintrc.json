@@ -255,9 +255,17 @@
     {
       // the examples' harness wraps a snippet that awaits in a function of its own: the wrapper is
       // the tool's, not the library's
-      "files": ["**/scripts/examples/generated/**/*.tsx"],
+      "files": ["**/scripts/examples/generated/**/*.{ts,tsx}"],
       "rules": {
         "func-style": "off"
+      }
+    },
+    {
+      // README snippets show their output and stop at the operation they illustrate.
+      "files": ["**/scripts/examples/generated/**/*.ts"],
+      "rules": {
+        "no-console": "off",
+        "no-unused-vars": "off"
       }
     },
     {

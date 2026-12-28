@@ -11,7 +11,8 @@ import { assertLimitsHoldJwt, takesJwtOf } from '../credentials/credentials';
 import { limitsOf } from '../router/limits';
 import { assertMessageBytes } from '../transport/server-bounds';
 import { createServer } from '../server';
-import type { IServer, IServerLayers, IServerOptions } from '../server-types';
+import { splitSessions } from '../facade-sessions';
+import type { IFacadeServerOptions, IServer } from '../server-types';
 
 export * from '../server';
 
@@ -21,10 +22,7 @@ export * from '../server';
  * A WebSocket server's layers and options: the transport's options, and the rest as a server takes
  * them.
  */
-export interface IWebSocketServerOptions<Data = unknown>
-  extends
-    Omit<IServerLayers<WebSocketTransportServer, Data>, 'transport'>,
-    Omit<IServerOptions, 'clock'> {
+export interface IWebSocketServerOptions<Data = unknown> extends IFacadeServerOptions<Data> {
   /**
    * The transport's options; binary comes as frames, so as `'arraybuffer'` or `'nodebuffer'`. A
    * message is an envelope at most — the limits' `maximumEnvelopeBytes` — unless
@@ -88,15 +86,19 @@ export const createWebSocketServer = <Data = unknown>(
       Number.MAX_SAFE_INTEGER
     );
 
+  const { options: serverOptions, sessions } = splitSessions<Data, IWebSocketServerOptions<Data>>(
+    options
+  );
+
   return createServer<WebSocketTransportServer, Data>(
     {
-      sessions: options.sessions,
+      sessions,
       transport: createWebSocketTransportServer({
         ...options.transport,
         maximumMessageBytes,
         maximumUnsentBytes,
       }),
     },
-    { ...options, limits }
+    { ...serverOptions, limits }
   );
 };

@@ -278,27 +278,23 @@ public sealed class ServiceClientTests
     }
 
     [Fact]
-    public async Task Makes_the_requester_and_the_notification_of_each_of_two_procedures_of_one_name()
+    public async Task Refuses_a_second_service_id_and_one_name_at_two_addresses_before_its_windows()
     {
         await using var link = await ServiceLink.Open();
-        RequestProcedure<MeetingProcedures, string, string, string, NoFailure>[] news =
-        [
-            MeetingProcedures.Notifying(new ProcedureAddress(9, 1), "news"),
-            MeetingProcedures.Notifying(new ProcedureAddress(9, 2), "news"),
-        ];
-        var client = new ServiceClient<MeetingProcedures>(
-            news,
-            link.Client,
-            new ServiceClientOptions<MeetingProcedures> { Windows = new MeetingProcedures { News = 3 } });
 
-        Assert.NotSame(client.RequesterOf(news[0]), client.RequesterOf(news[1]));
-        Assert.NotSame(client.NotificationOf(news[0]), client.NotificationOf(news[1]));
-
-        // * a window is given by name, so it paces both
-        Assert.All(news, (described) =>
+        foreach (var (procedures, refusal) in MeetingProcedures.RefusedLists)
         {
-            Assert.Equal(3, client.NotificationOf(described).Window);
-        });
+            // * a window for no procedure that notifies, which a sound list is refused for
+            foreach (var windows in new[] { null, new MeetingProcedures { Gone = 1 } })
+            {
+                var refused = Assert.Throws<ArgumentException>("procedures", () =>
+                {
+                    return new ServiceClient<MeetingProcedures>(procedures, link.Client, new ServiceClientOptions<MeetingProcedures> { Windows = windows });
+                });
+
+                Assert.StartsWith(refusal, refused.Message, StringComparison.Ordinal);
+            }
+        }
     }
 
     [Fact]

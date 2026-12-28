@@ -14,7 +14,7 @@ import {
   type MessageShape,
   toBinary,
 } from '@bufbuild/protobuf';
-import { type IPayloadCodec, payloadCodecOf } from '../envelope/payloads';
+import { type IPayloadCodec, markPayload, payloadCodecOf } from '../envelope/payloads';
 import { assertProtoDepth } from './depth';
 import { checkProtoRecords, filtered, PROTO_REASONS } from './records';
 import { type RequiredPath, unsetNameOf, unsetPathOf } from './required';
@@ -94,7 +94,7 @@ export const readProtoBytes = <Desc extends DescMessage>(
 export const protoCodecOf = <Desc extends DescMessage>(
   schema: Desc
 ): IPayloadCodec<MessageShape<Desc>, MessageInitShape<Desc>> => {
-  return payloadCodecOf<MessageShape<Desc>, MessageInitShape<Desc>>({
+  const codec = payloadCodecOf<MessageShape<Desc>, MessageInitShape<Desc>>({
     decode: (bytes) => {
       const message = readProtoBytes(schema, { bytes, recursionLimit: RECURSION_LIMIT });
       const unset = unsetPathOf(schema, message);
@@ -125,4 +125,8 @@ export const protoCodecOf = <Desc extends DescMessage>(
       return readBack(toBinary(schema, message), schema);
     },
   });
+
+  // ! by its full name, not by its schema: a module loaded twice, or generated in two packages, holds
+  // two schemas of one message, which protobuf-es reads and writes as one
+  return markPayload(codec, `proto ${schema.typeName}`);
 };

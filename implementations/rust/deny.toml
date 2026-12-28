@@ -30,7 +30,7 @@ allow = ["CDLA-Permissive-2.0"]
 crate = "libfuzzer-sys"
 allow = ["NCSA"]
 
-# the workspace's own crates, published nowhere, hold its licence
+# the workspace's own crates, including the README examples, hold its licence
 [licenses.private]
 ignore = true
 

@@ -729,7 +729,7 @@ option of its own; they bound each exchange's client. Under `bearer-jwt` it pres
 each caller that brings one (section 2.4), so it judges the floor of section 12.2 of `spec.md` too,
 after the timeout. It holds what comes and what goes by the bounds of section 15.12 of `spec.md`, by
 their names and their defaults: `bodyBytesBudget`, `maximumBodyBytes`, `headersTimeout`,
-`minimumBodyBytesPerSecond` and `bodyGracePeriod` for what comes; `minimumSendBytesPerSecond`,
+`keepAliveTimeout`, `minimumBodyBytesPerSecond` and `bodyGracePeriod` for what comes; `minimumSendBytesPerSecond`,
 `sendGracePeriod` and `maximumUnsentBytes` for an answer and a stream that go out: a response past
 either is dropped before its end, which closes its exchange's connection.
 Its `maximumBodyBytes`, 16,778,240, and its `maximumUnsentBytes`, 184,551,424, are taken over the
@@ -769,7 +769,8 @@ marks; a request whose `if-none-match` holds that tag, compared weakly, or `*`, 
 11.2. The document is of OpenAPI 3.1.1, its `jsonSchemaDialect` the OpenAPI base dialect,
 `https://spec.openapis.org/oas/3.1/dialect/base`; its `info.title` the one its definitions give, or
 its services' names, and its `info.version` its services' names and revisions, `Hello.2`, which
-moves as a contract does (section 16.9 of `spec.md`).
+moves as a contract does (section 16.9 of `spec.md`). Its services, which its `tags` name too, are
+those that have a route in it. A document of no route names every service.
 
 11.3. Each route is a path of the document, and its operation's `operationId` is
 `<serviceName>.<procedureName>` for the default `POST`, followed by `.get` for its `GET` and by
@@ -801,16 +802,17 @@ they give none; an operation whose admission holds no `session` takes it optiona
 `[{}, <scheme>]`, since a credential that comes is resolved and refused when it does not hold
 (section 9.2, step 6, of `spec.md`), and any other requires it.
 
-11.7. A message's schema is by its full name, its fields by their JSON names in the order of their
-numbers, each the one form section 5.6 writes, which section 5.2 reads: a 32-bit integer an
-`integer` of its range; a 64-bit integer a `string` of its digits' pattern and its `format`; a
-`float` or a `double` a `number` or one of `"NaN"`, `"Infinity"` and `"-Infinity"`; `bytes` a
-`string` of `contentEncoding: base64`; an enum its names; a repeated field an `array`; a map an
-`object` whose `propertyNames` its key's form; a `oneof` its members, two never `required`
-together; in its `required`, each field of `LEGACY_REQUIRED` presence beside those its rules
-require, by number, each once, since section 5.2 refuses a message that leaves one unset;
-`additionalProperties: false`; and its rules as JSON Schema 2020-12's validation
-vocabulary states them, from the same blueprint.
+11.7. The document's schemas are those its operations name and those that these name in turn, a
+`Problem`, a `ValidationProblem`, messages and enums, and no other. A message's schema is by its
+full name, its fields by their JSON names in the order of their numbers, each the one form section
+5.6 writes, which section 5.2 reads: a 32-bit integer an `integer` of its range; a 64-bit integer a
+`string` of its digits' pattern and its `format`; a `float` or a `double` a `number` or one of
+`"NaN"`, `"Infinity"` and `"-Infinity"`; `bytes` a `string` of `contentEncoding: base64`; an enum
+its names; a repeated field an `array`; a map an `object` whose `propertyNames` its key's form; a
+`oneof` its members, two never `required` together; in its `required`, each field of
+`LEGACY_REQUIRED` presence beside those its rules require, by number, each once, since section 5.2
+refuses a message that leaves one unset; `additionalProperties: false`; and its rules as JSON Schema
+2020-12's validation vocabulary states them, from the same blueprint.
 
 11.8. A form whose `format` or `contentEncoding` the base dialect only annotates carries a
 `pattern` beside it, in ECMA-262's dialect with no lookaround, of what section 5 reads but for what
@@ -819,8 +821,10 @@ and base64's of one alphabet.
 
 11.9. What a schema leaves out is said in its `description`: a 64-bit integer's range past its
 digits, a `Duration`'s range, and a `Timestamp`'s instant that its offset carries out of its range;
-and what section 5 reads beside the form a schema states: a field's proto name, an enum's number
-and a 64-bit integer as a number.
+that the message an `Any`'s `@type` names, one the gateway's definitions hold (section 5.4, item 6),
+may have no schema in the document; and what section 5 reads beside the form a schema states: a
+field's proto name, an enum's number and a 64-bit integer as a number. A field's own description
+goes before these words and replaces none of them.
 
 ## 12. The generated client
 

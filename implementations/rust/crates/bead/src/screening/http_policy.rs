@@ -29,6 +29,8 @@ pub struct HttpPolicyOptions {
     pub headers_timeout: Option<Duration>,
     /// As [`HttpPolicy::hosts`].
     pub hosts: Option<Vec<String>>,
+    /// As [`HttpPolicy::keep_alive_timeout`].
+    pub keep_alive_timeout: Option<Duration>,
     /// As [`HttpPolicy::maximum_body_bytes`].
     pub maximum_body_bytes: Option<u64>,
     /// As [`HttpPolicy::maximum_connections`].
@@ -66,6 +68,7 @@ struct HttpPolicyMembers {
     body_grace_period: Option<Duration>,
     headers_timeout: Option<Duration>,
     hosts: Option<Vec<String>>,
+    keep_alive_timeout: Option<Duration>,
     maximum_body_bytes: Option<u64>,
     maximum_connections: Option<u64>,
     maximum_connections_per_address: Option<u64>,
@@ -124,6 +127,7 @@ impl HttpPolicy {
                 body_grace_period: held_of("bodyGracePeriod", options.body_grace_period)?,
                 headers_timeout: held_of("headersTimeout", options.headers_timeout)?,
                 hosts: options.hosts.clone(),
+                keep_alive_timeout: held_of("keepAliveTimeout", options.keep_alive_timeout)?,
                 maximum_body_bytes: options.maximum_body_bytes,
                 maximum_connections: options.maximum_connections,
                 maximum_connections_per_address: options.maximum_connections_per_address,
@@ -159,6 +163,13 @@ impl HttpPolicy {
     #[must_use]
     pub fn hosts(&self) -> Option<&[String]> {
         self.given.hosts.as_deref()
+    }
+
+    /// How long a kept-alive socket may go past its last answer with no head: a listener's headers
+    /// timeout where neither it nor the listener gives one.
+    #[must_use]
+    pub const fn keep_alive_timeout(&self) -> Option<Duration> {
+        self.given.keep_alive_timeout
     }
 
     /// The bytes one request's body holds at most.

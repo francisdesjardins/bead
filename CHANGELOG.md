@@ -38,6 +38,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with `ADMISSION_UNIQUE` and compares their order with `PROCEDURE_SAME_ADMISSION_ORDER`.
 - The TypeScript side exports `routeExpectations` from `./http-gateway`. Call it once on the
   server that mounts the gateway to have the gateway judge `Expect` as on its own listener.
+- An HTTP server, a gateway's own listener and an HTTP policy take `keepAliveTimeout`, the time a
+  socket stays past its last answer and an HTTP/2 session with nothing under way. Behind a load
+  balancer, set it longer than the balancer's own idle time. Not given, it is `headersTimeout`, as
+  before (spec 15.12).
+- On the TypeScript side, a server's options take `sessions`, the defaults of a session stored without
+  its timeouts, as on the two other sides, and the wiring beadc generates hands them on. A facade's
+  `sessions` takes those defaults or the function that builds the sessions. `createServer` refuses the
+  two together.
 
 ### Changed
 
@@ -47,6 +55,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** a connect over HTTP or WebSocket and a gateway caller refuse port 0, as a
   broker's URL does (spec 15.15, transcoding 12.2). Give a custom `fetch` or handler a port in
   the same range. In memory, 0 is still a port.
+- `examples/hello` shows an rpc that a program leaves out. Its contract gains `listGreeted`, which
+  `beadc.yaml` excludes from each server, client and gateway, so its messages are not generated.
 - `beadc init` writes a TypeScript project that takes Bead by its release's address: `npm install`
   is the whole step, in a clone, a CI job or an image as well. The project's `.npmrc` holds
   `allow-remote=root`, which npm 12 asks for. A project written before keeps its `file:` dependency
@@ -177,12 +187,75 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the Rust side, a server that stops gives 2 seconds to an answer its HTTP/2 socket holds and no pace does,
   at a `minimumSendBytesPerSecond` of 0 or with no body, as over HTTP/1.1. One under way at the stop was
   waited for with no bound.
+- **Breaking:** with `messages: generate`, an output of `beadc.yaml` whose `server`, `client` and
+  `gateway` each name their `procedures` writes only the protobuf types those procedures reach, and
+  the contract's extensions of them. An application that uses another type loses it from that output,
+  and an output of `procedures: []` alone writes no message. The whole message files stay where a side
+  names no `procedures`, and where the procedures reach a protobuf `Any`. Without `clean: true`, the
+  other message files that 0.21.0 wrote stay in the output's folder and beadc does not name them. None of
+  them is written again. One that imports a type no longer written fails a TypeScript build, and a C# one
+  where a message uses that type. Where only an rpc of its `.proto` does, the C# build passes and the
+  file's descriptor throws when it is read. Take these files out, or set `clean: true`.
 - An octet past ASCII in a request's field is taken, as opaque data, in a field no Bead server reads: a
   page's cookie that holds `Montréal`, or a proxy's field that names a city. It was answered 400, or
   its HTTP/2 stream was reset. In a field a server reads it still is (spec 15.12).
+- An HTTP answer that waits past its deadline takes with it each other answer its connection still
+  writes (spec 15.7, 15.12): each `send` fails then, and each HTTP/2 stream is reset with
+  `INTERNAL_ERROR`. Each waited for a deadline of its own before, on a connection already closed. An
+  HTTP/2 session of one connection whose client reads nothing more is idle from its first drop, and
+  closes past `keepAliveTimeout` as an idle one does. A session that several connections share, and a
+  gateway's, still lose their answers one after another.
+- **Breaking:** on the TypeScript side, a server your `createServer` builds with a `keepAliveTimeout`
+  of its own fails the start, where Bead set another over it. Give Bead `keepAliveTimeout` instead.
+  Node's default, 5,000, is taken as none.
+- A head has the whole of `headersTimeout` from its first byte, however late in its socket's silence
+  it begins. On the Rust side, at an HTTP server and at a WebSocket's, it had what that silence left
+  of it.
+- An HTTP socket kept past an answer that sends empty lines alone closes without another response. On
+  the TypeScript side those lines held it open, behind an answer of your own `checkContinue` or
+  `checkExpectation` listener too, or of a route that stops reading its request's body, and on the
+  Rust side it got a 408.
+- **Breaking:** an offer is taken whole or refused whole, on every side. One its server refuses leaves
+  none of the service's resolvers on it, and none of its names in the metrics' registry. The procedures
+  before the one at fault used to stay registered, and to answer. An application that catches that
+  refusal and goes on loses them. The service is spent: `on` is refused too, where it registered on
+  that server. Mend what was refused, then build another service and offer that one. A service manager
+  over a router you wrote yourself still registers one procedure at a time.
+- **Breaking:** on the TypeScript side, a notification asked for again with another payload is refused,
+  as `1/8 is already a notification of other payloads`: its own payload, its request's or its result's,
+  read by the codecs Bead makes. The first one's codecs were used, and nothing said so. A codec you
+  wrote yourself is compared with nothing. A protobuf message is told by its full name, and JSON is
+  one payload whatever its type. The C# side compares the result's type as well, and says it by the
+  same words.
+- **Breaking:** on the TypeScript side, a facade's `sessions` is a function or an object of defaults.
+  A program that gives one compiles as it did. One that reads the member of
+  `IWebSocketServerOptions`, `IHTTPServerOptions` or `IWorkerServerOptions` tells the two apart
+  first, by `typeof sessions === 'function'`.
+- **Breaking:** an OpenAPI document beadc writes, at `openapi.out` or for a gateway, describes only the
+  messages and enums its routes reach (transcoding 11.7). It loses the messages that only a command uses,
+  those of a procedure its gateway leaves out, and `ValidationProblem` where no request holds rules. Code
+  generated from `components.schemas` loses those types. A `google.protobuf.Any`'s description says that
+  the document may not describe the message its `@type` names.
+- `openapi.out` leaves a service that holds commands alone out of its title, its version and its tags, as a
+  gateway's document does. A contract with no route keeps every service there (transcoding 11.2).
+- **Breaking:** a service server or a service client whose list holds a second service id, or one name
+  at two addresses, is refused as it is built, on every side, before a hook or a window is judged:
+  `report is at 10/1, where the service holds hello at 9/1: a service has one id`, and
+  `getHttpStatus is at 9/2, where the service holds getHTTPStatus at 9/1: a name has one address`. Two
+  names are one when only the case of ASCII letters tells them apart (spec 16.6). A side that counts
+  its calls refused the second name already, a service server at its `offer`. Only a service written by
+  hand can meet this: beadc refuses such a definition. Give each service its own list, with a service
+  server and a client side of its own, and do the same for a name you keep at two addresses. Two
+  service servers are two offers: the first stands when the second is refused. Each takes only the
+  hooks its own procedures name.
 
 ### Fixed
 
+- Under `clean: true`, `beadc generate` takes out a leftover TypeScript message file whose `.proto`
+  opens with a comment, such as a licence. It left the file and said nothing.
+- Under `clean: true`, on a system that folds case, `beadc generate` keeps a file it has just written when
+  its `.proto`, or a folder of the output, was renamed by its case alone. It deleted the file, and the next
+  run wrote it back. The same holds from beadc's image, and for two outputs whose folders a link makes one.
 - On the C# side, an AMQP adapter's start stopped as its sessions begin fails with its stop. Its error
   sometimes named a session's end instead.
 - On the C# side, a broker participant's reconnection that a stop ends always names that stop as its
@@ -247,6 +320,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every other request on it.
 - On the C# side, a `Connection` that lists a control character or an octet past ASCII beside `close`,
   `keep-alive` or `upgrade` is answered 400, as on the TypeScript and Rust sides.
+- On the C# side, a connection whose session opens while its message is still being taken stays open past
+  the server's own `ConnectionInactivityTimeout`. A loaded server could close it there, with its calls,
+  though its session was live.
+- On the C# side, a connection whose session one thread ends as another stores it closes past the
+  server's own `ConnectionInactivityTimeout`. A silent one could stay open for good.
+- A server you wrote yourself that gives no admission of a session, `RequireSession` null on the C# side
+  or `requireSession` undefined on the TypeScript side, is refused a service that asks for one. It took the
+  service, and every call reached the procedures that ask for a session and nothing else.
+- On the C# side, over a router you wrote yourself, what a resolver notifies to its subscribers in a call
+  that comes before its registration returns is sent. It was lost, with nothing reported.
+- In an OpenAPI document, a commented field keeps what its form's description says: the range of a 64-bit
+  integer, of a `Duration` or of a `Timestamp`, and what an `Any` holds. The comment replaced those words
+  (transcoding 11.9).
+- The warning `HTTP_ANY` says that a gateway writes an `Any` of any message its definitions hold. It named
+  the blueprint's messages alone.
+- The DevTools panel writes the control characters of a peer's text as escapes: a failure's detail, a
+  violation's message, a procedure's name, a close reason or a connection's handle. They could break a
+  line, or change the order its words show in.
 
 ## [0.21.0] - 2026-12-27
 
