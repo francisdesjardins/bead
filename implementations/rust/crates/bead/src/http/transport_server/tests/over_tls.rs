@@ -1093,12 +1093,6 @@ async fn ends_over_http_2_the_session_of_an_exchange_whose_trailer_holds_a_contr
     let started = started_secure(&HttpTransportServerOptions::default()).await;
     let port = started.port;
     let own = format!("{HOST}:{port}");
-    let token = drawn_over_http_2(&session_of(port).await, port).await;
-    let fields = [
-        (":authority", own.as_str()),
-        ("content-type", BEAD_MEDIA_TYPE),
-        (CONNECTION_TOKEN_HEADER, token.as_str()),
-    ];
     let cancel = envelope_of(CANCEL, (5, 0));
 
     let ended = TlsAnswer {
@@ -1112,6 +1106,14 @@ async fn ends_over_http_2_the_session_of_an_exchange_whose_trailer_holds_a_contr
         ("a\u{1}b", ended.clone()),
         ("a\u{7F}b", ended),
     ] {
+        // its own connection: one that lost an exchange closes
+        let token = drawn_over_http_2(&session_of(port).await, port).await;
+        let fields = [
+            (":authority", own.as_str()),
+            ("content-type", BEAD_MEDIA_TYPE),
+            (CONNECTION_TOKEN_HEADER, token.as_str()),
+        ];
+
         assert_eq!(
             TlsWire::open(port)
                 .await
