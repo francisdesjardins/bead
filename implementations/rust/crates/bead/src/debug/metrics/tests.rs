@@ -202,6 +202,10 @@ fn one_reading(text: &str, family_and_labels: (&str, &str)) -> (u64, u64) {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test reads snapshots while four native threads update the counts"
+)]
 fn writes_each_series_from_one_reading_of_its_counts() {
     use super::CallEnding;
     use core::sync::atomic::{AtomicBool, Ordering};

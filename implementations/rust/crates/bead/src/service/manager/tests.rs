@@ -361,6 +361,10 @@ async fn a_server_service_port_holds_no_notification_and_refuses_its_registratio
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test races answers given by native callers on separate threads"
+)]
 async fn a_request_is_answered_once_a_second_answer_is_a_programmer_error_and_sends_nothing() {
     use crate::envelope::constants::{ProtocolCode, RouterSide};
     use crate::failures::errors::ResolverError;

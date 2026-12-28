@@ -1137,6 +1137,10 @@ async fn loses_with_an_answer_past_its_deadline_each_other_of_a_connection_close
 
 // spec 15.7: each on a thread of its own, as a runtime's timers run
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test runs two write deadlines on separate threads to model the runtime's timers"
+)]
 async fn loses_each_other_answer_of_a_connection_two_of_whose_answers_are_late_at_once() {
     let started = started(&HttpTransportServerOptions::default()).await;
     let inner = &started.server.inner;
