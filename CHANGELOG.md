@@ -182,6 +182,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On the C# side, an AMQP adapter's start stopped as its sessions begin fails with its stop. Its error
+  sometimes named a session's end instead.
 - On the C# side, the HTTP transport and gateway send no 100 to an HTTP/2 request whose
   `Content-Length` is 0, even while its stream stays open (spec 15.12).
 - The DevTools extension keeps a subscription's notifications in its one row of Calls after Clear, or

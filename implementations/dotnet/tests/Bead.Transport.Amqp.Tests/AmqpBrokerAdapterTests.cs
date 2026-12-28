@@ -1249,6 +1249,12 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public async Task Ends_a_start_stopped_before_its_socket_opens_and_starts_a_fresh_link_afterwards()
     {
+        // ! a start that nothing holds links before its stop is called, on a loaded machine
+        _script.Holding = (frame) =>
+        {
+            return frame.Performative is Begin;
+        };
+
         var adapter = AdapterOf();
         await using var adapterEnd = AdapterEnd.Of(adapter);
         var (_, downs) = HeardOf(adapter);
@@ -1262,10 +1268,45 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         Assert.Empty(downs);
         Assert.False(adapter.IsLinked);
 
+        _script.Holding = (_) =>
+        {
+            return false;
+        };
         await LinkUp((adapter, _script));
 
         Assert.True(adapter.IsLinked);
         await adapter.Stop();
+    }
+
+    [Fact]
+    public async Task Fails_a_start_with_its_stop_when_stopped_as_its_sessions_begin()
+    {
+        _script.Holding = (frame) =>
+        {
+            return frame.Performative is Begin;
+        };
+
+        // * its sessions' end and its link's race to fail it
+        for (var round = 0; round < 10; round += 1)
+        {
+            var adapter = AdapterOf();
+            await using var adapterEnd = AdapterEnd.Of(adapter);
+            var (_, downs) = HeardOf(adapter);
+            var starting = adapter.Start();
+            var connection = await _script.Connection();
+
+            await connection.Next((frame) =>
+            {
+                return frame.Performative is Begin;
+            });
+            await adapter.Stop();
+            Assert.Equal("the link of ada stopped", Assert.IsType<IOException>(await FailureOf(() =>
+            {
+                return starting;
+            })).Message);
+            Assert.Empty(downs);
+            Assert.False(adapter.IsLinked);
+        }
     }
 
     [Fact]

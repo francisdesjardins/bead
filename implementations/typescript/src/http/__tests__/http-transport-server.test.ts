@@ -97,6 +97,7 @@ import { createSlowRelay } from './slow-relay';
 import { TLS_FIXTURE } from '../../net/__tests__/tls-fixture';
 import {
   type HTTP2TestSession,
+  answeredOn,
   connectHTTP2,
   BEARER,
   PAGE,
@@ -2182,22 +2183,11 @@ const pipelinedBehindListen = async ({
   const other = `GET /other HTTP/1.1\r\nHost: ${host}\r\n\r\n`;
 
   socket.write(`${listenOf(connectionToken, 1_000)}${other.repeat(PIPELINED)}`, 'latin1');
-  await expect
-    .poll(
-      () => {
-        return statusesOf(read.text).length;
-      },
-      { timeout: 8_000 }
-    )
-    .toBe(PIPELINED + 1);
+  expect(await answeredOn(read, PIPELINED + 1)).toHaveLength(PIPELINED + 1);
 
   // the socket kept: one more answered on it
   socket.write(other, 'latin1');
-  await expect
-    .poll(() => {
-      return statusesOf(read.text).length;
-    })
-    .toBe(PIPELINED + 2);
+  expect(await answeredOn(read, PIPELINED + 2)).toHaveLength(PIPELINED + 2);
 
   expect(statusesOf(read.text)).toEqual([
     '204',
