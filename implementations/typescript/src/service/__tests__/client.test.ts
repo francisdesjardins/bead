@@ -315,7 +315,7 @@ test.describe('createServiceClient', () => {
       // * a window for no procedure that notifies, which a service of distinct addresses is refused for
       expect(() => {
         return createServiceClient(procedures, connected.client, {
-          windows: { gone: 1 } as never,
+          windows: { gone: 1 },
         });
       }).toThrow(new ProgrammerError(refusal));
     }
