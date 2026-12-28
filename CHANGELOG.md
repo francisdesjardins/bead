@@ -38,6 +38,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with `ADMISSION_UNIQUE` and compares their order with `PROCEDURE_SAME_ADMISSION_ORDER`.
 - The TypeScript side exports `routeExpectations` from `./http-gateway`. Call it once on the
   server that mounts the gateway to have the gateway judge `Expect` as on its own listener.
+- An HTTP server, a gateway's own listener and an HTTP policy take `keepAliveTimeout`, the time a
+  socket stays past its last answer and an HTTP/2 session with nothing under way. Behind a load
+  balancer, set it longer than the balancer's own idle time. Not given, it is `headersTimeout`, as
+  before (spec 15.12).
 
 ### Changed
 
@@ -180,6 +184,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An octet past ASCII in a request's field is taken, as opaque data, in a field no Bead server reads: a
   page's cookie that holds `Montréal`, or a proxy's field that names a city. It was answered 400, or
   its HTTP/2 stream was reset. In a field a server reads it still is (spec 15.12).
+- An HTTP answer that waits past its deadline takes with it each other answer its connection still
+  writes (spec 15.7, 15.12): each `send` fails then, and each HTTP/2 stream is reset with
+  `INTERNAL_ERROR`. Each waited for a deadline of its own before, on a connection already closed. An
+  HTTP/2 session of one connection whose client reads nothing more is idle from its first drop, and
+  closes past `keepAliveTimeout` as an idle one does. A session that several connections share, and a
+  gateway's, still lose their answers one after another.
+- **Breaking:** on the TypeScript side, a server your `createServer` builds with a `keepAliveTimeout`
+  of its own fails the start, where Bead set another over it. Give Bead `keepAliveTimeout` instead.
+  Node's default, 5,000, is taken as none.
+- A head has the whole of `headersTimeout` from its first byte, however late in its socket's silence
+  it begins. On the Rust side, at an HTTP server and at a WebSocket's, it had what that silence left
+  of it.
+- An HTTP socket kept past an answer that sends empty lines alone closes without another response. On
+  the TypeScript side those lines held it open, behind an answer of your own `checkContinue` or
+  `checkExpectation` listener too, or of a route that stops reading its request's body, and on the
+  Rust side it got a 408.
 
 ### Fixed
 
@@ -241,6 +261,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every other request on it.
 - On the C# side, a `Connection` that lists a control character or an octet past ASCII beside `close`,
   `keep-alive` or `upgrade` is answered 400, as on the TypeScript and Rust sides.
+- On the C# side, a connection whose session opens while its message is still being taken stays open past
+  the server's own `ConnectionInactivityTimeout`. A loaded server could close it there, with its calls,
+  though its session was live.
+- On the C# side, a connection whose session one thread ends as another stores it closes past the
+  server's own `ConnectionInactivityTimeout`. A silent one could stay open for good.
 
 ## [0.21.0] - 2026-12-27
 

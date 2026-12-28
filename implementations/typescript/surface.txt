@@ -2735,6 +2735,7 @@ src/screening/http-policy.ts IHTTPPolicy
     readonly bodyGracePeriod?: number | undefined
     readonly headersTimeout?: number | undefined
     readonly hosts?: readonly string[] | undefined
+    readonly keepAliveTimeout?: number | undefined
     readonly maximumBodyBytes?: number | undefined
     readonly maximumConnections?: number | undefined
     readonly maximumConnectionsPerAddress?: number | undefined
@@ -2753,6 +2754,7 @@ src/screening/http-policy.ts IHTTPPolicyOptions
     readonly bodyGracePeriod?: number | undefined
     readonly headersTimeout?: number | undefined
     readonly hosts?: readonly string[] | undefined
+    readonly keepAliveTimeout?: number | undefined
     readonly maximumBodyBytes?: number | undefined
     readonly maximumConnections?: number | undefined
     readonly maximumConnectionsPerAddress?: number | undefined
@@ -3053,6 +3055,7 @@ src/transcoding/http-gateway.ts IHTTPGatewayOptions
     readonly bodyGracePeriod?: number | undefined
     readonly headersTimeout?: number | undefined
     readonly hosts?: readonly string[] | undefined
+    readonly keepAliveTimeout?: number | undefined
     readonly maximumBodyBytes?: number | undefined
     readonly maximumConnections?: number | undefined
     readonly maximumConnectionsPerAddress?: number | undefined
@@ -3548,6 +3551,7 @@ src/transport/server-types.ts IHTTPServerLike
     connectionsCheckingInterval?: number | undefined
     headersTimeout?: number | undefined
     keepAliveTimeout?: number | undefined
+    keepAliveTimeoutBuffer?: number | undefined
     requestTimeout?: number | undefined
 src/transport/server-types.ts IHTTPTransportServerOptions
   interface IHTTPTransportServerOptions extends ITransportServerOptions, IHTTPPolicyOption
@@ -3557,6 +3561,7 @@ src/transport/server-types.ts IHTTPTransportServerOptions
     exchangeTimeout?: number | undefined
     hosts?: readonly string[] | undefined
     headersTimeout?: number | undefined
+    keepAliveTimeout?: number | undefined
     inactivityTimeout?: number | undefined
     maximumBodyBytes?: number | undefined
     maximumConnections?: number | undefined

@@ -729,7 +729,7 @@ option of its own; they bound each exchange's client. Under `bearer-jwt` it pres
 each caller that brings one (section 2.4), so it judges the floor of section 12.2 of `spec.md` too,
 after the timeout. It holds what comes and what goes by the bounds of section 15.12 of `spec.md`, by
 their names and their defaults: `bodyBytesBudget`, `maximumBodyBytes`, `headersTimeout`,
-`minimumBodyBytesPerSecond` and `bodyGracePeriod` for what comes; `minimumSendBytesPerSecond`,
+`keepAliveTimeout`, `minimumBodyBytesPerSecond` and `bodyGracePeriod` for what comes; `minimumSendBytesPerSecond`,
 `sendGracePeriod` and `maximumUnsentBytes` for an answer and a stream that go out: a response past
 either is dropped before its end, which closes its exchange's connection.
 Its `maximumBodyBytes`, 16,778,240, and its `maximumUnsentBytes`, 184,551,424, are taken over the

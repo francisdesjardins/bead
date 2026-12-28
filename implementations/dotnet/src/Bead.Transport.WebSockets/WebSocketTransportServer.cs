@@ -190,8 +190,9 @@ public sealed record WebSocketTransportServerOptions
     /// by default (spec 15.12). A head is Kestrel's <c>RequestHeadersTimeout</c>, which holds it
     /// and answers 408, unmarked, on its heartbeat, up to 2 seconds past it and later as the
     /// heartbeat runs late, or before it on a kept connection once a heartbeat is held over a
-    /// second; a socket silent from its open, or kept after a refusal and gone idle, Kestrel's
-    /// <c>KeepAliveTimeout</c>, which closes it without a word on the same heartbeat. An upgraded socket is its heartbeat's alone.
+    /// second; a socket silent from its open Kestrel's <c>KeepAliveTimeout</c>, which closes it
+    /// without a word on the same heartbeat, and none is kept past a refusal. An upgraded socket is
+    /// its heartbeat's alone.
     /// From 1 to 2³¹ − 1 milliseconds, rounded to the nearest whole one; zero and infinite are
     /// refused. On the real clock, as the platform's parser holds it.
     /// </summary>
