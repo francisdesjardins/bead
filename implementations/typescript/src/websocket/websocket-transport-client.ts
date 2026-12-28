@@ -43,7 +43,7 @@ import { noop } from '../runtime/noop';
 import { connectWordsOf } from '../net/connect-failure';
 import { connectTargetOf, type IConnectTarget } from '../net/connect-target';
 import { isFieldValue } from '../transport/field-value';
-import { isOfferedList } from '../screening/websocket-handshake';
+import { isOfferedList } from '../transport/subprotocols';
 import {
   createUndiciDialer,
   isConnectFailure,
