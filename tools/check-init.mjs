@@ -6,6 +6,7 @@
 // hold, a row of both sides against itself among them. Each run checks what the client answers and
 // what the server reports. On Linux each server is stopped by SIGTERM and exits 0 within 15 s.
 // Windows gives a child no SIGTERM, so there the harness ends a server's process.
+// Row 1 also prints the answer, failure and connect refusal of loopback fixtures (decision 0060).
 //
 // Each row of both sides over a WebSocket alone, rows 1 to 3, one a language, is then started against
 // two peers that are no Bead server. One ends every connection: the project exits 1, its last line
@@ -1365,17 +1366,52 @@ const peerOf = async (answer) => {
   };
 };
 
+// a loopback peer answering Demo/Echo through the project's generated service
+const echoPeerOf = async (project, answer) => {
+  const { createWiring } = await import(
+    pathToFileURL(join(project.folder, 'generated/bead_wiring.ts')).href
+  );
+  const port = await freePortOf(TAKEN);
+  const wiring = createWiring({
+    services: {
+      demo: {
+        server: () => {
+          return {
+            resolvers: () => {
+              return { echo: answer };
+            },
+          };
+        },
+      },
+    },
+    transports: {
+      server: { webSocket: { start: { address: '127.0.0.1', port } } },
+      client: { webSocket: { connect: { host: '127.0.0.1', port } } },
+    },
+  });
+
+  try {
+    await wiring.start();
+  } catch (error) {
+    await wiring.stop();
+    throw error;
+  }
+
+  return { port, end: wiring.stop };
+};
+
 // a project of both sides over a WebSocket alone, its client's start failed, then a SIGTERM amid
 // a start its peer never answers, which Windows gives no child. What went wrong
 const endsOf = async (project) => {
   const problems = [];
-  const playing = async (answer, play, attempt = 1) => {
-    const peer = await peerOf(answer);
+  const playing = async (open, play, attempt = 1) => {
+    const listen = await freePortOf(TAKEN);
+    const peer = await open();
     let again = false;
     const process_ = launch(
       project,
       variablesOf(project.row, {
-        listen: { websocket: await freePortOf(TAKEN) },
+        listen: { websocket: listen },
         connect: { websocket: peer.port },
       })
     );
@@ -1394,16 +1430,18 @@ const endsOf = async (project) => {
       if (!process_.isDone()) {
         process_.child.kill('SIGKILL');
       }
-      peer.end();
+      await peer.end();
     }
     if (again) {
-      await playing(answer, play, attempt + 1);
+      await playing(open, play, attempt + 1);
     }
   };
 
   await playing(
-    (socket) => {
-      socket.destroy();
+    () => {
+      return peerOf((socket) => {
+        socket.destroy();
+      });
     },
     async (process_, peer) => {
       const end = await process_.endedWithin(START_MS);
@@ -1418,7 +1456,9 @@ const endsOf = async (project) => {
   );
   if (!WINDOWS) {
     await playing(
-      () => {},
+      () => {
+        return peerOf(() => {});
+      },
       async (process_, peer) => {
         await Promise.race([peer.reached, process_.endedWithin(START_MS)]);
 
@@ -1428,8 +1468,63 @@ const endsOf = async (project) => {
       }
     );
   }
+  if (project.number === 1) {
+    for (const { answer, printed } of [
+      {
+        answer: async (_request, response) => {
+          await response('{\n"text":"first\u202e\u2066"\n}');
+        },
+        printed: String.raw`echo: {\n\"text\":\"first\u202e\u2066\"\n}`,
+      },
+      {
+        answer: async (_request, response) => {
+          await response(null, { code: 1, detail: 'first\u202e\u2066\nsecond' });
+        },
+        printed: String.raw`echo: server application failure 1 (service 1, procedure 1): first\u202e\u2066\nsecond`,
+      },
+    ]) {
+      await playing(
+        () => {
+          return echoPeerOf(project, answer);
+        },
+        async (process_) => {
+          const answered = await process_.until(({ stdout }) => {
+            return /\necho: [^\n]*\n/u.test(stdout);
+          }, ANSWER_MS);
+          const problem = await stopped(process_);
+          const lines = process_.output.stdout.trimEnd().split(/\r?\n/u).slice(1);
+
+          return answered && lines.length === 1 && lines[0] === printed
+            ? problem
+            : `the client must print one line, ${printed}`;
+        }
+      );
+    }
+    await playing(
+      () => {
+        return peerOf((socket) => {
+          socket.once('data', () => {
+            socket.end(
+              'HTTP/1.1 503 Service Unavailable\r\nBead-Refusal: busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+            );
+          });
+        });
+      },
+      async (process_) => {
+        const end = await process_.endedWithin(START_MS);
+        const last = process_.output.stderr.trimEnd().split(/\r?\n/u).at(-1);
+
+        return end?.code === 1 && /^demo: .*\bbusy\b/u.test(last)
+          ? undefined
+          : 'the client must print the connect refusal mark';
+      }
+    );
+  }
   if (problems.length > 0) {
-    return `row ${String(project.number)}, a start that does not come: ${problems.join('; ')}`;
+    return `row ${String(project.number)}, loopback fixtures: ${problems.join('; ')}`;
+  }
+  if (project.number === 1) {
+    console.log('init: row 1, the peer answer, failure and refused connect: ok');
   }
   console.log(
     `init: row ${String(project.number)}, a start that does not come: ok, exit 1 where it failed${WINDOWS ? '' : ', exit 0 by SIGTERM amid it'}`
@@ -1917,7 +2012,7 @@ const main = async () => {
         return {
           ...process.env,
           RUSTUP_TOOLCHAIN: toolchain,
-          CARGO_TARGET_DIR: join(work, 'target'),
+          CARGO_TARGET_DIR: resolve(process.env.CARGO_TARGET_DIR ?? join(work, 'target')),
           CARGO_NET_GIT_FETCH_WITH_CLI: 'true',
           GIT_CONFIG_COUNT: '1',
           GIT_CONFIG_KEY_0: `url.${url}.insteadOf`,

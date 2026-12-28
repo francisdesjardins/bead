@@ -84,7 +84,7 @@
   "steps": {
     "4": [1, 2, 3],
     "5": [5, 9, 12, 13],
-    "6": [4, 6, 7, 8, 10, 11]
+    "6": [4, 6, 7, 8, 10, 11, 14]
   },
   "landed": 6,
   "rows": [
@@ -217,6 +217,27 @@
       "contract": "A",
       "subset": "all",
       "step": 5
+    },
+    {
+      "language": "rust",
+      "side": "both",
+      "transports": ["mqtt"],
+      "layout": "procedure",
+      "gateway": "no",
+      "contract": "A",
+      "subset": "all",
+      "step": 6
+    }
+  ],
+  "required": [
+    {
+      "language": "rust",
+      "side": "both",
+      "transports": ["mqtt"],
+      "layout": "procedure",
+      "gateway": "no",
+      "contract": "A",
+      "subset": "all"
     }
   ]
 }
