@@ -104,7 +104,7 @@ test('draws pulled participant levels, parcel columns, link separators and repor
         source: 1,
         at: 105,
         event: 'report' as const,
-        report: 'the connection reached maximumUnsentBytes, 64 bytes',
+        report: 'the connection reached maximumUnsentBytes, 64 bytes\u202e\u2066\nend',
         connection: 2,
       },
     ];
@@ -152,6 +152,9 @@ test('draws pulled participant levels, parcel columns, link separators and repor
   });
   await expect(page.locator('#broker')).toContainText('Participant 1 · ada · up');
   await expect(page.locator('meter')).toHaveAttribute('max', '64');
+  await expect(page.locator('.participant-report')).toContainText(
+    String.raw`64 bytes\u202e\u2066\nend`
+  );
   await expect(page.locator('th')).toHaveText([
     'Time',
     'Participant',

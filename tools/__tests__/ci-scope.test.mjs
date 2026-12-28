@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, posix, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 
 import {
@@ -59,6 +59,47 @@ const jobsOf = (text) => {
 const CI = jobsOf(readFileSync(join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8'));
 
 describe('ci.yml', () => {
+  test('a job reaches its Node tools and the files they import', () => {
+    for (const [job, { body }] of CI) {
+      const area = PARTS[job]?.area ?? job;
+      if (!AREAS.includes(area)) {
+        continue;
+      }
+      const scripts = [...body.matchAll(/\bnode (?:\.\.\/)*((?:site|tools)\/[\w-]+\.mjs)\b/gu)].map(
+        ([, file]) => {
+          const path = [file, 'builder/' + file, 'implementations/rust/' + file].find(
+            (candidate) => {
+              return existsSync(join(ROOT, candidate));
+            }
+          );
+          assert.ok(path, job + ': ' + file);
+          return path;
+        }
+      );
+      if (area === 'site') {
+        scripts.push('site/check.mjs', 'site/layout.mjs');
+      }
+      if (area === 'init') {
+        const { scripts: packageScripts } = JSON.parse(
+          readFileSync(join(ROOT, 'implementations/typescript/package.json'), 'utf8')
+        );
+        const prepack = /^node \.\.\/\.\.\/(tools\/[\w-]+\.mjs)$/u.exec(packageScripts.prepack);
+        assert.ok(prepack, 'the TypeScript tarball prepack command');
+        scripts.push(prepack[1]);
+      }
+      const files = new Set(scripts);
+      for (const path of files) {
+        assert.ok(areasOf([path]).includes(area), job + ': ' + path);
+        const source = readFileSync(join(ROOT, path), 'utf8');
+        for (const [, child] of source.matchAll(
+          /^(?:import .*?from |\} from |import )['"](\.{1,2}\/[^'"]+)['"]/gmu
+        )) {
+          files.add(posix.join(posix.dirname(path), child));
+        }
+      }
+    }
+  });
+
   test('the spec job runs each generator as a step of its own, in their order', () => {
     // ! a generator on a continuation line folds into the step above it, and runs as its argument
     const steps = CI.get('spec')
@@ -372,7 +413,7 @@ const CASES = [
   ['docs/decisions/0001-the-envelope-sits-at-fixed-offsets.md', ['commits']],
   ['.github/workflows/drift.yml', ['commits']],
   ['.github/workflows/packages.yml', ['commits']],
-  ['tools/pack-typescript.mjs', ['commits', 'typescript']],
+  ['tools/pack-typescript.mjs', ['commits', 'typescript', 'init']],
   ['README.md', ['commits']],
   ['implementations/rust/README.md', ['commits', 'rust']],
   ['examples/hello/README.md', ['commits', 'rust']],
@@ -382,10 +423,11 @@ const CASES = [
   ['tools/check-versions.mjs', ['commits', 'spec']],
   ['tools/coverage-floors.json', ['commits', 'typescript', 'dotnet', 'rust']],
   ['tools/__tests__/check-a11y.test.mjs', ['commits', 'typescript']],
-  ['tools/broker-fixture.mjs', ['commits', 'mqtt', 'amqp', 'builder']],
+  ['tools/broker-fixture.mjs', ['commits', 'mqtt', 'amqp', 'builder', 'init']],
+  ['tools/mqtt-broker.mjs', ['commits', 'mqtt', 'amqp', 'builder', 'init']],
   ['tools/amqp-broker.mjs', ['commits', 'amqp', 'builder']],
-  ['tools/free-port.mjs', ['commits', 'mqtt', 'builder', 'init']],
-  ['tools/__tests__/free-port.test.mjs', ['commits', 'mqtt', 'builder', 'init']],
+  ['tools/free-port.mjs', ['commits', 'mqtt', 'builder', 'examples', 'init']],
+  ['tools/__tests__/free-port.test.mjs', ['commits', 'mqtt', 'builder', 'examples', 'init']],
   ['tools/check-transcoding.mjs', ['commits', 'builder']],
   ['tools/cargo-lock-align.mjs', ['commits', 'rust']],
   ['tools/check-examples.mjs', ['commits', 'examples']],
@@ -403,6 +445,7 @@ const CASES = [
       'typescript',
       'mqtt',
       'examples',
+      'init',
       'protobuf-conformance',
       'protovalidate-differential',
       'rust',
@@ -430,12 +473,13 @@ const CASES = [
       'typescript',
       'mqtt',
       'examples',
+      'init',
       'protobuf-conformance',
       'protovalidate-differential',
       'rust',
     ],
   ],
-  ['builder/protoc-gen-buffa.json', ['builder', 'examples', 'protovalidate-differential']],
+  ['builder/protoc-gen-buffa.json', ['builder', 'examples', 'init', 'protovalidate-differential']],
   ['builder/wrappers/beadc.sh', ['builder', 'examples']],
   [
     'builder/src/cli.ts',
@@ -445,6 +489,7 @@ const CASES = [
       'typescript',
       'mqtt',
       'examples',
+      'init',
       'protobuf-conformance',
       'protovalidate-differential',
     ],
@@ -481,6 +526,7 @@ const CASES = [
   ['examples/hello/beadc.yaml', ['examples', 'builder']],
   ['tools/hello-pairs.mjs', ['commits', 'examples']],
   ['tools/hello-transcript.txt', ['commits', 'examples']],
+  ['implementations/typescript/demo/highlight.ts', ['typescript', 'mqtt', 'site']],
   ['implementations/typescript/README.md', ['commits', 'typescript', 'examples']],
   [
     'implementations/typescript/demo/proto/demo/v1/sign_up.proto',
@@ -1059,7 +1105,20 @@ describe('the local commands', () => {
           ]
         );
         assert.equal(steps[5].command, 'yarn install --immutable');
-        assert.equal(steps[6].command, 'yarn check');
+        const ci = CI.get('examples').body;
+        const buf = ['buf lint', 'buf format --diff --exit-code'];
+        assert.deepEqual(
+          steps.slice(6, 8).map(({ command }) => {
+            return command.replace('node ../../builder/node_modules/@bufbuild/buf/bin/', '');
+          }),
+          buf
+        );
+        for (const command of buf) {
+          const at = ci.indexOf('../../builder/node_modules/.bin/' + command);
+          assert.ok(at > ci.indexOf('node ../../builder/src/cli.ts generate\n'));
+          assert.ok(at < ci.indexOf('run: $YARN check'));
+        }
+        assert.equal(steps[8].command, 'yarn check');
       }
     }
   });

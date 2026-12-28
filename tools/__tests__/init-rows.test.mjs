@@ -43,7 +43,7 @@ describe('the draw', () => {
     const rows = draw(INPUT);
 
     assert.deepEqual(rows, INPUT.rows);
-    assert.equal(rows.length, 13);
+    assert.equal(rows.length, 14);
     INPUT.seeds.forEach((seed, index) => {
       assert.deepEqual({ ...rows[index], step: undefined }, { ...seed, step: undefined });
     });
@@ -53,6 +53,19 @@ describe('the draw', () => {
       }),
       [1, 2, 3]
     );
+  });
+
+  test('draws a Rust row whose only client transport is MQTT', () => {
+    assert.deepEqual(draw(INPUT).at(-1), {
+      language: 'rust',
+      side: 'both',
+      transports: ['mqtt'],
+      layout: 'procedure',
+      gateway: 'no',
+      contract: 'A',
+      subset: 'all',
+      step: 6,
+    });
   });
 
   test("covers every pair of two factors' levels a valid row holds", () => {
@@ -73,6 +86,7 @@ describe('the draw', () => {
       ...INPUT,
       factors: { ...INPUT.factors, side: ['client'] },
       seeds: [],
+      required: [],
       steps: {},
     };
 
@@ -158,16 +172,16 @@ describe('the constraints', () => {
 // ── The runs ──────────────────────────────────────────────────────────────────
 
 describe('the runs', () => {
-  test('39 runs over the thirteen rows, 23 of them across languages, 9 at step 4', () => {
+  test('43 runs over the fourteen rows, 24 of them across languages, 9 at step 4', () => {
     const rows = draw(INPUT);
     const runs = runsOf(rows, numbersOf(rows));
 
-    assert.equal(runs.length, 39);
+    assert.equal(runs.length, 43);
     assert.equal(
       runs.filter(({ client, server }) => {
         return rows[client - 1].language !== rows[server - 1].language;
       }).length,
-      23
+      24
     );
     assert.deepEqual(runsOf(rows.slice(0, 3), [1, 2, 3]).length, 9);
   });

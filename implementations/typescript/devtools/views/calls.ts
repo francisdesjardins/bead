@@ -21,7 +21,7 @@ import {
   transferOf,
 } from '../model/facts';
 import type { ISpan } from '../model/scale';
-import { bytesOf, clockOf, envelopeLineOf, numberOf, spanOf } from '../model/words';
+import { bytesOf, clockOf, envelopeLineOf, numberOf, shownOf, spanOf } from '../model/words';
 import { keyOfRecord, make, statusIconOf } from './dom';
 import { trackOf } from './track';
 
@@ -257,7 +257,7 @@ export const callRowsOf = (list: ICallList): HTMLElement[] => {
       call.serviceId === undefined
         ? undefined
         : `service ${String(call.serviceId)}, procedure ${String(call.procedureId)}`,
-      call.connectionHandle === undefined ? undefined : `on ${call.connectionHandle}`,
+      call.connectionHandle === undefined ? undefined : `on ${shownOf(call.connectionHandle)}`,
     ]
       .filter(Boolean)
       .join(', ');
