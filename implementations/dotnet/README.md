@@ -497,6 +497,9 @@ tries without end unless `Reconnect` bounds it, or stays down with `Reconnects =
 takes over its id, it stays down until you start it again. You can start a participant again after `Stop`, not
 after its dispose. Its adapter needs no dispose of its own.
 
+A server transport's `Error` also tells each report of its participant, after the transport's own dispose too.
+Declare what its handlers use, a log for instance, before the participant, so that `await using` closes it last.
+
 `MemoryBroker` is a whole broker in one process, for tests. `Fault` makes it hold, drop or repeat a message,
 and an adapter's `Lose` and `TakeOver` end its link.
 

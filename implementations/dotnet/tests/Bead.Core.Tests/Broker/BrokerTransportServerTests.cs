@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 
 namespace Bead.Tests;
@@ -1360,6 +1361,59 @@ public sealed class BrokerTransportServerTests
         await sender.Stop();
 
         Assert.Equal(["a", "b", "b"], heard);
+    }
+
+    [Theory]
+    [InlineData("another stands")]
+    [InlineData("another is built")]
+    [InlineData("its participant's dispose")]
+    public async Task Holds_no_server_transport_disposed_while_another_stands_nor_once_its_participants_dispose_settled(string ends)
+    {
+        var participant = new BrokerParticipant(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+
+        if (ends == "another stands")
+        {
+            await participant.Server(new BrokerTransportServerOptions { Names = ["b"] }).Start();
+        }
+
+        var held = await HeldByADisposedOne(participant);
+
+        if (ends == "another is built")
+        {
+            await participant.Server(new BrokerTransportServerOptions { Names = ["a"] }).Start();
+        }
+        else if (ends == "its participant's dispose")
+        {
+            await participant.DisposeAsync();
+        }
+
+        await BrokerPair.Until(() =>
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+
+            return !held.IsAlive;
+        }, "what its listener holds collected");
+
+        // * the participant referenced to here, a later dispose of it settling with the first
+        await participant.DisposeAsync();
+
+        // what a disposed transport's listener holds, reached through that transport alone
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static async Task<WeakReference> HeldByADisposedOne(BrokerParticipant participant)
+        {
+            var pool = new ConcurrentQueue<string>();
+            var server = participant.Server(new BrokerTransportServerOptions { Names = ["a"] });
+
+            server.Error += (error, _) =>
+            {
+                pool.Enqueue(error.Message);
+            };
+            await server.Start();
+            await server.DisposeAsync();
+
+            return new WeakReference(pool);
+        }
     }
 
     // spec 15.16
