@@ -54,7 +54,13 @@ import { selectedMessagesOf } from './message-selection.ts';
 import { generateMessages } from './messages.ts';
 import type { IBlueprint } from './model/blueprint.ts';
 import { formOf } from './model/form.ts';
-import { cutOf, type ICut, namesProcedures, selectionFindingsOf } from './model/selection.ts';
+import {
+  cutOf,
+  type ICut,
+  leadOf,
+  namesProcedures,
+  selectionFindingsOf,
+} from './model/selection.ts';
 import { bindsMessages } from './model/service.ts';
 import {
   DEFAULT_PREFIX,
@@ -755,7 +761,7 @@ const declaredTypeFindingsOf = (
       ? []
       : [['ServedProcedures', "its server transports' procedures"] as const]),
   ]);
-  const first = cut.blueprint.services[0]?.proto?.file;
+  const first = leadOf(cut)?.proto?.file;
   const place = fromBinary(FileDescriptorSetSchema, set).file.find(({ name }) => {
     return name === first;
   });

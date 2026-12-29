@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `client: { transports: {} }`, beside a wired `server` in `beadc.yaml`, writes the client and its messages and
+  leaves the wiring without it, for an application that makes that client itself. In C#, that took a second
+  output of `messages: external`, whose types the first no longer writes. `beadc init --client` on such an
+  output brings the client into the wiring.
 - The wiring beadc writes takes `report`, one function that hears each report of its server, its gateway, its
   clients and its brokers' client participants, once each, as a record: the report on one line, the part it
   comes from, and the error, the connection or the refusal. The mains `beadc init` writes give it in place of a
@@ -24,7 +28,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   move it too, and a column never goes under its heading's width.
 - A client authenticates its connection with an access token from an OAuth 2.0 or OpenID Connect
   issuer over any Bead transport. The client supplies `accessToken`, and the server supplies
-  `verifyAccessToken` and the audiences it accepts. Calls run in the connection's session until it
+  `verifyAccessToken` and the audiences it accepts. To use this mode, give the client an access-token
+  provider in place of its default credential. Calls run in the connection's session until it
   ends. A relay authenticates its own leg. A call through it still presents its destination's
   credential (spec 13.13, 13.14).
 - A notification registration can explicitly present `NONE` so it can go while an authentication
@@ -46,9 +51,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its timeouts, as on the two other sides, and the wiring beadc generates hands them on. A facade's
   `sessions` takes those defaults or the function that builds the sessions. `createServer` refuses the
   two together.
+- On the C# and Rust sides, two client sides generated from one `.proto`, at one revision, can share a
+  client where both have a notification. The second was refused as it was built, as `2/1 is already a
+  notification of other payloads`. A protobuf message is told by its full name, as on the TypeScript side.
+  The two share one subscription, and each callback hears a message of its own side's type. The first to
+  register asks for both, and what the other gives goes nowhere: two sides that ask for different things
+  take a client each. A side of another revision is still refused.
 
 ### Changed
 
+- **Breaking:** a wiring beadc writes takes no member for a service that its gateway alone holds. It took an
+  empty one, `stock: {}` in TypeScript, `Stock = new BeadWiringStockService<object> {}` in C# and
+  `stock: WiringStockService {}` in Rust. A main that gives it, one of `beadc init --gateway --procedure`
+  among them, no longer compiles until you take it out, with its `use` in Rust.
 - **Breaking:** a WebSocket client refuses its connect before anything moves if a subprotocol
   is not a token or two are alike in any ASCII case (spec 15.2, 15.15). The programmer's error
   names none of the subprotocols.
@@ -65,8 +80,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   downloading them again. `BEADC-TODO.md` downloads them by lines that are the same in bash and in
   PowerShell. A project written before takes the line `bead-release/` out of its `.gitignore` first.
 - A C# project `beadc init` writes sets `RestorePackagesWithLockFile`: `packages.lock.json` holds
-  the sha512 of each package, and a later restore refuses any other. `BEADC-TODO.md` compares it
-  with the files you checked.
+  the SHA-512 of each package, and `BEADC-TODO.md` shows how to compare those hashes with the
+  files you checked. Use `dotnet restore --locked-mode` to require the recorded dependency graph.
 - A project `beadc init` writes holds from the start the packages a first message needs, in the
   three languages.
 - `BEADC-TODO.md` gives the steps that add a procedure, by the files the project's choices give, and
@@ -87,6 +102,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   else writes either `rpc_*` family into your exposition. DevTools 0.22 tells a page of an earlier
   release that it does not read its metrics; DevTools 0.21 shows a page of 0.22 one row with no name
   and false counts, so update the extension first.
+- **Breaking:** on the Rust side, call `router_metrics_of(&registry)` without a `RouterSide` when
+  attaching metrics directly in a conformance player.
 - **Breaking:** a `pathname` is written in RFC 3986's grammar: `[` as `%5B`, `]` as `%5D`, and a `%`
   that opens no escape as `%25` (spec 15.40). An escape is kept as given. Over HTTP, a client of
   0.21 and a server of 0.22 given such a `pathname` no longer meet, nor do a client of 0.22 and a
@@ -128,9 +145,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   thread is told as one change, and queued events can be told after `DisposeAsync` settles.
   Past `maximumAnsweringCalls` waiting events, the connection's next calls wait once judged
   until half of those events are told.
-- A call whose signal ends after its router's dispose fails as disposed. On the TypeScript
-  and C# sides, a call with an ended signal is refused for a programmer's error first.
-  On the Rust side a client's call made after its dispose fails as disposed first.
+- What comes first ends a call: its signal, its connection's close or its router's dispose (spec
+  9.1). It holds for a call that waits to authenticate and for one that has gone, and a signal's
+  listener that closes the connection or disposes of the router comes behind that signal.
+  On the TypeScript and C# sides, a call with an ended signal is refused for a programmer's error
+  first. On the Rust side a client's call made after its dispose fails as disposed first.
+- A call that waits for its connection to authenticate fails as one that has gone does. On the
+  TypeScript side one disposed of fails with "the router was disposed", since it was never sent. On
+  the C# side its timeout reads as that of a call that has gone, and one cancelled throws an
+  `OperationCanceledException`, never its subclass `TaskCanceledException`.
+- On the Rust side, a call cancelled as its connection authenticates is not sent.
+- An authentication under way as its connection closes, or as its router is disposed of, counts
+  `closed` on every side. It counted `cancelled` on the TypeScript side, and on the Rust side as its
+  connection closed.
+- A call whose signal ends right before its router's dispose is cancelled at its peer, whose resolver
+  ran on until the connection closed (spec 10.1).
+- On the TypeScript side, a client disposed of or whose connection closes as its access token comes
+  leaves no rejection unheard. Node ended the process on it.
 - A service keeps a resolver once its server accepts it. A Rust server's router gives a
   transport panic from its own dispose, and the server tells any session end it hears while
   taking its listeners off the transport.
@@ -157,30 +188,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   connects again at its RESET finds the name served.
 - On the TypeScript side, a name its broker refuses as a participant links again is reported by the
   server transport that has it, no longer by the participant and its other transports.
-- The spec says that a server's transport over a broker tells its participant's reports (spec 15.1).
 - The spec asks a deployment's MQTT 5 broker to keep the link as it refuses a subscription or a
   publication (spec 15.31). The matrix gives the setting of each broker measured.
-- **Breaking** A session identifier uses issuer and `sub`, issuer and `sid`, or `id`. Ending by
+- **Breaking:** a session identifier uses issuer and `sub`, issuer and `sid`, or `id`. On the
+  TypeScript and C# sides, leave out `scheme` or `Scheme`. On the Rust side, replace
+  `SessionIdentifier::JwtSub`, `JwtSid` and `Elsewhere` with `Sub`, `Sid` and `Id`. Ending by
   issuer and `sub` ends every session of that person. Ending by issuer and `sid` ends the one it
   identifies. The verifier decides which tokens can open another session (spec 13.10).
-- **Breaking** `credentials.audiences` takes the list of audiences a side accepts. A token naming one
-  of them is taken.
-- **Breaking** A resolver that gives `SESSION_REQUIRED` to a call that presented a credential has
+- **Breaking:** replace the single `audience`/`Audience` with a list in `audiences`/`Audiences`
+  on all three sides. A token naming one of the configured audiences is taken.
+- **Breaking:** a resolver that gives `SESSION_REQUIRED` to a call that presented a credential has
   its failure rewritten as `ACCESS_DENIED`, like an admission's refusal.
-- **Breaking** Service 0 defines `authenticate`. A side that takes access tokens answers another
+- **Breaking:** service 0 defines `authenticate`. A side that takes access tokens answers another
   procedure of that service with `PROCEDURE_UNKNOWN`.
-- **Breaking** Deleting a session on the Rust side gives a `Result`. A connection that authenticated
+- **Breaking:** deleting a session on the Rust side gives a `Result`. A connection that authenticated
   refuses an application session deletion.
 - `beadc check` warns with `ADMISSION_RULE_LEFT_OUT` when an admission adds a rule and leaves one
   out from the admission it replaces.
 - An OpenAPI operation with a hook lists its 403 response. The credential is required when its
   admission includes `session`.
-- An HTTP answer that waits past its deadline takes with it each other answer its connection still
-  writes (spec 15.7, 15.12): each `send` fails then, and each HTTP/2 stream is reset with
-  `INTERNAL_ERROR`. Each waited for a deadline of its own before, on a connection already closed. An
-  HTTP/2 session of one connection whose client reads nothing more is idle from its first drop, and
-  closes past `headersTimeout` as an idle one does. A session that several connections share, and a
-  gateway's, still lose their answers one after another.
 - On the Rust side, an answer late at an HTTP/2 window of exactly 0, a gateway's among them, no longer
   closes its session, with every other client on it. Its bytes are let go at its deadline, a gateway's
   place and Bead connection with them, and its stream is reset once its window opens.
@@ -190,6 +216,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** with `messages: generate`, an output of `beadc.yaml` whose `server`, `client` and
   `gateway` each name their `procedures` writes only the protobuf types those procedures reach, and
   the contract's extensions of them. An application that uses another type loses it from that output,
+  and so does a second output of `messages: external` that took its types from that one,
   and an output of `procedures: []` alone writes no message. The whole message files stay where a side
   names no `procedures`, and where the procedures reach a protobuf `Any`. Without `clean: true`, the
   other message files that 0.21.0 wrote stay in the output's folder and beadc does not name them. None of
@@ -220,7 +247,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   before the one at fault used to stay registered, and to answer. An application that catches that
   refusal and goes on loses them. The service is spent: `on` is refused too, where it registered on
   that server. Mend what was refused, then build another service and offer that one. A service manager
-  over a router you wrote yourself still registers one procedure at a time.
+  over a router you wrote yourself still registers one procedure at a time. On the C# side, it
+  calls the router's registration outside the service's lock. A resolver another thread gives as
+  its service is being offered joins that offer.
 - **Breaking:** on the TypeScript side, a notification asked for again with another payload is refused,
   as `1/8 is already a notification of other payloads`: its own payload, its request's or its result's,
   read by the codecs Bead makes. The first one's codecs were used, and nothing said so. A codec you
@@ -248,9 +277,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   server and a client side of its own, and do the same for a name you keep at two addresses. Two
   service servers are two offers: the first stands when the second is refused. Each takes only the
   hooks its own procedures name.
+- The specification says that a notification whose payload does not read is kept from the callbacks it was
+  read for, and that a notification heard has one `debug` step (spec 17.2, debugging 4.2). The behaviour of
+  a side that reads each notification once does not change.
 
 ### Fixed
 
+- On the TypeScript side, a notification registered without a callback is refused by a `ProgrammerError` before anything
+  is sent. It subscribed, then failed with a `TypeError` at each notification.
 - beadc's Rust output compiles where an rpc is named `Get` or `Made`. `generate` writes each service's file again, with
   no change to what a program calls.
 - beadc's output compiles for more names that meet its own. A wiring takes a transport key such as `self`,
@@ -277,11 +311,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The DevTools extension keeps a subscription's notifications in its one row of Calls after Clear, or
   when the panel opens after the page. Each notification took a row of its own, and the subscription
   read as a request still waiting.
+- A second `beadc init` adds to a side that `beadc.yaml` writes on one line, `client: { … }`, inside its
+  braces. With `--procedure`, it replaced that whole line, and the procedures went to the side above it.
+  With a transport, it failed on the YAML it had written.
+- A second `beadc init` takes no line out of a service's `beadc.yaml`. With `--procedure`, over selectors written
+  a line each, it took out the line under them, a `client` or a `gateway` on one line, and said nothing. It adds
+  in the form the file is written in, and each comment stays with the line it was written for.
+- A second `beadc init` refuses a choice it cannot add to `beadc.yaml` as it is written, over an alias say, and
+  names it. It gave that choice to another side or another output, or to none, and said it was added.
+- `beadc init --procedure` refuses a procedure that a side of `beadc.yaml` leaves out by a selection init does not
+  add to: an `exclude`, a `kind`, a list of selections or `[]`. It said `wrote beadc.yaml` or `nothing to add`, and
+  the side went without it. A side whose one `include` list lacks the procedure takes it, whatever the other holds.
+- `beadc init` gives a side it adds the whole selection of the side already there, unless that is `[]`. It kept the `include` alone, so
+  a client called procedures its server had excluded.
 - A second `beadc init` tells a project of another release of Bead to move its library line.
   `BEADC-TODO.md` gives the line the project's manifest holds and the one that replaces it, which
   keeps what you wrote on it. Where the manifest gives Bead in a form init does not read, it gives
   the line to match. It gave lines that left the older version in place, and in Rust a dependency
   named twice.
+- `beadc init --language`, in a contract's folder, keeps the outputs you wrote in `beadc.yaml`, and puts the
+  service's after them. It replaced them all, comments with them, and said nothing. It refuses an output that
+  has the service's folder.
 - The lines a second `beadc init` gives for a file you own have three lines of context on each side,
   as `diff -u` does, and more above where another part of the file has the same. With one, several
   places in `main` could match.
@@ -302,8 +352,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, a broker's server transport no longer repeats on its `error` what a listener of its
   participant's `debug` throws, and the participant's own `error` listeners hear each report before the
   transport's do, as on the C# and Rust sides.
-- A broker's server transport repeats its participant's reports once it is disposed too, while no other server
-  transport of that participant stands. A server disposed before its participant told nothing of the reconnection
+- A broker's server transport repeats its participant's reports (spec 15.1). It does so once it
+  is disposed too, while no other server transport of that participant stands. A server disposed
+  before its participant told nothing of the reconnection
   that participant's stop ended. A listener of that transport's `error` can therefore be called after the
   transport's dispose, until its participant's settles. Close what it uses, a log for instance, after that, or
   take the listener off first.
@@ -318,6 +369,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that session for good.
 - On the TypeScript side, an HTTP/2 session in clear, a gateway's among them, whose client reads
   nothing more ends as one under TLS does. Its socket stayed open until its client went.
+- On the TypeScript side, a kept HTTP socket gives up the request it answered. The next head gets
+  its own headers timeout. A route that answers before its request body is read leaves that body
+  under the read's own bounds, then the socket idles. An early answer also releases its request
+  when the socket upgrades to WebSocket.
+- On the C# side, a WebSocket arms its message rate's timer before charging a nonfinal frame
+  to the read budget. An application observing the charge can advance its clock and the timer
+  already holds the message to its rate.
 - On the C# side, a trailer that holds an octet past ASCII no longer answers its exchange 500, and one
   that holds a NUL is answered 400. A gateway told its application an error for each.
 - On the C# side, a gateway mounted under ASP.NET Core's test server answers its routes. It answered 404
@@ -331,9 +389,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   though its session was live.
 - On the C# side, a connection whose session one thread ends as another stores it closes past the
   server's own `ConnectionInactivityTimeout`. A silent one could stay open for good.
-- A server you wrote yourself that gives no admission of a session, `RequireSession` null on the C# side
-  or `requireSession` undefined on the TypeScript side, is refused a service that asks for one. It took the
-  service, and every call reached the procedures that ask for a session and nothing else.
+- A custom C# or TypeScript server refuses a service that asks for a session unless the server
+  supplies `RequireSession` or `requireSession`. Supply that admission before offering such a service.
+  In 0.21.0, a procedure whose only rule asks for a session admitted every call when that admission
+  was missing.
 - On the C# side, over a router you wrote yourself, what a resolver notifies to its subscribers in a call
   that comes before its registration returns is sent. It was lost, with nothing reported.
 - In an OpenAPI document, a commented field keeps what its form's description says: the range of a 64-bit
@@ -344,6 +403,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The DevTools panel writes the control characters of a peer's text as escapes: a failure's detail, a
   violation's message, a procedure's name, a close reason or a connection's handle. They could break a
   line, or change the order its words show in.
+- On the C# side, a notification asked for again at another window and with other payloads is refused for
+  its window, as on the two other sides.
+- On the C# side, where one callback is registered twice, `Unregister` takes away the registration it was
+  called on, as on the two other sides. It took the earliest, and the order of the callbacks changed.
+- On the C# side, `GetNotification` given a window below 1 names `dependencies` in its `ArgumentException`.
+  It named `made`, which is no parameter of the method.
+- On the Rust side, a notification asked for again by a `DynamicCodec` of another message is refused. It
+  was given, and the first message's codec read what it heard.
+- On the Rust side, two threads that ask for a notification at once, for the first time, are given the
+  same one. Each could be given its own, and the second to register was refused.
+- On the Rust side, a notification's callback that takes another registration away as it is dropped no
+  longer blocks its thread for good, when it is unregistered or its connection closes.
+- On the Rust side, two `DynamicCodec` of one message over two descriptor pools are given a notification
+  each writes and reads by its own pool. The second was given the first's codec, which refused its request
+  or read its messages without the fields its version added.
+- On the Rust side, a client you drop frees the notifications it asked for, with their codecs. They stayed in
+  memory until the process ended. A callback you registered goes once you dispose of the client.
 
 ## [0.21.0] - 2026-12-27
 

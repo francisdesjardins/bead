@@ -645,6 +645,16 @@ test('refuses a transport of a wiring with no kind and two that listen of one ty
     /webSocket names no kind.*\(WIRING_KIND_MISSING\)/u
   );
   expect(refusalOf(of(output('')))).toMatch(/\(WIRING_KIND_MISSING\)/u);
+  expect(refusalOf(of(output(`${server(webSocket)}    client: {}\n`)))).toMatch(
+    /client\.transports names no transport.*or write transports: \{\}.*\(WIRING_KIND_MISSING\)/u
+  );
+  // a client alone makes nothing else for the wiring
+  expect(refusalOf(of(output('    client: { transports: {} }\n')))).toMatch(
+    /client\.transports names no transport.*its kind \(WIRING_KIND_MISSING\)/u
+  );
+  expect(refusalOf(of(output(`${server('')}    client: { transports: {} }\n`)))).toMatch(
+    /server\.transports.*(?:names no transport|is a mapping)/u
+  );
   expect(
     refusalOf(of(output(server(`${webSocket}        second: { kind: websocket }\n`))))
   ).toMatch(/webSocket and second are both websocket.*\(WIRING_KIND_TWICE, spec 15\.14\)/u);

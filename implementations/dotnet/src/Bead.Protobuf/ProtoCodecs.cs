@@ -38,27 +38,42 @@ public static class ProtoCodecs
     public static IPayloadCodec<T> Of<T>()
         where T : IMessage<T>, new()
     {
-        return PayloadCodecs.Of(
-            (bytes) =>
+        return new MessageCodec<T>();
+    }
+
+    // named by its message's full name, by which two copies generated of one message are one payload
+    private sealed class MessageCodec<T> : IPayloadCodec<T>, IMessageCodec
+        where T : IMessage<T>, new()
+    {
+        public string Message
+        {
+            get
             {
-                var message = new T();
+                return new T().Descriptor.FullName;
+            }
+        }
 
-                ReadInto(message, (bytes, Bound));
-                ProtoRequired.CheckRead(message);
+        public T Decode(ReadOnlyMemory<byte> payload)
+        {
+            var message = new T();
 
-                return message;
-            },
-            (T message) =>
-            {
-                ArgumentNullException.ThrowIfNull(message);
+            ReadInto(message, (payload, Bound));
+            ProtoRequired.CheckRead(message);
 
-                // ! the depth pass first: past it, neither the required walk nor Google.Protobuf's
-                // CalculateSize recurses past the bound
-                ProtoDepth.Check(message);
-                ProtoRequired.Check(message);
+            return message;
+        }
 
-                return ReadBack(message.ToByteArray(), message.Descriptor);
-            });
+        public ReadOnlyMemory<byte> Encode(T value)
+        {
+            ArgumentNullException.ThrowIfNull(value);
+
+            // ! the depth pass first: past it, neither the required walk nor Google.Protobuf's
+            // CalculateSize recurses past the bound
+            ProtoDepth.Check(value);
+            ProtoRequired.Check(value);
+
+            return ReadBack(value.ToByteArray(), value.Descriptor);
+        }
     }
 
     /// <summary>

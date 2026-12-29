@@ -15,6 +15,7 @@ import { readEnvelope } from '../../envelope/envelope';
 import { presentedCredentialOf, uncarriedOf } from '../../credentials/call-session';
 import { DisconnectError, FailureError } from '../../failures/errors';
 import { createMetricsRegistry, type IMetricsRegistryInternal } from '../../debug/metrics-registry';
+import { createCallSignals } from '../call-signals';
 import { createPayloadPlacement } from '../payload-placement';
 import { createReceivingTransfers } from '../receiving-transfers';
 import { createRouterCore } from '../core';
@@ -2665,6 +2666,7 @@ test.describe('createRouterRequester', () => {
         },
       },
       {
+        callSignals: createCallSignals(),
         clock,
         limits: routerLimits,
         placement,

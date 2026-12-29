@@ -14,6 +14,8 @@ internal sealed class PendingRequest
     private readonly TaskCompletionSource<RouterResult> _completion =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    public required uint CallId { get; init; }
+
     public required uint? DestinationId { get; init; }
 
     public required int MaximumPayloadBytes { get; init; }
@@ -23,6 +25,9 @@ internal sealed class PendingRequest
     public required TimeSpan Timeout { get; init; }
 
     public Action<bool>? OnSent { get; init; }
+
+    /// <summary>Its token, followed; none for one that never ends.</summary>
+    public CallSignals.CallSignal? Signal { get; init; }
 
     /// <summary>How it was counted as it started; none for a router given no registry.</summary>
     public StartedCall? Counted { get; init; }
@@ -149,6 +154,18 @@ internal sealed class PendingCalls
             return Get(new CallAddress(candidate, connectionHandle)) is not null
                 || IsReserved(candidate, connectionHandle)
                 || _isCallIdInUse(candidate, connectionHandle);
+        });
+    }
+
+    /// <summary>The calls waited on, on every connection.</summary>
+    public IEnumerable<(CallAddress Call, PendingRequest PendingRequest)> All()
+    {
+        return _pending.SelectMany((on) =>
+        {
+            return on.Value.Select((each) =>
+            {
+                return (new CallAddress(each.Key, on.Key), each.Value);
+            });
         });
     }
 

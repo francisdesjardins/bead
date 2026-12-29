@@ -456,10 +456,16 @@ internal sealed record CoreRequest
     internal Failure? Refusal { get; init; }
 
     /// <summary>
-    /// What it waits for before it goes, in a place of its own: given how long it may wait, the
-    /// credential it presents once it goes. None, and it goes in this turn (spec 13.14).
+    /// What it waits for before it goes, in a place of its own, a task its calls may share. None, and it
+    /// goes in this turn (spec 13.14).
     /// </summary>
-    internal Func<TimeSpan, Task<Credential?>>? Ready { get; init; }
+    internal Func<Task>? Ready { get; init; }
+
+    /// <summary>The credential it presents once <see cref="Ready"/> is, read in the turn it goes in.</summary>
+    internal Func<Credential?>? Presented { get; init; }
+
+    /// <summary>Its token, followed since the call; none for one its router did not follow.</summary>
+    internal CallSignals.CallSignal? Signal { get; init; }
 }
 
 /// <summary>What a router did: sent or took a request, a response, or a notification.</summary>

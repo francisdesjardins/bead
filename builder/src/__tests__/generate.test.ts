@@ -1058,6 +1058,18 @@ test('a message a C# output holds under the name of the class its gateway or its
     'message Beside { HttpRoutes routes = 1; }',
     '',
   ].join('\n');
+  const beside = [
+    'syntax = "proto3";',
+    'package y.v1;',
+    'import "bead/options.proto";',
+    'option (bead.file) = { admission: { none: {} } };',
+    'service YService {',
+    '  option (bead.service) = { id: 2, revision: 1 };',
+    '  rpc One(Own) returns (Own) { option (bead.procedure) = { id: 1 }; }',
+    '}',
+    'message Own { string text = 1; }',
+    '',
+  ].join('\n');
   const namesOf = (output: readonly string[], text = contract): string[] => {
     const folder = projectOf(
       [
@@ -1076,6 +1088,8 @@ test('a message a C# output holds under the name of the class its gateway or its
 
     mkdirSync(join(folder, 'proto', 'x', 'v1'), { recursive: true });
     writeFileSync(join(folder, 'proto', 'x', 'v1', 'x.proto'), text);
+    mkdirSync(join(folder, 'proto', 'y', 'v1'), { recursive: true });
+    writeFileSync(join(folder, 'proto', 'y', 'v1', 'y.proto'), beside);
 
     const config = configOf(folder);
     const checked = checkedOf(config);
@@ -1108,6 +1122,24 @@ test('a message a C# output holds under the name of the class its gateway or its
       contract.replace('package x.v1;', 'package x.v1;\noption csharp_namespace = "Elsewhere";')
     )
   ).toEqual([routes.replace('X.V1', 'Elsewhere')]);
+  // the class stands beside Y, the server's: X is the client's alone, outside the wiring
+  expect(
+    namesOf([
+      'server:',
+      '  procedures:',
+      "    - include: ['Y/*']",
+      '  transports:',
+      '    web: { kind: websocket }',
+      'client:',
+      '  procedures:',
+      "    - include: ['X/*']",
+      '  transports: {}',
+      'gateway:',
+      '  procedures:',
+      "    - include: ['Y/*']",
+      'wiring: {}',
+    ])
+  ).toEqual([]);
 });
 
 test('a key of a wiring whose kind its target does not wire is WIRING_UNGENERATED, placed at the key: an amqp key of a Rust output, naming the support matrix', () => {
@@ -1783,6 +1815,163 @@ test("a Rust output that generates its messages writes Buffa's under messages/, 
   expect(findingsOf(folder)).toEqual([
     'gen/messages/acme.v1.mod.rs: proto no longer gives it: beadc generate takes it out, under clean',
   ]);
+});
+
+test('a client with no transport is written beside a wiring that does not make it, in each language', () => {
+  const wired = (language: string, client: readonly string[]): string[] => {
+    return [
+      `  - language: ${language}`,
+      `    out: gen/${language}`,
+      ...(language === 'csharp' ? ['    namespace: Shop.V1'] : []),
+      '    server:',
+      '      procedures: { include: [Shop/placeOrder] }',
+      '      transports:',
+      '        webSocket: { kind: websocket }',
+      ...client,
+      '    wiring: {}',
+    ];
+  };
+  const client = [
+    '    client:',
+    '      procedures: { include: [Shop/refreshCatalogue, Auth/signUp] }',
+    '      transports: {}',
+  ];
+
+  for (const [language, wiring, service, made] of [
+    ['typescript', 'bead_wiring.ts', 'shop_bead.ts', 'class ShopClient '],
+    ['csharp', 'BeadWiring.cs', 'ShopBead.cs', 'class ShopClient'],
+    ['rust', 'bead_wiring.rs', 'services/__buffa.rs', 'struct ShopClient'],
+  ] as const) {
+    // * each project is written in the test's one folder: read before the next
+    const written = [[], client].map((lines) => {
+      const folder = subsetsProject(wired(language, lines));
+
+      generate(folder);
+
+      return {
+        wiring: textOf(folder, `gen/${language}/${wiring}`),
+        service: textOf(folder, `gen/${language}/${service}`),
+      };
+    });
+
+    expect(written[1]?.wiring).toBe(written[0]?.wiring);
+    expect(written[0]?.service).not.toContain(made);
+    expect(written[1]?.service).toContain(made);
+  }
+});
+
+test('a client outside the wiring, its service the first, has its messages written and moves nothing of the wiring', () => {
+  needsProtoc();
+  test.skip(
+    !hasPinnedBuffa(),
+    'no protoc-gen-buffa at its pin: node tools/fetch-protoc-gen-buffa.mjs, then BEADC_PROTOC_GEN_BUFFA'
+  );
+
+  // ! a blueprint holds its services by their ids: the client's, 1, stands before the server's
+  const protoOf = (name: string, id: number): string => {
+    return [
+      'syntax = "proto3";',
+      `package acme.${name.toLowerCase()}.v1;`,
+      'import "bead/options.proto";',
+      'option (bead.file) = {admission: {none: {}}};',
+      `service ${name} {`,
+      `  option (bead.service) = {id: ${String(id)} revision: 1};`,
+      `  rpc Send(${name}Item) returns (${name}Item) { option (bead.procedure) = {id: 1}; }`,
+      '}',
+      `message ${name}Item { string id = 1; }`,
+      '',
+    ].join('\n');
+  };
+  const client = '    client: { procedures: { include: [Mesh/*] }, transports: {} }';
+
+  for (const [language, own, messages, item] of [
+    [
+      'typescript',
+      ['bead_served.ts', 'bead_wiring.ts'],
+      'acme/mesh/v1/mesh_pb.ts',
+      'type MeshItem ',
+    ],
+    [
+      'csharp',
+      ['Acme/Shop/V1/BeadServed.cs', 'Acme/Shop/V1/BeadWiring.cs'],
+      'Acme/Mesh/V1/Mesh.cs',
+      'partial class MeshItem ',
+    ],
+    [
+      'rust',
+      ['bead_served.rs', 'bead_wiring.rs'],
+      'messages/acme.mesh.v1.mesh.rs',
+      'pub struct MeshItem ',
+    ],
+  ] as const) {
+    // * each project is written in the test's one folder: read before the next
+    const [without, beside] = [[], [client]].map((lines) => {
+      const folder = projectOf(
+        [
+          'version: 1',
+          'source:',
+          '  proto: [proto]',
+          'outputs:',
+          `  - language: ${language}`,
+          `    out: gen/${language}`,
+          '    server:',
+          '      procedures: { include: [Shop/*] }',
+          '      transports: { webSocket: { kind: websocket } }',
+          ...lines,
+          '    wiring: {}',
+          'clean: true',
+          '',
+        ].join('\n')
+      );
+
+      for (const [name, id] of [
+        ['Mesh', 1],
+        ['Shop', 2],
+      ] as const) {
+        const at = join(folder, 'proto', 'acme', name.toLowerCase(), 'v1');
+
+        mkdirSync(at, { recursive: true });
+        writeFileSync(join(at, `${name.toLowerCase()}.proto`), protoOf(name, id));
+      }
+
+      generate(folder);
+
+      const written = join(folder, 'gen', language, ...messages.split('/'));
+
+      return {
+        own: own.map((path) => {
+          return textOf(folder, `gen/${language}/${path}`);
+        }),
+        messages: existsSync(written) ? readFileSync(written, 'utf8') : '',
+      };
+    });
+
+    expect(beside?.own, language).toEqual(without?.own);
+    expect(without?.messages, language).toBe('');
+    expect(beside?.messages, language).toContain(item);
+  }
+});
+
+test('a wiring whose server serves no procedure says that it holds no service', () => {
+  for (const [language, wiring] of [
+    ['typescript', 'bead_wiring.ts'],
+    ['csharp', 'BeadWiring.cs'],
+    ['rust', 'bead_wiring.rs'],
+  ] as const) {
+    const folder = subsetsProject([
+      `  - language: ${language}`,
+      `    out: gen/${language}`,
+      ...(language === 'csharp' ? ['    namespace: Shop.V1'] : []),
+      '    server: { procedures: [], transports: { webSocket: { kind: websocket } } }',
+      '    client: { transports: {} }',
+      '    wiring: {}',
+    ]);
+
+    generate(folder);
+    expect(textOf(folder, `gen/${language}/${wiring}`)).toContain(
+      'What the wiring of no service is given'
+    );
+  }
 });
 
 test('an output with wiring writes it beside the procedures served, and clean takes it out once wiring is gone', () => {

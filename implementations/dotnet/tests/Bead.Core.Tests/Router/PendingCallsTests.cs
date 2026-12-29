@@ -15,6 +15,7 @@ public sealed class PendingCallsTests
     {
         return new PendingRequest
         {
+            CallId = 1,
             DestinationId = null,
             MaximumPayloadBytes = 1_024,
             ProcedureAddress = new ProcedureAddress(2, 1),
