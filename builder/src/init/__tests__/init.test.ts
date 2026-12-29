@@ -2636,6 +2636,124 @@ test('a client brought into the wiring with a list of its own has each new proce
   expect(run(['--client', 'websocket'])).toContain(step);
 });
 
+test('a second init refuses an unknown procedure on a side that takes every procedure', () => {
+  needsProtoc();
+  const folder = folderOf();
+  const args = ['init', 'demo', '--language', 'typescript', '--server', 'websocket'];
+  const bad = [...args, '--procedure', 'Demo/typo'];
+  const first = beadc(bad, folder);
+
+  expect(first.status).toBe(2);
+  expect(first.stderr).toContain('Demo/typo names no procedure of the blueprint');
+  expect(beadc(args, folder).status).toBe(0);
+
+  const before = filesOf(folder);
+
+  const second = beadc(bad, folder);
+
+  expect(second.status).toBe(2);
+  expect(second.stderr).toContain('Demo/typo names no procedure of the blueprint');
+  expect(filesOf(folder)).toEqual(before);
+});
+
+test('a second C# init removes unchanged wiring that moves and names a file edited by its reader', async () => {
+  needsProtoc();
+
+  for (const edited of [false, true]) {
+    const folder = folderOf(edited ? 'edited' : 'unchanged');
+
+    for (const [name, id] of [
+      ['Stock', 1],
+      ['Orders', 2],
+    ] as const) {
+      const packageName = name.toLowerCase();
+      const dir = join(folder, 'contract', 'proto', packageName, 'v1');
+
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, `${packageName}.proto`),
+        [
+          'syntax = "proto3";',
+          `package ${packageName}.v1;`,
+          'import "bead/options.proto";',
+          'option (bead.file) = {admission: {none: {}}};',
+          `service ${name} {`,
+          `  option (bead.service) = {id: ${String(id)} revision: 1};`,
+          '  rpc Create(Item) returns (Item) { option (bead.procedure) = {id: 1}; }',
+          '}',
+          'message Item { string id = 1; }',
+          '',
+        ].join('\n')
+      );
+    }
+
+    writeFileSync(
+      join(folder, 'contract', 'beadc.yaml'),
+      ['version: 1', 'contract: { version: 1.0.0 }', 'source: { proto: [proto] }', ''].join('\n')
+    );
+
+    const args = [
+      'init',
+      'shop',
+      '--language',
+      'csharp',
+      '--contract',
+      'contract',
+      '--server',
+      'websocket',
+    ];
+    const first = beadc([...args, '--procedure', 'Orders/create'], folder);
+
+    expect(first, first.stderr).toMatchObject({ status: 0 });
+    const wiring = 'generated/Orders/V1/BeadWiring.cs';
+    const served = 'generated/Orders/V1/BeadServed.cs';
+    const before = filesOf(folder);
+
+    expect(before.has(wiring)).toBe(true);
+    expect(before.has(served)).toBe(true);
+    const changed = `${before.get(wiring) ?? ''}// An application edit.\n`;
+
+    if (edited) {
+      writeFileSync(join(folder, wiring), changed);
+    } else {
+      await expect(
+        initProject('shop', {
+          folder,
+          version: beadcVersion(),
+          flags: {
+            language: ['csharp'],
+            contract: 'contract',
+            server: ['websocket'],
+            procedure: ['Stock/create'],
+          },
+          rename: (from, to) => {
+            if (to === join(folder, 'beadc.yaml')) {
+              throw new Error('the last move fails');
+            }
+
+            renameSync(from, to);
+          },
+        })
+      ).rejects.toThrow('the last move fails');
+      expect(filesOf(folder)).toEqual(before);
+    }
+
+    const second = beadc([...args, '--procedure', 'Stock/create'], folder);
+
+    expect(second, second.stderr).toMatchObject({ status: 0 });
+    const after = filesOf(folder);
+
+    expect(after.has('generated/Stock/V1/BeadWiring.cs')).toBe(true);
+    expect(after.has('generated/Stock/V1/BeadServed.cs')).toBe(true);
+    expect(after.has(served)).toBe(false);
+    expect(after.get(wiring)).toBe(edited ? changed : undefined);
+    expect(after.get('Program.cs')).toBe(before.get('Program.cs'));
+
+    if (edited) {
+      expect(second.stdout).toContain(wiring);
+    }
+  }
+});
 test('a second init refuses a selector that a selection written by hand leaves out, on either side, and takes one it holds', () => {
   needsProtoc();
 
