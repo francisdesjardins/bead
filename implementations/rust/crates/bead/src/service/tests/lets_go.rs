@@ -16,7 +16,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::locked;
-use crate::envelope::constants::ProtocolCode;
+use crate::envelope::constants::{ProcedureKind, ProtocolCode};
 use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Envelope, RequestHeader};
 use crate::failures::errors::{CallError, ProgrammerError, ResolverError};
@@ -24,9 +24,10 @@ use crate::router::types::{BoxFuture, RouterError};
 use crate::server::{Server, ServerOptions, SessionManager};
 use crate::service::identity::Procedure;
 use crate::service::manager::{
-    CommandOptions, Notifier, NotifyOptions, RequestDependencies, RequestOptions,
-    RequestResolverDependencies, ResolverCall, ResolverCallback, Response, ServiceManagerServer,
-    resolver_of,
+    CommandOptions, Notification, NotificationDependencies, NotificationRegistration,
+    NotificationResolverDependencies, Notifier, NotifyOptions, RegistrationOptions,
+    RequestDependencies, RequestOptions, RequestResolverDependencies, ResolverCall,
+    ResolverCallback, Response, ServiceManagerClient, ServiceManagerServer, resolver_of,
 };
 use crate::service::{
     AdmissionHook, AdmissionRule, DescriptorInit, NotifyingDescriptor, ServiceClient,
@@ -848,27 +849,27 @@ async fn a_service_offered_on_a_disposed_server_lets_go_of_its_resolvers() {
 }
 
 #[tokio::test]
-async fn an_offer_refused_halfway_gives_its_refusal_and_lets_go_of_the_rest() {
+async fn an_offer_refused_gives_its_refusal_and_lets_go_of_all_its_service_was_given() {
     let pair = paired().await;
-    let (first, first_gone) = plain();
+    let (held, held_gone) = plain();
     let (kept, gone): (Vec<_>, Vec<_>) = [plain(), plain(), plain()].into_iter().unzip();
 
-    registered(pair.server.services(), (1, first)).expect("registered");
+    registered(pair.server.services(), (2, held)).expect("registered");
 
     let service = service_of(&pair.server, kept);
 
     assert_eq!(
         service
             .offer(&pair.server)
-            .expect_err("its first address is taken")
+            .expect_err("its second address is taken")
             .message(),
-        "p1 is already a registered resolver"
+        "p2 is already a registered resolver"
     );
     assert!(
         gone.iter().all(CancellationToken::is_cancelled),
-        "dropped where it was offered, the service kept"
+        "dropped where it was offered, the service kept, the one before the refusal among them"
     );
-    assert!(!first_gone.is_cancelled(), "the one that holds the address");
+    assert!(!held_gone.is_cancelled(), "the one that holds the address");
     drop(service);
 }
 
@@ -903,6 +904,147 @@ fn a_dependency_that_registers_as_it_drops_waits_on_no_lock() {
                 assert!(own_gone.is_cancelled(), "let go of in its turn");
             });
         });
+    }
+}
+
+// a notification `news` of its own, asked for and heard with nothing answered yet
+fn news(id: u16) -> Procedure {
+    Procedure {
+        procedure_kind: Some(ProcedureKind::Notifies),
+        ..procedure(id)
+    }
+}
+
+type News = Notification<TextCodec, TextCodec, TextCodec>;
+
+fn asked_for(pair: &Pair, id: u16) -> News {
+    pair.client
+        .services()
+        .get_notification(
+            &news(id),
+            NotificationDependencies::new(
+                RequestDependencies::new(TextCodec, TextCodec),
+                TextCodec,
+            ),
+        )
+        .expect("its notification")
+}
+
+async fn heard_by(news: &News, kept: Held) -> NotificationRegistration {
+    let kept = Arc::new(kept);
+
+    news.register(
+        "s".to_owned(),
+        Arc::new(move |_| {
+            let kept = Arc::clone(&kept);
+
+            Box::pin(async move {
+                drop(kept);
+                Ok(())
+            })
+        }),
+        &RegistrationOptions::default(),
+    )
+    .await
+    .expect("subscribed")
+}
+
+#[test]
+fn a_callback_that_takes_another_registration_away_as_it_drops_waits_on_no_lock() {
+    // taken away, then dropped with its connection
+    for is_unregistered in [true, false] {
+        bounded(move || {
+            one_thread().block_on(async {
+                let pair = paired().await;
+
+                pair.server
+                    .services()
+                    .get_notification_resolver(
+                        &news(30),
+                        NotificationResolverDependencies::new(
+                            RequestResolverDependencies::new(TextCodec, TextCodec),
+                            TextCodec,
+                        ),
+                    )
+                    .expect("its resolver")
+                    .on(Arc::new(|request, response: Response<TextCodec>| {
+                        response.answer(request.payload)
+                    }))
+                    .expect("registered");
+
+                let news = asked_for(&pair, 30);
+                let other = heard_by(&news, plain().0).await;
+                let (kept, gone) = held(move || drop(other.unregister()));
+                let registration = heard_by(&news, kept).await;
+
+                if is_unregistered {
+                    registration.unregister().await.expect("taken away");
+                } else {
+                    pair.server.dispose().await.expect("disposed");
+                }
+
+                let_go(&gone).await;
+            });
+        });
+    }
+}
+
+#[tokio::test]
+async fn a_client_dropped_lets_go_of_the_notifications_it_made() {
+    let pair = paired().await;
+    let (kept, gone) = plain();
+    let mut dependencies =
+        NotificationDependencies::new(RequestDependencies::new(TextCodec, TextCodec), TextCodec);
+
+    dependencies.unsubscribe = Some(Arc::new(move |_, _| {
+        let _kept = &kept;
+
+        Box::pin(async { Ok(()) })
+    }));
+    drop(
+        pair.client
+            .services()
+            .get_notification(&news(31), dependencies)
+            .expect("its notification"),
+    );
+    pair.client.dispose().await.expect("disposed");
+    assert!(!gone.is_cancelled(), "kept for its manager's life");
+    drop(pair);
+    let_go(&gone).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_threads_that_ask_first_for_a_notification_are_given_the_same() {
+    let pair = paired().await;
+
+    for id in 32_u16..82 {
+        let starting = Arc::new(Barrier::new(2));
+        let asking = |services: &ServiceManagerClient| {
+            let (services, starting) = (services.clone(), Arc::clone(&starting));
+
+            std::thread::spawn(move || {
+                starting.wait();
+                services
+                    .get_notification(
+                        &news(id),
+                        NotificationDependencies::new(
+                            RequestDependencies::new(TextCodec, TextCodec),
+                            TextCodec,
+                        ),
+                    )
+                    .expect("its notification")
+                    .as_like()
+            })
+        };
+        let (one, two) = (
+            asking(pair.client.services()),
+            asking(pair.client.services()),
+        );
+
+        assert!(Arc::ptr_eq(
+            &one.join().expect("no panic"),
+            &two.join().expect("no panic")
+        ));
     }
 }
 

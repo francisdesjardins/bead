@@ -17,6 +17,8 @@ import {
   firstByteRefusalOf,
   LONGEST_VARIABLE_BYTE_INTEGER,
   PACKET_TYPE_SHIFT,
+  PUBLISH,
+  PUBREL,
   UNSPECIFIED_ERROR,
 } from './packets';
 
@@ -27,9 +29,8 @@ export interface IGuardedStream {
   push(chunk: Uint8Array | null, encoding?: string): boolean;
 }
 
-/** An acknowledgement of a Reason Code of 0x80 or more that its table does not name. */
-export interface IAcknowledgementRefusal {
-  /** Its broker's own Reason Code, which the library reads as 0x80. */
+/** An acknowledgement as it is read, its Reason Code its broker's own. */
+export interface IAcknowledgement {
   code: number;
   /** Its Packet Identifier. */
   identifier: number;
@@ -59,11 +60,17 @@ export interface IPacketGuardOptions {
    */
   onEnded: (end: IPacketEnd) => void;
   /** Told each refusal its table does not name, before its packet is handed on. */
-  onRefusal?: ((refusal: IAcknowledgementRefusal) => void) | undefined;
+  onRefusal?: ((refusal: IAcknowledgement) => void) | undefined;
+  /**
+   * Told each acknowledgement's Reason Code as it is read, ahead of a message its library still
+   * holds before it.
+   */
+  onAcknowledged?: ((acknowledgement: IAcknowledgement) => void) | undefined;
   /**
    * Told once, with what its broker sent: `a packet of N bytes, past its Maximum Packet Size, M
    * bytes`, `an AUTH (first byte 0xF0), which its client does not read`, `a malformed packet: a
-   * CONNACK's reserved flags set`, `a PUBACK of 0x01, a Reason Code its table does not name`, `a
+   * CONNACK's reserved flags set`, `a malformed packet: a Packet Identifier of 0`, `a malformed
+   * packet: a PUBACK too short for its Packet Identifier`, `a PUBACK of 0x01, a Reason Code its table does not name`, `a
    * SUBACK of 2 Reason Codes for one filter`, `an UNSUBACK of no Reason Code`.
    */
   onTripped: (reason: string) => void;
@@ -74,24 +81,33 @@ export interface IPacketGuard {
   readonly handed: number;
 }
 
-// an acknowledgement's body, followed byte by byte but for its properties
-interface IAcknowledgementBody {
-  readonly type: AcknowledgementType;
+// the body of a packet of a Packet Identifier, followed byte by byte but for a PUBLISH's topic and
+// an acknowledgement's properties
+interface IJudgedBody {
+  readonly type: number;
   /** Its Remaining Length. */
   readonly length: number;
   /** The bytes of its body read so far. */
   offset: number;
   identifier: number;
+  /** How many bytes of its identifier came. */
+  identifierBytes: number;
   /** What its next byte is. */
-  phase: 'code' | 'identifier' | 'property-length';
+  phase: 'code' | 'identifier' | 'property-length' | 'topic-length';
+  /** A PUBLISH's Topic Length as read so far. */
+  topicLength: number;
   /** Its Property Length as read so far, and how many of its digits came. */
   propertyLength: number;
   propertyDigits: number;
-  /** Its properties' bytes still to pass before its Reason Code. */
+  /** The bytes still to pass before what its phase reads: its topic's, or its properties'. */
   skip: number;
 }
 
-// what a byte of an acknowledgement says: nothing yet, its judgment done, a length it cannot
+interface IAcknowledgementBody extends IJudgedBody {
+  readonly type: AcknowledgementType;
+}
+
+// what a byte of such a body says: nothing yet, its judgment done, a length it cannot
 // follow, or why it trips
 type Said =
   | { readonly kind: 'judged' | 'more' | 'unjudged' }
@@ -99,8 +115,11 @@ type Said =
 
 // constants
 
-// a Packet Identifier, a Two Byte Integer
+// a Packet Identifier and a Topic Length, each a Two Byte Integer
 const IDENTIFIER_BYTES = 2;
+const TOPIC_LENGTH_BYTES = 2;
+// a PUBLISH's QoS, 1 and 2 alone giving it a Packet Identifier (MQTT 5.0 §2.2.1)
+const QOS_MASK = 0x06;
 const BYTE = 256;
 
 const MORE: Said = Object.freeze({ kind: 'more' });
@@ -131,15 +150,41 @@ const countOf = (type: AcknowledgementType, count: number): string => {
   return `${NAMES[type]} of ${count === 0 ? 'no Reason Code' : `${String(count)} Reason Codes for one filter`}`;
 };
 
-const bodyOf = (type: AcknowledgementType, length: number): IAcknowledgementBody => {
+// whether a packet of that first byte holds a Packet Identifier
+const isIdentified = (first: number): boolean => {
+  const type = first >> PACKET_TYPE_SHIFT;
+
+  return (
+    isAcknowledgement(type) || type === PUBREL || (type === PUBLISH && (first & QOS_MASK) !== 0)
+  );
+};
+
+const isAcknowledgementBody = (judged: IJudgedBody): judged is IAcknowledgementBody => {
+  return isAcknowledgement(judged.type);
+};
+
+const tooShortOf = (type: number): string => {
+  const name =
+    type === PUBLISH
+      ? 'a PUBLISH'
+      : type === PUBREL
+        ? 'a PUBREL'
+        : NAMES[ACKNOWLEDGEMENT_TYPES.PUBACK];
+
+  return `a malformed packet: ${name} too short for its Packet Identifier`;
+};
+
+const bodyOf = (type: number, length: number): IJudgedBody => {
   return {
     identifier: 0,
+    identifierBytes: 0,
     length,
     offset: 0,
-    phase: 'identifier',
+    phase: type === PUBLISH ? 'topic-length' : 'identifier',
     propertyDigits: 0,
     propertyLength: 0,
     skip: 0,
+    topicLength: 0,
     type,
   };
 };
@@ -183,7 +228,8 @@ const codeOf = (
     at,
     chunk,
     onRefusal,
-  }: { at: number; chunk: Uint8Array; onRefusal: IPacketGuardOptions['onRefusal'] }
+    onAcknowledged,
+  }: { at: number; chunk: Uint8Array } & Pick<IPacketGuardOptions, 'onRefusal' | 'onAcknowledged'>
 ): Said => {
   const code = chunk[at] ?? 0;
   const verdict = acknowledgementVerdictOf(judged.type, code);
@@ -193,6 +239,8 @@ const codeOf = (
       `${NAMES[judged.type]} of 0x${code.toString(16).padStart(2, '0').toUpperCase()}, a Reason Code its table does not name`
     );
   }
+
+  onAcknowledged?.({ code, identifier: judged.identifier, type: judged.type });
 
   if (verdict === ACKNOWLEDGEMENT_VERDICTS.REFUSAL) {
     // ! mqtt-packet refuses a code outside its tables, and the link with it: the library reads
@@ -204,30 +252,76 @@ const codeOf = (
   return JUDGED;
 };
 
-// one byte of an acknowledgement's body, its identifier, Property Length or Reason Code
+// a Packet Identifier, byte by byte, judged as it ends
+const identifierByteOf = (
+  judged: IJudgedBody,
+  { byte, onAcknowledged }: { byte: number } & Pick<IPacketGuardOptions, 'onAcknowledged'>
+): Said => {
+  judged.identifier = judged.identifier * BYTE + byte;
+  judged.identifierBytes += 1;
+
+  if (judged.identifierBytes < IDENTIFIER_BYTES) {
+    return MORE;
+  }
+
+  // ! mqtt-packet reads one of 0 as any other (MQTT 5.0 §2.2.1)
+  if (judged.identifier === 0) {
+    return trippedBy('a malformed packet: a Packet Identifier of 0');
+  }
+
+  if (!isAcknowledgementBody(judged)) {
+    return JUDGED;
+  }
+
+  // * a PUBACK of no Reason Code is one of 0x00 (MQTT 5.0 §3.4.2.1)
+  if (judged.length === IDENTIFIER_BYTES) {
+    onAcknowledged?.({ code: 0, identifier: judged.identifier, type: judged.type });
+
+    return JUDGED;
+  }
+
+  // * a PUBACK's code follows its identifier; a SUBACK's and an UNSUBACK's, their properties
+  judged.phase = judged.type === ACKNOWLEDGEMENT_TYPES.PUBACK ? 'code' : 'property-length';
+
+  return MORE;
+};
+
+// one byte of a judged body, its Topic Length, identifier, Property Length or Reason Code
 const stepOf = (
-  judged: IAcknowledgementBody,
-  context: { at: number; chunk: Uint8Array; onRefusal: IPacketGuardOptions['onRefusal'] }
+  judged: IJudgedBody,
+  context: { at: number; chunk: Uint8Array } & Pick<
+    IPacketGuardOptions,
+    'onRefusal' | 'onAcknowledged'
+  >
 ): Said => {
   const byte = context.chunk[context.at] ?? 0;
 
   judged.offset += 1;
 
-  switch (judged.phase) {
-    case 'identifier':
-      judged.identifier = judged.identifier * BYTE + byte;
+  if (judged.phase === 'topic-length') {
+    judged.topicLength = judged.topicLength * BYTE + byte;
 
-      // * a PUBACK's code follows its identifier; a SUBACK's and an UNSUBACK's, their properties
-      if (judged.offset === IDENTIFIER_BYTES) {
-        judged.phase = judged.type === ACKNOWLEDGEMENT_TYPES.PUBACK ? 'code' : 'property-length';
+    if (judged.offset === TOPIC_LENGTH_BYTES) {
+      if (judged.offset + judged.topicLength + IDENTIFIER_BYTES > judged.length) {
+        return trippedBy(tooShortOf(judged.type));
       }
 
-      return MORE;
-    case 'property-length':
-      return propertyDigitOf(judged, byte);
-    case 'code':
-      return codeOf(judged, context);
+      judged.phase = 'identifier';
+      judged.skip = judged.topicLength;
+    }
+
+    return MORE;
   }
+
+  if (judged.phase === 'identifier') {
+    return identifierByteOf(judged, { byte, onAcknowledged: context.onAcknowledged });
+  }
+
+  if (!isAcknowledgementBody(judged)) {
+    return JUDGED;
+  }
+
+  return judged.phase === 'code' ? codeOf(judged, context) : propertyDigitOf(judged, byte);
 };
 
 // definition
@@ -240,6 +334,8 @@ const stepOf = (
  *   trips;
  * - at its fixed header's Remaining Length, before any byte of its body, its size counted
  *   `1 + v(R) + R` as spec 15.30 counts one: one past `maximumPacketSize`, of whatever kind, trips;
+ * - a PUBLISH of QoS 1 or 2, a PUBREL, a PUBACK, a SUBACK or an UNSUBACK at its Packet Identifier:
+ *   one of 0 trips, and so does a packet too short for its own, as its length is read;
  * - a PUBACK, a SUBACK or an UNSUBACK at its Reason Code, by its packet's table
  *   (`mqttAcknowledgementCodes`): a code of 0x80 or more its table does not name is handed on as
  *   0x80 and told to `onRefusal`; one under 0x80 its table does not name trips, and so does a
@@ -260,16 +356,16 @@ export const guardPackets = (
   stream: IGuardedStream,
   options: IPacketGuardOptions
 ): IPacketGuard => {
-  const { isDropping, maximumPacketSize, onEnded, onRefusal, onTripped } = options;
+  const { isDropping, maximumPacketSize, onEnded, onRefusal, onAcknowledged, onTripped } = options;
   const push = stream.push.bind(stream);
   // * MQTT 5.0 §2.1.4: a first byte, then a Remaining Length of one to four bytes (§1.5.5), then
   // that many bytes
   let header = 0;
   let first = 0;
   let length = 0;
-  // the bytes of a body still to pass, and the acknowledgement it is, while one is judged
+  // the bytes of a body still to pass, and what of it is judged, while it is
   let body = 0;
-  let judged: IAcknowledgementBody | undefined;
+  let judged: IJudgedBody | undefined;
   // whether the body still to pass is a CONNACK's
   let isConnack = false;
   // whether its first CONNACK came, and whether the packet read is one that ends its link, with the
@@ -350,7 +446,7 @@ export const guardPackets = (
         }
 
         if (judged === undefined || judged.skip > 0) {
-          // a body no judgment needs, or an acknowledgement's properties, passed whole
+          // a body no judgment needs, or a topic or properties before what is judged, passed whole
           const passed = Math.min(body, chunk.length - at, judged?.skip ?? body);
 
           at += passed;
@@ -361,7 +457,7 @@ export const guardPackets = (
             judged.offset += passed;
           }
         } else {
-          const said = stepOf(judged, { at, chunk, onRefusal });
+          const said = stepOf(judged, { at, chunk, onRefusal, onAcknowledged });
 
           at += 1;
           body -= 1;
@@ -433,19 +529,19 @@ export const guardPackets = (
           opening = undefined;
 
           // * a first packet that is no CONNACK is told by what it is, its body never judged
-          if (isAcknowledgement(type) && !isEnding) {
-            if (type === ACKNOWLEDGEMENT_TYPES.PUBACK) {
-              // * a PUBACK of no Reason Code is 0x00; one too short for its identifier, the
-              // library's, which reads it as answering nothing
-              if (length > IDENTIFIER_BYTES) {
-                judged = bodyOf(type, length);
-              }
-            } else if (length <= IDENTIFIER_BYTES) {
+          if (isIdentified(first) && !isEnding) {
+            if (type === ACKNOWLEDGEMENT_TYPES.SUBACK || type === ACKNOWLEDGEMENT_TYPES.UNSUBACK) {
               // * no Property Length, so no code: mqtt-packet reads it as granting nothing
-              return trip(countOf(type, 0));
-            } else {
-              judged = bodyOf(type, length);
+              if (length <= IDENTIFIER_BYTES) {
+                return trip(countOf(type, 0));
+              }
+            } else if (length < IDENTIFIER_BYTES) {
+              // ! mqtt-packet reads a PUBACK of a shorter body as answering nothing, its link kept, and
+              // MQTT.js throws, past any listener, as it answers a PUBREL of none
+              return trip(tooShortOf(type));
             }
+
+            judged = bodyOf(type, length);
           }
         }
       }

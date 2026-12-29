@@ -17,6 +17,7 @@ import {
   destinationOf,
   errorOf,
   type IPayload,
+  isSeenOpen,
   outcomeOf,
   presentedOf,
   requestPayloadOf,
@@ -34,6 +35,8 @@ import {
   numberOf,
   originWordsOf,
   schemeNameOf,
+  shownLinesOf,
+  shownOf,
   spanOf,
   violationFieldOf,
   violationsReadOf,
@@ -79,7 +82,7 @@ const treeViewOf = (node: PreviewNode, key?: string): Node => {
         ...label,
         make('span', {
           className: typeof node === 'string' ? 'string' : '',
-          text: JSON.stringify(node),
+          text: shownOf(JSON.stringify(node)),
         }),
       ],
       className: 'leaf',
@@ -109,9 +112,9 @@ const treeViewOf = (node: PreviewNode, key?: string): Node => {
             : "… past the preview's budget"
       );
     case 'other':
-      return leaf(node.text);
+      return leaf(shownOf(node.text));
     case 'text':
-      return leaf(`${JSON.stringify(node.text)}… ${numberOf(node.more)} more characters`);
+      return leaf(`${shownOf(JSON.stringify(node.text))}… ${numberOf(node.more)} more characters`);
     case 'array':
     case 'map':
     case 'object':
@@ -122,13 +125,13 @@ const treeViewOf = (node: PreviewNode, key?: string): Node => {
   const children: Node[] =
     node.type === 'object'
       ? node.entries.map(([name, entry]) => {
-          return treeViewOf(entry, JSON.stringify(name));
+          return treeViewOf(entry, shownOf(JSON.stringify(name)));
         })
       : node.type === 'map'
         ? node.entries.map(([name, entry]) => {
             return treeViewOf(
               entry,
-              typeof name === 'object' && name !== null ? '{…}' : JSON.stringify(name)
+              typeof name === 'object' && name !== null ? '{…}' : shownOf(JSON.stringify(name))
             );
           })
         : node.items.map((item) => {
@@ -182,7 +185,7 @@ const payloadBlockOf = (
 
   const tree = payload.tree ?? treeOfText(payload.text);
   const isBranching = isBranch(tree);
-  const raw = make('pre', { text: payload.text });
+  const raw = make('pre', { text: shownLinesOf(payload.text) });
   const body =
     isBranching && tree !== undefined
       ? make('div', { children: [treeViewOf(tree)], className: 'tree' })
@@ -275,8 +278,8 @@ const violationsViewOf = (read: IReadViolations): Node[] => {
                   const cells = {
                     bounds: boundsWordsOf(violation),
                     field: violationFieldOf(violation),
-                    rule: violation.ruleId,
-                    words: violation.message ?? '',
+                    rule: shownOf(violation.ruleId),
+                    words: shownOf(violation.message ?? ''),
                   };
 
                   return make('tr', {
@@ -319,7 +322,10 @@ const overviewOf = (call: ICall, context: IDetailContext): Node[] => {
       `${typeWordsOf(call)}${subscription?.isPaced === true ? ', credited as it settles' : ''}`,
     ],
     ['Client', context.client],
-    ['Connection', call.connectionHandle],
+    [
+      'Connection',
+      call.connectionHandle === undefined ? undefined : shownOf(call.connectionHandle),
+    ],
     [
       'Destination',
       destination === undefined ? undefined : `${String(destination)}, through the server's relay`,
@@ -387,10 +393,12 @@ const overviewOf = (call: ICall, context: IDetailContext): Node[] => {
       after: violations === undefined ? [] : violationsViewOf(violations),
       more:
         error?.code === undefined
-          ? [error?.message ?? '']
+          ? [shownOf(error?.message ?? '')]
           : [
               `${error.scope === FailureScope.APPLICATION ? "The procedure's own code" : 'A protocol code'}${originWordsOf(error) === undefined ? '' : `, ${originWordsOf(error) ?? ''}`}${error.destinationId === undefined ? '' : `, for destination ${String(error.destinationId)}`}.`,
-              ...(error.detail === undefined || violations !== undefined ? [] : [error.detail]),
+              ...(error.detail === undefined || violations !== undefined
+                ? []
+                : [shownOf(error.detail)]),
             ],
       text: `Failed: ${outcomeOf(call)}.`,
     });
@@ -432,14 +440,17 @@ const overviewOf = (call: ICall, context: IDetailContext): Node[] => {
 
 const payloadOf = (call: ICall, context: IDetailContext): Node[] => {
   const status = statusOf(call);
+  const isUnheard = !isSeenOpen(call);
   const missing =
-    status === 'failed'
-      ? 'None: it failed, as Overview says.'
-      : status === 'ended'
-        ? `None: ${outcomeOf(call)}.`
-        : status === 'flight'
-          ? 'None yet.'
-          : 'None.';
+    status === 'open' && isUnheard && call.answer === undefined
+      ? 'Not heard: it came before the panel listened.'
+      : status === 'failed'
+        ? 'None: it failed, as Overview says.'
+        : status === 'ended'
+          ? `None: ${outcomeOf(call)}.`
+          : status === 'flight'
+            ? 'None yet.'
+            : 'None.';
   const latest = call.notifications.at(-1)?.step;
   const [first, second] = call.isIncoming
     ? ['Request, from the server', 'Answer, from this page']
@@ -452,7 +463,7 @@ const payloadOf = (call: ICall, context: IDetailContext): Node[] => {
       ? []
       : payloadBlockOf(first, {
           copy: context.copy,
-          missing: 'None.',
+          missing: isUnheard ? 'Not heard: it went before the panel listened.' : 'None.',
           payload: requestPayloadOf(call),
         })),
     ...payloadBlockOf(second, { copy: context.copy, missing, payload: answerPayloadOf(call) }),
@@ -484,7 +495,7 @@ const diffBlockOf = (
             children: lines.map(({ change, text }) => {
               return make('span', {
                 className: change,
-                text: `${change === 'added' ? '+ ' : change === 'removed' ? '- ' : '  '}${text}`,
+                text: `${change === 'added' ? '+ ' : change === 'removed' ? '- ' : '  '}${shownOf(text)}`,
               });
             }),
             className: 'diff',

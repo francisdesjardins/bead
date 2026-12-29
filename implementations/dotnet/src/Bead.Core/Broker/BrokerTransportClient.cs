@@ -202,6 +202,15 @@ public sealed class BrokerTransportClient : IClientTransport<BrokerTransportClie
         }
     }
 
+    /// <summary>Whether its connection is open.</summary>
+    public bool IsOpen
+    {
+        get
+        {
+            return _readyState == ReadyState.Open;
+        }
+    }
+
     /// <summary>Whether it is secure: its own leg, and its server's as its ACCEPT said, read per call (spec 15.22).</summary>
     public bool IsSecure
     {
@@ -346,7 +355,7 @@ public sealed class BrokerTransportClient : IClientTransport<BrokerTransportClie
         }
 
         // * copied as it is sent: the sender's buffer stays its own
-        var copy = new TransportMessage(message.Bytes.ToArray(), false) { Credential = message.Credential };
+        var copy = new TransportMessage(message.Bytes.ToArray(), false) { Credential = message.Credential, IsCredential = message.IsCredential };
 
         _participant.Scheduler.Post(() =>
         {
@@ -914,8 +923,8 @@ public sealed class BrokerTransportClient : IClientTransport<BrokerTransportClie
                 Bound = _participant.ReceiveBound,
             };
 
-            // * the link it goes on, which its word is judged against
-            var epoch = _participant.LinkEpoch;
+            // * the link and the stop it goes under, which its word is judged against
+            var asked = _participant.AskedUnder;
             var published = _participant.Publish(new BrokerPublication
             {
                 Topic = _participant.NameOf(options.Server),
@@ -927,13 +936,15 @@ public sealed class BrokerTransportClient : IClientTransport<BrokerTransportClie
             // is a late failure, dropped
             LateFailures.Observe(published);
 
-            return Task.FromResult(new OpenPublication
+            pending.Open = new OpenPublication
             {
                 Pending = pending,
                 Published = published,
                 Parcel = open,
-                Epoch = epoch,
-            });
+                Asked = asked,
+            };
+
+            return Task.FromResult(pending.Open);
         });
 
         try
@@ -978,19 +989,20 @@ public sealed class BrokerTransportClient : IClientTransport<BrokerTransportClie
         // in its participant's turn, its OPEN's word failed before its answer: judged against the
         // link it went on, its broker's refusal names it, its cause the adapter's; otherwise its
         // participant's stop, or its link's loss, fails it as either fails a connect awaiting its
-        // answer; none where its answer was taken first, the word's failure a late one, dropped
+        // answer; none where its answer was taken first, the word's failure a late one, dropped, nor
+        // where its link was lost before that word, which its participant judges
         async Task<ConnectException?> Judged()
         {
             ConnectException? failed = null;
 
             await _participant.Scheduler.Run(() =>
             {
-                if (opening.Pending.Settled.IsCompleted)
+                if (opening.Pending.Settled.IsCompleted || _participant.IsUnsaid(opening.Pending))
                 {
                     return Task.CompletedTask;
                 }
 
-                if (_participant.RefusalOf(opening.Parcel, (opening.Published, opening.Epoch)) is { } refused)
+                if (_participant.RefusalOf(opening.Parcel, (opening.Published, opening.Asked)) is { } refused)
                 {
                     // its adapter's error beneath its words, which RefusalOf always carries
                     failed = new ConnectException(refused.Message, refused.InnerException ?? throw new UnreachableException());
@@ -1047,17 +1059,5 @@ public sealed class BrokerTransportClient : IClientTransport<BrokerTransportClie
         connection.Ping();
 
         return connection;
-    }
-
-    // a connect's OPEN, published: what awaits its answer, its word, and what its refusal is judged by
-    private sealed record OpenPublication
-    {
-        public required BrokerPendingConnect Pending { get; init; }
-
-        public required Task<BrokerPublished> Published { get; init; }
-
-        public required BrokerParcel Parcel { get; init; }
-
-        public required long Epoch { get; init; }
     }
 }

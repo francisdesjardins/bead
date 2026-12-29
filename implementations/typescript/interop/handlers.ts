@@ -11,7 +11,6 @@
 import { codePointLength, type IViolationRule, judgeRules } from '../src/proto/validate';
 import type { IDestinationRegistration } from '../src/router/server-types';
 import { sessionKeyOf } from '../src/credentials/call-session';
-import { CredentialScheme } from '../src/envelope/constants';
 import type { ICallSession, SessionIdentifier } from '../src/router/types';
 import type { IJudged, IValidateOptions } from '../src/failures/violations';
 import type { IServer, IServerTransportLike } from '../src/server-types';
@@ -74,6 +73,29 @@ const durationOf = (name: string, given: unknown): number | undefined => {
   return given === undefined ? undefined : assertHeldFinite(name, given);
 };
 
+/**
+ * The destination `register` names: an integer from 1 to 2³² − 1, however its JSON writes it. A throw
+ * otherwise, which its server answers with PROCEDURE_FAILED.
+ */
+const destinationOf = (given: unknown): number => {
+  if (typeof given !== 'number' || !Number.isInteger(given) || given < 1 || given > 0xff_ff_ff_ff) {
+    throw new TypeError(
+      `destination is an integer from 1 to 4294967295, not ${JSON.stringify(given)}`
+    );
+  }
+
+  return given;
+};
+
+/** The audience `register` gives, a string, `undefined` when not given; a throw as `destinationOf`'s. */
+const audienceOf = (given: unknown): string | undefined => {
+  if (given !== undefined && typeof given !== 'string') {
+    throw new TypeError(`audience is a string, not ${JSON.stringify(given)}`);
+  }
+
+  return given;
+};
+
 /** The name a call's session holds: the one `login` gave, or the `sub` of a credential's data. */
 const nameOf = (session: ICallSession | undefined): unknown => {
   if (session?.identifier === undefined) {
@@ -103,15 +125,15 @@ const identifierOf = (request: unknown): SessionIdentifier => {
   const { id, issuer, sid, sub } = named;
 
   if (names === 'issuer,sub' && typeof issuer === 'string' && typeof sub === 'string') {
-    return { issuer, scheme: CredentialScheme.JWT, sub };
+    return { issuer, sub };
   }
 
   if (names === 'issuer,sid' && typeof issuer === 'string' && typeof sid === 'string') {
-    return { issuer, scheme: CredentialScheme.JWT, sid };
+    return { issuer, sid };
   }
 
   if (names === 'id' && typeof id === 'string') {
-    return { id, scheme: CredentialScheme.ELSEWHERE };
+    return { id };
   }
 
   throw new Error(
@@ -222,11 +244,29 @@ export const offerInterop = (
   // * the generated server's own body, over its procedures and `checked` with its rules
   const interop = createServiceServer<typeof INTEROP_PROCEDURES>(INTEROP_PROCEDURES, {
     admissions: {
+      known: {
+        admits: ({ session }) => {
+          const name = nameOf(session);
+
+          if (name === 'breaks') {
+            throw new Error('this admission breaks, on purpose');
+          }
+
+          return name === 'ada' || name === 'grace';
+        },
+        detail: 'this procedure knows nobody of that name',
+      },
       nobody: {
         admits: () => {
           return false;
         },
         detail: 'this procedure admits nobody',
+      },
+      writer: {
+        admits: ({ session }) => {
+          return nameOf(session) === 'ada';
+        },
+        detail: 'this procedure lets writers alone in',
       },
     },
   });
@@ -469,17 +509,13 @@ export const offerInterop = (
   // caller's to hear about, not a mistake of the server's; one whose connection closed is
   // registered anew, in its place at once
   interop.on('register', (request, response) => {
-    const {
-      audience,
-      destination,
-      timeout: given,
-    } = request.payload as {
-      audience?: string;
-      destination: number;
-      timeout?: unknown;
-    };
+    const given = request.payload as Partial<
+      Record<'audience' | 'destination' | 'timeout', unknown>
+    >;
     const { connectionHandle } = request;
-    const timeout = durationOf('timeout', given);
+    const destination = destinationOf(given.destination);
+    const audience = audienceOf(given.audience);
+    const timeout = durationOf('timeout', given.timeout);
     const isRegistered = router.destinations().some(({ destinationId }) => {
       return destinationId === destination;
     });
@@ -546,6 +582,15 @@ export const offerInterop = (
   // its rules took it before it came: an array of names, each of 1 to 3 characters
   interop.on('checked', (request, response) => {
     return response((namesOf(request.payload) ?? []).length);
+  });
+
+  interop.on('guarded', (request, response) => {
+    return response(request.payload);
+  });
+
+  // never reached: its first rule admits nobody
+  interop.on('barred', (_request, response) => {
+    return response(null);
   });
 
   interop.offer(server);

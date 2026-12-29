@@ -32,6 +32,7 @@ import { type WebSocket as WsSocket, WebSocketServer as WsServer } from 'ws';
 import { fromHexadecimal, VECTORS } from '../../envelope/__tests__/vectors';
 import { hasIPv6Loopback } from '../../net/__tests__/addresses';
 import { ParcelKind, readParcel, writeParcel } from '../../broker/parcel';
+import { BrokerDeniedError } from '../../broker/broker-denied-error';
 import { createBrokerParticipant } from '../../broker/broker-participant';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED } from '../../transport/constants';
 import { CancelError, GenericError, ProgrammerError } from '../../transport/errors';
@@ -54,6 +55,7 @@ import { createLinkRelay } from '../../net/__tests__/link-relay';
 import { TLS_FIXTURE } from '../../net/__tests__/tls-fixture';
 import { createFrameRelay, unwholeOf } from './frame-relay';
 import {
+  type TestTcpSocket,
   closedPort,
   PROBE,
   replaceResolver,
@@ -63,7 +65,16 @@ import {
 } from '../../net/__tests__/loopbacks-fixtures';
 import { createMqttScript, type IMqttScript, type IScriptedLink } from './script';
 import { codesOf, createTlsFront, PKI } from '../../net/__tests__/tls-front';
-import { createTestClock, duesOn } from '../../transport/__tests__/fixtures';
+import { createTestClock, duesOn, nodeBufferOf } from '../../transport/__tests__/fixtures';
+import type { Listened } from '../../runtime/listened';
+
+// interfaces
+
+interface IPacketParserEvents {
+  packet: [packet: Packet];
+}
+
+type TestPacketParser = Listened<ReturnType<typeof parser>, IPacketParserEvents>;
 
 // constants
 
@@ -114,6 +125,109 @@ const adapterOf = (
     options?.passwordProvider === undefined && options?.tls === undefined ? PASSWORD : undefined;
 
   return createMqttBrokerAdapter({ id: ID, password, url: script.url, ...options });
+};
+
+/** How a broker ends the link that asked it a name it refuses, and what its refusal says. */
+const REFUSING_ENDINGS = [
+  ['its SUBACK', '0x87'],
+  ['its DISCONNECT', 'DISCONNECT 0x87, Not authorized'],
+  ['both', '0x87'],
+] as const;
+
+/**
+ * A broker over `script` that serves each link, but refuses `admin` the next `refusals` times it is
+ * asked, ending that link by its SUBACK then its FIN, by a DISCONNECT in its SUBACK's place, or by
+ * both in one write, once it read each name of `refused`, which it leaves unanswered.
+ */
+const refusingOf = (
+  script: IMqttScript,
+  given: {
+    ending: (typeof REFUSING_ENDINGS)[number][0];
+    refusals: number;
+    refused?: readonly string[];
+  }
+) => {
+  const { ending, refused = ['admin'] } = given;
+  const links: IScriptedLink[] = [];
+  const state = { isServing: true, refusals: given.refusals };
+
+  const served = async (link: IScriptedLink): Promise<void> => {
+    links.push(link);
+    link.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+
+    const left = new Set(
+      refused.map((name) => {
+        return `bead/s/${name}`;
+      })
+    );
+
+    while (state.isServing && !link.isClosed) {
+      const packet = await link.next(undefined, { within: 100 }).catch(() => {
+        return undefined;
+      });
+
+      if (packet?.cmd === 'unsubscribe') {
+        link.send({ cmd: 'unsuback', granted: [0], messageId: packet.messageId ?? 0 });
+      } else if (packet?.cmd === 'subscribe') {
+        const messageId = packet.messageId ?? 0;
+        const isRefused =
+          state.refusals > 0 &&
+          packet.subscriptions.some(({ topic }) => {
+            return left.delete(topic);
+          });
+
+        if (!isRefused) {
+          link.send({ cmd: 'suback', granted: [1], messageId });
+
+          continue;
+        }
+
+        if (left.size > 0) {
+          continue;
+        }
+
+        state.refusals -= 1;
+        link.write(
+          Uint8Array.of(
+            ...(ending === 'its DISCONNECT'
+              ? []
+              : [0x90, 4, messageId >> 8, messageId & 0xff, 0, 0x87]),
+            ...(ending === 'its SUBACK' ? [] : [0xe0, 2, 0x87, 0])
+          )
+        );
+        link.end();
+
+        return;
+      }
+    }
+  };
+  const serving = (async (): Promise<void> => {
+    const each: Promise<void>[] = [];
+
+    while (state.isServing) {
+      const link = await script.link({ within: 100 }).catch(() => {
+        return undefined;
+      });
+
+      if (link !== undefined) {
+        each.push(served(link));
+      }
+    }
+    await Promise.all(each);
+  })();
+
+  return {
+    links,
+    /** Refuses `admin` the next `count` times. */
+    refuse: (count: number): void => {
+      state.refusals = count;
+    },
+    stop: (): Promise<void> => {
+      state.isServing = false;
+
+      return serving;
+    },
+  };
 };
 
 const refusalOf = (build: () => unknown): unknown => {
@@ -298,7 +412,7 @@ const wsBrokerOf = async (answer?: (socket: WsSocket) => void, options?: { host?
 
   await once(broker, 'listening');
   broker.on('connection', (socket, request) => {
-    const reader = parser({ protocolVersion: 5 });
+    const reader: TestPacketParser = parser({ protocolVersion: 5 });
 
     reader.once('packet', (connect: Packet) => {
       capture({ connect, host: request.headers.host ?? '', target: request.url ?? '' });
@@ -308,8 +422,8 @@ const wsBrokerOf = async (answer?: (socket: WsSocket) => void, options?: { host?
         answer(socket);
       }
     });
-    socket.on('message', (bytes: Buffer) => {
-      reader.parse(bytes);
+    socket.on('message', (data) => {
+      reader.parse(nodeBufferOf(data));
     });
   });
 
@@ -420,7 +534,7 @@ const UNUSED = 0x7777;
 const rawUpgradeOf = async (answer: (head: string) => string) => {
   const sockets = new Set<Socket>();
   let behind = 0;
-  const server = createServer((socket) => {
+  const server = createServer((socket: TestTcpSocket) => {
     sockets.add(socket);
     socket.on('error', () => {});
     let head = '';
@@ -563,7 +677,7 @@ const rawWsBrokerOf = async (options?: {
   onPacket?: (link: IRawWsLink, packet: Packet) => void;
 }) => {
   const links: IRawWsLink[] = [];
-  const server = createServer({ allowHalfOpen: true }, (socket) => {
+  const server = createServer({ allowHalfOpen: true }, (socket: TestTcpSocket) => {
     const link: IRawWsLink = {
       closes: [],
       end: { isFin: false, isReset: false },
@@ -583,7 +697,7 @@ const rawWsBrokerOf = async (options?: {
         }, 0);
       },
     };
-    const reader = parser({ protocolVersion: 5 });
+    const reader: TestPacketParser = parser({ protocolVersion: 5 });
     let head = '';
     // the bytes of frames not read yet, joined once `needed` of them came
     let chunks: Buffer[] = [];
@@ -1247,6 +1361,41 @@ test.describe('createMqttBrokerAdapter', () => {
     } finally {
       link.resume();
       await adapter.stop();
+    }
+  });
+
+  test("names the broker's OPEN refusal when a PUBACK of 0x87 comes before its DISCONNECT (spec 15.21, 15.28)", async () => {
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      await using participant = createBrokerParticipant({ adapter: adapterOf(script) });
+      const starting = participant.start();
+      const link = await script.link();
+      link.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+      await subackOf(link, 1);
+      await starting;
+
+      const opening = participant
+        .client()
+        .connect({ server: 'peer' })
+        .catch((reason: unknown) => {
+          return reason;
+        });
+      const open = (await link.next('publish')) as IPublishPacket;
+      expect(open.topic).toBe('bead/s/peer');
+      const identifier = open.messageId ?? 0;
+
+      link.write(
+        Uint8Array.of(0x40, 4, identifier >> 8, identifier & 0xff, 0x87, 0, 0xe0, 2, 0x87, 0)
+      );
+      link.end();
+
+      expect(String(await opening)).toContain('its broker refused an OPEN');
+      expect(String(await opening)).toContain('PUBACK 0x87');
+
+      // * its library's error beneath the refusal, its Reason Code read there
+      const refused = ((await opening) as Error).cause as Error;
+
+      expect(refused).toBeInstanceOf(BrokerDeniedError);
+      expect(refused.cause).toMatchObject({ code: 0x87 });
     }
   });
 
@@ -2178,20 +2327,23 @@ test.describe('createMqttBrokerAdapter', () => {
     }
   });
 
-  test('sends a WebSocket request target as its side does', async () => {
-    await using broker = await wsBrokerOf();
-    const adapter = createMqttBrokerAdapter({
-      id: ID,
-      url: broker.url.replace('/mqtt', "/a%2fb/%41[c]?token=a|b'c[d]{e}"),
-    });
+  // spec 15.26
+  test('sends the request target its URL writes in its upgrade', async () => {
+    for (const [given, target] of [
+      ["/a%2fb/%41[c]?token=a|b'c[d]{e}", '/a%2fb/%41%5Bc%5D?token=a%7Cb%27c%5Bd%5D%7Be%7D'],
+      ['/a/../é%zz?t=%#f', '/%C3%A9%25zz?t=%25'],
+      ['/a%00b?', '/a%00b?'],
+      ['?%7e', '/?%7e'],
+    ] as const) {
+      await using broker = await wsBrokerOf();
+      const adapter = createMqttBrokerAdapter({ id: ID, url: broker.url.replace('/mqtt', given) });
 
-    try {
-      await adapter.start();
-      expect((await broker.captured).target).toBe(
-        '/a%2fb/%41%5Bc%5D?token=a%7Cb%27c%5Bd%5D%7Be%7D'
-      );
-    } finally {
-      await adapter.stop();
+      try {
+        await adapter.start();
+        expect((await broker.captured).target, given).toBe(target);
+      } finally {
+        await adapter.stop();
+      }
     }
   });
 
@@ -3022,6 +3174,493 @@ test.describe('createMqttBrokerAdapter', () => {
     }
   });
 
+  test('fails a start whose name its MQTT broker refuses as it ends the link, by a SUBACK of 0x87, a DISCONNECT of 0x87 or both at once, and links again without it (spec 15.21, 15.27)', async () => {
+    for (const [ending, said] of REFUSING_ENDINGS) {
+      for (const isRefusedFirst of [false, true]) {
+        const what = `${ending}, ${isRefusedFirst ? 'asked first' : 'asked second'}`;
+        const refusing = refusingOf(script, { ending, refusals: 1 });
+        const participant = createBrokerParticipant({
+          adapter: adapterOf(script),
+          heartbeat: Infinity,
+          reconnect: { delay: 50 },
+        });
+        const names = isRefusedFirst ? ['admin', 'interop'] : ['interop', 'admin'];
+        const reported: string[] = [];
+        const outcomes = Promise.all(
+          names.map((name) => {
+            const server = participant.server({ names: [name] });
+
+            server.on('error', ({ message }) => {
+              reported.push(message);
+            });
+
+            return server.start().then(
+              () => {
+                return `${name} started`;
+              },
+              (error: unknown) => {
+                return (error as Error).message;
+              }
+            );
+          })
+        );
+
+        try {
+          // * a DISCONNECT names no subscription: alone, it refuses each one it leaves unanswered
+          const isEachRefused = isRefusedFirst && ending === 'its DISCONNECT';
+          const refusalOfEach = (name: string): string => {
+            return `the broker of ada refused one of the 2 subscriptions it left unanswered, bead/s/${name} among them: ${said}`;
+          };
+          const permitted = isEachRefused ? refusalOfEach('interop') : 'interop started';
+          const refused = isEachRefused
+            ? refusalOfEach('admin')
+            : `the broker of ada refused the subscription to bead/s/admin: ${said}`;
+
+          expect(await outcomes, what).toEqual(
+            isRefusedFirst ? [refused, permitted] : [permitted, refused]
+          );
+          await until(() => {
+            return refusing.links.length === 2 && participant.isLinked;
+          });
+          expect(reported, what).toEqual([]);
+          expect([...participant.names], what).toEqual(isEachRefused ? [] : ['interop']);
+        } finally {
+          await participant.stop();
+          await refusing.stop();
+        }
+      }
+    }
+  });
+
+  test('asks again at each link a name its MQTT broker refuses a started server as it ends the link, by a SUBACK of 0x87, a DISCONNECT of 0x87 or both at once, and serves it once granted (spec 15.21, 15.27)', async () => {
+    for (const [ending, said] of REFUSING_ENDINGS) {
+      const refusing = refusingOf(script, { ending, refusals: 0 });
+      const participant = createBrokerParticipant({
+        adapter: adapterOf(script),
+        heartbeat: Infinity,
+        reconnect: { delay: 50 },
+      });
+      const server = participant.server({ names: ['interop', 'admin'] });
+      const reported: string[] = [];
+
+      server.on('error', ({ message }) => {
+        reported.push(message);
+      });
+
+      try {
+        await server.start();
+        refusing.refuse(2);
+        refusing.links[0]?.cut();
+        await until(() => {
+          return participant.names.size === 2 && refusing.links.length === 4;
+        });
+
+        const refusal = `the name admin is not served: the broker of ada refused the subscription to bead/s/admin: ${said}`;
+
+        expect([participant.isLinked, reported], ending).toEqual([true, [refusal, refusal]]);
+      } finally {
+        await participant.stop();
+        await refusing.stop();
+      }
+    }
+  });
+
+  test('reports once, on each server, a DISCONNECT of 0x87 that leaves several of its names unanswered, naming how many (spec 15.21, 15.27)', async () => {
+    const refusing = refusingOf(script, {
+      ending: 'its DISCONNECT',
+      refusals: 0,
+      refused: ['admin', 'interop', 'echo', 'other'],
+    });
+    const participant = createBrokerParticipant({
+      adapter: adapterOf(script),
+      heartbeat: Infinity,
+      reconnect: { delay: 50 },
+    });
+    const servers = [['admin', 'interop', 'echo'], ['other']].map((names) => {
+      return participant.server({ names });
+    });
+    const reported = servers.map((server) => {
+      const words: string[] = [];
+
+      server.on('error', ({ message }) => {
+        words.push(message);
+      });
+
+      return words;
+    });
+
+    try {
+      for (const server of servers) {
+        await server.start();
+      }
+      refusing.refuse(2);
+      refusing.links[0]?.cut();
+      await until(() => {
+        return participant.names.size === 4 && refusing.links.length === 4;
+      });
+
+      const refusalOfOne = (name: string): string => {
+        return `the name ${name} is not served: the broker of ada refused one of the 4 subscriptions it left unanswered, bead/s/${name} among them: DISCONNECT 0x87, Not authorized`;
+      };
+
+      expect(reported, 'one a link').toEqual([
+        [refusalOfOne('admin'), refusalOfOne('admin')],
+        [refusalOfOne('other'), refusalOfOne('other')],
+      ]);
+      expect(participant.isLinked).toBe(true);
+    } finally {
+      await participant.stop();
+      await refusing.stop();
+    }
+  });
+
+  test('refuses no name by a DISCONNECT of 0x87 that may refuse a publication, unanswered, refused just before by its PUBACK or of QoS 0, and serves each at its next link (spec 15.21, 15.27)', async () => {
+    for (const how of ['unanswered', 'refused by its PUBACK', 'of QoS 0'] as const) {
+      const participant = createBrokerParticipant({
+        adapter: adapterOf(
+          script,
+          how === 'of QoS 0' ? { delivery: BROKER_DELIVERIES.AT_MOST_ONCE } : {}
+        ),
+        heartbeat: Infinity,
+        reconnect: { delay: 50 },
+      });
+      const server = participant.server({ names: ['interop'] });
+      const reported: string[] = [];
+
+      server.on('error', ({ message }) => {
+        reported.push(message);
+      });
+
+      const granted = async (link: IScriptedLink): Promise<void> => {
+        const { messageId } = await link.next('subscribe');
+
+        link.send({ cmd: 'suback', granted: [1], messageId: messageId ?? 0 });
+      };
+
+      try {
+        const linking = participant.start();
+        const first = await script.link();
+
+        first.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+        await granted(first);
+        await linking;
+
+        // * an OPEN to a name it may not reach, ahead of its own name's SUBSCRIBE
+        const connecting = failureOf(participant.client().connect({ server: 'forbidden' }));
+        const { messageId = 0 } = await first.next('publish');
+        const starting = server.start();
+
+        await first.next('subscribe');
+        first.write(
+          Uint8Array.of(
+            ...(how === 'refused by its PUBACK'
+              ? [0x40, 3, messageId >> 8, messageId & 0xff, 0x87]
+              : []),
+            0xe0,
+            2,
+            0x87,
+            0
+          )
+        );
+        first.end();
+        await starting;
+        await connecting;
+
+        const second = await script.link();
+
+        second.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+        await granted(second);
+        await granted(second);
+        await until(() => {
+          return participant.isLinked;
+        });
+        expect([participant.isLinked, [...participant.names], reported], how).toEqual([
+          true,
+          ['interop'],
+          [],
+        ]);
+        second.cut();
+      } finally {
+        await participant.stop();
+      }
+    }
+  });
+
+  test('refuses a name by a DISCONNECT of 0x87 whatever its participant published behind its SUBSCRIBE (spec 15.21, 15.27)', async () => {
+    for (const delivery of [BROKER_DELIVERIES.AT_LEAST_ONCE, BROKER_DELIVERIES.AT_MOST_ONCE]) {
+      const participant = createBrokerParticipant({
+        adapter: adapterOf(script, { delivery }),
+        heartbeat: Infinity,
+        reconnect: { delay: 50 },
+      });
+      const granted = async (link: IScriptedLink): Promise<void> => {
+        const { messageId } = await link.next('subscribe');
+
+        link.send({ cmd: 'suback', granted: [1], messageId: messageId ?? 0 });
+      };
+
+      try {
+        const failing = failureOf(participant.server({ names: ['admin'] }).start());
+        const first = await script.link();
+
+        first.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+        await granted(first);
+        await first.next('subscribe');
+
+        const connecting = failureOf(participant.client().connect({ server: 'elsewhere' }));
+
+        await first.next('publish');
+        first.write(Uint8Array.of(0xe0, 2, 0x87, 0));
+        first.end();
+        expect(await failing, delivery).toMatchObject({
+          message:
+            'the broker of ada refused the subscription to bead/s/admin: DISCONNECT 0x87, Not authorized',
+        });
+        await connecting;
+
+        const second = await script.link();
+
+        second.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+        await granted(second);
+        await until(() => {
+          return participant.isLinked;
+        });
+        expect([participant.isLinked, [...participant.names]], delivery).toEqual([true, []]);
+        second.cut();
+      } finally {
+        await participant.stop();
+      }
+    }
+  });
+
+  test('links again after a DISCONNECT of 0x87 its broker writes with its CONNACK, counted by no maximumAttempts, its inbox not asked there (spec 15.21, 15.26)', async () => {
+    const errors: string[] = [];
+    await using participant = createBrokerParticipant({
+      adapter: adapterOf(script),
+      reconnect: { delay: 10, maximumAttempts: 1 },
+    });
+    participant.on('error', (error) => {
+      errors.push(error.message);
+    });
+    const starting = participant.start();
+    const first = await script.link();
+    first.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+    await subackOf(first, 1);
+    await starting;
+    first.end();
+
+    // * each link's CONNACK of 0x00 and its DISCONNECT of 0x87, in one write
+    for (let refused = 0; refused < 2; refused += 1) {
+      const link = await script.link();
+
+      link.write(Uint8Array.of(0x20, 3, 0, 0, 0, 0xe0, 2, 0x87, 0));
+      link.end();
+      await link.closed;
+      expect(
+        link.packets.filter(({ cmd }) => {
+          return cmd === 'subscribe';
+        })
+      ).toEqual([]);
+    }
+
+    const last = await script.link();
+    last.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+    await subackOf(last, 1);
+    await until(() => {
+      return participant.isLinked;
+    });
+    expect(errors).toEqual([]);
+    last.cut();
+  });
+
+  test('tells its down to each of its listeners though one throws, its participant linked again (spec 15.24)', async () => {
+    const adapter = adapterOf(script);
+
+    adapter.on('down', () => {
+      throw new Error('a listener that throws');
+    });
+
+    const participant = createBrokerParticipant({
+      adapter,
+      heartbeat: Infinity,
+      reconnect: { delay: 50 },
+    });
+    const linking = async (): Promise<IScriptedLink> => {
+      const link = await script.link();
+
+      link.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+
+      const { messageId = 0 } = await link.next('subscribe');
+
+      link.send({ cmd: 'suback', granted: [1], messageId });
+
+      return link;
+    };
+
+    try {
+      const starting = participant.start();
+      const first = await linking();
+
+      await starting;
+      first.cut();
+
+      const second = await linking();
+
+      await until(() => {
+        return participant.isLinked;
+      });
+      expect([participant.isLinked, adapter.isLinked]).toEqual([true, true]);
+      second.cut();
+    } finally {
+      await participant.stop();
+    }
+  });
+
+  test('refuses a name by a DISCONNECT of 0x87 once each publication before it was answered, by a PUBACK of two bytes, of three, or of another failure (spec 15.21, 15.27)', async () => {
+    // * each PUBACK's Reason Code, none where it is of two bytes; the last refused a publication, and
+    // another was taken since
+    for (const codes of [[undefined], [0x00], [0x97], [0x87, 0x00]]) {
+      const participant = createBrokerParticipant({
+        adapter: adapterOf(script),
+        heartbeat: Infinity,
+        reconnect: { delay: 50 },
+      });
+      const reported: string[] = [];
+      const [permitted, refused] = ['interop', 'admin'].map((name) => {
+        const server = participant.server({ names: [name] });
+
+        server.on('error', ({ message }) => {
+          reported.push(message);
+        });
+
+        return server;
+      });
+      const granted = async (link: IScriptedLink): Promise<void> => {
+        const { messageId } = await link.next('subscribe');
+
+        link.send({ cmd: 'suback', granted: [1], messageId: messageId ?? 0 });
+      };
+
+      try {
+        const starting = permitted?.start();
+        const first = await script.link();
+
+        first.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+        await granted(first);
+        await granted(first);
+        await starting;
+
+        const connecting: Promise<unknown>[] = [];
+
+        for (const code of codes) {
+          connecting.push(failureOf(participant.client().connect({ server: 'elsewhere' })));
+
+          const { messageId = 0 } = await first.next('publish');
+          const identifier = [messageId >> 8, messageId & 0xff];
+
+          first.write(
+            Uint8Array.of(
+              0x40,
+              code === undefined ? 2 : 3,
+              ...identifier,
+              ...(code === undefined ? [] : [code])
+            )
+          );
+        }
+
+        const failing = failureOf(refused?.start() ?? Promise.resolve());
+
+        await first.next('subscribe');
+        first.write(Uint8Array.of(0xe0, 2, 0x87, 0));
+        first.end();
+        expect(await failing, String(codes)).toMatchObject({
+          message:
+            'the broker of ada refused the subscription to bead/s/admin: DISCONNECT 0x87, Not authorized',
+        });
+        await Promise.all(connecting);
+
+        const second = await script.link();
+
+        second.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+        await granted(second);
+        await granted(second);
+        await until(() => {
+          return participant.isLinked;
+        });
+        expect([participant.isLinked, [...participant.names], reported], String(codes)).toEqual([
+          true,
+          ['interop'],
+          [],
+        ]);
+        second.cut();
+      } finally {
+        await participant.stop();
+      }
+    }
+  });
+
+  test('fails a start whose name its MQTT broker refuses behind a message, over a WebSocket it closes behind that refusal (spec 15.21, 15.27)', async () => {
+    const broker = new WsServer({
+      handleProtocols: () => {
+        return 'mqtt';
+      },
+      host: '127.0.0.1',
+      port: 0,
+    });
+
+    await once(broker, 'listening');
+    broker.on('connection', (socket: WsSocket) => {
+      const reader: TestPacketParser = parser({ protocolVersion: 5 });
+
+      reader.on('packet', (packet: Packet) => {
+        if (packet.cmd === 'connect') {
+          socket.send(Uint8Array.from(CONNACK_BYTES));
+        } else if (packet.cmd === 'subscribe') {
+          const messageId = packet.messageId ?? 0;
+          const suback = [0x90, 4, messageId >> 8, messageId & 0xff, 0];
+
+          if (packet.subscriptions[0]?.topic !== 'bead/s/admin') {
+            socket.send(Uint8Array.of(...suback, 1));
+
+            return;
+          }
+
+          // * a PUBLISH of QoS 1 to its inbox, the refusal, then its close
+          socket.send(
+            Buffer.concat([
+              Buffer.from([0x32, 17, 0, 10]),
+              Buffer.from('bead/i/ada'),
+              Buffer.from([0, 9, 0, 1, 2]),
+              Buffer.from([...suback, 0x87]),
+            ])
+          );
+          socket.close();
+        }
+      });
+      socket.on('message', (data) => {
+        reader.parse(nodeBufferOf(data));
+      });
+    });
+
+    const participant = createBrokerParticipant({
+      adapter: createMqttBrokerAdapter({
+        id: ID,
+        url: `ws://127.0.0.1:${String((broker.address() as AddressInfo).port)}/mqtt`,
+      }),
+      heartbeat: Infinity,
+      reconnect: { delay: 50 },
+    });
+
+    try {
+      expect(await failureOf(participant.server({ names: ['admin'] }).start())).toMatchObject({
+        message: 'the broker of ada refused the subscription to bead/s/admin: 0x87',
+      });
+    } finally {
+      await participant.stop();
+      broker.close();
+    }
+  });
+
   test('runs a Keep Alive under a second as its CONNECT announces it, a whole second rounded up (spec 15.26)', async () => {
     const clock = createTestClock();
     const adapter = adapterOf(script, { keepAlive: 200, [PLATFORM]: clock });
@@ -3789,11 +4428,12 @@ test.describe('createMqttBrokerAdapter', () => {
           states.push(String(event.state));
         }
       });
-      participant.on('error', (error) => {
-        reported.push(error.message);
-      });
 
       const server = participant.server({ names: ['alpha', 'beta'] });
+
+      server.on('error', (error) => {
+        reported.push(error.message);
+      });
       const starting = server.start();
       const first = await script.link();
 
@@ -5002,6 +5642,31 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(cmdsOf(early)).toEqual(['connect']);
     expect(adapter.isLinked).toBe(false);
     expect(messages).toEqual([]);
+  });
+
+  test('loses its link, no DISCONNECT, on a packet too short for its Packet Identifier or of a Packet Identifier of 0 (spec 15.29)', async () => {
+    const kept: string[] = [];
+
+    for (const { bytes, name } of VECTORS.mqttMalformed) {
+      const adapter = adapterOf(script);
+      const { downs, messages } = heardOf(adapter);
+      const link = await linkUp({ adapter, script });
+
+      // * a PUBLISH to its inbox behind it in one write, never handed on
+      link.write(Uint8Array.from([...fromHexadecimal(bytes), ...INBOX_PUBLISH]));
+      await until(() => {
+        return downs.length > 0 || messages.length > 0;
+      });
+
+      if (downs.length !== 1 || messages.length > 0 || adapter.isLinked) {
+        kept.push(name);
+      }
+
+      expect(cmdsOf(link)).not.toContain('disconnect');
+      await adapter.stop();
+    }
+
+    expect(kept, 'the packets that left it a link').toEqual([]);
   });
 
   test('ends its stop at once, no DISCONNECT and no down, on a packet its client cannot read, an acknowledgement under 0x80 its table does not name or of a count other than one among it (spec 15.26, 15.29)', async () => {
@@ -8270,17 +8935,20 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
       const read: Buffer[] = [];
 
       expect(socket).toBeDefined();
-      socket!.on('message', (data: Buffer) => {
-        read.push(data);
+      if (socket === undefined) {
+        throw new Error('the broker accepted no WebSocket');
+      }
+      socket.on('message', (data) => {
+        read.push(nodeBufferOf(data));
       });
 
-      const closed = once(socket!, 'close');
+      const closed = once(socket, 'close');
 
       // its fixed header and its topic's first bytes, then the rest, one message of two fragments
-      socket!.send(publish.subarray(0, 8), { binary: true, fin: false });
+      socket.send(publish.subarray(0, 8), { binary: true, fin: false });
       await sleep(100);
       expect([downs, adapter.isLinked], 'its first fragment held').toEqual([[], true]);
-      socket!.send(publish.subarray(8), { binary: true, fin: true });
+      socket.send(publish.subarray(8), { binary: true, fin: true });
       await until(() => {
         return downs.length > 0;
       });
@@ -8351,11 +9019,14 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
 
       await adapter.start();
 
-      const socket = [...broker.broker.clients].at(-1)!;
+      const socket = [...broker.broker.clients].at(-1);
+      if (socket === undefined) {
+        throw new Error('the broker accepted no WebSocket');
+      }
       const received: Buffer[] = [];
 
-      socket.on('message', (data: Buffer) => {
-        received.push(data);
+      socket.on('message', (data) => {
+        received.push(nodeBufferOf(data));
       });
 
       const closed = once(socket, 'close');
@@ -8376,16 +9047,19 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
       await adapter.start();
       const socket = [...broker.broker.clients][0];
       expect(socket).toBeDefined();
+      if (socket === undefined) {
+        throw new Error('the broker accepted no WebSocket');
+      }
       const received: Buffer[] = [];
-      socket!.on('message', (data: Buffer) => {
-        received.push(data);
+      socket.on('message', (data) => {
+        received.push(nodeBufferOf(data));
       });
       const closed = new Promise<number>((resolve) => {
-        socket!.once('close', (code) => {
+        socket.once('close', (code) => {
           resolve(code);
         });
       });
-      socket!.send(Buffer.from([0xc3, 0x28]), { binary: false });
+      socket.send(Buffer.from([0xc3, 0x28]), { binary: false });
       expect(await closed).toBe(1007);
       await until(() => {
         return downs.length > 0;
@@ -8605,7 +9279,13 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
       await until(() => {
         return heard.length === payloads.length;
       });
-      expect(heard).toEqual(payloads);
+      for (const [index, payload] of payloads.entries()) {
+        const echoed = heard[index];
+        expect(
+          echoed === undefined ? undefined : Buffer.compare(echoed, payload),
+          `echo ${String(index + 1)}`
+        ).toBe(0);
+      }
       expect(adapter.isLinked).toBe(true);
       // * what its client sent, each message one frame: none ends no message, none continues one
       expect(relay.frames.length).toBeGreaterThan(payloads.length);

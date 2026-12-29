@@ -1,0 +1,279 @@
+{
+  "format": "bead-blueprint/1",
+  "proto": {
+    "files": [
+      {
+        "package": "hello.v1",
+        "path": "hello/v1/hello.proto"
+      }
+    ],
+    "messages": [
+      {
+        "fields": [
+          {
+            "fieldName": "question",
+            "fieldNumber": 1,
+            "jsonName": "question",
+            "presence": "implicit",
+            "type": {
+              "scalar": "string"
+            }
+          }
+        ],
+        "file": "hello/v1/hello.proto",
+        "fullName": "hello.v1.AskNameRequest"
+      },
+      {
+        "fields": [
+          {
+            "fieldName": "name",
+            "fieldNumber": 1,
+            "jsonName": "name",
+            "presence": "implicit",
+            "type": {
+              "scalar": "string"
+            }
+          }
+        ],
+        "file": "hello/v1/hello.proto",
+        "fullName": "hello.v1.AskNameResponse"
+      },
+      {
+        "fields": [
+          {
+            "fieldName": "from",
+            "fieldNumber": 1,
+            "jsonName": "from",
+            "presence": "implicit",
+            "type": {
+              "scalar": "int32"
+            }
+          }
+        ],
+        "file": "hello/v1/hello.proto",
+        "fullName": "hello.v1.CountDownRequest",
+        "rules": {
+          "fields": [
+            {
+              "fieldName": "from",
+              "fieldNumber": 1,
+              "presence": "implicit",
+              "rules": {
+                "int32": {
+                  "lte": 10
+                }
+              },
+              "type": {
+                "scalar": "int32"
+              }
+            }
+          ],
+          "message": {},
+          "oneofs": []
+        }
+      },
+      {
+        "fields": [
+          {
+            "fieldName": "ticks",
+            "fieldNumber": 1,
+            "jsonName": "ticks",
+            "presence": "implicit",
+            "type": {
+              "scalar": "int32"
+            }
+          }
+        ],
+        "file": "hello/v1/hello.proto",
+        "fullName": "hello.v1.CountDownResponse"
+      },
+      {
+        "fields": [
+          {
+            "fieldName": "limit",
+            "fieldNumber": 1,
+            "jsonName": "limit",
+            "presence": "implicit",
+            "type": {
+              "scalar": "int32"
+            }
+          }
+        ],
+        "file": "hello/v1/hello.proto",
+        "fullName": "hello.v1.ListGreetedRequest"
+      },
+      {
+        "fields": [
+          {
+            "fieldName": "names",
+            "fieldNumber": 1,
+            "jsonName": "names",
+            "label": "repeated",
+            "presence": "implicit",
+            "type": {
+              "scalar": "string"
+            }
+          }
+        ],
+        "file": "hello/v1/hello.proto",
+        "fullName": "hello.v1.ListGreetedResponse"
+      },
+      {
+        "fields": [
+          {
+            "fieldName": "name",
+            "fieldNumber": 1,
+            "jsonName": "name",
+            "presence": "implicit",
+            "type": {
+              "scalar": "string"
+            }
+          }
+        ],
+        "file": "hello/v1/hello.proto",
+        "fullName": "hello.v1.SayHelloRequest"
+      },
+      {
+        "fields": [
+          {
+            "fieldName": "greeting",
+            "fieldNumber": 1,
+            "jsonName": "greeting",
+            "presence": "implicit",
+            "type": {
+              "scalar": "string"
+            }
+          }
+        ],
+        "file": "hello/v1/hello.proto",
+        "fullName": "hello.v1.SayHelloResponse"
+      },
+      {
+        "fields": [
+          {
+            "fieldName": "remaining",
+            "fieldNumber": 1,
+            "jsonName": "remaining",
+            "presence": "implicit",
+            "type": {
+              "scalar": "int32"
+            }
+          }
+        ],
+        "file": "hello/v1/hello.proto",
+        "fullName": "hello.v1.Tick"
+      }
+    ]
+  },
+  "requires": [
+    "validate"
+  ],
+  "reservedServices": {
+    "ids": [],
+    "names": []
+  },
+  "services": [
+    {
+      "description": "Greets its callers, asks a nameless one its name, and counts down for one it greeted.",
+      "failures": [
+        {
+          "code": 1,
+          "description": "Nobody to greet: no name given, and none the caller gave when asked.",
+          "failureName": "NAMELESS"
+        }
+      ],
+      "procedures": [
+        {
+          "admission": "none",
+          "description": "Greets a name; given none, asks its caller's first, by AskName.",
+          "failures": [
+            "NAMELESS"
+          ],
+          "procedureId": 1,
+          "procedureKind": "request",
+          "procedureName": "sayHello",
+          "request": {
+            "encoding": "proto",
+            "message": "hello.v1.SayHelloRequest"
+          },
+          "result": {
+            "encoding": "proto",
+            "message": "hello.v1.SayHelloResponse"
+          }
+        },
+        {
+          "admission": {
+            "hook": "greeted"
+          },
+          "description": "Counts down from a number to 0, a Tick a step, for a caller its connection greeted.",
+          "failures": [],
+          "notification": {
+            "encoding": "proto",
+            "message": "hello.v1.Tick"
+          },
+          "procedureId": 2,
+          "procedureKind": "notifies",
+          "procedureName": "countDown",
+          "request": {
+            "encoding": "proto",
+            "message": "hello.v1.CountDownRequest"
+          },
+          "result": {
+            "encoding": "proto",
+            "message": "hello.v1.CountDownResponse"
+          }
+        },
+        {
+          "admission": "none",
+          "description": "Asks the client its name: a command the client answers.",
+          "failures": [],
+          "procedureId": 3,
+          "procedureKind": "command",
+          "procedureName": "askName",
+          "request": {
+            "encoding": "proto",
+            "message": "hello.v1.AskNameRequest"
+          },
+          "result": {
+            "encoding": "proto",
+            "message": "hello.v1.AskNameResponse"
+          }
+        },
+        {
+          "admission": "none",
+          "description": "Lists the names greeted, for an administrator's program. beadc.yaml leaves it out of every output, so the code of the three languages holds neither it nor its messages.",
+          "failures": [],
+          "procedureId": 4,
+          "procedureKind": "request",
+          "procedureName": "listGreeted",
+          "request": {
+            "encoding": "proto",
+            "message": "hello.v1.ListGreetedRequest"
+          },
+          "result": {
+            "encoding": "proto",
+            "message": "hello.v1.ListGreetedResponse"
+          }
+        }
+      ],
+      "proto": {
+        "file": "hello/v1/hello.proto",
+        "fullName": "hello.v1.HelloService"
+      },
+      "reserved": {
+        "failureCodes": [
+          {
+            "first": 2,
+            "last": 2
+          }
+        ],
+        "procedureIds": [],
+        "procedureNames": []
+      },
+      "serviceId": 1,
+      "serviceName": "Hello",
+      "serviceRevision": 3
+    }
+  ],
+  "specVersion": "0.25.0"
+}

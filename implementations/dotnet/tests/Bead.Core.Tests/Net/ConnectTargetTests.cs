@@ -18,7 +18,7 @@ public sealed class ConnectTargetTests
 
     // the rows of docs/support.md an entry's differs names this side under
     private const string IdnaRow = "A host's IDNA reading";
-    private const string PortRow = "A port outside 0 to 65,535, or not a whole number";
+    private const string PortRow = "A port outside 1 to 65,535, or not a whole number";
 
     // the words of every host's refusal (spec 13.4)
     private const string NoHost = "the host given is no host name a client dials";
@@ -48,7 +48,7 @@ public sealed class ConnectTargetTests
     // the words of a port's refusal, the port written as this side writes a number
     private static string PortWordsOf(int port)
     {
-        return FormattableString.Invariant($"a connect's port is a whole number from 0 to 65535, not {port}");
+        return FormattableString.Invariant($"a connect's port is a whole number from 1 to 65535, not {port}");
     }
 
     // that host and port are refused for the host, in its words, naming nothing of it and carrying
@@ -161,11 +161,11 @@ public sealed class ConnectTargetTests
         }
     }
 
-    // spec 15.15; a C# int holds no fraction, and a Rust u16 no port outside 0 to 65,535
+    // spec 15.15; a C# int holds no fraction, and a Rust u16 holds no out-of-range port but 0
     [Fact]
-    public void Refuses_a_port_outside_0_to_65_535_or_not_a_whole_number_in_the_ports_words()
+    public void Refuses_a_port_outside_1_to_65_535_or_not_a_whole_number_in_the_ports_words()
     {
-        foreach (var port in new[] { -1, 65_536, int.MinValue, int.MaxValue })
+        foreach (var port in new[] { -1, 0, 65_536, int.MinValue, int.MaxValue })
         {
             AssertPortRefused("localhost", port);
         }

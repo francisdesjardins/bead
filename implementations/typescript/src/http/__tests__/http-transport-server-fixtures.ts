@@ -1,6 +1,20 @@
 import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
+import {
+  type ClientHttp2Session,
+  type ClientHttp2Stream,
+  type ClientSessionOptions,
+  type ClientSessionRequestOptions,
+  connect as connectNodeHTTP2,
+  type Http2SecureServer,
+  type IncomingHttpHeaders,
+  type IncomingHttpStatusHeader,
+  type OutgoingHttpHeaders,
+  type SecureClientSessionOptions,
+  type ServerHttp2Stream,
+} from 'node:http2';
 import { connect as connectTcp, type Socket } from 'node:net';
+import type { TLSSocket } from 'node:tls';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect } from '@playwright/test';
 import {
@@ -19,9 +33,11 @@ import {
 import { routeExpectations } from '../server-fields';
 import type {
   IHTTPRequestLike,
+  IHTTPResponseLike,
   ITransportServerRefusal,
   TransportServerConnectionHandle,
 } from '../../transport/server-types';
+import type { Listened } from '../../runtime/listened';
 import { createFakeHTTPServer } from './fake-http-server';
 
 /**
@@ -29,7 +45,65 @@ import { createFakeHTTPServer } from './fake-http-server';
  * it answered and emitted.
  */
 
+interface IHTTP2ClientStreamEvents {
+  close: [];
+  continue: [];
+  data: [chunk: Buffer];
+  end: [];
+  error: [error: Error];
+  response: [
+    headers: IncomingHttpHeaders & IncomingHttpStatusHeader,
+    flags: number,
+    rawHeaders: string[],
+  ];
+}
+
+interface IHTTP2ClientSessionEvents {
+  close: [];
+  connect: [session: ClientHttp2Session, socket: Socket | TLSSocket];
+  error: [error: Error];
+  goaway: [errorCode: number, lastStreamID: number, opaqueData?: Buffer];
+}
+
+interface IHTTP2SecureServerEvents {
+  connection: [socket: Socket];
+  secureConnection: [socket: TLSSocket];
+  stream: [
+    stream: ServerHttp2Stream,
+    headers: IncomingHttpHeaders,
+    flags: number,
+    rawHeaders: string[],
+  ];
+}
+
+interface IExpectationEvents<Response> {
+  checkContinue: [request: IHTTPRequestLike, response: Response];
+  checkExpectation: [request: IHTTPRequestLike, response: Response];
+  request: [request: IHTTPRequestLike, response: Response];
+}
+
+export type ExpectedRequestEmitter<Response> = Listened<EventEmitter, IExpectationEvents<Response>>;
+export type HTTP2TestServer = Listened<Http2SecureServer, IHTTP2SecureServerEvents>;
+type HTTP2TestStream = Listened<ClientHttp2Stream, IHTTP2ClientStreamEvents>;
+export type HTTP2TestSession = Listened<
+  Omit<ClientHttp2Session, 'request'>,
+  IHTTP2ClientSessionEvents
+> & {
+  request(
+    headers?: OutgoingHttpHeaders | readonly string[],
+    options?: ClientSessionRequestOptions
+  ): HTTP2TestStream;
+};
+
 // helpers
+
+/** Node's HTTP/2 client, with its stream and session events available together. */
+export const connectHTTP2 = (
+  authority: string,
+  options?: ClientSessionOptions | SecureClientSessionOptions
+): HTTP2TestSession => {
+  return connectNodeHTTP2(authority, options) as HTTP2TestSession;
+};
 
 export const host = '127.0.0.1';
 
@@ -233,7 +307,7 @@ export const refusalOf = async (answered: Promise<Response>) => {
  * judges its `Expect` only then.
  */
 export const expectingListenerOf = (listener: HTTPRequestListener): HTTPRequestListener => {
-  const server = new EventEmitter();
+  const server: ExpectedRequestEmitter<IHTTPResponseLike> = new EventEmitter();
 
   server.on('request', listener);
   routeExpectations(server as unknown as IHTTPServerLike);
@@ -462,6 +536,32 @@ export const statusesOf = (text: string): string[] => {
   return [...text.matchAll(/HTTP\/1\.1 (\d{3}) /gu)].map(([, status]) => {
     return status ?? '';
   });
+};
+
+/**
+ * The statuses `read` holds once it holds `count`, or once none came for 5 s: a loaded machine
+ * answers thousands of pipelined requests at its own pace.
+ */
+export const answeredOn = async (
+  read: { readonly text: string },
+  count: number
+): Promise<string[]> => {
+  let statuses = statusesOf(read.text);
+  let cameAt = performance.now();
+
+  while (statuses.length < count && performance.now() - cameAt < 5_000) {
+    await sleep(20);
+
+    const now = statusesOf(read.text);
+
+    if (now.length > statuses.length) {
+      cameAt = performance.now();
+    }
+
+    statuses = now;
+  }
+
+  return statuses;
 };
 
 /** A raw socket on `port`, what it reads kept as text, and whether it closed. */

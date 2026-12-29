@@ -23,6 +23,7 @@ import type { IClock } from '../src/runtime/clock';
 /** The interop service's relay and credentials, as its file states them. */
 interface IInteropService {
   credentials: {
+    accessToken: { issuer: string };
     jwt: {
       audience: string;
       keySet: {
@@ -145,6 +146,46 @@ export const interopVerifierOf = (
   };
 };
 
+const ACCESS_TOKEN_HOLDING =
+  /^(?<sub>[a-z]{1,32})(?:\.after-(?<after>[1-9][0-9]{0,9}))?(?:\.exp-(?<exp>[1-9][0-9]{0,9}))?(?:\.aud-(?<aud>[a-z]{1,32}))?(?:\.sid-(?<sid>[a-z]{1,32}))?(?:\.role-(?<role>[a-z]{1,32}))?$/u;
+const ACCESS_TOKEN_FAILING = /^FAIL(?:\.after-(?<after>[1-9][0-9]{0,9}))?$/u;
+
+/** The interop service's verifier of access tokens, on `clock`, as `credentials.accessToken` words it. */
+export const interopAccessTokenVerifierOf = (
+  clock: IClock
+): ((token: string) => Promise<object | undefined>) => {
+  return (token) => {
+    const holding = ACCESS_TOKEN_HOLDING.exec(token)?.groups;
+    const failing = ACCESS_TOKEN_FAILING.exec(token)?.groups;
+    const after = Number(holding?.['after'] ?? failing?.['after'] ?? 0) || undefined;
+    const sub = holding?.['sub'];
+
+    if ((sub === undefined && !ACCESS_TOKEN_FAILING.test(token)) || (after ?? 0) > LONGEST_AFTER) {
+      return Promise.resolve(undefined);
+    }
+
+    return afterOn(clock, {
+      milliseconds: after,
+      value: () => {
+        if (sub === undefined) {
+          throw new Error('this verifier fails, on purpose');
+        }
+
+        const { aud, exp, role, sid } = holding ?? {};
+
+        return {
+          ...(aud === undefined ? {} : { aud }),
+          ...(role === undefined ? {} : { roles: [role] }),
+          ...(sid === undefined ? {} : { sid }),
+          exp: exp === undefined ? Math.floor(clock.Date.now() / 1_000) + 3_600 : Number(exp),
+          iss: INTEROP_SERVICE.credentials.accessToken.issuer,
+          sub,
+        };
+      },
+    });
+  };
+};
+
 /**
  * What the interop server resolves a request's credential with, on `clock`, as `credentials` in
  * its file says: its `JWT` keys, its audience and its key set, with the most calls that wait
@@ -159,15 +200,16 @@ export const interopCredentialsOf = (clock: IClock, limits?: RouterLimitsOptions
   const chunkBytes = limits?.chunkBytes ?? LIMIT_DEFAULTS.chunkBytes;
   const maximumEnvelopeBytes = limits?.maximumEnvelopeBytes ?? LIMIT_DEFAULTS.maximumEnvelopeBytes;
   const verify = interopVerifierOf(clock);
+  const verifyAccessToken = interopAccessTokenVerifierOf(clock);
   // the rotated issuer's asks, so far
   let rotatedAsks = 0;
 
   if (chunkBytes < JWT_LIMIT_BYTES || maximumEnvelopeBytes < JWT_LIMIT_BYTES) {
-    return { verify };
+    return { verify, verifyAccessToken };
   }
 
   return {
-    audience,
+    audiences: [audience],
     keySet: {
       ask: (issuer) => {
         const named = keySet.issuers.find((answering) => {
@@ -200,5 +242,6 @@ export const interopCredentialsOf = (clock: IClock, limits?: RouterLimitsOptions
     },
     keys,
     verify,
+    verifyAccessToken,
   };
 };

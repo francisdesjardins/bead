@@ -190,9 +190,6 @@ public sealed record ServerOptions
 /// <typeparam name="TData">What a session keeps.</typeparam>
 public sealed class Server<TData> : IBeadServer<TData>
 {
-    // the failure of a subscription its connection's session ends
-    private const string ConnectionSessionEnded = "its connection's session ended";
-
     private readonly Lock _gate = new();
     private readonly TimeSpan _connectionInactivityTimeout;
     private readonly TimeProvider _clock;
@@ -215,6 +212,9 @@ public sealed class Server<TData> : IBeadServer<TData>
 
     // what its dispose gives, kept for a later one; set, it marks the server disposed
     private Task? _disposed;
+
+    // whether its dispose let its sessions' events go
+    private volatile bool _isUnfollowed;
 
     /// <summary>
     /// A server over <paramref name="transport"/>, its layers built in order, all on its transport's
@@ -245,6 +245,8 @@ public sealed class Server<TData> : IBeadServer<TData>
             Clock = Clocks.Of((sessions.Clock, _clock), ("a server's session manager", "its server")),
 
             Report = ReportListener,
+            React = React,
+            Elsewhere = TellElsewhere,
         });
         RequireSession = new BeforeRequest(
             (request) =>
@@ -277,9 +279,7 @@ public sealed class Server<TData> : IBeadServer<TData>
         // before the router's own, in the order handlers run: a resolver that stores a session as
         // the router reads the envelope finds its connection open already
         transport.Connection += OnConnection;
-        transport.Message += OnMessage;
         transport.Listen += OnListen;
-        transport.Close += OnClose;
 
         // limits that do not hold together refuse the router: the server lets go of its transport
         try
@@ -297,6 +297,8 @@ public sealed class Server<TData> : IBeadServer<TData>
                     ResolverScheduler = options?.ResolverScheduler,
                     Scheduler = options?.Scheduler,
                     SessionTokenOf = Sessions.SessionTokenOf,
+                    IsHanded = true,
+                    EventsToldOf = Sessions.ShortOf,
                     ConnectionSessionOf = (connectionHandle) =>
                     {
                         return Sessions.Get(connectionHandle) is { } session ? new CallSession { Data = session.Data } : null;
@@ -305,7 +307,7 @@ public sealed class Server<TData> : IBeadServer<TData>
                     {
                         // in the turn it came: its token read at once with its data, so a session
                         // drawn anew meanwhile never lends its data to another's token
-                        var session = Sessions.Get(request.ConnectionHandle);
+                        var session = SessionOf(request.ConnectionHandle);
 
                         return ValueTask.FromResult(CallSession.ConnectionSessionOf(
                             request.Header.Credential,
@@ -317,9 +319,7 @@ public sealed class Server<TData> : IBeadServer<TData>
         catch
         {
             transport.Connection -= OnConnection;
-            transport.Message -= OnMessage;
             transport.Listen -= OnListen;
-            transport.Close -= OnClose;
             Sessions.Dispose();
 
             throw;
@@ -332,11 +332,11 @@ public sealed class Server<TData> : IBeadServer<TData>
                 CloseConnection = Close,
                 Defaults = new RequestDefaults { CloseOnTimeout = options?.CloseOnCommandTimeout },
             });
-        Sessions.Created += OnSessionCreated;
-        Sessions.Updated += OnSessionStored;
-        Sessions.Deleted += OnSessionDeleted;
-        Sessions.ConnectionInactivityTimeoutReached += OnConnectionInactive;
-        Sessions.SessionInactivityTimeoutReached += OnSessionInactive;
+        Sessions.HasAuthenticated = Router.HasAuthenticated;
+
+        // ! once its router is there: it hands it each message and each close
+        transport.Message += OnMessage;
+        transport.Close += OnClose;
     }
 
     /// <summary>Its transport.</summary>
@@ -436,7 +436,9 @@ public sealed class Server<TData> : IBeadServer<TData>
     /// transport, or stops it where it has no dispose. A step that fails keeps no other from its end,
     /// and the first failure is what it gives. Where its router was disposed before it, that is what
     /// the router's dispose threw. A later dispose settles with the first and gives its outcome. A
-    /// transport that waits for it while a listener is taken off waits on itself.
+    /// transport that waits for it while a listener is taken off waits on itself. A session's event
+    /// that waits behind a listener another thread runs is told once that listener returns, after this
+    /// dispose too.
     /// </summary>
     public ValueTask DisposeAsync()
     {
@@ -515,13 +517,67 @@ public sealed class Server<TData> : IBeadServer<TData>
 
     private Task UnfollowSessions()
     {
-        Sessions.Created -= OnSessionCreated;
-        Sessions.Updated -= OnSessionStored;
-        Sessions.Deleted -= OnSessionDeleted;
-        Sessions.ConnectionInactivityTimeoutReached -= OnConnectionInactive;
-        Sessions.SessionInactivityTimeoutReached -= OnSessionInactive;
+        _isUnfollowed = true;
 
         return Task.CompletedTask;
+    }
+
+    // the session a call runs in: the one its message came in, whatever ended it since, a listener of
+    // its activity say; a message that came in none reads what its turn finds
+    private Session<TData>? SessionOf(string connectionHandle)
+    {
+        if (Router.Taking.Session is Session<TData> session)
+        {
+            return session;
+        }
+
+        var (found, life) = Sessions.Held(connectionHandle);
+
+        Router.Taking = Router.Taking with { Session = found, Life = life };
+
+        return found;
+    }
+
+    // what it does of its sessions' events, as each happens, ahead of every listener of it
+    private void React(SessionEvent raised, string connectionHandle)
+    {
+        if (_isUnfollowed)
+        {
+            return;
+        }
+
+        switch (raised)
+        {
+            case SessionEvent.Created:
+                OnSessionCreated(connectionHandle);
+
+                break;
+            case SessionEvent.Updated:
+                OnSessionStored(connectionHandle);
+
+                break;
+            case SessionEvent.Deleted:
+                OnSessionDeleted(connectionHandle);
+
+                break;
+            case SessionEvent.ConnectionInactivityTimeoutReached:
+                OnConnectionInactive(connectionHandle);
+
+                break;
+            // a session unused too long ends; its connection stays, to open another
+            case SessionEvent.SessionInactivityTimeoutReached:
+                Sessions.Delete(connectionHandle);
+
+                break;
+            default:
+                break;
+        }
+    }
+
+    // the rest of a connection's events, on the pool; the router is not idle until they are told
+    private void TellElsewhere(Action tell)
+    {
+        Router.Cover(Task.Run(tell));
     }
 
     private Task ForgetAll()
@@ -595,7 +651,11 @@ public sealed class Server<TData> : IBeadServer<TData>
         }
 
         StopWaiting(connectionHandle);
-        Sessions.Delete(connectionHandle);
+
+        if (Sessions.Get(connectionHandle) is not null)
+        {
+            Sessions.Delete(connectionHandle);
+        }
     }
 
     // a close that fails is the router's to report; one the transport no longer holds tells no
@@ -641,7 +701,9 @@ public sealed class Server<TData> : IBeadServer<TData>
     {
         lock (_gate)
         {
-            if (_disposed is not null)
+            // ! a turn may have stored a session since this thread found none: its timers bound the
+            // connection, and nothing would stop one armed here
+            if (_disposed is not null || Sessions.Get(connectionHandle) is not null)
             {
                 return;
             }
@@ -757,17 +819,21 @@ public sealed class Server<TData> : IBeadServer<TData>
             _connections.Add(connectionHandle);
         }
 
+        Heard heard = default;
         var isTouched = true;
 
         // a refusal leaves the session's timers as they were, to bound it: the connection stays
         try
         {
-            isTouched = Sessions.Touch(connectionHandle);
+            heard = Sessions.Activity(connectionHandle);
+            isTouched = heard.Session is not null;
         }
         catch (Exception reason)
         {
             Router.Report(reason, connectionHandle);
         }
+
+        Take(message, (connectionHandle, heard));
 
         if (!isTouched)
         {
@@ -781,6 +847,39 @@ public sealed class Server<TData> : IBeadServer<TData>
             if (_listens.ContainsKey(connectionHandle))
             {
                 HoldSession(connectionHandle);
+            }
+        }
+    }
+
+    // * the message's turn first, then its session's event, told on this thread, the transport's: what
+    // a listener calls goes behind what that turn sends, and ahead of what it defers, held until this
+    // thread comes back. A listener that another thread runs holds nothing here
+    private void Take(TransportMessage message, (string ConnectionHandle, Heard Heard) taken)
+    {
+        var (connectionHandle, heard) = taken;
+
+        if (heard.Telling is not { } telling)
+        {
+            Router.Hear(message, (connectionHandle, heard));
+
+            return;
+        }
+
+        var held = new Held();
+
+        try
+        {
+            Router.Hear(message, (connectionHandle, heard with { Held = held }));
+        }
+        finally
+        {
+            try
+            {
+                Sessions.Tell(telling);
+            }
+            finally
+            {
+                held.Release();
             }
         }
     }
@@ -823,39 +922,47 @@ public sealed class Server<TData> : IBeadServer<TData>
 
     private void OnClose(bool wasClean, string connectionHandle)
     {
+        // its router first: a call that a listener of the session's end makes fails unsent
+        Router.HearClose(connectionHandle);
         ForgetConnection(connectionHandle);
     }
 
     // a session stored once its connection was gone would outlive it; the session's own timers take
     // over from the idle one
-    private void OnSessionCreated(Session<TData> session)
+    private void OnSessionCreated(string connectionHandle)
     {
         bool isConnected;
 
         lock (_gate)
         {
-            isConnected = _connections.Contains(session.ConnectionHandle);
+            isConnected = _connections.Contains(connectionHandle);
+
+            // ! another thread may have ended the session since it was stored, and told its end first:
+            // the server's own timer, which that end armed, is then all that bounds the connection
+            if (isConnected && Sessions.Get(connectionHandle) is not null)
+            {
+                StopWaiting(connectionHandle);
+            }
         }
 
         if (!isConnected)
         {
-            Sessions.Delete(session.ConnectionHandle);
+            Sessions.Delete(connectionHandle);
 
             return;
         }
 
-        StopWaiting(session.ConnectionHandle);
-        OnSessionStored(session);
+        OnSessionStored(connectionHandle);
     }
 
     // a session stored anew restarts its connection timer, which a listen held keeps stopped
-    private void OnSessionStored(Session<TData> session)
+    private void OnSessionStored(string connectionHandle)
     {
         lock (_gate)
         {
-            if (_listens.ContainsKey(session.ConnectionHandle))
+            if (_listens.ContainsKey(connectionHandle))
             {
-                HoldSession(session.ConnectionHandle);
+                HoldSession(connectionHandle);
             }
         }
     }
@@ -864,13 +971,13 @@ public sealed class Server<TData> : IBeadServer<TData>
     // SESSION_REQUIRED — and leaves the connection the server's own timeout, counted from the end;
     // the drop goes to the router at once, ahead of the answer of the procedure that ended the
     // session
-    private void OnSessionDeleted(Session<TData> session)
+    private void OnSessionDeleted(string connectionHandle)
     {
         bool isConnected;
 
         lock (_gate)
         {
-            isConnected = _connections.Contains(session.ConnectionHandle);
+            isConnected = _connections.Contains(connectionHandle);
         }
 
         if (!isConnected)
@@ -878,30 +985,24 @@ public sealed class Server<TData> : IBeadServer<TData>
             return;
         }
 
-        _ = Router.DropSubscriptions(session.ConnectionHandle, Failure.OfProtocol(ProtocolCode.SessionRequired, ConnectionSessionEnded));
-        Wait(session.ConnectionHandle);
+        _ = Router.DropSubscriptions(connectionHandle, Failure.OfProtocol(ProtocolCode.SessionRequired, RouterServer.ConnectionSessionEnded));
+        Wait(connectionHandle);
     }
 
     // a connection silent too long is gone: closing it ends its session too. ! One whose listen is
     // held is not silent, whatever armed its timer meanwhile — the listen's end arms it afresh
-    private void OnConnectionInactive(Session<TData> session)
+    private void OnConnectionInactive(string connectionHandle)
     {
         bool isListening;
 
         lock (_gate)
         {
-            isListening = _listens.ContainsKey(session.ConnectionHandle);
+            isListening = _listens.ContainsKey(connectionHandle);
         }
 
         if (!isListening)
         {
-            Close(session.ConnectionHandle);
+            Close(connectionHandle);
         }
-    }
-
-    // a session unused too long ends; its connection stays, to open another
-    private void OnSessionInactive(Session<TData> session)
-    {
-        Sessions.Delete(session.ConnectionHandle);
     }
 }

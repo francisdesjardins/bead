@@ -14,7 +14,14 @@ import { cutOf, type ISides } from '../../../model/selection.ts';
 import { documentOf } from '../../../openapi/document.ts';
 import { beadcVersion } from '../../../version.ts';
 import { SUBSETS_GOLDEN, subsetsOf } from '../../__tests__/subsets.ts';
-import { keywordWiredOf, WIRING_GOLDEN, wiredOf, wiringSidesOf } from '../../__tests__/wired.ts';
+import {
+  keywordWiredOf,
+  MEETING_GOLDEN,
+  meetingWiredOf,
+  WIRING_GOLDEN,
+  wiredOf,
+  wiringSidesOf,
+} from '../../__tests__/wired.ts';
 import { type IGeneratedFile, type ITargetInput, Messages } from '../../target.ts';
 import {
   buffaPin,
@@ -174,6 +181,9 @@ const keywords = (): IBlueprint => {
     { op: 'replace', path: '/services/0/procedures/0/procedureName', value: 'type' },
     { op: 'replace', path: '/services/0/procedures/1/procedureName', value: 'self' },
     { op: 'replace', path: '/services/0/procedures/2/procedureName', value: 'getHTTPStatus2' },
+    // the names of the functions its type holds beside its procedures'
+    { op: 'replace', path: '/services/0/procedures/3/procedureName', value: 'get' },
+    { op: 'replace', path: '/services/0/procedures/5/procedureName', value: 'made' },
     { op: 'replace', path: '/services/0/procedures/4/admission', value: { hook: 'match' } },
   ]) as IBlueprint;
 };
@@ -384,8 +394,40 @@ test("writes spec/transcoding.proto's output with a gateway as its goldens byte 
 
 test('writes keyword and collision services with wiring as their compiled goldens', () => {
   const input = keywordWiredOf();
-  const written = rustTarget.generate(input, DEFAULTS);
+  const cut = cutOf(input.blueprint, {
+    server: { transports: [{ key: 'self', kind: 'websocket' }] },
+    client: { transports: [{ key: 'self', kind: 'websocket' }] },
+    wiring: true,
+  });
+  const written = rustTarget.generate({ ...input, cut }, DEFAULTS);
+  const wiring = contentOf(written, 'bead_wiring.rs');
+
+  expect(wiring).toContain('let self_transport =');
+  expect(wiring).toContain('let self_client =');
+  expect(wiring).toContain('transports.client.self_.client');
+  expect(wiring).not.toContain('self__');
   holdGolden({ folder: 'keyword-wiring/', written, specVersion: input.blueprint.specVersion });
+});
+
+test('writes services and keys that spell a name of its own with wiring as their compiled goldens', () => {
+  const input = meetingWiredOf(['Audit', 'MainAudit'], {
+    server: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+    client: {
+      transports: [
+        { key: 'main', kind: 'websocket' },
+        { key: 'mqtt', kind: 'mqtt' },
+        { key: 'mqttTransport', kind: 'mqtt' },
+      ],
+    },
+  });
+  const written = rustTarget.generate(input, DEFAULTS);
+  const wiring = contentOf(written, 'bead_wiring.rs');
+
+  holdGolden({ folder: MEETING_GOLDEN, written, specVersion: input.blueprint.specVersion });
+
+  expect(wiring).toContain('main_audit: main_audit_service,');
+  expect(wiring).toContain('audit: main_audit_service_,');
+  expect(wiring).toContain('client: mqtt_transport_client_,');
 });
 
 test("writes the wired output of the wiring's blueprint as its goldens byte for byte: Wiring over every kind it wires and a gateway, the procedures each takes and the service's records", () => {
@@ -402,9 +444,9 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
 
   holdGolden({ folder: WIRING_GOLDEN, written, specVersion: input.blueprint.specVersion });
 
-  // * the wiring and the service's file name the runtime's contract 12
+  // * the wiring names the runtime's contract 14, the service's file its 12
   expect(contentOf(written, 'bead_wiring.rs')).toContain(
-    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;'
+    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_14;'
   );
   expect(contentOf(written, 'mod.rs')).toContain('pub mod bead_wiring {');
   expect(contentOf(written, 'services/__buffa.rs')).toContain(
@@ -441,7 +483,7 @@ test('the wiring sets its own members over what a shaping function gives', () =>
     'mqtt_broker_shaped.names = mqtt_broker_options.names;',
     'mqtt_broker_shaped.procedures = None;',
     'mqtt_broker_shaped.procedures_by_name = mqtt_broker_options.procedures_by_name;',
-    'let mqtt_broker_transport = mqtt_server_participant.server(&mqtt_broker_shaped)?;',
+    'let mqtt_transport_for_broker = mqtt_server_participant.server(&mqtt_broker_shaped)?;',
   ]);
 
   // * the gateway: its transport, its routes, its document and its problem types assigned again
@@ -453,6 +495,31 @@ test('the wiring sets its own members over what a shaping function gives', () =>
     'gateway_shaped.problem_types = gateway_options.problem_types;',
     'let gateway = ::bead::HttpGateway::new(&gateway_shaped)?;',
   ]);
+});
+
+test('names socket addresses apart from the options and gateway address in the wiring start', () => {
+  const { input, http } = wiredOf(rustTarget.wiring);
+  const cut = cutOf(input.blueprint, {
+    server: {
+      transports: [
+        { key: 'options', kind: 'websocket' },
+        { key: 'gatewayAt', kind: 'http' },
+      ],
+    },
+    client: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+    gateway: {},
+    wiring: true,
+  });
+  const wiring = contentOf(
+    rustTarget.generate({ ...input, cut }, { ...DEFAULTS, http }),
+    'bead_wiring.rs'
+  );
+
+  expect(wiring).toContain('let address_of_options = self');
+  expect(wiring).toContain('let address_of_gateway_at = self');
+  expect(wiring).toContain(
+    'WiringServerAddresses { options: address_of_options, gateway_at: address_of_gateway_at }, gateway: gateway_at'
+  );
 });
 
 test("the wiring's stop gives the first error of each client's dispose, the gateway's stop and the server's, a part alone its value", () => {
@@ -497,7 +564,7 @@ test("the wiring's stop gives the first error of each client's dispose, the gate
 
   expect(record).not.toContain('pub server:');
   expect(record).not.toContain('ServerOptions');
-  expect(record).toContain('Self { services, transports }');
+  expect(record).toContain('Self { report: None, services, transports }');
 
   // * a broker kind's client: its client's dispose disposes its transport, its participant after
   expect(stopOf({ client: { transports: [{ key: 'mqtt', kind: 'mqtt' }] }, wiring: true })).toEqual(
@@ -1210,4 +1277,34 @@ test("an output whose bindings name Google's well-known types alone mounts no me
       '::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>'
     );
   }
+});
+
+test('names the contract 13 where a procedure it writes holds an admission of several rules, and 11 otherwise, though its blueprint requires the feature', () => {
+  const serviceFileOf = (files: readonly IGeneratedFile[]): string => {
+    const file = files.find((each) => {
+      return each.content.includes('GENERATED_CODE_SUPPORTS_VERSION_');
+    });
+
+    return file?.content ?? '';
+  };
+  const blueprint = interop();
+  const files = rustTarget.generate(interopInput(blueprint), DEFAULTS);
+  const whole = serviceFileOf(files);
+
+  expect(whole).toContain('GENERATED_CODE_SUPPORTS_VERSION_13');
+  expect(whole).toContain(
+    '::bead::AdmissionRule::AllOf(&[::bead::ListedAdmissionRule::Session, ::bead::ListedAdmissionRule::Hook("known"), ::bead::ListedAdmissionRule::Hook("writer")])'
+  );
+  expect(whole.replaceAll(/\n\s*(?:\/\/\/|\*) /gu, ' ')).toContain(
+    'a call in a session, then one its hook `known` admits, then one its hook `writer` admits.'
+  );
+
+  // * the cut keeps `requires` whole, so the number is read off what it writes
+  const cut = cutOf(blueprint, { client: { procedures: [{ include: ['Interop/echo'] }] } });
+
+  expect(cut.blueprint.requires).toEqual(['admission-all-of']);
+
+  const echoAlone = rustTarget.generate({ ...interopInput(blueprint), cut }, DEFAULTS);
+
+  expect(serviceFileOf(echoAlone)).toContain('GENERATED_CODE_SUPPORTS_VERSION_12');
 });

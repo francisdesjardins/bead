@@ -1,15 +1,19 @@
 import { EventEmitter } from 'node:events';
 import { expect, test } from '@playwright/test';
+import type { Listened } from '../../runtime/listened';
 import { GenericError, ProgrammerError } from '../errors';
+import { LONGEST_TIMER } from '../../runtime/clock';
 import { createTestClock, delaysOn, hasRef } from './fixtures';
 import {
   answerBeforeClose,
   assertCount,
   boundHandshakeOf,
   boundHeadOf,
+  boundKeptOf,
   boundSessionOf,
   createSendPace,
   droppedOf,
+  followAnswerOf,
   HEADERS_TIMEOUT,
   lateOf,
   lingerOn,
@@ -19,11 +23,17 @@ import {
   type SendQueue,
 } from '../server-bounds';
 
+interface ILingeringSocketEvents {
+  close: [];
+  end: [];
+  finish: [];
+}
+
 // helpers
 
 /** A socket as Node's closes one once its answer is written: its destroy armed on its `finish`. */
 const createLingeringSocket = () => {
-  const emitter = new EventEmitter();
+  const emitter: Listened<EventEmitter, ILingeringSocketEvents> = new EventEmitter();
   const socket = Object.assign(emitter, {
     destroyed: 0,
     destroy: () => {
@@ -53,6 +63,61 @@ const createBoundSession = () => {
   });
 
   return session;
+};
+
+/** Node's HTTP server as its bounds are set: its times at their defaults. */
+const createBoundServer = () => {
+  return Object.assign(new EventEmitter(), {
+    headersTimeout: 60_000,
+    keepAliveTimeout: 5_000,
+    keepAliveTimeoutBuffer: 1_000,
+  });
+};
+
+/** A socket of Node's HTTP server: what it read and wrote, and its time, 0 while it has none. */
+const createKeptSocket = () => {
+  const socket = Object.assign(new EventEmitter(), {
+    bytesRead: 100,
+    bytesWritten: 0,
+    destroy: () => {
+      socket.destroys += 1;
+    },
+    destroys: 0,
+    timeout: 0,
+  });
+
+  return socket;
+};
+
+type BoundServer = ReturnType<typeof createBoundServer>;
+type KeptSocket = ReturnType<typeof createKeptSocket>;
+
+/** A request whole on `socket`, handed to `server`'s listeners. */
+const requestedOn = (server: BoundServer, socket: KeptSocket) => {
+  const request = Object.assign(new EventEmitter(), { httpVersionMajor: 1, socket });
+  const response = new EventEmitter();
+
+  server.emit('request', request, response);
+  request.emit('end');
+
+  return { response };
+};
+
+/** A request answered on `socket`, `behind` bytes read past it meanwhile, its time set as Node's. */
+const answeredOn = (
+  server: BoundServer,
+  socket: KeptSocket,
+  {
+    behind = 0,
+    timeout = server.keepAliveTimeout + server.keepAliveTimeoutBuffer,
+  }: { behind?: number; timeout?: number } = {}
+): void => {
+  const { response } = requestedOn(server, socket);
+
+  socket.bytesRead += behind;
+  socket.bytesWritten += 200;
+  socket.timeout = timeout;
+  response.emit('close');
 };
 
 /** A raw socket a TLS server hands its `connection`, from `127.0.0.1` and `remotePort`. */
@@ -353,9 +418,9 @@ test.describe('boundHeadOf', () => {
     const secure = { connectionsCheckingInterval: 30_000, headersTimeout: 60_000 };
     const http2 = {};
 
-    boundHeadOf(http1, 1_234);
-    boundHeadOf(secure, 1_234);
-    boundHeadOf(http2, 1_234);
+    boundHeadOf(http1, { headersTimeout: 1_234 });
+    boundHeadOf(secure, { headersTimeout: 1_234 });
+    boundHeadOf(http2, { headersTimeout: 1_234 });
 
     expect([http1, secure, http2]).toEqual([
       {
@@ -373,6 +438,232 @@ test.describe('boundHeadOf', () => {
       {},
     ]);
   });
+
+  test("refuses a server whose keepAliveTimeout is neither Node's default nor the one that holds, and leaves it as it was", () => {
+    const given = { headersTimeout: 60_000, keepAliveTimeout: 65_000 };
+
+    expect(() => {
+      boundHeadOf(given, { headersTimeout: 30_000 });
+    }).toThrow(
+      new ProgrammerError(
+        'the server createServer built has a keepAliveTimeout of 65000, where 30000 holds: give it as the option keepAliveTimeout'
+      )
+    );
+    expect(given).toEqual({ headersTimeout: 60_000, keepAliveTimeout: 65_000 });
+
+    boundHeadOf(given, { headersTimeout: 30_000, keepAliveTimeout: 65_000 });
+
+    expect([given.headersTimeout, given.keepAliveTimeout]).toEqual([30_000, 65_000]);
+  });
+});
+
+test.describe('boundKeptOf', () => {
+  test('ends a kept socket a second past keepAliveTimeout, one that read something past its request a second past headersTimeout more, and none whose next head came whole or that answered one untold', async () => {
+    const platform = createTestClock();
+    const server = createBoundServer();
+    const options = { headersTimeout: 5_000, keepAliveTimeout: 2_000, platform };
+
+    boundHeadOf(server, options);
+    boundKeptOf(server, options);
+
+    // Node's own time past a head's 408, its hint the bound's
+    expect([server.keepAliveTimeout, server.keepAliveTimeoutBuffer]).toEqual([2_000, 7_000]);
+
+    const [silent, begun, whole, untold, behind, busy] = [
+      createKeptSocket(),
+      createKeptSocket(),
+      createKeptSocket(),
+      createKeptSocket(),
+      createKeptSocket(),
+      createKeptSocket(),
+    ];
+
+    for (const socket of [silent, begun, whole, untold]) {
+      answeredOn(server, socket);
+    }
+
+    // a byte read while its answer was under way is another head's
+    answeredOn(server, behind, { behind: 1 });
+    // * an application's own `server.timeout` is no kept socket's
+    answeredOn(server, busy, { timeout: 120_000 });
+
+    expect(
+      platform.armed.map(({ handle }) => {
+        return hasRef(handle);
+      })
+    ).toEqual([false, false, false, false, false]);
+
+    begun.bytesRead += 1;
+    whole.timeout = 0;
+    untold.bytesRead += 40;
+    untold.bytesWritten += 40;
+    const destroysOf = () => {
+      return [silent, begun, whole, untold, behind, busy].map(({ destroys }) => {
+        return destroys;
+      });
+    };
+
+    await platform.tickAsync(2_999);
+    expect(destroysOf()).toEqual([0, 0, 0, 0, 0, 0]);
+    await platform.tickAsync(1);
+    expect(destroysOf()).toEqual([1, 0, 0, 0, 0, 0]);
+    await platform.tickAsync(5_999);
+    expect(destroysOf()).toEqual([1, 0, 0, 0, 0, 0]);
+    await platform.tickAsync(1);
+    expect(destroysOf()).toEqual([1, 1, 0, 0, 1, 0]);
+  });
+
+  test("times a socket answered before its request's body is whole from that body's end, and not again once a later request was told", async () => {
+    const platform = createTestClock();
+    const server = createBoundServer();
+    const options = { headersTimeout: 5_000, keepAliveTimeout: 2_000, platform };
+
+    boundHeadOf(server, options);
+    boundKeptOf(server, options);
+
+    const [reading, later] = [createKeptSocket(), createKeptSocket()];
+    const requests = [reading, later].map((socket) => {
+      const request = Object.assign(new EventEmitter(), {
+        complete: false,
+        httpVersionMajor: 1,
+        socket,
+      });
+      const response = new EventEmitter();
+
+      server.emit('request', request, response);
+      socket.timeout = server.keepAliveTimeout + server.keepAliveTimeoutBuffer;
+      response.emit('close');
+
+      return request;
+    });
+
+    // its body still comes: nothing times it but Node, whose parser is asked each half second
+    expect(delaysOn(platform)).toEqual([500, 500]);
+
+    for (const request of requests) {
+      request.complete = true;
+      request.socket.bytesRead += 1_000;
+    }
+
+    requests[0]?.emit('end');
+    expect(delaysOn(platform)).toEqual([500, 3_000]);
+
+    // a request behind it answered before the application read the end of that body
+    answeredOn(server, later);
+    await platform.tickAsync(1_000);
+    requests[1]?.emit('end');
+    expect(delaysOn(platform)).toEqual([3_000, 3_000]);
+    await platform.tickAsync(1_999);
+    expect([reading.destroys, later.destroys]).toEqual([0, 0]);
+    await platform.tickAsync(1);
+    expect([reading.destroys, later.destroys]).toEqual([1, 1]);
+  });
+
+  test('times a socket answered early whose route reads no end of its body by the longer of its two times once that body is whole, and asks nothing of one that closed', async () => {
+    const platform = createTestClock();
+    const server = createBoundServer();
+    const options = { headersTimeout: 5_000, keepAliveTimeout: 2_000, platform };
+
+    boundHeadOf(server, options);
+    boundKeptOf(server, options);
+
+    const [abandoned, closed] = [createKeptSocket(), createKeptSocket()];
+
+    // its close was listened to as its first request came, ahead of its later answers'
+    answeredOn(server, closed);
+
+    const [request, cut] = [abandoned, closed].map((socket) => {
+      return {
+        request: Object.assign(new EventEmitter(), {
+          complete: false,
+          httpVersionMajor: 1,
+          socket,
+        }),
+        response: new EventEmitter(),
+      };
+    });
+
+    server.emit('request', request?.request, request?.response);
+    server.emit('request', cut?.request, cut?.response);
+    abandoned.timeout = server.keepAliveTimeout + server.keepAliveTimeoutBuffer;
+    request?.response.emit('close');
+    closed.emit('close');
+    cut?.response.emit('close');
+    expect(delaysOn(platform)).toEqual([500]);
+
+    await platform.tickAsync(500);
+    expect(delaysOn(platform)).toEqual([500]);
+    Object.assign(request?.request ?? {}, { complete: true });
+    // the body's last bytes, and a head's first ones maybe, which has 5 s then
+    abandoned.bytesRead += 1_000;
+    await platform.tickAsync(500);
+    expect(delaysOn(platform)).toEqual([6_000]);
+    // its end read later times nothing again
+    request?.request.emit('end');
+    expect(delaysOn(platform)).toEqual([6_000]);
+    await platform.tickAsync(5_999);
+    expect(abandoned.destroys).toBe(0);
+    await platform.tickAsync(1);
+    expect(abandoned.destroys).toBe(1);
+  });
+
+  test("follows an answer its server's request event does not tell, one told twice once, and none on a server it does not bind", async () => {
+    const platform = createTestClock();
+    const server = createBoundServer();
+    const options = { headersTimeout: 5_000, keepAliveTimeout: 2_000, platform };
+
+    boundHeadOf(server, options);
+    boundKeptOf(server, options);
+
+    const socket = createKeptSocket();
+    const answer = {
+      request: Object.assign(new EventEmitter(), { complete: true, httpVersionMajor: 1, socket }),
+      response: new EventEmitter(),
+    };
+
+    followAnswerOf(new EventEmitter(), answer);
+    expect(answer.response.listenerCount('close')).toBe(0);
+
+    followAnswerOf(server, answer);
+    expect(answer.response.listenerCount('close')).toBe(1);
+    // * a listener of the application's own may hand its request on
+    server.emit('request', answer.request, answer.response);
+    expect(answer.response.listenerCount('close')).toBe(1);
+
+    socket.timeout = server.keepAliveTimeout + server.keepAliveTimeoutBuffer;
+    answer.response.emit('close');
+    await platform.tickAsync(3_000);
+    expect(socket.destroys).toBe(1);
+  });
+
+  test('takes its time off at the next request and at the close, and holds the longest times to the longest timer', () => {
+    const platform = createTestClock();
+    const server = createBoundServer();
+    const longest = { headersTimeout: LONGEST_TIMER, keepAliveTimeout: LONGEST_TIMER, platform };
+    const http2: EventEmitter & { headersTimeout?: number } = new EventEmitter();
+    const socket = createKeptSocket();
+
+    boundHeadOf(server, longest);
+    boundKeptOf(server, longest);
+    // a server with no such times is left as it is
+    boundKeptOf(http2, longest);
+
+    expect(http2.listenerCount('request')).toBe(0);
+    expect(server.keepAliveTimeout + server.keepAliveTimeoutBuffer).toBe(LONGEST_TIMER);
+
+    answeredOn(server, socket);
+    expect(delaysOn(platform)).toEqual([LONGEST_TIMER]);
+
+    const { response } = requestedOn(server, socket);
+
+    expect(delaysOn(platform)).toEqual([]);
+
+    socket.timeout = server.keepAliveTimeout + server.keepAliveTimeoutBuffer;
+    response.emit('close');
+    expect(delaysOn(platform)).toHaveLength(1);
+    socket.emit('close');
+    expect(delaysOn(platform)).toEqual([]);
+  });
 });
 
 test.describe('boundSessionOf', () => {
@@ -381,7 +672,7 @@ test.describe('boundSessionOf', () => {
     const session = createBoundSession();
     const [first, second] = [new EventEmitter(), new EventEmitter()];
 
-    boundSessionOf(session, { headersTimeout: 1_000, platform });
+    boundSessionOf(session, { keepAliveTimeout: 1_000, platform });
 
     // armed at the call, keeping no process alive
     expect(
@@ -433,7 +724,7 @@ test.describe('boundSessionOf', () => {
     const closed = createBoundSession();
 
     for (const session of [lingering, closing, closed]) {
-      boundSessionOf(session, { headersTimeout: 1_000, platform });
+      boundSessionOf(session, { keepAliveTimeout: 1_000, platform });
     }
 
     // one ended before its time: nothing of it fires
@@ -462,10 +753,11 @@ test.describe('boundSessionOf', () => {
 });
 
 test.describe('boundHandshakeOf', () => {
-  test('destroys a socket whose TLS handshake has not ended within headers timeout, nothing written, keeps one whose handshake ended or that closed, and leaves a server not under TLS as it is', async () => {
+  test('destroys a socket whose TLS handshake has not ended within headers timeout, nothing written, keeps one whose handshake ended or that closed, and holds none on a server not under TLS, whose sessions find their sockets', async () => {
     const platform = createTestClock();
     const secure = Object.assign(new EventEmitter(), { setSecureContext: () => {} });
     const clear = new EventEmitter();
+    const over2 = Object.assign(new EventEmitter(), { updateSettings: () => {} });
     const [silent, shaken, gone] = [1, 2, 3].map((remotePort) => {
       return createPeerSocket(remotePort);
     }) as [PeerSocket, PeerSocket, PeerSocket];
@@ -474,6 +766,15 @@ test.describe('boundHandshakeOf', () => {
     boundHandshakeOf(clear, { headersTimeout: 1_000, platform });
 
     expect(clear.eventNames()).toEqual([]);
+
+    // * HTTP/2 in clear: no handshake to time, and a session finds its socket all the same
+    const openedOf = boundHandshakeOf(over2, { headersTimeout: 1_000, platform });
+    const opened = createPeerSocket(5);
+
+    over2.emit('connection', opened);
+    expect([openedOf('127.0.0.1|5||'), delaysOn(platform)]).toEqual([opened, []]);
+    opened.emit('close');
+    expect(openedOf('127.0.0.1|5||')).toBeUndefined();
 
     for (const socket of [silent, shaken, gone]) {
       secure.emit('connection', socket);
@@ -566,7 +867,7 @@ test.describe('answerBeforeClose', () => {
   // RFC 9112 §9.6
   test("lets the answer under way end behind a request that asked its connection closed, and answers every other refusal of its parser's as Node does", () => {
     const http1 = Object.assign(new EventEmitter(), { headersTimeout: 1_000 });
-    const http2 = new EventEmitter();
+    const http2: EventEmitter & { headersTimeout?: number } = new EventEmitter();
     const socketOf = (answer: { _headerSent: boolean } | null) => {
       const socket = {
         _httpMessage: answer,

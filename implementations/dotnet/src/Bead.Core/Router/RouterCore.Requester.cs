@@ -14,6 +14,10 @@ internal sealed partial class RouterCore
         // runs an action on the core's scheduler, after what came before it
         void Post(Action action);
 
+        // follows the token of a call to a connection, beside its close and the core's dispose; none for
+        // one that never ends
+        CallSignals.CallSignal? Follow(string connectionHandle, CancellationToken token);
+
         // whether the side holds a call id beyond what the core waits on: none is drawn
         bool IsCallIdInUse(uint callId, string connectionHandle);
 
@@ -61,6 +65,12 @@ internal sealed partial class RouterCore
         private readonly ReceivingTransfers _receivings;
         private readonly SendingTransfers _sendings;
         private readonly PendingCalls _pendingCalls;
+
+        private static readonly TimeSpan ShortestTimeout = TimeSpan.FromMilliseconds(1);
+
+        // the calls that wait for their connection to authenticate, and the last authentication that went
+        private readonly Dictionary<TaskCompletionSource, CallSignals.CallSignal?> _waiting = [];
+        private (CallAddress Call, PendingRequest Pending)? _authentication;
 
         internal RouterRequester(IRouterRequesterPort port, Options options)
         {
@@ -146,19 +156,59 @@ internal sealed partial class RouterCore
         // be rejected with a DisconnectException after
         internal Detached TakeAll(string? connectionHandle)
         {
-            return new Detached(_pendingCalls.TakeAll(connectionHandle));
+            return new Detached(this, _pendingCalls.TakeAll(connectionHandle));
         }
 
         // the calls taken, which rejects them
-        internal sealed class Detached(IReadOnlyList<PendingRequest> entries)
+        internal sealed class Detached(RouterRequester requester, IReadOnlyList<PendingRequest> entries)
         {
-            internal void Reject(string reason)
+            internal void Reject(string reason, HashSet<CallSignals.CallSignal>? cancelled)
             {
                 foreach (var pendingRequest in entries)
                 {
-                    pendingRequest.Reject(new DisconnectException(reason));
+                    pendingRequest.Reject(requester.IsFirst(pendingRequest.Signal, cancelled)
+                        ? Cancelled(pendingRequest)
+                        : new DisconnectException(reason));
                 }
             }
+        }
+
+        // whether a call its connection's close, or its router's dispose, ends now is its token's,
+        // cancelled as that was made, among those `cancelled` as a close was told (spec 9.1)
+        private bool IsFirst(CallSignals.CallSignal? signal, HashSet<CallSignals.CallSignal>? cancelled)
+        {
+            return signal is not null && (_port.IsDisposed ? signal.HasCancelled : cancelled?.Contains(signal) is true);
+        }
+
+        // what its token ends a call with: one that went, and one that waits, under no call id yet
+        private static OperationCanceledException Cancelled(PendingRequest pendingRequest)
+        {
+            return new OperationCanceledException(
+                string.Create(CultureInfo.InvariantCulture, $"call {pendingRequest.CallId} was cancelled"),
+                pendingRequest.Signal?.Token ?? CancellationToken.None);
+        }
+
+        private static OperationCanceledException Cancelled(CallSignals.CallSignal signal)
+        {
+            return new OperationCanceledException("the call was cancelled", signal.Token);
+        }
+
+        // ends each call that went and its token ended, its peer told: asked once the dispose was made,
+        // ahead of the state's mark, past which nothing goes (spec 10.1)
+        internal void EndCancelled()
+        {
+            foreach (var (call, pendingRequest) in _pendingCalls.All().ToArray())
+            {
+                if (pendingRequest is { IsSent: true, Signal.HasCancelled: true })
+                {
+                    EndPending(Cancelled(pendingRequest), (call, pendingRequest));
+                }
+            }
+        }
+
+        private static TimeoutException TimedOut(TimeSpan delay)
+        {
+            return new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"no answer came in {delay.TotalMilliseconds} milliseconds"));
         }
 
         private static bool IsTimeout(TimeSpan delay)
@@ -244,9 +294,7 @@ internal sealed partial class RouterCore
                                     return;
                                 }
 
-                                EndPending(
-                                    new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"no answer came in {delay.TotalMilliseconds} milliseconds")),
-                                    (call, pendingRequest));
+                                EndPending(TimedOut(delay), (call, pendingRequest));
                             });
                         },
                         null,
@@ -308,6 +356,152 @@ internal sealed partial class RouterCore
             return (presented, carried);
         }
 
+        // * a refusal its router judged before the call came goes first, then the connection's state,
+        // then the credential's, whose transport is asked of no connection that is gone
+        private void AssertGoes(CoreRequest request)
+        {
+            if (request.Refusal is { } judged)
+            {
+                throw new FailureException(judged, new FailureException.Raised(FailureOrigin.Local, _side))
+                {
+                    DestinationId = request.Options.DestinationId,
+                    ProcedureAddress = request.Procedure.Address,
+                };
+            }
+
+            // a call to a connection not open fails as one whose connection closes: one race with a close
+            if (!_port.IsOpen(request.ConnectionHandle))
+            {
+                throw new DisconnectException($"{request.ConnectionHandle} is not an open connection");
+            }
+        }
+
+        private bool IsAuthenticating
+        {
+            get
+            {
+                return _authentication is { } authentication && ReferenceEquals(_pendingCalls.Get(authentication.Call), authentication.Pending);
+            }
+        }
+
+        // ! as many calls waiting as its peer answers at once: one more would be refused, so it
+        // fails before it goes, drawing no call id, as an HTTP/2 endpoint never passes the streams
+        // its peer lets it open (spec 9.1; RFC 9113 §5.1.2)
+        private void AssertPlace(CoreRequest request)
+        {
+            // ! a call that waits for an authentication has its place already, and the authentication
+            // takes one only while no call waits for it (spec 13.14)
+            var waiting = request.Procedure.ServiceId == Authentication.ProtocolService ? 0 : Math.Max(_waiting.Count - (IsAuthenticating ? 1 : 0), 0);
+
+            if (_pendingCalls.CountOn(request.ConnectionHandle) + waiting >= _limits.MaximumAnsweringCalls)
+            {
+                throw new FailureException(
+                    ProtocolFailureOf(
+                        ProtocolCode.CapacityExceeded,
+                        string.Create(CultureInfo.InvariantCulture, $"the calls waiting on {request.ConnectionHandle} are {_limits.MaximumAnsweringCalls} at most")),
+                    new FailureException.Raised(FailureOrigin.Local, _side))
+                {
+                    DestinationId = request.Options.DestinationId,
+                    ProcedureAddress = request.Procedure.Address,
+                };
+            }
+        }
+
+        // fails each call that waits for its connection to authenticate: none goes
+        internal void RejectWaiting(Exception reason, HashSet<CallSignals.CallSignal>? cancelled)
+        {
+            foreach (var (waiting, signal) in _waiting)
+            {
+                waiting.TrySetException(signal is not null && IsFirst(signal, cancelled) ? Cancelled(signal) : reason);
+            }
+        }
+
+        // runs `ended` in a turn of its own once a call's token ends it, unless the dispose came first
+        private CancellationTokenRegistration Registered(CallSignals.CallSignal signal, Action ended)
+        {
+            return signal.Token.Register(() =>
+            {
+                _port.Post(() =>
+                {
+                    if (signal.HasCancelled)
+                    {
+                        ended();
+                    }
+                });
+            });
+        }
+
+        // waits for its connection to authenticate, in a place of its own: the credential it presents
+        // then, and how long it still has. * Its timer, its token, its connection and a dispose each end
+        // the wait in a turn, as they end a call that went: the first to come does
+        private async Task<ResolvedRequestOptions> WaitedOptionsOf(CoreRequest request, (Func<Task> Ready, CallSignals.CallSignal? Signal) waits)
+        {
+            AssertGoes(request);
+            AssertPlace(request);
+
+            var options = request.Options;
+            var from = _clock.GetTimestamp();
+            var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            void End(Exception reason)
+            {
+                if (_waiting.ContainsKey(waiting))
+                {
+                    waiting.TrySetException(reason);
+                }
+            }
+
+            using var timer = IsTimeout(options.Timeout)
+                ? _clock.CreateTimer(
+                    (_) =>
+                    {
+                        _port.Post(() =>
+                        {
+                            End(TimedOut(options.Timeout));
+                        });
+                    },
+                    null,
+                    options.Timeout,
+                    Timeout.InfiniteTimeSpan)
+                : null;
+
+            _waiting.Add(waiting, waits.Signal);
+
+            try
+            {
+                using var registration = waits.Signal is { } signal
+                    ? Registered(signal, () =>
+                    {
+                        End(Cancelled(signal));
+                    })
+                    : default;
+                var ready = waits.Ready();
+
+                await Task.WhenAny(waiting.Task, ready);
+
+                // ! what ended the call first, though its connection authenticated behind it in this turn
+                await (waiting.Task.IsCompleted ? waiting.Task : ready);
+
+                // ! cancelled as its connection authenticated, ahead of this turn: it goes nowhere
+                if (waits.Signal is { HasCancelled: true })
+                {
+                    throw Cancelled(waits.Signal);
+                }
+
+                var left = options.Timeout - _clock.GetElapsedTime(from);
+
+                return options with
+                {
+                    Credential = request.Presented?.Invoke(),
+                    Timeout = !IsTimeout(options.Timeout) ? options.Timeout : left > ShortestTimeout ? left : ShortestTimeout,
+                };
+            }
+            finally
+            {
+                _waiting.Remove(waiting);
+            }
+        }
+
         // what a request of the side's own goes out as, or why it does not, before it goes: a
         // connection not open, its credential, as many calls waiting as its peer answers, no call id
         // free, its payload past its limit, or a transfer its opening's header leaves no room
@@ -319,39 +513,14 @@ internal sealed partial class RouterCore
             var options = request.Options;
             var procedure = request.Procedure;
 
-            // * a refusal its router judged before the call came goes first, then the connection's state,
-            // then the credential's, whose transport is asked of no connection that is gone
-            if (request.Refusal is { } judged)
-            {
-                throw new FailureException(judged, new FailureException.Raised(FailureOrigin.Local, _side))
-                {
-                    DestinationId = options.DestinationId,
-                    ProcedureAddress = procedure.Address,
-                };
-            }
-
-            // a call to a connection not open fails as one whose connection closes: one race with a close
-            if (!_port.IsOpen(request.ConnectionHandle))
-            {
-                throw new DisconnectException($"{request.ConnectionHandle} is not an open connection");
-            }
+            AssertGoes(request);
 
             var (credential, carried) = PresentedOf(request);
 
-            // ! as many calls waiting as its peer answers at once: one more would be refused, so it
-            // fails before it goes, drawing no call id, as an HTTP/2 endpoint never passes the streams
-            // its peer lets it open (spec 9.1; RFC 9113 §5.1.2)
-            if (_pendingCalls.CountOn(request.ConnectionHandle) >= _limits.MaximumAnsweringCalls)
+            // one that waited has its place already
+            if (request.Ready is null)
             {
-                throw new FailureException(
-                    ProtocolFailureOf(
-                        ProtocolCode.CapacityExceeded,
-                        string.Create(CultureInfo.InvariantCulture, $"the calls waiting on {request.ConnectionHandle} are {_limits.MaximumAnsweringCalls} at most")),
-                    new FailureException.Raised(FailureOrigin.Local, _side))
-                {
-                    DestinationId = options.DestinationId,
-                    ProcedureAddress = procedure.Address,
-                };
+                AssertPlace(request);
             }
 
             var callId = _pendingCalls.Draw(request.ConnectionHandle)
@@ -416,7 +585,10 @@ internal sealed partial class RouterCore
         {
             var options = request.Options;
             var procedure = request.Procedure;
-            var token = options.CancellationToken;
+
+            // * followed since the call by the router that made it; from here for one no router follows, a
+            // relay's leg B or an authentication
+            using var signal = request.Signal ?? _port.Follow(request.ConnectionHandle, options.CancellationToken);
 
             // what no call can take draws nothing
             if (procedure.MaximumPayloadBytes is < 1)
@@ -433,12 +605,15 @@ internal sealed partial class RouterCore
             // as the TypeScript side reads a call's credential before its signal (spec/debugging.md 9.3)
             CallSession.AssertPresentable(options.Credential);
 
-            // drawn once the call starts: a cancelled token draws nothing
-            token.ThrowIfCancellationRequested();
-
             // ! a credential no header of its request holds, whatever its payload, is a programmer's
             // error, thrown before the call starts and not counted (spec 4.4)
             AssertHeaderHolds(request);
+
+            // drawn once the call starts: a cancelled token draws nothing
+            if (signal is { HasCancelled: true })
+            {
+                throw new OperationCanceledException(signal.Token);
+            }
 
             // * nothing made it a programmer's error: the call starts (spec/debugging.md 9.3), and each
             // refusal after ends it in this turn
@@ -450,6 +625,13 @@ internal sealed partial class RouterCore
 
             try
             {
+                if (request.Ready is { } ready)
+                {
+                    request = request with { Options = await WaitedOptionsOf(request, (ready, signal)) };
+                    options = request.Options;
+                    timeout = options.Timeout;
+                }
+
                 (header, outgoing, carried) = HeaderOf(payload, (request, maximumPayloadBytes));
             }
             catch (Exception reason)
@@ -462,17 +644,24 @@ internal sealed partial class RouterCore
             var callId = header.CallId;
             var pendingRequest = new PendingRequest
             {
+                CallId = callId,
                 Carried = carried,
                 Counted = counted,
                 DestinationId = options.DestinationId,
                 MaximumPayloadBytes = maximumPayloadBytes,
                 OnSent = request.OnSent,
                 ProcedureAddress = procedure.Address,
+                Signal = signal,
                 Timeout = timeout,
             };
             var call = new CallAddress(callId, request.ConnectionHandle);
 
             _pendingCalls.Add(call, pendingRequest);
+
+            if (procedure.ServiceId == Authentication.ProtocolService)
+            {
+                _authentication = (call, pendingRequest);
+            }
 
             try
             {
@@ -493,16 +682,15 @@ internal sealed partial class RouterCore
             }
 
             // its token ends it: rejected here, on the core's scheduler
-            using var registration = token.Register(() =>
-            {
-                _port.Post(() =>
+            using var registration = signal is not null
+                ? Registered(signal, () =>
                 {
                     if (ReferenceEquals(_pendingCalls.Get(call), pendingRequest))
                     {
-                        pendingRequest.Reject(new OperationCanceledException(string.Create(CultureInfo.InvariantCulture, $"call {callId} was cancelled"), token));
+                        pendingRequest.Reject(Cancelled(pendingRequest));
                     }
-                });
-            });
+                })
+                : default;
 
             if (outgoing is null)
             {
@@ -556,7 +744,7 @@ internal sealed partial class RouterCore
 
             try
             {
-                await _writer.Carrying(envelope, (call.ConnectionHandle, pendingRequest.Carried, HandedOff, null));
+                await _writer.Carrying(envelope, (call.ConnectionHandle, (pendingRequest.Carried, ((RequestHeader)envelope.Header).ServiceId == Authentication.ProtocolService), HandedOff, null));
 
                 if (((RequestHeader)envelope.Header).Total is null)
                 {
@@ -610,7 +798,7 @@ internal sealed partial class RouterCore
             {
                 try
                 {
-                    await _writer.Deliver(PayloadPlacement.ChunkEnvelopeOf(call.CallId, chunk), (call.ConnectionHandle, chunk.IsLast ? Sent : Progress));
+                    await _writer.Carrying(PayloadPlacement.ChunkEnvelopeOf(call.CallId, chunk), (call.ConnectionHandle, (null, header.ServiceId == Authentication.ProtocolService), chunk.IsLast ? Sent : Progress, null));
                 }
                 catch (Exception reason)
                 {

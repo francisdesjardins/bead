@@ -12,9 +12,6 @@ namespace Bead;
 /// </summary>
 public sealed record SessionIdentifier
 {
-    /// <summary>The credential scheme of the credential it was resolved from.</summary>
-    public required CredentialScheme Scheme { get; init; }
-
     /// <summary>A <see cref="CredentialScheme.Jwt"/>'s <c>iss</c>, its key's issuer; none for another scheme.</summary>
     public string? Issuer { get; init; }
 

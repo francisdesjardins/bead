@@ -51,7 +51,7 @@ with the hash of its text. The why of each rule is in the decisions:
 - [0049](../docs/decisions/0049-the-rust-sides-sockets-are-features-of-its-core-and-a-target-is-read-as-a-pages-browser-writes-it.md):
   a request's target, read raw and refused as a page's browser writes it (3.6).
 
-**Version: 0.13.0**. Its conformance file repeats it as its `transcodingVersion`, and follows its
+**Version: 0.14.0**. Its conformance file repeats it as its `transcodingVersion`, and follows its
 schema in [`schemas/`](schemas/). It moves by `spec.md`'s rule, under a version of its own
 ([0008](../docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)): the minor
 when a gateway that conforms to its last version must change to conform to this one, the patch when
@@ -729,7 +729,7 @@ option of its own; they bound each exchange's client. Under `bearer-jwt` it pres
 each caller that brings one (section 2.4), so it judges the floor of section 12.2 of `spec.md` too,
 after the timeout. It holds what comes and what goes by the bounds of section 15.12 of `spec.md`, by
 their names and their defaults: `bodyBytesBudget`, `maximumBodyBytes`, `headersTimeout`,
-`minimumBodyBytesPerSecond` and `bodyGracePeriod` for what comes; `minimumSendBytesPerSecond`,
+`keepAliveTimeout`, `minimumBodyBytesPerSecond` and `bodyGracePeriod` for what comes; `minimumSendBytesPerSecond`,
 `sendGracePeriod` and `maximumUnsentBytes` for an answer and a stream that go out: a response past
 either is dropped before its end, which closes its exchange's connection.
 Its `maximumBodyBytes`, 16,778,240, and its `maximumUnsentBytes`, 184,551,424, are taken over the
@@ -769,7 +769,8 @@ marks; a request whose `if-none-match` holds that tag, compared weakly, or `*`, 
 11.2. The document is of OpenAPI 3.1.1, its `jsonSchemaDialect` the OpenAPI base dialect,
 `https://spec.openapis.org/oas/3.1/dialect/base`; its `info.title` the one its definitions give, or
 its services' names, and its `info.version` its services' names and revisions, `Hello.2`, which
-moves as a contract does (section 16.9 of `spec.md`).
+moves as a contract does (section 16.9 of `spec.md`). Its services, which its `tags` name too, are
+those that have a route in it. A document of no route names every service.
 
 11.3. Each route is a path of the document, and its operation's `operationId` is
 `<serviceName>.<procedureName>` for the default `POST`, followed by `.get` for its `GET` and by
@@ -792,23 +793,26 @@ field of `LEGACY_REQUIRED` presence of its message is left to the body — or it
 its encoding's media type; its 200 is its result's schema, or its `response_body`
 field's, and, for a procedure that notifies, `text/event-stream` beside it, its events' schemas in
 `x-bead-events`; its `default` is a `Problem`, its 422 a `ValidationProblem` where its request holds
-rules, and its 401 carries `WWW-Authenticate` where its admission is not `none`.
+rules; its 401 carries `WWW-Authenticate`, since a credential that does not hold is refused whatever
+its admission (section 9.2, step 6, of `spec.md`); and its 403 is a `Problem` where its admission
+holds a hook.
 
 11.6. The document's one security scheme is its definitions', `{type: http, scheme: bearer}` where
-they give none; an operation whose admission is `none` takes it optionally, `[{}, <scheme>]`, since
-a credential that comes is resolved and refused when it does not hold (section 9.2, step 6, of
-`spec.md`), and any other requires it.
+they give none; an operation whose admission holds no `session` takes it optionally,
+`[{}, <scheme>]`, since a credential that comes is resolved and refused when it does not hold
+(section 9.2, step 6, of `spec.md`), and any other requires it.
 
-11.7. A message's schema is by its full name, its fields by their JSON names in the order of their
-numbers, each the one form section 5.6 writes, which section 5.2 reads: a 32-bit integer an
-`integer` of its range; a 64-bit integer a `string` of its digits' pattern and its `format`; a
-`float` or a `double` a `number` or one of `"NaN"`, `"Infinity"` and `"-Infinity"`; `bytes` a
-`string` of `contentEncoding: base64`; an enum its names; a repeated field an `array`; a map an
-`object` whose `propertyNames` its key's form; a `oneof` its members, two never `required`
-together; in its `required`, each field of `LEGACY_REQUIRED` presence beside those its rules
-require, by number, each once, since section 5.2 refuses a message that leaves one unset;
-`additionalProperties: false`; and its rules as JSON Schema 2020-12's validation
-vocabulary states them, from the same blueprint.
+11.7. The document's schemas are those its operations name and those that these name in turn, a
+`Problem`, a `ValidationProblem`, messages and enums, and no other. A message's schema is by its
+full name, its fields by their JSON names in the order of their numbers, each the one form section
+5.6 writes, which section 5.2 reads: a 32-bit integer an `integer` of its range; a 64-bit integer a
+`string` of its digits' pattern and its `format`; a `float` or a `double` a `number` or one of
+`"NaN"`, `"Infinity"` and `"-Infinity"`; `bytes` a `string` of `contentEncoding: base64`; an enum
+its names; a repeated field an `array`; a map an `object` whose `propertyNames` its key's form; a
+`oneof` its members, two never `required` together; in its `required`, each field of
+`LEGACY_REQUIRED` presence beside those its rules require, by number, each once, since section 5.2
+refuses a message that leaves one unset; `additionalProperties: false`; and its rules as JSON Schema
+2020-12's validation vocabulary states them, from the same blueprint.
 
 11.8. A form whose `format` or `contentEncoding` the base dialect only annotates carries a
 `pattern` beside it, in ECMA-262's dialect with no lookaround, of what section 5 reads but for what
@@ -817,8 +821,10 @@ and base64's of one alphabet.
 
 11.9. What a schema leaves out is said in its `description`: a 64-bit integer's range past its
 digits, a `Duration`'s range, and a `Timestamp`'s instant that its offset carries out of its range;
-and what section 5 reads beside the form a schema states: a field's proto name, an enum's number
-and a 64-bit integer as a number.
+that the message an `Any`'s `@type` names, one the gateway's definitions hold (section 5.4, item 6),
+may have no schema in the document; and what section 5 reads beside the form a schema states: a
+field's proto name, an enum's number and a 64-bit integer as a number. A field's own description
+goes before these words and replaces none of them.
 
 ## 12. The generated client
 
@@ -832,10 +838,13 @@ procedure's name, `subscribeCountDown`. The names `<Service>HttpClient` and `sub
 in a target's case, are a target's own, which beadc keeps a blueprint's names from (its rule
 `NAME_TARGET`).
 
-12.2. Its URL is HTTP's or HTTPS's, with no user information, no query and no fragment; it may end
-in a path, a prefix under which each route resolves as [RFC 3986
+12.2. Its URL is HTTP's or HTTPS's, with no user information, no query and no fragment. Its port,
+where it names one, is ASCII digits naming 1 to 65,535
+([RFC 3986 §3.2.3](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.3)). Its URL may end in a
+path, a prefix under which each route resolves as [RFC 3986
 §5.2](https://www.rfc-editor.org/rfc/rfc3986#section-5.2) resolves a reference against a base
-whose path ends in `/`, on its origin.
+whose path ends in `/`, on its origin. That path is written as section 15.40 of `spec.md` writes
+one, but `%00` is sent as given, and a `/` is added where it does not end in one.
 
 12.3. It writes each request and reads each result by section 5's mapping and the encoding of
 section 5.1, as its gateway reads and writes them. Each call presents the credential its options

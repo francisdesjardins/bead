@@ -157,6 +157,34 @@
             }
           }
         },
+        "accessToken": {
+          "description": "Its verifier of access tokens: the issuer its claims name, what it reads, the grammar of the tokens it holds, in ABNF, one rule a line, and what it settles with.",
+          "type": "object",
+          "required": ["issuer", "reads", "grammar", "settles"],
+          "additionalProperties": false,
+          "properties": {
+            "issuer": {
+              "type": "string",
+              "minLength": 1
+            },
+            "reads": {
+              "type": "string",
+              "minLength": 1
+            },
+            "grammar": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z-]* += \\S"
+              }
+            },
+            "settles": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
         "elsewhere": {
           "description": "Its ELSEWHERE verifier: what it reads, the grammar of the values it holds, in ABNF, one rule a line, and what it settles with.",
           "type": "object",

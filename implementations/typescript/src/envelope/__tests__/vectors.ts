@@ -10,7 +10,13 @@ import { readFileSync } from 'node:fs';
 import { CredentialScheme, type EnvelopeKind, type ProtocolCode } from '../constants';
 import { toSessionToken } from '../identifiers';
 import type { IJwtKey, JwtVerdict } from '../../credentials/jwt-verifier';
-import type { Credential, EnvelopeHeader, IReceivedFailure, RouterSide } from '../../router/types';
+import type {
+  Credential,
+  EnvelopeHeader,
+  IReceivedFailure,
+  RouterSide,
+  SessionIdentifier,
+} from '../../router/types';
 
 // interfaces
 
@@ -81,7 +87,7 @@ export interface ICredentialRefusalVector {
   code: number;
   name: string;
   reason: string;
-  scheme: 'ELSEWHERE' | 'JWT' | 'OPAQUE' | number;
+  scheme: 'ELSEWHERE' | 'JWT' | 'NONE' | 'OPAQUE' | number;
   situation:
     | 'another-connections-session'
     | 'end-come'
@@ -90,7 +96,8 @@ export interface ICredentialRefusalVector {
     | 'no-verifier'
     | 'nothing-carried'
     | 'scheme-to-come'
-    | 'verifier-makes-none';
+    | 'verifier-makes-none'
+    | `authentication-${'application-session' | 'as-another' | 'end-come' | 'makes-none' | 'other-audience'}`;
 }
 
 /**
@@ -209,8 +216,22 @@ export interface IConnectTargetRefusalVector {
 }
 
 export interface IVectors {
+  accessTokenClaims: {
+    audiences?: string[];
+    claims: Record<string, unknown>;
+    end?: number;
+    identifier?: Exclude<SessionIdentifier, { id: string }>;
+    name: string;
+    refused?: 'audience';
+    fails?: true;
+  }[];
+  authenticationAnswers: (INamed & { endsIn?: number; refused?: boolean })[];
+  authentications: (INamed & { token: string | null; written?: false })[];
+  subprotocolLists: { name: string; protocols: string[]; taken: boolean }[];
   amqpMessages: IAmqpMessageVector[];
   amqpPublishBounds: IAmqpPublishBoundVector[];
+  /** A broker's URL, and the request target it writes over a WebSocket (spec 15.26). */
+  brokerTargets: { clauses: string[]; name: string; target: string; url: string }[];
   connectTargetRefusals: IConnectTargetRefusalVector[];
   connectTargets: IConnectTargetVector[];
   credentialRefusals: ICredentialRefusalVector[];
@@ -241,6 +262,8 @@ export interface IVectors {
     willProperties?: string;
   }[];
   mqttFirstBytes: IMqttFirstBytesVector[];
+  /** A packet of no Packet Identifier it can be of, which loses its link (spec 15.29). */
+  mqttMalformed: INamed[];
   mqttPublishBounds: IMqttPublishBoundVector[];
   parcelRefusals: IParcelRefusalVector[];
   parcels: IParcelVector[];

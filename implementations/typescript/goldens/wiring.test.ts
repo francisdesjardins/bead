@@ -21,8 +21,12 @@ import { CredentialScheme } from '../src/envelope/constants';
 import { createMetricsRegistry } from '../src/debug/metrics-registry';
 import type { RouterLimitsOptions } from '../src/router/types';
 import type { IServer, IServerTransportLike } from '../src/server-types';
+import type { IPartReport } from '../src/service/service';
 
 // types
+
+/** The commands of the service `to` in the wiring's options. */
+type ToCommands = IWiringOptions<string>['services']['to']['commands'];
 
 /** The service `Async` in the wiring's options, its server's sessions holding a name. */
 type AsyncService = IWiringOptions<string>['services']['async_'];
@@ -31,6 +35,8 @@ type AsyncService = IWiringOptions<string>['services']['async_'];
 interface IWired {
   /** What the service `Async` offers, one that answers `report` with a length by default. */
   readonly async?: AsyncService;
+  /** The commands' resolvers of the client's `to`, which no test calls by default. */
+  readonly toCommands?: ToCommands;
   /** The server's options, none by default. */
   readonly server?: IWiringOptions['server'];
   /** The limits of the client and its server, the defaults by default. */
@@ -107,9 +113,11 @@ const optionsOf = async (wired: IWired): Promise<IWiringOptions<string>> => {
             },
           };
         },
-        commands: () => {
-          return { notify: uncalled };
-        },
+        commands:
+          wired.toCommands ??
+          (() => {
+            return { notify: uncalled };
+          }),
       },
       mqtt: {
         server: () => {
@@ -175,6 +183,36 @@ const reportOf = async (payload: unknown, options: IWiringOptions<string>): Prom
   }
 };
 
+// what a side's resolver throws, over two lines
+const throwing = async (): Promise<void> => {
+  await Promise.reject(new Error('one line\nand another'));
+};
+
+const throwingService: AsyncService = {
+  server: () => {
+    return {
+      options: {},
+      resolvers: () => {
+        return { report: throwing };
+      },
+    };
+  },
+};
+
+// the status an upgrade is refused with: a page's, whose origin the server does not list
+const refusalOf = (options: IWiringOptions<string>): Promise<number | undefined> => {
+  const { port } = options.transports.server.webSocket.start;
+  const page = new WebSocket(`ws://${HOST}:${String(port)}`, { origin: 'https://page.example' });
+
+  return new Promise((resolve, reject) => {
+    page.once('unexpected-response', (_request, response) => {
+      response.destroy();
+      resolve(response.statusCode);
+    });
+    page.once('error', reject);
+  });
+};
+
 // definition
 
 test('a wired server given a verifier answers an ELSEWHERE call and counts it in its registry', async () => {
@@ -198,7 +236,7 @@ test('a wired server given a verifier answers an ELSEWHERE call and counts it in
     reportOf({ at: 1 }, await optionsOf({ server, credential: CARRIED }))
   ).resolves.toEqual({ length: 8 });
   expect(registry.exposition().text).toContain(
-    'bead_server_call_started_total{service="4",procedure="report",type="request"} 1'
+    'bead_server_call_started_total{rpc_method="4/report"} 1'
   );
 });
 
@@ -276,4 +314,110 @@ test('a wiring asks each service what it offers once, given its server, then its
   } finally {
     await wiring.stop();
   }
+});
+
+test("a wiring's report hears each report once, as one line, beside a listener of the application's own", async () => {
+  const told: IPartReport[] = [];
+  const own: string[] = [];
+  const options = await optionsOf({
+    async: throwingService,
+    toCommands: () => {
+      return { notify: throwing };
+    },
+  });
+  const wiring = createWiring({
+    ...options,
+    report: (report) => {
+      told.push(report);
+    },
+  });
+
+  wiring.server.router.on('error', (error) => {
+    own.push(error.message);
+  });
+
+  try {
+    await wiring.start();
+    // * its server's router, its server's transport, then its client's router
+    await expect(wiring.clients.webSocket.async_.report('ada')).rejects.toMatchObject({ code: 64 });
+
+    const connectionHandle = told[0]?.connectionHandle;
+
+    if (connectionHandle === undefined) {
+      throw new Error('the first report names its connection');
+    }
+
+    await expect(refusalOf(options)).resolves.toBe(403);
+    await expect(
+      wiring.services.to.to(connectionHandle).command.notify('ada')
+    ).rejects.toMatchObject({ code: 64 });
+    await expect
+      .poll(() => {
+        return told.length;
+      })
+      .toBe(3);
+    expect(
+      told.map(({ error, refusal, ...rest }) => {
+        return { ...rest, error: error?.message, origin: refusal?.origin };
+      })
+    ).toEqual([
+      {
+        line: `${connectionHandle}: one line\\nand another`,
+        part: 'server',
+        connectionHandle,
+        error: 'one line\nand another',
+        origin: undefined,
+      },
+      {
+        line: 'refused 403 origin-refused',
+        part: 'server',
+        error: undefined,
+        origin: 'https://page.example',
+      },
+      {
+        line: 'webSocket client: one line\\nand another',
+        part: 'webSocket client',
+        error: 'one line\nand another',
+        origin: undefined,
+      },
+    ]);
+  } finally {
+    await wiring.stop();
+  }
+
+  // * once each: a second would be told by the end of its stop
+  expect(told).toHaveLength(3);
+  expect(own).toEqual(['one line\nand another']);
+});
+
+test("a wiring's report that throws is told no more than a refusal's own throw, and the wiring goes on", async () => {
+  const told: string[] = [];
+  const options = await optionsOf({ async: throwingService });
+  const wiring = createWiring({
+    ...options,
+    report: ({ line, part, connectionHandle }) => {
+      told.push(connectionHandle === undefined ? line : part);
+
+      throw new Error('its own');
+    },
+  });
+
+  try {
+    await wiring.start();
+    // * thrown on an error, dropped; on a refusal, told once more as an error of no connection
+    await expect(wiring.clients.webSocket.async_.report('ada')).rejects.toMatchObject({ code: 64 });
+    await expect(refusalOf(options)).resolves.toBe(403);
+    // * the call after them is answered as the first was, and each before it was told by then
+    await expect(wiring.clients.webSocket.async_.report('ada')).rejects.toMatchObject({ code: 64 });
+    await expect
+      .poll(() => {
+        return told;
+      })
+      .toEqual(['server', 'refused 403 origin-refused', 'no connection: its own', 'server']);
+  } finally {
+    await wiring.stop();
+  }
+
+  // * told no more by the end of its stop
+  expect(told).toHaveLength(4);
 });

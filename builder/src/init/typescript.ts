@@ -1,7 +1,8 @@
 // ── TypeScript ────────────────────────────────────────────────────────────────
 
 // The files a TypeScript service init writes (decision 0058): `package.json`, its scripts Node's own
-// (`start` runs the source, `check` type-checks it), each dependency at the TypeScript side's floor;
+// (`start` runs the source, `check` type-checks it), Bead by its release's address and each other
+// dependency at the TypeScript side's floor;
 // `tsconfig.json`, Node's own TypeScript, which strips the types and runs the source; `src/main.ts`,
 // written once, every decision read from the environment and given to `createWiring`;
 // `src/dependencies.ts`, the application's own, what its resolvers are given; each service's
@@ -27,8 +28,9 @@ import {
   serverVariablesOf,
 } from './environment.ts';
 import type { IPlannedService, IProject } from './init.ts';
-import { holds, sidesOf } from './sides.ts';
-import { TYPESCRIPT_VERSIONS } from './versions.ts';
+import { REPORT_LINES } from './reports.ts';
+import { holds, leavesOf, sidesOf } from './sides.ts';
+import { BEAD_RELEASES, TYPESCRIPT_VERSIONS } from './versions.ts';
 
 // constants
 
@@ -185,10 +187,8 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
   const { served, calling, answering, server, client, every } = sidesOf(project);
   const webSocket = holds(server, 'websocket') || holds(client, 'websocket');
   const dependencies: Record<string, string> = {
-    ...(project.proto || project.gateway
-      ? { '@bufbuild/protobuf': TYPESCRIPT_VERSIONS.protobuf }
-      : {}),
-    '@francisdesjardins/bead': `file:bead-release/francisdesjardins-bead-${project.version}.tgz`,
+    '@bufbuild/protobuf': TYPESCRIPT_VERSIONS.protobuf,
+    '@francisdesjardins/bead': `${BEAD_RELEASES}/v${project.version}/francisdesjardins-bead-${project.version}.tgz`,
     ...(holds(every, 'mqtt') ? { mqtt: TYPESCRIPT_VERSIONS.mqtt } : {}),
     ...(holds(every, 'amqp') ? { rhea: TYPESCRIPT_VERSIONS.rhea } : {}),
     ...(holds(client, 'http') ? { undici: TYPESCRIPT_VERSIONS.undici } : {}),
@@ -241,7 +241,13 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
       [
         "// The resolvers of each service this server answers, over the application's dependencies and what",
         '// the service sends: `notify`, and `to`, `toEach` and `toOthers`, which name the connections it',
-        '// sends to. Each fails its call until it is written.',
+        `// sends to.${
+          served.some((service) => {
+            return leavesOf(project, service.resolved);
+          })
+            ? ' Each fails its call until it is written.'
+            : ''
+        }`,
         '',
         ...served.map((service) => {
           return `import type { ${service.name}Outbound, ${service.name}Resolvers, ${service.name}ServerOptions } from '${moduleOf(service, { out: project.out, depth: 0 })}';`;
@@ -280,7 +286,13 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
       'src/commands.ts',
       [
         "// The resolvers of each command a server asks of this client, over the application's dependencies",
-        "// and the service's client class. Each fails its call until it is written.",
+        `// and the service's client class.${
+          answering.some((service) => {
+            return leavesOf(project, service.commands);
+          })
+            ? ' Each fails its call until it is written.'
+            : ''
+        }`,
         '',
         ...answering.map((service) => {
           return `import type { ${service.name}Client, ${service.name}CommandResolvers } from '${moduleOf(service, { out: project.out, depth: 0 })}';`;
@@ -631,6 +643,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
             ]
           : []),
         `await using wiring = createWiring${server.length > 0 ? '<unknown>' : ''}({`,
+        ...indented('  ', REPORT_LINES.typescript),
         '  services: {',
         ...serviceEntries,
         '  },',
@@ -716,60 +729,6 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
         '  },',
         '});',
         '',
-        ...(client.length > 0
-          ? [
-              "// * each client's router reports and its transport's errors, under its key, and each broker",
-              "// kind's client participant's reports",
-            ]
-          : []),
-        ...client.flatMap((transport) => {
-          return [
-            `wiring.clients.${transport.key}.client.router.on('error', (error) => {`,
-            `  process.stderr.write(\`${transport.key}: \${errorLineOf(error)}\\n\`);`,
-            '});',
-          ];
-        }),
-        ...client.flatMap((transport) => {
-          return [
-            `wiring.clients.${transport.key}.client.transport.on('error', (error) => {`,
-            `  process.stderr.write(\`${transport.key}: \${errorLineOf(error)}\\n\`);`,
-            '});',
-          ];
-        }),
-        ...brokers
-          .filter((kind) => {
-            return holds(client, kind);
-          })
-          .flatMap((kind) => {
-            return [
-              `wiring.participants.${kind}.client.on('error', (error) => {`,
-              `  process.stderr.write(\`${kind} client participant: \${errorLineOf(error)}\\n\`);`,
-              '});',
-            ];
-          }),
-        ...(client.length > 0 ? [''] : []),
-        ...(server.length > 0
-          ? [
-              "// * the server's router reports, its transport's errors and refusals, and the gateway's",
-              "wiring.server.router.on('error', (error, connectionHandle) => {",
-              "  process.stderr.write(`${String(connectionHandle ?? 'no connection')}: ${errorLineOf(error)}\\n`);",
-              '});',
-              "wiring.server.transport.on('error', (error, connectionHandle) => {",
-              "  process.stderr.write(`${connectionHandle ?? 'no connection'}: ${errorLineOf(error)}\\n`);",
-              '});',
-              "wiring.server.transport.on('refusal', ({ reason, status }) => {",
-              '  process.stderr.write(`refused ${String(status)} ${reason}\\n`);',
-              '});',
-              ...(project.gateway
-                ? [
-                    "wiring.gateway.on('error', (error) => {",
-                    '  process.stderr.write(`gateway: ${errorLineOf(error)}\\n`);',
-                    '});',
-                  ]
-                : []),
-              '',
-            ]
-          : []),
         ...(server.length > 0
           ? [
               '// * served until SIGINT or SIGTERM, each heard from here on, the start and the calls among it',

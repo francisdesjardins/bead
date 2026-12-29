@@ -8,7 +8,7 @@ import { mergeGauges } from '../transport/gauges';
 import { noop } from '../runtime/noop';
 import type { Data, ITransportMessage } from '../transport/types';
 import { writtenOf } from '../runtime/written-of';
-import { admissionNameOf } from '../credentials/admission';
+import { toldOfAdmission } from '../credentials/admission';
 import { createAnsweringCalls } from './answering-calls';
 import { credentialSchemesDetailOf, handedHeaderOf } from '../credentials/call-session';
 import { CredentialScheme, EnvelopeKind, EnvelopeLayout } from '../envelope/constants';
@@ -25,13 +25,16 @@ import {
 } from '../debug/metrics-registry';
 import { type ChunkEnvelope, createPayloadPlacement, isPayloadLimit } from './payload-placement';
 import { createIntake } from './intake';
+import { createJournal } from '../runtime/journal';
 import { intakeLimitsOf } from './intake-limits';
 import { createProcedureMap } from './procedure-map';
 import { createReceivingTransfers, type IReceiving } from './receiving-transfers';
 import { limitsOf } from './limits';
 import { createRouterRequester } from './requester';
 import { createRouterWriter, DISPOSED } from './writer';
+import { PROTOCOL_SERVICE } from '../envelope/authenticate';
 import { createSendingTransfers } from './sending-transfers';
+import { createCallSignals } from './call-signals';
 import { createTelling } from './telling';
 import { ChunkOutcome, type IChunk, type IOutgoingTransfer } from './transfer';
 import type {
@@ -61,6 +64,7 @@ import type {
   OutgoingEnvelope,
   RouterAnswer,
   RouterSide,
+  SessionCameIn,
   SessionOf,
 } from './types';
 
@@ -303,6 +307,7 @@ export const createRouterCore = <Handle extends string>(
   // ! its port's listeners this core calls run within the telling it shares with its router: what
   // one hands this core back is taken in a later turn, behind what came before it (spec 9.0)
   const telling = options?.telling ?? createTelling();
+  const callSignals = options?.callSignals ?? createCallSignals();
   const heard = <Value>(listener: () => Value): Value => {
     return telling.heard(listener);
   };
@@ -358,6 +363,7 @@ export const createRouterCore = <Handle extends string>(
     detail: credentialSchemesDetailOf(FORWARDED_SCHEMES),
   };
   const resolvers = createProcedureMap<IRegistered<Handle>>();
+  const journal = createJournal();
   // the handler each request was routed to, by the very header dispatched: its answer is written by
   // that one's limit, whatever else holds the same address
   const handlers = new WeakMap<
@@ -450,6 +456,7 @@ export const createRouterCore = <Handle extends string>(
       },
     },
     {
+      callSignals,
       clock,
       lastCallId: options?.lastCallId,
       limits,
@@ -746,13 +753,19 @@ export const createRouterCore = <Handle extends string>(
             request: header,
           })
         : undefined;
+    const session = callSessions.get(header);
+    const isPastSession =
+      response.failure === undefined &&
+      session !== undefined &&
+      port.hasSessionEnded?.(session) === true;
     const undo = heard(() => {
       return port.beforeAnswer?.({
         connectionHandle,
         header,
         isFailure: response.failure !== undefined,
+        isPastSession,
         resolver,
-        session: callSessions.get(header),
+        session,
       });
     });
 
@@ -797,6 +810,9 @@ export const createRouterCore = <Handle extends string>(
                 },
             {
               connectionHandle,
+              // ! told again whatever was told: over HTTP an older answer's NONE may come after it, and
+              // its client would hold a session it knows no token of (spec 13.3, 15.5)
+              isAnnouncing: serviceId === PROTOCOL_SERVICE && response.failure === undefined,
               // answered: the call id is the peer's to open again
               onHandOff: () => {
                 // * counted, it ends as its transport has it; uncounted, nothing is built for it
@@ -805,6 +821,10 @@ export const createRouterCore = <Handle extends string>(
                 }
 
                 answeringCalls.close({ callId, connectionHandle }, controller);
+
+                if (isPastSession) {
+                  port.onAnsweredPastSession?.({ callId, connectionHandle });
+                }
               },
             }
           )
@@ -823,7 +843,14 @@ export const createRouterCore = <Handle extends string>(
     }
   };
 
-  const respond: IRouterCore<Handle>['respond'] = (response, { connectionHandle, header }) => {
+  const respond: IRouterCore<Handle>['respond'] = (given, { connectionHandle, header }) => {
+    // ! as an admission's: a handler's SESSION_REQUIRED to a call that presented a credential is told
+    // ACCESS_DENIED, a destination's behind a relay left as it came (spec 9.2, step 6)
+    const response =
+      given.failure === undefined || header.destinationId !== undefined
+        ? given
+        : { failure: answeredOf(given.failure, { connectionHandle, header }) };
+
     return answerCall(response, { connectionHandle, header, isInPlace: false });
   };
 
@@ -841,9 +868,15 @@ export const createRouterCore = <Handle extends string>(
     { connectionHandle, header }: IDispatched<Handle>,
     {
       code,
+      hook,
       reason,
       stage,
-    }: { code: number; reason?: string | undefined; stage: AccessRefusalStage }
+    }: {
+      code: number;
+      hook?: string | undefined;
+      reason?: string | undefined;
+      stage: AccessRefusalStage;
+    }
   ): void => {
     if (port.tellRefusal === undefined || port.isTellingRefusals?.() !== true) {
       return;
@@ -858,6 +891,7 @@ export const createRouterCore = <Handle extends string>(
       connectionHandle,
       ...(credential === undefined ? {} : { credentialScheme: credential.scheme }),
       ...(destinationId === undefined ? {} : { destinationId }),
+      ...(hook === undefined ? {} : { hook }),
       ...(from === undefined ? {} : { port: from }),
       procedureId,
       ...(reason === undefined ? {} : { reason }),
@@ -985,13 +1019,13 @@ export const createRouterCore = <Handle extends string>(
       : { ...failures.accessDenied, detail: refusal.detail };
   };
 
-  // what refuses a request before its payload is read — or comes: its resolver's admission, on its
-  // header, told when it is the admission's own, by the name of the one Bead gives that refused it;
-  // one that throws refuses it as failed, and is reported, never told
+  // what refuses a request before its payload is read, or comes: its resolver's admission, on its
+  // header, told as `toldOfAdmission` names it; one that throws refuses it as failed, and is
+  // reported, never told
   const refusalOf = (
     resolver: IRequestHandler<Handle>,
     request: IAdmissionRequest<Handle>
-  ): { failure: IFailure; told?: { reason: string | undefined } } | undefined => {
+  ): { failure: IFailure; told?: { hook?: string; reason?: string } } | undefined => {
     let refusal: IFailure | undefined;
 
     try {
@@ -1011,7 +1045,7 @@ export const createRouterCore = <Handle extends string>(
       return undefined;
     }
 
-    const told = isAdmissionCode(refusal) ? { reason: admissionNameOf(request.header) } : undefined;
+    const told = isAdmissionCode(refusal) ? toldOfAdmission(request.header) : undefined;
 
     return { failure: answeredOf(refusal, request), ...(told === undefined ? {} : { told }) };
   };
@@ -1139,7 +1173,7 @@ export const createRouterCore = <Handle extends string>(
       refuse(failure, dispatched);
 
       if (told !== undefined) {
-        tellRefused(dispatched, { code: failure.code, reason: told.reason, stage: 'admission' });
+        tellRefused(dispatched, { code: failure.code, ...told, stage: 'admission' });
       }
 
       return undefined;
@@ -1422,11 +1456,13 @@ export const createRouterCore = <Handle extends string>(
       address,
       connectionHandle,
       port: from,
+      sessionCameIn,
       transportCredential,
     }: {
       address: string | undefined;
       connectionHandle: Handle;
       port: number | undefined;
+      sessionCameIn: SessionCameIn | undefined;
       transportCredential: string | undefined;
     }
   ): void => {
@@ -1461,6 +1497,9 @@ export const createRouterCore = <Handle extends string>(
     const isPastBound = answeringCalls.countOn(connectionHandle) >= limits.maximumAnsweringCalls;
     // the resolver it is routed to, whose series it counts into: _OTHER's for any other
     const registered = destinationId === undefined ? resolvers.get(header) : undefined;
+    // ! the protocol's own service is this side's, never a destination's: a sign-in forwarded would
+    // sign a relay's own connection in for one requester (spec 14.3)
+    const isProtocols = serviceId === PROTOCOL_SERVICE;
     // ! a procedure's call runs on a header made now, its JWT's scheme alone, which keys its call
     // everywhere; one that names a destination keeps the header as it came (spec 13.1)
     const request = {
@@ -1480,6 +1519,7 @@ export const createRouterCore = <Handle extends string>(
     const came = {
       connectionHandle,
       header,
+      ...(sessionCameIn === undefined ? {} : { sessionCameIn }),
       ...(carried === undefined ? {} : { transportCredential: carried }),
     };
     const dispatched: IDispatched<Handle> = { ...request, controller };
@@ -1516,11 +1556,21 @@ export const createRouterCore = <Handle extends string>(
       return (refuse({ ...failures.destinationUnknown, detail }, dispatched), undefined);
     }
 
+    if (isProtocols && destinationId !== undefined) {
+      return (
+        refuse(
+          { ...failures.serviceUnknown, detail: `no service ${String(serviceId)}` },
+          dispatched
+        ),
+        undefined
+      );
+    }
+
     // ! on a connection whose transport names procedures, one it does not take has no resolver, and
     // its service is known only by a resolver whose address it takes: nothing of the answer tells
     // either from one absent (spec 9.2, step 5; 9.11)
     const isTaken =
-      destinationId !== undefined || takesProcedure === undefined
+      destinationId !== undefined || takesProcedure === undefined || isProtocols
         ? undefined
         : (address: IProcedureAddress): boolean => {
             return takesProcedure(connectionHandle, address);
@@ -1723,12 +1773,16 @@ export const createRouterCore = <Handle extends string>(
     );
   };
 
-  const take = (message: Data | ITransportMessage, connectionHandle: Handle): void => {
+  const take = (
+    message: Data | ITransportMessage,
+    connectionHandle: Handle,
+    options?: { sessionCameIn?: SessionCameIn | undefined }
+  ): void => {
     // ! handed within a telling, it is taken in a later turn, behind what came before it (spec 9.0)
     if (telling.isTelling()) {
       return (
         queueMicrotask(() => {
-          take(message, connectionHandle);
+          take(message, connectionHandle, options);
         }),
         undefined
       );
@@ -1803,7 +1857,13 @@ export const createRouterCore = <Handle extends string>(
     switch (envelope.kind) {
       case EnvelopeKind.REQUEST:
         return (
-          receiveRequest(envelope, { address, connectionHandle, port: from, transportCredential }),
+          receiveRequest(envelope, {
+            address,
+            connectionHandle,
+            port: from,
+            sessionCameIn: options?.sessionCameIn,
+            transportCredential,
+          }),
           undefined
         );
       case EnvelopeKind.FAILURE:
@@ -1830,12 +1890,20 @@ export const createRouterCore = <Handle extends string>(
 
   // * counted as its transport hands it, one within a telling among them, before it is taken: its
   // connection paused at a bound, the envelope that reached it taken all the same (spec 15.12)
-  const receive = (message: Data | ITransportMessage, connectionHandle: Handle): void => {
+  const receive = (
+    message: Data | ITransportMessage,
+    connectionHandle: Handle,
+    options?: { sessionCameIn?: SessionCameIn | undefined }
+  ): void => {
     intake.handed(connectionHandle, messageOf(message).data);
-    take(message, connectionHandle);
+    take(message, connectionHandle, options);
   };
 
   const rejectPending = (reason: string, connectionHandle?: Handle): void => {
+    // ! at once, though the rest may wait for a later turn: a signal that ends from now on ends no
+    // call of the connection's
+    callSignals.closed(connectionHandle);
+
     // ! asked within a telling, it is done in a later turn, behind what came before it (spec 9.0)
     if (telling.isTelling()) {
       return (
@@ -1904,6 +1972,7 @@ export const createRouterCore = <Handle extends string>(
     isReserved: (callId, connectionHandle) => {
       return requester.isReserved(callId, connectionHandle);
     },
+    journal,
     receive,
     registerResolver: (resolver) => {
       const { maximumPayloadBytes, procedureName } = resolver;
@@ -1927,10 +1996,32 @@ export const createRouterCore = <Handle extends string>(
       });
 
       resolvers.set(resolver, { resolver, series });
+      journal.added(() => {
+        resolvers.delete(resolver);
+      });
 
       return series;
     },
+    registerProtocolResolver: (resolver) => {
+      resolvers.set(resolver, {
+        resolver,
+        series: metrics?.declareResolver(resolver, { notifies: false }),
+      });
+    },
+    refuseAccess: async ({ connectionHandle, header }, { failure, reason }) => {
+      const controller = answeringCalls.controllerOf(header);
+
+      if (controller === undefined) {
+        return;
+      }
+
+      const dispatched = { connectionHandle, controller, header };
+
+      tellRefused(dispatched, { code: failure.code, reason, stage: 'credential' });
+      await refusing(failure, dispatched);
+    },
     rejectPending,
+    rejectWaiting: requester.rejectWaiting,
     request: requester.request,
     reserve: requester.reserve,
     respond,
@@ -1970,12 +2061,14 @@ export const createRouterCore = <Handle extends string>(
     },
     [Symbol.dispose]: () => {
       isDisposeMarked = true;
+      callSignals.disposed();
       // * a transport outlives its router: each connection paused resumed at once, and none after
       intake.end();
       // * the state's mark, then every connection's calls let go, each call answering aborted too,
       // so what a resolution settles after dispatches nothing: at once, or — disposed within a
       // telling — in a later turn, behind what that turn sends (spec 9.0)
       telling.defer(() => {
+        requester.endCancelled();
         isDisposed = true;
         rejectPending(`${DISPOSED} before the answer`);
       });

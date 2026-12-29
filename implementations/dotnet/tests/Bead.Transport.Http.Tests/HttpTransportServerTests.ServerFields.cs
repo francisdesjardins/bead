@@ -215,6 +215,18 @@ public sealed partial class HttpTransportServerTests
         }
     }
 
+    // RFC 9113 §6.8: a request behind it did not run, so its client may ask again
+    [Fact]
+    public async Task Names_the_last_stream_it_took_in_the_GOAWAY_of_an_idle_HTTP_2_session()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, HeadersTimeout = IdleBound });
+        await using var wire = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+        var drew = await wire.Ask([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), ("content-length", "0")]);
+
+        Assert.Equal(201, drew.Status);
+        Assert.Equal([1], await wire.LastStreams(Patience));
+    }
+
     [Fact]
     public async Task Ends_an_HTTP_2_session_that_only_pings_within_headers_timeout()
     {
@@ -241,11 +253,12 @@ public sealed partial class HttpTransportServerTests
             ("origin", "http://a.example\tb", 403, HttpRefusals.Origin),
             ("x-other", "x \ty", 201, null),
             ("x-other", "", 201, null),
+            ("x-other", "café", 201, null),
         };
 
         foreach (var name in new[] { "host", "origin", "x-other", "bead-after" })
         {
-            foreach (var value in new[] { "café", "a\u0007b", "x " })
+            foreach (var value in name == "x-other" ? (string[])["a\u0007b", "x "] : ["café", "a\u0007b", "x "])
             {
                 cases.Add((name, value, 400, null));
             }
@@ -280,7 +293,7 @@ public sealed partial class HttpTransportServerTests
             Assert.Equal(before + (status == 201 ? 1 : 0), connections.Count);
         }
 
-        Assert.Equal(2, transport.ConnectionHandles.Count);
+        Assert.Equal(3, transport.ConnectionHandles.Count);
         await Until(() =>
         {
             return refusals.Count == 1;
@@ -794,7 +807,7 @@ public sealed partial class HttpTransportServerTests
                 // HTTP's own 400, from the page it names: a control character, an octet past ASCII,
                 // and an absolute-form target whose authority is no host
                 await Answered(ConnectWith($"Origin: {Page}\r\nX-Other: a\u0007b\r\n")),
-                await Answered(ConnectWith($"Origin: {Page}\r\nX-Other: café\r\n")),
+                await Answered(ConnectWith($"Origin: {Page}\r\naccept: café\r\n")),
                 await Answered($"POST http://localhost:/bead HTTP/1.1\r\nHost: {own}\r\nOrigin: {Page}\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n"),
             ]);
         await Until(() => { return _refusals.Count == 7; });
@@ -803,7 +816,7 @@ public sealed partial class HttpTransportServerTests
     }
 
     [Fact]
-    public async Task Answers_400_unmarked_with_none_of_the_path_s_fields_a_field_holding_a_control_character_other_than_HTAB_or_an_octet_past_ASCII_and_tells_nothing()
+    public async Task Answers_400_unmarked_with_none_of_the_path_s_fields_a_control_character_other_than_HTAB_in_any_field_or_an_octet_past_ASCII_in_one_it_reads_and_tells_nothing()
     {
         foreach (var options in new[] { new HttpTransportServerOptions(), new HttpTransportServerOptions { Origins = ["http://a.example"] } })
         {
@@ -840,8 +853,8 @@ public sealed partial class HttpTransportServerTests
                 "X-Other: a\u0007b",
                 "Origin: http://a.example\u007f",
                 "Origin: http://caf\u00e9.example",
-                "X-Other: caf\u00e9",
-                $"X-Other: {Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("caf\u00e9"))}",
+                "accept: caf\u00e9",
+                $"accept: {Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("caf\u00e9"))}",
             })
             {
                 foreach (var namedPage in new[] { false, true })

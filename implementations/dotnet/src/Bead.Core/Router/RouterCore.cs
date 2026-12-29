@@ -67,8 +67,16 @@ internal sealed partial class RouterCore : IDisposable
     private readonly SendingTransfers _sendings = new();
     private readonly RouterRequester _requester;
     private readonly AnsweringCalls _answeringCalls;
-    private readonly ConcurrentDictionary<ProcedureAddress, Registered> _resolvers = new();
-    private readonly ConcurrentDictionary<ushort, int> _services = new();
+
+    // what registers a resolver, one thread at a time, held through resolvers registered together
+    private readonly Lock _registering = new();
+
+    // the resolvers registered together, none otherwise; under the lock
+    private Dictionary<ProcedureAddress, Registered>? _together;
+
+    // ! replaced whole as resolvers are registered together: a request reads it without the lock, and
+    // meets all of them or none. One registered alone goes in the table as it is
+    private volatile ResolverTable _resolvers = new();
 
     // the handler each request was routed to, by the very header dispatched
     private readonly ConditionalWeakTable<RequestHeader, IRequestHandler> _handlers = [];
@@ -86,6 +94,12 @@ internal sealed partial class RouterCore : IDisposable
     // what skips an answer, gates a send and sends a cancel, so the skip and the gate always agree
     private volatile bool _isDisposed;
     private bool _isStateDisposed;
+
+    // the tokens of the calls made and not ended, which a close and the handle's mark read
+    private readonly CallSignals _signals = new();
+
+    // what its server heard of the message the turn running now takes
+    private Heard _taking;
 
     // how many requests it took to their credential, read and drawn on its scheduler
     private long _taken;
@@ -231,6 +245,21 @@ internal sealed partial class RouterCore : IDisposable
     /// <summary>The scheduler everything the core holds is touched on.</summary>
     internal SerialScheduler Loop { get; }
 
+    /// <summary>What its server heard of the message the turn running now takes; nothing in another turn.</summary>
+    internal Heard Taking
+    {
+        get
+        {
+            return _taking;
+        }
+
+        set
+        {
+            _taking = value;
+            Loop.Holding = value.Held;
+        }
+    }
+
     // helpers
 
     /// <summary>
@@ -309,6 +338,16 @@ internal sealed partial class RouterCore : IDisposable
     {
         var (response, isInPlace) = answer;
         var (connectionHandle, header) = target;
+
+        // ! as an admission's: a handler's SESSION_REQUIRED to a call that presented a credential is
+        // told ACCESS_DENIED, a destination's behind a relay left as it came (spec 9.2, step 6)
+        if (!isInPlace
+            && header is { DestinationId: null, Credential: not null }
+            && response.Failure is { Scope: FailureScope.Protocol, Code: (ushort)ProtocolCode.SessionRequired } told)
+        {
+            response = RouterAnswer.OfFailure(told with { Code = (ushort)ProtocolCode.AccessDenied });
+        }
+
         var callId = header.CallId;
         var call = new CallAddress(callId, connectionHandle);
 
@@ -340,14 +379,15 @@ internal sealed partial class RouterCore : IDisposable
         // procedure's
         IRequestHandler? resolver = _handlers.TryGetValue(header, out var routed)
             ? routed
-            : header.DestinationId is null && _resolvers.TryGetValue(new ProcedureAddress(header.ServiceId, header.ProcedureId), out var registered)
+            : header.DestinationId is null && _resolvers.ByAddress.TryGetValue(new ProcedureAddress(header.ServiceId, header.ProcedureId), out var registered)
                 ? registered.Resolver
                 : null;
 
         var transfer = response.Failure is null
             ? ResultTransferOf(response.Payload, (result, _placement.PayloadLimitOf(resolver?.MaximumPayloadBytes), header))
             : null;
-        var undo = _port.BeforeAnswer(new AnswerInfo(target, response.Failure is not null, resolver) { Presented = answering.Presented });
+        var isPastSession = response.Failure is null && answering.Life is { IsEnded: true };
+        var undo = _port.BeforeAnswer(new AnswerInfo(target, response.Failure is not null, resolver) { Presented = answering.Presented, IsSessionEnded = isPastSession });
 
         // its answer going out: a second goes nowhere, and this one closes the call once done
         _answeringCalls.Answer(target);
@@ -375,7 +415,7 @@ internal sealed partial class RouterCore : IDisposable
                 await _writer.Deliver(
                     response.Failure is { } failure
                         ? new Envelope { Header = new FailureHeader { CallId = callId }, Failure = failure }
-                        : new Envelope { Header = result, Payload = response.Payload },
+                        : new Envelope { Header = result, IsAnnouncing = header.ServiceId == Authentication.ProtocolService, Payload = response.Payload },
                     (connectionHandle,
                     () =>
                     {
@@ -383,6 +423,11 @@ internal sealed partial class RouterCore : IDisposable
                         // (spec/debugging.md 9.1), and its call id is the peer's to open again
                         EndAnswered(answering, response.Failure is { } failed ? (CallOutcome.Failure, failed) : (CallOutcome.Result, null));
                         _answeringCalls.Close(call, answering);
+
+                        if (isPastSession)
+                        {
+                            _port.OnAnsweredPastSession(target);
+                        }
                     }
                 ));
             }
@@ -667,64 +712,93 @@ internal sealed partial class RouterCore : IDisposable
     private void Dispatch(IRequestHandler resolver, (AnswerTarget Target, AnsweringCall Answering, ReadOnlyMemory<byte> Payload) dispatched)
     {
         var (target, answering, payload) = dispatched;
-        var props = new RequestResolverProps
+
+        if (Loop.Holding is not { } held)
         {
-            ConnectionHandle = target.ConnectionHandle,
-            Header = target.Header,
-            IsAdmitted = true,
-            Payload = payload,
-            Session = answering.Session,
-            Signal = answering.Source.Token,
-            TransportCredential = answering.TransportCredential,
-        };
+            Start();
 
-        Task.Factory
-            .StartNew(
-                () =>
+            return;
+        }
+
+        // ! the one thing a turn queues elsewhere than on its scheduler, which would not hold it
+        held.Then(() =>
+        {
+            try
+            {
+                Start();
+            }
+            catch (Exception reason)
+            {
+                Post(() =>
                 {
-                    // ! the turn that starts it races its call's end, off the core's scheduler: the
-                    // call's own swap decides, and a call that ended before its turn starts no
-                    // resolver
-                    if (!AnsweringCalls.Run(answering))
+                    _port.Report(reason, target.ConnectionHandle);
+                    Refuse(ProtocolFailureOf(ProtocolCode.ProcedureFailed), (target, answering));
+                });
+            }
+        });
+
+        void Start()
+        {
+            var props = new RequestResolverProps
+            {
+                ConnectionHandle = target.ConnectionHandle,
+                Header = target.Header,
+                IsAdmitted = true,
+                Payload = payload,
+                Session = answering.Session,
+                Signal = answering.Source.Token,
+                TransportCredential = answering.TransportCredential,
+            };
+
+            Task.Factory
+                .StartNew(
+                    () =>
                     {
-                        return Task.CompletedTask;
-                    }
-
-                    return resolver.Handle(props);
-                },
-                CancellationToken.None,
-                TaskCreationOptions.DenyChildAttach,
-                _resolverScheduler)
-            .Unwrap()
-            .ContinueWith(
-                (handled) =>
-                {
-                    // * settled, it gives back the place it kept while it outlived its call
-                    _answeringCalls.Settle(answering);
-
-                    if (handled.IsCompletedSuccessfully)
+                        // ! the turn that starts it races its call's end, off the core's scheduler: the
+                        // call's own swap decides, and a call that ended before its turn starts no
+                        // resolver
+                        return AnsweringCalls.Run(answering) ? resolver.Handle(props) : Task.CompletedTask;
+                    },
+                    CancellationToken.None,
+                    TaskCreationOptions.DenyChildAttach,
+                    _resolverScheduler)
+                .Unwrap()
+                .ContinueWith(
+                    (handled) =>
                     {
-                        return;
-                    }
+                        // * settled, it gives back the place it kept while it outlived its call
+                        _answeringCalls.Settle(answering);
 
-                    var reason = handled.Exception?.InnerException ?? new TaskCanceledException(handled);
+                        if (handled.IsCompletedSuccessfully)
+                        {
+                            return;
+                        }
 
-                    if (!answering.IsAborted || answering.IsFailedAnswered)
-                    {
-                        _port.Report(reason, target.ConnectionHandle);
-                    }
+                        var reason = handled.Exception?.InnerException ?? new TaskCanceledException(handled);
 
-                    // ! a resolver that fails before it answers is answered PROCEDURE_FAILED, so its
-                    // requester does not wait out its timeout (spec 9.5); a call cancelled, or gone
-                    // with its connection, is answered nothing, and one answered keeps its answer
-                    if (_answeringCalls.IsAnswering(target))
-                    {
-                        Refuse(ProtocolFailureOf(ProtocolCode.ProcedureFailed), (target, answering));
-                    }
-                },
-                CancellationToken.None,
-                TaskContinuationOptions.DenyChildAttach,
-                Loop);
+                        if (!answering.IsAborted || answering.IsFailedAnswered)
+                        {
+                            _port.Report(reason, target.ConnectionHandle);
+                        }
+
+                        // ! a resolver that fails before it answers is answered PROCEDURE_FAILED, so its
+                        // requester does not wait out its timeout (spec 9.5); a call cancelled, or gone
+                        // with its connection, is answered nothing, and one answered keeps its answer
+                        if (_answeringCalls.IsAnswering(target))
+                        {
+                            Refuse(ProtocolFailureOf(ProtocolCode.ProcedureFailed), (target, answering));
+                        }
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.DenyChildAttach,
+                    Loop);
+        }
+    }
+
+    /// <summary>The number drawn as a request opened, which orders what settles in any order.</summary>
+    internal long NumberOf(AnswerTarget target)
+    {
+        return _answeringCalls.CallOf(target.Header)?.Number ?? 0;
     }
 
     // what refuses a request before its payload is read: its resolver's admission, on its header,
@@ -922,6 +996,7 @@ internal sealed partial class RouterCore : IDisposable
         }
 
         var answering = _answeringCalls.Open(target);
+        answering.From = (message.Address, message.Port);
         var dispatched = (target, answering);
 
         // ! what its transport carried stands for ELSEWHERE alone, and stays here for any other: its
@@ -938,7 +1013,7 @@ internal sealed partial class RouterCore : IDisposable
         Registered? registered = null;
         IRequestHandler? resolver = header.DestinationId is not null
             ? _port.HandlerOfDestination(header)
-            : _resolvers.TryGetValue(new ProcedureAddress(header.ServiceId, header.ProcedureId), out registered)
+            : _resolvers.ByAddress.TryGetValue(new ProcedureAddress(header.ServiceId, header.ProcedureId), out registered)
                 ? registered.Resolver
                 : null;
 
@@ -986,6 +1061,14 @@ internal sealed partial class RouterCore : IDisposable
             return;
         }
 
+        // ! the protocol's own service is this side's, never a destination's (spec 14.3)
+        if (header is { DestinationId: not null, ServiceId: Authentication.ProtocolService })
+        {
+            Refuse(ProtocolFailureOf(ProtocolCode.ServiceUnknown, "no service 0"), dispatched);
+
+            return;
+        }
+
         // ! step 5 of section 9.2: a resolver its connection's transport does not take is none, its
         // series kept (spec 9.11; spec/debugging.md 8.3); one that names a destination is its relay's,
         // whatever its connection's transport takes
@@ -993,12 +1076,15 @@ internal sealed partial class RouterCore : IDisposable
 
         try
         {
-            if (header.DestinationId is null && resolver is not null && !_port.TakesProcedure(connectionHandle, new ProcedureAddress(header.ServiceId, header.ProcedureId)))
+            if (header.DestinationId is null && header.ServiceId != Authentication.ProtocolService && resolver is not null && !_port.TakesProcedure(connectionHandle, new ProcedureAddress(header.ServiceId, header.ProcedureId)))
             {
                 resolver = null;
             }
 
-            isServiceKnown = resolver is null && IsServiceKnown(header.ServiceId, connectionHandle);
+            isServiceKnown = resolver is null
+                && (header.ServiceId == Authentication.ProtocolService
+                    ? _resolvers.ByAddress.ContainsKey(Authentication.Procedure.Address)
+                    : IsServiceKnown(header.ServiceId, connectionHandle));
         }
         catch (Exception reason)
         {
@@ -1086,7 +1172,9 @@ internal sealed partial class RouterCore : IDisposable
     // on a refusal's path alone, until one is taken
     private bool IsServiceKnown(ushort serviceId, string connectionHandle)
     {
-        return _services.ContainsKey(serviceId) && _resolvers.Keys.Where((address) =>
+        var resolvers = _resolvers;
+
+        return resolvers.Services.ContainsKey(serviceId) && resolvers.ByAddress.Keys.Where((address) =>
         {
             return address.ServiceId == serviceId;
         }).OrderBy((address) =>
@@ -1110,7 +1198,7 @@ internal sealed partial class RouterCore : IDisposable
 
     // * an access refused, told as its refusal is answered, its record built only while someone
     // listens (spec 13.12): never the credential, nor a claim, nor an admission's detail
-    private void TellRefused((AccessRefusalStage Stage, ProtocolCode Code, string? Reason) refused, Arrival arrival)
+    private void TellRefused((AccessRefusalStage Stage, ProtocolCode Code, string? Reason, string? Hook) refused, Arrival arrival)
     {
         if (!_port.TellsAccessRefusals)
         {
@@ -1124,6 +1212,7 @@ internal sealed partial class RouterCore : IDisposable
             Stage = refused.Stage,
             Code = refused.Code,
             Reason = refused.Reason,
+            Hook = refused.Hook,
             CredentialScheme = header.Credential?.Scheme,
             ServiceId = header.ServiceId,
             ProcedureId = header.ProcedureId,
@@ -1181,8 +1270,7 @@ internal sealed partial class RouterCore : IDisposable
 
         if (credential is { } presented && !schemes.Contains(presented.Scheme))
         {
-            Refuse(ProtocolFailureOf(ProtocolCode.CredentialUnsupported, CallSession.CredentialSchemesDetailOf(schemes)), (target, answering));
-            TellRefused((AccessRefusalStage.Credential, ProtocolCode.CredentialUnsupported, "scheme"), arrival);
+            RefuseCredential((ProtocolFailureOf(ProtocolCode.CredentialUnsupported, CallSession.CredentialSchemesDetailOf(schemes)), "scheme"), arrival);
 
             return;
         }
@@ -1196,8 +1284,7 @@ internal sealed partial class RouterCore : IDisposable
             {
                 if (IsResolving(arrival))
                 {
-                    Refuse(ProtocolFailureOf(ProtocolCode.SessionRequired, "no credential came"), (target, answering));
-                    TellRefused((AccessRefusalStage.Credential, ProtocolCode.SessionRequired, "nothing-carried"), arrival);
+                    RefuseCredential((ProtocolFailureOf(ProtocolCode.SessionRequired, "no credential came"), "nothing-carried"), arrival);
                 }
             });
 
@@ -1331,14 +1418,15 @@ internal sealed partial class RouterCore : IDisposable
         // a credential that resolves to no session does not hold, whatever the procedure requires
         if (resolvedSession is null && arrival.Target.Header.Credential is not null)
         {
-            Refuse(ProtocolFailureOf(ProtocolCode.SessionRequired, "the credential does not hold"), (arrival.Target, arrival.Answering));
-            TellRefused((AccessRefusalStage.Credential, ProtocolCode.SessionRequired, why), arrival);
+            RefuseCredential((ProtocolFailureOf(ProtocolCode.SessionRequired, "the credential does not hold"), why), arrival);
 
             return;
         }
 
         arrival.Answering.Session = resolvedSession;
         arrival.Answering.OwnEnd = resolvedSession?.End;
+        arrival.Answering.Life = resolution.Result.Life ?? (resolvedSession is { Identifier: null } ? Taking.Life : null);
+        arrival.Answering.IsAuthentication = resolution.Result.IsAuthentication;
 
         // a credential's session runs with the end its side keeps for its identifier, renewed by it;
         // one a relay verified for its destination alone runs with its own
@@ -1354,19 +1442,93 @@ internal sealed partial class RouterCore : IDisposable
     // it, and its dispatch, or its transfer's first credit
     private void Admit(IRequestHandler resolver, Arrival arrival)
     {
+        var (target, answering, _) = arrival;
+        var (connectionHandle, header) = target;
+
+        // routed, it is asked its admission, on its header and its call's session
+        var judged = RefusalOf(resolver, new AdmissionRequest(connectionHandle, header) { Session = answering.Session, TransportCredential = answering.TransportCredential });
+
+        // the common call allocates nothing to wait with
+        if (EventsToldOf(arrival) is not null)
+        {
+            var (admitted, by) = ((arrival, judged), resolver);
+
+            OnceTold(
+                arrival,
+                () =>
+                {
+                    Admitted(by, admitted);
+                });
+
+            return;
+        }
+
+        Admitted(resolver, (arrival, judged));
+    }
+
+    private Task? EventsToldOf(Arrival arrival)
+    {
+        return _port.EventsToldOf(arrival.Target.ConnectionHandle, Limits.MaximumAnsweringCalls);
+    }
+
+    // a call its credential refuses, and why, which its refusal's listeners hear alone
+    private void RefuseCredential((Failure Failure, string? Reason) refused, Arrival arrival)
+    {
+        OnceTold(
+            arrival,
+            () =>
+            {
+                Refuse(refused.Failure, (arrival.Target, arrival.Answering));
+                TellRefused((AccessRefusalStage.Credential, (ProtocolCode)refused.Failure.Code, refused.Reason, null), arrival);
+            });
+    }
+
+    // * what its connection's session has still to tell holds a call past its admission or its
+    // credential's refusal, never a turn nor a count (spec 15.12): whatever the application writes
+    // there, in an admission, a resolver or what hears a refusal, a peer has no more wait than its
+    // calls hold (spec 9.2, step 3). ! marked running in this turn: a call cancelled meanwhile keeps
+    // its place, as one its resolver outlives
+    private void OnceTold(Arrival arrival, Action next)
+    {
+        if (EventsToldOf(arrival) is not { } told)
+        {
+            next();
+
+            return;
+        }
+
+        _ = AnsweringCalls.Run(arrival.Answering);
+        told.ContinueWith(
+            (_) =>
+            {
+                _answeringCalls.Settle(arrival.Answering);
+
+                if (IsResolving(arrival))
+                {
+                    Take(next, arrival);
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.DenyChildAttach,
+            Loop);
+    }
+
+    // a call its admission judged: refused, or dispatched, or its transfer's first credit
+    private void Admitted(IRequestHandler resolver, (Arrival Arrival, (Failure? Refusal, AdmissionRefusals.Mark? Mark) Judged) admitted)
+    {
+        var (arrival, judged) = admitted;
         var (target, answering, payload) = arrival;
         var (connectionHandle, header) = target;
         var dispatched = (target, answering);
 
-        // routed, it is asked its admission, on its header and its call's session
-        if (RefusalOf(resolver, new AdmissionRequest(connectionHandle, header) { Session = answering.Session, TransportCredential = answering.TransportCredential }) is ({ } refusal, var mark))
+        if (judged is ({ } refusal, var mark))
         {
             Refuse(refusal, dispatched);
 
             // an admission's refusal, not a route's, nor an admission that failed
             if (mark is not null)
             {
-                TellRefused((AccessRefusalStage.Admission, (ProtocolCode)refusal.Code, mark.Name), arrival);
+                TellRefused((AccessRefusalStage.Admission, (ProtocolCode)refusal.Code, mark.Name, mark.Hook), arrival);
             }
 
             return;
@@ -1677,8 +1839,10 @@ internal sealed partial class RouterCore : IDisposable
         }
     }
 
-    private void RejectPendingOnLoop(string reason, string? connectionHandle)
+    private void RejectPendingOnLoop(string reason, (string? ConnectionHandle, HashSet<CallSignals.CallSignal>? Cancelled) closed)
     {
+        var connectionHandle = closed.ConnectionHandle;
+
         // what the connection receives and sends, what it opened, its call ids reserved and what it
         // was told of its session go with it, before anything hears of it; its transfers first, so
         // the budget the received give back grants no credit to one about to go
@@ -1702,7 +1866,7 @@ internal sealed partial class RouterCore : IDisposable
         // is cancelled in this turn, its callbacks after it, and a call given it settled already fails
         // as closed, not as a cancel; a resolver hears its call's rejection in a later turn, its
         // signal cancelled, a relay's leg B among them
-        rejected.Reject(reason);
+        rejected.Reject(reason, closed.Cancelled);
 
         foreach (var answering in aborted)
         {
@@ -1789,19 +1953,22 @@ internal sealed partial class RouterCore : IDisposable
     /// As <see cref="Receive(TransportMessage, string)"/>, with what its side runs once the job that
     /// takes it returned or threw: the release of its intake's count (spec 15.12, decision 0046).
     /// </summary>
-    internal void Receive(TransportMessage message, (string ConnectionHandle, Action Taken) received)
+    internal void Receive(TransportMessage message, (string ConnectionHandle, Heard Heard) received)
     {
-        var (connectionHandle, taken) = received;
+        var (connectionHandle, heard) = received;
 
         Post(() =>
         {
+            Taking = heard;
+
             try
             {
                 ReceiveOnLoop(message, connectionHandle);
             }
             finally
             {
-                taken();
+                Taking = default;
+                heard.Taken?.Invoke();
             }
         });
     }
@@ -1828,27 +1995,85 @@ internal sealed partial class RouterCore : IDisposable
                 nameof(resolver));
         }
 
-        if (_resolvers.ContainsKey(procedure.Address))
+        lock (_registering)
         {
-            throw new ArgumentException($"{procedure.ProcedureName} is already a registered resolver", nameof(resolver));
-        }
-
-        // declared as it is registered (spec/debugging.md 7.2): one its router's registry refuses is
-        // not registered either
-        var series = _metrics?.DeclareResolver(procedure, resolver is INotificationResolver);
-
-        if (!_resolvers.TryAdd(procedure.Address, new Registered(resolver, series)))
-        {
-            throw new ArgumentException($"{procedure.ProcedureName} is already a registered resolver", nameof(resolver));
-        }
-
-        _services.AddOrUpdate(
-            procedure.ServiceId,
-            1,
-            (_, count) =>
+            if (_resolvers.ByAddress.ContainsKey(procedure.Address) || _together?.ContainsKey(procedure.Address) is true)
             {
-                return count + 1;
-            });
+                throw new ArgumentException($"{procedure.ProcedureName} is already a registered resolver", nameof(resolver));
+            }
+
+            // declared as it is registered (spec/debugging.md 7.2): one its router's registry
+            // refuses is not registered either
+            var registered = new Registered(resolver, _metrics?.DeclareResolver(procedure, resolver is INotificationResolver));
+
+            if (_together is { } together)
+            {
+                together.Add(procedure.Address, registered);
+            }
+            else
+            {
+                _resolvers.Add(registered);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="register"/>, whose resolvers and requesters this thread registers and
+    /// declares are kept together: one that throws leaves none of them on the router, nor in its
+    /// registry. A resolver another thread registers waits for its end. Nothing of the application's
+    /// runs in it, so none is run within another.
+    /// </summary>
+    internal void Together(Action register)
+    {
+        lock (_registering)
+        {
+            Dictionary<ProcedureAddress, Registered> together = [];
+
+            _together = together;
+
+            try
+            {
+                if (_metrics is { } metrics)
+                {
+                    metrics.Together(register);
+                }
+                else
+                {
+                    register();
+                }
+
+                _resolvers = _resolvers.With(together.Values);
+            }
+            finally
+            {
+                _together = null;
+            }
+        }
+    }
+
+    /// <summary>Registers what answers a procedure of the protocol's own service, declared to none.</summary>
+    internal void RegisterProtocolResolver(IRequestResolver resolver)
+    {
+        lock (_registering)
+        {
+            _resolvers.Add(new Registered(resolver, _metrics?.DeclareResolver(resolver.Procedure, false)));
+        }
+    }
+
+    /// <summary>Refuses an authentication, told as a credential's refusal is.</summary>
+    internal async Task RefuseAccess((Failure Failure, string? Reason) refused, AnswerTarget target)
+    {
+        if (!IsAnswering(target) || _answeringCalls.CallOf(target.Header) is not { } answering)
+        {
+            return;
+        }
+
+        var answered = AnswerInPlace(refused.Failure, target);
+
+        TellRefused(
+            (AccessRefusalStage.Credential, (ProtocolCode)refused.Failure.Code, refused.Reason, null),
+            new Arrival(target, answering, ReadOnlyMemory<byte>.Empty) { Arrived = target.Header, From = answering.From });
+        await answered;
     }
 
     /// <summary>
@@ -1859,9 +2084,18 @@ internal sealed partial class RouterCore : IDisposable
     /// </summary>
     public void RejectPending(string reason, string? connectionHandle = null)
     {
+        RejectPending(reason, (connectionHandle, null));
+    }
+
+    /// <summary>
+    /// As <see cref="RejectPending(string, string?)"/>, a close's: each call whose token was cancelled as
+    /// that was told, as <see cref="CancelledOn"/> gave, fails as cancelled.
+    /// </summary>
+    internal void RejectPending(string reason, (string? ConnectionHandle, HashSet<CallSignals.CallSignal>? Cancelled) closed)
+    {
         Post(() =>
         {
-            RejectPendingOnLoop(reason, connectionHandle);
+            RejectPendingOnLoop(reason, closed);
         });
     }
 
@@ -1973,7 +2207,7 @@ internal sealed partial class RouterCore : IDisposable
     /// <summary>The series a procedure's notifications count into, its resolver's as it was registered; none for none.</summary>
     internal NotifyingSeries? NotifyingSeriesOf(ProcedureAddress procedure)
     {
-        return _resolvers.TryGetValue(procedure, out var registered) ? registered.Series?.Notifying : null;
+        return _resolvers.ByAddress.TryGetValue(procedure, out var registered) ? registered.Series?.Notifying : null;
     }
 
     /// <summary>
@@ -1984,7 +2218,7 @@ internal sealed partial class RouterCore : IDisposable
     {
         return Loop.Run(() =>
         {
-            return _writer.Carrying(envelope, (going.ConnectionHandle, null, null, going.Series));
+            return _writer.Carrying(envelope, (going.ConnectionHandle, (null, false), null, going.Series));
         });
     }
 
@@ -2008,8 +2242,8 @@ internal sealed partial class RouterCore : IDisposable
     /// <summary>
     /// Disposed in two steps (decision 0045): its mark at once, so what is made after fails unsent;
     /// then, in a job of its own behind what came before it, the turn it was made in included, it
-    /// rejects what still waits, cancels the signal of each call it still answers, and sends nothing
-    /// more: no cancel either.
+    /// cancels at its peer each call its token had ended, rejects what still waits, cancels the signal
+    /// of each call it still answers, and sends nothing more.
     /// </summary>
     public void Dispose()
     {
@@ -2024,17 +2258,57 @@ internal sealed partial class RouterCore : IDisposable
     internal void MarkDisposed()
     {
         _isDisposed = true;
+        _signals.Mark();
     }
 
     /// <summary>
-    /// The dispose's job, on the core's scheduler: the state's mark first, then what its router lets
-    /// go with it, then what waits rejected, application code last.
+    /// Runs a call in a turn of its own behind what came before it, its token followed from now until
+    /// it ends: what came first of its end and of the router's dispose ends the call (spec 9.1).
+    /// </summary>
+    internal Task<RouterResult> RunCall(Func<CallSignals.CallSignal?, Task<RouterResult>> call, (CancellationToken Token, string ConnectionHandle) made)
+    {
+        // ! followed at the call, and let go of by the requester's RequestOnLoop, or by what refuses or
+        // throws ahead of it
+        var signal = _signals.Follow(made.ConnectionHandle, made.Token);
+
+        return Loop.RunBehind(() =>
+        {
+            try
+            {
+                return call(signal);
+            }
+            catch
+            {
+                signal?.Dispose();
+
+                throw;
+            }
+        });
+    }
+
+    /// <summary>The calls whose token came before their connection's close, asked as that close is told.</summary>
+    internal HashSet<CallSignals.CallSignal>? CancelledOn(string connectionHandle)
+    {
+        return _signals.CancelledOn(connectionHandle);
+    }
+
+    /// <summary>Fails each call that waits for its connection to authenticate: none goes.</summary>
+    internal void RejectWaiting(Exception reason, HashSet<CallSignals.CallSignal>? cancelled = null)
+    {
+        _requester.RejectWaiting(reason, cancelled);
+    }
+
+    /// <summary>
+    /// The dispose's job, on the core's scheduler: the calls whose token came first cancelled at their
+    /// peer, then the state's mark, past which nothing goes, then what its router lets go with it, then
+    /// what waits rejected, application code last.
     /// </summary>
     internal void DisposeOnLoop(Action? alongside)
     {
+        _requester.EndCancelled();
         _isStateDisposed = true;
         alongside?.Invoke();
-        RejectPendingOnLoop($"{Disposed} before the answer", null);
+        RejectPendingOnLoop($"{Disposed} before the answer", default);
     }
 
     // what the requester asks of the core it serves: the core's port, its scheduler, whether its
@@ -2053,6 +2327,11 @@ internal sealed partial class RouterCore : IDisposable
         public void Post(Action action)
         {
             core.Post(action);
+        }
+
+        public CallSignals.CallSignal? Follow(string connectionHandle, CancellationToken token)
+        {
+            return core._signals.Follow(connectionHandle, token);
         }
 
         public bool IsCallIdInUse(uint callId, string connectionHandle)
@@ -2114,6 +2393,39 @@ internal sealed partial class RouterCore : IDisposable
     // a resolver registered, and its series, made as it was declared; none while its router counts
     // nothing
     private sealed record Registered(IRequestResolver Resolver, ResolverSeries? Series);
+
+    // the resolvers a router answers by, and the services they are of, the protocol's own aside
+    private sealed class ResolverTable
+    {
+        public ConcurrentDictionary<ProcedureAddress, Registered> ByAddress { get; } = new();
+
+        public ConcurrentDictionary<ushort, bool> Services { get; } = new();
+
+        public void Add(Registered registered)
+        {
+            var address = registered.Resolver.Procedure.Address;
+
+            ByAddress[address] = registered;
+
+            if (address.ServiceId != Authentication.ProtocolService)
+            {
+                Services[address.ServiceId] = true;
+            }
+        }
+
+        // this table and what is registered, in a table of their own
+        public ResolverTable With(IReadOnlyCollection<Registered> registered)
+        {
+            var all = new ResolverTable();
+
+            foreach (var one in ByAddress.Values.Concat(registered))
+            {
+                all.Add(one);
+            }
+
+            return all;
+        }
+    }
 
     // a request of the peer's, routed: where it is answered, its call, its payload — a transfer's
     // opening, for one — and what its credential resolves from, which the call keeps not: its header

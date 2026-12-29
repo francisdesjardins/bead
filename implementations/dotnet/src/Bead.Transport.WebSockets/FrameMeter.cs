@@ -216,8 +216,14 @@ internal sealed class FrameMeter
                 }
 
                 // * each frame charged as it ends, what came of it in this read; a message whole,
-                // its charge taken, then released at once (spec 15.12)
+                // its charge taken, then released at once (spec 15.12); its timer armed first, as below
                 var isWhole = FrameEnded();
+
+                if (isMoved && !isWhole)
+                {
+                    Arm();
+                    isMoved = false;
+                }
 
                 if (Charge(charge) is { } castOff)
                 {

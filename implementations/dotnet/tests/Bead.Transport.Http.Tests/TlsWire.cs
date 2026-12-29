@@ -113,6 +113,33 @@ internal sealed class TlsWire : IAsyncDisposable
     }
 
     /// <summary>
+    /// The last stream each GOAWAY of the session names, read to its socket's end within the bound given.
+    /// </summary>
+    public async Task<List<int>> LastStreams(TimeSpan within)
+    {
+        var named = new List<int>();
+
+        using var bound = BoundOf(within);
+
+        try
+        {
+            while (await ReadFrameWithin(bound.Token) is { } frame)
+            {
+                if (frame.Type == GoAway)
+                {
+                    named.Add(BinaryPrimitives.ReadInt32BigEndian(frame.Payload) & 0x7FFF_FFFF);
+                }
+            }
+
+            throw new TimeoutException($"its socket did not end within {within}");
+        }
+        catch (IOException)
+        {
+            return named;
+        }
+    }
+
+    /// <summary>
     /// The connection's preface and an empty SETTINGS, then a PING each 100 ms and nothing else: how
     /// long after its handshake its server ended it, or reset it, or null when it did not within the
     /// bound, counted from there.
@@ -430,6 +457,19 @@ internal sealed class TlsWire : IAsyncDisposable
     public async Task Send(byte[] data, bool isLast)
     {
         await _tls.WriteAsync(FrameOf((Data, isLast ? EndStream : (byte)0, _nextStream - 2), data), Cancelled);
+    }
+
+    /// <summary>
+    /// The stream left open last ended by a trailer section of the fields given (RFC 9113 §8.1): what it
+    /// was answered next, or reset or ended with.
+    /// </summary>
+    public async Task<TlsAnswer> EndWithTrailers(IReadOnlyList<(string Name, string Value)> trailers)
+    {
+        var streamId = _nextStream - 2;
+
+        await _tls.WriteAsync(FrameOf((Headers, EndStream | EndHeaders, streamId), BlockOf(trailers)), Cancelled);
+
+        return await AnswerOf(streamId);
     }
 
     /// <summary>What the stream left open last was answered next, a 100 among it.</summary>

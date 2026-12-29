@@ -53,6 +53,7 @@ Bead.Transport.WebSockets.WebSocketTransportClient.CloseConnection(Bead.Transpor
 Bead.Transport.WebSockets.WebSocketTransportClient.Connect(Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions! options) -> System.Threading.Tasks.Task!
 Bead.Transport.WebSockets.WebSocketTransportClient.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Bead.Transport.WebSockets.WebSocketTransportClient.Error -> System.Action<System.Exception!>?
+Bead.Transport.WebSockets.WebSocketTransportClient.IsOpen.get -> bool
 Bead.Transport.WebSockets.WebSocketTransportClient.IsSecure.get -> bool
 Bead.Transport.WebSockets.WebSocketTransportClient.Message -> System.Action<Bead.TransportMessage>?
 Bead.Transport.WebSockets.WebSocketTransportClient.Pause() -> void

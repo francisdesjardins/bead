@@ -33,8 +33,40 @@ use crate::runtime::clock::SharedClock;
 use crate::runtime::duration::{NEVER, hold};
 use crate::transport::caught;
 
+/// The protocol's own service (spec 16.3).
+pub(crate) const PROTOCOL_SERVICE: u16 = 0;
+
 /// A side's own step on its state as a call's id is drawn.
 pub(crate) type OnDrawn<S> = Box<dyn FnOnce(&mut S, u32) + Send>;
+
+/// What a call that waited goes with: the credential it presents, and the time it has left.
+#[derive(Debug, Clone)]
+pub(crate) struct Going {
+    pub(crate) credential: Option<Credential>,
+    pub(crate) timeout: Duration,
+}
+
+/// What a call that waited goes on by, or fails with.
+pub(crate) type Goes<S> = Box<dyn FnOnce(&mut S, Result<Going, CallError>) + Send>;
+
+/// A call that waits before it goes: how long it may, its signal, and what it goes on by.
+pub(crate) struct Wait<S> {
+    pub(crate) go: Goes<S>,
+    pub(crate) signal: Option<CancellationToken>,
+    pub(crate) timeout: Duration,
+}
+
+/// What a call waits for before it goes, in a place of its own.
+pub(crate) type Waits<S> = Box<dyn FnOnce(&mut S, Wait<S>) + Send>;
+
+// a call as it goes, in the turn it was made or once it waited
+struct Leaving<S> {
+    payload: Bytes,
+    reply: MadeReply,
+    request: CoreRequest<S>,
+    signal: Option<CallSignal>,
+    timeout: Duration,
+}
 
 /// A call this side makes, as its router hands it to its core.
 pub(crate) struct CoreRequest<S> {
@@ -55,6 +87,8 @@ pub(crate) struct CoreRequest<S> {
     // its options' signal, held since the call was made; none, held as its turn starts
     pub(crate) signal: Option<CallSignal>,
     pub(crate) transport_credential: Option<String>,
+    // none, and it goes in this turn (spec 13.14)
+    pub(crate) waits: Option<Waits<S>>,
 }
 
 impl<S> core::fmt::Debug for CoreRequest<S> {
@@ -254,7 +288,38 @@ fn forget<S: Side>(
 // settles a call this side made, once
 fn settle(request: &mut PendingRequest, outcome: Result<RouterResult, CallError>) {
     if let Some(reply) = request.reply.take() {
-        reply(outcome);
+        // ! cancellation settles the caller before its deferred cleanup; an answer read in that turn
+        // takes the pending call out, but cannot change that settlement
+        reply(if has_cancelled(request.signal.as_ref()) {
+            Err(CallError::Cancelled(Some(request.call_id)))
+        } else {
+            outcome
+        });
+    }
+}
+
+fn has_cancelled(signal: Option<&CallSignal>) -> bool {
+    signal.is_some_and(CallSignal::has_cancelled)
+}
+
+// whether a call its connection's close, or its router's dispose, ends now is its signal's, ended as
+// that was made (spec 9.1)
+fn came_first<S: Side>(state: &mut S, signal: Option<&CallSignal>) -> bool {
+    if state.core().is_disposed() {
+        has_cancelled(signal)
+    } else {
+        signal.is_some_and(|signal| signal.is_among(&state.core().ended_first))
+    }
+}
+
+/// Settles a call [`take_all`] gave, its connection closed or its router disposed of.
+pub(crate) fn disconnect<S: Side>(state: &mut S, (mut request, reason): (PendingRequest, &str)) {
+    if let Some(reply) = request.reply.take() {
+        reply(Err(if came_first(state, request.signal.as_ref()) {
+            CallError::Cancelled(Some(request.call_id))
+        } else {
+            CallError::Disconnected(reason.to_owned())
+        }));
     }
 }
 
@@ -411,6 +476,7 @@ pub(crate) fn send_request_chunk<S: Side>(
     let is_last = chunk.is_last;
     let (handed, settled) = (call.clone(), call.clone());
 
+    options.is_credential = state.core().authentication.as_ref() == Some(&(call.clone(), id));
     options.on_hand_off = Some(Box::new(move |state: &mut S| {
         if is_last {
             // the last one handed off, the call waits on its timeout — unless a result opened as it
@@ -493,18 +559,16 @@ fn on_request_refused<S: Side>(state: &mut S, (call, id, error): (&CallAddress, 
 /// Makes a call: it settles as its answer, its timer, its signal or its connection does.
 #[expect(
     clippy::too_many_lines,
-    reason = "a call made through each step of spec 9.1 in its order"
+    reason = "a call judged through each step of spec 9.1 in its order, before it waits or goes"
 )]
 pub(crate) fn request<S: Side>(
     state: &mut S,
-    (payload, request, reply): (Bytes, CoreRequest<S>, CallReply),
+    (payload, mut request, reply): (Bytes, CoreRequest<S>, CallReply),
 ) {
     let core = state.core();
     let procedure = request.procedure;
     let destination_id = request.options.destination_id;
     let handle = Arc::clone(&request.connection_handle);
-    let fail =
-        |failure: Failure| CallError::Failure(failure.of_call(Some(procedure), destination_id));
 
     // what no call can take draws nothing, and is no call: it is not counted
     if request.maximum_payload_bytes == Some(0) {
@@ -524,16 +588,16 @@ pub(crate) fn request<S: Side>(
         return reply(Err(CallError::Refused(error)));
     }
 
-    let signal = request.signal.or_else(|| {
+    let signal = request.signal.take().or_else(|| {
         request
             .options
             .signal
             .as_ref()
-            .map(|signal| core.disposal.watch(signal))
+            .map(|signal| core.disposal.watch((signal, &request.connection_handle)))
     });
 
     // an aborted signal draws nothing
-    if signal.as_ref().is_some_and(CallSignal::has_cancelled) {
+    if has_cancelled(signal.as_ref()) {
         return reply(Err(CallError::Cancelled(None)));
     }
 
@@ -570,19 +634,119 @@ pub(crate) fn request<S: Side>(
         return reply.settle(Err(refusal));
     }
 
+    let is_protocols = procedure.service_id == PROTOCOL_SERVICE;
     let core = state.core();
+    // ! a call that waits for an authentication has its place already, and the authentication takes
+    // one only while no call waits for it (spec 13.14)
+    let authenticating = u64::from(
+        core.authentication
+            .as_ref()
+            .is_some_and(|(call, id)| core.pending.is(call, *id)),
+    );
+    let waiting = if is_protocols {
+        0
+    } else {
+        core.waiting.saturating_sub(authenticating)
+    };
 
     // ! past the calls its peer answers at once, it fails before it goes, drawing no call id
-    if core.pending.count_on(&handle) >= core.limits.maximum_answering_calls {
+    if core.pending.count_on(&handle).saturating_add(waiting) >= core.limits.maximum_answering_calls
+    {
         let failure = core
             .failure(ProtocolCode::CAPACITY_EXCEEDED)
             .saying(format!(
                 "the calls waiting on {handle} are {} at most",
                 core.limits.maximum_answering_calls
-            ));
+            ))
+            .of_call(Some(procedure), destination_id);
 
-        return reply.settle(Err(fail(failure)));
+        return reply.settle(Err(CallError::Failure(failure)));
     }
+
+    let Some(waits) = request.waits.take() else {
+        return go(
+            state,
+            Leaving {
+                payload,
+                reply,
+                request,
+                signal,
+                timeout,
+            },
+        );
+    };
+    let token = signal.as_ref().map(|signal| signal.token().clone());
+
+    core.waiting = core.waiting.saturating_add(1);
+    waits(
+        state,
+        Wait {
+            timeout,
+            signal: token,
+            go: Box::new(move |state: &mut S, waited| {
+                let core = state.core();
+
+                core.waiting = core.waiting.saturating_sub(1);
+
+                match waited {
+                    // ! ended as its connection authenticated, ahead of this turn: it goes nowhere
+                    Ok(_) if has_cancelled(signal.as_ref()) => {
+                        reply.settle(Err(CallError::Cancelled(None)));
+                    }
+                    Ok(Going {
+                        credential,
+                        timeout,
+                    }) => {
+                        request.credential = credential;
+                        go(
+                            state,
+                            Leaving {
+                                payload,
+                                reply,
+                                request,
+                                signal,
+                                timeout,
+                            },
+                        );
+                    }
+                    Err(reason) => {
+                        // ! its signal is heard in a later turn, maybe behind the close's or the
+                        // dispose's; its timer ends it in its own
+                        let is_cancelled = !matches!(reason, CallError::TimedOut(_))
+                            && came_first(state, signal.as_ref());
+
+                        reply.settle(Err(if is_cancelled {
+                            CallError::Cancelled(None)
+                        } else {
+                            reason
+                        }));
+                    }
+                }
+            }),
+        },
+    );
+}
+
+// what a call goes out as, in the place it has: in the turn it was made, or once it waited
+#[expect(
+    clippy::too_many_lines,
+    reason = "a call made through each step of spec 9.1 in its order"
+)]
+fn go<S: Side>(
+    state: &mut S,
+    Leaving {
+        payload,
+        reply,
+        request,
+        signal,
+        timeout,
+    }: Leaving<S>,
+) {
+    let procedure = request.procedure;
+    let destination_id = request.options.destination_id;
+    let handle = Arc::clone(&request.connection_handle);
+    let fail =
+        |failure: Failure| CallError::Failure(failure.of_call(Some(procedure), destination_id));
 
     let Some(call_id) = draw_call_id(state, &handle) else {
         let failure = state
@@ -631,6 +795,7 @@ pub(crate) fn request<S: Side>(
         &call,
         PendingRequest {
             id,
+            call_id,
             destination_id,
             is_sent: false,
             maximum_payload_bytes,
@@ -639,15 +804,10 @@ pub(crate) fn request<S: Side>(
             receiving: None,
             reply: Some(Box::new(move |outcome| {
                 drop(ended);
-                // ! cancellation settles the caller before its deferred cleanup; an answer read
-                // in that turn takes the pending call out, but cannot change that settlement
-                reply.settle(if signal.as_ref().is_some_and(CallSignal::has_cancelled) {
-                    Err(CallError::Cancelled(Some(call_id)))
-                } else {
-                    outcome
-                });
+                reply.settle(outcome);
             })),
             sending: false,
+            signal,
             timeout: Some(timeout),
             timer: None,
         },
@@ -655,6 +815,10 @@ pub(crate) fn request<S: Side>(
 
     if let Some(token) = token {
         watch_signal(state, ((token, watched), (call.clone(), id)));
+    }
+
+    if procedure.service_id == PROTOCOL_SERVICE {
+        state.core().authentication = Some((call.clone(), id));
     }
 
     // * its side's own step, within the turn: a subscription's call bound anew cancels the call
@@ -695,6 +859,7 @@ pub(crate) fn request<S: Side>(
     let (handed, refused) = (call.clone(), call);
 
     options.credential = transport_credential;
+    options.is_credential = header.service_id == PROTOCOL_SERVICE;
     options.on_hand_off = Some(Box::new(move |state: &mut S| {
         on_request_hand_off(state, (&handed, id));
     }));
@@ -819,6 +984,7 @@ fn send_request<S: Side>(
     let (handed, refused) = (call.clone(), call.clone());
 
     options.credential = transport_credential;
+    options.is_credential = header.service_id == PROTOCOL_SERVICE;
     options.on_hand_off = Some(Box::new(move |state: &mut S| {
         on_request_hand_off(state, (&handed, id));
     }));
@@ -1173,22 +1339,48 @@ pub(crate) fn gate_malformed_result_chunk<S: Side>(
     }
 }
 
-/// Takes every call waiting on one connection, or on all, out of the pending calls, and gives what
-/// settles each, for them to be rejected after.
+/// Takes every call waiting on one connection, or on all, out of the pending calls, for each to be
+/// given to [`disconnect`] after.
 pub(crate) fn take_all<S: Side>(
     state: &mut S,
     handle: Option<&ConnectionHandle>,
-) -> Vec<CallReply> {
-    let core = state.core();
-    let waiting = core.pending.take_all(handle);
+) -> Vec<PendingRequest> {
+    let mut waiting = state.core().pending.take_all(handle);
+
+    for request in &mut waiting {
+        cancel_timer(&mut request.timer);
+    }
 
     waiting
-        .into_iter()
-        .filter_map(|mut request| {
-            cancel_timer(&mut request.timer);
-            request.reply.take()
+}
+
+/// Ends each call its signal ended, its peer told: asked once the dispose was made, ahead of the
+/// state's mark, past which nothing goes (spec 10.1).
+pub(crate) fn end_cancelled<S: Side>(state: &mut S) {
+    let ended: Vec<(CallAddress, u64)> = state
+        .core()
+        .pending
+        .pending
+        .iter()
+        .flat_map(|(connection_handle, calls)| {
+            calls
+                .values()
+                .filter(|request| has_cancelled(request.signal.as_ref()))
+                .map(|request| {
+                    (
+                        CallAddress {
+                            connection_handle: Arc::clone(connection_handle),
+                            call_id: request.call_id,
+                        },
+                        request.id,
+                    )
+                })
         })
-        .collect()
+        .collect();
+
+    for (call, id) in ended {
+        cancelled(state, (&call, id));
+    }
 }
 
 /// Whether `call_id` of this side's is reserved on `handle`.

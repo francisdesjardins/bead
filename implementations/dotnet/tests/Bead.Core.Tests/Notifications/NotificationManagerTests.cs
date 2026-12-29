@@ -30,7 +30,7 @@ public sealed class NotificationManagerTests
     public void Forwards_a_subscriptions_metrics_series_until_it_is_removed()
     {
         var registry = new MetricsRegistry();
-        var metrics = registry.Give(RouterSide.Server);
+        var metrics = registry.Give();
         var procedure = new Procedure { ProcedureId = 1, ProcedureName = "news", ServiceId = 10, ServiceRevision = 1 };
         var one = metrics.DeclareResolver(procedure, true).Notifying;
         var other = metrics.DeclareResolver(procedure with { ProcedureId = 2, ProcedureName = "other" }, true).Notifying;
@@ -70,7 +70,7 @@ public sealed class NotificationManagerTests
     public void Holds_one_subscription_a_procedure_for_each_session_of_a_connection_its_connection_s_and_each_credential_s_by_its_identifier_octet_for_octet()
     {
         var notifications = new NotificationManager(PacingLimits.Default);
-        var grace = new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = "https://a.example", Sub = "grace" };
+        var grace = new SessionIdentifier { Issuer = "https://a.example", Sub = "grace" };
         var inSession = (uint callId, SessionIdentifier identifier) =>
         {
             return CallOf(callId, First) with { Presented = new Presented(new CallSession { Identifier = identifier }, null, 1) };
@@ -90,8 +90,8 @@ public sealed class NotificationManagerTests
         Assert.Equal(1u, notifications.SubscriptionOf(ProcedureOf(10, 1), First));
         Assert.Equal(3u, notifications.SubscriptionOf(ProcedureOf(10, 1), new SubscriptionPlace { ConnectionHandle = First, Identifier = grace with { } }));
         Assert.Equal([(First, 1u), (First, 3u), (First, 5u), (First, 7u)], notifications.Candidates(ProcedureOf(10, 1), Recipients.Every));
-        Assert.Equal(grace, notifications.SubscriptionAt(3, First)!.Value.Session);
-        Assert.Null(notifications.SubscriptionAt(1, First)!.Value.Session);
+        Assert.Equal(grace, notifications.SubscriptionAt(3, First)!.Value.Place.Identifier);
+        Assert.Null(notifications.SubscriptionAt(1, First)!.Value.Place.Identifier);
 
         // the one of a credential's session taken away, every other place stays
         notifications.Unregister(3, First);

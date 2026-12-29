@@ -13,7 +13,7 @@ export interface ISample {
   value: number;
 }
 
-/** What a registry counted of one procedure's calls of one type, made or answered. */
+/** What a registry counted of one procedure's calls, made or answered. */
 export interface IProcedureMetrics {
   /** Each bucket's upper bound, in seconds, and the calls at or under it: in order, `+Inf` last. */
   buckets: [bound: number, cumulative: number][];
@@ -24,7 +24,7 @@ export interface IProcedureMetrics {
    * `dropped`, followed by the code that dropped them where one did.
    */
   notifications: Map<string, number>;
-  /** How the calls that ended ended: by the code a failure names, else by their outcome. */
+  /** How the calls that ended ended, by the `rpc_status_code` they carry, `result` for `OK`. */
   outcomes: Map<string, number>;
   procedure: string;
   /** Whether this side made the calls, as a client's families count them, or answered them. */
@@ -34,7 +34,6 @@ export interface IProcedureMetrics {
   started: number;
   /** Their durations, added, in seconds. */
   sum: number;
-  type: string;
 }
 
 /**
@@ -67,16 +66,22 @@ const CALL_FAMILIES: Readonly<
     readonly [role: CallRole, part: 'bucket' | 'count' | 'handled' | 'started' | 'sum']
   >
 > = Object.freeze({
-  bead_client_call_duration_seconds_bucket: ['made', 'bucket'],
-  bead_client_call_duration_seconds_count: ['made', 'count'],
-  bead_client_call_duration_seconds_sum: ['made', 'sum'],
   bead_client_call_handled_total: ['made', 'handled'],
   bead_client_call_started_total: ['made', 'started'],
-  bead_server_call_duration_seconds_bucket: ['answered', 'bucket'],
-  bead_server_call_duration_seconds_count: ['answered', 'count'],
-  bead_server_call_duration_seconds_sum: ['answered', 'sum'],
   bead_server_call_handled_total: ['answered', 'handled'],
   bead_server_call_started_total: ['answered', 'started'],
+  rpc_client_call_duration_seconds_bucket: ['made', 'bucket'],
+  rpc_client_call_duration_seconds_count: ['made', 'count'],
+  rpc_client_call_duration_seconds_sum: ['made', 'sum'],
+  rpc_server_call_duration_seconds_bucket: ['answered', 'bucket'],
+  rpc_server_call_duration_seconds_count: ['answered', 'count'],
+  rpc_server_call_duration_seconds_sum: ['answered', 'sum'],
+});
+
+// a subscription dropped, by its end: the side that hears made the request that opened it
+const DROPPED_FAMILIES: Readonly<Record<string, CallRole>> = Object.freeze({
+  bead_client_subscriptions_dropped_total: 'made',
+  bead_server_subscriptions_dropped_total: 'answered',
 });
 
 // helpers
@@ -85,6 +90,16 @@ const unescaped = (value: string): string => {
   return value.replaceAll(/\\(.)/g, (_escape, character: string) => {
     return character === 'n' ? '\n' : character;
   });
+};
+
+/** A `rpc_method`'s service and procedure: `1/echo` is service 1's echo, and `_OTHER` neither's. */
+export const methodOf = (method: string): { procedure: string; service: string } => {
+  const slash = method.indexOf('/');
+
+  return {
+    procedure: method.slice(slash + 1),
+    service: slash < 0 ? method : method.slice(0, slash),
+  };
 };
 
 /** Every line of `text` that holds a value; a comment, a blank line or one that does not read is none. */
@@ -107,6 +122,16 @@ export const samplesOf = (text: string): ISample[] => {
         value: Number(value),
       },
     ];
+  });
+};
+
+/**
+ * Whether `text` was written by a registry of another release, whose series carry no `rpc_method`: its
+ * page is of another Bead than the reader, and no row read of it would hold.
+ */
+export const isOfAnotherRelease = (text: string): boolean => {
+  return samplesOf(text).some(({ labels, name }) => {
+    return name.startsWith('bead_') && labels['rpc_method'] === undefined;
   });
 };
 
@@ -146,14 +171,14 @@ export const quantileOf = (
  * Each procedure's calls that `text` counts, made or answered, those named in `left` left out: the
  * reads that show them, whose own would count each read. A procedure's subscriptions are counted on
  * its request's: what was sent on the one that answered it, what was heard on the one that made it.
- * By procedure and by type, made before answered.
+ * By procedure, made before answered.
  */
 export const metricsOf = (text: string, left: readonly string[]): IProcedureMetrics[] => {
   const rows = new Map<string, IProcedureMetrics>();
 
   const rowOf = (labels: ISample['labels'], role: CallRole): IProcedureMetrics => {
-    const { procedure = '', service = '', type = 'request' } = labels;
-    const key = [role, service, procedure, type].join('\n');
+    const { procedure, service } = methodOf(labels['rpc_method'] ?? '');
+    const key = [role, service, procedure].join('\n');
     const row = rows.get(key) ?? {
       buckets: [],
       count: 0,
@@ -164,7 +189,6 @@ export const metricsOf = (text: string, left: readonly string[]): IProcedureMetr
       service,
       started: 0,
       sum: 0,
-      type,
     };
 
     rows.set(key, row);
@@ -179,7 +203,7 @@ export const metricsOf = (text: string, left: readonly string[]): IProcedureMetr
   for (const { labels, name, value } of samplesOf(text)) {
     const [role, part] = CALL_FAMILIES[name] ?? [];
 
-    if (left.includes(labels['procedure'] ?? '')) {
+    if (left.includes(methodOf(labels['rpc_method'] ?? '').procedure)) {
       continue;
     }
 
@@ -187,41 +211,47 @@ export const metricsOf = (text: string, left: readonly string[]): IProcedureMetr
       const row = rowOf(labels, role);
 
       if (part === 'bucket') {
-        row.buckets.push([labels['le'] === '+Inf' ? Infinity : Number(labels['le']), value]);
+        // each way the calls end has a histogram of its own, under the same bounds
+        const bound = labels['le'] === '+Inf' ? Infinity : Number(labels['le']);
+        const held = row.buckets.find(([each]) => {
+          return each === bound;
+        });
+
+        if (held === undefined) {
+          row.buckets.push([bound, value]);
+        } else {
+          held[1] += value;
+        }
       } else if (part === 'count') {
         row.count += value;
+      } else if (part === 'handled') {
+        const status = labels['rpc_status_code'] ?? '';
+
+        add(row.outcomes, [status === 'OK' ? 'result' : status, value]);
       } else if (part === 'sum') {
         row.sum += value;
-      } else if (part === 'started') {
-        row.started += value;
       } else {
-        add(row.outcomes, [labels['code'] ?? labels['outcome'] ?? '', value]);
+        row.started += value;
       }
     } else if (name === 'bead_notifications_sent_total') {
       add(rowOf(labels, 'answered').notifications, [
-        labels['outcome'] === 'sent' ? 'sent' : 'not sent',
+        labels['error_type'] === undefined ? 'sent' : 'not sent',
         value,
       ]);
     } else if (name === 'bead_notifications_heard_total') {
       add(rowOf(labels, 'made').notifications, ['heard', value]);
-    } else if (name === 'bead_subscriptions_dropped_total') {
-      // at this end, which a registry does not say: the request's row it already holds, or the one
-      // that answered it
-      const made = rows.get(['made', labels['service'], labels['procedure'], 'request'].join('\n'));
-
-      add((made ?? rowOf(labels, 'answered')).notifications, [
-        labels['code'] === undefined ? 'dropped' : `dropped ${labels['code']}`,
+    } else if (Object.hasOwn(DROPPED_FAMILIES, name)) {
+      add(rowOf(labels, DROPPED_FAMILIES[name] ?? 'answered').notifications, [
+        labels['rpc_status_code'] === 'closed'
+          ? 'dropped'
+          : `dropped ${labels['rpc_status_code'] ?? ''}`,
         value,
       ]);
     }
   }
 
   return [...rows.values()].toSorted((first, second) => {
-    return (
-      first.procedure.localeCompare(second.procedure) ||
-      first.type.localeCompare(second.type) ||
-      second.role.localeCompare(first.role)
-    );
+    return first.procedure.localeCompare(second.procedure) || second.role.localeCompare(first.role);
   });
 };
 

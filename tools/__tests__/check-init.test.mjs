@@ -15,15 +15,20 @@ import {
   COOLED_DAYS,
   cooledOf,
   csharpEnvOf,
+  downloadedOf,
   envOf,
   flagsOf,
   forgottenByCargo,
   linksOf,
   listeningOf,
   listensOf,
+  integrityOf,
   lockedCommitOf,
+  lockedIntegrityOf,
+  lockedPackagesOf,
   moreLinesOf,
   moreOf,
+  nugetLockOf,
   pairsOf,
   planOf,
   reportsIn,
@@ -37,6 +42,7 @@ import {
   stopped,
   tagsHeldByCargo,
   titleOf,
+  typescriptEnvOf,
   variablesOf,
   versionsOf,
 } from '../check-init.mjs';
@@ -146,8 +152,8 @@ describe('the rows', () => {
 
   test('refuses a row unknown, and a row whose step has not landed', () => {
     assert.throws(() => {
-      return selectedOf(INPUT, [14]);
-    }, /tools\/init-rows\.json holds no row 14/u);
+      return selectedOf(INPUT, [15]);
+    }, /tools\/init-rows\.json holds no row 15/u);
     assert.throws(() => {
       return selectedOf(STEP_4, [1, 12]);
     }, /row 12 lands at step 5; the rows landed are step 4's and those before/u);
@@ -664,6 +670,84 @@ describe('the resolution', () => {
     assert.equal(lockedCommitOf(lockOf('\r\n')), '55938f99da8aa5d3a04897d70c708457038ae03a');
     assert.equal(lockedCommitOf(lockOf('\n').replace(/^source = .*\n/mu, '')), undefined);
     assert.equal(lockedCommitOf('version = 4\n'), undefined);
+  });
+
+  test("the npm lock's Bead is read at its integrity, which another archive's differs from", () => {
+    const lock = JSON.stringify({
+      packages: {
+        '': { dependencies: {} },
+        'node_modules/@francisdesjardins/bead': { integrity: integrityOf('the commit') },
+      },
+    });
+
+    // the sha512 of nothing, as FIPS 180-4's examples give it
+    assert.equal(
+      integrityOf(''),
+      'sha512-z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg/SpIdNs6c5H0NE8XYXysP+DGNKHfuwvY7kxvUdBeoGlODJ6+SfaPg=='
+    );
+    assert.equal(lockedIntegrityOf(lock), integrityOf('the commit'));
+    assert.notEqual(lockedIntegrityOf(lock), integrityOf('the release'));
+    assert.equal(lockedIntegrityOf('{"packages":{}}'), undefined);
+  });
+
+  test('a reused work folder gives each run a fresh npm cache for its repacked version', () => {
+    const work = mkdtempSync(join(tmpdir(), 'bead-init-npm-test-'));
+
+    try {
+      assert.notEqual(
+        typescriptEnvOf(work).npm_config_cache,
+        typescriptEnvOf(work).npm_config_cache
+      );
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  test('a C# project takes the packages its BEADC-TODO.md has a reader download, and no other', () => {
+    assert.deepEqual(
+      downloadedOf(
+        [
+          'curl -fsSL --create-dirs -o bead-release/A.1.0.0.nupkg https://example.test/A.1.0.0.nupkg',
+          'curl -fsSL --create-dirs -o bead-release/SHA256SUMS https://example.test/SHA256SUMS',
+          'Get-ChildItem bead-release/*.1.0.0.nupkg',
+          '',
+        ].join('\n')
+      ),
+      ['A.1.0.0.nupkg']
+    );
+  });
+
+  test("NuGet's lock file is read at the hash of each package, which another file's differs from", () => {
+    const [, hash] = integrityOf('the commit').split('sha512-');
+    const locks = lockedPackagesOf(
+      JSON.stringify({
+        version: 1,
+        dependencies: {
+          'net10.0': {
+            A: { type: 'Direct', requested: '[1.0.0, )', resolved: '1.0.0', contentHash: hash },
+            B: { type: 'Transitive', resolved: '2.0.0', contentHash: 'other' },
+          },
+        },
+      })
+    );
+
+    assert.equal(locks.get('A.1.0.0.nupkg'), integrityOf('the commit'));
+    assert.notEqual(locks.get('B.2.0.0.nupkg'), integrityOf('the commit'));
+    assert.equal(locks.get('C.1.0.0.nupkg'), undefined);
+  });
+
+  test('a C# project that holds no lock file is refused, since a restore in locked mode writes one and passes', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'bead-init-lock-test-'));
+
+    try {
+      assert.throws(() => {
+        return nugetLockOf(folder);
+      }, /holds no packages\.lock\.json/u);
+      writeFileSync(join(folder, 'packages.lock.json'), '{}');
+      assert.equal(nugetLockOf(folder), '{}');
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   test("every part states beadc's version, the one init writes", () => {

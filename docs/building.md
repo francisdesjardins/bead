@@ -119,7 +119,8 @@ A test that needs protoc or protoc-gen-buffa skips when beadc does not find it. 
 
 The goldens, `builder/test/golden/`, are what the targets write. After a change to a target,
 `BEADC_WRITE_GOLDEN=1 yarn test` writes them again. `yarn type-check` compiles the TypeScript ones, the C#
-solution its own, and the Rust workspace's `bead-goldens` the Rust ones. `yarn options:generate` writes the
+solution its own, and the Rust workspace's `bead-goldens` the Rust ones. The workspace's
+`bead-readme` compiles the Rust blocks of the READMEs and of the realtime cookbook. `yarn options:generate` writes the
 code that reads the options, and `yarn unicode:generate` the Unicode tables of a `pattern`.
 
 Each side's interop code is generated from that blueprint, as the root's [`beadc.yaml`](../beadc.yaml)
@@ -194,6 +195,20 @@ another, such as one built here:
 ```sh
 docker build -f ../../builder/Dockerfile -t beadc:local ../..
 BEADC_IMAGE=beadc:local ./beadc.sh generate       # $env:BEADC_IMAGE = 'beadc:local'; ./beadc.ps1 generate
+```
+
+## The guides' code
+
+Each side compiles the code blocks of the guides in its own check: `yarn check` in TypeScript,
+`Bead.Goldens.Tests` in C# and the crate `bead-readme` in Rust. The two contracts they need beside hello's are
+in `docs/guides/contracts/`: `station`, which the getting-started guide writes, and `office`, the realtime
+cookbook's. Each folder has its `.proto`, its `beadc.yaml` and what beadc generates from them.
+
+When a guide's contract block changes, change its `.proto` alike. Then write the folder's code again, from
+`docs/guides/contracts/station` or `docs/guides/contracts/office`, with the same two programs:
+
+```sh
+node ../../../../builder/src/cli.ts generate
 ```
 
 ## The interop

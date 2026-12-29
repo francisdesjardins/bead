@@ -8,7 +8,19 @@
 
 // dependencies
 
-import { isMap, isScalar, isSeq, type Pair, parseDocument, type YAMLMap } from 'yaml';
+import { isDeepStrictEqual } from 'node:util';
+
+import {
+  isCollection,
+  isMap,
+  isPair,
+  isScalar,
+  isSeq,
+  parse,
+  parseDocument,
+  stringify,
+  type YAMLMap,
+} from 'yaml';
 
 import { InputError } from '../diagnostics.ts';
 import type { IWiredTransport } from '../model/selection.ts';
@@ -46,10 +58,55 @@ export interface IRecord {
 
 // constants
 
+/** The folder init has beadc write in, the contract's blueprint among it. */
+export const GENERATED = 'generated';
+
 /** The release a contract init gives its contract, which its owner moves at each release. */
 export const FIRST_CONTRACT_VERSION = '0.1.0';
 
+// how an output is written for a second init to add to it
+const AS_WRITTEN =
+  'in the form it is written: write its output that holds `wiring` a key a line, `language` first, with no anchor or alias, then run init again';
+
 // helpers
+
+// what `beadc.yaml` says of a selection of procedures, of one side of an output, and of an output
+interface ISelectionData {
+  readonly include?: string[];
+}
+
+interface ISideData {
+  readonly procedures?: ISelectionData | readonly ISelectionData[];
+  readonly transports: Record<string, { readonly kind?: string }>;
+}
+
+interface IOutputData {
+  readonly server?: ISideData;
+  readonly client?: ISideData;
+  readonly gateway?: unknown;
+}
+
+// what `text`, a `beadc.yaml` or lines of one, says
+// ! as JSON: two aliases of one anchor are one object, and a change to one would show in the other
+const dataOf = (text: string): unknown => {
+  return JSON.parse(JSON.stringify(parse(text, { logLevel: 'error' })));
+};
+
+// what `text` says, or nothing where it is no YAML
+const saidBy = (text: string): unknown => {
+  try {
+    return dataOf(text);
+  } catch {
+    return undefined;
+  }
+};
+
+// the one `include` list init writes and adds to; none where the side says anything else of its procedures
+const includeOf = ({ procedures = {} }: ISideData): string[] | undefined => {
+  return 'include' in procedures && Object.keys(procedures).length === 1
+    ? procedures.include
+    : undefined;
+};
 
 // the lines of one side of an output: its procedures, then its transports by their kinds
 const sideOf = (
@@ -126,7 +183,7 @@ export const recordText = (record: IRecord): string => {
       : [
           `  contract: { path: ${record.sourceContract.path}, version: ${record.sourceContract.version} } # the contract this service takes, at this version`,
         ]),
-    `blueprint: gen/${record.name}.blueprint.json`,
+    `blueprint: ${GENERATED}/${record.name}.blueprint.json`,
     ...(record.output === undefined ? [] : ['outputs:', ...outputOf(record.output)]),
     "# the output folders are beadc's own: generate takes out what it no longer writes there",
     'clean: true',
@@ -154,9 +211,13 @@ export const addService = (
     'outputs',
     true
   );
+  const given = document.get('outputs', true);
   const clean = document.has('clean');
 
-  if (clean) {
+  if (isSeq(given) && isSeq(outputs)) {
+    // ! the outputs its owner wrote, none of them wired: the service's goes after them
+    given.items.push(...outputs.items);
+  } else if (clean) {
     // ! `outputs` goes before `clean`, where a service's file holds it
     const items = (document.contents as YAMLMap).items;
     const at = items.findIndex((pair) => {
@@ -178,48 +239,59 @@ export const addService = (
 };
 
 /**
- * `text`, a service's `beadc.yaml`, with the choices of `output` it does not hold yet added to the
+ * `given`, a service's `beadc.yaml`, with the choices of `output` it does not hold yet added to the
  * output that holds `wiring`: each side it lacks, a transport of each kind a side lacks, the
- * gateway, and each selector of `selectors`, the flags', that a side's own `include` list lacks.
- * Each is written in its place as recordText writes it, so every line the file held stays as it
- * was: a comment, a key renamed or added by hand, and a selection init does not write, an
- * `exclude` or `[]`, which a selector added leaves as it is.
+ * gateway, and each selector of `selectors`, the flags', that a side's own `include` list lacks. A
+ * client left out of the wiring, `transports: {}`, enters it by its first transport.
+ * Each edit is an insertion, in the form its side is written in, so every line the file held stays: a
+ * comment, a key renamed or added by hand, and a selection init does not write, an `exclude` or
+ * `[]`, which a selector added leaves as it is.
+ * An {@link InputError} refuses a file which would then say anything but what it said and the choices.
+ * ! It says nothing of a selector such a selection leaves out: init holds each one to the blueprint.
  */
 export const addChoices = (
-  text: string,
+  given: string,
   details: { readonly output: IOutputRecord; readonly selectors: readonly string[] }
 ): string => {
   const { output } = details;
-  const document = parseDocument(text);
-  const outputs = document.get('outputs', true);
-  const held = isSeq(outputs)
-    ? outputs.items.find((item) => {
+  const eol = given.includes('\r\n') ? '\r\n' : '\n';
+  // ! the last line ended: what is added after it would otherwise fall into its comment
+  const text = given.endsWith('\n') ? given : `${given}${eol}`;
+  const outputs = parseDocument(text).get('outputs', true);
+  const index = isSeq(outputs)
+    ? outputs.items.findIndex((item) => {
         return isMap(item) && item.has('wiring');
       })
-    : undefined;
+    : -1;
+  const held = isSeq(outputs) ? outputs.items[index] : undefined;
 
+  // ! `config.ts` read a wiring there: a file whose lines hold none, over a merge key, takes no choice
   if (!isMap(held)) {
-    return text;
+    throw new InputError(`init cannot add a choice to beadc.yaml ${AS_WRITTEN}`);
   }
 
-  // each edit: where it starts, where what it replaces ends, and what it writes there
-  const edits: { readonly at: number; readonly end: number; readonly lines: readonly string[] }[] =
-    [];
+  // * what the file is to say, each choice added to it beside the edit that writes it
+  const wanted = dataOf(text) as { readonly outputs: readonly IOutputData[] };
+  const wired = wanted.outputs[index] as IOutputData;
+  const choices: string[] = [];
+  // each edit: where it stands, and what it adds there
+  const edits: { readonly at: number; readonly text: string }[] = [];
+  const textOf = (lines: readonly string[]): string => {
+    return lines
+      .map((line) => {
+        return `${line}${eol}`;
+      })
+      .join('');
+  };
   const written = outputOf(output);
-  // the start of the line `offset` is on, and the start of the next one
+  // the start of the line `offset` is on
   const lineOf = (offset: number): number => {
     return text.lastIndexOf('\n', offset - 1) + 1;
   };
+  // the start of the first line at `offset` or after it
+  // ! a block's range ends there already: one line further, the edit would stand past the next key
   const nextLineOf = (offset: number): number => {
-    const end = text.indexOf('\n', offset);
-
-    return end < 0 ? text.length : end + 1;
-  };
-  // the line a pair of `map` keyed `key` starts on; none where it holds no such pair
-  const pairOf = (map: YAMLMap, key: string): Pair | undefined => {
-    return map.items.find((pair) => {
-      return isScalar(pair.key) && pair.key.value === key;
-    });
+    return text.indexOf('\n', offset - 1) + 1;
   };
   const startOf = (node: unknown): number => {
     return (node as { range?: readonly number[] } | null)?.range?.[0] ?? text.length;
@@ -227,126 +299,201 @@ export const addChoices = (
   const endOf = (node: unknown): number => {
     return (node as { range?: readonly number[] } | null)?.range?.[1] ?? text.length;
   };
-  // the lines recordText writes of a side, or of the gateway, out of the output's
-  const writtenOf = (key: string): string[] => {
-    const at = written.findIndex((line) => {
-      return line.startsWith(`    ${key}:`);
-    });
-    const end = written.findIndex((line, index) => {
-      return index > at && /^ {4}\S/u.test(line);
-    });
-
-    return at < 0 ? [] : written.slice(at, end < 0 ? written.length : end);
-  };
-  // the start of the line of the first of `keys` the output holds, or of its end
-  const beforeOf = (keys: readonly string[]): number => {
-    const pairs = keys.flatMap((key) => {
-      const pair = pairOf(held, key);
-
-      return pair === undefined ? [] : [lineOf(startOf(pair.key))];
-    });
-
-    return pairs.length === 0 ? nextLineOf(endOf(held)) : Math.min(...pairs);
-  };
-
-  for (const side of ['server', 'client'] as const) {
-    const transports = output[side];
-    const node = held.get(side, true);
-
-    if (transports === undefined) {
-      continue;
+  // `entries` after the last one `node` holds, in the form it is written in: each on a line of its own
+  // that opens as the last one's does, or inside its braces or its brackets, where a comment stays
+  const addTo = (node: unknown, entries: readonly string[]): void => {
+    if (!isCollection(node) || entries.length === 0) {
+      return;
     }
 
-    if (!isMap(node)) {
-      // * a side the service did not hold: written whole, before what follows it
-      const at = beforeOf(
-        side === 'server' ? ['client', 'gateway', 'wiring'] : ['gateway', 'wiring']
-      );
+    const last: unknown = node.items.at(-1);
+    const [first, end] = isPair(last) ? [last.key, last.value ?? last.key] : [last, last];
 
-      edits.push({ at, end: at, lines: writtenOf(side) });
+    if (node.flow !== true) {
+      const at = startOf(first);
+      const opening = text.slice(lineOf(at), at);
+      const column = opening.search(/\S|$/u);
+      let after = nextLineOf(endOf(end));
 
-      continue;
-    }
-
-    const keys = node.get('transports', true);
-
-    // * a transport of each kind the side lacks, whatever its keys are named
-    if (isMap(keys) && keys.items.length > 0) {
-      const kinds = new Set(
-        keys.items.map((pair) => {
-          return isMap(pair.value) ? pair.value.get('kind') : undefined;
-        })
-      );
-      const last = keys.items[keys.items.length - 1];
-      const at = nextLineOf(endOf(last?.value ?? last?.key));
-      const added = transports.filter((transport) => {
-        return !kinds.has(transport.kind);
-      });
-
-      // ! a key init would write, taken by a transport of another kind: renamed by hand first
-      for (const transport of added) {
-        if (keys.has(transport.key)) {
-          throw new InputError(
-            `${side}.transports.${transport.key} is a transport of another kind; init adds ${transport.kind} under ${transport.key}: rename that key in beadc.yaml first`
-          );
-        }
+      // ! a comment under the last one, further in than it, is said of it
+      while (/^ *#/u.test(text.slice(after)) && text.slice(after).search(/\S/u) > column) {
+        after = nextLineOf(after + 1);
       }
 
       edits.push({
-        at,
-        end: at,
-        lines: added.map((transport) => {
-          return `        ${transport.key}: { kind: ${transport.kind} }`;
-        }),
+        at: after,
+        text: textOf(
+          entries.map((entry) => {
+            return `${opening}${entry}`;
+          })
+        ),
       });
-    }
-
-    // * the selectors the flags add to the side's own include list, written as init writes it;
-    // every procedure, or a selection init does not write, left as it is
-    const procedures = pairOf(node, 'procedures');
-    const value = procedures?.value;
-    const include =
-      isMap(value) && value.items.length === 1 ? value.get('include', true) : undefined;
-    const selected = isSeq(include)
-      ? include.items.map((item) => {
-          return isScalar(item) ? String(item.value) : '';
-        })
-      : undefined;
-    const more = details.selectors.filter((selector) => {
-      return selected !== undefined && !selected.includes(selector);
-    });
-
-    if (procedures !== undefined && selected !== undefined && more.length > 0) {
-      const at = lineOf(startOf(procedures.key));
-      const end = nextLineOf(endOf(procedures.value));
+    } else if (last === undefined) {
+      const at = startOf(node) + 1;
+      const space = isMap(node) ? ' ' : '';
 
       edits.push({
         at,
-        end,
-        lines: [
-          `      procedures: { include: [${[...selected, ...more].join(', ')}] } # --procedure`,
-        ],
+        text: `${space}${entries.join(', ')}${text[at] === '}' ? space : ''}`,
       });
+    } else {
+      // ! a comment beside the last one, in braces over several lines, is said of it: what is added goes under
+      const [, comma] = /^[ \t]*(,?)[ \t]*#/u.exec(text.slice(endOf(end))) ?? [];
+      const line = text.slice(lineOf(startOf(first)), startOf(first));
+      const opening = line.trim() === '' ? line : `${/^ */u.exec(line)?.[0] ?? ''}  `;
+
+      edits.push(
+        ...(comma === undefined
+          ? [{ at: endOf(end), text: `, ${entries.join(', ')}` }]
+          : [
+              { at: endOf(end), text: comma === '' ? ',' : '' },
+              {
+                at: nextLineOf(endOf(end)),
+                text: textOf(
+                  entries.map((entry) => {
+                    return `${opening}${entry},`;
+                  })
+                ),
+              },
+            ])
+      );
+    }
+  };
+  // a side, or the gateway, as recordText writes it, before the first of `keys` the output holds and
+  // at its column; `wiring` is always among them
+  const addBefore = (key: 'server' | 'client' | 'gateway', keys: readonly string[]): void => {
+    const next = held.items.find((pair) => {
+      return isScalar(pair.key) && keys.includes(String(pair.key.value));
+    });
+    let at = lineOf(startOf(next?.key));
+    const indent = text.slice(at, startOf(next?.key));
+
+    // ! above the comments right above that key: they are said of it
+    while (text.startsWith(`${indent}#`, lineOf(at - 1))) {
+      at = lineOf(at - 1);
+    }
+
+    const from = written.findIndex((line) => {
+      return line.startsWith(`    ${key}:`);
+    });
+    const end = written.findIndex((line, position) => {
+      return position > from && /^ {4}\S/u.test(line);
+    });
+    const lines = written.slice(from, end);
+    const beside = key === 'server' ? 'client' : 'server';
+    const other = key === 'gateway' || output[beside] === undefined ? undefined : wired[beside];
+
+    // * the selection of the side held, whole where init does not write one like it: its `include` alone
+    // would give the side added what an `exclude` leaves out
+    // ! never `[]`: a side of none beside another gives the output nothing to write
+    const selected = [other?.procedures ?? []].flat();
+
+    if (other !== undefined && selected.length > 0 && includeOf(other) === undefined) {
+      const selection = stringify(other.procedures, { collectionStyle: 'flow', lineWidth: 0 });
+
+      lines.splice(
+        1,
+        lines[1]?.startsWith('      procedures:') === true ? 1 : 0,
+        `      procedures: ${selection.trimEnd()} # the ${beside}'s`
+      );
+    }
+
+    choices.push(key);
+    Object.assign(wired, dataOf(textOf(lines)));
+    edits.push({
+      at,
+      text: textOf(
+        lines.map((line) => {
+          return `${indent}${line.slice(4)}`;
+        })
+      ),
+    });
+  };
+
+  for (const side of ['server', 'client'] as const) {
+    const asked = output[side];
+    const data = wired[side];
+
+    if (asked === undefined) {
+      continue;
+    }
+
+    // * a side the service did not hold: written whole, before what follows it
+    if (data === undefined) {
+      addBefore(side, side === 'server' ? ['client', 'gateway', 'wiring'] : ['gateway', 'wiring']);
+
+      continue;
+    }
+
+    // * a transport of each kind the side lacks, whatever its keys are named
+    const kinds = new Set(
+      Object.values(data.transports).map((transport) => {
+        return transport.kind;
+      })
+    );
+    const added = asked.filter((transport) => {
+      return !kinds.has(transport.kind);
+    });
+
+    for (const { key, kind } of added) {
+      // ! a key init would write, taken by a transport of another kind: renamed by hand first
+      if (Object.hasOwn(data.transports, key)) {
+        throw new InputError(
+          `${side}.transports.${key} is a transport of another kind; init adds ${kind} under ${key}: rename that key in beadc.yaml first`
+        );
+      }
+
+      choices.push(`${side}.transports.${key}`);
+      data.transports[key] = { kind };
+    }
+
+    addTo(
+      held.getIn([side, 'transports'], true),
+      added.map(({ key, kind }) => {
+        return `${key}: { kind: ${kind} }`;
+      })
+    );
+
+    // * each selector the side's own include list lacks; every procedure, or a selection init does not
+    // write, left as it is
+    const include = includeOf(data);
+
+    if (include !== undefined) {
+      const more = details.selectors.filter((selector) => {
+        return !include.includes(selector);
+      });
+
+      choices.push(
+        ...more.map((selector) => {
+          return `${side}.procedures.include: ${selector}`;
+        })
+      );
+      include.push(...more);
+      addTo(held.getIn([side, 'procedures', 'include'], true), more);
     }
   }
 
-  if (output.gateway && !held.has('gateway')) {
-    const at = beforeOf(['wiring']);
-
-    edits.push({ at, end: at, lines: writtenOf('gateway') });
+  if (output.gateway && wired.gateway === undefined) {
+    addBefore('gateway', ['wiring']);
   }
 
   // ! from the file's end, and two at one place in their order: the later one written first
-  return edits
-    .map((edit, index) => {
-      return { ...edit, index };
+  const changed = edits
+    .map((edit, position) => {
+      return { ...edit, position };
     })
     .toSorted((one, other) => {
-      return other.at - one.at || other.index - one.index;
+      return other.at - one.at || other.position - one.position;
     })
-    .reduce((changed, edit) => {
-      const lines = edit.lines.length === 0 ? '' : `${edit.lines.join('\n')}\n`;
-
-      return `${changed.slice(0, edit.at)}${lines}${changed.slice(edit.end)}`;
+    .reduce((before, edit) => {
+      return `${before.slice(0, edit.at)}${edit.text}${before.slice(edit.at)}`;
     }, text);
+
+  // ! an alias shares a side, a key may stand on the line that opens the output: a choice written there
+  // reaches another place, or none, and is refused rather than said to be added
+  if (!isDeepStrictEqual(saidBy(changed), wanted)) {
+    throw new InputError(`init cannot add ${choices.join(', ')} to beadc.yaml ${AS_WRITTEN}`);
+  }
+
+  return changed;
 };

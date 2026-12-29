@@ -16,8 +16,7 @@ import { create, fromBinary } from '@bufbuild/protobuf';
 import { CodeGeneratorRequestSchema, FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
 import type { ImportExtension, Plugin } from '@bufbuild/protoplugin';
 
-import { messageFilesOf } from './file-descriptors.ts';
-import type { IBlueprint } from './model/blueprint.ts';
+import { type IMessageGeneration, messageFilesOf } from './file-descriptors.ts';
 import type { IGeneratedFile } from './targets/target.ts';
 import { withoutHttpOptions } from './http-options.ts';
 import { withoutValidateOptions } from './validate-options.ts';
@@ -54,15 +53,10 @@ const stripped = (
  */
 export const generateMessages = (
   set: Uint8Array,
-  options: {
-    readonly blueprint: IBlueprint;
-    readonly importExtension: ImportExtension;
-    readonly keepValidateOptions?: boolean;
-    readonly keepHttpOptions?: boolean;
-  }
+  options: IMessageGeneration & { readonly importExtension: ImportExtension }
 ): readonly IGeneratedFile[] => {
   const descriptors = fromBinary(FileDescriptorSetSchema, stripped(set, options));
-  const wanted = messageFilesOf(descriptors, options.blueprint);
+  const wanted = messageFilesOf(descriptors, options);
 
   if (wanted.size === 0) {
     return [];

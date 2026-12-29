@@ -32,12 +32,13 @@ import { foundOf, localNameOf } from '../../descriptors.ts';
 import { InputError } from '../../diagnostics.ts';
 import {
   type IServiceEntry,
+  ADMISSION_ALL_OF_FEATURE,
   LEGACY_REQUIRED_FEATURE,
   VALIDATE_FEATURE,
 } from '../../model/blueprint.ts';
 import { rustGatewayRefusalsOf } from '../../model/check-rust.ts';
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
-import { cutOf, type TransportKind } from '../../model/selection.ts';
+import { cutOf, leadOf, type TransportKind } from '../../model/selection.ts';
 import { bindsMessages, serviceModelOf } from '../../model/service.ts';
 import { wiringModelOf } from '../../model/wiring.ts';
 import { INDENT } from '../lines.ts';
@@ -49,6 +50,7 @@ import {
   type ITargetInput,
   Messages,
   sourceNameOf,
+  serviceContractOf,
 } from '../target.ts';
 import {
   buffaMessagesOf,
@@ -167,13 +169,15 @@ const WIRING_ALLOW = [
   ')]',
 ];
 
-// the contract a package's file names, and the line that names it
-const CONTRACT = [
-  '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
-  'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;',
-];
-
 // helpers
+
+// the contract a package's file names, and the line that names it
+const contractOf = (services: readonly IServiceEntry[]): readonly string[] => {
+  return [
+    '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
+    `const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_${String(serviceContractOf(services, 12))};`,
+  ];
+};
 
 /**
  * Each message of the set, by its full name, as its path under `messages` names it, or
@@ -264,7 +268,7 @@ const fromDepth = (path: string, depth: number): string => {
 /** The Rust target: a module tree of each package's services beside Buffa's messages. */
 export const rustTarget: ITarget<IRustOptions> = Object.freeze({
   name: 'rust',
-  features: new Set([LEGACY_REQUIRED_FEATURE, VALIDATE_FEATURE]),
+  features: new Set([ADMISSION_ALL_OF_FEATURE, LEGACY_REQUIRED_FEATURE, VALIDATE_FEATURE]),
   http: true,
   wiring: new Set<TransportKind>(['websocket', 'http', 'mqtt']),
   generate: (input: ITargetInput, options: IRustOptions): readonly IGeneratedFile[] => {
@@ -276,16 +280,18 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
       return [];
     }
 
-    // * the messages of the whole blueprint, as generate writes them, whatever the output selects;
-    // none where it binds Google's well-known types alone, which buffa-types holds
-    const binds = input.blueprint.services.some(bindsMessages) && hasOwnMessages(input.blueprint);
     const set =
       input.set === undefined ? undefined : fromBinary(FileDescriptorSetSchema, input.set);
     // the set Buffa reads: beadc's pruned one under generate, the application's under external
     const request =
       input.set === undefined || options.messages !== Messages.GENERATE
         ? undefined
-        : buffaRequestOf(input.set, { blueprint });
+        : buffaRequestOf(input.set, options.messageSelection ?? { blueprint });
+    // * the messages generate writes, Google's well-known types apart, which buffa-types holds
+    const binds =
+      options.messageSelection === undefined
+        ? input.blueprint.services.some(bindsMessages) && hasOwnMessages(input.blueprint)
+        : request !== undefined;
     const read = request === undefined ? set : fromBinary(FileDescriptorSetSchema, request.set);
     const paths = messagePathsOf(read?.file ?? []);
     const registry = set === undefined ? undefined : createFileRegistry(set);
@@ -392,7 +398,7 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
         }),
         ...validators.lines,
         '',
-        ...CONTRACT,
+        ...contractOf(services),
         '',
       ];
 
@@ -401,8 +407,7 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
         content: `${header}${body.join('\n')}`,
       };
     });
-    const [first] = blueprint.services;
-    const source = sourceNameOf(input.sources, first?.proto?.file);
+    const source = sourceNameOf(input.sources, leadOf(cut)?.proto?.file);
     // * an output with a gateway: its route table, its document and its clients, of what it selects
     const gateway = cut.gateway ?? blueprint;
 

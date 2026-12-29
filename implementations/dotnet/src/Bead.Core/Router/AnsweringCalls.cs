@@ -26,6 +26,9 @@ internal sealed class AnsweringCall
     /// <summary>The connection its request came on.</summary>
     public string ConnectionHandle { get; init; } = string.Empty;
 
+    /// <summary>The request's address and port as its transport gave them.</summary>
+    public (string? Address, int? Port) From { get; set; }
+
     /// <summary>
     /// What its call received of its payload as a transfer, while its resolver outlives the call:
     /// none for one that received none, or settled.
@@ -49,8 +52,14 @@ internal sealed class AnsweringCall
     /// <summary>The call's session, once its credential resolved; none for a call in none.</summary>
     public CallSession? Session { get; set; }
 
+    /// <summary>How long its connection's session lasts, for a call that runs in it; none for any other.</summary>
+    public SessionLife? Life { get; set; }
+
     /// <summary>The end of its own credential, which the session it runs in may outlast; none for one that never ends.</summary>
     public long? OwnEnd { get; set; }
+
+    /// <summary>Whether it runs in the session its connection authenticated.</summary>
+    public bool IsAuthentication { get; set; }
 
     /// <summary>The number its router drew as it took its request.</summary>
     public long Number { get; set; }
@@ -60,7 +69,7 @@ internal sealed class AnsweringCall
     {
         get
         {
-            return Session is { Identifier: not null } session ? new Presented(session, OwnEnd, Number) : null;
+            return Session is { Identifier: not null } session ? new Presented(session, OwnEnd, Number) { IsAuthentication = IsAuthentication } : null;
         }
     }
 

@@ -12,6 +12,7 @@
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
+    <PackageReference Include="Microsoft.Testing.Extensions.HangDump" />
   </ItemGroup>
 
   <ItemGroup>
@@ -45,6 +46,7 @@
     <Compile Include="../Shared/SilentListener.cs" Link="SilentListener.cs" />
     <!-- the connect targets of the conformance vectors a client refuses before anything moves -->
     <Compile Include="../Shared/ConnectTargetRefusals.cs" Link="ConnectTargetRefusals.cs" />
+    <Compile Include="../Bead.Core.Tests/Envelope/Vectors.cs" Link="Vectors.cs" />
   </ItemGroup>
 
   <ItemGroup>

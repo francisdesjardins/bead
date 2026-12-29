@@ -39,6 +39,7 @@ import {
 } from '@bufbuild/protobuf/wkt';
 
 import { InputError } from '../../diagnostics.ts';
+import { type IMessageGeneration, messageRootsOf, WELL_KNOWN } from '../../file-descriptors.ts';
 import { withoutHttpOptions } from '../../http-options.ts';
 import type { IBlueprint } from '../../model/blueprint.ts';
 import { BEADC_FILES } from '../../roots.ts';
@@ -105,9 +106,6 @@ const ALLOW_LINTS = [
   'clippy::doc_lazy_continuation',
   'clippy::module_inception',
 ].join(', ');
-
-// the files Buffa generates nothing for: buffa-types holds the well-known types
-const WELL_KNOWN = 'google/protobuf/';
 
 /** The module path of Google's well-known types, as Buffa maps their package by default. */
 export const WELL_KNOWN_PATH = '::buffa_types::google::protobuf';
@@ -419,11 +417,7 @@ export const hasOwnMessages = (blueprint: IBlueprint): boolean => {
  */
 export const buffaRequestOf = (
   given: Uint8Array,
-  options: {
-    readonly blueprint: IBlueprint;
-    readonly keepValidateOptions?: boolean;
-    readonly keepHttpOptions?: boolean;
-  }
+  options: IMessageGeneration
 ): IBuffaRequest | undefined => {
   const validated = options.keepValidateOptions === true ? given : withoutValidateOptions(given);
   const stripped = options.keepHttpOptions === true ? validated : withoutHttpOptions(validated);
@@ -449,8 +443,8 @@ export const buffaRequestOf = (
     }
   };
 
-  for (const message of options.blueprint.proto?.messages ?? []) {
-    want(message.file);
+  for (const file of options.messageFiles ?? messageRootsOf(options.blueprint)) {
+    want(file);
   }
 
   if (generated.size === 0) {
@@ -560,11 +554,7 @@ export const messagesRootOf = (packages: readonly string[]): string => {
  */
 export const generateRustMessages = (
   set: Uint8Array,
-  options: {
-    readonly blueprint: IBlueprint;
-    readonly keepValidateOptions?: boolean;
-    readonly keepHttpOptions?: boolean;
-  }
+  options: IMessageGeneration
 ): readonly IGeneratedFile[] => {
   const request = buffaRequestOf(set, options);
 

@@ -163,6 +163,7 @@ const SHAPES_OF_RULE: Readonly<Partial<Record<RuleName, readonly Shape[]>>> = Ob
   PROCEDURE_RULES_TIGHTENED: ['procedure'],
   PROCEDURE_SAME_MESSAGES: ['procedure'],
   PROCEDURE_SAME_HOOK: ['procedure'],
+  PROCEDURE_SAME_ADMISSION_ORDER: ['procedure'],
   PROCEDURE_FAILURE_NO_DELETE: ['listed'],
   HTTP_ROUTE_NO_DELETE: ['procedure'],
   HTTP_GET_NO_DELETE: ['procedure'],

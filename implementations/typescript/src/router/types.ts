@@ -1,6 +1,7 @@
 // dependencies
 
 import type { IClock } from '../runtime/clock';
+import type { IJournal } from '../runtime/journal';
 import type {
   Data,
   EmitterListener,
@@ -26,6 +27,7 @@ import type {
   IResolverSeries,
   IRouterMetrics,
 } from '../debug/metrics-registry';
+import type { ICallSignals } from './call-signals';
 import type { ITelling } from './telling';
 import type { IJudged, IValidateOptions } from '../failures/violations';
 
@@ -242,6 +244,11 @@ export interface IAccessRefusal<Handle extends string = ConnectionHandle> {
   readonly credentialScheme?: number | undefined;
   /** The destination it named, for a call to be relayed. */
   readonly destinationId?: DestinationId | undefined;
+  /**
+   * At the admission's stage, the hook that refused it, by the name its procedure's contract gives
+   * it; none for a refusal of any other admission.
+   */
+  readonly hook?: string | undefined;
   readonly port?: number | undefined;
   readonly procedureId: ProcedureId;
   /**
@@ -304,9 +311,9 @@ export type DestinationId = number;
  * `sub` under two issuers names two sessions.
  */
 export type SessionIdentifier =
-  | Readonly<{ id: string; scheme: typeof CredentialScheme.ELSEWHERE }>
-  | Readonly<{ issuer: string; scheme: typeof CredentialScheme.JWT; sid: string }>
-  | Readonly<{ issuer: string; scheme: typeof CredentialScheme.JWT; sub: string }>;
+  | Readonly<{ id: string }>
+  | Readonly<{ issuer: string; sid: string }>
+  | Readonly<{ issuer: string; sub: string }>;
 
 /**
  * An envelope as it was read: its kind, its header, and its payload — a failure's record, read,
@@ -593,6 +600,8 @@ export interface IRouterCore<Handle extends string> {
    * more goes out and nothing more waits.
    */
   readonly isDisposed: boolean;
+  /** What takes back each resolver registered, those of one service kept together. */
+  readonly journal: IJournal;
   /** What it reads, writes and holds by: its options', {@link LIMIT_DEFAULTS}' where they say nothing. */
   readonly limits: IRouterLimits;
 
@@ -652,10 +661,14 @@ export interface IRouterCore<Handle extends string> {
    * comes with the credential its transport carried beside it, which a request presenting
    * `ELSEWHERE` stands for (spec 15.1); given alone, it came with none. Given from within a
    * listener this core called, it is taken in a later turn, behind what came before it (spec 9.0).
-   * Each is counted as it is given, against its `intake`, its connection paused past a bound within
+   * Its server's `sessionCameIn` goes with it, up to `sessionOf`. Each is counted as it is given, against its `intake`, its connection paused past a bound within
    * one task and resumed in the next (spec 15.12).
    */
-  receive(message: Data | ITransportMessage, connectionHandle: Handle): void;
+  receive(
+    message: Data | ITransportMessage,
+    connectionHandle: Handle,
+    options?: { sessionCameIn?: SessionCameIn | undefined }
+  ): void;
   /**
    * Registers a resolver; a procedure off spec section 16 — its ids or its revision out of their
    * range, its name off its form, refused first — a second one for its procedure, or a payload's
@@ -665,6 +678,13 @@ export interface IRouterCore<Handle extends string> {
    * {@link ProgrammerError}, and nothing is registered.
    */
   registerResolver(resolver: IRequestResolver<Handle>): IResolverSeries | undefined;
+  /** Registers what answers a procedure of the protocol's own service (spec 16.3). */
+  registerProtocolResolver(resolver: IRequestResolver<Handle>): void;
+  /** Refuses a request this side dispatched as its credential resolves, told as an access refused (spec 13.12). */
+  refuseAccess(
+    request: { connectionHandle: Handle; header: IHandedRequestHeader },
+    refusal: { failure: IFailure; reason: string }
+  ): Promise<void>;
   /**
    * Rejects what waits for an answer — from `connectionHandle` only, when given — with a
    * {@link DisconnectError} saying `reason`, and forgets the calls the connection opened, the call
@@ -673,6 +693,8 @@ export interface IRouterCore<Handle extends string> {
    * done in a later turn, behind what came before it (spec 9.0).
    */
   rejectPending(reason: string, connectionHandle?: Handle): void;
+  /** Rejects each call that waits for its connection to authenticate with `reason`: none goes. */
+  rejectWaiting(reason: Error): void;
   /**
    * Sends a request to `connectionHandle` under a call id of its side's, and resolves with its
    * result; `opensSubscription` flags it as a request that opens a subscription, and `paced` asks
@@ -711,6 +733,11 @@ export interface IRouterCore<Handle extends string> {
       /** The series a counted call counts into: its requester's; `_OTHER`'s when none is given. */
       series?: IProcedureSeries | undefined;
       transportCredential?: string | undefined;
+      /**
+       * Holds the call, started and in its place, until its connection authenticated (spec 13.14):
+       * it gives what the call presents then.
+       */
+      waits?: (() => Promise<Credential | undefined>) | undefined;
     }
   ): Promise<IRouterResult>;
   /**
@@ -752,8 +779,8 @@ export interface IRouterCore<Handle extends string> {
     subscription: ICallAddress<Handle> & { series?: INotifyingSeries | undefined }
   ): Promise<void>;
   /**
-   * Rejects what still waits, aborts the signal of each call it still answers, and sends nothing
-   * more: no cancel either. Marked disposed at once, it lets go of what waits as `rejectPending`
+   * Cancels at its peer each call its signal had ended, rejects what still waits, aborts the signal
+   * of each call it still answers, and sends nothing more. Marked disposed at once, it lets go of what waits as `rejectPending`
    * does: then, or — within a telling — in a later turn, behind what that turn sends.
    */
   [Symbol.dispose](): void;
@@ -792,6 +819,8 @@ export interface IRouterCoreOptions {
    * handed back from within one waits for a later turn; one of its own when not given.
    */
   telling?: ITelling | undefined;
+  /** The signals of the calls it shares with its router, whose dispose marks them. */
+  callSignals?: ICallSignals | undefined;
 }
 
 /**
@@ -867,9 +896,21 @@ export interface IRouterCorePort<Handle extends string> {
     connectionHandle: Handle;
     header: IHandedRequestHeader;
     isFailure: boolean;
+    /** Whether it is a result, and `hasSessionEnded` said that its call's session ended. */
+    isPastSession: boolean;
     resolver: IDestinationHandler<Handle> | IRequestHandler<Handle> | undefined;
     session: ICallSession | undefined;
   }): (() => void) | undefined;
+  /**
+   * Whether the connection's session a call runs in ended, asked as its result is about to be
+   * written; none does without it.
+   */
+  hasSessionEnded?(session: ICallSession): boolean;
+  /**
+   * The result of a call whose connection's session ended before it, handed to its transport: what
+   * it subscribed ends right behind it (spec 13.6).
+   */
+  onAnsweredPastSession?(call: ICallAddress<Handle>): void;
   /**
    * A cancel from `connectionHandle`, once the call it cancels, if open, is forgotten and before its
    * signal is aborted: what the side keeps under that call id — a subscription — goes with it. It
@@ -996,6 +1037,10 @@ export interface IRouterLike<Handle extends string = ConnectionHandle> {
    * {@link ProgrammerError}, as one already registered does.
    */
   registerNotification(notification: INotificationLike): Promise<unknown>;
+  /**
+   * Registers a resolver, which the router calls once this returned: one called within it runs at
+   * once, and what is notified to its subscribers before this returned is sent to nobody.
+   */
   registerResolver(resolver: IRequestResolver<Handle>): unknown;
   /**
    * Reports what went wrong that no call waits on through the router's `error` event — with the
@@ -1107,7 +1152,15 @@ export interface ISessionRequest<Handle extends string = ConnectionHandle> {
 }
 
 /**
- * What a request came with that a procedure is never handed (spec 13.1): its header as it came — a
+ * The connection's session a message came in, as its server read it as that message came: what a
+ * request presenting `credential` — none or an `OPAQUE` — resolves to (spec 9.0). Internal: no
+ * entry point exports it.
+ */
+export type SessionCameIn = (credential: Credential | undefined) => ICallSession | undefined;
+
+/**
+ * What a request came with that a procedure is never handed (spec 13.1): its connection's session as
+ * its message came, for a server's; its header as it came — a
  * `JWT`'s token in it — and what its transport carried beside it, which an `ELSEWHERE` stands for
  * (spec 15.1): over HTTP, its `POST`'s `Authorization`, over a WebSocket, its upgrade's, as it came;
  * none when nothing was carried, and none for any other scheme. Its router hands them to its
@@ -1116,6 +1169,7 @@ export interface ISessionRequest<Handle extends string = ConnectionHandle> {
  */
 export interface ITransportCarried {
   header: Readonly<IRequestHeader>;
+  sessionCameIn?: SessionCameIn | undefined;
   transportCredential?: string | undefined;
 }
 
@@ -1204,12 +1258,12 @@ export interface IElsewhereSession {
  */
 export interface ICredentials {
   /**
-   * The audience a `JWT` names for this side (RFC 7519 §4.1.3); one that names none is refused.
-   * Given with keys or a key set, whatever the side's relay does: keys without one are a
-   * {@link ProgrammerError}, as the side is built, since a request to the side itself would hold its
-   * token to no audience.
+   * The audiences this side answers for: a `JWT` or an access token names one of them (RFC 7519
+   * §4.1.3), and one that names none is refused. An empty list is none. Given with keys or a key set,
+   * whatever the side's relay does: keys without one are a {@link ProgrammerError}, as the side is
+   * built, since a request to the side itself would hold its token to no audience.
    */
-  readonly audience?: string | undefined;
+  readonly audiences?: readonly string[] | undefined;
   /** The keys a `JWT` is verified with (spec 13.8), held for good. */
   readonly keys?: readonly IJwtKey[] | undefined;
   /** The key set the side asks for the keys of the issuers it names (spec 13.9). */
@@ -1226,6 +1280,13 @@ export interface ICredentials {
         carried: string,
         signal: AbortSignal
       ) => IElsewhereSession | undefined | PromiseLike<IElsewhereSession | undefined>)
+    | undefined;
+  /** The access token verifier: given the token of a `Bearer` credential, as `verify` is given any other. */
+  readonly verifyAccessToken?:
+    | ((
+        token: string,
+        signal: AbortSignal
+      ) => object | null | undefined | PromiseLike<object | null | undefined>)
     | undefined;
 }
 
@@ -1320,7 +1381,10 @@ export type Recipients<Handle extends string = ConnectionHandle> =
  * What a subscribing call takes: a timeout, a destination and a signal, and no credential, which it
  * never presents: its subscription is the connection's.
  */
-export type IRegistrationOptions = Pick<IRequestOptions, 'destinationId' | 'signal' | 'timeout'>;
+export type IRegistrationOptions = Pick<IRequestOptions, 'destinationId' | 'signal' | 'timeout'> & {
+  /** None in writing: its call waits for no authentication of its connection (spec 13.14). */
+  credential?: Readonly<{ scheme: typeof CredentialScheme.NONE }> | undefined;
+};
 
 /**
  * Which `debug` events a listener hears: those of a direction and a type among the ones given — any,

@@ -13,12 +13,13 @@
 // request's schema less what its path binds, or its `body` field's; its 200 its result's, or its
 // `response_body` field's, and for a procedure that notifies `text/event-stream` beside it, its
 // events' schemas in `x-bead-events`; `default` a `Problem`, 422 a `ValidationProblem` where its
-// request holds rules, 401 with its `WWW-Authenticate` where its admission is not `none`. One
+// request holds rules, 401 with its `WWW-Authenticate`, 403 where its admission holds a hook. One
 // security scheme, `{type: http, scheme: bearer}` unless `beadc.yaml` gives one, which an operation
-// whose admission is `none` takes optionally.
+// whose admission holds no `session` takes optionally.
 
 // dependencies
 
+import { hooksIn, rulesOf } from '../model/admission.ts';
 import type {
   IBlueprint,
   IFieldEntry,
@@ -48,6 +49,7 @@ import {
   keywordsOfBlueprint,
   messageSchemaOf,
   objectSchemaOf,
+  reachedSchemasOf,
   refOf,
 } from './schemas.ts';
 
@@ -147,16 +149,16 @@ const VALIDATION_PROBLEM_SCHEMA: Schema = {
 // helpers
 
 // the services' names, and their names and revisions, as `info` writes them
-const titleOf = (blueprint: IBlueprint): string => {
-  return blueprint.services
+const titleOf = (services: readonly IServiceEntry[]): string => {
+  return services
     .map((service) => {
       return service.serviceName;
     })
     .join(', ');
 };
 
-const versionOf = (blueprint: IBlueprint): string => {
-  return blueprint.services
+const versionOf = (services: readonly IServiceEntry[]): string => {
+  return services
     .map((service) => {
       return `${service.serviceName}.${String(service.serviceRevision)}`;
     })
@@ -517,7 +519,7 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
         : {}),
     };
     const requestBody = body();
-    const open = procedure.admission === 'none';
+    const needsCredential = rulesOf(procedure.admission).includes('session');
     const description = procedure.description;
     const [summary] = (description ?? '').split(/\n[ \t]*\n/u);
 
@@ -553,20 +555,26 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
               : 'The result.',
             content,
           },
-          ...(open
-            ? {}
-            : {
-                '401': {
-                  description: 'SESSION_REQUIRED: a call its admission needs a credential for.',
-                  headers: {
-                    'WWW-Authenticate': {
-                      description: "The gateway's challenge (RFC 6750 §3).",
-                      schema: { type: 'string' },
-                    },
-                  },
+          '401': {
+            description:
+              'SESSION_REQUIRED: a call that needs a session and has none, or a credential that does not hold.',
+            headers: {
+              'WWW-Authenticate': {
+                description: "The gateway's challenge (RFC 6750 §3).",
+                schema: { type: 'string' },
+              },
+            },
+            content: { [PROBLEM]: { schema: refOf('Problem') } },
+          },
+          ...(hooksIn(procedure.admission).length > 0
+            ? {
+                '403': {
+                  description:
+                    "ACCESS_DENIED: a call that is refused; or the gateway's own refusal, named by bead-refusal.",
                   content: { [PROBLEM]: { schema: refOf('Problem') } },
                 },
-              }),
+              }
+            : {}),
           ...(procedure.request.message !== undefined && judged.has(procedure.request.message)
             ? {
                 '422': {
@@ -580,10 +588,12 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
             content: { [PROBLEM]: { schema: refOf('Problem') } },
           },
         },
-        security: open ? [{}, { [SECURITY_SCHEME]: [] }] : [{ [SECURITY_SCHEME]: [] }],
+        security: [...(needsCredential ? [] : [{}]), { [SECURITY_SCHEME]: [] }],
       },
     };
   };
+
+  const routed = new Set<IServiceEntry>();
 
   for (const service of blueprint.services) {
     for (const procedure of service.procedures) {
@@ -600,15 +610,20 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
 
         item[method] = operation;
         paths[path] = item;
+        routed.add(service);
       }
     }
   }
 
+  // * a service of commands alone has no route, so the document says nothing of it, as a gateway's
+  // does; one of no route at all still takes its title and its version, which OpenAPI requires
+  const services = routed.size === 0 ? blueprint.services : [...routed];
+
   return {
     openapi: OPENAPI_VERSION,
     jsonSchemaDialect: DIALECT,
-    info: { title: options.title ?? titleOf(blueprint), version: versionOf(blueprint) },
-    tags: blueprint.services.map((service) => {
+    info: { title: options.title ?? titleOf(services), version: versionOf(services) },
+    tags: services.map((service) => {
       return {
         name: service.serviceName,
         ...(service.description === undefined ? {} : { description: service.description }),
@@ -616,11 +631,11 @@ export const documentValueOf = (blueprint: IBlueprint, options: IDocumentOptions
     }),
     paths,
     components: {
-      schemas: {
+      schemas: reachedSchemasOf(paths, {
         ...componentSchemasOf(blueprint),
         Problem: PROBLEM_SCHEMA,
         ValidationProblem: VALIDATION_PROBLEM_SCHEMA,
-      },
+      }),
       securitySchemes: { [SECURITY_SCHEME]: options.security ?? BEARER },
     },
   };

@@ -10,6 +10,8 @@ import {
   failureLineOf,
   failureWordsOf,
   originWordsOf,
+  shownLinesOf,
+  shownOf,
   spanOf,
   violationFieldOf,
   violationsReadOf,
@@ -27,6 +29,19 @@ const invalidOf = (name: string): { code: number; detail: string; scope: number 
 };
 
 // definition
+
+test('a text escaped already reads the same, and quotes stay as they are', () => {
+  const written = String.raw`denied: first\u202e\nsecond, one of ["a", "b"]`;
+
+  expect(shownOf(written)).toBe(written);
+  expect(shownOf('first\u202e\nsecond')).toBe(String.raw`first\u202e\nsecond`);
+});
+
+test('a text of several lines keeps its line feeds, each line escaped', () => {
+  expect(shownLinesOf('{\n  "a": "\u202e\u007f"\n}\r')).toBe(
+    ['{', String.raw`  "a": "\u202e\u007f"`, String.raw`}\r`].join('\n')
+  );
+});
 
 test.describe('envelopeLineOf', () => {
   test("says an envelope in words: what a request opens and presents, what an answer announces, a credit's reach, a chunk's place", () => {
@@ -148,6 +163,9 @@ test.describe('violationFieldOf, boundsWordsOf and closingWordsOf', () => {
     expect(key === undefined ? undefined : boundsWordsOf(key)).toBe('{"min_len":"2"}');
     expect(violationFieldOf({ ruleId: 'message.oneof' })).toBe('(the message)');
     expect(boundsWordsOf({ fieldPath: 'distinct', ruleId: 'repeated.unique' })).toBe('');
+    expect(boundsWordsOf({ bounds: { const: '\u202ea' }, ruleId: 'string.const' })).toBe(
+      String.raw`{"const":"\u202ea"}`
+    );
   });
 
   test('say what a closing line counts, that its side stopped, or that the detail was cut', () => {
@@ -196,6 +214,20 @@ test.describe('failureLineOf', () => {
     );
   });
 
+  test('escapes a violation message after reading the detail', () => {
+    const detail = [
+      JSON.stringify({
+        fieldPath: 'from',
+        ruleId: 'int32.lte',
+        message: 'first\u202e\u2066\nsecond',
+      }),
+      '{"more":0}',
+    ].join('\n');
+    expect(
+      failureLineOf({ code: ProtocolCode.PAYLOAD_INVALID, detail, scope: FailureScope.PROTOCOL })
+    ).toBe(String.raw`PAYLOAD_INVALID · 1 violation · from: first\u202e\u2066\nsecond`);
+  });
+
   test('writes another failure, or a detail of another form, as its code and its text, on one line', () => {
     expect(failureLineOf(invalidOf(INVALID_DETAILS.text))).toBe(
       'PAYLOAD_INVALID: the request is invalid'
@@ -203,10 +235,10 @@ test.describe('failureLineOf', () => {
     expect(
       failureLineOf({
         code: ProtocolCode.ACCESS_DENIED,
-        detail: 'writers\nalone',
+        detail: 'writers\u202e\u2066\nalone',
         scope: FailureScope.PROTOCOL,
       })
-    ).toBe('ACCESS_DENIED: writers alone');
+    ).toBe(String.raw`ACCESS_DENIED: writers\u202e\u2066\nalone`);
     expect(
       failureLineOf({ code: ProtocolCode.ACCESS_DENIED, detail: '', scope: FailureScope.PROTOCOL })
     ).toBe('ACCESS_DENIED');

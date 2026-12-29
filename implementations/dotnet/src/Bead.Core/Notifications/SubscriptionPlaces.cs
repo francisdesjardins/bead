@@ -32,6 +32,20 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
     }
 
     /// <summary>
+    /// An answered call ended, its session ended before its answer: whether that answer subscribed it,
+    /// waiting for a place among them. The call that waited on it takes its place.
+    /// </summary>
+    public bool End(CallAddress call)
+    {
+        var isWaiting = LeaveWaiting(call);
+        var isSubscribed = notifications.Unregister(call.CallId, call.ConnectionHandle) is not null;
+
+        HandOver(TakeWaiting(call), call.ConnectionHandle);
+
+        return isSubscribed || isWaiting;
+    }
+
+    /// <summary>
     /// The calls the end of a connection's session ends on its connection: each established
     /// subscription that no credential's session bounds, and each call waiting, which no longer
     /// waits. A call in flight is left to its own answer.
@@ -57,7 +71,7 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
         {
             foreach (var (holder, successor) in waiting.ToList())
             {
-                if (successor.Presented?.Session.Identifier == place.Identifier)
+                if ((successor.Presented?.PlaceOn(connectionHandle) ?? new SubscriptionPlace { ConnectionHandle = connectionHandle }) == place)
                 {
                     waiting.Remove(holder);
                     successors.Add(successor);
@@ -74,7 +88,7 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
         [
             .. notifications.Subscriptions(connectionHandle).Where((subscription) =>
             {
-                return subscription.Session == place.Identifier && !IsInFlight(new CallAddress(subscription.CallId, connectionHandle));
+                return subscription.Place == place && !IsInFlight(new CallAddress(subscription.CallId, connectionHandle));
             }).Select((subscription) =>
             {
                 return (subscription.CallId, subscription.Procedure);
@@ -207,6 +221,15 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
             return null;
         }
 
+        // its session ended: its end, right behind its answer, hands its place over
+        if (call.IsSessionEnded)
+        {
+            return () =>
+            {
+                End(address);
+            };
+        }
+
         // answered, the call keeps its place: what waited on it waits no more, unless the answer does
         // not go out, which takes away what it subscribed and hands the place over
         var successor = TakeWaiting(address);
@@ -286,21 +309,23 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
         return successor;
     }
 
-    // a call that leaves before the place it waits for is free waits no more
-    private void LeaveWaiting(CallAddress call)
+    // a call that leaves before the place it waits for is free waits no more: whether it waited
+    private bool LeaveWaiting(CallAddress call)
     {
         if (!_waiting.TryGetValue(call.ConnectionHandle, out var calls))
         {
-            return;
+            return false;
         }
 
-        foreach (var holder in calls.Where((entry) =>
+        var holders = calls.Where((entry) =>
         {
             return entry.Value.CallId == call.CallId;
         }).Select((entry) =>
         {
             return entry.Key;
-        }).ToList())
+        }).ToList();
+
+        foreach (var holder in holders)
         {
             calls.Remove(holder);
         }
@@ -309,6 +334,8 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
         {
             _waiting.Remove(call.ConnectionHandle);
         }
+
+        return holders.Count > 0;
     }
 
     // the place goes to the call that waited on it, while its connection is open and holds none

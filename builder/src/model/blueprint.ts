@@ -23,6 +23,7 @@ import {
 } from '../diagnostics.ts';
 import type { RuleName } from '../rules.ts';
 import { FORMAT, specUrlOf, specVersion } from '../version.ts';
+import type { AdmissionRule } from './admission.ts';
 import { checkBlueprint } from './check-blueprint.ts';
 import { reasonRankOf } from './identity.ts';
 import { type IPosition, scan } from './scan.ts';
@@ -35,8 +36,7 @@ export type Encoding = 'raw' | 'text' | 'json' | 'proto';
 /** How a procedure is called (spec 16.11). */
 export type ProcedureKind = 'request' | 'notifies' | 'command';
 
-/** Who may call a procedure: every call, a call with a session, or a named hook. */
-export type AdmissionRule = 'none' | 'session' | { readonly hook: string };
+export type { AdmissionRule, ListedAdmissionRule } from './admission.ts';
 
 /** A payload's encoding, and for `proto` alone its message's full name. */
 export interface IBinding {
@@ -280,8 +280,16 @@ export const VALIDATE_FEATURE = 'validate';
  */
 export const LEGACY_REQUIRED_FEATURE = 'legacy-required';
 
+/**
+ * The feature a blueprint requires where an admission holds several rules: a reader that does not
+ * know it refuses the blueprint, and never generates a server that asks one of them alone (decision
+ * 0022).
+ */
+export const ADMISSION_ALL_OF_FEATURE = 'admission-all-of';
+
 /** The features of `requires` this beadc knows. */
 export const KNOWN_FEATURES: ReadonlySet<string> = new Set<string>([
+  ADMISSION_ALL_OF_FEATURE,
   LEGACY_REQUIRED_FEATURE,
   VALIDATE_FEATURE,
 ]);
@@ -289,9 +297,11 @@ export const KNOWN_FEATURES: ReadonlySet<string> = new Set<string>([
 const BYTE_ORDER_MARK = '\uFEFF';
 
 // what ajv names a refusal by, and what a place's rule says
-const COMPOSITE_KEYWORDS = new Set(['oneOf', 'anyOf', 'if', 'not']);
+const COMPOSITE_KEYWORDS = new Set(['oneOf', 'anyOf', 'not']);
 const UNDER_A_BRANCH = /\/(?:oneOf|anyOf)\/\d+\//u;
 const ADMISSION = /^\/services\/\d+\/procedures\/\d+\/admission$/u;
+const ALL_OF = /^\/services\/\d+\/procedures\/\d+\/admission\/allOf$/u;
+const LISTED = /^\/services\/\d+\/procedures\/\d+\/admission\/allOf\/(\d+)$/u;
 
 // what a list left empty means, at the places where a .proto leaves one so
 const EMPTY_LIST: readonly (readonly [RegExp, string])[] = [
@@ -352,7 +362,7 @@ const RULE_OF_PLACE: readonly (readonly [RegExp, RuleName, string])[] = [
     "a reserved procedure's name is a lower-case ASCII letter, then 62 ASCII letters or digits at most (spec 16.4)",
   ],
   [
-    /^\/services\/\d+\/procedures\/\d+\/admission\/hook$/u,
+    /^\/services\/\d+\/procedures\/\d+\/admission\/(?:allOf\/\d+\/)?hook$/u,
     'NAME_FORM',
     "a hook's name is a procedure's, a lower-case ASCII letter, then 62 ASCII letters or digits at most (builder/README.md)",
   ],
@@ -501,19 +511,102 @@ export const sortFindings = (diagnostics: readonly IDiagnostic[]): IDiagnostic[]
   });
 };
 
+// the feature a refused `contains` of `requires` asks for: its entry in the schema names it
+const featureOf = (refusal: { readonly error: ErrorObject; readonly place: string }): string => {
+  const asked =
+    refusal.error.keyword === 'contains' && refusal.place === '/requires'
+      ? (refusal.error.schema as { readonly const?: unknown }).const
+      : undefined;
+
+  return typeof asked === 'string' ? asked : '';
+};
+
+// what a refusal says at a place that no rule of its own names
+const messageOf = (
+  value: unknown,
+  refusal: { readonly error: ErrorObject; readonly place: string }
+): string => {
+  const { error, place } = refusal;
+  const feature = featureOf(refusal);
+
+  if (feature !== '') {
+    return `requires does not list ${feature}, a feature this blueprint holds`;
+  }
+
+  if (error.keyword === 'minItems') {
+    const empty = EMPTY_LIST.find(([pattern]) => {
+      return pattern.test(place);
+    });
+
+    if (empty !== undefined) {
+      return empty[1];
+    }
+
+    if (ALL_OF.test(place)) {
+      return 'an allOf holds two rules at least: one rule alone is written without it';
+    }
+  }
+
+  if (error.keyword === 'enum' && LISTED.test(place)) {
+    return `a rule of an allOf is session or a hook by name, ${describe(valueAt(value, place))}`;
+  }
+
+  if (error.keyword === 'additionalProperties') {
+    return 'a member the format does not know';
+  }
+
+  if (error.keyword === 'required') {
+    return 'a member the format requires, missing';
+  }
+
+  return error.message ?? 'refused';
+};
+
+// what an admission that states nothing says of it, read off the instance at its place: none for
+// any other place, or for one that states something
+const emptyAdmissionOf = (value: unknown, place: string): string | undefined => {
+  const at = valueAt(value, place);
+  const isEmpty = Array.isArray(at)
+    ? at.length === 0
+    : isRecord(at) && Object.keys(at).length === 0;
+
+  if (!isEmpty) {
+    return undefined;
+  }
+
+  if (ADMISSION.test(place)) {
+    return 'an admission that states no rule: none, session, a hook, or an allOf of several';
+  }
+
+  if (ALL_OF.test(place)) {
+    return 'an allOf that states no rule: session or a hook, two at least';
+  }
+
+  const rank = LISTED.exec(place)?.[1];
+
+  return rank === undefined
+    ? undefined
+    : `rule ${String(Number(rank) + 1)} of its allOf states nothing: session or a hook`;
+};
+
 // the format's schema's refusals, a finding a place and a keyword, each mapped to its rule by its
-// place: a `oneOf`, `anyOf`, `if` or `not`, and its branches' refusals at its place, are dropped when
-// a refusal lies under that place, and are one finding otherwise
+// place: a `oneOf`, `anyOf` or `not`, and its branches' refusals at its place, are dropped when a
+// refusal lies under that place, and are one finding otherwise. An `if`'s own refusal is an echo:
+// ajv gives beside it each refusal of its `then` or its `else`
 const schemaFindingsOf = (
   value: unknown,
   details: { readonly errors: readonly ErrorObject[]; readonly placeOf: PlaceOf }
 ): IDiagnostic[] => {
-  const refusals = details.errors.map((error) => {
-    const composite = isComposite(error);
+  const refusals = details.errors
+    .filter((error) => {
+      return error.keyword !== 'if';
+    })
+    .map((error) => {
+      const composite = isComposite(error);
 
-    // a branch's refusal is its alternative's, at the place the alternatives are
-    return { error, place: composite ? error.instancePath : placeOfRefusal(error), composite };
-  });
+      // a branch's refusal is its alternative's, at the place the alternatives are
+      return { error, place: composite ? error.instancePath : placeOfRefusal(error), composite };
+    });
   const findings = new Map<string, { place: string; message: string }>();
 
   for (const refusal of refusals) {
@@ -529,25 +622,11 @@ const schemaFindingsOf = (
         });
       }
     } else {
-      const key = `${refusal.place} ${refusal.error.keyword}`;
+      // * two features missing are two findings, though both are `contains` at one place
+      const key = `${refusal.place} ${refusal.error.keyword} ${featureOf(refusal)}`;
 
       if (!findings.has(key)) {
-        const empty =
-          refusal.error.keyword === 'minItems'
-            ? EMPTY_LIST.find(([pattern]) => {
-                return pattern.test(refusal.place);
-              })
-            : undefined;
-        const message =
-          empty !== undefined
-            ? empty[1]
-            : refusal.error.keyword === 'additionalProperties'
-              ? 'a member the format does not know'
-              : refusal.error.keyword === 'required'
-                ? 'a member the format requires, missing'
-                : (refusal.error.message ?? 'refused');
-
-        findings.set(key, { place: refusal.place, message });
+        findings.set(key, { place: refusal.place, message: messageOf(value, refusal) });
       }
     }
   }
@@ -557,17 +636,15 @@ const schemaFindingsOf = (
 
   for (const { place, message } of findings.values()) {
     const at = valueAt(value, place);
+    const empty = emptyAdmissionOf(value, place);
 
-    // ! an admission that is an object holding no member states no rule: ADMISSION_EMPTY, read off
-    // the instance, every refusal of the schema at that place dropped
-    if (ADMISSION.test(place) && isRecord(at) && Object.keys(at).length === 0) {
+    // ! an admission, an `allOf` or a rule of one that states nothing is ADMISSION_EMPTY, read off
+    // the instance, every refusal of the schema at that very place dropped, and at no other
+    if (empty !== undefined) {
       if (!admissionsEmpty.has(place)) {
         admissionsEmpty.add(place);
         diagnostics.push(
-          diagnosticOf('ADMISSION_EMPTY', {
-            message: 'an admission that states no rule: none, session or a hook',
-            place: details.placeOf(place),
-          })
+          diagnosticOf('ADMISSION_EMPTY', { message: empty, place: details.placeOf(place) })
         );
       }
       continue;
@@ -657,7 +734,8 @@ const invalidUtf8At = (bytes: Uint8Array): number => {
   return -1;
 };
 
-const compareVersions = (one: string, other: string): number => {
+/** The order of two versions, `major.minor.patch` each: under 0 where `one` is the older. */
+export const compareVersions = (one: string, other: string): number => {
   const left = one.split('.').map(Number);
   const right = other.split('.').map(Number);
 

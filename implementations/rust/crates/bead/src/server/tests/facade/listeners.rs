@@ -13,13 +13,18 @@ use super::{
     RequestResolverDependencies, RouterError, ServerListener, ServerOptions, ServerTransport,
     handle_of, is_empty, locked, procedure, settled, timed,
 };
+use crate::NotificationResolverDependencies;
 use crate::credentials::Credentials;
+use crate::credentials::admissions::BeforeRequest;
 use crate::credentials::session_manager::SessionEvent;
 use crate::envelope::RequestHeader;
-use crate::envelope::constants::EnvelopeKind;
+use crate::envelope::constants::{EnvelopeKind, ProcedureKind};
 use crate::envelope::payloads::TextCodec;
+use crate::failures::errors::ResolverError;
+use crate::failures::failure::Failure;
 use crate::router::types::{ConnectionHandle, Subscriber};
 use crate::runtime::duration::NEVER;
+use crate::service::identity::Procedure;
 use crate::service::manager::{NotifyOptions, ServiceCall};
 use crate::testing::acting::request_of;
 
@@ -138,7 +143,10 @@ async fn a_session_listener_that_throws_as_a_call_changes_a_session_is_reported_
     told_once("lastActivityChanged");
     assert_eq!(sessions.get(first()).await, Some(session));
 
-    assert!(sessions.delete(first()).await, "deleted");
+    assert!(
+        sessions.delete(first()).await.expect("an own session"),
+        "deleted"
+    );
     told_once("deleted");
     assert_eq!(sessions.get(first()).await, None);
 
@@ -152,7 +160,7 @@ async fn a_session_listener_that_throws_as_a_timer_reaches_its_timeout_is_report
  {
     let timeout = Duration::from_millis(40);
 
-    // the server's own reaction comes first: a session it deletes there is told before the timeout
+    // the session its server's own reaction deletes is told behind the timeout
     for (reached, timeouts, (told, closed)) in [
         (
             "connectionInactivityTimeoutReached",
@@ -162,7 +170,7 @@ async fn a_session_listener_that_throws_as_a_timer_reaches_its_timeout_is_report
         (
             "sessionInactivityTimeoutReached",
             (Some(NEVER), Some(timeout)),
-            (["deleted", "sessionInactivityTimeoutReached"], 0),
+            (["sessionInactivityTimeoutReached", "deleted"], 0),
         ),
     ] {
         let fixture = Fixture::new(&ServerOptions::default());
@@ -242,7 +250,7 @@ async fn what_a_session_listener_throws_as_a_message_or_a_close_comes_is_told_on
 }
 
 #[tokio::test]
-async fn the_listeners_left_hear_a_session_deleted_by_the_listener_before_them_in_this_side_s_order()
+async fn the_listeners_left_hear_the_event_under_way_then_the_end_of_the_session_the_listener_before_them_deleted()
  {
     let fixture = Fixture::new(&ServerOptions::default());
     let sessions = fixture.server.sessions();
@@ -265,15 +273,15 @@ async fn the_listeners_left_hear_a_session_deleted_by_the_listener_before_them_i
     let mut asked = taken(&deleted);
 
     assert_eq!(asked.len(), 1);
-    assert!(asked.remove(0).await, "deleted");
+    assert!(asked.remove(0).await.expect("an own session"), "deleted");
     assert_eq!(taken(&heard), ["created", "deleted"]);
     assert!(!sessions.has(Arc::clone(&fixture.first)).await, "gone");
     fixture.server.dispose().await.expect("disposed");
 }
 
-// spec 9.0; docs/support.md, the row on a session a listener deletes
+// spec 9.0
 #[tokio::test]
-async fn a_filter_asked_after_one_that_deletes_its_connection_s_session_reads_that_session_or_none_as_this_side_has_it()
+async fn a_filter_asked_after_one_that_deletes_its_connection_s_session_reads_the_session_its_notification_found()
  {
     let fixture = Fixture::new(&ServerOptions::default());
     let news = fixture.news();
@@ -346,6 +354,145 @@ async fn a_filter_asked_after_one_that_deletes_its_connection_s_session_reads_th
     fixture.server.dispose().await.expect("disposed");
 }
 
+// spec 9.0 and 13.7
+#[tokio::test]
+async fn a_session_stored_for_a_connection_gone_is_told_created_then_deleted() {
+    let fixture = Fixture::new(&ServerOptions::default());
+    let sessions = fixture.server.sessions();
+    let heard = Names::default();
+    let hearing = Arc::clone(&heard);
+
+    sessions.on(Arc::new(move |event| locked(&hearing).push(name_of(event))));
+    sessions
+        .set(sessions.create(Arc::clone(&fixture.first)))
+        .expect("held")
+        .await
+        .expect("stored");
+    fixture.clock.settle().await;
+
+    assert_eq!(taken(&heard), ["created", "deleted"]);
+    assert!(!sessions.has(Arc::clone(&fixture.first)).await, "gone");
+    fixture.server.dispose().await.expect("disposed");
+}
+
+// spec 9.0
+#[tokio::test]
+async fn a_session_s_listener_taken_off_before_its_event_is_told_does_not_hear_it() {
+    let fixture = Fixture::new(&ServerOptions::default());
+    let sessions = fixture.server.sessions();
+    let heard = Names::default();
+    let (leaving_heard, left_heard) = (Arc::clone(&heard), Arc::clone(&heard));
+    let leaving = sessions.on(Arc::new(move |event| {
+        if name_of(event) == "deleted" {
+            locked(&leaving_heard).push("the listener taken off");
+        }
+    }));
+    let acting = sessions.clone();
+
+    sessions.on(Arc::new(move |event| {
+        if let SessionEvent::Created(session) = event {
+            drop(acting.delete(Arc::clone(&session.connection_handle)));
+            acting.off(leaving);
+        }
+
+        if name_of(event) == "deleted" {
+            locked(&left_heard).push("the listener left");
+        }
+    }));
+    stored(&fixture, NEVER).await;
+    fixture.clock.settle().await;
+
+    // the one left is told after the one taken off would be
+    assert_eq!(taken(&heard), ["the listener left"]);
+    fixture.server.dispose().await.expect("disposed");
+}
+
+// spec 9.0
+#[tokio::test]
+async fn a_session_s_listener_added_before_its_event_is_told_hears_it() {
+    // a listener makes the end, or the server as it reacts to a timeout
+    for at in ["created", "sessionInactivityTimeoutReached"] {
+        let fixture = Fixture::new(&ServerOptions::default());
+        let sessions = fixture.server.sessions();
+        let heard = Names::default();
+        let hearing = Arc::clone(&heard);
+        let acting = sessions.clone();
+        let handle = Arc::clone(&fixture.first);
+
+        sessions.on(Arc::new(move |event| {
+            if name_of(event) == at {
+                let adding = Arc::clone(&hearing);
+
+                drop(acting.delete(Arc::clone(&handle)));
+                acting.on(Arc::new(move |event| {
+                    locked(&adding).push(name_of(event));
+                }));
+            }
+        }));
+        stored(&fixture, Duration::from_millis(30)).await;
+        fixture.advance(30).await;
+
+        assert_eq!(taken(&heard), ["deleted"], "{at}");
+        fixture.server.dispose().await.expect("disposed");
+    }
+}
+
+// docs/support.md, the row on an event raised on another connection
+#[tokio::test]
+async fn an_event_a_session_s_listener_raises_on_another_connection_is_told_in_this_side_s_order() {
+    let fixture = Fixture::new(&ServerOptions::default());
+    let sessions = fixture.server.sessions();
+    let heard = Names::default();
+    let hearing = Arc::clone(&heard);
+    let acting = sessions.clone();
+    let first = Arc::clone(&fixture.first);
+    let second = handle_of(2);
+
+    stored(&fixture, NEVER).await;
+    sessions.on(Arc::new(move |event| {
+        if name_of(event) == "created" {
+            drop(acting.delete(Arc::clone(&first)));
+        }
+    }));
+    sessions.on(Arc::new(move |event| {
+        locked(&hearing).push(name_of(event));
+    }));
+    fixture.transport.open(&second, true);
+    fixture.clock.settle().await;
+    sessions
+        .set(sessions.create(second))
+        .expect("held")
+        .await
+        .expect("stored");
+    fixture.clock.settle().await;
+
+    assert_eq!(taken(&heard), ["created", "deleted"]);
+    fixture.server.dispose().await.expect("disposed");
+}
+
+// spec 9.0 and 13.7
+#[tokio::test]
+async fn a_session_s_timeout_is_told_then_the_end_of_the_session_it_ends() {
+    let fixture = Fixture::new(&ServerOptions::default());
+
+    stored(&fixture, Duration::from_millis(30)).await;
+
+    let heard = Names::default();
+    let hearing = Arc::clone(&heard);
+
+    fixture
+        .server
+        .sessions()
+        .on(Arc::new(move |event| locked(&hearing).push(name_of(event))));
+    fixture.advance(30).await;
+
+    assert_eq!(
+        taken(&heard),
+        ["sessionInactivityTimeoutReached", "deleted"]
+    );
+    fixture.server.dispose().await.expect("disposed");
+}
+
 type Made = Arc<Mutex<Vec<ServiceCall<String>>>>;
 
 // has a listener of the event named ask the fixture's command of its session's connection, the first
@@ -404,7 +551,7 @@ async fn stored(fixture: &Fixture, session_timeout: Duration) -> SystemTime {
 
 // spec 9.0
 #[tokio::test]
-async fn a_call_a_session_listener_makes_as_a_message_comes_and_what_that_message_s_turn_answers_go_in_this_side_s_order()
+async fn a_call_a_session_listener_makes_as_a_message_comes_goes_behind_what_that_message_s_turn_answers()
  {
     let fixture = Fixture::new(&ServerOptions::default());
     stored(&fixture, NEVER).await;
@@ -440,7 +587,7 @@ async fn a_call_a_session_listener_makes_as_a_message_comes_and_what_that_messag
 
 // spec 9.0
 #[tokio::test]
-async fn the_failures_of_the_subscriptions_of_a_session_its_listener_deletes_as_a_message_comes_and_what_that_message_s_turn_answers_go_in_this_side_s_order()
+async fn the_failures_of_the_subscriptions_of_a_session_its_listener_deletes_as_a_message_comes_go_behind_what_that_message_s_turn_answers()
  {
     let fixture = Fixture::new(&ServerOptions::default());
     let _news = fixture.news();
@@ -483,6 +630,176 @@ async fn the_failures_of_the_subscriptions_of_a_session_its_listener_deletes_as_
 
 // spec 9.0
 #[tokio::test]
+async fn a_call_whose_session_the_turn_ahead_of_it_ends_runs_in_the_session_it_came_in() {
+    let fixture = Fixture::new(&ServerOptions::default());
+    let deleting = fixture.server.sessions().clone();
+    let (transport, first) = (Arc::clone(&fixture.transport), Arc::clone(&fixture.first));
+    let ending = BeforeRequest::new(
+        move |_| {
+            let Envelope::Request { header, payload } = request_of(3) else {
+                panic!("a request");
+            };
+            let second = Envelope::Request {
+                header: RequestHeader {
+                    service_id: 1,
+                    procedure_id: 2,
+                    ..header
+                },
+                payload,
+            };
+
+            transport.deliver(&second, &first);
+            drop(deleting.delete(Arc::clone(&first)));
+
+            true
+        },
+        None,
+    );
+
+    fixture.sessions((None, None));
+    fixture
+        .server
+        .services()
+        .get_request_resolver(
+            &procedure(6),
+            RequestResolverDependencies {
+                before_request: Some(ending),
+                ..RequestResolverDependencies::new(TextCodec, TextCodec)
+            },
+        )
+        .expect("ending")
+        .register(
+            (
+                Arc::new(|request, response| response.answer(request.payload)),
+                None,
+            ),
+            false,
+        )
+        .expect("registered");
+    stored(&fixture, NEVER).await;
+    fixture.ask(1, (6, None)).await;
+
+    assert_eq!(read_by_client(&fixture), [("RESULT", 0), ("RESULT", 0)]);
+    assert!(
+        !fixture
+            .server
+            .sessions()
+            .has(Arc::clone(&fixture.first))
+            .await,
+        "ended"
+    );
+    fixture.server.dispose().await.expect("disposed");
+}
+
+// spec 9.0
+#[tokio::test]
+async fn a_call_whose_session_a_listener_deletes_as_its_message_comes_runs_in_the_session_it_came_in()
+ {
+    let fixture = Fixture::new(&ServerOptions::default());
+    let deleting = fixture.server.sessions().clone();
+
+    fixture.sessions((None, None));
+    stored(&fixture, NEVER).await;
+    fixture.server.sessions().on(Arc::new(move |event| {
+        if let SessionEvent::LastActivityChanged { session, .. } = event {
+            drop(deleting.delete(Arc::clone(&session.connection_handle)));
+        }
+    }));
+    fixture.advance(1).await;
+    fixture.ask(1, (2, None)).await;
+    // the next one, in none, is refused
+    fixture.ask(3, (2, None)).await;
+
+    assert_eq!(
+        read_by_client(&fixture),
+        [
+            ("RESULT", 0),
+            ("FAILURE", ProtocolCode::SESSION_REQUIRED.get().get())
+        ]
+    );
+    fixture.server.dispose().await.expect("disposed");
+}
+
+// spec 13.6 and 9.0
+#[tokio::test]
+async fn a_call_that_subscribes_in_a_session_a_listener_deletes_as_its_message_comes_is_ended_right_behind_its_answer()
+ {
+    let fixture = Fixture::new(&ServerOptions::default());
+    let news = fixture.news();
+    let deleting = fixture.server.sessions().clone();
+
+    stored(&fixture, NEVER).await;
+    fixture.server.sessions().on(Arc::new(move |event| {
+        if let SessionEvent::LastActivityChanged { session, .. } = event {
+            drop(deleting.delete(Arc::clone(&session.connection_handle)));
+        }
+    }));
+    fixture.advance(1).await;
+    fixture.subscribe(1, None).await;
+
+    let ended = [
+        ("RESULT", 0),
+        ("FAILURE", ProtocolCode::SESSION_REQUIRED.get().get()),
+    ];
+
+    assert_eq!(read_by_client(&fixture), ended);
+    // no notification reaches it
+    news.notify("x".to_owned(), &NotifyOptions::default()).await;
+    fixture.clock.settle().await;
+    assert_eq!(read_by_client(&fixture), ended);
+    fixture.server.dispose().await.expect("disposed");
+}
+
+// spec 13.6
+#[tokio::test]
+async fn a_call_that_would_subscribe_refused_once_its_session_ended_gets_its_failure_alone() {
+    let fixture = Fixture::new(&ServerOptions::default());
+    let deleting = fixture.server.sessions().clone();
+    let _news = fixture
+        .server
+        .services()
+        .get_notification_resolver(
+            &Procedure {
+                procedure_kind: Some(ProcedureKind::Notifies),
+                ..procedure(5)
+            },
+            NotificationResolverDependencies::new(
+                RequestResolverDependencies::new(TextCodec, TextCodec),
+                TextCodec,
+            ),
+        )
+        .expect("news")
+        .on(Arc::new(move |request, response| {
+            let deleting = deleting.clone();
+
+            Box::pin(async move {
+                response
+                    .register_notification()
+                    .await
+                    .map_err(ResolverError::other)?;
+                deleting
+                    .delete(request.connection_handle)
+                    .await
+                    .expect("an own session");
+                response
+                    .fail(&Failure::application(
+                        core::num::NonZeroU16::new(7).expect("a code"),
+                        "",
+                    ))
+                    .await
+            })
+        }))
+        .expect("registered");
+
+    stored(&fixture, NEVER).await;
+    fixture.subscribe(1, None).await;
+    fixture.clock.settle().await;
+    assert_eq!(read_by_client(&fixture), [("FAILURE", 7)]);
+    fixture.server.dispose().await.expect("disposed");
+}
+
+// spec 9.0
+#[tokio::test]
 async fn a_call_a_session_listener_makes_as_a_message_comes_goes_among_what_that_message_s_turn_defers_in_the_order_deferred()
  {
     let fixture = Fixture::new(&ServerOptions {
@@ -513,8 +830,7 @@ async fn a_call_a_session_listener_makes_as_a_message_comes_goes_among_what_that
 
 // spec 9.0
 #[tokio::test]
-async fn a_call_a_session_listener_makes_as_its_connection_closes_fails_sent_or_unsent_as_this_side_has_it()
- {
+async fn a_call_a_session_listener_makes_as_its_connection_closes_fails_unsent() {
     let fixture = Fixture::new(&ServerOptions::default());
     stored(&fixture, NEVER).await;
     let traced = Arc::new(Mutex::new(Vec::new()));

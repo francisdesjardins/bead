@@ -286,6 +286,17 @@ impl Outlet {
     /// it, false once it never will. A slice that would leave more than `maximumUnsentBytes`
     /// unsent drops the response before it is written, reported.
     pub(crate) fn write(&self, bytes: Bytes) -> BoxFuture<bool> {
+        self.slice(bytes, false)
+    }
+
+    /// Writes `bytes` as its last slice and ends it, in one step: no cut comes between the two, once
+    /// its body holds it whole.
+    pub(crate) fn end_with(&self, bytes: Bytes) {
+        drop(self.slice(bytes, true));
+    }
+
+    // one slice, its head first where it has not gone, and its end where it is the last
+    fn slice(&self, bytes: Bytes, is_last: bool) -> BoxFuture<bool> {
         let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let maximum = self.shared.settings.maximum_unsent_bytes;
         let (taken, waiting) = oneshot::channel();
@@ -321,6 +332,7 @@ impl Outlet {
             };
 
             state.slices.push_back(Slice { bytes, taken });
+            state.is_ended = is_last;
             state.wake();
 
             if state.pace.is_none() {
@@ -331,7 +343,15 @@ impl Outlet {
         };
 
         if let Some(pace) = pace {
+            let was_running = pace.is_running();
+
             pace.hand(length);
+
+            // ! its flow lets go of a pace that runs no more, as another answer's comes: one that runs
+            // again is held again, and is stopped as its connection ends
+            if !was_running && let Some(flow) = &self.shared.settings.flow {
+                flow.pace(pace);
+            }
         }
 
         Box::pin(async move { waiting.await.unwrap_or(false) })
@@ -350,8 +370,8 @@ impl Outlet {
         state.wake();
     }
 
-    /// Cuts it: before its head, nothing is written; after, its body fails. `why`, where given,
-    /// is reported, once.
+    /// Cuts it: before its head, nothing is written; after, its body fails, and on its own listener
+    /// its socket is let go, or its stream over HTTP/2. `why`, where given, is reported, once.
     pub(crate) fn cut(&self, why: Option<String>) {
         let pace = {
             let mut state = locked(&self.shared.state);
@@ -378,6 +398,12 @@ impl Outlet {
 
         if let Some(pace) = pace {
             pace.stop();
+        }
+
+        // ! what waits for a client that reads nothing is held by hyper, which then asks its body
+        // nothing more and never hears it fail: its flow is told, its pace stopped
+        if let Some(flow) = &self.shared.settings.flow {
+            flow.abort();
         }
 
         if let Some(why) = why {
@@ -423,7 +449,8 @@ impl Outlet {
         let late: Weak<OutletShared> = Arc::downgrade(&self.shared);
         let (sending, flow) = (Arc::clone(&self.shared.sending), settings.flow.clone());
         let report = Arc::clone(&settings.report);
-        let pace = SendPace::new(
+
+        SendPace::new(
             SendPaceHooks {
                 queue: settings.flow.as_ref().map(|flow| flow.queue()),
                 // * once its body is let go, its last slice on its way alone
@@ -459,12 +486,6 @@ impl Outlet {
                 }),
             },
             (options, Arc::clone(&settings.platform)),
-        );
-
-        if let Some(flow) = &settings.flow {
-            flow.pace(pace.clone());
-        }
-
-        pace
+        )
     }
 }

@@ -148,15 +148,34 @@ export const answerPayloadOf = (call: ICall): IPayload | undefined => {
   return call.isIncoming ? payloadOf(call.answer, 'tx') : payloadOf(call.answer, 'rx');
 };
 
-/** The subscription a call opened, as it stood `at`; none for a call that opened none. */
+/** Whether the panel heard a call open, by its REQUEST or its first step. */
+export const isSeenOpen = (call: ICall): boolean => {
+  return call.request !== undefined || call.opening !== undefined;
+};
+
+const isSubscriptionCredit = (envelope: IEnvelopeRecord): boolean => {
+  return kindOf(envelope) === EnvelopeKind.CREDIT && envelope.header['paced'] === true;
+};
+
+/**
+ * The subscription a call opened, as it stood `at`; none for a call that opened none. One not seen
+ * open is told by what only a subscription carries: a notification, or its credit.
+ */
 export const subscriptionOf = (call: ICall, at = LIVE): ISubscription | undefined => {
-  if (call.request?.header['opensSubscription'] !== true) {
+  const isInferred =
+    !isSeenOpen(call) &&
+    (call.notifications.length > 0 || call.envelopes.some(isSubscriptionCredit));
+
+  if (call.request?.header['opensSubscription'] !== true && !isInferred) {
     return undefined;
   }
 
-  const isPaced = call.request.header['paced'] === true;
+  const isPaced = isInferred
+    ? call.envelopes.some(isSubscriptionCredit)
+    : call.request?.header['paced'] === true;
   const answered = before(call.answerEnvelope, at);
   const isAnswered =
+    isInferred ||
     (answered !== undefined && kindOf(answered) === EnvelopeKind.RESULT) ||
     (answered === undefined &&
       at === LIVE &&
@@ -171,11 +190,7 @@ export const subscriptionOf = (call: ICall, at = LIVE): ISubscription | undefine
   }).length;
   const credits = call.envelopes
     .filter((envelope) => {
-      return (
-        envelope.at <= at &&
-        kindOf(envelope) === EnvelopeKind.CREDIT &&
-        envelope.header['paced'] === true
-      );
+      return envelope.at <= at && isSubscriptionCredit(envelope);
     })
     .map((envelope) => {
       return Number(envelope.header['creditEnd']);

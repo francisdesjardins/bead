@@ -5,6 +5,8 @@ import { expect, test } from '@playwright/test';
 import type { IBlueprint } from '../blueprint.ts';
 import {
   cutOf,
+  leftOutOf,
+  namesProcedures,
   SELECTOR,
   type Selections,
   selectionFindingsOf,
@@ -30,6 +32,46 @@ const namesOf = (procedures: Selections | undefined): string[] => {
     return `${service.serviceName}/${procedure.procedureName}`;
   });
 };
+
+test("an output's messages follow its procedures where each side it writes names them, [] among them", () => {
+  const some = { procedures: [{ include: ['Shop/*'] }] };
+  const none = { procedures: [] };
+
+  expect(namesProcedures({ server: some })).toBe(true);
+  expect(namesProcedures({ client: none })).toBe(true);
+  expect(namesProcedures({ server: some, client: none, gateway: some })).toBe(true);
+  // * neither server nor client is both, whole, and a transport's list is no side's
+  expect(namesProcedures({})).toBe(false);
+  expect(namesProcedures({ gateway: some })).toBe(false);
+  expect(namesProcedures({ server: some, client: {} })).toBe(false);
+  expect(namesProcedures({ server: some, gateway: {} })).toBe(false);
+  expect(namesProcedures({ server: { transports: [{ key: 'admin', ...some }] } })).toBe(false);
+});
+
+test('a selector is left out where the selection lacks a procedure it names, or where it names none', () => {
+  const selectors = ['Shop/*', 'Shop/audit', 'Shop/refreshCatalogue', 'Shop/none'];
+  const leftOut = (procedures: Selections | undefined): string[] => {
+    return leftOutOf(blueprint(), { procedures, selectors });
+  };
+
+  expect(leftOut(undefined)).toEqual([]);
+  expect(leftOut([])).toEqual(selectors);
+  expect(leftOut([{ include: ['Shop/*'] }])).toEqual(['Shop/none']);
+  expect(leftOut([{ include: ['Shop/*'], exclude: ['Shop/audit'] }])).toEqual([
+    'Shop/*',
+    'Shop/audit',
+    'Shop/none',
+  ]);
+  // * refreshCatalogue is a command: its kind alone leaves it out, or holds it
+  expect(leftOut([{ kind: ['request'] }])).toEqual([
+    'Shop/*',
+    'Shop/refreshCatalogue',
+    'Shop/none',
+  ]);
+  expect(leftOut([{ kind: ['request'] }, { kind: ['command', 'notifies'] }])).toEqual([
+    'Shop/none',
+  ]);
+});
 
 test('a selection holds a procedure include names, of a kind and a level it lists, that no exclude names; a list holds what any holds, [] none', () => {
   expect(namesOf(undefined)).toHaveLength(7);

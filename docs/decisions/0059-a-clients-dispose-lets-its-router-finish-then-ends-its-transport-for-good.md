@@ -133,7 +133,7 @@ dispose settles with the first.
 | Rust       | `RouterClient::dispose()`'s future, which gives `Result<(), RouterError>`                |
 
 That dispose gives what its transport threw as the router let go of it, once the rest ran, and so
-does a second.
+does a second. A server's own router gives it too, on every side.
 
 **A client's dispose takes its layers apart in reverse**, in this order:
 
@@ -243,7 +243,7 @@ the Rust side gives the transport's failure.** It is one number on every side. T
 `bead_wiring.rs`, needs it: its `stop` disposes each client, which closes its transport, and gathers
 each one's error, then the gateway's, then the server's. The TypeScript and C# wirings dispose each
 client through the runtime's own dispose and need nothing new. Each wiring names a later contract,
-which includes this one: 11 on the TypeScript side, 12 on the C# and Rust sides. The contract 12
+which includes this one, 14 on every side. The contract 12
 means a client typed by its transport and connected through it
 ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
 
@@ -260,8 +260,8 @@ client's dispose is its side's, its transport included.
 
 - A transport an application writes gives its state to its client and ends any connect still under
   way when it is disposed.
-- **Nothing on the wire changes**, nor any conformance file. Unit 15.15 stays `twins`, held by the
-  twins of a client transport's dispose on every side, and 9.1 stays `cited`: the row "What an
+- **Nothing on the wire changes**, nor any conformance file. Units 15.15 and 9.1 are `cited`. The
+  transport's connect and dispose rows cite each side's tests. The row "What an
   application does with a side from within a telling, taken in a later turn behind what that turn
   sends and among what it defers, in one queue of turns per router; a call made before a dispose
   goes, a client's dispose letting it go before its transport closes, one made after fails unsent"

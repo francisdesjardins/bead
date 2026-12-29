@@ -3,42 +3,51 @@
 version: 1
 source:
   proto: [proto]
-blueprint: gen/hello.blueprint.json
+blueprint: generated/hello.blueprint.json
 outputs:
   - language: typescript
     out: typescript/generated
     importExtension: ts
     server:
+      procedures: { exclude: [Hello/listGreeted] }
       transports:
         webSocket: { kind: websocket }
     client:
+      procedures: { exclude: [Hello/listGreeted] }
       transports:
         webSocket: { kind: websocket }
-    gateway: {}
+    gateway:
+      procedures: { exclude: [Hello/listGreeted] }
     wiring: {}
   - language: csharp
     out: dotnet/generated
     server:
+      procedures: { exclude: [Hello/listGreeted] }
       transports:
         webSocket: { kind: websocket }
     client:
+      procedures: { exclude: [Hello/listGreeted] }
       transports:
         webSocket: { kind: websocket }
-    gateway: {}
+    gateway:
+      procedures: { exclude: [Hello/listGreeted] }
     wiring: {}
   - language: rust
     out: rust/src/generated
     server:
+      procedures: { exclude: [Hello/listGreeted] }
       transports:
         webSocket: { kind: websocket }
     client:
+      procedures: { exclude: [Hello/listGreeted] }
       transports:
         webSocket: { kind: websocket }
-    gateway: {}
+    gateway:
+      procedures: { exclude: [Hello/listGreeted] }
     wiring: {}
-# the OpenAPI document of hello's routes, which an output with a gateway embeds and its gateway
-# serves
+# the OpenAPI document of the whole contract; an output with a gateway embeds the one of the
+# procedures it takes, which its gateway serves
 openapi:
-  out: gen/openapi.json
+  out: generated/openapi.json
 # the output folders are beadc's own: generate takes out what it no longer writes there
 clean: true

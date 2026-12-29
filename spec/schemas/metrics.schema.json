@@ -218,7 +218,7 @@
       }
     },
     "counted": {
-      "description": "The series that moved since the case began or since the last counted, each by the line the exposition writes for it, with its value, in the exposition's order.",
+      "description": "The series that moved since the case began or since the last counted, and those a histogram's first count writes, each by the line the exposition writes for it, with its value, in the exposition's order.",
       "type": "object",
       "required": ["counted"],
       "additionalProperties": false,

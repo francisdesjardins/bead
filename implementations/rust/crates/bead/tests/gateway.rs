@@ -1237,10 +1237,45 @@ impl Body for Left {
     }
 }
 
+// a stream of an application's own in the body's place, which fails once it is read
+struct Failing;
+
+impl Body for Failing {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        _context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, std::io::Error>>> {
+        Poll::Ready(Some(Err(std::io::Error::other("the disk is full"))))
+    }
+}
+
+// hyper's body under an application's own, its errors wrapped in the application's
+struct Wrapped {
+    body: hyper::body::Incoming,
+}
+
+impl Body for Wrapped {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, std::io::Error>>> {
+        Pin::new(&mut self.body)
+            .poll_frame(context)
+            .map_err(std::io::Error::other)
+    }
+}
+
 // the gateway mounted by hyper's `service_fn` on each socket a listener accepts over HTTP/1.1,
 // behind a reader its request's `x-reader` names: `taken`, its body read whole and the same request
 // handed on; `replaced`, an ended body in its place; `nothing`, a stream of nothing that shows no
-// hint; none, the request as it came
+// hint; `failing`, a stream that fails; `wrapped`, its body under one of the application's own;
+// none, the request as it came
 async fn mounted_behind_reader(gateway: bead::HttpGateway) -> u16 {
     let listener = tokio::net::TcpListener::bind((HOST, 0))
         .await
@@ -1295,6 +1330,19 @@ async fn mounted_behind_reader(gateway: bead::HttpGateway) -> u16 {
                                                 is_end_stream: false,
                                             },
                                         ),
+                                        Some(peer),
+                                    )
+                                    .await
+                            }
+                            Some("failing") => {
+                                gateway
+                                    .answer(http::Request::from_parts(parts, Failing), Some(peer))
+                                    .await
+                            }
+                            Some("wrapped") => {
+                                gateway
+                                    .answer(
+                                        http::Request::from_parts(parts, Wrapped { body }),
                                         Some(peer),
                                     )
                                     .await
@@ -1421,6 +1469,92 @@ async fn refuses_500_a_body_read_before_it_by_the_server_it_is_mounted_on_report
     }
 
     assert_eq!(parted, Vec::<String>::new());
+
+    fixture.dispose().await.expect("disposed");
+}
+
+// a mounted echo's octets, behind the reader `reader` names, its body framed by `framing`
+fn echoed_behind((port, reader): (u16, &str), (framing, body): (&str, &str)) -> Vec<u8> {
+    format!(
+        "POST /api/Transcoding/echo HTTP/1.1\r\nhost: {HOST}:{port}\r\ncontent-type: application/json\r\nx-reader: {reader}\r\n{framing}\r\n\r\n{body}"
+    )
+    .into_bytes()
+}
+
+// transcoding 7.6
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn answers_500_and_reports_a_fault_of_the_stream_a_middleware_puts_in_the_body_s_place_never_400()
+ {
+    let fixture = started_with((|_: &mut HttpGatewayOptions| {}, false)).await;
+    let reported = reported_by(&fixture);
+    let port = mounted_behind_reader(fixture.gateway.clone()).await;
+
+    for (framing, body) in [
+        ("content-length: 2", "{}"),
+        ("transfer-encoding: chunked", "2\r\n{}\r\n0\r\n\r\n"),
+    ] {
+        let answered = exchanged(port, &echoed_behind((port, "failing"), (framing, body))).await;
+
+        assert_eq!(answered.head.status, 500, "{framing}");
+        assert_eq!(
+            String::from_utf8_lossy(&answered.body),
+            "{\"status\":500,\"title\":\"Internal Server Error\",\"type\":\"about:blank\"}",
+            "{framing}: the stream's own words kept from the client"
+        );
+        assert_eq!(
+            std::mem::take(&mut *locked(&reported)),
+            ["the disk is full"],
+            "{framing}"
+        );
+    }
+
+    fixture.dispose().await.expect("disposed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reads_hyper_s_own_error_under_a_body_of_the_application_s_as_hyper_s() {
+    let fixture = started_with((|_: &mut HttpGatewayOptions| {}, false)).await;
+    let reported = reported_by(&fixture);
+    let port = mounted_behind_reader(fixture.gateway.clone()).await;
+    let malformed = exchanged(
+        port,
+        &echoed_behind((port, "wrapped"), ("transfer-encoding: chunked", "zz\r\n")),
+    )
+    .await;
+
+    assert_eq!(malformed.head.status, 400, "a chunk HTTP cannot frame");
+    assert_eq!(field(&malformed, "bead-refusal"), None, "unmarked");
+
+    // * a client gone halfway through its body: no fault to report
+    let mut gone = tokio::net::TcpStream::connect((HOST, port))
+        .await
+        .expect("connected");
+
+    tokio::io::AsyncWriteExt::write_all(
+        &mut gone,
+        &echoed_behind((port, "wrapped"), ("content-length: 13", "{")),
+    )
+    .await
+    .expect("written");
+    tokio::io::AsyncWriteExt::shutdown(&mut gone)
+        .await
+        .expect("its side ended");
+
+    let mut left = Vec::new();
+
+    patience(
+        PATIENCE,
+        tokio::io::AsyncReadExt::read_to_end(&mut gone, &mut left),
+    )
+    .await
+    .expect("its socket closed in time")
+    .ok();
+    assert!(
+        !String::from_utf8_lossy(&left).contains("500"),
+        "{}",
+        String::from_utf8_lossy(&left)
+    );
+    assert_eq!(*locked(&reported), Vec::<String>::new());
 
     fixture.dispose().await.expect("disposed");
 }
@@ -4949,10 +5083,18 @@ async fn http2_session(port: u16) -> h2::client::SendRequest<Bytes> {
 }
 
 // a session whose streams' windows and its own are as given
-async fn http2_session_of(
+async fn http2_session_of(port: u16, windows: (u32, u32)) -> h2::client::SendRequest<Bytes> {
+    http2_session_watched(port, windows).await.0
+}
+
+// a session as `http2_session_of` gives, and what settles once its socket ends
+async fn http2_session_watched(
     port: u16,
     (of_streams, own): (u32, u32),
-) -> h2::client::SendRequest<Bytes> {
+) -> (
+    h2::client::SendRequest<Bytes>,
+    tokio::sync::oneshot::Receiver<()>,
+) {
     let mut config = rustls::ClientConfig::clone(
         &bead::testing::tls::client_config().expect("the client's config"),
     );
@@ -4975,12 +5117,76 @@ async fn http2_session_of(
         .handshake::<_, Bytes>(secured)
         .await
         .expect("its session");
+    let (ending, ended) = tokio::sync::oneshot::channel();
 
     drop(bead::testing::spawn(async move {
         drop(connection.await);
+        ending.send(()).ok();
     }));
 
-    session
+    (session, ended)
+}
+
+// spec 15.12; RFC 9113 §8.1.1
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sends_no_100_over_http_2_to_a_request_whose_content_length_is_0_answers_it_once_its_stream_ends_and_makes_no_call_for_one_whose_octets_come()
+ {
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.tls = Some(bead::testing::tls::server_config().expect("the server's config"));
+            options.body_grace_period = Some(Duration::from_secs(5));
+        },
+        true,
+    ))
+    .await;
+    let port = fixture.port;
+    let drawn = drawn_by(&fixture);
+    let silence = Duration::from_millis(1_500);
+
+    for body in [Bytes::new(), Bytes::from_static(b"hello")] {
+        let session = http2_session(port).await;
+        let request = http::Request::builder()
+            .method("POST")
+            .uri(format!("https://{HOST}:{port}/api/Transcoding/raw"))
+            .header("content-type", "application/octet-stream")
+            .header("content-length", "0")
+            .header("expect", "100-continue")
+            .body(())
+            .expect("a request");
+        let mut ready = session.ready().await.expect("a ready session");
+        let (mut response, mut sending) = ready.send_request(request, false).expect("sent");
+        let is_empty = body.is_empty();
+
+        if is_empty {
+            let heard = poll_fn(|cx| response.poll_informational(cx));
+            assert!(
+                patience(silence, heard).await.is_err(),
+                "silence with the stream open"
+            );
+            assert_eq!(drawn.count.load(Ordering::SeqCst), 0);
+        }
+
+        sending.send_data(body, true).expect("the stream ends");
+        let answered = patience(PATIENCE, response)
+            .await
+            .expect("the stream settles");
+
+        if is_empty {
+            let response = answered.expect("an answer");
+            assert_eq!(response.status().as_u16(), 200);
+            assert_eq!(http2_body_of(response.into_body()).await, Vec::<u8>::new());
+        } else {
+            assert_eq!(
+                answered.expect_err("reset").reason(),
+                Some(h2::Reason::PROTOCOL_ERROR)
+            );
+            rest(silence).await;
+        }
+
+        assert_eq!(drawn.count.load(Ordering::SeqCst), 1);
+    }
+
+    fixture.dispose().await.expect("disposed");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -6306,10 +6512,10 @@ async fn answers_a_request_that_carries_close_with_its_own_answer_and_reads_noth
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_holds_an_octet_past_visible_ascii_protocol_error_nothing_written()
+async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_it_reads_holds_an_octet_past_visible_ascii_protocol_error_nothing_written()
  {
     // * its own listener under TLS, HTTP/2 by ALPN: a NUL percent-encoded in its path, a path no
-    // route matches among them, and a field past ASCII, each reset before its path is matched,
+    // route matches among them, and a field it reads past ASCII, each reset before its path is matched,
     // nothing drawn; what its target percent-encodes is no octet of it. A raw octet past ASCII in
     // its `:path` is the HTTP transport's wire's, which h2's client cannot send through
     // `http::Uri`: `http/transport_server/tests/over_tls.rs` writes its frames by hand
@@ -6325,7 +6531,7 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_hold
     let session = http2_session(port).await;
 
     // its status and body, or the reason its stream was reset with when none came
-    let answer_of = |(path, other): (&'static [u8], Option<&'static [u8]>)| {
+    let answer_of = |(path, field): (&'static [u8], Option<(&'static str, &'static [u8])>)| {
         let session = session.clone();
 
         async move {
@@ -6345,10 +6551,10 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_hold
                 .body(())
                 .expect("a request");
 
-            if let Some(other) = other {
+            if let Some((name, value)) = field {
                 request.headers_mut().insert(
-                    "x-other",
-                    http::HeaderValue::from_bytes(other).expect("a field value"),
+                    name,
+                    http::HeaderValue::from_bytes(value).expect("a field value"),
                 );
             }
 
@@ -6378,7 +6584,7 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_hold
     for asked in [
         (&b"/v1/books/a%00b"[..], None),
         (&b"/nowhere%00"[..], None),
-        (&b"/v1/books/2"[..], Some(&b"caf\xC3\xA9"[..])),
+        (&b"/v1/books/2"[..], Some(("accept", &b"caf\xC3\xA9"[..]))),
     ] {
         assert_eq!(
             answer_of(asked).await,
@@ -6388,6 +6594,11 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_hold
     }
 
     assert_eq!(drawn.count.load(Ordering::SeqCst), 0, "nothing drawn");
+    assert_eq!(
+        answer_of((b"/v1/books/2", Some(("cookie", b"city=Montr\xE9al")))).await,
+        Ok((200, "{\"name\":\"2\",\"title\":\"A tale\"}".to_owned())),
+        "a field it does not read holds opaque data"
+    );
     assert_eq!(
         answer_of((b"/v1/books/a%01b", None)).await,
         Ok((
@@ -8265,6 +8476,175 @@ async fn resets_over_http_2_the_stream_of_an_answer_and_of_an_event_its_reader_l
     fixture.dispose().await.expect("disposed");
 }
 
+// spec 15.12; transcoding 10.2: at a window of 0 hyper holds the slice it was given, and lets no body go
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn releases_over_http_2_the_place_and_the_connection_of_an_answer_and_of_an_event_lost_at_a_window_of_0_its_session_kept()
+ {
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.tls = Some(bead::testing::tls::server_config().expect("the server's config"));
+            options.minimum_send_bytes_per_second = Some(1_000_000);
+            options.send_grace_period = Some(Duration::from_millis(200));
+            options.maximum_exchanges_per_address = Some(1);
+            options.maximum_connections_per_address = Some(1);
+        },
+        true,
+    ))
+    .await;
+    let reported = reported_by(&fixture);
+    let session = http2_session_of(fixture.port, (0, 65_535)).await;
+
+    for (index, path) in ["echo", "watch"].into_iter().enumerate() {
+        // ! kept: its client never opens its window, nor resets it
+        let held = patience(
+            PATIENCE,
+            http2_json(&session, (path, "{}".to_owned())).await,
+        )
+        .await
+        .expect("its head in time")
+        .expect("its head");
+
+        until(|| locked(&reported).len() == index.saturating_add(1)).await;
+
+        // its Bead connection closed
+        until(|| fixture.memory.clients().is_empty()).await;
+
+        // its place freed: the next of its kind, on a session of its own, is answered
+        let other = http2_session_of(fixture.port, (65_535, 65_535)).await;
+        let next = patience(PATIENCE, http2_json(&other, (path, "{}".to_owned())).await)
+            .await
+            .expect("answered in time")
+            .expect("answered");
+
+        assert_eq!(next.status(), 200, "{path}: its place");
+        drop((next, other));
+        until(|| fixture.memory.clients().is_empty()).await;
+        drop(held);
+    }
+
+    let last = patience(
+        PATIENCE,
+        http2_json(&session, ("echo", "{}".to_owned())).await,
+    )
+    .await
+    .expect("answered in time")
+    .expect("answered");
+
+    assert_eq!(last.status(), 200, "its session kept past both");
+    drop(last);
+    fixture.dispose().await.expect("disposed");
+}
+
+// transcoding 10.2: at a window of 0 hyper holds the slice it was given, and hears no body fail
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn releases_over_http_2_the_place_of_a_stream_dropped_past_maximum_unsent_bytes_at_a_window_of_0()
+ {
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.tls = Some(bead::testing::tls::server_config().expect("the server's config"));
+            options.maximum_unsent_bytes = Some(200);
+            options.heartbeat = Some(Duration::from_millis(20));
+            options.maximum_connections_per_address = Some(1);
+        },
+        true,
+    ))
+    .await;
+    let reported = reported_by(&fixture);
+    let session = http2_session_of(fixture.port, (0, 65_535)).await;
+    // ! kept: its client never opens its window, nor resets it
+    let held = patience(
+        PATIENCE,
+        http2_json(&session, ("watch", "{}".to_owned())).await,
+    )
+    .await
+    .expect("its head in time")
+    .expect("its head");
+
+    until(|| !locked(&reported).is_empty()).await;
+    assert_eq!(
+        *locked(&reported),
+        ["the response is dropped: maximumUnsentBytes 200 bytes"]
+    );
+    until(|| fixture.memory.clients().is_empty()).await;
+
+    let other = http2_session_of(fixture.port, (65_535, 65_535)).await;
+    let next = patience(
+        PATIENCE,
+        http2_json(&other, ("watch", "{}".to_owned())).await,
+    )
+    .await
+    .expect("answered in time")
+    .expect("answered");
+
+    assert_eq!(next.status(), 200, "its place");
+    drop((next, other, held));
+    fixture.dispose().await.expect("disposed");
+}
+
+// spec 15.7; transcoding 10.2
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ends_at_its_stop_within_its_linger_an_http_2_session_whose_event_waits_at_a_window_of_0() {
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.tls = Some(bead::testing::tls::server_config().expect("the server's config"));
+        },
+        true,
+    ))
+    .await;
+    let (session, session_ended) = http2_session_watched(fixture.port, (0, 65_535)).await;
+    let held = patience(
+        PATIENCE,
+        http2_json(&session, ("watch", "{}".to_owned())).await,
+    )
+    .await
+    .expect("its head in time")
+    .expect("its head");
+
+    rest(Duration::from_millis(200)).await;
+    ended((&fixture.gateway, false)).await;
+    // the 2 s of its close, a second of a platform's check and a margin
+    patience(Duration::from_secs(4), session_ended)
+        .await
+        .expect("its session ended with its gateway's stop")
+        .expect("watched");
+    drop(held);
+    fixture.dispose().await.expect("disposed");
+}
+
+// spec 15.7; transcoding 10.2: hyper holds what its client leaves unread, and hears no body fail
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ends_at_its_stop_an_http_1_1_connection_whose_client_reads_nothing_of_its_answer() {
+    use tokio::io::AsyncWriteExt as _;
+
+    // * at its default pace this document has days to be taken
+    let document = Bytes::from(vec![b' '; held_by_loopback().await + 1_048_576]);
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.document = Some(document);
+        },
+        true,
+    ))
+    .await;
+    let mut stalled = stalled_on(fixture.port).await;
+
+    stalled
+        .write_all(&line_octets(fixture.port, "GET /openapi.json HTTP/1.1"))
+        .await
+        .expect("its request");
+    rest(Duration::from_millis(300)).await;
+    ended((&fixture.gateway, false)).await;
+
+    // * reading would free the socket: a write fails once its server let it go
+    patience(Duration::from_secs(4), async {
+        while stalled.write_all(b"x").await.is_ok() {
+            rest(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("its connection ended with its gateway's stop");
+    fixture.dispose().await.expect("disposed");
+}
+
 // spec 15.12; transcoding 10.2; RFC 9113 §6.9.1
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resets_over_http_2_the_response_left_unread_past_its_deadline_and_keeps_one_that_waits_behind_it_for_their_session_s_window()
@@ -8659,6 +9039,104 @@ async fn closes_a_kept_alive_socket_idle_past_headers_timeout_at_its_own_listene
     fixture.dispose().await.expect("disposed");
 }
 
+// spec 15.12
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn holds_a_kept_alive_socket_at_its_own_listener_to_keep_alive_timeout_and_one_silent_from_its_open_to_headers_timeout()
+ {
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.headers_timeout = Some(Duration::from_secs(10));
+            options.keep_alive_timeout = Some(IDLE_TIMEOUT);
+        },
+        true,
+    ))
+    .await;
+    let port = fixture.port;
+    let mut silent = sent(port, b"").await;
+    let mut kept = sent(
+        port,
+        format!("GET /openapi.json HTTP/1.1\r\nhost: {HOST}:{port}\r\n\r\n").as_bytes(),
+    )
+    .await;
+    let (took, came) = idle_end_of(&mut kept, bead::testing::Instant::now()).await;
+
+    assert_idle_end(took, "kept alive");
+    assert_eq!(
+        String::from_utf8_lossy(&came).matches("HTTP/1.1 ").count(),
+        1,
+        "its document alone"
+    );
+    rest(Duration::from_millis(4_500)).await;
+
+    // the other, open past its keep-alive timeout, takes its first request
+    let ended = {
+        use tokio::io::AsyncWriteExt as _;
+
+        silent
+            .write_all(
+                format!(
+                    "GET /openapi.json HTTP/1.1\r\nhost: {HOST}:{port}\r\nconnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .expect("written");
+        idle_end_of(&mut silent, bead::testing::Instant::now())
+            .await
+            .1
+    };
+
+    assert!(ended.starts_with(b"HTTP/1.1 200"), "still open");
+    fixture.dispose().await.expect("disposed");
+}
+
+// spec 15.12
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gives_a_head_begun_behind_the_answer_to_a_call_with_a_body_its_headers_timeout_at_its_own_listener()
+ {
+    use tokio::io::AsyncWriteExt as _;
+
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.headers_timeout = Some(Duration::from_secs(6));
+            options.keep_alive_timeout = Some(IDLE_TIMEOUT);
+            options.timeout = Some(Duration::from_secs(1));
+        },
+        true,
+    ))
+    .await;
+    let port = fixture.port;
+    let mut socket = sent(
+        port,
+        format!(
+            "POST /api/Transcoding/hang HTTP/1.1\r\nhost: {HOST}:{port}\r\n{JSON}\r\ncontent-length: 2\r\n\r\n{{}}"
+        )
+        .as_bytes(),
+    )
+    .await;
+
+    until(|| fixture.counts.hanging.load(Ordering::SeqCst) == 1).await;
+    socket
+        .write_all(b"GET /v1/books/2 HTTP")
+        .await
+        .expect("written");
+    read_until(&mut socket, "HTTP/1.1 504").await;
+
+    let (took, came) = idle_end_of(&mut socket, bead::testing::Instant::now()).await;
+
+    assert!(
+        String::from_utf8_lossy(&came).contains("HTTP/1.1 408"),
+        "its head never whole: {:?}",
+        String::from_utf8_lossy(&came)
+    );
+    // past its keep-alive timeout, 15.12's 2 seconds, a platform's check and a second more
+    assert!(
+        took.is_some_and(|took| took > Duration::from_secs(5)),
+        "{took:?} in"
+    );
+    fixture.dispose().await.expect("disposed");
+}
+
 // HTTP/2's connection preface, and an empty SETTINGS frame (RFC 9113 §3.4, §6.5)
 const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 const SETTINGS: &[u8] = &[0, 0, 0, 0x4, 0, 0, 0, 0, 0];
@@ -8939,4 +9417,47 @@ async fn ends_at_its_stop_each_exchange_under_way_on_its_own_listener_and_half_a
         assert_eq!(body, document, "{is_disposing}");
         fixture.dispose().await.expect("disposed");
     }
+}
+
+// transcoding 10.2: a stop cuts a response its gateway still writes, and lets one given whole be read
+// ! on one thread: no turn runs between the last slice taken and what is read of it
+#[tokio::test]
+async fn ends_an_answer_of_several_slices_with_its_last_one_so_that_no_stop_cuts_it_once_it_is_taken_whole()
+ {
+    const LENGTH: usize = 200_000;
+
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.document = Some(Bytes::from(vec![b' '; LENGTH]));
+        },
+        false,
+    ))
+    .await;
+    let mut request = http::Request::new(Handed(Vec::new()));
+
+    *request.uri_mut() = "/openapi.json".parse().expect("a target");
+    request
+        .headers_mut()
+        .insert("host", http::HeaderValue::from_static("127.0.0.1"));
+
+    let mut body = patience(PATIENCE, fixture.gateway.answer(request, None))
+        .await
+        .expect("answered in time")
+        .into_body();
+    let mut taken = 0_usize;
+
+    while taken < LENGTH {
+        let next = poll_fn(|context| Pin::new(&mut body).poll_frame(context));
+        let frame = patience(PATIENCE, next)
+            .await
+            .expect("its slice in time")
+            .expect("a slice")
+            .expect("no cut");
+
+        taken = taken.saturating_add(frame.into_data().expect("its bytes").len());
+    }
+
+    assert!(body.is_end_stream(), "ended as its last slice is taken");
+    drop(body);
+    fixture.dispose().await.expect("disposed");
 }

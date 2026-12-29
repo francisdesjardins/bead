@@ -4,13 +4,30 @@ import { once } from 'node:events';
 import { expect } from '@playwright/test';
 import { createClock } from '@sinonjs/fake-timers';
 import type { AddressInfo } from 'node:net';
-import { WebSocket as WsWebSocket, WebSocketServer, type ServerOptions } from 'ws';
+import { WebSocket as WsWebSocket, WebSocketServer, type RawData, type ServerOptions } from 'ws';
+import type { Listened } from '../../runtime/listened';
 import { type IClock, LONGEST_TIMER, type TimeoutId } from '../../runtime/clock';
 
 /**
  * What the client and server suites share: a loopback host, raw `ws` servers with a clean stop, and
  * tracked client sockets on both implementations.
  */
+
+interface ITestProcessEvents {
+  uncaughtException: [error: Error, origin: NodeJS.UncaughtExceptionOrigin];
+  unhandledRejection: [reason: unknown, promise: Promise<unknown>];
+}
+
+export const testProcess: Listened<NodeJS.Process, ITestProcessEvents> = process;
+
+/** The bytes of a ws message on a test socket using its default nodebuffer mode. */
+export const nodeBufferOf = (data: RawData): Buffer => {
+  if (!Buffer.isBuffer(data)) {
+    throw new TypeError('the WebSocket did not give a Buffer in nodebuffer mode');
+  }
+
+  return data;
+};
 
 export const host = '127.0.0.1';
 
@@ -103,15 +120,15 @@ export const trapUncaught = (): Disposable & { thrown: unknown[] } => {
   };
 
   process.removeAllListeners('uncaughtException');
-  process.on('uncaughtException', trap);
+  testProcess.on('uncaughtException', trap);
 
   return {
     thrown,
     [Symbol.dispose]: () => {
-      process.off('uncaughtException', trap);
+      testProcess.off('uncaughtException', trap);
 
       for (const runner of runners) {
-        process.on('uncaughtException', runner as (error: Error) => void);
+        testProcess.on('uncaughtException', runner as (error: Error) => void);
       }
     },
   };

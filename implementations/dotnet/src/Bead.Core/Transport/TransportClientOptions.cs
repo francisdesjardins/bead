@@ -86,6 +86,9 @@ public sealed record TransportClientReconnectOptions
     /// </summary>
     public CancellationToken CancellationToken { get; init; }
 
-    /// <summary>Told the wait and the number of the attempt that failed, before waiting.</summary>
+    /// <summary>
+    /// Told the wait and the number of the attempt that failed, before waiting; 0 for a broker
+    /// participant's wait behind a link lost too soon.
+    /// </summary>
     public Action<TimeSpan, int>? Tap { get; init; }
 }

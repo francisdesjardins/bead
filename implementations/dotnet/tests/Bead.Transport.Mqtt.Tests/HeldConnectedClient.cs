@@ -76,6 +76,12 @@ internal sealed class HeldConnectedClient(IMqttClient inner) : IMqttClient
     /// <summary>Whether it says it connected whatever MQTTnet says.</summary>
     public bool IsHeld { get; set; }
 
+    /// <summary>Whether it says it is not connected whatever MQTTnet says: down, its end not told yet.</summary>
+    public bool IsKnownDown { get; set; }
+
+    /// <summary>What its connect waits for once MQTTnet's own returned, saying meanwhile it is not connected; none waits for nothing.</summary>
+    public Task? Connecting { get; set; }
+
     /// <summary>What each publication's send fails with, none written; none unless told.</summary>
     public Exception? SendFailure { get; set; }
 
@@ -95,7 +101,7 @@ internal sealed class HeldConnectedClient(IMqttClient inner) : IMqttClient
     {
         get
         {
-            return IsHeld || inner.IsConnected;
+            return !IsKnownDown && (IsHeld || (Connecting is null or { IsCompleted: true } && inner.IsConnected));
         }
     }
 
@@ -107,9 +113,13 @@ internal sealed class HeldConnectedClient(IMqttClient inner) : IMqttClient
         }
     }
 
-    public Task<MqttClientConnectResult> ConnectAsync(MqttClientOptions options, CancellationToken cancellationToken = default)
+    public async Task<MqttClientConnectResult> ConnectAsync(MqttClientOptions options, CancellationToken cancellationToken = default)
     {
-        return inner.ConnectAsync(options, cancellationToken);
+        var connected = await inner.ConnectAsync(options, cancellationToken);
+
+        await (Connecting ?? Task.CompletedTask);
+
+        return connected;
     }
 
     public Task DisconnectAsync(MqttClientDisconnectOptions options, CancellationToken cancellationToken = default)

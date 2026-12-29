@@ -13,6 +13,7 @@ import { createServer as createNodeServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
 import rhea from 'rhea';
+import type { Connection, Container, Receiver } from '../../amqp/endpoints';
 import { WebSocketServer } from 'ws';
 import { interopCredentialsOf } from '../../../interop/credentials';
 import { offerInterop } from '../../../interop/handlers';
@@ -502,6 +503,7 @@ const OPTION_KEYS: Readonly<
     'minimumSendBytesPerSecond',
     'sendGracePeriod',
     'headersTimeout',
+    'keepAliveTimeout',
     'minimumBodyBytesPerSecond',
     'bodyGracePeriod',
     'connectionInactivityTimeout',
@@ -1179,16 +1181,16 @@ const amqpWorldOf = async (
 ): Promise<IBrokerWorld> => {
   const broker = new URL(url);
   const relays = new Map<string, ILinkRelay>();
-  const container = rhea.create_container({ id: 'transports-fixture' });
-  const sides: ReturnType<typeof container.connect>[] = [];
+  const container: Container = rhea.create_container({ id: 'transports-fixture' });
+  const sides: Connection[] = [];
 
   container.on('error', () => {
     // its connection's end is read where it is held
   });
 
   // a connection of its own to the broker as `user`, its OPEN answered
-  const connectionOf = async (user: string): Promise<ReturnType<typeof container.connect>> => {
-    const connection = container.connect({
+  const connectionOf = async (user: string): Promise<Connection> => {
+    const connection: Connection = container.connect({
       host: broker.hostname,
       password,
       port: Number(broker.port),
@@ -1216,7 +1218,7 @@ const amqpWorldOf = async (
   const asServer = (adapter: IAmqpBrokerAdapter, id: string): IAmqpBrokerAdapter => {
     const listeners = new Set<(message: IBrokerMessage) => void>();
     const queue = `bead.p.${id}`;
-    let side: ReturnType<typeof container.connect> | undefined;
+    let side: Connection | undefined;
 
     return Object.assign(Object.create(adapter) as IAmqpBrokerAdapter, {
       off: (event: 'down' | 'message', listener: never) => {
@@ -1245,9 +1247,11 @@ const amqpWorldOf = async (
           sides.push(side);
           await declareInbox(side, { queue });
 
-          const receiver = side.open_receiver({ source: { address: `/queues/${queue}` } });
+          const receiver: Receiver = side.open_receiver({
+            source: { address: `/queues/${queue}` },
+          });
 
-          receiver.on('message', (context: { message?: { body?: unknown } }) => {
+          receiver.on('message', (context) => {
             const content = (context.message?.body as { content?: unknown } | undefined)?.content;
 
             for (const listener of listeners) {
@@ -1282,10 +1286,8 @@ const amqpWorldOf = async (
   };
 
   // * the fixture's own connection, each request of its management on it
-  const managed = async <T>(
-    manage: (connection: ReturnType<typeof container.connect>) => Promise<T>
-  ): Promise<T> => {
-    const connection = container.connect({
+  const managed = async <T>(manage: (connection: Connection) => Promise<T>): Promise<T> => {
+    const connection: Connection = container.connect({
       host: broker.hostname,
       password,
       port: Number(broker.port),

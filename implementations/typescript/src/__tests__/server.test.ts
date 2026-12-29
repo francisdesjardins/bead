@@ -1506,6 +1506,43 @@ test.describe('createServer', () => {
     expect(server.sessions.has(first)).toBe(false);
   });
 
+  test("takes the sessions' defaults through its server options", async () => {
+    const defaults = { connectionInactivityTimeout: 33, sessionInactivityTimeout: 47 };
+    await using server = createServer(
+      { transport: createMemoryTransportServer() },
+      { sessions: defaults }
+    );
+
+    expect(
+      server.sessions.set({
+        ...server.sessions.create('type=MEMORY;ip=local;ordinal=1'),
+        connectionInactivityTimeout: undefined,
+        sessionInactivityTimeout: undefined,
+      })
+    ).toMatchObject(defaults);
+  });
+
+  test('refuses sessions its layer builds beside those its options give, which would reach none of them', () => {
+    let built = 0;
+
+    expect(() => {
+      return createServer(
+        {
+          sessions: (options) => {
+            built += 1;
+
+            return createSessionManager(options);
+          },
+          transport: createMemoryTransportServer(),
+        },
+        { sessions: { sessionInactivityTimeout: 47 } }
+      );
+    }).toThrow(
+      new ProgrammerError("a server's sessions are its layer's or its options', not both")
+    );
+    expect(built).toBe(0);
+  });
+
   test("runs every layer on its transport's clock: the sessions are built with it, and a layer on another is refused, leaving nothing on its transport", async () => {
     const clock = createTestClock();
     const { emitter, transport: clocked } = createScriptedTransport({ clock });
@@ -1964,7 +2001,7 @@ test.describe("a session listener's throw, and a timer its clock refuses", () =>
     expect(transportErrors).toEqual([]);
   });
 
-  test("the listeners left hear a session deleted by the listener before them, in this side's order", async () => {
+  test('the listeners left hear the event under way, then the end of the session the listener before them deleted', async () => {
     const { open, server: built } = createSessionServer(forever);
 
     await using server = built;
@@ -1985,12 +2022,12 @@ test.describe("a session listener's throw, and a timer its clock refuses", () =>
     sessions.set(sessions.create(first));
 
     expect(deleted).toEqual([true]);
-    expect(heard).toEqual(['deleted', 'created']);
+    expect(heard).toEqual(['created', 'deleted']);
     expect(sessions.has(first)).toBe(false);
   });
 
-  // spec 9.0; docs/support.md, the row on a session a listener deletes
-  test("a filter asked after one that deletes its connection's session reads that session or none, as this side has it", async () => {
+  // spec 9.0
+  test("a filter asked after one that deletes its connection's session reads the session its notification found", async () => {
     const second: Handle = 'type=WS;ip=127.0.0.1;port=50002;ordinal=2';
     const news: IProcedure = {
       ...echo,
@@ -2030,7 +2067,7 @@ test.describe("a session listener's throw, and a timer its clock refuses", () =>
     });
     await sleep(0);
 
-    expect(read).toEqual([true, false]);
+    expect(read).toEqual([true, true]);
     expect(
       sent.map(({ connectionHandle, envelope }) => {
         return [
@@ -2040,8 +2077,128 @@ test.describe("a session listener's throw, and a timer its clock refuses", () =>
       })
     ).toEqual([
       [first, EnvelopeKind.NOTIFICATION],
+      [second, EnvelopeKind.NOTIFICATION],
       [second, ProtocolCode.SESSION_REQUIRED],
     ]);
+  });
+
+  // spec 9.0 and 13.7
+  test('a session stored for a connection gone is told created, then deleted', async () => {
+    const { server: built } = createSessionServer(forever);
+
+    await using server = built;
+    const { sessions } = server;
+    const heard: string[] = [];
+
+    for (const event of ['created', 'deleted'] as const) {
+      sessions.on(event, () => {
+        heard.push(event);
+      });
+    }
+
+    sessions.set(sessions.create(first));
+
+    expect(heard).toEqual(['created', 'deleted']);
+    expect(sessions.has(first)).toBe(false);
+  });
+
+  // spec 9.0
+  test("a session's listener taken off before its event is told does not hear it", async () => {
+    const { open, server: built } = createSessionServer(forever);
+
+    await using server = built;
+    const { sessions } = server;
+    const heard: string[] = [];
+    const leaving = (): void => {
+      heard.push('the listener taken off');
+    };
+
+    sessions.on('deleted', leaving);
+    sessions.on('deleted', () => {
+      heard.push('the listener left');
+    });
+    sessions.on('created', (session) => {
+      sessions.delete(session.connectionHandle);
+      sessions.off('deleted', leaving);
+    });
+    open(first);
+    sessions.set(sessions.create(first));
+
+    // the one left is told after the one taken off would be
+    expect(heard).toEqual(['the listener left']);
+  });
+
+  // spec 9.0
+  test("a session's listener added before its event is told hears it", async () => {
+    // nobody hears the end as it happens: a listener makes it, or the server as it reacts to a timeout
+    for (const event of ['created', 'sessionInactivityTimeoutReached'] as const) {
+      const clock = createTestClock();
+      const { open, server: built } = createSessionServer(forever, { clock });
+
+      await using server = built;
+      const { sessions } = server;
+      const heard: string[] = [];
+
+      sessions.on(event, (session) => {
+        sessions.delete(session.connectionHandle);
+        sessions.on('deleted', () => {
+          heard.push('deleted');
+        });
+      });
+      open(first);
+      sessions.set({ ...sessions.create(first), sessionInactivityTimeout: 1_000 });
+      await clock.tickAsync(1_000);
+
+      expect(heard, event).toEqual(['deleted']);
+    }
+  });
+
+  // docs/support.md, the row on an event raised on another connection
+  test("an event a session's listener raises on another connection is told in this side's order", async () => {
+    const second: Handle = 'type=WS;ip=127.0.0.1;port=50002;ordinal=2';
+    const { open, server: built } = createSessionServer(forever);
+
+    await using server = built;
+    const { sessions } = server;
+    const heard: string[] = [];
+
+    open(first);
+    open(second);
+    sessions.set(sessions.create(second));
+    sessions.on('created', () => {
+      sessions.delete(second);
+    });
+    sessions.on('created', () => {
+      heard.push('created');
+    });
+    sessions.on('deleted', () => {
+      heard.push('deleted');
+    });
+    sessions.set(sessions.create(first));
+
+    expect(heard).toEqual(['created', 'deleted']);
+  });
+
+  // spec 9.0 and 13.7
+  test("a session's timeout is told, then the end of the session it ends", async () => {
+    const clock = createTestClock();
+    const { open, server: built } = createSessionServer(forever, { clock });
+
+    await using server = built;
+    const { sessions } = server;
+    const heard: string[] = [];
+
+    for (const event of ['sessionInactivityTimeoutReached', 'deleted'] as const) {
+      sessions.on(event, () => {
+        heard.push(event);
+      });
+    }
+
+    open(first);
+    sessions.set({ ...sessions.create(first), sessionInactivityTimeout: 1_000 });
+    await clock.tickAsync(1_000);
+
+    expect(heard).toEqual(['sessionInactivityTimeoutReached', 'deleted']);
   });
 
   test('reports what a session listener throws through a manager its builder wrapped by a spread, and nothing through one it wrapped method by method', async () => {
@@ -3443,7 +3600,7 @@ test.describe("the calls a session's listener makes", () => {
   };
 
   // spec 9.0
-  test("a call a session listener makes as a message comes, and what that message's turn answers, go in this side's order", async () => {
+  test("a call a session listener makes as a message comes goes behind what that message's turn answers", async () => {
     const clock = createTestClock();
     const { ask, open, sent, server: built } = createSessionServer(forever, { clock });
 
@@ -3469,7 +3626,7 @@ test.describe("the calls a session's listener makes", () => {
   });
 
   // spec 9.0
-  test("the failures of the subscriptions of a session its listener deletes as a message comes, and what that message's turn answers, go in this side's order", async () => {
+  test("the failures of the subscriptions of a session its listener deletes as a message comes go behind what that message's turn answers", async () => {
     const clock = createTestClock();
     const { ask, open, sent, server: built } = createSessionServer(forever, { clock });
 
@@ -3502,6 +3659,141 @@ test.describe("the calls a session's listener makes", () => {
         ['FAILURE', ProtocolCode.SERVICE_UNKNOWN],
         ['FAILURE', ProtocolCode.SESSION_REQUIRED],
       ]);
+  });
+
+  // spec 9.0
+  test('a call whose session a listener deletes as its message comes runs in the session it came in', async () => {
+    const clock = createTestClock();
+    const { ask, open, sent, server: built } = createSessionServer(forever, { clock });
+
+    await using server = built;
+
+    open(first);
+    server.sessions.set(server.sessions.create(first));
+    server.sessions.on('lastActivityChanged', ({ session }) => {
+      server.sessions.delete(session.connectionHandle);
+    });
+
+    await clock.tickAsync(1);
+    ask(first, { procedure: echo });
+    await expect
+      .poll(() => {
+        return readOf({ sent });
+      })
+      .toEqual([['RESULT']]);
+    // the next one, in none, is refused
+    ask(first, { procedure: echo });
+    await expect
+      .poll(() => {
+        return readOf({ sent });
+      })
+      .toEqual([['RESULT'], ['FAILURE', ProtocolCode.SESSION_REQUIRED]]);
+    expect(server.sessions.has(first)).toBe(false);
+  });
+
+  // spec 13.6 and 9.0
+  test('a call that subscribes in a session a listener deletes as its message comes is ended right behind its answer', async () => {
+    const clock = createTestClock();
+    const { ask, open, sent, server: built } = createSessionServer(forever, { clock });
+
+    await using server = built;
+
+    const { notify } = server.services.getNotificationResolver(news, {
+      serializer: { ...text, encodeNotification: text.encode },
+    })((_, response) => {
+      return response('');
+    });
+
+    open(first);
+    server.sessions.set(server.sessions.create(first));
+    server.sessions.on('lastActivityChanged', ({ session }) => {
+      server.sessions.delete(session.connectionHandle);
+    });
+
+    await clock.tickAsync(1);
+    ask(first, { opensSubscription: true, procedure: news });
+    await expect
+      .poll(() => {
+        return readOf({ sent });
+      })
+      .toEqual([['RESULT'], ['FAILURE', ProtocolCode.SESSION_REQUIRED]]);
+    // no notification reaches it
+    await notify('x');
+    expect(sent).toHaveLength(2);
+  });
+
+  // spec 13.6
+  test('a call that would subscribe, refused once its session ended, gets its failure alone', async () => {
+    const { ask, open, sent, server: built } = createSessionServer(forever);
+
+    await using server = built;
+
+    server.services.getNotificationResolver(news, {
+      serializer: { ...text, encodeNotification: text.encode },
+    })((request, response) => {
+      response.registerNotification();
+      server.sessions.delete(request.connectionHandle);
+
+      return response(null, { code: 7, detail: '' });
+    });
+    open(first);
+    server.sessions.set(server.sessions.create(first));
+    ask(first, { opensSubscription: true, procedure: news });
+    await expect
+      .poll(() => {
+        return readOf({ sent });
+      })
+      .toEqual([['FAILURE', 7]]);
+    await sleep(0);
+    expect(sent).toHaveLength(1);
+  });
+
+  // spec 9.0: its transport hands it on within the listener of another's report
+  test('a call handed within a telling runs in the session its message came in', async () => {
+    const { ask, emitter, open, sent, server: built } = createSessionServer(forever);
+
+    await using server = built;
+
+    open(first);
+    server.sessions.set(server.sessions.create(first));
+    server.router.on('error', () => {
+      ask(first, { procedure: echo });
+      server.sessions.delete(first);
+    });
+    emitter.emit('message', { data: Uint8Array.of(0x0a, 0x02) }, first);
+    await expect
+      .poll(() => {
+        return readOf({ sent });
+      })
+      .toEqual([['RESULT']]);
+  });
+
+  // spec 9.0
+  test('a call whose session the turn ahead of it ends runs in the session it came in', async () => {
+    const { ask, open, sent, server: built } = createSessionServer(forever);
+
+    await using server = built;
+    const ending: IProcedure = { ...echo, procedureId: 41, procedureName: 'ending' };
+
+    server.services.getRequestResolver(ending, {
+      beforeRequest: () => {
+        ask(first, { procedure: echo });
+
+        return server.sessions.delete(first);
+      },
+      serializer: text,
+    })((request, response) => {
+      return response(request.payload);
+    });
+    open(first);
+    server.sessions.set(server.sessions.create(first));
+    ask(first, { procedure: ending });
+    await expect
+      .poll(() => {
+        return readOf({ sent });
+      })
+      .toEqual([['RESULT'], ['RESULT']]);
+    expect(server.sessions.has(first)).toBe(false);
   });
 
   // spec 9.0
@@ -3543,7 +3835,7 @@ test.describe("the calls a session's listener makes", () => {
   });
 
   // spec 9.0
-  test('a call a session listener makes as its connection closes fails, sent or unsent as this side has it', async () => {
+  test('a call a session listener makes as its connection closes fails unsent', async () => {
     const { emitter, open, sent, server: built } = createSessionServer(forever);
 
     await using server = built;

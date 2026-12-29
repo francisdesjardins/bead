@@ -1,0 +1,16 @@
+# The contract of docs/guides/getting-started.md, generated for the checks that compile the guide's
+# blocks, each side the half it writes there. From this folder, `node ../../../../builder/src/cli.ts
+# generate` writes it, and `generate --check` holds it there.
+version: 1
+source:
+  proto: [proto]
+outputs:
+  - language: typescript
+    out: typescript
+    importExtension: ts
+    client: {}
+  - language: csharp
+    out: csharp
+    server: {}
+# the output folders are beadc's own: generate takes out what it no longer writes there
+clean: true

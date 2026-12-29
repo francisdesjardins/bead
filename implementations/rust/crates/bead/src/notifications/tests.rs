@@ -11,9 +11,8 @@ use super::{
     PacingLimitsOptions, PacingOutcome, SubscribingCall, Subscription, pacing_limits_of,
 };
 use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions, NotificationSeries};
-use crate::envelope::constants::RouterSide;
 use crate::failures::failure::ProcedureAddress;
-use crate::router::types::{ConnectionHandle, Recipients, SessionIdentifier};
+use crate::router::types::{ConnectionHandle, Recipients, SessionIdentifier, session_key_of};
 use crate::service::identity::Procedure;
 use crate::testing::sessions::presented;
 
@@ -78,6 +77,7 @@ fn subscription(
         connection_handle: handle(connection),
         procedure: address((service_id, procedure_id)),
         identifier: None,
+        session_key: String::new(),
     }
 }
 
@@ -141,7 +141,7 @@ fn notifying_of(series: Option<NotificationSeries>) -> NotificationSeries {
 #[test]
 fn forgets_a_removed_subscription_s_metrics_series_and_keeps_another_connection_s_series() {
     let registry = MetricsRegistry::new(&MetricsRegistryOptions::default()).expect("a registry");
-    let metrics = registry.attach(RouterSide::Server);
+    let metrics = registry.attach();
     let one = notifying_of(
         metrics
             .declare_resolver(&news(1), true)
@@ -253,15 +253,15 @@ fn registers_each_subscription_under_the_call_id_of_the_request_that_made_it() {
 fn holds_one_subscription_a_procedure_for_each_session_of_a_connection_its_connection_s_and_each_credential_s_by_its_identifier_octet_for_octet()
  {
     let mut notifications = manager();
-    let grace = SessionIdentifier::JwtSub {
+    let grace = SessionIdentifier::Sub {
         issuer: "https://a.example".to_owned(),
         sub: "grace".to_owned(),
     };
-    let grace_elsewhere = SessionIdentifier::JwtSub {
+    let grace_elsewhere = SessionIdentifier::Sub {
         issuer: "https://b.example".to_owned(),
         sub: "grace".to_owned(),
     };
-    let grace_upper = SessionIdentifier::JwtSub {
+    let grace_upper = SessionIdentifier::Sub {
         issuer: "https://a.example".to_owned(),
         sub: "Grace".to_owned(),
     };
@@ -276,8 +276,10 @@ fn holds_one_subscription_a_procedure_for_each_session_of_a_connection_its_conne
         identifiers
             .iter()
             .map(|identifier| {
-                notifications
-                    .subscription_of(address((10, 1)), (&handle(FIRST), identifier.as_ref()))
+                notifications.subscription_of(
+                    address((10, 1)),
+                    (&handle(FIRST), &session_key_of(identifier.as_ref())),
+                )
             })
             .collect()
     };
@@ -324,14 +326,17 @@ fn holds_one_subscription_a_procedure_for_each_session_of_a_connection_its_conne
         [
             subscription((1, FIRST), (10, 1)),
             Subscription {
+                session_key: grace.key(),
                 identifier: Some(grace),
                 ..subscription((3, FIRST), (10, 1))
             },
             Subscription {
+                session_key: grace_elsewhere.key(),
                 identifier: Some(grace_elsewhere),
                 ..subscription((5, FIRST), (10, 1))
             },
             Subscription {
+                session_key: grace_upper.key(),
                 identifier: Some(grace_upper),
                 ..subscription((7, FIRST), (10, 1))
             },
@@ -580,7 +585,7 @@ fn unregisters_one_subscription_of_its_own_connection_pruning_what_empties_any_o
     registered(&mut notifications, ((20, 1), call((3, SECOND))));
 
     assert_eq!(
-        notifications.subscription_of(address((20, 1)), (&handle(SECOND), None)),
+        notifications.subscription_of(address((20, 1)), (&handle(SECOND), "")),
         Some(3),
         "subscribed again"
     );
@@ -596,7 +601,7 @@ fn finds_the_subscription_a_connection_has_to_a_procedure_among_its_own_only() {
     registered(&mut notifications, ((10, 1), call((7, SECOND))));
 
     let of = |procedure: (u16, u16), connection: &str| {
-        notifications.subscription_of(address(procedure), (&handle(connection), None))
+        notifications.subscription_of(address(procedure), (&handle(connection), ""))
     };
 
     assert_eq!(of((10, 1), FIRST), Some(1), "its own");

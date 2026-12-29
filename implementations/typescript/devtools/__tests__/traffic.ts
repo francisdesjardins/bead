@@ -548,3 +548,41 @@ export const REFUSED_INVALID: readonly ActivityRecord[] = Object.freeze(
     ];
   })
 );
+
+/** A peer replies with a failure whose detail contains formatting controls. */
+export const PEER_FAILURE: readonly ActivityRecord[] = Object.freeze([
+  step({
+    callId: 101,
+    connectionHandle: 'link\u202e\u2066\nend',
+    direction: 'tx',
+    procedureId: 99,
+    procedureName: 'check\u202e\u2066\ntext',
+    startedAt: T0 + 6_000,
+  }),
+  step({
+    callId: 101,
+    connectionHandle: 'link\u202e\u2066\nend',
+    direction: 'rx',
+    duration: 1,
+    error: {
+      code: ProtocolCode.ACCESS_DENIED,
+      detail: 'first\u202e\u2066\nsecond',
+      message: 'denied',
+      name: 'FailureError',
+      origin: 'peer',
+      scope: FailureScope.PROTOCOL,
+    },
+    procedureId: 99,
+    procedureName: 'check\u202e\u2066\ntext',
+    startedAt: T0 + 6_000,
+  }),
+]);
+
+/** The traffic from the counter's first notification on, as a panel opened or cleared then hears it. */
+export const TRAFFIC_HEARD_LATE: readonly ActivityRecord[] = Object.freeze(
+  TRAFFIC.slice(
+    TRAFFIC.findIndex((record) => {
+      return record.kind === 'envelope' && record.header['kind'] === EnvelopeKind.NOTIFICATION;
+    })
+  )
+);

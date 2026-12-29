@@ -24,7 +24,8 @@ public interface IRouterLike
 
     /// <summary>
     /// Registers a resolver; one out of its range, off its form or against its kind (spec 16.10), or a
-    /// second one for its procedure, is an <see cref="ArgumentException"/>.
+    /// second one for its procedure, is an <see cref="ArgumentException"/>. Another thread may call
+    /// the resolver before this returns, and what that call notifies to its subscribers is sent.
     /// </summary>
     void RegisterResolver(IRequestResolver resolver);
 
@@ -261,6 +262,9 @@ public sealed class BeforeRequest
 {
     private readonly Func<AdmissionRequest, bool> _admits;
 
+    // the admissions one of several asks, in their order; none for one alone
+    private readonly IReadOnlyList<BeforeRequest>? _rules;
+
     /// <summary>
     /// An admission; its refusal, when given, is <see cref="ProtocolCode.SessionRequired"/> or
     /// <see cref="ProtocolCode.AccessDenied"/>, or it is an <see cref="ArgumentException"/>.
@@ -278,11 +282,26 @@ public sealed class BeforeRequest
         Refusal = refusal;
     }
 
+    private BeforeRequest(IReadOnlyList<BeforeRequest> rules)
+    {
+        _rules = rules;
+        _admits = (request) =>
+        {
+            return rules.All((rule) =>
+            {
+                return rule.Admits(request);
+            });
+        };
+    }
+
     /// <summary>What a refused request is answered with; ACCESS_DENIED when none.</summary>
     public Failure? Refusal { get; }
 
     /// <summary>The name of Bead's own admission it is, which its refusals are told by (spec 13.12); none for the application's.</summary>
     internal string? Name { get; init; }
+
+    /// <summary>The name its procedure's contract gives the hook it is made of, which its refusals are told by; none for any other.</summary>
+    internal string? Hook { get; init; }
 
     /// <summary>Whether <paramref name="failure"/> refuses admission: one of the two protocol failures that do.</summary>
     public static bool IsAdmissionFailure(Failure failure)
@@ -300,13 +319,42 @@ public sealed class BeforeRequest
     }
 
     /// <summary>
+    /// One admission of <paramref name="rules"/>, asked in their order: the first that refuses
+    /// answers, with its own failure and its own detail, the first that throws throws, and none after
+    /// it is asked (spec 9.2, step 6). No rule at all is an <see cref="ArgumentException"/>: it would
+    /// admit every call.
+    /// </summary>
+    internal static BeforeRequest InOrder(IReadOnlyList<BeforeRequest> rules)
+    {
+        if (rules.Count == 0)
+        {
+            throw new ArgumentException("an admission of several rules asks one at least", nameof(rules));
+        }
+
+        return new BeforeRequest(rules);
+    }
+
+    /// <summary>
     /// What the admission makes of a request: none admits it; any other its refusal, or
     /// ACCESS_DENIED. The router answers a refusal SESSION_REQUIRED of a call whose header presents
     /// a credential ACCESS_DENIED, whatever the admission (spec 9.2, step 6). An admission that
-    /// throws throws.
+    /// throws throws. One of <see cref="InOrder"/>'s gives the first refusal of its rules.
     /// </summary>
     internal Failure? RefusalOf(AdmissionRequest request)
     {
+        if (_rules is not null)
+        {
+            foreach (var rule in _rules)
+            {
+                if (rule.RefusalOf(request) is { } refusal)
+                {
+                    return refusal;
+                }
+            }
+
+            return null;
+        }
+
         // ! the connection, the header and the call's session alone, never a bearer credential its
         // call came with (spec 13.1): what its transport carried stays here, and a JWT says its
         // scheme alone. A procedure's header is made so at its reception already; a relay's
@@ -318,8 +366,11 @@ public sealed class BeforeRequest
             return null;
         }
 
-        // * marked as an admission's, which its router tells, by its name when it is Bead's own
-        return AdmissionRefusals.Marked(Refusal ?? Failure.OfProtocol(ProtocolCode.AccessDenied), Name);
+        // * marked as an admission's, which its router tells, by its name when it is Bead's own, or by
+        // its hook's
+        return AdmissionRefusals.Marked(
+            Refusal ?? Failure.OfProtocol(ProtocolCode.AccessDenied),
+            new AdmissionRefusals.Mark { Name = Name, Hook = Hook });
     }
 }
 
@@ -660,8 +711,8 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     private readonly ServiceResolver _resolver;
 
     // the notifications this manager made, one per procedure, kept for its life: asked for again,
-    // the same one is given
-    private readonly Dictionary<ProcedureAddress, (Procedure Procedure, object Notification)> _notifications = [];
+    // the same one is given, or its copy of the types asked for
+    private readonly Dictionary<ProcedureAddress, NotificationShared> _notifications = [];
 
     /// <summary>
     /// A manager of the services on <paramref name="router"/>, with its options, on its router's
@@ -785,9 +836,15 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     /// The notification of <paramref name="procedure"/>, which callbacks register on, a client's
     /// router's alone: the first registration subscribes, by a request that opens a subscription —
     /// paced, with a window — and the last one taken away unsubscribes. The same procedure asked for
-    /// again, at the same window or at none twice, gives the same notification; asked for
-    /// differently, or at another window, it is an <see cref="InvalidOperationException"/>, after
-    /// the side and spec 16.10's reasons. Asked for on a server's router, which notifies, it is an
+    /// again, at the same window or at none twice, gives the same notification, typed by the types it
+    /// is asked for with. Two types generated from one protobuf message are one payload, told by the
+    /// message's full name when a service client asks by its descriptors, whose codecs name it: their
+    /// callbacks share one subscription, and each hears what its own copy reads. A serializer given
+    /// here hides its codecs, so its payloads are told by their types. The first registration of any
+    /// copy subscribes for them all, and the payloads given to the others go nowhere. Asked for
+    /// differently, of other payloads or at another window, it is an
+    /// <see cref="InvalidOperationException"/>, after the side and spec 16.10's reasons. Asked for on
+    /// a server's router, which notifies, it is an
     /// <see cref="InvalidOperationException"/>; on a client's, one out of its range, off its form or
     /// against its kind, as a requester on a client's router, is an <see cref="ArgumentException"/>,
     /// as it is made.
@@ -808,7 +865,7 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
             // the router holds one notification per procedure, so a second one would never be triggered
             if (_notifications.TryGetValue(procedure.Address, out var known))
             {
-                if (known.Procedure != procedure || known.Notification is not INotification<TRequest, TNotification> same)
+                if (known.Procedure != procedure)
                 {
                     throw new InvalidOperationException(
                         string.Create(CultureInfo.InvariantCulture, $"{procedure.ServiceId}/{procedure.ProcedureId} is already a notification, asked for otherwise"));
@@ -816,46 +873,71 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
 
                 // ! a window is the subscription's, unpaced and paced two of them: a second caller's
                 // kept in silence would pace it at the first's
-                if (same.Window != dependencies.Window)
+                if (known.Window != dependencies.Window)
                 {
                     throw new InvalidOperationException(
-                        string.Create(CultureInfo.InvariantCulture, $"{procedure.ServiceId}/{procedure.ProcedureId} is already a notification with {WindowOf(same.Window)}, not {WindowOf(dependencies.Window)}"));
+                        string.Create(CultureInfo.InvariantCulture, $"{procedure.ServiceId}/{procedure.ProcedureId} is already a notification with {WindowOf(known.Window)}, not {WindowOf(dependencies.Window)}"));
                 }
 
-                return same;
+                // its three payloads, its answer's among them, which its interface does not name
+                if (!known.IsOf(NotificationPayloads.Of(dependencies.Serializer)))
+                {
+                    throw new InvalidOperationException(
+                        string.Create(CultureInfo.InvariantCulture, $"{procedure.ServiceId}/{procedure.ProcedureId} is already a notification of other payloads"));
+                }
+
+                return known.CopyOf<Notification<TRequest, TResponse, TNotification>>() ?? CopyOf(known, dependencies);
             }
 
-            // its subscribing request is a requester of the procedure, declared as it is made
-            var series = _router.DeclareRequester(procedure);
-            var notification = new Notification<TRequest, TResponse, TNotification>(
-                procedure,
-                (_router, dependencies),
-                (async (payload, call) =>
-                {
-                    // resolved as a request's, from the registration's own: no credential, no connection
-                    var options = _requester.OptionsOf(call.Options is { } asked
-                        ? new RequestOptions { CancellationToken = asked.CancellationToken, DestinationId = asked.DestinationId, Timeout = asked.Timeout }
-                        : null);
+            if (dependencies.Window is < 1)
+            {
+                throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"a window is a whole number above 0, not {dependencies.Window}"), nameof(dependencies));
+            }
 
-                    return await _requester.CallOf(payload, (procedure, dependencies.Serializer, options, (DebugType.Request, call.Subscribes, series)));
-                },
-                (failure) =>
+            var shared = new NotificationShared(procedure, new NotificationSharing
+            {
+                Router = _router,
+                Window = dependencies.Window,
+                OnDropped = (failure) =>
                 {
                     _listeners.TellAbout(Dropped, new() { First = procedure, Last = failure });
                 },
-                (error, notification) =>
+                Trace = (error, read) =>
                 {
                     // * one check a notification heard while nobody listens
                     if (IsDebugging)
                     {
-                        _trace.Trace(procedure, new DebugStep(DebugDirection.Rx, DebugType.Notification) { Error = error, Rx = notification, Started = _trace.NotifiedNow() });
+                        _trace.Trace(procedure, new DebugStep(DebugDirection.Rx, DebugType.Notification) { Error = error, Rx = read?.Notification, Started = _trace.NotifiedNow() });
                     }
-                }
-            ));
+                },
+            });
+            var made = CopyOf(shared, dependencies);
 
-            _notifications[procedure.Address] = (procedure, notification);
+            _notifications[procedure.Address] = shared;
 
-            return notification;
+            return made;
+        }
+    }
+
+    // a copy of a notification, typed by the types it is asked for with; its subscribing request is a
+    // requester of the procedure, declared as it is made
+    private Notification<TRequest, TResponse, TNotification> CopyOf<TRequest, TResponse, TNotification>(
+        NotificationShared shared,
+        NotificationDependencies<TRequest, TResponse, TNotification> dependencies)
+    {
+        var procedure = shared.Procedure;
+        var series = _router.DeclareRequester(procedure);
+
+        return shared.Add(new Notification<TRequest, TResponse, TNotification>(shared, (dependencies, Subscribe)));
+
+        async Task<(uint CallId, TResponse Response)> Subscribe(TRequest payload, RegistrationOptions? registration)
+        {
+            // resolved as a request's, from the registration's own: no connection
+            var options = _requester.OptionsOf(registration is { } asked
+                ? new RequestOptions { CancellationToken = asked.CancellationToken, Credential = asked.Credential, DestinationId = asked.DestinationId, Timeout = asked.Timeout }
+                : null);
+
+            return await _requester.CallOf(payload, (procedure, dependencies.Serializer, options, (DebugType.Request, shared.Held, series)));
         }
     }
 
@@ -952,6 +1034,26 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
         Procedure procedure,
         NotificationResolverDependencies<TRequest, TResponse, TNotification> dependencies)
     {
+        var made = NotificationResolverOf(procedure, dependencies);
+
+        return (callback) =>
+        {
+            var resolver = made(callback);
+
+            Register(resolver);
+
+            return resolver;
+        };
+    }
+
+    /// <summary>
+    /// The resolver <see cref="GetNotificationResolver{TRequest, TResponse, TNotification}"/> makes, not
+    /// registered yet: <see cref="Register"/> does it.
+    /// </summary>
+    internal Func<NotificationResolverCallback<TRequest, TResponse>, INotificationResolver<TNotification>> NotificationResolverOf<TRequest, TResponse, TNotification>(
+        Procedure procedure,
+        NotificationResolverDependencies<TRequest, TResponse, TNotification> dependencies)
+    {
         ArgumentNullException.ThrowIfNull(procedure);
         ArgumentNullException.ThrowIfNull(dependencies);
         _resolver.CheckMade(procedure, (true, RouterSide.Server, "only a server notifies; a client hears notifications"));
@@ -960,7 +1062,7 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
         {
             ArgumentNullException.ThrowIfNull(callback);
 
-            var resolver = new NotificationResolver<TRequest, TResponse, TNotification>(
+            return new NotificationResolver<TRequest, TResponse, TNotification>(
                 this,
                 (_resolver.Create(new ResolverMade<TRequest, TResponse>
                 {
@@ -975,11 +1077,26 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
                     Type = DebugType.Request,
                 }),
                 dependencies.Serializer));
-
-            _router.RegisterResolver(resolver);
-
-            return resolver;
         };
+    }
+
+    /// <summary>Registers a resolver it made on its router, which may refuse it.</summary>
+    internal void Register(IRequestResolver resolver)
+    {
+        _router.RegisterResolver(resolver);
+    }
+
+    /// <summary>
+    /// Its router when it is Bead's own, which keeps the resolvers and the requesters of a service
+    /// together, all or none; none for one written by hand, which registers one at a time and keeps
+    /// those before the one it refuses.
+    /// </summary>
+    internal RouterServer? OwnRouter
+    {
+        get
+        {
+            return _router as RouterServer;
+        }
     }
 
     // tells Debug's listeners one step of a call, what one throws reported with the call's connection

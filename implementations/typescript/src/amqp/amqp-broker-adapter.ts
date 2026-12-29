@@ -2,15 +2,8 @@
 
 // dependencies
 
-import rhea, {
-  type Connection,
-  type ConnectionOptions,
-  type Delivery,
-  type EventContext,
-  type Receiver,
-  type Sender,
-  type Session,
-} from 'rhea';
+import rhea, { type ConnectionOptions, type Delivery, type EventContext } from 'rhea';
+import type { Connection, Container, Receiver, Sender, Session } from './endpoints';
 import {
   answerDetach,
   bindInbox,
@@ -40,6 +33,7 @@ import {
   PLATFORM_CLOCK,
   type TimeoutId,
 } from '../runtime/clock';
+import { BrokerDeniedError } from '../broker/broker-denied-error';
 import { isOfTokens, isToken } from '../broker/parcel';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_AMQP } from '../transport/constants';
 import {
@@ -260,6 +254,8 @@ interface IIncarnation {
   inbox: IReceiving | undefined;
   /** The session its inbox's receiver is held on. */
   inboxSession: Session | undefined;
+  /** Its inbox asked and not held yet: that session's end then its broker's refusal of it (spec 15.33). */
+  isInboxAsked: boolean;
   /** Open, its OPEN read and its sessions begun, and not ended: what is asked of it goes. */
   isLinked: boolean;
   isRetired: boolean;
@@ -425,13 +421,13 @@ const abandon = (connection: Connection): void => {
   setImmediate(() => {
     const { abort_socket: abort, socket } = connection as unknown as {
       abort_socket?: (socket: unknown) => void;
-      socket?: unknown;
+      socket?: { on?: (event: 'error', listener: () => void) => void };
     };
 
     if (socket !== undefined) {
       abort?.call(connection, socket);
       // ! rhea lets go of its socket's errors as it aborts it: a write still under way fails unheard
-      (socket as { on?: (event: string, listener: () => void) => void }).on?.('error', () => {
+      socket.on?.('error', () => {
         // the connection is abandoned
       });
     }
@@ -633,7 +629,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     noSubscriber: !isAtMostOnce,
   });
   // * a container of its own, whose errors no endpoint heard are its own: none reaches the process
-  const container = rhea.create_container({ id });
+  const container: Container = rhea.create_container({ id });
 
   container.on('error', () => {
     // each endpoint's end is heard where it is held
@@ -661,6 +657,34 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     return topic[1] === 'i' ? 'inboxes' : 'names';
   };
 
+  // a publication's outcome, once its broker gave one: accepted taken, released no subscriber, any
+  // other a refusal naming what it says
+  const outcomeOf = ({
+    remote_state: given,
+  }: Delivery): { error?: Error; published?: BrokerPublished } | undefined => {
+    const state = (given?.constructor as { composite_type?: string } | undefined)?.composite_type;
+
+    if (state === 'accepted') {
+      return { published: BROKER_PUBLISHED.TAKEN };
+    }
+
+    if (state === 'released') {
+      return { published: BROKER_PUBLISHED.NO_SUBSCRIBER };
+    }
+
+    if (state !== 'modified' && state !== 'rejected') {
+      return undefined;
+    }
+
+    const { error } = given as { error?: unknown };
+
+    return {
+      error: new BrokerDeniedError(
+        `the broker of ${id} refused a publication, ${state}${error === undefined || error === null ? '' : `: ${conditionOf(error)}`}`
+      ),
+    };
+  };
+
   // what each sending session holds failed, it let go
   const endSending = (sending: ISending, error: Error): void => {
     if (sending.isEnded) {
@@ -674,8 +698,10 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       fail(error);
     }
 
-    for (const settle of sending.pending.values()) {
-      settle({ error });
+    // ! by its own outcome where its broker gave one: rhea tells an outcome once it read all that came
+    // with it, an END or a CLOSE behind it told first (spec 15.24)
+    for (const [delivery, settle] of sending.pending) {
+      settle(outcomeOf(delivery) ?? { error });
     }
 
     sending.pending.clear();
@@ -865,7 +891,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     }
 
     if (wasUp) {
-      emitter.emit('down', { isTakenOver: false });
+      // ! each within a guard: its participant hears its loss though a listener ahead of it throws
+      emitter.emitEach('down', { onError: noop, params: [{ isTakenOver: false }] });
     }
   };
 
@@ -880,7 +907,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
   // a session to begin at once, counted until rhea freed its channel
   const sessionOf = (incarnation: IIncarnation, { isName }: { isName: boolean }): Session => {
     const { channels, connection, nameChannels } = incarnation;
-    const session = connection.create_session();
+    const session: Session = connection.create_session();
 
     channels.add(session);
 
@@ -1001,7 +1028,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
       endSending(
         sending,
-        new GenericError(
+        new BrokerDeniedError(
           sending.isRefused
             ? `its broker refused the sender of ${id} to ${kind}: ${conditionOf(error)}`
             : `the broker of ${id} ended the session that sends to ${kind}: ${conditionOf(error)}`
@@ -1014,36 +1041,15 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         // its connection ended
       }
     };
-    // * each outcome read on the delivery it names: accepted taken, released no subscriber, any
-    // other a refusal naming what it says
-    const outcome = (state: 'accepted' | 'modified' | 'rejected' | 'released') => {
-      return (context: EventContext): void => {
-        const { delivery: settled } = context;
-        const settle = settled === undefined ? undefined : sending.pending.get(settled);
+    // * each outcome read on the delivery it names
+    const settled = ({ delivery }: EventContext): void => {
+      const settle = delivery === undefined ? undefined : sending.pending.get(delivery);
+      const outcome = delivery === undefined ? undefined : outcomeOf(delivery);
 
-        if (settled === undefined || settle === undefined) {
-          return;
-        }
-
-        sending.pending.delete(settled);
-
-        if (state === 'accepted' || state === 'released') {
-          settle({
-            published:
-              state === 'accepted' ? BROKER_PUBLISHED.TAKEN : BROKER_PUBLISHED.NO_SUBSCRIBER,
-          });
-
-          return;
-        }
-
-        const { error } = (settled.remote_state ?? {}) as { error?: unknown };
-
-        settle({
-          error: new GenericError(
-            `the broker of ${id} refused a publication, ${state}${error === undefined || error === null ? '' : `: ${conditionOf(error)}`}`
-          ),
-        });
-      };
+      if (delivery !== undefined && settle !== undefined && outcome !== undefined) {
+        sending.pending.delete(delivery);
+        settle(outcome);
+      }
     };
 
     incarnation.sending[kind] = sending;
@@ -1069,7 +1075,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         return !sending.isEnded;
       },
       use: (session) => {
-        const sender = session.open_sender({
+        const sender: Sender = session.open_sender({
           rcv_settle_mode: 0,
           snd_settle_mode: isAtMostOnce ? 1 : 0,
           target: {},
@@ -1081,7 +1087,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         session.on('session_close', ended);
         sender.on('sender_close', ended);
         for (const state of ['accepted', 'modified', 'rejected', 'released'] as const) {
-          sender.on(state, outcome(state));
+          sender.on(state, settled);
         }
 
         sender.once('sender_open', () => {
@@ -1177,14 +1183,20 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     incarnation: IIncarnation,
     {
       onLost,
+      onRefused,
       receiving,
       session,
-    }: { onLost: (condition: string) => void; receiving: IReceiving; session: Session }
+    }: {
+      onLost: (condition: string) => void;
+      onRefused?: (error: Error) => void;
+      receiving: IReceiving;
+      session: Session;
+    }
   ): Promise<void> => {
     return new Promise<void>((resolve, reject) => {
       let isHeld = false;
       let isEnded = false;
-      const receiver = session.open_receiver({
+      const receiver: Receiver = session.open_receiver({
         autoaccept: false,
         credit_window: 0,
         rcv_settle_mode: 0,
@@ -1213,11 +1225,17 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         if (isHeld) {
           onLost(condition);
         } else {
-          reject(
-            new GenericError(
-              `the broker of ${id} refused the subscription to ${topicOf(receiving.topic)}: ${condition}`
-            )
+          const denied = new BrokerDeniedError(
+            `the broker of ${id} refused the subscription to ${topicOf(receiving.topic)}: ${condition}`
           );
+
+          // ! at once, before the loss that may be read behind it: this promise's own turn comes after
+          // that loss failed what waits on it (spec 15.24)
+          if (!incarnation.isRetired) {
+            onRefused?.(denied);
+          }
+
+          reject(denied);
         }
       };
 
@@ -1384,6 +1402,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
           reject(error);
           retiring(error);
         });
+        // * its link let go of in the turn its refusal is told in, so that a start right behind it begins
+        // another
         const failed = (reason: unknown): void => {
           const error = toError(reason);
 
@@ -1399,9 +1419,26 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         }
 
         incarnation.inbox = receiving;
-        declareInbox(incarnation.connection, { queue, signal })
+        incarnation.isInboxAsked = true;
+        // * refused by that session's end while its management is asked (spec 15.33), its receiver's own
+        // end telling it from then on
+        session.once('session_close', (context: EventContext) => {
+          if (receiving.receiver === undefined) {
+            failed(
+              new BrokerDeniedError(
+                `the broker of ${id} refused the subscription to ${queue}: ${conditionOf(context.session?.error)}`
+              )
+            );
+          }
+        });
+        declareInbox(incarnation.connection, { onRefused: failed, queue, signal })
           .then(() => {
-            return bindInbox(incarnation.connection, { exchange, queue, signal });
+            return bindInbox(incarnation.connection, {
+              exchange,
+              onRefused: failed,
+              queue,
+              signal,
+            });
           })
           .then(() => {
             if (incarnation.isRetired) {
@@ -1417,12 +1454,14 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
                   );
                 }
               },
+              onRefused: failed,
               receiving,
               session,
             });
           })
           .then(() => {
             // * up once its inbox's receiver attached, not before
+            incarnation.isInboxAsked = false;
             incarnation.isUp = !incarnation.isRetired;
             resolve();
           }, failed);
@@ -1556,6 +1595,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
             session.begin();
             attach(incarnation, {
               onLost: lostName(incarnation, receiving),
+              onRefused: reject,
               receiving,
               session,
             }).then(
@@ -1739,7 +1779,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
     const left = leftOf();
 
-    const connectionOptions: ConnectionOptions = {
+    // `tcp_no_delay` is rhea's, though its types leave it out
+    const connectionOptions: ConnectionOptions & { tcp_no_delay: boolean } = {
       container_id: id,
       host,
       id: `${id}-${String(starts.count)}`,
@@ -1750,6 +1791,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       // * its SASL init's hostname, in the clear as under TLS: its server name, or an address as
       // read without brackets (spec 15.33); rhea would put its host there as given
       sasl_init_hostname: serverName ?? host,
+      // * rhea leaves Nagle's algorithm on for a connection whose links are its sessions'
+      tcp_no_delay: true,
       ...(raced === undefined ? {} : { connect: loopbackConnectOf(raced) }),
       ...(isTls
         ? {
@@ -1767,7 +1810,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         ? { username: id, ...(secret === undefined ? {} : { password: secret }) }
         : {}),
     };
-    const connection = container.connect(connectionOptions);
+    const connection: Connection = container.connect(connectionOptions);
     const held: IIncarnation = {
       channelMax: 65_535,
       channels: new Set(),
@@ -1776,6 +1819,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       failures: new Set(),
       inbox: undefined,
       inboxSession: undefined,
+      isInboxAsked: false,
       isLinked: false,
       isRetired: false,
       isUp: false,
@@ -1857,6 +1901,12 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
           held.inboxSession = inboxSession;
           // * its inbox's session ended is its link lost
           inboxSession.on('session_close', (context: EventContext) => {
+            // ! before its receiver is held, its broker's refusal of its inbox, told by what asks it,
+            // which retires the link behind it (spec 15.21, 15.34)
+            if (held.isInboxAsked) {
+              return;
+            }
+
             retire(
               held,
               new GenericError(
@@ -1949,18 +1999,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
       return largestPayload(exchangeAddressOf(topic), bound) ?? 0;
     },
-    off: (
-      event: 'down' | 'message',
-      listener: ((down: IBrokerDown) => void) | ((message: IBrokerMessage) => void)
-    ) => {
-      emitter.off(event, listener as never);
-    },
-    on: (
-      event: 'down' | 'message',
-      listener: ((down: IBrokerDown) => void) | ((message: IBrokerMessage) => void)
-    ) => {
-      emitter.on(event, listener as never);
-    },
+    off: emitter.off,
+    on: emitter.on,
     publish: (publication: IBrokerPublication) => {
       const { expiresAfter, payload, signal, topic } = publication;
 

@@ -162,6 +162,12 @@ public sealed class MeetingProcedures : IServiceWindows<MeetingProcedures>
     /// <summary>Services two of whose procedures are at 9/1, each with the refusal it is given as it is built.</summary>
     public static IReadOnlyList<(IReadOnlyList<IServiceProcedure<MeetingProcedures>> Procedures, string Refusal)> SharedAddresses { get; } = SharedAddressesOf();
 
+    /// <summary>
+    /// Services that hold a second service id, or one name at two addresses, each with the refusal it
+    /// is given as it is built.
+    /// </summary>
+    public static IReadOnlyList<(IReadOnlyList<IServiceProcedure<MeetingProcedures>> Procedures, string Refusal)> RefusedLists { get; } = RefusedListsOf();
+
     /// <summary>A request.</summary>
     public static RequestProcedure<MeetingProcedures, string, string, NoFailure> Request(ProcedureAddress address, string name)
     {
@@ -212,6 +218,44 @@ public sealed class MeetingProcedures : IServiceWindows<MeetingProcedures>
             ([greet, greet], GreetIs),
             ([greet, Command(address, "greet")], GreetIs),
             ([Notifying(address, "greet"), Notifying(address, "wave")], WaveIs),
+        ];
+    }
+
+    private static List<(IReadOnlyList<IServiceProcedure<MeetingProcedures>> Procedures, string Refusal)> RefusedListsOf()
+    {
+        const string AskIs = "ask is at 9/2, where the service holds ask at 9/1: a name has one address";
+        const string OutOfItsRange = "is out of its range: a service and a procedure are from 1 to 65535, a revision from 1 to 2147483647 (spec 16.2)";
+
+        var (one, two) = (new ProcedureAddress(9, 1), new ProcedureAddress(9, 2));
+        var ask = Request(one, "ask");
+        var report = Request(new ProcedureAddress(10, 1), "report");
+        var zero = Request(new ProcedureAddress(0, 1), "zero");
+        var unrevised = new RequestProcedure<MeetingProcedures, string, string, NoFailure>(
+            ProcedureOf(two, "unrevised") with { ServiceRevision = 0 },
+            Open);
+
+        return
+        [
+            // * the first of the list is named, whatever its address
+            ([Request(two, "hello"), ask, report], "report is at 10/1, where the service holds hello at 9/2: a service has one id"),
+            (
+                [Request(one, "getHTTPStatus"), Request(two, "getHttpStatus")],
+                "getHttpStatus is at 9/2, where the service holds getHTTPStatus at 9/1: a name has one address"),
+            ([ask, Command(two, "ask")], AskIs),
+
+            // * its address, or its service's id, is told before its name
+            ([ask, Request(two, "ask"), report], AskIs),
+            ([ask, Request(two, "other"), Request(two, "ask")], "ask is at 9/2, where the service holds other already"),
+            ([ask, Request(new ProcedureAddress(10, 1), "ask")], "ask is at 10/1, where the service holds ask at 9/1: a service has one id"),
+
+            // * a procedure whose own identity is at fault is told of that, the first one of the list
+            ([ask, zero], $"\"zero\" at 0/1, revision 1, {OutOfItsRange}"),
+            ([zero, ask], $"\"zero\" at 0/1, revision 1, {OutOfItsRange}"),
+            ([ask, unrevised, zero], $"\"unrevised\" at 9/2, revision 0, {OutOfItsRange}"),
+            ([Request(one, "Ask"), Request(two, "ask")], "\"Ask\" at 9/1 is off its form: a procedure's name is a lower-case ASCII letter, then up to 62 ASCII letters or digits (spec 16.4)"),
+
+            // * one after the procedure refused is not read
+            ([ask, report, zero], "report is at 10/1, where the service holds ask at 9/1: a service has one id"),
         ];
     }
 
@@ -280,6 +324,59 @@ public sealed class CheckedAdmissions : IServiceAdmissions<CheckedProcedures>
     IReadOnlyDictionary<string, AdmissionHook> IServiceAdmissions<CheckedProcedures>.ToDictionary()
     {
         return new Dictionary<string, AdmissionHook>();
+    }
+}
+
+/// <summary>
+/// Procedures of several rules, a session asked first by one and last by the other, and of one: the
+/// type tag of its service, 7, and its descriptors.
+/// </summary>
+public sealed class SeveralProcedures
+{
+    private static readonly ProcedureBindings<string, string> Open = new()
+    {
+        Admission = AdmissionRule.None,
+        Request = PayloadCodecs.Text,
+        Result = PayloadCodecs.Text,
+    };
+
+    private SeveralProcedures()
+    {
+    }
+
+    /// <summary>A request that opens a session of the name it carries.</summary>
+    public static RequestProcedure<SeveralProcedures, string, string, NoFailure> Login { get; } = new(ProcedureOf(1, "login"), Open);
+
+    /// <summary>A session, then <c>staff</c>, then <c>writer</c>.</summary>
+    public static RequestProcedure<SeveralProcedures, string, string, NoFailure> Edit { get; } = new(
+        ProcedureOf(2, "edit"),
+        Open with { Admission = AdmissionRule.AllOf([ListedAdmissionRule.Session, ListedAdmissionRule.Hook("staff"), ListedAdmissionRule.Hook("writer")]) });
+
+    /// <summary><c>writer</c>, then a session.</summary>
+    public static RequestProcedure<SeveralProcedures, string, string, NoFailure> Publish { get; } = new(
+        ProcedureOf(3, "publish"),
+        Open with { Admission = AdmissionRule.AllOf([ListedAdmissionRule.Hook("writer"), ListedAdmissionRule.Session]) });
+
+    /// <summary><c>writer</c> alone.</summary>
+    public static RequestProcedure<SeveralProcedures, string, string, NoFailure> Write { get; } = new(
+        ProcedureOf(4, "write"),
+        Open with { Admission = AdmissionRule.Hook("writer") });
+
+    /// <summary>Every procedure of the service.</summary>
+    public static IReadOnlyList<IServiceProcedure<SeveralProcedures>> All { get; } = [Login, Edit, Publish, Write];
+
+    private static Procedure ProcedureOf(ushort procedureId, string procedureName)
+    {
+        return new Procedure { ServiceId = 7, ProcedureId = procedureId, ProcedureName = procedureName, ServiceRevision = 1 };
+    }
+}
+
+/// <summary>The hooks of <see cref="SeveralProcedures"/>, by whatever names are given.</summary>
+public sealed class SeveralAdmissions(IReadOnlyDictionary<string, AdmissionHook> hooks) : IServiceAdmissions<SeveralProcedures>
+{
+    IReadOnlyDictionary<string, AdmissionHook> IServiceAdmissions<SeveralProcedures>.ToDictionary()
+    {
+        return hooks;
     }
 }
 
@@ -473,6 +570,12 @@ internal sealed class InterceptingRouter(IRouterLike router) : IRouterLike
     /// <summary>Each declaration, as <c>requester name</c> or <c>resolver name</c>.</summary>
     public List<string> Declared { get; } = [];
 
+    /// <summary>What it runs before it registers a resolver, as an application's own router may: nothing by default.</summary>
+    public Action? Registering { get; set; }
+
+    /// <summary>What it runs once it registered a resolver, as an application's own router may: nothing by default.</summary>
+    public Action? Registered { get; set; }
+
     public RouterSide Side
     {
         get
@@ -504,7 +607,9 @@ internal sealed class InterceptingRouter(IRouterLike router) : IRouterLike
             Declared.Add($"resolver {resolver.Procedure.ProcedureName}");
         }
 
+        Registering?.Invoke();
         router.RegisterResolver(resolver);
+        Registered?.Invoke();
     }
 
     public Task Respond(RouterAnswer response, AnswerTarget target)

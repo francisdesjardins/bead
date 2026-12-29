@@ -10,12 +10,15 @@ outputs:
     out: .work/src/generated
     messages: external
     server:
+      procedures: { exclude: [Hello/listGreeted] }
       transports:
         webSocket: { kind: websocket }
     client:
+      procedures: { exclude: [Hello/listGreeted] }
       transports:
         webSocket: { kind: websocket }
-    gateway: {}
+    gateway:
+      procedures: { exclude: [Hello/listGreeted] }
     wiring: {}
 openapi:
   out: .work/openapi.json

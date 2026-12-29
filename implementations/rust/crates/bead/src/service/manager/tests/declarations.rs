@@ -467,6 +467,75 @@ async fn the_same_procedure_asked_for_with_payloads_of_other_types_is_an_invalid
 }
 
 #[tokio::test]
+async fn refuses_a_notification_asked_for_again_with_another_payload_its_requests_its_results_or_its_own_and_gives_the_same_at_the_same()
+ {
+    let fixture = ClientFixture::new();
+    let manager = &fixture.manager;
+    let ask = || {
+        manager
+            .get_notification(
+                &echo(),
+                NotificationDependencies::new(
+                    RequestDependencies::new(JsonCodec, JsonCodec),
+                    JsonCodec,
+                ),
+            )
+            .expect("its notification")
+    };
+    let known = ask();
+    let refused = [
+        manager
+            .get_notification(
+                &echo(),
+                NotificationDependencies::new(
+                    RequestDependencies::new(JsonCodec, JsonCodec),
+                    TextCodec,
+                ),
+            )
+            .expect_err("another notification"),
+        manager
+            .get_notification(
+                &echo(),
+                NotificationDependencies::new(
+                    RequestDependencies::new(TextCodec, JsonCodec),
+                    JsonCodec,
+                ),
+            )
+            .expect_err("another request"),
+        manager
+            .get_notification(
+                &echo(),
+                NotificationDependencies::new(
+                    RequestDependencies::new(JsonCodec, TextCodec),
+                    JsonCodec,
+                ),
+            )
+            .expect_err("another result"),
+    ];
+
+    for error in refused {
+        assert_eq!(
+            error.message(),
+            "2/1 is already a notification of other payloads"
+        );
+    }
+
+    // at another window too, the window is told first
+    let mut paced =
+        NotificationDependencies::new(RequestDependencies::new(TextCodec, JsonCodec), JsonCodec);
+    paced.window = Some(4);
+    assert_eq!(
+        manager
+            .get_notification(&echo(), paced)
+            .expect_err("another window")
+            .message(),
+        "2/1 is already a notification with no window, not window 4"
+    );
+    assert!(Arc::ptr_eq(&known.as_like(), &ask().as_like()));
+    fixture.router.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
 async fn a_refusal_that_is_not_an_admission_of_the_routers_side_is_a_programmer_error_as_the_resolver_is_made()
  {
     let fixture = Fixture::new();

@@ -231,12 +231,13 @@ async fn the_same_callback_registered_twice_is_heard_twice_and_its_registrations
     let fixture = ClientFixture::new();
     let heard = Heard::default();
     let notification = notification(&fixture);
+    let joining =
+        |callback| notification.register("s".to_owned(), callback, &RegistrationOptions::default());
+    let between = callback(&heard, "between ");
     let callback = callback(&heard, "");
     let first = subscribed(&fixture, (&notification, Arc::clone(&callback))).await;
-    let second = notification
-        .register("s".to_owned(), callback, &RegistrationOptions::default())
-        .await
-        .expect("second subscribed");
+    let _between = joining(between).await.expect("joined");
+    let last = joining(callback).await.expect("joined");
     let trigger = |payload| {
         notification
             .as_like()
@@ -246,13 +247,17 @@ async fn the_same_callback_registered_twice_is_heard_twice_and_its_registrations
     for settled in trigger(b"both").await {
         settled.expect("callback settled");
     }
-    first.unregister().await.expect("first out");
-    first.unregister().await.expect("first out already");
+    last.unregister().await.expect("the last of the two out");
+    last.unregister().await.expect("out already");
     for settled in trigger(b"one").await {
         settled.expect("callback settled");
     }
-    assert_eq!(*locked(&heard), ["both", "both", "one"]);
-    second.unregister().await.expect("last out");
+    // the one taken away is the registration's own: the earliest keeps its turn
+    assert_eq!(
+        *locked(&heard),
+        ["both", "between both", "both", "one", "between one"]
+    );
+    first.unregister().await.expect("the first of the two out");
     fixture.router.dispose().await.expect("disposed");
 }
 

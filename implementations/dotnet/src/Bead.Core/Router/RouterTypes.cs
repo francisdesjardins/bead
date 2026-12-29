@@ -351,7 +351,7 @@ public sealed record CommandOptions
 
 /// <summary>
 /// What a registration takes, the options of the request that subscribes: what it leaves out is the
-/// manager's. It names no credential: its subscription is the connection's.
+/// manager's.
 /// </summary>
 public sealed record RegistrationOptions
 {
@@ -360,6 +360,13 @@ public sealed record RegistrationOptions
 
     /// <summary>What the request is for behind the peer; the peer itself when none.</summary>
     public uint? DestinationId { get; init; }
+
+    /// <summary>
+    /// <see cref="Bead.Credential.None"/>, so that it subscribes in no session, as an anonymous
+    /// caller; any other is an <see cref="ArgumentException"/>. None by default, and its
+    /// subscription is its connection's.
+    /// </summary>
+    public Credential? Credential { get; init; }
 
     /// <summary>What cancels the request.</summary>
     public CancellationToken CancellationToken { get; init; }
@@ -409,6 +416,7 @@ public sealed record RouterRequest(Procedure Procedure, ResolvedRequestOptions O
     /// (spec/debugging.md 9.6).
     /// </summary>
     public Failure? Refusal { get; init; }
+
 }
 
 /// <summary>A request a router's core sends: where, for which procedure, and how.</summary>
@@ -446,6 +454,18 @@ internal sealed record CoreRequest
     /// counted, nothing sent — a client's default credential withdrawn (spec 13.4).
     /// </summary>
     internal Failure? Refusal { get; init; }
+
+    /// <summary>
+    /// What it waits for before it goes, in a place of its own, a task its calls may share. None, and it
+    /// goes in this turn (spec 13.14).
+    /// </summary>
+    internal Func<Task>? Ready { get; init; }
+
+    /// <summary>The credential it presents once <see cref="Ready"/> is, read in the turn it goes in.</summary>
+    internal Func<Credential?>? Presented { get; init; }
+
+    /// <summary>Its token, followed since the call; none for one its router did not follow.</summary>
+    internal CallSignals.CallSignal? Signal { get; init; }
 }
 
 /// <summary>What a router did: sent or took a request, a response, or a notification.</summary>
@@ -490,6 +510,9 @@ internal readonly record struct AnswerInfo(AnswerTarget Target, bool IsFailure, 
 {
     /// <summary>What the request it answers presented for its credential's session; none in its connection's session, or in none.</summary>
     public Presented? Presented { get; init; }
+
+    /// <summary>Whether the connection's session its call runs in ended since.</summary>
+    public bool IsSessionEnded { get; init; }
 }
 
 /// <summary>
@@ -586,6 +609,23 @@ internal interface IRouterCorePort
     Action? BeforeAnswer(AnswerInfo answer)
     {
         return null;
+    }
+
+    /// <summary>
+    /// Settles once the events a connection's session has still to tell are few again; none when no
+    /// more than <paramref name="most"/> wait, or for a side that holds no session.
+    /// </summary>
+    Task? EventsToldOf(string connectionHandle, int most)
+    {
+        return null;
+    }
+
+    /// <summary>
+    /// The result of a call whose connection's session ended before it, handed to its transport: what
+    /// it subscribed ends right behind it (spec 13.6).
+    /// </summary>
+    void OnAnsweredPastSession(AnswerTarget target)
+    {
     }
 
     /// <summary>

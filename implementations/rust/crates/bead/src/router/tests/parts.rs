@@ -43,6 +43,7 @@ const fn free(_call_id: u32) -> bool {
 fn request_of(id: u64) -> PendingRequest {
     PendingRequest {
         id,
+        call_id: 1,
         destination_id: None,
         is_sent: true,
         maximum_payload_bytes: 1_024,
@@ -54,6 +55,7 @@ fn request_of(id: u64) -> PendingRequest {
         receiving: None,
         reply: None,
         sending: false,
+        signal: None,
         timeout: None,
         timer: None,
     }
@@ -504,6 +506,7 @@ fn answering_of(dispatched: u64) -> Answering {
         run: ResolverRun::default(),
         is_answered: false,
         is_ended: false,
+        is_past_session: false,
         receiving: None,
         series: None,
         started_at: Duration::ZERO,

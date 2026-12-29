@@ -26,7 +26,7 @@ public static class GeneratedCode
 
     /// <summary>
     /// The runtime carries what a generated service file needs, and a generated
-    /// <c>BeadWiring.cs</c>, which names <see cref="SupportsVersion12"/>, the later contract: the
+    /// <c>BeadWiring.cs</c>, which names <see cref="SupportsVersion14"/>, a later contract: the
     /// service layer, its descriptors, its catalogue and its codecs, its options typed by the
     /// service; <c>Bead.Protobuf</c>'s <c>ProtoCodecs</c>, which holds spec 17.9 whole (decisions
     /// 0028 and 0042), and what a generated validator is made of, <c>Validators</c>,
@@ -49,4 +49,18 @@ public static class GeneratedCode
     /// <c>BeadWiring.cs</c> does (decisions 0018 and 0059).
     /// </summary>
     public const bool SupportsVersion12 = true;
+
+    /// <summary>
+    /// The runtime carries what a generated service file needs where a procedure it writes holds an
+    /// admission of several rules: all of <see cref="SupportsVersion11"/>, and
+    /// <see cref="AdmissionRule.AllOf"/> with its <see cref="ListedAdmissionRule"/>.
+    /// </summary>
+    public const bool SupportsVersion13 = true;
+
+    /// <summary>
+    /// The runtime carries what a generated <c>BeadWiring.cs</c> needs beyond the contract 12:
+    /// <see cref="Reporter"/>, which gives the wiring's <c>Report</c> what each of its parts reports
+    /// (decision 0058).
+    /// </summary>
+    public const bool SupportsVersion14 = true;
 }

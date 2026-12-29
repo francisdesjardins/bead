@@ -71,7 +71,8 @@ It plays the conformance files it reaches, each part it lacks a row of the suppo
   it compiles already, and then the rules
   [0035](0035-a-payload-that-reads-is-held-to-its-messages-rules-before-its-resolver-sees-it.md)
   refuses: the well-known string formats, `bytes.pattern`, `bytes.in`, `any`, `duration`,
-  `timestamp`, `field_mask` and `predefined` rules;
+  `timestamp`, `field_mask` and `predefined` rules; and protovalidate's Go runner as a gate beside
+  the differential;
 - **a connection's close code carried on `close`**, what its peer said — 1000, 1001 or a 4xxx — on
   every transport ([RFC 6455 §7.1.5](https://www.rfc-editor.org/rfc/rfc6455#section-7.1.5),
   [§7.4.1](https://www.rfc-editor.org/rfc/rfc6455#section-7.4.1)), `error` keeping what a side ends a
@@ -112,10 +113,6 @@ that meets the Tenth Man:
   test holds its answer to a request HTTP/2 refuses
   ([0004](0004-one-behaviour-in-every-language.md),
   [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md));
-- what [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md)
-  keeps ahead of a request's `Expect`: `routeExpectations` exported, which an application that
-  mounts a gateway calls on its own server; and the C# server answering a request whose
-  `Content-Length` is 0, on an HTTP/2 stream left open, without reading its body;
 - what [0004](0004-one-behaviour-in-every-language.md) keeps ahead of the header refusals'
   details: one byte after each chunk's header, a record after each failure's, and the vectors of
   the kept bit 0x01 on a request, a result and a failure failing their flag alone, so that each
@@ -142,11 +139,6 @@ that meets the Tenth Man:
 - **a counted call's cost, measured**: a call counted against one not counted, on each side, a
   measure beside those the benches take
   ([0013](0013-every-language-debugs-alike-at-no-cost-when-off.md));
-- the registry's families under OpenTelemetry's own names and attributes for RPC, weighed by a
-  round of its own against Bead's text appended to an application's 0.0.4 scrape, where a name
-  the application also writes would split a family
-  ([0004](0004-one-behaviour-in-every-language.md)'s round on five clauses' words,
-  [0013](0013-every-language-debugs-alike-at-no-cost-when-off.md));
 - the form of a parcel event's `kind` for every byte spec 15.17 names no kind for, the advisory
   kinds included, in one notation, by a round of its own
   ([0013](0013-every-language-debugs-alike-at-no-cost-when-off.md),
@@ -179,25 +171,25 @@ that meets the Tenth Man:
 - what
   [0041](0041-over-mqtt-5-a-participant-is-one-clean-link-and-a-parcel-one-publish-each-counted-to-its-byte.md)
   keeps ahead over MQTT 5: an Authentication Method, MQTT 5's enhanced authentication (§4.12), and
-  EMQX played beside Mosquitto; **Mosquitto under TLS played**, a client certificate among it, where
-  the matrix holds its row of MQTT 5 over TLS "not tested"; an OPEN sent again where its broker lost
-  it; and `beadc init`'s servers serving each name in a group;
-- what [0033](0033-a-side-bounds-what-a-peer-holds-of-it.md) keeps ahead of the bounds a side
-  keeps against a peer that holds it: a bound on the resolvers that outlive a closed connection,
-  which neither Go, Kestrel nor a standard bounds, kept by the key 15.12 bounds connections by, an
-  address or a participant's id, in the round of 0030's fit; a relay's fairness among the requesters
-  that share a leg B, so the resolvers one requester's cancels leave at a destination refuse no
-  other; a close on a rate of refusals past the first count, as Kestrel's; a bound on the payload
-  bytes of the calls a connection has answered, as HTTP/2's connection window; a raise of
-  `maximumAnsweringCalls` for one trusted connection; a requester's queue past it; a budget of
-  what waits for every socket together, as `bodyBytesBudget` is for bodies; a bound of its own for
-  an HTTP socket's idle span, apart from `headersTimeout`, on every side at once; an HTTP/2 session
-  ended sooner, once its socket took nothing for `headersTimeout` past a dropped answer, on every
-  side; the connection of an answer lost another way, as its client goes or with its session, closed
-  as spec 15.7 asks, on every side; the end of an HTTP/2 answer told on the TypeScript side to a
-  client that keeps a window full, as the C# and Rust sides tell it; and a probe of a
-  timer of the C# transport's own that watches a head's first byte, to learn whether it closes an
-  idle HTTP/1.1 socket within 15.12's 2 seconds;
+  EMQX played beside Mosquitto by a weekly job, never by a push; **Mosquitto under TLS played**, a
+  client certificate among it, where the matrix holds its row of MQTT 5 over TLS "not tested"; an
+  OPEN sent again where its broker lost it; and `beadc init`'s servers serving each name in a group;
+- what [0033](0033-a-side-bounds-what-a-peer-holds-of-it.md) keeps ahead of the bounds a side keeps
+  against a peer that holds it: a bound on the resolvers that outlive a closed connection, which
+  neither Go, Kestrel nor a standard bounds, kept by the key 15.12 bounds connections by, an address
+  or a participant's id, in the round of 0030's fit; a relay's fairness among the requesters that
+  share a leg B, so the resolvers one requester's cancels leave at a destination refuse no other; a
+  close on a rate of refusals past the first count, as Kestrel's; a bound on the payload bytes of
+  the calls a connection has answered, as HTTP/2's connection window; a raise of
+  `maximumAnsweringCalls` for one trusted connection; a requester's queue past it; a budget of what
+  waits for every socket together, as `bodyBytesBudget` is for bodies; the connection of a `POST`'s
+  answer lost another way, as its client goes or with its session, closed as spec 15.7 asks, on
+  every side; the end of an HTTP/2 answer told on the TypeScript side to a client that keeps a
+  window full, as the C# and Rust sides tell it; on the Rust side over HTTP/2, a stop that finds
+  nothing under way waiting at its pace for an answer the socket still holds, the answer to a
+  request that crosses a GOAWAY kept, and a `send` settling as its answer's pace does; and a probe
+  of a timer of the C# transport's own that watches a head's first byte, to learn whether it closes
+  an idle HTTP/1.1 socket within 15.12's 2 seconds;
 - what
   [0056](0056-a-websocket-server-holds-a-message-partway-to-a-budget-and-a-rate-and-every-side-reads-its-frames-at-their-heads.md)
   keeps ahead: the HTTP transport's `bodyBytesBudget` and a broker's `heldBytesBudget`, which refuse
@@ -218,8 +210,8 @@ that meets the Tenth Man:
 - what [0030](0030-a-server-believes-x-forwarded-for-from-the-proxies-it-names-and-counts.md)
   names: `Forwarded`, an IPv6 client keyed by its prefix, and a per-address value fit for a NAT,
   for an HTTP server and a WebSocket server at once; and a gauge of a gateway's bounds per address;
-- a hook that verifies a WebSocket's credential at its upgrade, refusing before the 101, and a
-  credential replaced in place on a live connection
+- a hook that verifies a WebSocket's credential at its upgrade, refusing before the 101, and the
+  credential a WebSocket's upgrade carried replaced in place on its live connection
   ([0032](0032-a-websocket-upgrade-from-no-page-carries-its-credential-beside-every-envelope.md));
 - **an opt-in that hands a procedure its call's bearer credential**, a `JWT`'s token or what its
   transport carried beside an `ELSEWHERE`, both schemes at once, to the procedure that asks alone,
@@ -275,11 +267,8 @@ that meets the Tenth Man:
   without undici, by a round of its own;
 - what
   [0049](0049-the-rust-sides-sockets-are-features-of-its-core-and-a-target-is-read-as-a-pages-browser-writes-it.md)
-  keeps ahead of a path: one rule on every side for the path of a gateway caller's base URL, which
-  the C# side canonicalizes and the others keep as given, by a round of its own; and of a connect: a
-  host's IDNA reading alike on every side, a subprotocol that is no token refused before anything
-  moves, and a host's final dot left out of the TLS server name of the TypeScript HTTP client and
-  caller in Node;
+  keeps ahead of a connect: a host's IDNA reading alike on every side, and a host's
+  final dot left out of the TLS server name of the TypeScript HTTP client and caller in Node;
 - what
   [0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)
   keeps ahead of a gateway's problems, each a round of its own: a report's context, the exchange and
@@ -290,20 +279,20 @@ that meets the Tenth Man:
   keeps ahead of `beadc init` and the wiring: several services in one folder; a local workspace of
   several services; a contract fetched by the wrappers from a git commit, and a contract as a
   package; a service in a page; removing a choice by init; Rust's init over AMQP 1.0, which Rust's
-  AMQP 1.0 binding brings; `main` printing each server participant's reports; the joined server
+  AMQP 1.0 binding brings; the joined server
   placing whole envelopes on a connection whose transport carries no transfer, so that an HTTP
-  client and a WebSocket client at their defaults both reach one wiring past 1 MiB; a `check-init`
-  row that compiles a Rust client whose keys are all brokers; and, each by a round of its own, the
-  transports' bounds derived from the server's limits in the runtime, the joined server's one
-  timeout and one set of limits, and the gateway's limits defaulting from the server's;
+  client and a WebSocket client at their defaults both reach one wiring past 1 MiB; a C#
+  project's restore that downloads Bead's packages, so that git holds the lock alone; and, each by a
+  round of its own, the transports' bounds derived from the server's limits in the runtime, the
+  joined server's one timeout and one set of limits, and the gateway's limits defaulting from the
+  server's;
 - what
   [0060](0060-a-failures-detail-goes-into-its-errors-message-escaped-as-a-json-string-holds-it.md)
   keeps ahead of a peer's text: the rest of it in an error's message, escaped on every side by a
   round of its own, 7.7 widened to it (the gateway's report of a refused scheme, a WebSocket's close
   reason, the `bead-refusal` mark, a broker's REFUSE reason, the Rust side's
-  `CallError::Disconnected`, the interop servers' lines); a failure printed whole, brought to 7.7's
-  rule; DevTools showing a failure's detail escaped; and a gate in
-  `tools/check-init.mjs` that runs a client of `beadc init` against a hostile stub;
+  `CallError::Disconnected`, the interop servers' lines); and a failure printed whole, brought to
+  7.7's rule;
 - **publication**: the packages on npm, NuGet and crates.io, and the options' number of protobuf's
   global registry ([0008](0008-three-version-axes-and-names-qualified-by-their-owner.md),
   [0055](0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md));
@@ -377,6 +366,7 @@ table.
 | [0054](0054-a-client-connects-the-loopbacks-names-to-the-loopback-itself-through-no-resolver-and-no-proxy.md)                     | A client connects the loopback's names to the loopback itself, through no resolver and no proxy                                                                    | accepted |
 | [0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)                                         | A client's dispose lets its router finish, then ends its transport for good                                                                                        | accepted |
 | [0063](0063-a-transport-client-behaves-alike-whatever-its-transport.md)                                                           | A transport client behaves alike, whatever its transport: its reconnection, the end its connect fails by, a clock that refuses it a timer, and what its send takes | accepted |
+| [0064](0064-a-client-authenticates-its-connection-by-the-protocols-own-procedure.md)                                              | A client authenticates its connection by the protocol's own procedure                                                                                              | accepted |
 
 ### Over a broker
 
@@ -395,7 +385,7 @@ table.
 | #                                                                                                                                | Decision                                                                                                                                                                               | Status   |
 | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
 | [0024](0024-a-server-takes-the-loopbacks-names-ip-literals-and-the-hosts-it-is-told.md)                                          | A server listens on the loopback, takes the loopback's names, IP literals and the hosts it is told, each named by a request's authority                                                | accepted |
-| [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md)                                        | A server tells each refusal it judges of its own, a client names the one it reads, and a request's fields are visible ASCII                                                            | accepted |
+| [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md)                                        | A server tells each refusal it judges of its own, a client names the one it reads, and a request's field is visible ASCII where a side reads it                                        | accepted |
 | [0027](0027-an-http-server-answers-cors-to-the-origins-it-names-and-to-no-other.md)                                              | An HTTP server answers CORS to the origins it names, and to no other                                                                                                                   | accepted |
 | [0030](0030-a-server-believes-x-forwarded-for-from-the-proxies-it-names-and-counts.md)                                           | A server believes `X-Forwarded-For` from the proxies it names and as many unnamed ones as it counts                                                                                    | accepted |
 | [0033](0033-a-side-bounds-what-a-peer-holds-of-it.md)                                                                            | A side bounds what a peer holds of it: the calls it answers on a connection, a request's bytes, a WebSocket server's connections, what waits for a socket, and a request that trickles | accepted |
@@ -440,7 +430,7 @@ table.
 
 ## Writing one
 
-The next decision is 0064. Its file is `NNNN-the-decision-in-a-few-words.md`, and its title states
+The next decision is 0065. Its file is `NNNN-the-decision-in-a-few-words.md`, and its title states
 the decision, not its subject. The title may grow with the record; the file's name stays, unless it
 would mislead.
 

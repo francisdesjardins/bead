@@ -17,6 +17,9 @@ internal static class TransportReconnection
     /// <summary>The attempts a transport client's reconnection makes, unless told; a broker participant's goes without end.</summary>
     public const int Attempts = 5;
 
+    /// <summary>What a link lasts not to be lost too soon, and the least waited behind one that was.</summary>
+    public static readonly TimeSpan Soonest = TimeSpan.FromSeconds(1);
+
     // what a reconnection waits after a failed attempt, unless told
     private static readonly TimeSpan Delay = TimeSpan.FromSeconds(1);
 
@@ -65,7 +68,26 @@ internal static class TransportReconnection
     /// throws, a programmer's error no attempt after it would mend: a credential provider's value
     /// that is no field value among them.
     /// </summary>
-    public static async Task Attempting(Func<CancellationToken, Task> attempt, (TransportClientReconnectOptions Options, TimeProvider Clock) reconnection)
+    public static Task Attempting(Func<CancellationToken, Task> attempt, (TransportClientReconnectOptions Options, TimeProvider Clock) reconnection)
+    {
+        return Attempting(
+            async (token) =>
+            {
+                await attempt(token);
+
+                return true;
+            },
+            reconnection,
+            false);
+    }
+
+    /// <summary>
+    /// As the other, for an attempt that answers <c>false</c> where it opened what was lost at once,
+    /// and saying whether what it connects anew was lost too soon. Neither is an attempt that failed:
+    /// their count and their delays begin anew, the delay's resolver is not asked for it, and the wait
+    /// behind it is the fixed delay, a second at the least, told to the tap as attempt 0.
+    /// </summary>
+    public static async Task Attempting(Func<CancellationToken, Task<bool>> attempt, (TransportClientReconnectOptions Options, TimeProvider Clock) reconnection, bool isLost)
     {
         var (reconnect, clock) = reconnection;
         var token = reconnect.CancellationToken;
@@ -73,7 +95,7 @@ internal static class TransportReconnection
         var maximumAttempts = reconnect.MaximumAttempts ?? Attempts;
         TimeSpan? previousDelay = null;
 
-        for (var number = 1; ; number += 1)
+        for (var number = isLost ? 0 : 1; ; number += 1)
         {
             // * read before each attempt, the first included: an attempt that ignores the token it is
             // handed makes none once it is cancelled
@@ -84,9 +106,14 @@ internal static class TransportReconnection
 
             try
             {
-                await attempt(token);
+                isLost = isLost || !await attempt(token);
 
-                return;
+                if (!isLost)
+                {
+                    return;
+                }
+
+                number = 0;
             }
             catch (Exception reason) when (reason is not (ArgumentException or ClockRefusedException))
             {
@@ -101,20 +128,12 @@ internal static class TransportReconnection
                 }
             }
 
-            TimeSpan nextDelay;
-
-            try
+            if (isLost && token.IsCancellationRequested)
             {
-                nextDelay = reconnect.Delay is { } delay ? delay.After(previousDelay, number) : Delay;
-            }
-            catch (Exception reason)
-            {
-                throw new InvalidOperationException(reason.Message, reason);
+                throw new OperationCanceledException(Cancelled, token);
             }
 
-            // held before its tap hears it: zero arms none; never, refused, would wait for ever
-            // between two attempts
-            nextDelay = Clocks.AssertHeldDelay(("a delay", nameof(TransportClientReconnectOptions.Delay)), nextDelay);
+            var nextDelay = isLost ? DelayAgain(reconnect) : DelayAfter(reconnect, (previousDelay, number));
 
             using var pausing = CancellationTokenSource.CreateLinkedTokenSource(token);
             // none armed at zero, which takes a turn of its scheduler or context once its tap was told
@@ -140,7 +159,9 @@ internal static class TransportReconnection
                 throw;
             }
 
-            previousDelay = nextDelay;
+            // * a resolver hears no previous delay before the first attempt that failed
+            previousDelay = isLost ? null : nextDelay;
+            isLost = false;
 
             if (waiting is null)
             {
@@ -160,5 +181,37 @@ internal static class TransportReconnection
                 throw new OperationCanceledException(Cancelled, reason, token);
             }
         }
+    }
+
+    // the delay after an attempt that failed, held before its tap hears it: zero arms none; never,
+    // refused, would wait for ever between two attempts
+    private static TimeSpan DelayAfter(TransportClientReconnectOptions reconnect, (TimeSpan? Previous, int Attempt) failed)
+    {
+        TimeSpan answered;
+
+        try
+        {
+            answered = reconnect.Delay is { } delay ? delay.After(failed.Previous, failed.Attempt) : Delay;
+        }
+        catch (Exception reason)
+        {
+            throw new InvalidOperationException(reason.Message, reason);
+        }
+
+        return Clocks.AssertHeldDelay(("a delay", nameof(TransportClientReconnectOptions.Delay)), answered);
+    }
+
+    // ! the delay behind what was lost too soon, a second at the least: at a delay of zero, a broker
+    // that ends each link would be linked again without a pause
+    private static TimeSpan DelayAgain(TransportClientReconnectOptions reconnect)
+    {
+        var again = reconnect.Delay switch
+        {
+            null => Delay,
+            { Fixed: { } held } => Clocks.AssertHeldDelay(("a delay", nameof(TransportClientReconnectOptions.Delay)), held),
+            _ => Soonest,
+        };
+
+        return again < Soonest ? Soonest : again;
     }
 }

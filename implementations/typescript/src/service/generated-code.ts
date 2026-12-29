@@ -41,3 +41,27 @@ export const GENERATED_CODE_SUPPORTS_VERSION_11 = true;
 
 /** Generated code can connect a client over its own transport. */
 export const GENERATED_CODE_SUPPORTS_VERSION_12 = true;
+
+/**
+ * What a generated service file needs where a procedure it writes holds an admission of several
+ * rules: all of {@link GENERATED_CODE_SUPPORTS_VERSION_11}, and a descriptor's `allOf`.
+ *
+ * @example
+ * import { GENERATED_CODE_SUPPORTS_VERSION_13 } from '@francisdesjardins/bead/service';
+ *
+ * // oxlint-disable-next-line typescript/no-meaningless-void-operator
+ * void GENERATED_CODE_SUPPORTS_VERSION_13;
+ */
+export const GENERATED_CODE_SUPPORTS_VERSION_13 = true;
+
+/**
+ * What a generated `bead_wiring.ts` needs beyond the contract 12: `./service`'s `reporterOf` and
+ * `attachReporter`, which give the wiring's `report` what each of its parts reports (decision 0058).
+ *
+ * @example
+ * import { GENERATED_CODE_SUPPORTS_VERSION_14 } from '@francisdesjardins/bead/service';
+ *
+ * // oxlint-disable-next-line typescript/no-meaningless-void-operator
+ * void GENERATED_CODE_SUPPORTS_VERSION_14;
+ */
+export const GENERATED_CODE_SUPPORTS_VERSION_14 = true;

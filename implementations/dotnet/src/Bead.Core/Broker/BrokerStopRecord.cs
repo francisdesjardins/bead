@@ -16,7 +16,7 @@ internal sealed class BrokerStopRecord : IDisposable
     private readonly Lock _gate = new();
     // what its stop is told to within its call, each with what it throws for it
     private readonly Dictionary<ConnectEnd, Exception> _told = [];
-    private volatile bool _isMarked;
+    private bool _isMarked;
 
     public BrokerStopRecord()
     {
@@ -28,7 +28,12 @@ internal sealed class BrokerStopRecord : IDisposable
     {
         get
         {
-            return _isMarked;
+            // ! under its gate: each end is told before the mark is set, and what an end cancels reads
+            // the mark on another thread
+            lock (_gate)
+            {
+                return _isMarked;
+            }
         }
     }
 

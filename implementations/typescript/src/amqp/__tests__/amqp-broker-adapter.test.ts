@@ -8,18 +8,12 @@
 
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { type AddressInfo, createConnection, createServer } from 'node:net';
+import { type AddressInfo, createConnection, createServer, Socket } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
-import rhea, {
-  type Connection,
-  type Delivery,
-  type EventContext,
-  type Receiver,
-  type Sender,
-  type Session,
-} from 'rhea';
+import rhea, { type Delivery, type EventContext } from 'rhea';
+import type { Connection, Container, Receiver, Sender, Session } from '../endpoints';
 import { createBrokerTransportServer } from '../../broker/broker-transport-server';
 import { createLinkRelay, type ILinkRelay } from '../../net/__tests__/link-relay';
 import { TLS_FIXTURE } from '../../net/__tests__/tls-fixture';
@@ -33,6 +27,7 @@ import {
 } from '../amqp-broker-adapter';
 import { encodeMessage, largestPayload, LARGEST_UINT } from '../messages';
 import { ParcelKind, readParcel, writeParcel } from '../../broker/parcel';
+import { BrokerDeniedError } from '../../broker/broker-denied-error';
 import { createBrokerParticipant } from '../../broker/broker-participant';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED } from '../../transport/constants';
 import { CancelError, GenericError, ProgrammerError } from '../../transport/errors';
@@ -335,13 +330,13 @@ const narrowUp = async ({
 /** A connection of rhea's to the broker at `url` as `user`, its OPEN answered. */
 const brokerConnectionOf = async (url: string, user: string): Promise<Connection> => {
   const parsed = new URL(url);
-  const container = rhea.create_container({ id: `test-${user}` });
+  const container: Container = rhea.create_container({ id: `test-${user}` });
 
   container.on('error', () => {
     // read where it is held
   });
 
-  const connection = container.connect({
+  const connection: Connection = container.connect({
     host: parsed.hostname,
     password: AMQP_PASSWORD,
     port: Number(parsed.port),
@@ -679,6 +674,46 @@ test.describe('createAmqpBrokerAdapter', () => {
     }).toThrow("an adapter's tls is carried over amqps");
   });
 
+  test('sends each frame as it is written, in the clear and over TLS, with no wait for the acknowledgement of the one before', async () => {
+    const secured = await createAmqpScript({ tls: TLS_FIXTURE });
+    const setNoDelay = Socket.prototype.setNoDelay;
+    const told: { isOn: boolean | undefined; socket: Socket }[] = [];
+
+    Socket.prototype.setNoDelay = function setNoDelayTold(this: Socket, isOn?: boolean): Socket {
+      told.push({ isOn, socket: this });
+
+      return setNoDelay.call(this, isOn);
+    };
+
+    try {
+      const plain = adapterOf(script);
+      const certified = createAmqpBrokerAdapter({
+        id: ID,
+        tls: { ...CERTIFIED, authorities: TLS_FIXTURE.cert },
+        url: secured.url,
+      });
+
+      await linkUp({ adapter: plain, script });
+      await linkUp({ adapter: certified, script: secured });
+
+      // * the adapter's own sockets, known by the port they reach once connected: the script's are
+      // their peers
+      const reached = told.map(({ isOn, socket }) => {
+        return { isOn, port: socket.remotePort };
+      });
+
+      for (const { url } of [script, secured]) {
+        expect(reached).toContainEqual({ isOn: true, port: Number(new URL(url).port) });
+      }
+
+      await plain.stop();
+      await certified.stop();
+    } finally {
+      Socket.prototype.setNoDelay = setNoDelay;
+      await secured[Symbol.asyncDispose]();
+    }
+  });
+
   test("fails its start over TLS where its broker's certificate chains to no authority it trusts", async () => {
     await using secured = await createAmqpScript({ tls: TLS_FIXTURE });
 
@@ -747,9 +782,10 @@ test.describe('createAmqpBrokerAdapter', () => {
       };
 
       try {
-        await expect(adapter.subscribe(INBOX)).rejects.toThrow(
-          'amqp:not-allowed, management denied'
-        );
+        const denied = (await settledOf(adapter.subscribe(INBOX))) as Error;
+
+        expect(denied).toBeInstanceOf(BrokerDeniedError);
+        expect(denied.message).toContain('amqp:not-allowed, management denied');
         await link.closed;
         expect([adapter.isLinked, downs]).toEqual([false, []]);
         expect(
@@ -938,6 +974,519 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect([downs, adapter.isLinked]).toEqual([[], false]);
   });
 
+  test("names its broker's refusal of a name or of an OPEN, though its connection ends right behind it (spec 15.21, 15.24)", async () => {
+    const error = { condition: 'amqp:unauthorized-access' };
+
+    // * a start, then a connect, refused by its session's end, a connect by its OPEN's outcome, and one
+    // by the end of its fresh sender's session
+    for (const path of ['name', 'OPEN', 'outcome', 'sender'] as const) {
+      const participant = createBrokerParticipant({
+        adapter: adapterOf(script),
+        heartbeat: Infinity,
+        reconnects: false,
+      });
+
+      await participant.start();
+
+      const link = await script.link();
+
+      if (path === 'sender') {
+        const { length } = link.ended;
+        const senders = link.attaches.filter(({ address, role }) => {
+          return role === 'sender' && address === undefined;
+        });
+
+        for (const { session } of senders) {
+          session.close();
+        }
+
+        await link.until(() => {
+          return link.ended.length === length + senders.length;
+        });
+      }
+
+      script.policy.attach = ({ address, role }) => {
+        return address === '/queues/bead.s.denied' || (path === 'sender' && role === 'sender')
+          ? 'hold'
+          : 'take';
+      };
+      script.policy.settle = () => {
+        return 'hold';
+      };
+
+      const refused = settledOf(
+        path === 'name'
+          ? participant.server({ names: ['denied'] }).start()
+          : participant.client().connect({ server: 'denied' })
+      );
+
+      await link.until(() => {
+        return path === 'name' || path === 'sender'
+          ? link.heldAttaches === 1
+          : link.deliveries.length === 1;
+      });
+
+      const [open] = link.deliveries;
+
+      if (path === 'outcome') {
+        open?.delivery.reject(error);
+      } else {
+        (open?.receiver.session ?? link.sessions.at(-1))?.close(error);
+      }
+
+      link.connection.close();
+
+      const failure = (await refused) as Error;
+
+      expect(failure.message, path).toContain('amqp:unauthorized-access');
+      expect(path === 'name' ? failure : failure.cause, path).toBeInstanceOf(BrokerDeniedError);
+      await participant.stop();
+      script.policy.attach = () => {
+        return 'take';
+      };
+    }
+  });
+
+  test("names its broker's refusal of its inbox, by its management's answer, its ATTACH or its session's end, though its connection ends right behind it (spec 15.21, 15.24)", async () => {
+    const error = { condition: 'amqp:unauthorized-access' };
+    const { answer } = script.policy;
+
+    for (const way of ['PUT', 'POST', 'DETACH', 'END', 'END as PUT is asked'] as const) {
+      const isAsked = way === 'PUT' || way === 'POST';
+      const held = way === 'END as PUT is asked' ? 'PUT' : way;
+
+      script.policy.answer = (request) => {
+        return request.method === held ? 'hold' : answer(request);
+      };
+      script.policy.attach = ({ address }) => {
+        return address === INBOX_QUEUE ? 'hold' : 'take';
+      };
+
+      const participant = createBrokerParticipant({
+        adapter: adapterOf(script),
+        heartbeat: Infinity,
+        reconnects: false,
+      });
+      const refused = settledOf(participant.start());
+      const link = await script.link();
+
+      await link.until(() => {
+        return isAsked || held === 'PUT'
+          ? link.requests.some(({ method }) => {
+              return method === held;
+            })
+          : link.heldAttaches === 1;
+      });
+
+      if (isAsked) {
+        link.requests.at(-1)?.answer(400, { body: 'refused' });
+        link.connection.close();
+      } else if (way !== 'DETACH') {
+        // * its inbox's session, the first it began
+        link.sessions[0]?.close(error);
+        link.connection.close();
+      } else {
+        script.policy.attach = () => {
+          return { refuse: error };
+        };
+        link.releaseAttaches();
+        // * behind the DETACH the script writes at its next turn
+        setImmediate(() => {
+          link.connection.close();
+        });
+      }
+
+      const failure = (await refused) as Error;
+
+      expect(failure, way).toBeInstanceOf(BrokerDeniedError);
+      expect(failure.message, way).toContain(isAsked ? '400: refused' : 'amqp:unauthorized-access');
+      await participant.stop();
+    }
+  });
+
+  test("names its broker's refusal of its inbox by the end of its management's session or link, though its connection ends right behind it, and never by that connection's end alone (spec 15.21, 15.24, 15.33)", async () => {
+    const error = { condition: 'amqp:unauthorized-access' };
+    const { answer } = script.policy;
+
+    for (const method of ['PUT', 'POST'] as const) {
+      for (const way of ['END', 'DETACH', 'CLOSE'] as const) {
+        script.policy.answer = (request) => {
+          return request.method === method ? 'hold' : answer(request);
+        };
+
+        const adapter = adapterOf(script);
+        const { downs } = heardOf(adapter);
+        const link = await linkUp({ adapter, script });
+        const refused = settledOf(adapter.subscribe(INBOX));
+
+        await link.until(() => {
+          return link.requests.some((request) => {
+            return request.method === method;
+          });
+        });
+
+        const { link: receiver, session } = link.attaches.at(-1) as IScriptedAttach;
+
+        if (way === 'END') {
+          session.close(error);
+        } else if (way === 'DETACH') {
+          receiver.close(error);
+        }
+
+        link.connection.close();
+
+        const failure = (await refused) as Error;
+
+        expect(failure instanceof BrokerDeniedError, `${method} ${way}`).toBe(way !== 'CLOSE');
+
+        if (way !== 'CLOSE') {
+          expect(failure.message, `${method} ${way}`).toContain('amqp:unauthorized-access');
+        }
+
+        await adapter.stop();
+        expect(downs, `${method} ${way}`).toEqual([]);
+      }
+    }
+  });
+
+  test("tells its link lost behind its broker's refusal of an inbox asked again while it is up (spec 15.24, 15.33)", async () => {
+    const error = { condition: 'amqp:unauthorized-access' };
+    const { answer } = script.policy;
+
+    for (const way of ['400', '400, CLOSE', 'END', 'END, CLOSE', 'DETACH', 'ATTACH'] as const) {
+      const adapter = adapterOf(script);
+      const { downs } = heardOf(adapter);
+
+      script.policy.answer = answer;
+      script.policy.attach = () => {
+        return 'take';
+      };
+
+      const link = await inboxUp({ adapter, script });
+
+      await adapter.unsubscribe(INBOX);
+      script.policy.answer = (request) => {
+        return request.method !== 'PUT' || way === 'ATTACH' ? answer(request) : 'hold';
+      };
+      script.policy.attach = ({ address }) => {
+        return way === 'ATTACH' && address === INBOX_QUEUE ? { endSession: error } : 'take';
+      };
+
+      const refused = settledOf(adapter.subscribe(INBOX));
+
+      if (way !== 'ATTACH') {
+        await link.until(() => {
+          return link.requests.at(-1)?.method === 'PUT';
+        });
+
+        const { link: receiver, session } = link.attaches.at(-1) as IScriptedAttach;
+
+        if (way.startsWith('400')) {
+          link.requests.at(-1)?.answer(400);
+        } else if (way === 'DETACH') {
+          receiver.close(error);
+        } else {
+          session.close(error);
+        }
+
+        if (way.endsWith('CLOSE')) {
+          link.connection.close();
+        }
+      }
+
+      expect(await refused, way).toBeInstanceOf(BrokerDeniedError);
+      expect([adapter.isLinked, downs], way).toEqual([false, [{ isTakenOver: false }]]);
+      await adapter.stop();
+    }
+  });
+
+  test("holds its inbox though its management's session ends behind the declaration's answer, and refuses it by that end though its stop was asked (spec 15.33)", async () => {
+    const error = { condition: 'amqp:unauthorized-access' };
+    const { answer } = script.policy;
+
+    script.policy.answer = (request) => {
+      return request.method === 'PUT' ? 'hold' : answer(request);
+    };
+    script.policy.settle = () => {
+      return 'hold';
+    };
+
+    for (const isStopped of [false, true]) {
+      const adapter = adapterOf(script);
+      const link = await linkUp({ adapter, script });
+      // * no outcome to it, so that a stop drains it as that session ends
+      const publishing = settledOf(adapter.publish({ payload: Uint8Array.of(1), topic: NAME }));
+      const subscribing = settledOf(adapter.subscribe(INBOX));
+
+      await link.until(() => {
+        return link.requests.length === 1;
+      });
+
+      const { session } = link.attaches.at(-1) as IScriptedAttach;
+
+      if (isStopped) {
+        void adapter.stop();
+      } else {
+        link.requests[0]?.answer(201);
+      }
+
+      session.close(error);
+
+      if (isStopped) {
+        expect(await subscribing).toBeInstanceOf(BrokerDeniedError);
+      } else {
+        expect(await subscribing).toBeUndefined();
+        expect(adapter.isLinked).toBe(true);
+        link.connection.close();
+      }
+
+      await publishing;
+      await adapter.stop();
+    }
+  });
+
+  test('settles a start whose name its broker granted, then ended, its connection right behind, that end refusing nothing (spec 15.21, 15.24)', async () => {
+    const participant = createBrokerParticipant({
+      adapter: adapterOf(script),
+      heartbeat: Infinity,
+      reconnects: false,
+    });
+
+    await participant.start();
+
+    const link = await script.link();
+
+    script.policy.attach = ({ address }) => {
+      return address === '/queues/bead.s.granted' ? 'hold' : 'take';
+    };
+
+    const starting = participant.server({ names: ['granted'] }).start();
+
+    await link.until(() => {
+      return link.heldAttaches === 1;
+    });
+    script.policy.attach = () => {
+      return 'take';
+    };
+    link.releaseAttaches();
+    link.sessions.at(-1)?.close({ condition: 'amqp:resource-deleted' });
+    link.connection.close();
+    await starting;
+    await participant.stop();
+  });
+
+  test('reads each outcome its broker gave before it ended its connection, and fails as lost, never as refused, each publication it gave none (spec 15.21, 15.24)', async () => {
+    for (const isTaken of [true, false]) {
+      const adapter = adapterOf(script);
+      const link = await linkUp({ adapter, script });
+
+      await adapter.subscribe(INBOX);
+      script.policy.settle = () => {
+        return 'hold';
+      };
+
+      const handed = Array.from({ length: 65 }, () => {
+        return settledOf(adapter.publish({ payload: Uint8Array.of(1), topic: NAME }));
+      });
+
+      await link.until(() => {
+        return link.deliveries.length === handed.length;
+      });
+
+      for (const { delivery } of link.deliveries.slice(0, -1)) {
+        if (isTaken) {
+          delivery.accept();
+        } else {
+          delivery.release();
+        }
+      }
+
+      link.connection.close();
+
+      const settled = await Promise.all(handed);
+      const lost = settled.pop() as Error;
+
+      expect(new Set(settled)).toEqual(
+        new Set([isTaken ? BROKER_PUBLISHED.TAKEN : BROKER_PUBLISHED.NO_SUBSCRIBER])
+      );
+      expect(lost.message).toMatch(/^the link of ada /);
+      expect(lost).not.toBeInstanceOf(BrokerDeniedError);
+      await adapter.stop();
+    }
+  });
+
+  test('tells each publication its outcome or the end of the session that held it, others written as that session ends, and keeps its link (spec 15.33)', async () => {
+    const adapter = adapterOf(script);
+    const { downs } = heardOf(adapter);
+
+    await inboxUp({ adapter, script });
+
+    const ended = new Set<Session>();
+    let transfers = 0;
+
+    // * one transfer in ten ends the session it came on, and nothing more is answered there
+    script.policy.settle = ({ receiver }) => {
+      const session = receiver.session as Session;
+
+      if (ended.has(session)) {
+        return 'hold';
+      }
+
+      transfers += 1;
+
+      if (transfers % 10 !== 0) {
+        return 'accepted';
+      }
+
+      ended.add(session);
+      session.close({ condition: 'amqp:resource-deleted' });
+
+      return 'hold';
+    };
+
+    const told = await Promise.all(
+      Array.from({ length: 12 }, async () => {
+        const said: string[] = [];
+
+        for (let each = 0; each < 25; each += 1) {
+          const settled = await settledOf(
+            adapter.publish({ payload: Uint8Array.of(1), topic: NAME })
+          );
+
+          said.push(settled instanceof BrokerDeniedError ? settled.message : String(settled));
+        }
+
+        return said;
+      })
+    );
+
+    expect(new Set(told.flat())).toEqual(
+      new Set([
+        BROKER_PUBLISHED.TAKEN,
+        'the broker of ada ended the session that sends to names: amqp:resource-deleted',
+      ])
+    );
+    expect([downs, adapter.isLinked]).toEqual([[], true]);
+    await adapter.stop();
+  });
+
+  test('attaches again each name whose session its broker ends as a message of it is settled, and keeps its link (spec 15.33)', async () => {
+    const adapter = adapterOf(script);
+    const { downs } = heardOf(adapter);
+    const names = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'];
+
+    adapter.on('message', (message) => {
+      message.settle();
+    });
+
+    const link = await inboxUp({ adapter, script });
+
+    for (const name of names) {
+      await adapter.subscribe(nameOf(name));
+
+      const sender = await senderOf(link, queueOf(name));
+
+      // * its session ended at the first outcome read on it
+      sender.once('accepted', () => {
+        (sender.session as Session).close({ condition: 'amqp:resource-deleted' });
+      });
+      sender.send(dataOf(Uint8Array.of(1)));
+    }
+
+    for (const name of names) {
+      await link.until(() => {
+        const [, again] = attachesOf(link, { address: queueOf(name), role: 'receiver' });
+
+        return again !== undefined && creditOf(again.link as Sender) > 0;
+      });
+    }
+
+    expect([downs, adapter.isLinked]).toEqual([[], true]);
+    await adapter.stop();
+  });
+
+  test("begins another link from its inbox's refusal, its own let go of as it is told (spec 15.24)", async () => {
+    const adapter = adapterOf(script);
+
+    for (const method of ['PUT', 'POST'] as const) {
+      script.policy.answer = (request) => {
+        return request.method === method ? 400 : 201;
+      };
+      await linkUp({ adapter, script });
+
+      const refused = adapter.subscribe(INBOX);
+
+      // ! in the turn its caller hears the refusal in
+      await refused.then(undefined, (reason: unknown) => {
+        expect(reason).toBeInstanceOf(BrokerDeniedError);
+
+        return adapter.start();
+      });
+      await script.link();
+      await adapter.stop();
+    }
+  });
+
+  test("fails by its link's end, never as refused by its broker, an inbox whose connection ends as it is attached and a publication whose connection ends as its stop drains (spec 15.21, 15.24)", async () => {
+    // * an ATTACH of no source goes ahead of a CLOSE alone: a cut drops what its broker's socket holds
+    for (const { isCut, way } of [
+      { isCut: false, way: 'inbox' },
+      { isCut: true, way: 'inbox' },
+      { isCut: false, way: 'inbox of no source' },
+      { isCut: false, way: 'draining' },
+      { isCut: true, way: 'draining' },
+    ] as const) {
+      const isDraining = way === 'draining';
+      const adapter = adapterOf(script);
+
+      script.policy.settle = () => {
+        return 'hold';
+      };
+      script.policy.attach = ({ address }) => {
+        return address === INBOX_QUEUE && !isDraining ? 'hold' : 'take';
+      };
+      await adapter.start();
+
+      const link = await script.link();
+      const holding = adapter.subscribe(INBOX);
+
+      if (isDraining) {
+        await holding;
+      }
+
+      const failing = settledOf(
+        isDraining ? adapter.publish({ payload: Uint8Array.of(1), topic: NAME }) : holding
+      );
+
+      await link.until(() => {
+        return isDraining ? link.deliveries.length === 1 : link.heldAttaches === 1;
+      });
+
+      const stopping = isDraining ? adapter.stop() : undefined;
+
+      // * an ATTACH of no source, and no DETACH to say why: its connection's end says nothing of it
+      if (way === 'inbox of no source') {
+        script.policy.attach = () => {
+          return { refuse: {} };
+        };
+        link.releaseAttaches();
+      }
+
+      if (isCut) {
+        link.cut();
+      } else {
+        link.connection.close();
+      }
+
+      const failure = await failing;
+
+      expect(failure, way).toBeInstanceOf(GenericError);
+      expect(failure, way).not.toBeInstanceOf(BrokerDeniedError);
+      await stopping;
+      await adapter.stop();
+    }
+  });
+
   test('refuses its start when a sending link is refused, and a publication whose fresh sending link is refused, sending nothing on it and keeping its link (spec 15.33)', async () => {
     const refusing = (): void => {
       script.policy.attach = ({ address, role }) => {
@@ -954,7 +1503,11 @@ test.describe('createAmqpBrokerAdapter', () => {
     const starting = settledOf(adapter.start());
     const first = await script.link();
 
-    expect(String(await starting)).toContain('amqp:not-allowed, sender denied');
+    const failure = await starting;
+
+    // * neither a subscription nor a publication: its start's own words
+    expect(failure).not.toBeInstanceOf(BrokerDeniedError);
+    expect(String(failure)).toContain('amqp:not-allowed, sender denied');
     await first.closed;
     expect([downs, adapter.isLinked]).toEqual([[], false]);
     script.policy.attach = () => {
@@ -975,9 +1528,11 @@ test.describe('createAmqpBrokerAdapter', () => {
       return ended?.is_closed() === true;
     });
     refusing();
-    expect(
-      String(await settledOf(adapter.publish({ payload: Uint8Array.of(2), topic: INBOX })))
-    ).toContain('amqp:not-allowed, sender denied');
+
+    const refused = await settledOf(adapter.publish({ payload: Uint8Array.of(2), topic: INBOX }));
+
+    expect(refused).toBeInstanceOf(BrokerDeniedError);
+    expect(String(refused)).toContain('amqp:not-allowed, sender denied');
     expect([link.deliveries.length, downs, adapter.isLinked]).toEqual([1, [], true]);
     script.policy.attach = () => {
       return 'take';
@@ -1114,6 +1669,24 @@ test.describe('createAmqpBrokerAdapter', () => {
     await adapter.stop();
   });
 
+  test('fails a start with its stop when stopped as its sessions begin', async () => {
+    script.policy.begin = () => {
+      return 'hold';
+    };
+
+    const adapter = adapterOf(script);
+    const { downs } = heardOf(adapter);
+    const starting = settledOf(adapter.start());
+    const link = await script.link();
+
+    await until(() => {
+      return link.beginsHeld.length > 0;
+    });
+    await adapter.stop();
+    expect(await starting).toEqual(new GenericError('the link of ada stopped'));
+    expect([adapter.isLinked, downs]).toEqual([false, []]);
+  });
+
   test('ends a start stopped before its socket opens and starts a fresh link afterwards', async () => {
     const adapter = adapterOf(script);
     const { downs } = heardOf(adapter);
@@ -1224,6 +1797,27 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect(attachesOf(link, { address: INBOX_QUEUE, role: 'receiver' })).toHaveLength(1);
     expect(adapter.isLinked).toBe(true);
     await adapter.stop();
+  });
+
+  test('tells its down to each of its listeners though one throws, its participant linked again (spec 15.24)', async () => {
+    const adapter = adapterOf(script);
+
+    adapter.on('down', () => {
+      throw new Error('a listener that throws');
+    });
+
+    const participant = createBrokerParticipant({ adapter, heartbeat: Infinity });
+    const starting = participant.start();
+    const first = await script.link();
+
+    await starting;
+    first.cut();
+    await script.link();
+    await until(() => {
+      return participant.isLinked;
+    });
+    expect([participant.isLinked, adapter.isLinked]).toEqual([true, true]);
+    await participant.stop();
   });
 
   test('fails its start on a declaration answered other than 200 or 201, naming it, and while another connection of its id holds the inbox, its participant linking once it is let go (spec 15.33)', async () => {
@@ -2408,11 +3002,14 @@ test.describe('createAmqpBrokerAdapter', () => {
           states.push(String(event.state));
         }
       });
-      participant.on('error', (error) => {
+
+      const server = participant.server({ names: ['alpha', 'beta'] });
+
+      server.on('error', (error) => {
         reported.push(error.message);
       });
 
-      const starting = participant.server({ names: ['alpha', 'beta'] }).start();
+      const starting = server.start();
       const first = await script.link();
 
       await starting;
@@ -5198,6 +5795,26 @@ test.describe('createAmqpBrokerAdapter, against a broker over AMQP 1.0', () => {
     }
   });
 
+  test("names its broker's refusal of its inbox by the end of its management's session or link, though its connection ends right behind it, and never by that connection's end alone (spec 15.21, 15.24, 15.33)", async () => {
+    const adapter = createAmqpBrokerAdapter({
+      id: 'ada',
+      password: AMQP_PASSWORD,
+      url: brokerUrl(),
+    });
+
+    await adapter.start();
+
+    try {
+      // * another's inbox, which its broker's permissions refuse it
+      const denied = (await settledOf(adapter.subscribe(['bead', 'i', 'other']))) as Error;
+
+      expect(denied).toBeInstanceOf(BrokerDeniedError);
+      expect(denied.message).toContain('amqp:unauthorized-access');
+    } finally {
+      await adapter.stop();
+    }
+  });
+
   test("refuses a name whose ATTACH names no source and is detached, whose session its broker ends, or past its broker's channel-max, naming it, and keeps every other (spec 15.34)", async () => {
     const url = brokerUrl();
     const adapter = createAmqpBrokerAdapter({ id: 'quiet', password: AMQP_PASSWORD, url });
@@ -5548,7 +6165,7 @@ test.describe('createAmqpBrokerAdapter, on the loopback', () => {
     // * a peer that offers PLAIN and EXTERNAL, notes each SASL init, and fails it, which ends the
     // connection: no broker behind it
     const inits: { hostname: string | undefined; mechanism: string }[] = [];
-    const container = rhea.create_container({ id: 'sasl' });
+    const container: Container = rhea.create_container({ id: 'sasl' });
     const mechanisms = container.sasl_server_mechanisms as unknown as Record<string, unknown>;
 
     for (const mechanism of ['PLAIN', 'EXTERNAL']) {

@@ -3560,4 +3560,265 @@ public sealed partial class RouterServerTests : IDisposable
             return Task.CompletedTask;
         }
     }
+
+    // spec 9.1; debugging 9.1 and 9.3: the scheduler held, so each step comes before the call's turn
+    [Theory]
+    [InlineData("dispose cancel", true)]
+    [InlineData("dispose cancel dispose", true)]
+    [InlineData("cancel dispose", false)]
+    [InlineData("cancel dispose dispose", false)]
+    public async Task A_call_whose_signal_ends_after_its_router_s_dispose_and_before_its_turn_fails_as_disposed_and_one_whose_signal_ended_before_that_dispose_as_cancelled(string steps, bool isDisposed)
+    {
+        var registry = new MetricsRegistry();
+        var transport = new ScriptedTransport { Clock = _time };
+        var loop = new SerialScheduler();
+        using var router = new RouterServer(transport, new RouterServerOptions { MetricsRegistry = registry, Scheduler = loop });
+
+        transport.Open(First);
+
+        var series = router.DeclareRequester(Echo);
+        var request = CommandOf(First) with { Series = series };
+        using var ending = new CancellationTokenSource();
+        using var gate = new ManualResetEventSlim();
+
+        router.Post(() =>
+        {
+            gate.Wait(Patience, Cancelled);
+        });
+
+        var waiting = router.Request(BytesOf("x"), request with { Options = request.Options with { CancellationToken = ending.Token } });
+
+        void Take(string step)
+        {
+            if (step == "cancel")
+            {
+                ending.Cancel();
+            }
+            else
+            {
+                router.Dispose();
+            }
+        }
+
+        foreach (var step in steps.Split(' '))
+        {
+            Take(step);
+        }
+
+        gate.Set();
+
+        var ended = await Assert.ThrowsAnyAsync<Exception>(() =>
+        {
+            return waiting.WaitAsync(Patience, Cancelled);
+        });
+
+        // * past every bound a side gives a send (spec 15.12)
+        _time.Advance(TimeSpan.FromSeconds(5));
+        await loop.WhenIdle();
+
+        if (isDisposed)
+        {
+            Assert.Equal("the router was disposed before the answer", Assert.IsType<DisconnectException>(ended).Message);
+            Assert.Contains(CountedOf((registry, "echo")), (line) =>
+            {
+                return line.Contains("rpc_status_code=\"closed\"} 1", StringComparison.Ordinal);
+            });
+
+            return;
+        }
+
+        Assert.IsAssignableFrom<OperationCanceledException>(ended);
+        Assert.Empty(transport.Sent);
+        Assert.DoesNotContain(CountedOf((registry, "echo")), (line) =>
+        {
+            return line.Contains("started_total{} 1", StringComparison.Ordinal);
+        });
+    }
+
+    // spec 9.1; debugging 9.1 and 9.3: the scheduler held, so its token is cancelled before its turn
+    [Fact]
+    public async Task A_command_whose_signal_ends_before_its_turn_goes_nowhere_and_counts_nothing()
+    {
+        var registry = new MetricsRegistry();
+        var transport = new ScriptedTransport { Clock = _time };
+        var loop = new SerialScheduler();
+        using var router = new RouterServer(transport, new RouterServerOptions { MetricsRegistry = registry, Scheduler = loop });
+        using var ending = new CancellationTokenSource();
+        using var gate = new ManualResetEventSlim();
+
+        transport.Open(First);
+
+        var request = CommandOf(First) with { Series = router.DeclareRequester(Echo) };
+
+        router.Post(() =>
+        {
+            gate.Wait(Patience, Cancelled);
+        });
+
+        var waiting = router.Request(BytesOf("x"), request with { Options = request.Options with { CancellationToken = ending.Token } });
+
+        await ending.CancelAsync();
+        gate.Set();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return waiting.WaitAsync(Patience, Cancelled);
+        });
+
+        // * past every bound a side gives a send (spec 15.12)
+        _time.Advance(TimeSpan.FromSeconds(5));
+        await loop.WhenIdle();
+        Assert.Empty(transport.Sent);
+        Assert.DoesNotContain(CountedOf((registry, "echo")), (line) =>
+        {
+            return line.Contains("started_total", StringComparison.Ordinal) && line.EndsWith(" 1", StringComparison.Ordinal);
+        });
+    }
+
+    // spec 9.1: its token ended first, though a callback registered after the call's is run ahead of it
+    [Fact]
+    public async Task A_command_under_way_whose_signal_s_own_listener_disposes_of_its_router_ends_as_cancelled()
+    {
+        var registry = new MetricsRegistry();
+        var transport = new ScriptedTransport { Clock = _time };
+        var loop = new SerialScheduler();
+        using var router = new RouterServer(transport, new RouterServerOptions { MetricsRegistry = registry, Scheduler = loop });
+        using var ending = new CancellationTokenSource();
+
+        transport.Open(First);
+
+        var request = CommandOf(First) with { Series = router.DeclareRequester(Echo) };
+
+        var waiting = router.Request(BytesOf("x"), request with { Options = request.Options with { CancellationToken = ending.Token } });
+
+        await loop.WhenIdle();
+        Assert.Single(transport.Sent);
+
+        using var disposing = ending.Token.Register(router.Dispose);
+
+        await ending.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return waiting.WaitAsync(Patience, Cancelled);
+        });
+        Assert.Contains(CountedOf((registry, "echo")), (line) =>
+        {
+            return line.Contains("rpc_status_code=\"cancelled\"} 1", StringComparison.Ordinal);
+        });
+        // its peer told, as of any call cancelled (spec 10.1)
+        Assert.Equal([EnvelopeKind.Request, EnvelopeKind.Cancel], transport.Sent.Select((sent) =>
+        {
+            return sent.Envelope.Kind;
+        }));
+    }
+
+    // spec 9.1; debugging 9.7: what comes first ends the command, though the close lets go of it in a
+    // later turn; the scheduler held, so each step comes before that turn
+    [Theory]
+    [InlineData("close, cancel", true)]
+    [InlineData("close, cancel, dispose", true)]
+    [InlineData("cancel, close", false)]
+    [InlineData("cancel, close, dispose", false)]
+    public async Task A_command_whose_signal_ends_after_its_connection_closed_fails_as_closed_and_one_whose_signal_ended_before_as_cancelled(string steps, bool isClosed)
+    {
+        var registry = new MetricsRegistry();
+        var transport = new ScriptedTransport { Clock = _time };
+        var loop = new SerialScheduler();
+        using var router = new RouterServer(transport, new RouterServerOptions { MetricsRegistry = registry, Scheduler = loop });
+        using var ending = new CancellationTokenSource();
+        using var gate = new ManualResetEventSlim();
+
+        transport.Open(First);
+
+        var request = CommandOf(First) with { Series = router.DeclareRequester(Echo) };
+        var waiting = router.Request(BytesOf("x"), request with { Options = request.Options with { CancellationToken = ending.Token } });
+
+        await loop.WhenIdle();
+        Assert.Single(transport.Sent);
+        router.Post(() =>
+        {
+            gate.Wait(Patience, Cancelled);
+        });
+
+        void Take(string step)
+        {
+            switch (step)
+            {
+                case "close":
+                    transport.Closed(First);
+                    break;
+                case "dispose":
+                    router.Dispose();
+                    break;
+                default:
+                    ending.Cancel();
+                    break;
+            }
+        }
+
+        foreach (var step in steps.Split(", "))
+        {
+            Take(step);
+        }
+
+        gate.Set();
+
+        var ended = await Assert.ThrowsAnyAsync<Exception>(() =>
+        {
+            return waiting.WaitAsync(Patience, Cancelled);
+        });
+
+        if (isClosed)
+        {
+            Assert.IsType<DisconnectException>(ended);
+        }
+        else
+        {
+            Assert.IsAssignableFrom<OperationCanceledException>(ended);
+        }
+
+        await loop.WhenIdle();
+        Assert.Contains(CountedOf((registry, "echo")), (line) =>
+        {
+            return line.Contains(isClosed ? "rpc_status_code=\"closed\"} 1" : "rpc_status_code=\"cancelled\"} 1", StringComparison.Ordinal);
+        });
+    }
+
+    // spec 9.1; debugging 9.3
+    [Fact]
+    public async Task A_call_whose_signal_had_ended_as_it_was_made_is_refused_behind_a_programmer_s_error_and_counts_nothing()
+    {
+        var registry = new MetricsRegistry();
+        var transport = new ScriptedTransport { Clock = _time };
+        var loop = new SerialScheduler();
+        using var router = new RouterServer(transport, new RouterServerOptions { MetricsRegistry = registry, Scheduler = loop });
+
+        transport.Open(First);
+
+        var series = router.DeclareRequester(Echo);
+        var request = CommandOf(First) with { Series = series };
+        using var ended = new CancellationTokenSource();
+
+        await ended.CancelAsync();
+
+        var options = request.Options with { CancellationToken = ended.Token };
+
+        // a credential no header of its request holds, whatever its payload
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+        {
+            return router.Request(BytesOf("x"), request with { Options = options with { Credential = Credential.Jwt(new string('a', 1_005)) } }).WaitAsync(Patience, Cancelled);
+        });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return router.Request(BytesOf("x"), request with { Options = options }).WaitAsync(Patience, Cancelled);
+        });
+        _time.Advance(TimeSpan.FromSeconds(5));
+        await loop.WhenIdle();
+        Assert.Empty(transport.Sent);
+        Assert.DoesNotContain(CountedOf((registry, "echo")), (line) =>
+        {
+            return line.Contains("started_total{} 1", StringComparison.Ordinal);
+        });
+    }
 }

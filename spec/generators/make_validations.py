@@ -1739,6 +1739,7 @@ DETAILS = [
          lines(FROM, NAMES[0], {'more': 3})),
     read('a closing line of stopped says its side stopped', [FAIL_FAST], lines(FROM, {'stopped': True})),
     read('a closing line alone gives no violation and its count', [], lines({'more': 4})),
+    read('a closing line alone with a zero count gives no violation and records zero', [], lines({'more': 0})),
     read('a closing line of stopped alone gives no violation', [FAIL_FAST], lines({'stopped': True})),
     read('a line feed after a closing line changes nothing', [], lines(FROM, {'more': 3}) + '\n'),
     read('a carriage return before the line feed that ends a closing line changes nothing', [],

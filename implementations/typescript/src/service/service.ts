@@ -19,6 +19,7 @@ export type {
   IDescriptorInit,
   IRequestInit,
   IServiceDescriptor,
+  ListedAdmissionRule,
   NotifyingName,
   RequestDescriptor,
   ServiceProcedures,
@@ -30,6 +31,8 @@ export {
   GENERATED_CODE_SUPPORTS_VERSION_8,
   GENERATED_CODE_SUPPORTS_VERSION_11,
   GENERATED_CODE_SUPPORTS_VERSION_12,
+  GENERATED_CODE_SUPPORTS_VERSION_13,
+  GENERATED_CODE_SUPPORTS_VERSION_14,
 } from './generated-code';
 export { createServiceClient } from './client';
 export type { IServiceClient, IServiceClientOptions, ServiceCommandResolvers } from './client';
@@ -59,6 +62,8 @@ export type { IPayloadCodec, JsonValue } from '../envelope/payloads';
 export { ProcedureKind } from '../envelope/constants';
 export { FailureError } from '../failures/errors';
 export { errorLineOf } from '../failures/error-line';
+export { attachReporter, reporterOf } from '../failures/reports';
+export type { IPartReport } from '../failures/reports';
 export { escapedOf } from '../failures/escaped';
 export { ProgrammerError } from '../transport/errors';
 export type {

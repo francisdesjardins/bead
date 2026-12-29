@@ -15,6 +15,7 @@ import { readEnvelope } from '../../envelope/envelope';
 import { presentedCredentialOf, uncarriedOf } from '../../credentials/call-session';
 import { DisconnectError, FailureError } from '../../failures/errors';
 import { createMetricsRegistry, type IMetricsRegistryInternal } from '../../debug/metrics-registry';
+import { createCallSignals } from '../call-signals';
 import { createPayloadPlacement } from '../payload-placement';
 import { createReceivingTransfers } from '../receiving-transfers';
 import { createRouterCore } from '../core';
@@ -2297,12 +2298,12 @@ test.describe('createRouterCore', () => {
   });
 
   test.describe('its metrics', () => {
-    const made = lineOf('bead_client_call_', 'service="2",procedure="echo",type="command"');
+    const made = lineOf('client', '2/echo');
 
     // debugging 9.3, 9.6.3 and 9.6.4
     test("counts a call made refused before it goes, no call id free or PAYLOAD_TOO_LARGE, as started and ended in the turn it started, and a programmer's error or an aborted signal as nothing", async () => {
       const registry = createMetricsRegistry() as IMetricsRegistryInternal;
-      const metrics = registry.attach('server');
+      const metrics = registry.attach();
       const { port } = createPort();
       // one call id alone, 2, and chunks of 64 bytes
       using core = createRouterCore(port, {
@@ -2327,12 +2328,14 @@ test.describe('createRouterCore', () => {
       const tooLarge = ask(new Uint8Array(9), { procedure: { ...echo, maximumPayloadBytes: 8 } });
 
       expect(countedOf(registry)).toEqual([
-        made('duration_seconds_count{} 1'),
-        made('handled_total{outcome="failure",code="PAYLOAD_TOO_LARGE"} 1'),
+        made('handled_total{error_type="PAYLOAD_TOO_LARGE",rpc_status_code="PAYLOAD_TOO_LARGE"} 1'),
         made('started_total{} 1'),
+        made(
+          'duration_seconds_count{error_type="PAYLOAD_TOO_LARGE",rpc_status_code="PAYLOAD_TOO_LARGE"} 1'
+        ),
       ]);
       expect(registry.exposition().text).toContain(
-        'bead_client_call_duration_seconds_bucket{service="2",procedure="echo",type="command",le="0.0"} 1\n'
+        'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/echo",error_type="PAYLOAD_TOO_LARGE",rpc_status_code="PAYLOAD_TOO_LARGE"} 0'
       );
 
       // 40 bytes of token leave a 64-byte opening no byte
@@ -2343,15 +2346,22 @@ test.describe('createRouterCore', () => {
       const noCallId = ask(new Uint8Array(0));
 
       expect(countedOf(registry)).toEqual([
-        made('duration_seconds_count{} 3'),
-        made('handled_total{outcome="failure",code="PAYLOAD_TOO_LARGE"} 2'),
-        made('handled_total{outcome="failure",code="CAPACITY_EXCEEDED"} 1'),
+        made('handled_total{error_type="PAYLOAD_TOO_LARGE",rpc_status_code="PAYLOAD_TOO_LARGE"} 2'),
+        made('handled_total{error_type="CAPACITY_EXCEEDED",rpc_status_code="CAPACITY_EXCEEDED"} 1'),
         made('started_total{} 4'),
+        made(
+          'duration_seconds_count{error_type="PAYLOAD_TOO_LARGE",rpc_status_code="PAYLOAD_TOO_LARGE"} 2'
+        ),
+        made(
+          'duration_seconds_count{error_type="CAPACITY_EXCEEDED",rpc_status_code="CAPACITY_EXCEEDED"} 1'
+        ),
       ]);
       expect(registry.exposition().text).toContain(
-        'bead_client_call_duration_seconds_bucket{service="2",procedure="echo",type="command",le="0.0"} 3\n'
+        'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/echo",error_type="PAYLOAD_TOO_LARGE",rpc_status_code="PAYLOAD_TOO_LARGE"} 0'
       );
-      expect(registry.exposition().text).toContain(made('duration_seconds_sum{} 0'));
+      expect(registry.exposition().text).toContain(
+        'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/echo",error_type="CAPACITY_EXCEEDED",rpc_status_code="CAPACITY_EXCEEDED"} 0'
+      );
 
       // a programmer's error, a credential no header of its request holds among them, and a signal
       // aborted already: none is a call
@@ -2375,7 +2385,7 @@ test.describe('createRouterCore', () => {
       await Promise.all([tooLarge, noOpening, waiting, noCallId]);
 
       const clientRegistry = createMetricsRegistry() as IMetricsRegistryInternal;
-      const clientMetrics = clientRegistry.attach('client');
+      const clientMetrics = clientRegistry.attach();
       const client = createPort({ failures: CLIENT_FAILURES });
       using clientCore = createRouterCore(client.port, {
         clock: createTestClock(),
@@ -2457,20 +2467,51 @@ test.describe('createRouterCore', () => {
       isConnected = true;
       const pending = [clientAsk(), clientAsk()];
       expect(await clientAsk()).toMatchObject({ code: ProtocolCode.CAPACITY_EXCEEDED });
-      const clientMade = lineOf('bead_client_call_', 'service="2",procedure="echo",type="request"');
+      const clientMade = lineOf('client', '2/echo');
       expect(countedOf(clientRegistry)).toEqual([
-        clientMade('duration_seconds_count{} 6'),
-        clientMade('handled_total{outcome="failure",code="DESTINATION_UNREACHABLE"} 1'),
-        clientMade('handled_total{outcome="failure",code="SESSION_REQUIRED"} 1'),
-        clientMade('handled_total{outcome="failure",code="PAYLOAD_TOO_LARGE"} 2'),
-        clientMade('handled_total{outcome="failure",code="CAPACITY_EXCEEDED"} 1'),
-        clientMade('handled_total{outcome="closed"} 1'),
+        clientMade(
+          'handled_total{error_type="DESTINATION_UNREACHABLE",rpc_status_code="DESTINATION_UNREACHABLE"} 1'
+        ),
+        clientMade(
+          'handled_total{error_type="SESSION_REQUIRED",rpc_status_code="SESSION_REQUIRED"} 1'
+        ),
+        clientMade(
+          'handled_total{error_type="PAYLOAD_TOO_LARGE",rpc_status_code="PAYLOAD_TOO_LARGE"} 2'
+        ),
+        clientMade(
+          'handled_total{error_type="CAPACITY_EXCEEDED",rpc_status_code="CAPACITY_EXCEEDED"} 1'
+        ),
+        clientMade('handled_total{error_type="closed",rpc_status_code="closed"} 1'),
         clientMade('started_total{} 8'),
+        clientMade(
+          'duration_seconds_count{error_type="DESTINATION_UNREACHABLE",rpc_status_code="DESTINATION_UNREACHABLE"} 1'
+        ),
+        clientMade(
+          'duration_seconds_count{error_type="SESSION_REQUIRED",rpc_status_code="SESSION_REQUIRED"} 1'
+        ),
+        clientMade(
+          'duration_seconds_count{error_type="PAYLOAD_TOO_LARGE",rpc_status_code="PAYLOAD_TOO_LARGE"} 2'
+        ),
+        clientMade(
+          'duration_seconds_count{error_type="CAPACITY_EXCEEDED",rpc_status_code="CAPACITY_EXCEEDED"} 1'
+        ),
+        clientMade('duration_seconds_count{error_type="closed",rpc_status_code="closed"} 1'),
       ]);
       expect(clientRegistry.exposition().text).toContain(
-        'bead_client_call_duration_seconds_bucket{service="2",procedure="echo",type="request",le="0.0"} 6\n'
+        'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/echo",error_type="DESTINATION_UNREACHABLE",rpc_status_code="DESTINATION_UNREACHABLE"} 0'
       );
-      expect(clientRegistry.exposition().text).toContain(clientMade('duration_seconds_sum{} 0'));
+      expect(clientRegistry.exposition().text).toContain(
+        'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/echo",error_type="SESSION_REQUIRED",rpc_status_code="SESSION_REQUIRED"} 0'
+      );
+      expect(clientRegistry.exposition().text).toContain(
+        'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/echo",error_type="PAYLOAD_TOO_LARGE",rpc_status_code="PAYLOAD_TOO_LARGE"} 0'
+      );
+      expect(clientRegistry.exposition().text).toContain(
+        'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/echo",error_type="CAPACITY_EXCEEDED",rpc_status_code="CAPACITY_EXCEEDED"} 0'
+      );
+      expect(clientRegistry.exposition().text).toContain(
+        'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/echo",error_type="closed",rpc_status_code="closed"} 0'
+      );
       isConnected = false;
       const notCalls = await Promise.all([
         clientAsk(new Uint8Array(0), { options: { timeout: 0 } }),
@@ -2494,7 +2535,7 @@ test.describe('createRouterCore', () => {
 
     test('count a call it makes as its router settles it, timed to that instant', async () => {
       const registry = createMetricsRegistry() as IMetricsRegistryInternal;
-      const metrics = registry.attach('server');
+      const metrics = registry.attach();
       const clock = createTestClock();
       const { control, port } = createPort();
       using core = createRouterCore(port, { clock, metrics });
@@ -2554,20 +2595,37 @@ test.describe('createRouterCore', () => {
       expect(await result).not.toBeInstanceOf(Error);
       expect(await failed).toBeInstanceOf(FailureError);
 
-      // the timeout alone took its 10 ms; the five others ended on a clock unmoved, in the bucket of 0
+      // the timeout alone took its 10 ms; the five others ended on a clock unmoved and sum to 0
       expect(registry.exposition().text).toContain(
-        'bead_client_call_duration_seconds_bucket{service="2",procedure="echo",type="command",le="0.0"} 5\n'
+        'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/echo",rpc_status_code="OK"} 0'
+      );
+      expect(registry.exposition().text).toContain(
+        'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/echo",error_type="application",rpc_status_code="application"} 0'
+      );
+      expect(registry.exposition().text).toContain(
+        'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/echo",error_type="cancelled",rpc_status_code="cancelled"} 0'
+      );
+      expect(registry.exposition().text).toContain(
+        'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/echo",error_type="closed",rpc_status_code="closed"} 0'
+      );
+      expect(registry.exposition().text).toContain(
+        'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/echo",error_type="error",rpc_status_code="error"} 0'
       );
       expect(countedOf(registry)).toEqual([
-        made('duration_seconds_sum{} 0.01'),
-        made('duration_seconds_count{} 6'),
-        made('handled_total{outcome="result"} 1'),
-        made('handled_total{outcome="failure",code="application"} 1'),
-        made('handled_total{outcome="timeout"} 1'),
-        made('handled_total{outcome="cancelled"} 1'),
-        made('handled_total{outcome="closed"} 1'),
-        made('handled_total{outcome="error"} 1'),
+        made('handled_total{rpc_status_code="OK"} 1'),
+        made('handled_total{error_type="application",rpc_status_code="application"} 1'),
+        made('handled_total{error_type="timeout",rpc_status_code="timeout"} 1'),
+        made('handled_total{error_type="cancelled",rpc_status_code="cancelled"} 1'),
+        made('handled_total{error_type="closed",rpc_status_code="closed"} 1'),
+        made('handled_total{error_type="error",rpc_status_code="error"} 1'),
         made('started_total{} 6'),
+        made('duration_seconds_count{rpc_status_code="OK"} 1'),
+        made('duration_seconds_count{error_type="application",rpc_status_code="application"} 1'),
+        made('duration_seconds_sum{error_type="timeout",rpc_status_code="timeout"} 0.01'),
+        made('duration_seconds_count{error_type="timeout",rpc_status_code="timeout"} 1'),
+        made('duration_seconds_count{error_type="cancelled",rpc_status_code="cancelled"} 1'),
+        made('duration_seconds_count{error_type="closed",rpc_status_code="closed"} 1'),
+        made('duration_seconds_count{error_type="error",rpc_status_code="error"} 1'),
       ]);
     });
   });
@@ -2608,6 +2666,7 @@ test.describe('createRouterRequester', () => {
         },
       },
       {
+        callSignals: createCallSignals(),
         clock,
         limits: routerLimits,
         placement,

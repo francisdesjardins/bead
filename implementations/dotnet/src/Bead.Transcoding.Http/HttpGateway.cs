@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Pipelines;
 using System.Net;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
@@ -8,6 +9,7 @@ using Bead.Protobuf;
 using Google.Protobuf;
 using Google.Protobuf.Reflection;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -15,6 +17,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -65,6 +68,8 @@ public sealed class HttpGateway : IAsyncDisposable
     private static readonly TimeSpan StopGrace = TimeSpan.FromSeconds(1);
 
     private readonly HttpGatewayOptions _options;
+    // its options' KeepAliveTimeout, or their HeadersTimeout where none is given
+    private readonly TimeSpan _keepAliveTimeout;
     // the router limits of each exchange's client, judged as it is built
     private readonly RouterLimits _limits;
     private readonly ProxyTrust _proxyTrust;
@@ -130,11 +135,15 @@ public sealed class HttpGateway : IAsyncDisposable
         ServerBounds.AssertCount((nameof(HttpGatewayOptions.MaximumConnectionsPerAddress), applied.MaximumConnectionsPerAddress));
         ServerBounds.AssertCount((nameof(HttpGatewayOptions.MinimumBodyBytesPerSecond), applied.MinimumBodyBytesPerSecond));
         ServerBounds.AssertCountOrNone((nameof(HttpGatewayOptions.MinimumSendBytesPerSecond), applied.MinimumSendBytesPerSecond));
+
+        var headersTimeout = Clocks.AssertHeldFinite((nameof(HttpGatewayOptions.HeadersTimeout), nameof(HttpGatewayOptions.HeadersTimeout)), applied.HeadersTimeout);
+
+        _keepAliveTimeout = Clocks.AssertHeldFinite((nameof(HttpGatewayOptions.KeepAliveTimeout), nameof(HttpGatewayOptions.KeepAliveTimeout)), applied.KeepAliveTimeout ?? headersTimeout);
         _options = applied with
         {
             Hosts = applied.Hosts is { } hosts ? [.. hosts] : null,
             Origins = [.. applied.Origins ?? []],
-            HeadersTimeout = Clocks.AssertHeldFinite((nameof(HttpGatewayOptions.HeadersTimeout), nameof(HttpGatewayOptions.HeadersTimeout)), applied.HeadersTimeout),
+            HeadersTimeout = headersTimeout,
             BodyGracePeriod = Clocks.AssertHeldFinite((nameof(HttpGatewayOptions.BodyGracePeriod), nameof(HttpGatewayOptions.BodyGracePeriod)), applied.BodyGracePeriod),
             SendGracePeriod = Clocks.AssertHeldFinite((nameof(HttpGatewayOptions.SendGracePeriod), nameof(HttpGatewayOptions.SendGracePeriod)), applied.SendGracePeriod),
         };
@@ -479,15 +488,15 @@ public sealed class HttpGateway : IAsyncDisposable
     {
         var request = context.Request;
 
-        // 1. what HTTP refuses of its own, unmarked (spec 15.12): a field or a target past visible
-        // ASCII, which Kestrel takes, a Content-Length beside a Transfer-Encoding, or a
-        // Transfer-Encoding that lists a coding before its chunked or anything after its first, or
-        // that an HTTP/1.0 request carries, its connection closed behind it over HTTP/1.x, and a
-        // connection-specific field over HTTP/2, which Kestrel hands on, and an HTTP/2 request that
-        // names no host, with neither :authority nor host or an empty one, and a Host that is no
-        // authority, brackets that hold no IPv6 address among them, which Kestrel hands on too,
-        // whatever its hosts, * among them; over HTTP/2 its stream reset
-        if (!HasVisibleFields(request)
+        // 1. what HTTP refuses of its own, unmarked (spec 15.12): a field Bead does not take or a
+        // target past visible ASCII, which Kestrel takes, a Content-Length beside a
+        // Transfer-Encoding, or a Transfer-Encoding that lists a coding before its chunked or anything
+        // after its first, or that an HTTP/1.0 request carries, its connection closed behind it over
+        // HTTP/1.x, and a connection-specific field over HTTP/2, which Kestrel hands on, and an HTTP/2
+        // request that names no host, with neither :authority nor host or an empty one, and a Host
+        // that is no authority, brackets that hold no IPv6 address among them, which Kestrel hands on
+        // too, whatever its hosts, * among them; over HTTP/2 its stream reset
+        if (!HasTakenFields(request)
             || !IsVisibleTarget(context)
             || !IsTakenTarget(context)
             || IsLengthBesideTransferEncoding(request)
@@ -997,6 +1006,13 @@ public sealed class HttpGateway : IAsyncDisposable
         }
 
         var headAt = _clock.GetTimestamp();
+        if (context.Request.ContentLength == 0)
+        {
+            // ! a request that declares no body is sent no 100 (spec 15.12). Kestrel sends
+            // one as an HTTP/2 read waits on an open stream while its fields hold Expect
+            context.Request.Headers.Remove("Expect");
+        }
+
         var reader = context.Request.BodyReader;
         long charged = 0;
         var isTooSlow = false;
@@ -1021,7 +1037,19 @@ public sealed class HttpGateway : IAsyncDisposable
                         System.Threading.Timeout.InfiniteTimeSpan);
                 }
 
-                var result = await coming;
+                ReadResult result;
+
+                try
+                {
+                    result = await coming;
+                }
+                catch (InvalidOperationException) when (IsTrailerKestrels(context.Request, reader))
+                {
+                    // ! an application's own Kestrel, which decodes a trailer as its options say, throws
+                    // here on one it cannot, by default an octet that is no UTF-8: the request's fault
+                    return new Refused(StatusCodes.Status400BadRequest, "", "") { IsHttp = true };
+                }
+
                 var pieces = result.Buffer;
 
                 if (result.IsCanceled)
@@ -2006,18 +2034,28 @@ public sealed class HttpGateway : IAsyncDisposable
         return context.Features.Get<IHttpMaxRequestBodySizeFeature>()?.IsReadOnly == true;
     }
 
+    // whether a read that fails may fail by the request's trailer: a chunked body's, through Kestrel's
+    // own reader
+    // ! a middleware's stream in the body's place is read through another, and throws the same type for
+    // the application's own faults, a synchronous read say: those are told, and answered 500. So is a
+    // trailer Kestrel cannot decode under such a stream: the type is all that is read of a failure
+    private static bool IsTrailerKestrels(HttpRequest request, PipeReader reader)
+    {
+        return request.Headers.TransferEncoding.Count > 0 && reader.GetType().Assembly == typeof(KestrelServerOptions).Assembly;
+    }
+
     private static bool HasBody(HttpRequest request)
     {
         return request.ContentLength is > 0 || request.Headers.ContainsKey(HeaderNames.TransferEncoding);
     }
 
-    private static bool HasVisibleFields(HttpRequest request)
+    private static bool HasTakenFields(HttpRequest request)
     {
         return request.Headers.All((field) =>
         {
             return field.Value.All((value) =>
             {
-                return HostsAndOrigins.IsVisibleField(value ?? "");
+                return HostsAndOrigins.IsTakenField(field.Key, value ?? "");
             });
         });
     }
@@ -2057,10 +2095,11 @@ public sealed class HttpGateway : IAsyncDisposable
 
     // a request's target as it came (3.6): an absolute-form target's path and query, its authority
     // aside (spec 15.12)
-    // ! never Request.Path, which decodes it, but where Kestrel gives no RawTarget
+    // ! never Request.Path, which decodes it, but where the server gives no RawTarget: ASP.NET Core's
+    // test server gives an empty one
     private static string RawTargetOf(HttpContext context)
     {
-        var raw = context.Features.Get<IHttpRequestFeature>()?.RawTarget ?? (context.Request.Path + context.Request.QueryString).ToString();
+        var raw = context.Features.Get<IHttpRequestFeature>()?.RawTarget is { Length: > 0 } target ? target : (context.Request.Path + context.Request.QueryString).ToString();
 
         return HostsAndOrigins.TargetRestOf(raw);
     }
@@ -2102,12 +2141,27 @@ public sealed class HttpGateway : IAsyncDisposable
             BodyBytesBudget = HttpPolicy.Taken(nameof(HttpGatewayOptions.BodyBytesBudget), (options.BodyBytesBudget, options.IsGiven(HttpPolicyMembers.BodyBytesBudget), policy.BodyBytesBudget)),
             MaximumBodyBytes = HttpPolicy.Taken(nameof(HttpGatewayOptions.MaximumBodyBytes), (options.MaximumBodyBytes, options.IsGiven(HttpPolicyMembers.MaximumBodyBytes), policy.MaximumBodyBytes)),
             HeadersTimeout = HttpPolicy.Taken(nameof(HttpGatewayOptions.HeadersTimeout), (options.HeadersTimeout, options.IsGiven(HttpPolicyMembers.HeadersTimeout), policy.HeadersTimeout)),
+            KeepAliveTimeout = HttpPolicy.Taken(nameof(HttpGatewayOptions.KeepAliveTimeout), (options.KeepAliveTimeout, policy.KeepAliveTimeout)),
             MinimumBodyBytesPerSecond = HttpPolicy.Taken(nameof(HttpGatewayOptions.MinimumBodyBytesPerSecond), (options.MinimumBodyBytesPerSecond, options.IsGiven(HttpPolicyMembers.MinimumBodyBytesPerSecond), policy.MinimumBodyBytesPerSecond)),
             BodyGracePeriod = HttpPolicy.Taken(nameof(HttpGatewayOptions.BodyGracePeriod), (options.BodyGracePeriod, options.IsGiven(HttpPolicyMembers.BodyGracePeriod), policy.BodyGracePeriod)),
             MinimumSendBytesPerSecond = HttpPolicy.Taken(nameof(HttpGatewayOptions.MinimumSendBytesPerSecond), (options.MinimumSendBytesPerSecond, options.IsGiven(HttpPolicyMembers.MinimumSendBytesPerSecond), policy.MinimumSendBytesPerSecond)),
             SendGracePeriod = HttpPolicy.Taken(nameof(HttpGatewayOptions.SendGracePeriod), (options.SendGracePeriod, options.IsGiven(HttpPolicyMembers.SendGracePeriod), policy.SendGracePeriod)),
             MaximumConnections = HttpPolicy.Taken(nameof(HttpGatewayOptions.MaximumConnections), (options.MaximumConnections, options.IsGiven(HttpPolicyMembers.MaximumConnections), policy.MaximumConnections)),
             MaximumConnectionsPerAddress = HttpPolicy.Taken(nameof(HttpGatewayOptions.MaximumConnectionsPerAddress), (options.MaximumConnectionsPerAddress, options.IsGiven(HttpPolicyMembers.MaximumConnectionsPerAddress), policy.MaximumConnectionsPerAddress)),
+        };
+    }
+
+    // hands Kestrel a socket of its own listener once its first head begins (spec 15.12)
+    private ConnectionDelegate AwaitingHead(ConnectionDelegate next)
+    {
+        return async (connection) =>
+        {
+#pragma warning disable RS0030 // the platform's clock, as Kestrel's own limits run on it
+            if (await FirstHead.HasBegun(connection, (TimeProvider.System, _options.HeadersTimeout)))
+#pragma warning restore RS0030
+            {
+                await next(connection);
+            }
         };
     }
 
@@ -2130,6 +2184,7 @@ public sealed class HttpGateway : IAsyncDisposable
             builder.WebHost.ConfigureKestrel((kestrel) =>
             {
                 kestrel.AddServerHeader = false;
+                kestrel.RequestHeaderEncodingSelector = RequestFields.EncodingOf;
 
                 // * an origin server MUST take an absolute-form target's authority over its Host (RFC 9112 §3.2.2)
                 kestrel.AllowHostHeaderOverride = true;
@@ -2140,13 +2195,15 @@ public sealed class HttpGateway : IAsyncDisposable
                 kestrel.Limits.MinResponseDataRate = null;
                 kestrel.Limits.RequestHeadersTimeout = _options.HeadersTimeout;
 
-                // * a socket with no answer under way reads a head whole within it, or is closed
-                // without a word (spec 15.12)
-                kestrel.Limits.KeepAliveTimeout = _options.HeadersTimeout;
+                // * a socket kept past an answer is closed without a word (spec 15.12)
+                kestrel.Limits.KeepAliveTimeout = _keepAliveTimeout;
 
                 foreach (var address in listening.Addresses)
                 {
-                    kestrel.Listen(address, listening.Port);
+                    kestrel.Listen(address, listening.Port, (listen) =>
+                    {
+                        listen.Use(AwaitingHead);
+                    });
                 }
             });
             application = builder.Build();
@@ -2331,6 +2388,13 @@ public static class HttpGatewayEndpoints
     /// Maps <paramref name="gateway"/> as the endpoint that answers what no other endpoint of the
     /// application answers: its routes, its document, and its 404 to any other path.
     /// </summary>
+    /// <remarks>
+    /// The application's Kestrel decodes the fields of a request before the gateway judges them, and
+    /// by default refuses 400 one that holds an octet that is no UTF-8. An application that gives
+    /// Kestrel a <c>RequestHeaderEncodingSelector</c> answers <see langword="null"/> for
+    /// <c>Content-Length</c>: under an encoding given for it, Kestrel takes a control character beside
+    /// the digits, or cuts the connection past twenty of them.
+    /// </remarks>
     public static IEndpointConventionBuilder MapBeadGateway(this IEndpointRouteBuilder endpoints, HttpGateway gateway)
     {
         ArgumentNullException.ThrowIfNull(endpoints);

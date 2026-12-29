@@ -20,6 +20,8 @@ import {
   DATA_CHANGED_EVENT,
   DELETED_EVENT,
   FILTERED_DATA_OF,
+  HAS_AUTHENTICATED,
+  IS_ACTIVITY_HEARD,
   LAST_ACTIVITY_CHANGED_EVENT,
   REPORT_TO,
   SESSION_INACTIVITY_TIMEOUT_CHANGED_EVENT,
@@ -164,6 +166,19 @@ export const createSessionManager = <Data>(
     report?.(reason);
   });
   const timers = createTimers(timing);
+  // whether a connection authenticated, given by its server; none with no server
+  let hasAuthenticated:
+    | ((connectionHandle: TransportServerConnectionHandle) => boolean)
+    | undefined;
+
+  // ! a connection that authenticated has its token's session, ended or not, and none beside it
+  const assertNotAuthenticated = (connectionHandle: TransportServerConnectionHandle): void => {
+    if (hasAuthenticated?.(connectionHandle) === true) {
+      throw new ProgrammerError(
+        'the connection authenticated by an access token keeps the session that token gave it: endSession ends it'
+      );
+    }
+  };
   const tell = createTell<SessionManagerEventMap<Data>, TransportServerConnectionHandle>(
     emitter,
     (error, connectionHandle) => {
@@ -173,7 +188,33 @@ export const createSessionManager = <Data>(
     }
   );
 
-  // an event's copies are made only when someone will receive them: activity comes with every message
+  // what its server does of an event as it happens, ahead of every listener
+  let react:
+    | ((event: SESSION_MANAGER_EVENTS, connectionHandle: TransportServerConnectionHandle) => void)
+    | undefined;
+  // * the events still to tell, each to every listener before the next: one a listener makes happen
+  // is told behind the one under way (spec 9.0)
+  const untold: (() => void)[] = [];
+  let isTelling = false;
+
+  const tellInOrder = (): void => {
+    if (isTelling) {
+      return;
+    }
+
+    isTelling = true;
+
+    try {
+      for (let next = untold.shift(); next !== undefined; next = untold.shift()) {
+        next();
+      }
+    } finally {
+      isTelling = false;
+    }
+  };
+
+  // an event's copies are made only when someone may receive them: activity comes with every message.
+  // One that waits behind another may be heard by a listener added before it is told
   const tellIfHeard = <K extends SESSION_MANAGER_EVENTS>(
     event: K,
     {
@@ -184,9 +225,16 @@ export const createSessionManager = <Data>(
       params: () => SessionManagerEventMap<Data>[K];
     }
   ): void => {
-    if (emitter.listenerCount(event) > 0) {
-      tell(event, params(), { connectionHandle });
+    if (isTelling || untold.length > 0 || emitter.listenerCount(event) > 0) {
+      const told = params();
+
+      untold.push(() => {
+        tell(event, told, { connectionHandle });
+      });
     }
+
+    react?.(event, connectionHandle);
+    tellInOrder();
   };
 
   const storedOf = (
@@ -337,6 +385,8 @@ export const createSessionManager = <Data>(
       const session = storedOf(connectionHandle);
 
       if (session === undefined) {
+        assertNotAuthenticated(connectionHandle);
+
         return false;
       }
 
@@ -423,6 +473,9 @@ export const createSessionManager = <Data>(
       }
 
       const { connectionHandle } = session;
+
+      assertNotAuthenticated(connectionHandle);
+
       const storedSession = storedOf(connectionHandle);
       const isNew = session.sessionToken === undefined;
 
@@ -644,16 +697,32 @@ export const createSessionManager = <Data>(
         return undefined;
       }
 
-      const copy = filteredData.get(session) ?? { data: structuredClone(session.data) };
+      // * the data as it is now: an update puts another in its place
+      const { data } = session;
 
-      filteredData.set(session, copy);
+      return () => {
+        const isCurrent = session.data === data;
+        const kept = isCurrent ? filteredData.get(session) : undefined;
+        const copy = kept ?? { data: structuredClone(data) };
 
-      return copy.data;
+        if (isCurrent) {
+          filteredData.set(session, copy);
+        }
+
+        return copy.data;
+      };
+    },
+    [IS_ACTIVITY_HEARD]: () => {
+      return emitter.listenerCount(LAST_ACTIVITY_CHANGED_EVENT) > 0;
     },
     // ! a function the server calls, never a value it sets: a wrapper made by a spread copies the
     // function, which reaches this manager's own state
-    [REPORT_TO]: (given) => {
+    [HAS_AUTHENTICATED]: (given) => {
+      hasAuthenticated = given;
+    },
+    [REPORT_TO]: (given, reacting) => {
       report = given;
+      react = reacting;
     },
     [Symbol.dispose]: () => {
       isDisposed = true;

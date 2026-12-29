@@ -12,12 +12,18 @@ use crate::generated::services::{
     InteropResolvers, InteropServer, InteropServerOptions,
 };
 
+fn closed() -> AdmissionHook {
+    AdmissionHook {
+        admits: Arc::new(|_request| false),
+        detail: None,
+    }
+}
+
 fn unoffered() -> InteropServer {
     InteropServer::new(&InteropServerOptions::new(InteropAdmissions {
-        nobody: AdmissionHook {
-            admits: Arc::new(|_request| false),
-            detail: None,
-        },
+        known: closed(),
+        nobody: closed(),
+        writer: closed(),
     }))
     .expect("the service")
 }
@@ -46,6 +52,8 @@ fn resolvers() -> InteropResolvers {
         end_session: echo(),
         end_sessions_of: echo(),
         checked: echo(),
+        guarded: echo(),
+        barred: echo(),
     }
 }
 
@@ -98,7 +106,7 @@ fn refuses_a_set_that_holds_a_procedure_registered_already_those_before_it_in_th
     let left = service.procedures_without_resolver();
 
     assert_eq!(refused.message(), "slow is already a registered resolver");
-    assert_eq!(left.len(), 15);
+    assert_eq!(left.len(), 17);
     assert!(
         !left
             .iter()

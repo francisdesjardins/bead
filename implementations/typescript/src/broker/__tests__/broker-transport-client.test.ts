@@ -237,6 +237,29 @@ const stopsHeldOf = (adapter: IBrokerAdapter) => {
 // definition
 
 test.describe('createBrokerTransportClient', () => {
+  test('says whether it is open, through its connect, its reconnection and its close', async () => {
+    const broker = createMemoryBroker();
+    const serving = createBrokerParticipant({ adapter: broker.adapter({ id: 'serving' }) });
+    const asking = createBrokerParticipant({ adapter: broker.adapter({ id: 'asking' }) });
+    await using server = serving.server({ names: ['interop'] });
+    await using client = asking.client();
+    await server.start();
+    const reconnecting: boolean[] = [];
+    client.on('reconnect', () => {
+      reconnecting.push(client.isOpen());
+    });
+
+    expect(client.isOpen()).toBe(false);
+    await client.connect({ server: 'interop' });
+    expect(client.isOpen()).toBe(true);
+    await client.reconnect();
+    expect(client.isOpen()).toBe(true);
+    expect(reconnecting).toEqual([false]);
+    await client.disconnect();
+    expect(client.isOpen()).toBe(false);
+    await Promise.all([asking.stop(), serving.stop()]);
+  });
+
   test('reconnects through the name it serves, a pair drawn anew', async () => {
     const broker = createMemoryBroker();
     const one = createBrokerParticipant({ adapter: broker.adapter({ id: 'one' }) });

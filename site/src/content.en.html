@@ -77,9 +77,9 @@
     Once <code>beadc</code> has <a href="#implantations-beadc">generated</a> a service's server and
     client, what is left to write is the resolvers, the admissions, the calls and a
     <code>main</code>. The code below is adapted from
-    <a href="{{tree path="examples/hello"}}"><code>examples/hello</code></a>. It joins the server and
-    the client to their transports by hand, where the example uses the wiring <code>beadc</code>
-    writes.
+    <a href="{{tree path="examples/hello"}}"><code>examples/hello</code></a>. There, the wiring
+    <code>beadc</code> writes joins the parts. Here they are joined by hand, and <code>server</code>
+    is a Bead server that listens on <code>port</code>.
   </p>
   {{code of="hello"}}
   <p class="space">The questions a team asks before it adopts Bead, each answered below:</p>
@@ -266,12 +266,13 @@
       <code>update_mask</code> from that body's keys when it sets none, as AIP-134 has it.
     </p>
     <p>
-      <code>beadc</code> writes the route table of each side. It also writes one OpenAPI 3.1.1
-      document: of the procedures an output's <code>gateway</code> selects, or of the whole
-      blueprint by default. One blueprint gives the same bytes, whatever writes it. The gateway
-      serves it at
-      <code>/openapi.json</code>, with an <code>etag</code>. A payload's rules are written there in
-      JSON Schema 2020-12's words. The detail is in the companion's §3, §4 and §11.
+      <code>beadc</code> writes the route table of each side. For an output with a
+      <code>gateway</code>, it also writes the OpenAPI 3.1.1 document of the procedures that
+      <code>gateway</code> selects, by default every one a client calls. The gateway serves that
+      document at <code>/openapi.json</code>, with an <code>etag</code>. <code>beadc</code> can also
+      write the whole contract's document to a file. The same blueprint, selection and settings give
+      the same bytes in every language. A document states a payload's rules in JSON Schema 2020-12's
+      words. The detail is in the companion's §3, §4 and §11.
     </p>
   </details>
   <h3 id="transcodage-json">A message's JSON</h3>
@@ -323,11 +324,11 @@
     <summary>Its gates and its bounds</summary>
     <p>
       The gateway judges a request by the HTTP transport's gates, in the same order. After the
-      origin's gate, it adds one of Fetch Metadata: a request with no <code>origin</code> whose
+      origin's gate, it adds one of Fetch Metadata. A request with no <code>origin</code> whose
       <code>sec-fetch-site</code> is <code>same-site</code> or <code>cross-site</code> is refused
-      403, unless it is a <code>GET</code> navigation, made by neither <code>object</code> nor
-      <code>embed</code>, to <code>/openapi.json</code> or to a procedure marked
-      <code>NO_SIDE_EFFECTS</code>. A call waits 5 s for its answer by
+      403. A <code>GET</code> navigation still passes this gate when it goes to
+      <code>/openapi.json</code> or to a procedure marked <code>NO_SIDE_EFFECTS</code>, unless an
+      <code>object</code> or an <code>embed</code> makes it. A call waits 5 s for its answer by
       default, then receives 504, and no field of the request changes that timeout. A request
       abandoned closes its connection, and the server cancels its calls.
     </p>
@@ -466,15 +467,17 @@
       <li><strong>The units</strong>: {{fact of="units"}} for the specification,
         {{fact of="unitsDebugging"}} for debugging and {{fact of="unitsTranscoding"}} for
         transcoding, each held by the sha256 fingerprint of its text.</li>
-      <li><strong>The vectors</strong>: {{fact of="vectors"}}, in {{fact of="vectorGroups"}}
-        groups. They hold the bytes of headers, envelopes and failures, and what a reader refuses
-        of them; a failure's detail as each side escapes it into its error's message; the path a
-        transport writes of a <code>pathname</code>, and each <code>pathname</code> it refuses;
-        the host a client connects to, as it reads it, and each host or port it refuses; a
-        JWT's verdicts and the credentials refused; a broker's parcels; the MQTT 5 PUBLISH and the
-        AMQP 1.0 message that carry a parcel, counted to the byte; an MQTT 5 CONNECT's flags and
-        properties; the first byte of each MQTT 5 packet a client reads or refuses; and the Reason
-        Codes each MQTT 5 acknowledgement names.</li>
+      <li><strong>The vectors</strong>: {{fact of="vectors"}}, in {{fact of="vectorGroups"}} groups.
+        They hold the bytes of headers, envelopes and failures, what a reader refuses of them, and a
+        failure's detail as each side escapes it into its error's message. For addresses, there are
+        the path a transport writes of a <code>pathname</code>, the request target a broker's URL
+        writes over WebSocket, the host a client connects to and the subprotocols it offers, with the
+        pathnames, hosts, ports and subprotocols refused. For credentials, there are a JWT's
+        verdicts, the credentials refused, and what authenticates a connection: the request, the
+        token's claims and the answer. For brokers, there are the parcels, and the MQTT 5 PUBLISH and
+        the AMQP 1.0 message that carry one, counted to the byte. The rest is MQTT 5's own: a
+        CONNECT's flags and properties, the first byte of each packet a client reads or refuses, the
+        malformed packets it refuses, and the Reason Codes each acknowledgement names.</li>
       <li><strong>The conversations</strong>: {{fact of="conversations"}}, each a script between
         clients and the interop server, relays included.</li>
       <li><strong>The transports' cases</strong>: {{fact of="transportCases"}}, each at a
@@ -483,8 +486,8 @@
         and what each makes of {{fact of="durationInputs"}} inputs.</li>
       <li><strong>The limits</strong>: {{fact of="limits"}} cases of the {{fact of="limitRanges"}}
         byte bounds and counts a router is built with: each one's range, the order a router checks
-        them in, the rules that hold them together, the message bound of a WebSocket side, and the
-        limits an HTTP side sets.</li>
+        them in, the rules that hold them together, the message bound of a WebSocket side, the limits
+        an HTTP side sets, and those the HTTP gateway refuses as it is built.</li>
       <li><strong>The payloads</strong>: {{fact of="payloads"}} payloads read and
         {{fact of="values"}} values written, in <code>raw</code>, <code>text</code>,
         <code>json</code> and <code>proto</code>.</li>
@@ -494,8 +497,9 @@
         readings, {{fact of="writings"}} writings, {{fact of="bindings"}} bindings,
         {{fact of="transcodingFailures"}} failures, {{fact of="events"}} event streams and
         {{fact of="exchanges"}} exchanges.</li>
-      <li><strong>The identities</strong>: {{fact of="identityNames"}} procedure names, each taken
-        or refused by its reason.</li>
+      <li><strong>The identities</strong>: {{fact of="identityNames"}} procedure names, with ids,
+        revisions and procedure kinds, each taken or refused by its reason, and pairs of names, read
+        as one name or as two.</li>
       <li><strong>The clocks</strong>: {{fact of="clocks"}} cases of what every side's test clock
         does as a test advances it.</li>
       <li><strong>Debugging</strong>: {{fact of="debugFilters"}} debug filters, each with what it
@@ -666,12 +670,15 @@
 
   <h3 id="debogage-durees">Metrics</h3>
   <p>
-    A metrics registry, <code>createMetricsRegistry()</code>, is given to a router. The router
-    counts at its gates, by service and by procedure: the calls that start and those that end, by
-    outcome, on the client's side and on the server's. Its durations follow OpenTelemetry's
-    conventions for RPC, under names that begin with <code>bead_</code>, and go into gRPC A66's
-    buckets, from 0 to 100 s. Its counts of the calls that start follow A66 too, and those of the
-    calls that end take go-grpc-middleware's shape. <code>exposition()</code> writes the registry in
+    A metrics registry, <code>createMetricsRegistry()</code>, is given to a router. The router counts
+    at its gates the calls that start and those that end, by status, on the client's side and on the
+    server's. It also counts the notifications sent and heard, and the subscriptions that end other
+    than by their client's cancel. One label, <code>rpc_method</code>, names the procedure by its
+    service's id and its name: <code>1/echo</code>. Its durations are OpenTelemetry's two RPC
+    metrics under their own names and attributes, in the buckets its conventions recommend, from
+    100 µs to 60 s. Its other counts have names that begin with <code>bead_</code>. The calls that
+    start follow gRPC's A66, and those that end take go-grpc-middleware's shape.
+    <code>exposition()</code> writes the registry in
     Prometheus's text format. The application serves it at <code>/metrics</code>: Bead opens no
     port.
   </p>
@@ -679,7 +686,7 @@
   <details class="more" id="debogage-durci">
     <summary>An excerpt of an exposition, and what the filter and the metrics guarantee</summary>
     <p>
-      Nine calls to <code>echo</code>, answered from 0 µs to 100 s plus 1 µs, as
+      Eight calls to <code>echo</code>, answered from 0 µs to 60 s plus 1 µs, as
       <code>spec/metrics.json</code> pins them byte for byte.
     </p>
     {{exposition}}
@@ -688,10 +695,10 @@
         does not exist is refused as its listener is made. A filter given as a function is asked
         again at each event: if what it gives no longer holds, the last filter that held stays, and
         nothing reports it.</li>
-      <li>Each series exists at 0 as soon as its procedure is declared, so an alert reads it from its
-        start.</li>
-      <li>No label is a connection, a session, a callId or a credential: a peer does not grow the
-        registry.</li>
+      <li>Counters and result histograms are written from 0. Each other histogram appears when
+        its outcome first counts.</li>
+      <li>A peer can make a histogram appear by ending a call in a way the registry has yet to
+        count. The contract and the companion bound the label values.</li>
       <li>What is under way never reads below 0, and a <code>_sum</code> is written exactly.</li>
     </ul>
   </details>
@@ -765,8 +772,8 @@
   </p>
   <ul>
     <li>
-      <strong><code>OPAQUE</code></strong>: the token the server drew when a procedure opened the
-      session. It plays the part of a session cookie, tied to its connection.
+      <strong><code>OPAQUE</code></strong>: the token the server drew when the connection's session
+      opened. It plays the part of a session cookie, tied to its connection.
     </li>
     <li>
       <strong><code>JWT</code></strong>: a signed access token, which each server verifies itself,
@@ -777,7 +784,11 @@
       application's verifier draws the session from it.
     </li>
   </ul>
-  <p><a href="#sessions">Sessions</a> says how each is verified and how it ends.</p>
+  <p>
+    A connection's session opens by a request, a login procedure for instance, or by an access token
+    with which the client authenticates its connection. <a href="#sessions">Sessions</a> says how
+    each credential is verified and how it ends.
+  </p>
 
   <h3 id="securite-hotes">Origins and hosts</h3>
   <p>
@@ -852,9 +863,12 @@
   <details class="more" id="securite-appel">
     <summary>How a call presents its credential</summary>
     <p>
-      Each call carries its own, so two calls of one connection can speak for two people. A client
-      refuses to send a bearer credential in clear to a host it judges, by its name, to be off its
-      machine. <a href="#sessions-client">The client's credential</a> details the default, its withdrawal and the TLS rule.
+      A call can carry its own, so two calls of one connection can speak for two people. A call that
+      carries none runs in its connection's session, if there is one. A client that authenticates its
+      connection presents that session by itself, on each call that gives no credential of its own.
+      A client refuses to send a bearer credential in clear to a host it judges, by its name, to be
+      off its machine. <a href="#sessions-client">The client's credential</a> details the default, its
+      withdrawal and the TLS rule.
     </p>
   </details>
   <details class="more" id="securite-relais">
@@ -910,7 +924,7 @@
     <p>
       Each server also tells each call its router refuses at the credential or at the admission: the
       stage, the code, the reason in a word, the scheme, what was called, the connection, and the
-      address and port of the request. Where a JWT is refused for <code>exp</code> or <code>kid</code>, that reason tells the
+      address and port of the request. A hook that refused is named. Where a JWT is refused for <code>exp</code> or <code>kid</code>, that reason tells the
       operator whether a clock drifted or a key rotated (§13.12). The event never carries the
       credential or its claims: OWASP's ASVS 5.0 has an authentication or authorization failure
       logged without its secrets.
@@ -921,10 +935,9 @@
     <summary>What a peer holds of a server</summary>
     <p>
       A peer that holds on to a server costs it memory, sockets and time. Each side therefore bounds
-      what a peer holds of it. A call past the calls at once is refused, as an HTTP/2 endpoint
-      refuses a stream past those it lets its peer open. Their number, 64, is Bead's own. The
-      slowest pace a client may read at is Kestrel's: 240 bytes a second, after a grace of 5 s.
-      Each bound can be set.
+      what a peer holds of it. By default, at most 64 of a peer's calls wait for their answer at once
+      on a connection, and one more is refused. A client must read at 240 bytes a second at least,
+      after a grace of 5 s; that pace and that grace are Kestrel's defaults. Each bound can be set.
     </p>
     <div class="table-wrap" tabindex="0">
       <table>
@@ -959,7 +972,12 @@
           <tr>
             <td><code>headersTimeout</code></td>
             <td class="code-num">30 s</td>
-            <td>The time a request's head has to come, and an idle socket stays</td>
+            <td>The time a request's head has to come</td>
+          </tr>
+          <tr>
+            <td><code>keepAliveTimeout</code></td>
+            <td class="code-num">30 s</td>
+            <td>The time an idle HTTP socket stays past its last answer; <code>headersTimeout</code> when not given</td>
           </tr>
           <tr>
             <td><code>minimumBodyBytesPerSecond</code></td>
@@ -1226,7 +1244,7 @@
   </p>
   <ul class="fates" aria-label="A failure's fate">
     <li><span class="fate fate-answered">answered</span>sent to the peer, on the request's callId</li>
-    <li><span class="fate fate-reported">reported</span>raised locally, never sent</li>
+    <li><span class="fate fate-reported">reported</span>told to the application of the side that raises it</li>
     <li><span class="fate fate-rejected">rejected</span>the call fails before it goes</li>
     <li><span class="fate fate-ended">ended</span>the requester ends its call with it, on an answer it cannot take</li>
     <li>
@@ -1412,10 +1430,18 @@
     call without a credential runs in its connection's session, if there is one.
   </p>
   <p>
+    A client can authenticate its connection with an access token from its identity provider. The
+    server hands it to the application's verifier. If the token holds, the server opens the
+    connection's session and tells the client how long it lasts. The client renews the session
+    before it ends, on the same connection (§13.13, §13.14).
+  </p>
+  <p>
     The server announces the connection's session in the CREDENTIAL block of a RESULT or a FAILURE,
-    and only when it changes: OPAQUE and its token when it opens, NONE when it ends. The client
-    presents it only on the call that asks for it. When a session ends and the connection stays,
-    each subscription it bounded receives <code>SESSION_REQUIRED</code>.
+    when it changes and in the answer to each authentication it accepts. OPAQUE carries its token,
+    and NONE tells its end. A client that authenticates its connection presents that session on
+    every call, except one that gives its own credential, or none. Any other client presents it only
+    on a call that asks for it. When a session ends and the connection stays, each subscription it
+    bounded receives <code>SESSION_REQUIRED</code>.
   </p>
   <figure class="figure">
     <figcaption>A session on a connection</figcaption>
@@ -1492,7 +1518,8 @@
     takes, as a 401 names them in <code>WWW-Authenticate</code>. A credential that does not hold
     receives <code>SESSION_REQUIRED</code> (32), whatever the procedure wants, as an invalid bearer
     token receives a 401. A verifier that fails gives <code>PROCEDURE_FAILED</code>. Last, the
-    admission decides on the call's session, which the resolver then receives.
+    admission decides on the call's session, which the resolver then receives. An admission may hold
+    several rules, asked in the order written: the first that refuses answers.
   </p>
   <p>
     A procedure does not receive its call's bearer credential. The token goes only to the verifier
@@ -1506,8 +1533,8 @@
     8725 recommends. Its <code>typ</code> is <code>at+jwt</code>, or <code>application/at+jwt</code>, which rules out an identity token
     from the same issuer. Its key is one of those the application gives, each with its issuer and a
     single algorithm, ES256 or HS256. Its <code>iss</code> must be that key's issuer, its
-    <code>exp</code> must hold with 60 s of leeway, and its <code>aud</code> must name the peer's
-    audience. A token never chooses its own key: <code>jwk</code>, <code>jku</code>,
+    <code>exp</code> must hold with 60 s of leeway, and its <code>aud</code> must name one of the
+    peer's audiences. A token never chooses its own key: <code>jwk</code>, <code>jku</code>,
     <code>x5u</code> and <code>x5c</code> are never read. Its session is named by its issuer and its
     <code>sid</code>, or else its <code>sub</code>.
   </p>
@@ -1537,11 +1564,17 @@
   <h3 id="sessions-client">The client's credential</h3>
   <p>
     A client presents a default credential, given in its options, or a credential of a call's own.
-    A call can also present none. ELSEWHERE leaves the credential to the transport: the
-    <code>Authorization</code> field of each <code>POST</code> over HTTP, that of the handshake of
-    a WebSocket client outside a browser, the parcel that carries a request over a broker, or what
-    an in-memory client hands with each request. Over WebSocket, the TypeScript client writes the
-    <code>Authorization</code> field through <code>ws</code> alone.
+    A call can also present none. In place of a default, a client can be given a function that
+    returns its access token. Each call then presents its connection's session, unless it gives its
+    own credential or asks for none. On each connection, the first of these calls starts the
+    authentication and waits for its answer.
+  </p>
+  <p>
+    ELSEWHERE leaves the credential to the transport: the <code>Authorization</code> field of each
+    <code>POST</code> over HTTP, that of the handshake of a WebSocket client outside a browser, the
+    parcel that carries a request over a broker, or what an in-memory client hands with each request.
+    Over WebSocket, the TypeScript client writes the <code>Authorization</code> field through
+    <code>ws</code> alone.
   </p>
   <p>
     When a call that presented the default receives <code>SESSION_REQUIRED</code>, the client
@@ -1809,7 +1842,13 @@
     The global <code>WebSocket</code>, a page's or Node's, sends none, and the
     server's pings stand for it. A client over its platform's <code>WebSocket</code>, in a page or by default in Node, keeps to
     that platform's limits on messages and frames.
-    Where Bead applies its own limits, a message past <code>maximumMessageBytes</code> closes the connection with code 1009 (RFC 6455), one past <code>maximumMessageFrames</code> with 1008, and a frame RFC 6455 forbids with 1002. Where its platform shows it a frame's head, a side judges the frame then, before its payload comes. The TypeScript client over <code>ws</code> departs from this on two points: it judges a frame past <code>maximumMessageFrames</code> only once its payload came, and it closes with 1009, not 1002, on a 64-bit length whose top bit is set.
+    Where Bead applies its own limits, a message past <code>maximumMessageBytes</code> closes the
+    connection with code 1009 (RFC 6455), one past <code>maximumMessageFrames</code> with 1008, and a
+    frame whose head breaks a rule of the RFC that Bead applies closes it with 1002. Where its
+    platform shows it a frame's head, a side judges the frame then, before its payload comes. The
+    TypeScript client over <code>ws</code> leaves that judgement to <code>ws</code>, which differs on
+    two edge cases, <a href="{{blob path="docs/support.md"}}#differences">listed in the support
+    matrix</a>.
   </p>
   <p>
     A <code>POST</code> with no body connects. The server answers 201 with a 16-byte token in the
@@ -1834,7 +1873,7 @@
   </p>
   <h3 id="http-ecoute">What the server sends of its own</h3>
   <p>
-    A notification, a command or a relayed request has no exchange to go to. They wait, numbered,
+    Notifications, commands and relayed requests have no exchange to go to. They wait, numbered,
     in the connection's outbox. The client listens with a <code>GET /bead</code> the server holds
     until something arrives, 30 s at most by default. The server then brings back a batch, each envelope preceded
     by its length on 4 bytes. The next listen acknowledges what was heard by its
@@ -1860,10 +1899,13 @@
     <summary>A request's timeouts, and WebSocket's handshake</summary>
     <p>
       A request's head must come whole within 30 s, <code>headersTimeout</code>. Otherwise the HTTP
-      server answers 408, unmarked, before the transport reads anything. A socket or an HTTP/2 session with
-      nothing under way, or a TLS handshake, closes past the same 30 s. A body must come at 240 bytes a second at least, past a grace of 5 s, or it
+      server answers 408, unmarked, before the transport reads anything. A TLS
+      handshake, or a socket that sends nothing once open, closes past the same 30 s. A socket past its
+      answer, or an HTTP/2 session with nothing under way, closes past <code>keepAliveTimeout</code>, which
+      is <code>headersTimeout</code> until you give it. A body must come at 240 bytes a second at least, past a grace of 5 s, or it
       receives 408 <code>too-slow</code>. A field that holds a control character other than a tab,
-      or a byte past ASCII, is refused before anything else, 400 unmarked over HTTP/1.1 (§15.12).
+      or a byte past ASCII where the server reads that field, is refused before anything else, 400
+      unmarked over HTTP/1.1 (§15.12).
     </p>
     <p>
       WebSocket's handshake is an HTTP request. The WebSocket server judges it by its own
@@ -1871,7 +1913,8 @@
       as an HTTP server does. A handshake without
       <code>Origin</code>, a client's outside a browser, carries its <code>Authorization</code>
       beside each envelope of its connection. A page's carries none, since its browser adds its
-      user's own authentication to it, as it adds cookies. A page therefore presents a JWT.
+      user's own authentication to it, as it adds cookies. A page therefore presents a JWT, or
+      authenticates its connection with an access token (§13.13).
     </p>
   </details>
 </section>
@@ -1893,9 +1936,10 @@
     service offered once, whatever the call's transport. It is <code>joinTransports</code> on the
     TypeScript side, and <code>JoinedTransportServer</code> on the C# and Rust sides. Each connection
     stays its transport's. That is how the <a href="#transcodage">HTTP/JSON gateway</a> calls its
-    application's server. Each transport takes the procedures it is given, every one by default. A
-    request to any other gets the answer given for a procedure that does not exist,
-    <code>SERVICE_UNKNOWN</code> or <code>PROCEDURE_UNKNOWN</code>, before its credential is read (§9.11).
+    application's server. Each transport takes the application procedures it is given, every one by
+    default. A request to any other application procedure gets the answer given for one that does not
+    exist, <code>SERVICE_UNKNOWN</code> or <code>PROCEDURE_UNKNOWN</code>, before its credential is
+    read (§9.11).
   </p>
   <figure class="figure">
     <figcaption>A server, its connections from two joined transports</figcaption>
@@ -2058,13 +2102,13 @@
   </figure>
   <h3 id="code-fil">The wire's code</h3>
   <p class="space">
-    Ten files of the TypeScript side write and read Bead, with no dependency. The prefix reads at
-    fixed offsets, before anything else of the envelope:
+    The files listed below write and read Bead on the TypeScript side, and none imports a package.
+    The prefix reads at fixed offsets, before anything else of the envelope:
   </p>
   {{excerpt path="implementations/typescript/src/envelope/header.ts" lines="export const readPrefix = ( -> =};"}}
   <p class="space">And a header is written field by field, each at its offset:</p>
   {{excerpt path="implementations/typescript/src/envelope/header.ts" lines="export const writeHeader -> export const writeHeader ;; const view = viewOf(bytes); -> view.setUint32(4, header.callId); ;; return headerBytes; -> =};"}}
-  <p class="space">Each of the ten, on GitHub:</p>
+  <p class="space">These files, on GitHub:</p>
   {{wire}}
 </section>
 

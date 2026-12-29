@@ -101,6 +101,12 @@ public sealed partial class DurationsTests
             ["gateway"] = new(nameof(HttpGatewayOptions.HeadersTimeout), HeadersTimeoutByGateway),
             ["policy"] = new(nameof(HttpPolicyOptions.HeadersTimeout), HeadersTimeoutByPolicy),
         }),
+        ["httpTransportServer.keepAliveTimeout"] = (nameof(HttpTransportServerOptions.KeepAliveTimeout), new()
+        {
+            ["options"] = new(nameof(HttpTransportServerOptions.KeepAliveTimeout), KeepAliveTimeoutByHttpOptions),
+            ["gateway"] = new(nameof(HttpGatewayOptions.KeepAliveTimeout), KeepAliveTimeoutByGateway),
+            ["policy"] = new(nameof(HttpPolicyOptions.KeepAliveTimeout), KeepAliveTimeoutByPolicy),
+        }),
         ["httpTransportServer.bodyGracePeriod"] = (nameof(HttpTransportServerOptions.BodyGracePeriod), new()
         {
             ["options"] = new(nameof(HttpTransportServerOptions.BodyGracePeriod), BodyGracePeriodByOptions),

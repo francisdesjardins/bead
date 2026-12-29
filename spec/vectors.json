@@ -10,21 +10,25 @@
     "side is the side that reads: a failure says which side raised it.",
     "An escaped detail is what a side writes of a failure's detail into the message of the error that is that failure: record its failure, escaped its detail as section 7.7 writes it.",
     "A pathname is what an application gives a transport's client or its HTTP server, and path the path section 15.40 writes of it, which a client sends and a server answers at; a pathname refusal is one whose written path holds %00, which a client refuses at its connect and a server as it is built, in the words: the pathname \"<pathname escaped as section 7.7 escapes it>\" writes a path that holds %00, which no Bead server takes.",
+    "A broker target is the URL an application gives an MQTT 5 broker's adapter, and target the request target its link's upgrade asks over a WebSocket (section 15.26).",
     "A connect target is the host and the port an application gives a transport client over HTTP or over a WebSocket, read once as section 13.4 reads a host: read, the host as its URL writes it, an IPv6 one in brackets, which the client judges, connects, names and hands on; loopback, whether 13.4 judges it on the loopback without TLS; and localhostName, whether the client connects it by its localhost name, asking no resolver; and tlsServerName, the name the client sends under TLS and checks its server's certificate against, the domain read without its final dot, null for an IP address.",
-    "A connect target refusal is one a transport client refuses before anything of its connect moves, in section 15.15's order: refused host, a host the host parser fails on or reads outside a host name (section 13.4), a connect refusal in the words: the host given is no host name a client dials; refused port, a port outside 0 to 65,535 or no whole number, refused as its timeout is, in the words: a connect's port is a whole number from 0 to 65535, not <port>, the port written as the side writes a number.",
+    "A connect target refusal is one a transport client refuses before anything of its connect moves, in section 15.15's order: refused host, a host the host parser fails on or reads outside a host name (section 13.4), a connect refusal in the words: the host given is no host name a client dials; refused port, a port outside 1 to 65,535 or no whole number, refused as its timeout is, in the words: a connect's port is a whole number from 1 to 65535, not <port>, the port written as the side writes a number.",
     "An entry's differs names the rows of docs/support.md it crosses, each with the side it excuses: that side's player plays what its row states.",
     "clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.",
     "A JWT verdict gives a token, the keys, each a JWK with its issuer and its algorithm, the receiver's audience, or the set of them a relay that verifies holds, an array, any of which aud may name, and now, the wall clock's reading, which a test gives as W; then whether the token holds, with its session's identifier, its claims set and its end, in milliseconds since the epoch, or why it does not: the step of section 13.8 that refused it.",
-    "A credential refusal gives the scheme a request presents, by its name or, to come, its number, and the situation a test sets up on a server of its own before it: another-connections-session, an OPAQUE of the session another connection holds; no-session, an OPAQUE no session holds; nothing-carried, an ELSEWHERE whose transport carried nothing; verifier-makes-none, an ELSEWHERE its verifier settles with no session of; end-come, an ELSEWHERE whose end the wall clock has reached as its verifier settles; scheme-to-come; no-verifier, an ELSEWHERE to a server given no verifier; no-keys, a JWT to a server given no keys and no key set. Then the code the request is answered with, and the one word the server tells the access it refused with (section 13.12); a JWT's reasons are its verdicts', the step of section 13.8 that refused it.",
+    "A credential refusal gives the scheme a request presents, by its name or, to come, its number, and the situation a test sets up on a server of its own before it: another-connections-session, an OPAQUE of the session another connection holds; no-session, an OPAQUE no session holds; nothing-carried, an ELSEWHERE whose transport carried nothing; verifier-makes-none, an ELSEWHERE its verifier settles with no session of; end-come, an ELSEWHERE whose end the wall clock has reached as its verifier settles; scheme-to-come; no-verifier, an ELSEWHERE to a server given no verifier; no-keys, a JWT to a server given no keys and no key set; authentication-makes-none, authentication-end-come, authentication-other-audience and authentication-as-another, an authentication its verifier settles with no claims of, or with claims whose exp the wall clock has reached, whose aud names another audience, or of another person than its connection's; authentication-application-session, one on a connection its application gave a session. Then the code the request is answered with, and the one word the server tells the access it refused with (section 13.12); a JWT's reasons are its verdicts', the step of section 13.8 that refused it.",
+    "An authentication is the payload of the protocol's authenticate (section 13.13): bytes, and the token a server reads of them, which a client writes back unless written is false, null where they are no bearer token; its answer, bytes for a session that ends endsIn milliseconds past the wall clock's reading, or bytes marked refused, which are no time left to a client.",
+    "An access token's claims are what a server's verifier gives, and what the server reads of them, given its audiences or none: a session's identifier and its end, the one word it refuses them with, or fails, where it holds that the verifier failed (section 13.11).",
     "A parcel is a broker's message, read to its fields and written back to its bytes (section 15.17): its layout, 177 for 0xB1; its kind, OPEN 1, ACCEPT 2, REFUSE 3, DATA 4, PING 5, PONG 6, CLOSE 7, RESET 8, GONE 9, 128 to 255 advisory; its flags, MORE 1, CREDENTIAL 2 and SECURE 4 together; its opener's half and its acceptor's, 8 bytes each in hexadecimal; its sequence; then its body's fields: an OPEN's and an ACCEPT's id, a character a byte, incarnation, in hexadecimal, and bound, its receive bound; a REFUSE's status, and layouts, those it reads, on a 426; a DATA's credential, a character a byte, where it carries one, and carried, the envelope or the part it carries, in hexadecimal; a PONG's answers, the sequence of the PING it answers; a CLOSE's code; a GONE's incarnation and id. A field a parcel's kind has no part for is left out.",
     "written false marks a parcel a reader reads and no writer writes, which a side reads alone: an advisory kind, read to its prefix — layout, kind, halves and sequence — whatever its flags, its kept byte and its body, to be taken in its order and skipped; an OPEN of a layout to come, read to its prefix and its id, which its acceptor refuses 426; a REFUSE of a layout to come, read whole, which every layout keeps; and an OPEN whose receive bound is under 1,024, which its acceptor refuses 400 (section 15.18).",
     "A parcel refusal is what a side makes of a message that does not read as a parcel: no-parcel, under 28 bytes or of a first byte outside 0xB1 to 0xBF, which it drops in silence and reports; or does-not-read, a parcel that does not read, of layout 0xB1 or, for an OPEN's id, of any layout, which closes its connection with 1002, reported; an OPEN that does not read names no connection, and is dropped and reported (section 15.17).",
     "An MQTT 5 publish bound is section 15.30's count with no broker: a PUBLISH to topic, its UTF-8 bytes, at qos, 1 or 0, with a Message Expiry Interval where expiry is true; largestPayload, the largest payload whose packet is within maximumPacketSize and whose Remaining Length is at most 268,435,455, null where an empty one does not fit; and packetBytes, that packet's every byte, null alike.",
     "An MQTT 5 acknowledgement's codes are a PUBACK's, a SUBACK's or an UNSUBACK's, by packet and by type, its fixed header's packet type, 4, 9 or 11, and named, the Reason Codes its table names (sections 15.27 to 15.29): a side plays every code from 0x00 to 0xFF of each, read as its table names it where named holds it, a refusal of its request where it is 0x80 or more, and otherwise a packet its client cannot read.",
+    "An MQTT 5 malformed packet is a packet, whole, too short for its Packet Identifier or of one of 0 (section 15.29): a side whose link reads it loses that link, with no DISCONNECT, and hands on nothing that came behind it.",
     "An AMQP 1.0 message is section 15.35's profile: a message to the address to, its UTF-8 bytes, of payloadLength bytes each payloadByte, with a header whose ttl is ttl, in milliseconds, where ttl is given, and none where it is not; bytes is the whole message, which a side's writer writes to its every byte.",
     "An AMQP 1.0 publish bound is section 15.37's count with no broker: a message to address, its UTF-8 bytes, a life counted whatever the message; largestPayload, the largest payload whose message is within maximumMessageSize, at most 4,294,967,295, null where an empty one does not fit; and messageBytes, that message's every byte, null alike."
   ],
-  "specVersion": "0.24.0",
+  "specVersion": "0.25.0",
   "headers": [
     {
       "name": "a request",
@@ -497,6 +501,21 @@
       }
     },
     {
+      "name": "an authentication, to the protocol's own service",
+      "clauses": [
+        "4.7",
+        "4.10",
+        "16.3.1"
+      ],
+      "bytes": "A1 10 00 03  00 00 00 03  00 00 00 01",
+      "header": {
+        "callId": 3,
+        "kind": 16,
+        "procedureId": 1,
+        "serviceId": 0
+      }
+    },
+    {
       "name": "a credit of notifications",
       "clauses": [
         "3.1.6",
@@ -593,16 +612,17 @@
       }
     },
     {
-      "name": "a request to service 0, for routing to refuse",
+      "name": "a request to a procedure of service 0 no section defines, for routing to refuse",
       "clauses": [
-        "4.7"
+        "4.7",
+        "4.10"
       ],
       "side": "server",
-      "bytes": "A1 10 00 03  00 00 00 03  00 00 00 01",
+      "bytes": "A1 10 00 03  00 00 00 03  00 00 00 02",
       "header": {
         "callId": 3,
         "kind": 16,
-        "procedureId": 1,
+        "procedureId": 2,
         "serviceId": 0
       }
     },
@@ -2397,20 +2417,76 @@
       "path": "/bead%7epath"
     },
     {
-      "name": "a percent sign before no hex digits, kept as given",
+      "name": "a percent sign before no hex digits, percent-encoded",
       "clauses": [
         "15.40"
       ],
       "pathname": "bead%zzpath",
-      "path": "/bead%zzpath"
+      "path": "/bead%25zzpath"
     },
     {
-      "name": "a final percent sign, kept as given",
+      "name": "a final percent sign, percent-encoded",
       "clauses": [
         "15.40"
       ],
       "pathname": "bead%",
-      "path": "/bead%"
+      "path": "/bead%25"
+    },
+    {
+      "name": "a percent sign before one hex digit alone, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a%2",
+      "path": "/a%252"
+    },
+    {
+      "name": "a percent sign before one hex digit and a letter past f, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a%fg",
+      "path": "/a%25fg"
+    },
+    {
+      "name": "a percent sign before two full-width digits, percent-encoded, which are no hex digits",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a%２５",
+      "path": "/a%25%EF%BC%92%EF%BC%95"
+    },
+    {
+      "name": "a percent sign before a square bracket, each percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a%[41",
+      "path": "/a%25%5B41"
+    },
+    {
+      "name": "a percent sign before an escape, percent-encoded, the escape kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a%%41",
+      "path": "/a%25%41"
+    },
+    {
+      "name": "a percent sign whose second hex digit is past a slash, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a%2/5",
+      "path": "/a%252/5"
+    },
+    {
+      "name": "a tab inside an escape, removed before the escape is read",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a%\t41",
+      "path": "/a%41"
     },
     {
       "name": "a quotation mark, percent-encoded",
@@ -2501,12 +2577,20 @@
       "path": "/bead%7cpath"
     },
     {
-      "name": "square brackets, kept",
+      "name": "square brackets, percent-encoded",
       "clauses": [
         "15.40"
       ],
       "pathname": "bead[path]",
-      "path": "/bead[path]"
+      "path": "/bead%5Bpath%5D"
+    },
+    {
+      "name": "the escapes of square brackets, kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%5Bpath%5d",
+      "path": "/bead%5Bpath%5d"
     },
     {
       "name": "a C0 control, percent-encoded",
@@ -2843,6 +2927,224 @@
       "pathname": "bead/%00/a/.."
     }
   ],
+  "brokerTargets": [
+    {
+      "name": "a URL with no path, its target the root",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test",
+      "target": "/"
+    },
+    {
+      "name": "a path and a query, as they are",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/mqtt?token=x",
+      "target": "/mqtt?token=x"
+    },
+    {
+      "name": "a path past an IPv6 address and its port",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "wss://[::1]:8443/mqtt?token=x",
+      "target": "/mqtt?token=x"
+    },
+    {
+      "name": "two first slashes, the second kept as an empty segment",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test//mqtt",
+      "target": "//mqtt"
+    },
+    {
+      "name": "a query with no path before it, put after the root",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test?token=x",
+      "target": "/?token=x"
+    },
+    {
+      "name": "an empty query, its question mark kept",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/mqtt?",
+      "target": "/mqtt?"
+    },
+    {
+      "name": "a fragment, left out, a question mark in it no query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/mqtt#f?token=x",
+      "target": "/mqtt"
+    },
+    {
+      "name": "a fragment that holds a number sign, left out from the first",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/mqtt#a#b",
+      "target": "/mqtt"
+    },
+    {
+      "name": "a fragment past a query, left out",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/mqtt?token=x#f",
+      "target": "/mqtt?token=x"
+    },
+    {
+      "name": "an empty query before a fragment, its question mark kept",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/mqtt?#f",
+      "target": "/mqtt?"
+    },
+    {
+      "name": "square brackets and a vertical line, percent-encoded in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/[a]|?[b]|",
+      "target": "/%5Ba%5D%7C?%5Bb%5D%7C"
+    },
+    {
+      "name": "a circumflex accent, a grave accent and curly brackets, percent-encoded in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/^`{}?^`{}",
+      "target": "/%5E%60%7B%7D?%5E%60%7B%7D"
+    },
+    {
+      "name": "a quotation mark, angle brackets and a space, percent-encoded in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/\"< >?\"< >",
+      "target": "/%22%3C%20%3E?%22%3C%20%3E"
+    },
+    {
+      "name": "an apostrophe, kept in a path and percent-encoded in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/a'b?a'b",
+      "target": "/a'b?a%27b"
+    },
+    {
+      "name": "the other sub-delimiters, a colon and a commercial at, kept",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/!$&()*+,;=:@?!$&()*+,;=:@",
+      "target": "/!$&()*+,;=:@?!$&()*+,;=:@"
+    },
+    {
+      "name": "a slash and a question mark in a query, kept",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/mqtt?a/b?c",
+      "target": "/mqtt?a/b?c"
+    },
+    {
+      "name": "a code point past ~, its UTF-8 octets percent-encoded in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/é?😀",
+      "target": "/%C3%A9?%F0%9F%98%80"
+    },
+    {
+      "name": "C0 controls and DEL, percent-encoded in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/\u0001a\u007f?\u001fb\u007f",
+      "target": "/%01a%7F?%1Fb%7F"
+    },
+    {
+      "name": "escapes, kept as given in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/a%2fb/%41?t=%7e%2D%41%2f%5b",
+      "target": "/a%2fb/%41?t=%7e%2D%41%2f%5b"
+    },
+    {
+      "name": "percent signs that open no escape, percent-encoded in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/a%zz/b%?t=%zz%",
+      "target": "/a%25zz/b%25?t=%25zz%25"
+    },
+    {
+      "name": "a percent sign before one hex digit and one before two full-width digits, percent-encoded in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/?a%2&b%２５",
+      "target": "/?a%252&b%25%EF%BC%92%EF%BC%95"
+    },
+    {
+      "name": "a percent sign whose second hex digit is past the question mark, percent-encoded",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/a%2?5",
+      "target": "/a%252?5"
+    },
+    {
+      "name": "dot segments, resolved in a path and kept in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/a/../b/./c/%2e%2e/d?x=/../y",
+      "target": "/b/d?x=/../y"
+    },
+    {
+      "name": "the escape of NUL, kept as given in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/a%00b?%00",
+      "target": "/a%00b?%00"
+    },
+    {
+      "name": "a NUL, percent-encoded in a path and in a query",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/a\u0000b?a\u0000b",
+      "target": "/a%00b?a%00b"
+    },
+    {
+      "name": "tabs and line breaks, removed before an escape or a segment is read",
+      "clauses": [
+        "15.26"
+      ],
+      "url": "ws://broker.test/a/.\t./%4\r1?%4\n1",
+      "target": "/%41?%41"
+    },
+    {
+      "name": "the C0 controls and spaces at either end of its URL, set aside",
+      "clauses": [
+        "15.26"
+      ],
+      "url": " \u0001ws://broker.test/a?b \u001f",
+      "target": "/a?b"
+    }
+  ],
   "connectTargets": [
     {
       "name": "localhost, read as given",
@@ -3049,12 +3351,12 @@
       "tlsServerName": "xn--bcher-kva.localhost"
     },
     {
-      "name": "port 0, the lowest",
+      "name": "port 1, the lowest",
       "clauses": [
         "15.15"
       ],
       "host": "localhost",
-      "port": 0,
+      "port": 1,
       "read": "localhost",
       "loopback": true,
       "localhostName": true,
@@ -3669,6 +3971,15 @@
       ]
     },
     {
+      "name": "port 0",
+      "clauses": [
+        "15.15"
+      ],
+      "host": "localhost",
+      "port": 0,
+      "refused": "port"
+    },
+    {
       "name": "a port under 0",
       "clauses": [
         "15.15"
@@ -3678,7 +3989,7 @@
       "refused": "port",
       "differs": [
         {
-          "row": "A port outside 0 to 65,535, or not a whole number",
+          "row": "A port outside 1 to 65,535, or not a whole number",
           "language": "Rust"
         }
       ]
@@ -3693,7 +4004,7 @@
       "refused": "port",
       "differs": [
         {
-          "row": "A port outside 0 to 65,535, or not a whole number",
+          "row": "A port outside 1 to 65,535, or not a whole number",
           "language": "Rust"
         }
       ]
@@ -3708,11 +4019,11 @@
       "refused": "port",
       "differs": [
         {
-          "row": "A port outside 0 to 65,535, or not a whole number",
+          "row": "A port outside 1 to 65,535, or not a whole number",
           "language": "C#"
         },
         {
-          "row": "A port outside 0 to 65,535, or not a whole number",
+          "row": "A port outside 1 to 65,535, or not a whole number",
           "language": "Rust"
         }
       ]
@@ -3727,10 +4038,157 @@
       "refused": "port",
       "differs": [
         {
-          "row": "A port outside 0 to 65,535, or not a whole number",
+          "row": "A port outside 1 to 65,535, or not a whole number",
           "language": "Rust"
         }
       ]
+    }
+  ],
+  "subprotocolLists": [
+    {
+      "name": "no subprotocol",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [],
+      "taken": true
+    },
+    {
+      "name": "one token",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "echo"
+      ],
+      "taken": true
+    },
+    {
+      "name": "two tokens, in the order given",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "v2.echo",
+        "echo"
+      ],
+      "taken": true
+    },
+    {
+      "name": "a token of every mark a token holds",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "!#$%&'*+-.^_`|~"
+      ],
+      "taken": true
+    },
+    {
+      "name": "an empty subprotocol",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        ""
+      ],
+      "taken": false
+    },
+    {
+      "name": "a subprotocol that holds a space",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a b"
+      ],
+      "taken": false
+    },
+    {
+      "name": "a subprotocol that holds a comma",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a,b"
+      ],
+      "taken": false
+    },
+    {
+      "name": "a subprotocol that holds a slash",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a/b"
+      ],
+      "taken": false
+    },
+    {
+      "name": "a subprotocol past ASCII",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "é"
+      ],
+      "taken": false
+    },
+    {
+      "name": "a subprotocol that holds a line break",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a\r\nb"
+      ],
+      "taken": false
+    },
+    {
+      "name": "two equal subprotocols",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a",
+        "a"
+      ],
+      "taken": false
+    },
+    {
+      "name": "two subprotocols that part on case alone",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a",
+        "A"
+      ],
+      "taken": false
+    },
+    {
+      "name": "a list whose last subprotocol alone is no token",
+      "clauses": [
+        "15.2",
+        "15.15"
+      ],
+      "protocols": [
+        "a",
+        "b c"
+      ],
+      "taken": false
     }
   ],
   "jwtVerdicts": [
@@ -5952,6 +6410,588 @@
       "situation": "no-keys",
       "code": 36,
       "reason": "scheme"
+    },
+    {
+      "name": "an authentication its verifier makes no session of",
+      "clauses": [
+        "13.12",
+        "13.13.1"
+      ],
+      "scheme": "NONE",
+      "situation": "authentication-makes-none",
+      "code": 32,
+      "reason": "verifier"
+    },
+    {
+      "name": "an authentication whose end the wall clock has reached as its verifier settles",
+      "clauses": [
+        "13.12",
+        "13.13.1"
+      ],
+      "scheme": "NONE",
+      "situation": "authentication-end-come",
+      "code": 32,
+      "reason": "end"
+    },
+    {
+      "name": "an authentication of another person than its connection's",
+      "clauses": [
+        "13.12",
+        "13.13.2"
+      ],
+      "scheme": "NONE",
+      "situation": "authentication-as-another",
+      "code": 33,
+      "reason": "identifier"
+    },
+    {
+      "name": "an authentication of another audience than its server's",
+      "clauses": [
+        "13.11",
+        "13.12",
+        "13.13.1"
+      ],
+      "scheme": "NONE",
+      "situation": "authentication-other-audience",
+      "code": 32,
+      "reason": "audience"
+    },
+    {
+      "name": "an authentication on a connection its application gave a session",
+      "clauses": [
+        "13.12",
+        "13.13.2"
+      ],
+      "scheme": "NONE",
+      "situation": "authentication-application-session",
+      "code": 33,
+      "reason": "session"
+    }
+  ],
+  "authentications": [
+    {
+      "name": "RFC 6750's own token",
+      "clauses": [
+        "13.13",
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 6D 46 5F 39 2E 42 35 66 2D 34 2E 31 4A 71 4D",
+      "token": "mF_9.B5f-4.1JqM"
+    },
+    {
+      "name": "RFC 7628's own token, padded",
+      "clauses": [
+        "13.13",
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 76 46 39 64 66 74 34 71 6D 54 63 32 4E 76 62 33 52 6C 63 6B 42 68 62 48 52 68 64 6D 6C 7A 64 47 45 75 59 32 39 74 43 67 3D 3D",
+      "token": "vF9dft4qmTc2Nvb3RlckBhbHRhdmlzdGEuY29tCg=="
+    },
+    {
+      "name": "its scheme in another case, read alone",
+      "clauses": [
+        "13.13",
+        "13.13.1"
+      ],
+      "bytes": "62 45 41 52 45 52 20 78",
+      "token": "x",
+      "written": false
+    },
+    {
+      "name": "no bearer token: nothing",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "",
+      "token": null
+    },
+    {
+      "name": "no bearer token: no token",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20",
+      "token": null
+    },
+    {
+      "name": "no bearer token: no space",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72",
+      "token": null
+    },
+    {
+      "name": "no bearer token: two spaces",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 20 78",
+      "token": null
+    },
+    {
+      "name": "no bearer token: a space last",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 78 20",
+      "token": null
+    },
+    {
+      "name": "no bearer token: a space first",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "20 42 65 61 72 65 72 20 78",
+      "token": null
+    },
+    {
+      "name": "no bearer token: a line break",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 78 0D 0A 79",
+      "token": null
+    },
+    {
+      "name": "no bearer token: a NUL",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 78 00",
+      "token": null
+    },
+    {
+      "name": "no bearer token: an octet past ASCII",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 C3 A9",
+      "token": null
+    },
+    {
+      "name": "no bearer token: padding alone",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 3D 3D",
+      "token": null
+    },
+    {
+      "name": "no bearer token: padding within",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "42 65 61 72 65 72 20 78 3D 79",
+      "token": null
+    },
+    {
+      "name": "no bearer token: another scheme",
+      "clauses": [
+        "13.13.1"
+      ],
+      "bytes": "49 6E 74 65 72 6F 70 20 73 75 62 3D 61 64 61",
+      "token": null
+    }
+  ],
+  "accessTokenClaims": [
+    {
+      "name": "its issuer and its sub",
+      "clauses": [
+        "13.11.1"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000
+      },
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sub": "ada"
+      },
+      "end": 1800000000000
+    },
+    {
+      "name": "its sid before its sub",
+      "clauses": [
+        "13.11.1"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "sid": "s1"
+      },
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sid": "s1"
+      },
+      "end": 1800000000000
+    },
+    {
+      "name": "its sid alone",
+      "clauses": [
+        "13.11.1"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "exp": 1800000000,
+        "sid": "s1"
+      },
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sid": "s1"
+      },
+      "end": 1800000000000
+    },
+    {
+      "name": "an exp with a fraction, rounded up to a millisecond",
+      "clauses": [
+        "13.11.2"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000.0005
+      },
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sub": "ada"
+      },
+      "end": 1800000000001
+    },
+    {
+      "name": "an aud that names the side",
+      "clauses": [
+        "13.11.3"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "aud": "api"
+      },
+      "audiences": [
+        "api"
+      ],
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sub": "ada"
+      },
+      "end": 1800000000000
+    },
+    {
+      "name": "an aud of several, the side among them",
+      "clauses": [
+        "13.11.3"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "aud": [
+          "other",
+          "api"
+        ]
+      },
+      "audiences": [
+        "api"
+      ],
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sub": "ada"
+      },
+      "end": 1800000000000
+    },
+    {
+      "name": "an aud of the side's second audience",
+      "clauses": [
+        "13.11.3"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "aud": "reports"
+      },
+      "audiences": [
+        "api",
+        "reports"
+      ],
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sub": "ada"
+      },
+      "end": 1800000000000
+    },
+    {
+      "name": "no aud, on a side given an audience",
+      "clauses": [
+        "13.11.3"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000
+      },
+      "audiences": [
+        "api"
+      ],
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sub": "ada"
+      },
+      "end": 1800000000000
+    },
+    {
+      "name": "an aud of another",
+      "clauses": [
+        "13.11.3"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "aud": "other"
+      },
+      "audiences": [
+        "api"
+      ],
+      "refused": "audience"
+    },
+    {
+      "name": "an aud of others",
+      "clauses": [
+        "13.11.3"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "aud": [
+          "other",
+          "another"
+        ]
+      },
+      "audiences": [
+        "api"
+      ],
+      "refused": "audience"
+    },
+    {
+      "name": "an aud that differs by its case",
+      "clauses": [
+        "13.11.3"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "aud": "API"
+      },
+      "audiences": [
+        "api"
+      ],
+      "refused": "audience"
+    },
+    {
+      "name": "an aud of another type",
+      "clauses": [
+        "13.11.3"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "aud": 7
+      },
+      "audiences": [
+        "api"
+      ],
+      "refused": "audience"
+    },
+    {
+      "name": "an aud, on a side given none",
+      "clauses": [
+        "13.11.3",
+        "13.11.4"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "aud": "api"
+      },
+      "fails": true
+    },
+    {
+      "name": "no iss",
+      "clauses": [
+        "13.11.4"
+      ],
+      "claims": {
+        "sub": "ada",
+        "exp": 1800000000
+      },
+      "fails": true
+    },
+    {
+      "name": "neither a sid nor a sub",
+      "clauses": [
+        "13.11.4"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "exp": 1800000000
+      },
+      "fails": true
+    },
+    {
+      "name": "a sid of another type, beside a sub",
+      "clauses": [
+        "13.11.4"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 1800000000,
+        "sid": 7
+      },
+      "fails": true
+    },
+    {
+      "name": "a sub of another type, beside a sid",
+      "clauses": [
+        "13.11.4"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": 7,
+        "exp": 1800000000,
+        "sid": "s1"
+      },
+      "identifier": {
+        "issuer": "https://issuer.example",
+        "sid": "s1"
+      },
+      "end": 1800000000000
+    },
+    {
+      "name": "no exp",
+      "clauses": [
+        "13.11.4"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada"
+      },
+      "fails": true
+    },
+    {
+      "name": "an exp that is a string",
+      "clauses": [
+        "13.11.4"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": "1800000000"
+      },
+      "fails": true
+    },
+    {
+      "name": "an exp past 2⁵³ − 1 milliseconds",
+      "clauses": [
+        "13.11.4"
+      ],
+      "claims": {
+        "iss": "https://issuer.example",
+        "sub": "ada",
+        "exp": 9007199254741
+      },
+      "fails": true
+    }
+  ],
+  "authenticationAnswers": [
+    {
+      "name": "an hour left",
+      "clauses": [
+        "13.13.4"
+      ],
+      "endsIn": 3600000,
+      "bytes": "00 36 EE 80"
+    },
+    {
+      "name": "a millisecond left",
+      "clauses": [
+        "13.13.4"
+      ],
+      "endsIn": 1,
+      "bytes": "00 00 00 01"
+    },
+    {
+      "name": "an end reached as it is answered",
+      "clauses": [
+        "13.13.4"
+      ],
+      "endsIn": 0,
+      "bytes": "00 00 00 00"
+    },
+    {
+      "name": "an end passed as it is answered",
+      "clauses": [
+        "13.13.4"
+      ],
+      "endsIn": -5,
+      "bytes": "00 00 00 00"
+    },
+    {
+      "name": "the most a timer holds",
+      "clauses": [
+        "13.13.4"
+      ],
+      "endsIn": 2147483647,
+      "bytes": "7F FF FF FF"
+    },
+    {
+      "name": "past the most a timer holds",
+      "clauses": [
+        "13.13.4"
+      ],
+      "endsIn": 2147483648,
+      "bytes": "7F FF FF FF"
+    },
+    {
+      "name": "no time left: no byte",
+      "clauses": [
+        "13.13.4"
+      ],
+      "bytes": "",
+      "refused": true
+    },
+    {
+      "name": "no time left: one byte",
+      "clauses": [
+        "13.13.4"
+      ],
+      "bytes": "00",
+      "refused": true
+    },
+    {
+      "name": "no time left: five bytes",
+      "clauses": [
+        "13.13.4"
+      ],
+      "bytes": "00 00 00 00 01",
+      "refused": true
+    },
+    {
+      "name": "no time left: past 2³¹ − 1",
+      "clauses": [
+        "13.13.4"
+      ],
+      "bytes": "80 00 00 00",
+      "refused": true
     }
   ],
   "parcels": [
@@ -8091,6 +9131,113 @@
         143,
         145
       ]
+    }
+  ],
+  "mqttMalformed": [
+    {
+      "name": "a PUBACK of no byte",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "40 00"
+    },
+    {
+      "name": "a PUBACK of one byte",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "40 01 00"
+    },
+    {
+      "name": "a PUBACK of a Packet Identifier of 0 and no Reason Code",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "40 02 00 00"
+    },
+    {
+      "name": "a PUBACK of a Packet Identifier of 0 that takes",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "40 03 00 00 00"
+    },
+    {
+      "name": "a PUBACK of a Packet Identifier of 0 that refuses",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "40 04 00 00 87 00"
+    },
+    {
+      "name": "a SUBACK of one byte",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "90 01 00"
+    },
+    {
+      "name": "a SUBACK of a Packet Identifier of 0",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "90 04 00 00 00 01"
+    },
+    {
+      "name": "an UNSUBACK of one byte",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "B0 01 00"
+    },
+    {
+      "name": "an UNSUBACK of a Packet Identifier of 0",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "B0 04 00 00 00 00"
+    },
+    {
+      "name": "a PUBREL of no byte",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "62 00"
+    },
+    {
+      "name": "a PUBREL of one byte",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "62 01 00"
+    },
+    {
+      "name": "a PUBREL of a Packet Identifier of 0",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "62 02 00 00"
+    },
+    {
+      "name": "a PUBLISH of QoS 1 that ends at its topic",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "32 0C 00 0A 62 65 61 64 2F 69 2F 61 64 61"
+    },
+    {
+      "name": "a PUBLISH of QoS 1 that ends a byte past its topic",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "32 0D 00 0A 62 65 61 64 2F 69 2F 61 64 61 00"
+    },
+    {
+      "name": "a PUBLISH of QoS 1 of a Packet Identifier of 0",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "32 10 00 0A 62 65 61 64 2F 69 2F 61 64 61 00 00 00 07"
     }
   ],
   "mqttConnect": [

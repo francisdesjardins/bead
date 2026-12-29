@@ -380,7 +380,8 @@ PROCEDURES = [
     Procedure(14, 'json', 'bead.Json', 'bead.Json', 'Answers its request.'),
     Procedure(15, 'fail', FAIL_REQUEST.full_name, EMPTY, 'Fails with REFUSED, its detail its request\'s.',
               failures=['TRANSCODING_FAILURE_REFUSED']),
-    Procedure(16, 'whoAmI', EMPTY, WHO.full_name, "Answers its call's session's identifier.", admission='session'),
+    Procedure(16, 'whoAmI', EMPTY, WHO.full_name, "Answers its call's session's identifier.",
+              admission=('session', 'writer')),
     Procedure(17, 'ask', EMPTY, ASK.full_name,
               'Commands its caller, by answer, and answers the code the command failed with, or 0.'),
     Procedure(18, 'answer', EMPTY, EMPTY, 'A command its caller answers.', command=True),
@@ -492,7 +493,11 @@ def rpc_text(procedure):
     if procedure.command:
         options.append('command: {}')
 
-    if procedure.admission:
+    if isinstance(procedure.admission, tuple):
+        rules = ', '.join('{session: {}}' if rule == 'session' else f'{{hook: {json.dumps(rule)}}}'
+                          for rule in procedure.admission)
+        options.extend(['admission: {', '  all_of: {', f'    rules: [{rules}]', '  }', '}'])
+    elif procedure.admission:
         options.append(f'admission: {{{procedure.admission}: {{}}}}')
 
     if procedure.failures:
@@ -3852,8 +3857,20 @@ EXCHANGES = [
     exchange("ELSEWHERE presents the authorization field whole", ['2.4', '2.4.1'],
              [json_post('/api/Transcoding/whoAmI', '{}', ['authorization:   Bearer good  ']),
               answered(result('WhoAmIResponse', {'session': 'ada'}))]),
+    exchange("the session and its writer hook behind a gateway: 401, 403, then the result",
+             ['2.4', '7.6.8', '11.5', '11.6', 'spec:9.2.6'],
+             [json_post('/api/Transcoding/whoAmI', '{}', on='a'),
+              call_failed({'code': 32, 'arose': 'server', 'detail': CALL_IN_NO_SESSION}, on='a'),
+              json_post('/api/Transcoding/whoAmI', '{}', ['authorization: Bearer reader'], on='b'),
+              call_failed({'code': 33, 'arose': 'server', 'detail': 'writers alone'}, on='b'),
+              json_post('/api/Transcoding/whoAmI', '{}', ['authorization: Bearer good'], on='c'),
+              answered(result('WhoAmIResponse', {'session': 'ada'}), on='c')]),
     exchange("a credential that does not hold: 401, invalid_token", ['2.4', '7.6.8'],
              [json_post('/api/Transcoding/whoAmI', '{}', ['authorization: Bearer bad']),
+              call_failed({'code': 32, 'arose': 'server', 'credential': True, 'detail': 'the credential does not hold'})]),
+    exchange("a credential that does not hold, to a procedure that needs none: 401, invalid_token",
+             ['2.4', '7.6.8', 'spec:9.2.6'],
+             [json_post('/api/Transcoding/echo', '{}', ['authorization: Bearer bad']),
               call_failed({'code': 32, 'arose': 'server', 'credential': True, 'detail': 'the credential does not hold'})]),
     exchange("under bearer-jwt, a Bearer token is presented as a JWT, which a server without a verifier refuses",
              ['2.4', '2.4.2', '7.5.3', '7.6.11'],
@@ -4300,6 +4317,43 @@ EXCHANGES = [
                            {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None},
                                        'body': ''}, 'on': on})],
              differs=[{'row': 'A signed `Content-Length`', 'language': 'C#'}]),
+    # spec 15.12: a field no gateway reads is opaque, a lone octet and the UTF-8 of é and É taken; one it
+    # reads is ASCII. A Connection beside the one option it knows, whose list a platform's HTTP writes
+    # again before the gateway reads it
+    exchange("an octet past ASCII in a field the gateway does not read, a cookie's among them, is taken; one in a "
+             "field it reads is refused as HTTP refuses it, unmarked, its body empty",
+             ['10.1', '10.1.1', 'spec:15.12'],
+             [*[step for on, field in (('a', 'x-other: caf\xe9'), ('b', 'cookie: city=Montr\xc3\xa9al'),
+                                       ('c', 'cookie: city=\xc3\x89vry'))
+                for step in (send('GET', '/v1/books/a%23b', [field], on=on),
+                             answered(result('Book', {'name': 'a#b', 'title': 'A tale'}), on=on))],
+              *[step for on, field in (('d', 'accept: \xe9'), ('e', 'authorization: Bearer \xe9'),
+                                       ('f', 'if-none-match: \xe9'), ('g', 'connection: close, \xc3\xa9'))
+                for step in (send('GET', '/v1/books/a%23b', [field], on=on, close=False),
+                             {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None},
+                                         'body': ''}, 'on': on})]]),
+    # spec 15.12: a trailer decides nothing of its call, but one that holds a NUL (RFC 9110 §5.5)
+    exchange("a body whose trailer holds an octet past ASCII, in a Connection among them, is read as one without it; "
+             "one whose trailer holds a NUL is refused as HTTP refuses it, unmarked, its body empty",
+             ['10.1', '10.1.1', 'spec:15.12'],
+             [*[step for on, trailer in (('a', b'x-other: \xe9'), ('b', b'x-other: \xc3\xa9'),
+                                         ('c', b'connection: \xe9'))
+                for step in (framed_by([('transfer-encoding', 'chunked')], on=on,
+                                       body=b'2\r\n{}\r\n0\r\n' + trailer + b'\r\n\r\n'),
+                             answered('{}', on=on))],
+              *[step for on, name in (('d', b'x-other'), ('e', b'connection'))
+                for step in (framed_by([('transfer-encoding', 'chunked')], on=on,
+                                       body=b'2\r\n{}\r\n0\r\n' + name + b': a\0b\r\n\r\n'),
+                             {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None},
+                                         'body': ''}, 'on': on})]]),
+    # spec 15.12, RFC 9112 §6.3: none of the octets beside the digits is whitespace a parser strips
+    exchange("a body whose Content-Length holds a VT, a FF or a NUL beside its digits, refused as HTTP refuses it, "
+             "unmarked, its body empty",
+             ['10.1', '10.1.1', 'spec:15.12'],
+             [step for on, length in (('a', '\x0b2'), ('b', '2\x0c'), ('c', '2\0'))
+              for step in (framed_by([length], on=on),
+                           {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None},
+                                       'body': ''}, 'on': on})]),
     exchange("what HTTP refuses of its own, unmarked, its body empty", ['7.7', '10.1', '10.1.1'],
              [send('GET', '/v1/books/2', ['host: {host}', 'host: {host}']),
               {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None}, 'body': ''},

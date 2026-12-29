@@ -32,7 +32,7 @@ that hold what of them a test can. The why of each rule is in the decisions:
 - [0048](../docs/decisions/0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md):
   a call its connection's transport does not take, counted under its procedure (7.6, 7.7, 8.3).
 
-**Version: 0.15.0**. Each of its conformance files repeats it as its `debuggingVersion`, and follows
+**Version: 0.16.0**. Each of its conformance files repeats it as its `debuggingVersion`, and follows
 its schema in [`schemas/`](schemas/). It moves by `spec.md`'s rule, under a version of its own
 ([0008](../docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)): the minor
 when an implementation that conforms to its last version must change to conform to this one, the
@@ -134,6 +134,10 @@ them, since its call may still read what it changed.
 | the answer it sends, once its router settled it, or its resolver's failure before it answered | `tx`      | its request's                                               |
 | a notification sent, and its failure to go at that start                                      | `tx`      | none: it goes to each subscription under that one's id      |
 | a notification heard, or its failure to decode                                                | `rx`      | none: its subscription's call names it                      |
+
+A notification heard has one step, though a side may read it more than once, for callbacks that read
+it by codecs of their own. The step holds the first reading that succeeds, or the failure where none
+does. Each failure is reported (`spec.md` 17.2, item 3).
 
 A `tx` step with an error says that its `tx` did not go out, and why: a notification that could not
 go, told at its start; an answer, told once its router settled it, with what its router refused it
@@ -272,6 +276,10 @@ servers and the clients that build a router pass on. One registry given to two r
    gives back its series, to the client families;
 3. as a notification is registered, on the side that hears, to the notification families.
 
+The protocol's own procedure, `authenticate` of service 0 (`spec.md` 16.3), is declared by the router itself as
+it is built, and counts against `maximumProcedures` as any other: to the server families by a server given a
+verifier of access tokens, and to the client families by a client given the function that gives its own.
+
 7.3. A registry keys a procedure by its address, its service id and its procedure id, whichever
 families declare it, and holds one name for it: a declaration of an address it holds under the same
 name takes the same series, and so does one of its service at another revision, which no label
@@ -286,7 +294,8 @@ their order:
 | `its name at another address` | a name its service holds at another address, the two one by `spec.md` 16.6     |
 | `past the ceiling`            | one procedure more than its families name at most (7.4)                        |
 
-A declaration refused declares nothing.
+A declaration refused declares nothing. What a service declares as it is offered on a server is one
+declaration: refused for one procedure, it declares none of them.
 
 7.4. A side's client families name `maximumProcedures` procedures at most, its server families as
 many, and its notification families as many: 1,000 by default, a whole number from 1 to
@@ -294,12 +303,14 @@ many, and its notification families as many: 1,000 by default, a whole number fr
 registry is made, naming `maximumProcedures`, its range and the value. `_OTHER`'s series are its
 router's, and count against none.
 
-7.5. Every series is made before it counts. As a procedure is declared, the registry makes its
-series at 0 in each family it is declared to, under the `type` its router gives it (section 8.2):
-its started count; each outcome of its family, and under `failure` each code its family's exits can
-end with; in its subscriptions dropped, those codes and none; its buckets, its `_sum` and its
-`_count`. As it is given to a router, the registry makes that router's `_OTHER` series in its call
-families. A count never makes a series.
+7.5. A registry holds every count before it counts, and a count makes none. As a procedure is
+declared, it makes, in each family the procedure is declared to: its started count; its handled
+count and a histogram, its buckets and its `_sum`, for each way section 9 lets its calls end; its
+notifications sent, failed and heard; and its subscriptions dropped, for each code a family's exits
+can end with and for a close. As it is given to a router, the registry makes that router's `_OTHER`
+counts in its call families. The exposition writes every counter from 0, and the histogram of the
+results. The histogram of any other end is written from its first count, whole. An alert that has to
+see the first failure of a kind reads the handled counters.
 
 7.6. The codes a family's exits can end with, by section 9's and section 10's tables:
 
@@ -315,88 +326,128 @@ a procedure's server series take none of their codes. A route refused is `_OTHER
 request its connection's transport does not take, which is its procedure's (8.3): its series take
 `SERVICE_UNKNOWN` and `PROCEDURE_UNKNOWN` for it.
 
-7.7. So a procedure takes 64 series in the server families: 44 in the histogram, its 42 buckets, its
-`_sum` and its `_count`; 1 started; and 19 handled, `result`, `cancelled`, `closed` and `error`, and
-`failure` under each of its 15 codes. It takes 75 in the client families: 44, 1, and 30 handled,
-`timeout` besides and 25 codes. It takes 28 in the notification families of the side that notifies,
-2 sent and 26 dropped, its 25 codes and none; and 27 in those of the side that hears, 1 heard and 26
-dropped, the same 26. `_OTHER` takes 74 series in the server families of a router and 75 in
-its client families.
+7.7. So a procedure writes 41 series in the server families before any call: 1 started; 19 handled,
+its result, its 15 codes, `cancelled`, `closed` and `error`; and 21 in the histogram of its results,
+19 buckets, its `_sum` and its `_count`. Each of the 18 other ways its calls can end adds 21 once a
+call ended so: 419 at most. It writes 52 in the client families, 30 of them handled, `timeout`
+besides and 25 codes, and 21 more for each of 29 ways: 661 at most. It writes 28 in the notification
+families of the side that notifies, 2 sent and 26 dropped, its 25 codes and a close; and 27 in those
+of the side that hears, 1 heard and 26 dropped, the same 26. `_OTHER` writes 51 series in the server
+families of a registry given to a router and 52 in its client families, 639 and 661 at most.
 
 ## 8. The families
 
 _Metrics: `spec/metrics.json`._
 
-8.1. A registry writes nine families. Its two histograms take OpenTelemetry's semantic conventions
-for RPC, Stable at
-[1.45.0](https://github.com/open-telemetry/semantic-conventions/blob/v1.45.0/docs/rpc/rpc-metrics.md):
-`rpc.client.call.duration` and `rpc.server.call.duration`, named as a Prometheus name is written,
-`bead` in place of `rpc`. The started counters follow gRPC's
+8.1. A registry writes ten families. Two are OpenTelemetry's, its semantic conventions for RPC,
+Stable at
+[1.46.0](https://github.com/open-telemetry/semantic-conventions/blob/v1.46.0/docs/rpc/rpc-metrics.md):
+`rpc.client.call.duration` and `rpc.server.call.duration`. Their names, their labels and their help
+are what OpenTelemetry's
+[Prometheus compatibility](https://github.com/open-telemetry/opentelemetry-specification/blob/v1.64.0/specification/compatibility/prometheus_and_openmetrics.md)
+makes of the conventions' names, attributes and descriptions. The eight others are counters of
+Bead's own, since the conventions define none for RPC. They begin with `bead`, the value of
+`rpc.system.name`, as the conventions name a system's own metrics, and their `rpc_method`, their
+`error_type` and their `rpc_status_code` are the histograms'. The started counters follow gRPC's
 [A66](https://github.com/grpc/proposal/blob/master/A66-otel-stats.md), and the `_handled_total`
 families take the shape of grpc-ecosystem's
-[`go-grpc-middleware`](https://github.com/grpc-ecosystem/go-grpc-middleware). The notifications sent
-and heard part by role, as OpenTelemetry's messaging conventions do, which are in Development at
-1.45.0. A subscription dropped counts once at each of its ends, in one family with no label for the
-end. Where each end has a registry of its own, the target a series came from tells the ends apart;
-one registry given to both ends sums them (section 7.1), 2 for one subscription. The histograms
-part from the RPC conventions in four places. Their buckets are A66's (section 11.3), the ones the
-conventions give gRPC in place of their general ones. They carry no `rpc.system.name`, since the
-`bead` prefix names the system. `rpc.method` is two labels, `service` and `procedure` (section
-8.3), a split that 1.45.0 deprecates for one fully-qualified `rpc.method`. They carry neither
-`error.type` nor `rpc.status_code`: a failure's `code` is on the handled counters alone, and
-`outcome` tells the other exits apart (section 8.4). The conventions ask the client's histogram for
-`server.address` where it is available, and a router has none: it is given a transport, never an
-address. Each family has its type, the unit it counts, its labels and its help:
+[`go-grpc-middleware`](https://github.com/grpc-ecosystem/go-grpc-middleware): a handled count is its
+histogram's `_count`, written from 0. The notifications sent and heard part by role, as
+OpenTelemetry's messaging conventions do, which are in Development at 1.46.0. A subscription dropped
+counts once at each of its ends, in the family of its end's role, which its name says as the
+conventions ask of a metric whose side is ambiguous. The histograms depart from the conventions in
+two places. The conventions ask the client's for `server.address` where it is available, and a router
+has none: it is given a transport, never an address. They also put `error.type` on every operation
+that failed, and a result its requester cannot decode carries `rpc_status_code="OK"` and no
+`error_type`, though its caller's call fails: a router counts a call as its answer comes, before its
+requester decodes it (section 9.8). Each family has its type, the unit it counts, its labels and its
+help:
 
-| Family                              | Type      | Unit          | Labels                                            | Help                                                                                 |
-| ----------------------------------- | --------- | ------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `bead_client_call_duration_seconds` | histogram | seconds       | `service`, `procedure`, `type`                    | How long each call this side made took, from its start to its end, in seconds.       |
-| `bead_client_call_handled_total`    | counter   | calls         | `service`, `procedure`, `type`, `outcome`, `code` | Each call this side made, as it ended, by its outcome.                               |
-| `bead_client_call_started_total`    | counter   | calls         | `service`, `procedure`, `type`                    | Each call this side made, as its router took it.                                     |
-| `bead_notifications_heard_total`    | counter   | notifications | `service`, `procedure`                            | Each notification heard under a subscription this side holds.                        |
-| `bead_notifications_sent_total`     | counter   | notifications | `service`, `procedure`, `outcome`                 | Each notification for one subscription, handed to its transport or not.              |
-| `bead_server_call_duration_seconds` | histogram | seconds       | `service`, `procedure`, `type`                    | How long each call this side answered took, from its arrival to its end, in seconds. |
-| `bead_server_call_handled_total`    | counter   | calls         | `service`, `procedure`, `type`, `outcome`, `code` | Each call this side answered, as it ended, by its outcome.                           |
-| `bead_server_call_started_total`    | counter   | calls         | `service`, `procedure`, `type`                    | Each call this side answered, as its request opened it.                              |
-| `bead_subscriptions_dropped_total`  | counter   | subscriptions | `service`, `procedure`, `code`                    | Each subscription ended other than by its client's cancel, at this end.              |
+| Family                                    | Type      | Unit          | Labels                                                           | Help                                                                           |
+| ----------------------------------------- | --------- | ------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `bead_client_call_handled_total`          | counter   | calls         | `rpc_method`, `error_type`, `rpc_status_code`                    | Each call this side made, as it ended, by its outcome.                         |
+| `bead_client_call_started_total`          | counter   | calls         | `rpc_method`                                                     | Each call this side made, as its router took it.                               |
+| `bead_client_subscriptions_dropped_total` | counter   | subscriptions | `rpc_method`, `error_type`, `rpc_status_code`                    | Each subscription this side opened, ended other than by its own cancel.        |
+| `bead_notifications_heard_total`          | counter   | notifications | `rpc_method`                                                     | Each notification heard under a subscription this side holds.                  |
+| `bead_notifications_sent_total`           | counter   | notifications | `rpc_method`, `error_type`                                       | Each notification for one subscription, handed to its transport or not.        |
+| `bead_server_call_handled_total`          | counter   | calls         | `rpc_method`, `error_type`, `rpc_status_code`                    | Each call this side answered, as it ended, by its outcome.                     |
+| `bead_server_call_started_total`          | counter   | calls         | `rpc_method`                                                     | Each call this side answered, as its request opened it.                        |
+| `bead_server_subscriptions_dropped_total` | counter   | subscriptions | `rpc_method`, `error_type`, `rpc_status_code`                    | Each subscription this side answered, ended other than by its client's cancel. |
+| `rpc_client_call_duration_seconds`        | histogram | seconds       | `rpc_system_name`, `rpc_method`, `error_type`, `rpc_status_code` | Measures the duration of an outgoing Remote Procedure Call (RPC).              |
+| `rpc_server_call_duration_seconds`        | histogram | seconds       | `rpc_system_name`, `rpc_method`, `error_type`, `rpc_status_code` | Measures the duration of an incoming Remote Procedure Call (RPC).              |
 
-8.2. Client and server are a call's roles, as OpenTelemetry's span kinds are: `bead_client_*`
-counts the calls a side makes, its `tx`, and `bead_server_*` those it answers, its `rx`, whatever the
-side. A server's commands to a client count among its client calls, and a client's answers to them
-among its server calls. `type` is `request` or `command`, by the router's side: a client's router
-makes requests and answers commands, a server's the reverse.
+8.2. Client and server are a call's roles, as OpenTelemetry's span kinds are: a client family counts
+the calls a side makes, its `tx`, and a server family those it answers, its `rx`, whatever the side.
+A server's commands to a client count among its client calls, and a client's answers to them among
+its server calls. A subscription is the request's that opened it: the side that hears made that
+request, and the side that notifies answered it. No label says whether a call is a request or a
+command: its role and its router's side do, a client's router making requests and answering
+commands, a server's the reverse. One registry given to a client's router and to a server's sums the
+two, under `_OTHER` and under a procedure whose definition names no kind (`spec.md` 16.11), declared
+to both in one role.
 
-8.3. `service` is the service's id, in decimal, and `procedure` its procedure's name; the two
-together are OpenTelemetry's `rpc.method`. A call the side has no declaration for is `_OTHER` for
-both, as `rpc.method` is for a method its server does not recognize: a request whose header does not
-read, a service or a procedure unknown, a request that names a destination, a call made that carries
-no series. A call its connection's transport does not take (`spec.md` 9.11) is its procedure's
-where its router declares it, as one past step 3 is (9.3), and ends `failure` with the code it was
-answered: its series tells it from an absent procedure's, which no peer can. A relay counts the
-calls it relays under its server families' `_OTHER`, and their leg B, which carries none, as
-`_OTHER` in client families: `command` toward a connection of the relay's own, through its own
-router's `request`, in its registry; `request` through a router it calls, in that router's. No
-procedure is named `_OTHER`, which starts with no lower-case letter (`spec.md` 16.4); a registry
-given one keeps its series apart, its `service` a decimal. The notification families have no
+8.3. `rpc_method` names a procedure whole, as `rpc.method` is a method's fully-qualified name: its
+service's id, in decimal, a slash, then its name, `1/echo`. The id is what names a service on the
+wire (`spec.md` 16.1), and no name holds a slash (`spec.md` 16.4). A registry holds no service's
+name, so `1/echo` is what every query shows, and a dashboard that shows a name maps it from the id.
+An id is one contract's: two applications can each have a service 1, so a query over several of them
+groups by what tells their targets apart, `job`, as well as by `rpc_method`. A call the side has no
+declaration for is `_OTHER`, as `rpc.method` is for a method its server does not recognize: a
+request whose header does not read, a service or a procedure unknown, a request that names a
+destination, a call made that carries no series. A call its connection's transport does not take
+(`spec.md` 9.11) is its procedure's where its router declares it, as one past step 3 is (9.3), and
+fails with the code it was answered: its series tells it from an absent procedure's, which no peer
+can. A relay counts the calls it relays under its server families' `_OTHER`, and their leg B, which
+carries none, as `_OTHER` in client families: toward a connection of the relay's own in its
+registry, and through a router it calls in that router's. The notification families have no
 `_OTHER`: a notification sent, heard or ended belongs to a procedure its side declared. No label is
 ever a connection, a session, a call id, a destination or a credential.
 
-8.4. `outcome` says how a call ended, `result`, `failure`, `timeout` (a call made alone),
-`cancelled`, `closed` or `error`, by section 9's exits, and what became of a notification, `sent` or
-`failed`. `code` is set on `failure` alone and on a subscription dropped by a failure: a protocol
+8.4. A call ends by one `outcome`, and a `failure` with a `code`, by section 9's tables: a protocol
 code by its name in `spec.md` section 8, `ACCESS_DENIED`; a code that section names none of,
-`_OTHER`; a procedure's own failure, `application`. On a call's failure, `code` holds what
-OpenTelemetry's `rpc.status_code` and `error.type` both hold. OpenTelemetry also sets `error.type`
-on a call that ends `timeout`, `cancelled`, `closed` or `error`, which `outcome` alone tells apart.
-A label left out is written nowhere, as Prometheus reads an empty one.
+`_OTHER`; a procedure's own failure, `application`. Its series says so with the conventions' two
+attributes. `rpc_status_code` is how it ended, on every end and at either side. `error_type` repeats
+it where the end is an error, and an error is not the same at the two roles, as the conventions have
+it for gRPC, Connect and Dubbo:
 
-8.5. What is under way is a started count less the handled counts of its `service`, `procedure` and
-`type`, exact within each series at its reading: a registry reads the counts of each `service`,
-`procedure` and `type` of a role once, its handled counts before its started count, and writes each
-of their lines from that one reading, so the difference never reads below 0. Across series, a side
-that counts from several threads reads each at its own instant, as Prometheus's client libraries
-collect. A family's `_handled_total` is written before its `_started_total`, as their names order
-them. No gauge is kept besides.
+| Outcome     | `rpc_status_code` | `error_type`, a call made | `error_type`, a call answered        |
+| ----------- | ----------------- | ------------------------- | ------------------------------------ |
+| `result`    | `OK`              |                           |                                      |
+| `failure`   | its code          | its code                  | its code, where the side is at fault |
+| `timeout`   | `timeout`         | `timeout`                 |                                      |
+| `cancelled` | `cancelled`       | `cancelled`               |                                      |
+| `closed`    | `closed`          | `closed`                  |                                      |
+| `error`     | `error`           | `error`                   | `error`                              |
+
+A call made is an error whenever it gave no result. A call answered is one where the side that
+answered is at fault. On a procedure's own series that is `PROCEDURE_FAILED` and `error` alone: the
+side holds the procedure, so any other refusal is of what its requester did or sent, of the
+connection it came by, or of a bound. Under `_OTHER`, the side may also lack what it was asked for,
+lose it, or pass on a code that `spec.md` section 8 does not name, which the conventions count as an
+error for gRPC's `UNIMPLEMENTED`, `UNAVAILABLE` and `UNKNOWN`; the ten codes that are one there are
+`LAYOUT_UNSUPPORTED`, `KIND_UNSUPPORTED`, `DESTINATION_UNKNOWN`, `DESTINATION_UNREACHABLE`,
+`SERVICE_UNKNOWN`, `PROCEDURE_UNKNOWN`, `SUBSCRIPTION_UNSUPPORTED`, `PROCEDURE_FAILED`,
+`DESTINATION_LOST` and `_OTHER`. `CAPACITY_EXCEEDED` is an error at neither, as the conventions
+leave gRPC's `RESOURCE_EXHAUSTED` out of a server's errors.
+
+A requester whose time passes sends a cancel (`spec.md` 9.9, 10.1), which says nothing of why. One
+that hangs up closes its connection, as a request aborted at a gateway does (`transcoding.md` 9.1).
+So a call its caller gave up on ends `cancelled` or `closed` at the side that answers, with no
+`error_type`, where a gRPC server counts `DEADLINE_EXCEEDED`: a side too slow for its callers shows
+in those two counts and in their durations, never in its errors. A `timeout` is a call made's alone.
+
+`OK` is the conventions' word for a success, and no code's name. `application`, `timeout`,
+`cancelled`, `closed` and `error` are statuses of the metrics' own, in lower case, so none is ever a
+code's name either. A label left out is written nowhere, as Prometheus reads an empty one:
+`error_type=""` selects what is no error, and `rpc_status_code="OK"` the results. `rpc_system_name`
+is `bead` on each histogram's series, and on them alone.
+
+8.5. What is under way is a started count less the handled counts of its role and its `rpc_method`,
+whatever their labels besides. It is exact within each `rpc_method` at its reading: a registry reads
+the counts of each `rpc_method` of a role once, how its calls ended before its started count, and
+writes each of their lines from that one reading, so the difference never reads below 0, and a
+histogram's `_count` is its handled count. Across series, a side that counts from several threads
+reads each at its own instant, as Prometheus's client libraries collect. No gauge is kept besides.
 
 ## 9. The gates
 
@@ -404,54 +455,56 @@ _Metrics: `spec/metrics.json`._
 
 9.1. A router counts every call at its gates:
 
-| Gate                      | Where                                                                                                                                                                                                                               |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A server call starts      | as its request opens its call, past steps 1 and 2 of `spec.md` 9.2, which answer nothing, open no call and are reported, not counted; timed from that request's arrival, so a credential's wait and a transfer's chunks fall within |
-| A server call ends        | as its answer is handed to its transport, a whole answer at its own hand-off, a result sent as a transfer at its last chunk's, or as it ends unanswered; timed to that instant                                                      |
-| A client call starts      | as its router's `request` takes it, once nothing makes it a programmer's error and its signal is not aborted                                                                                                                        |
-| A client call ends        | as its router settles it: its answer come whole, a refusal of its router's, its time passed, its caller's cancel, its connection gone; timed to that instant                                                                        |
-| A notification goes       | as it is handed to its transport for one subscription, at once or from its queue as a credit lets it go (`spec.md` 11.8, 11.9), or as it cannot be                                                                                  |
-| A notification is heard   | as its router pairs it with a subscription it holds                                                                                                                                                                                 |
-| A subscription is dropped | as its router ends it other than by its client's cancel, at each of its ends                                                                                                                                                        |
+| Gate                      | Where                                                                                                                                                                                                                                     |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A server call starts      | as its request opens its call, past steps 1 and 2 of `spec.md` 9.2, which answer nothing, open no call and are reported, not counted; timed from that request's arrival, so a credential's wait and a transfer's chunks fall within       |
+| A server call ends        | as its answer is handed to its transport, a whole answer at its own hand-off, a result sent as a transfer at its last chunk's, or as it ends unanswered; timed to that instant                                                            |
+| A client call starts      | as its router's `request` takes it, in the call's turn, once nothing makes it a programmer's error and its signal is not aborted; timed from there, so its wait for its connection to authenticate falls within (`spec.md` 13.14, item 2) |
+| A client call ends        | as its router settles it: its answer come whole, a refusal of its router's, its time passed, its caller's cancel, its connection gone; timed to that instant                                                                              |
+| A notification goes       | as it is handed to its transport for one subscription, at once or from its queue as a credit lets it go (`spec.md` 11.8, 11.9), or as it cannot be                                                                                        |
+| A notification is heard   | as its router pairs it with a subscription it holds                                                                                                                                                                                       |
+| A subscription is dropped | as its router ends it other than by its client's cancel, at each of its ends                                                                                                                                                              |
 
 9.2. An answer, or a notification, handed to its transport and then refused by it keeps what was
 counted at its hand-off, and the refusal is reported (`spec.md` 9.0).
 
 9.3. A router takes a call it makes in this order: first what makes it a programmer's error, a
-timeout or a payload's limit that does not hold, a credential no call presents (`spec.md` 13.4)
-and one no header of its request holds (`spec.md` 4.4), a subscription its router does not hold, a
-command that names no connection, and a signal aborted already, each refused and not counted; then
-the call starts; then every check that can refuse it, each ending it in the turn it started. A
-request whose header does not read, answered at the gate (`spec.md` 9.6.2), starts and ends in one
-turn too, under `_OTHER`; so does a request past the calls its connection has its side answer at
-once (`spec.md` 9.2, step 3), under its procedure's series when its router declares it, `_OTHER`'s
-otherwise (7.3).
+timeout or a payload's limit that does not hold, a credential no call presents (`spec.md` 13.4) and
+one no header of its request holds (`spec.md` 4.4), a subscription its router does not hold, a
+command that names no connection, and last a signal aborted by then, each refused and not counted: a
+call cancelled before its turn starts nothing. Then the call starts; then every check that can
+refuse it, each ending it in the turn it started. A call that waits for its connection to authenticate
+(`spec.md` 13.14, item 2) is held to the calls that wait in that turn, and meets the checks left as it
+goes. A request whose header does not read, answered at the gate (`spec.md` 9.6.2), starts and ends in one turn too, under `_OTHER`; so does a request past
+the calls its connection has its side answer at once (`spec.md` 9.2, step 3), under its procedure's
+series when its router declares it, `_OTHER`'s otherwise (7.3). A signal that aborts once its side
+was disposed of leaves the call to that dispose, which ends it `closed`.
 
 9.4. Each call a side answers ends as one of these, the sections `spec.md`'s:
 
-| A call this side answers                                                                                                                                                                               | `outcome`   | `code`                                                                                |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------- | ------------------------------------------------------------------------------------- |
-| its result is handed to its transport, whole or by its last chunk (9.3, 12.5)                                                                                                                          | `result`    |                                                                                       |
-| its call past those its connection has it answer at once, or past twice as many with those its resolvers outlive (9.2, step 3)                                                                         | `failure`   | `CAPACITY_EXCEEDED`                                                                   |
-| its route is refused (9.2, steps 4 and 5)                                                                                                                                                              | `failure`   | `DESTINATION_UNKNOWN`, `SERVICE_UNKNOWN`, `PROCEDURE_UNKNOWN`                         |
-| its credential is refused, or its verifier fails, or it would wait past the calls let wait for its issuer (9.2, step 6; 13.8, 13.9)                                                                    | `failure`   | `CREDENTIAL_UNSUPPORTED`, `SESSION_REQUIRED`, `PROCEDURE_FAILED`, `CAPACITY_EXCEEDED` |
-| its admission refuses it, or fails (9.2, step 6)                                                                                                                                                       | `failure`   | the refusal's name, of the admission's block; `PROCEDURE_FAILED`                      |
-| its subscription cannot be carried back (9.2, step 7)                                                                                                                                                  | `failure`   | `SUBSCRIPTION_UNSUPPORTED`                                                            |
-| its payload, or its transfer's total, past its limit, or a transfer its side takes none of (9.2, step 8; 12.3)                                                                                         | `failure`   | `PAYLOAD_TOO_LARGE`                                                                   |
-| its transfer's opening refused: no byte of its payload, its whole total, or other than its sender places in it (12.3)                                                                                  | `failure`   | `CHUNK_INVALID`                                                                       |
-| its transfer's opening past the transfers its connection receives at once, or past twice as many with those its resolvers outlive (12.3), or waiting for the budget past its bound (12.4)              | `failure`   | `CAPACITY_EXCEEDED`                                                                   |
-| its request's transfer ended before its payload is whole: a chunk refused, a chunk that does not read, or nothing came (9.6.4, 12.6, 12.7)                                                             | `failure`   | `CHUNK_INVALID`, `CREDIT_EXCEEDED`, `TRANSFER_STALLED`                                |
-| its header does not read, and it is answered (9.6.2)                                                                                                                                                   | `failure`   | `ENVELOPE_MALFORMED`, `LAYOUT_UNSUPPORTED`, `ENVELOPE_TOO_LARGE`                      |
-| a payload its procedure cannot read (9.5)                                                                                                                                                              | `failure`   | `PAYLOAD_UNDECODABLE`                                                                 |
-| its payload reads and its procedure's rules refuse it (18.2)                                                                                                                                           | `failure`   | `PAYLOAD_INVALID`                                                                     |
-| an error of its side's own before it answers: a resolver that fails, a codec that fails other than by its refusal, a rule that fails to judge, or a result it cannot send (9.0, 9.5, 12.1, 17.2, 18.2) | `failure`   | `PROCEDURE_FAILED`                                                                    |
-| a procedure's own failure, or a refusal of admission its resolver answers (9.5)                                                                                                                        | `failure`   | `application`; the refusal's name                                                     |
-| its subscription's queue past its bounds before its answer (11.10)                                                                                                                                     | `failure`   | `CAPACITY_EXCEEDED`                                                                   |
-| its result's transfer stalled, nothing coming for `transferInactivityTimeout` before its last chunk (12.7)                                                                                             | `failure`   | `TRANSFER_STALLED`                                                                    |
-| a relayed call's answer: its destination's, passed on, or its relay's own (14.3, 14.5)                                                                                                                 | as answered | as answered                                                                           |
-| its requester cancels it, its credential resolving or not, its transfer under way or not (10.2, 12.7)                                                                                                  | `cancelled` |                                                                                       |
-| its connection closes, or the side is disposed (9.10, 12.10)                                                                                                                                           | `closed`    |                                                                                       |
-| it ends with no answer handed to its transport, its handler failing and its answer as failed unable to go, and is reported (9.0)                                                                       | `error`     |                                                                                       |
+| A call this side answers                                                                                                                                                                                                | `outcome`   | `code`                                                                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------ |
+| its result is handed to its transport, whole or by its last chunk (9.3, 12.5)                                                                                                                                           | `result`    |                                                                                                        |
+| its call past those its connection has it answer at once, or past twice as many with those its resolvers outlive (9.2, step 3)                                                                                          | `failure`   | `CAPACITY_EXCEEDED`                                                                                    |
+| its route is refused (9.2, steps 4 and 5)                                                                                                                                                                               | `failure`   | `DESTINATION_UNKNOWN`, `SERVICE_UNKNOWN`, `PROCEDURE_UNKNOWN`                                          |
+| its credential is refused, or its verifier fails, or the token it authenticates its connection with is refused, or it would wait past the calls let wait for its issuer (9.2, step 6; 13.8, 13.9; 13.13, items 1 and 2) | `failure`   | `CREDENTIAL_UNSUPPORTED`, `SESSION_REQUIRED`, `ACCESS_DENIED`, `PROCEDURE_FAILED`, `CAPACITY_EXCEEDED` |
+| its admission refuses it, or fails (9.2, step 6)                                                                                                                                                                        | `failure`   | the refusal's name, of the admission's block; `PROCEDURE_FAILED`                                       |
+| its subscription cannot be carried back (9.2, step 7)                                                                                                                                                                   | `failure`   | `SUBSCRIPTION_UNSUPPORTED`                                                                             |
+| its payload, or its transfer's total, past its limit, or a transfer its side takes none of (9.2, step 8; 12.3)                                                                                                          | `failure`   | `PAYLOAD_TOO_LARGE`                                                                                    |
+| its transfer's opening refused: no byte of its payload, its whole total, or other than its sender places in it (12.3)                                                                                                   | `failure`   | `CHUNK_INVALID`                                                                                        |
+| its transfer's opening past the transfers its connection receives at once, or past twice as many with those its resolvers outlive (12.3), or waiting for the budget past its bound (12.4)                               | `failure`   | `CAPACITY_EXCEEDED`                                                                                    |
+| its request's transfer ended before its payload is whole: a chunk refused, a chunk that does not read, or nothing came (9.6.4, 12.6, 12.7)                                                                              | `failure`   | `CHUNK_INVALID`, `CREDIT_EXCEEDED`, `TRANSFER_STALLED`                                                 |
+| its header does not read, and it is answered (9.6.2)                                                                                                                                                                    | `failure`   | `ENVELOPE_MALFORMED`, `LAYOUT_UNSUPPORTED`, `ENVELOPE_TOO_LARGE`                                       |
+| a payload its procedure cannot read (9.5)                                                                                                                                                                               | `failure`   | `PAYLOAD_UNDECODABLE`                                                                                  |
+| its payload reads and its procedure's rules refuse it (18.2)                                                                                                                                                            | `failure`   | `PAYLOAD_INVALID`                                                                                      |
+| an error of its side's own before it answers: a resolver that fails, a codec that fails other than by its refusal, a rule that fails to judge, or a result it cannot send (9.0, 9.5, 12.1, 17.2, 18.2)                  | `failure`   | `PROCEDURE_FAILED`                                                                                     |
+| a procedure's own failure, or a refusal of admission its resolver answers (9.5)                                                                                                                                         | `failure`   | `application`; the refusal's name                                                                      |
+| its subscription's queue past its bounds before its answer (11.10)                                                                                                                                                      | `failure`   | `CAPACITY_EXCEEDED`                                                                                    |
+| its result's transfer stalled, nothing coming for `transferInactivityTimeout` before its last chunk (12.7)                                                                                                              | `failure`   | `TRANSFER_STALLED`                                                                                     |
+| a relayed call's answer: its destination's, passed on, or its relay's own (14.3, 14.5)                                                                                                                                  | as answered | as answered                                                                                            |
+| its requester cancels it, its credential resolving or not, its transfer under way or not (10.2, 12.7)                                                                                                                   | `cancelled` |                                                                                                        |
+| its connection closes, or the side is disposed (9.10, 12.10)                                                                                                                                                            | `closed`    |                                                                                                        |
+| it ends with no answer handed to its transport, its handler failing and its answer as failed unable to go, and is reported (9.0)                                                                                        | `error`     |                                                                                                        |
 
 9.5. A call whose result goes as a transfer ends at its last chunk: until then it can still end
 `failure` `TRANSFER_STALLED`, `cancelled` or `closed`, and is counted so. A request that opens a
@@ -460,20 +513,20 @@ subscription and is refused in its own answer, its queue past its bounds before 
 
 9.6. Each call a side makes ends as one of these, the sections `spec.md`'s:
 
-| A call this side makes                                                                                                                                                                                | `outcome`   | `code`                            |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | --------------------------------- |
-| it asks for `OPAQUE` and its side knows no session, or would present a default withdrawn, before it goes (13.4)                                                                                       | `failure`   | `SESSION_REQUIRED`                |
-| it presents a credential its transport cannot carry, before it goes (13.4)                                                                                                                            | `failure`   | `DESTINATION_UNREACHABLE`         |
-| no call id is free, or its calls waiting on the connection number `maximumAnsweringCalls`, before it goes (9.1)                                                                                       | `failure`   | `CAPACITY_EXCEEDED`               |
-| its payload past its limit, a transfer its side sends none of, or one its header leaves no opening, past 1,020 bytes or without a byte within `chunkBytes` (12.1, 12.2, 12.3)                         | `failure`   | `PAYLOAD_TOO_LARGE`               |
-| its value its rules refuse, before it goes, in the turn it started (18.2)                                                                                                                             | `failure`   | `PAYLOAD_INVALID`                 |
-| a result comes whole (9.7, 12.6), whether its requester decodes it or not                                                                                                                             | `result`    |                                   |
-| a failure comes (9.7), passed on by relays or not (7.5)                                                                                                                                               | `failure`   | its name, `application`, `_OTHER` |
-| its router ends it once it went: an answer that does not read (9.6.3), its result's transfer refused or a chunk of it that does not read (9.6.4, 12.3, 12.4, 12.6)                                    | `failure`   | its name                          |
-| its time passes (9.9), or its transfer's inactivity (12.7, 12.8)                                                                                                                                      | `timeout`   |                                   |
-| its caller cancels it (10.1)                                                                                                                                                                          | `cancelled` |                                   |
-| its connection is not open as it starts — one its side no longer holds, or a client's transport closing, closed or reconnecting — or closes, or the side is disposed (9.10), as section 9.7 counts it | `closed`    |                                   |
-| anything else its router fails it with: a transport that refuses its request, a client's transport before its open, uninitialized or connecting, among them, as section 9.7 counts it                 | `error`     |                                   |
+| A call this side makes                                                                                                                                                                                                                                                     | `outcome`   | `code`                            |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | --------------------------------- |
+| it asks for `OPAQUE` and its side knows no session, or would present a default withdrawn, before it goes (13.4)                                                                                                                                                            | `failure`   | `SESSION_REQUIRED`                |
+| it presents a credential its transport cannot carry, or would wait for an authentication its transport would carry in the clear, before it goes (13.4; 13.14, item 9)                                                                                                      | `failure`   | `DESTINATION_UNREACHABLE`         |
+| no call id is free, or its calls waiting on the connection number `maximumAnsweringCalls`, before it goes (9.1)                                                                                                                                                            | `failure`   | `CAPACITY_EXCEEDED`               |
+| its payload past its limit, a transfer its side sends none of, or one its header leaves no opening, past 1,020 bytes or without a byte within `chunkBytes` (12.1, 12.2, 12.3)                                                                                              | `failure`   | `PAYLOAD_TOO_LARGE`               |
+| its value its rules refuse, before it goes, in the turn it started (18.2)                                                                                                                                                                                                  | `failure`   | `PAYLOAD_INVALID`                 |
+| a result comes whole (9.7, 12.6), whether its requester decodes it or not                                                                                                                                                                                                  | `result`    |                                   |
+| a failure comes (9.7), passed on by relays or not (7.5), to it or to the authentication it waits for (13.14, item 2)                                                                                                                                                       | `failure`   | its name, `application`, `_OTHER` |
+| its router ends it once it went: an answer that does not read (9.6.3), its result's transfer refused or a chunk of it that does not read (9.6.4, 12.3, 12.4, 12.6)                                                                                                         | `failure`   | its name                          |
+| its time passes (9.9), its transfer's inactivity (12.7, 12.8), or the 10 seconds of the authentication it waits for (13.14, item 6)                                                                                                                                        | `timeout`   |                                   |
+| its caller cancels it (10.1)                                                                                                                                                                                                                                               | `cancelled` |                                   |
+| its connection is not open as it starts — one its side no longer holds, or a client's transport closing, closed or reconnecting — or closes, or the side is disposed (9.10), as section 9.7 counts it                                                                      | `closed`    |                                   |
+| anything else its router fails it with: a transport that refuses its request, a client's transport before its open, uninitialized or connecting, as section 9.7 counts it, or its access token's function that throws or gives what is no bearer token (13.14), among them | `error`     |                                   |
 
 9.7. A call to a connection that is not open fails with the type a connection that closes fails it
 with, and counts alike, `closed`: the two are one race with a close. A client's connection is not
@@ -496,8 +549,8 @@ its requester cannot decode came as a result, and is counted so at both ends; th
 failure. A request that opens a subscription counts as a call by its answer; what follows it is the
 notifications'. A failure whose code a procedure's server series take none of, which a resolver
 registered on its router itself, not through a service manager, alone can answer, counts under
-`PROCEDURE_FAILED`, the code a service manager answers in its place (`spec.md` 9.5), since no count
-makes a series (7.5).
+`PROCEDURE_FAILED`, the code a service manager answers in its place (`spec.md` 9.5), since a count
+makes none (7.5).
 
 ## 10. Notifications
 
@@ -507,21 +560,26 @@ _Metrics: `spec/metrics.json`._
 handed to its transport for one subscription, and `failed` for one that cannot be, too large for one
 envelope (`spec.md` 12.1), a value that does not write (`spec.md` 17.2), counted for each
 subscription it was for, its router disposed, a transport that throws as it is handed it, which is
-reported.
+reported. A notification sent carries no `error_type`, and one failed `error`, as a call its own
+side fails.
 
 10.2. `bead_notifications_heard_total` counts at the side that hears a notification its router pairs
 with a subscription it holds, whether it decodes or not. One under no subscription is reported, and
 one on a call id reserved dropped in silence (`spec.md` 11.7): neither is counted.
 
-10.3. `bead_subscriptions_dropped_total` counts at each end of a subscription, never from a service
-manager's `dropped` event:
+10.3. `bead_server_subscriptions_dropped_total` counts at the side that notifies, and
+`bead_client_subscriptions_dropped_total` at the side that hears, each its own end of a
+subscription, never from a service manager's `dropped` event. The `error_type` is the one section
+8.4 gives the role: the status, whatever it is, at the side that hears; `PROCEDURE_FAILED` alone at
+the side that notifies, on a series that is always a procedure's. That side judges no other code its
+application ends one with, so an application says a fault of its own by `PROCEDURE_FAILED`:
 
-| End                    | A subscription dropped                                                  | `code`                                           |
+| End                    | A subscription dropped                                                  | `rpc_status_code`                                |
 | ---------------------- | ----------------------------------------------------------------------- | ------------------------------------------------ |
 | the side that notifies | its queue past its bounds once it was answered (`spec.md` 11.10)        | `CAPACITY_EXCEEDED`                              |
 | the side that notifies | its session ended (`spec.md` 13.6)                                      | `SESSION_REQUIRED`                               |
 | the side that hears    | a failure on its call id once it was answered (`spec.md` 11.7, item 2)  | the failure's: its name, `application`, `_OTHER` |
-| either                 | its connection closes, or the side is disposed (`spec.md` 11.7, item 3) |                                                  |
+| either                 | its connection closes, or the side is disposed (`spec.md` 11.7, item 3) | `closed`                                         |
 | the side that notifies | a failure its application ends it with (`spec.md` 11.7, item 2)         | the failure's: its name, `application`, `_OTHER` |
 
 10.4. A client's cancel (`spec.md` 11.7, item 1) drops nothing, at either end. A notification a
@@ -538,37 +596,41 @@ the difference in whole microseconds: the difference taken in nanoseconds, round
 then its fraction of a microsecond dropped, so that a reading held as a binary fraction drops no
 microsecond, and 0.3 ms less 0.2 ms reads 100 µs.
 
-11.2. Every call that ends is observed, whatever its outcome, so a series' `_count` is the sum of
-its handled counts, each series at one reading (section 8.5).
+11.2. Every call that ends is observed once, whatever its outcome, under the labels of its end
+(section 8.4). So a series' `_count` is the handled count of the same labels, and is its `+Inf`
+bucket.
 
-11.3. The buckets are A66's, its 0 included: 41 bounds and `+Inf`, 42 buckets, from 0 to 100 s. A
-duration of _d_ µs falls in every bucket whose bound, in microseconds, is _d_ or more: an integer
-comparison, so a call the clock saw take no time falls in the bucket of 0. Each bound is written as
-its `le`, OpenMetrics' canonical number for it, Go's `%g` with a `.0` added when it holds no point
-and no exponent, the string Prometheus 3 stores whatever a target writes. A side writes these
-constants from a table, formatting no number:
+11.3. The buckets are the conventions' for a duration, 18 bounds and `+Inf`, 19 buckets, from 100 µs
+to 60 s. A duration of _d_ µs falls in every bucket whose bound, in microseconds, is _d_ or more: an
+integer comparison. Each bound is written as its `le`, OpenMetrics' canonical number for it, Go's
+`%g` with a `.0` added when it holds no point and no exponent, the string Prometheus 3 stores
+whatever a target writes. A side writes these constants from a table, formatting no number:
 
-|  Bound, µs | `le`     |   Bound, µs | `le`     |  Bound, µs | `le`     |
-| ---------: | -------- | ----------: | -------- | ---------: | -------- |
-|          0 | `0.0`    |          10 | `1e-05`  |         50 | `5e-05`  |
-|        100 | `0.0001` |         300 | `0.0003` |        600 | `0.0006` |
-|        800 | `0.0008` |       1,000 | `0.001`  |      2,000 | `0.002`  |
-|      3,000 | `0.003`  |       4,000 | `0.004`  |      5,000 | `0.005`  |
-|      6,000 | `0.006`  |       8,000 | `0.008`  |     10,000 | `0.01`   |
-|     13,000 | `0.013`  |      16,000 | `0.016`  |     20,000 | `0.02`   |
-|     25,000 | `0.025`  |      30,000 | `0.03`   |     40,000 | `0.04`   |
-|     50,000 | `0.05`   |      65,000 | `0.065`  |     80,000 | `0.08`   |
-|    100,000 | `0.1`    |     130,000 | `0.13`   |    160,000 | `0.16`   |
-|    200,000 | `0.2`    |     250,000 | `0.25`   |    300,000 | `0.3`    |
-|    400,000 | `0.4`    |     500,000 | `0.5`    |    650,000 | `0.65`   |
-|    800,000 | `0.8`    |   1,000,000 | `1.0`    |  2,000,000 | `2.0`    |
-|  5,000,000 | `5.0`    |  10,000,000 | `10.0`   | 20,000,000 | `20.0`   |
-| 50,000,000 | `50.0`   | 100,000,000 | `100.0`  |            | `+Inf`   |
+|  Bound, µs | `le`      |
+| ---------: | --------- |
+|        100 | `0.0001`  |
+|        250 | `0.00025` |
+|        500 | `0.0005`  |
+|      1,000 | `0.001`   |
+|      2,500 | `0.0025`  |
+|      5,000 | `0.005`   |
+|     10,000 | `0.01`    |
+|     25,000 | `0.025`   |
+|     50,000 | `0.05`    |
+|    100,000 | `0.1`     |
+|    250,000 | `0.25`    |
+|    500,000 | `0.5`     |
+|  1,000,000 | `1.0`     |
+|  2,500,000 | `2.5`     |
+|  5,000,000 | `5.0`     |
+| 10,000,000 | `10.0`    |
+| 30,000,000 | `30.0`    |
+| 60,000,000 | `60.0`    |
+|            | `+Inf`    |
 
 11.4. A side reads its durations as finely as its platform's monotonic clock: in a browser, at the
-coarsening W3C High Resolution Time sets, 100 µs or 5 µs, its buckets under it holding zeros and its
-`_sum` a multiple of it. The trace keeps its whole milliseconds; its duration is the service
-manager's, the metrics' the router's.
+coarsening W3C High Resolution Time sets, 100 µs or 5 µs, its `_sum` a multiple of it. The trace
+keeps its whole milliseconds; its duration is the service manager's, the metrics' the router's.
 
 ## 12. The exposition
 
@@ -582,15 +644,16 @@ and gives its media type with it: `text/plain; version=0.0.4; charset=utf-8`.
 `# HELP` line, then its `# TYPE` line, then its series; a family that holds none is not written.
 
 12.3. Within a family, the series come by service id, then procedure id, `_OTHER` last; then by
-`type`, `request` first; then by `outcome`, in the order `result`, `failure`, `timeout`,
-`cancelled`, `closed`, `error`, or `sent` then `failed`; then by `code`, none first, then by its
-number in `spec.md` section 8, `application` and `_OTHER` last. A histogram's series writes its
-buckets rising to `+Inf`, then its `_sum`, then its `_count`.
+their end: a result, or a notification sent, first; a failure by its code, by its number in
+`spec.md` section 8, `application` and `_OTHER` last; then `timeout`, `cancelled`, `closed`, and an
+`error`, or a notification failed, last. A histogram's series writes its buckets rising
+to `+Inf`, then its `_sum`, then its `_count`.
 
-12.4. A series' labels come in the order `service`, `procedure`, `type`, `outcome`, `code`, `le`,
-each written `name="value"`, a comma between, none around. A label's value is written with `\`, `"`
-and line feed escaped as `\\`, `\"` and `\n`, and a help with `\` and line feed escaped, as 0.0.4
-escapes them; a lone surrogate in a name is written U+FFFD, as `spec.md` 7.4 writes a detail.
+12.4. A series' labels come in the order `rpc_system_name`, `rpc_method`, `error_type`,
+`rpc_status_code`, `le`, each written `name="value"`, a comma between, none around. A label's value
+is written with `\`, `"` and line feed escaped as `\\`, `\"` and `\n`, and a help with `\` and line
+feed escaped, as 0.0.4 escapes them; a lone surrogate in a name is written U+FFFD, as `spec.md` 7.4
+writes a detail.
 
 12.5. A count, and a `_count`, is written in decimal; a `le` from 11.3's table; and a `_sum` from
 its whole microseconds, held exactly past 2⁵³ µs, where a double stops being exact. A `_sum` is
@@ -599,10 +662,12 @@ their trailing zeros, never with an exponent: 10 µs `0.00001`, 2,500,000 µs `2
 
 12.6. A line holds no timestamp, and ends with a line feed, the last one too.
 
-12.7. An application serves the text where it likes, at `/metrics` beside its `/health`, or appends
-it to its own exposition when that one is 0.0.4: Bead's families are `bead_*` alone, each one group.
-One whose exposition is OpenMetrics serves Bead's at a path of its own, a second target. Bead opens
-no port.
+12.7. An application serves the text at a path of its own, a scrape target of its own: 0.0.4 takes
+one `# TYPE` line a name, and its lines as one group, and a library that follows the conventions
+writes `rpc_client_call_duration_seconds` or `rpc_server_call_duration_seconds` from its first call,
+which can come long after the application starts. One that knows nothing else writes either family
+into its own 0.0.4 exposition can append the text to it instead. `rpc_system_name` tells the
+systems' series apart in one query. Bead opens no port.
 
 ## 13. The trace of parcels
 
@@ -661,6 +726,9 @@ its adapter says so: once its broker acknowledged it, or at once where its adapt
 go at once (`spec.md` 15.24, 15.33, 15.34). A name held as the link connects is told as that link
 tells `up`, just before it, in the order its broker acknowledged them: a link lost, taken over or
 stopped before its `up` tells none of its names, and a name let go before it is told nothing. A
+server's start that links its participant asks its names once that link tells `up` (`spec.md`
+15.21), so each is told after that `up`, as its broker acknowledges it; one whose link was lost
+before its broker answered is told as the next link tells `up`, just before it. A
 listener that comes as the link connects hears, just before its `up`, every name held as that link
 connects, those its broker acknowledged before the listener came among them, and no let-go of a name
 it was not told held. Read by pull (13.8), the names held include it from its broker's
@@ -707,7 +775,8 @@ filters what it receives, as 0013's call listener does; there is no per-kind sel
 source.
 
 13.10. Twin tests hold each event and verdict, a takeover and no later transition, a link lost with
-the ordinals it ends and restored as another incarnation, the names held as the link connects told
+the ordinals it ends and restored as another incarnation, a server's start that links its
+participant, its names told after that link's `up`, the names held as the link connects told
 just before its `up`, in the order its broker acknowledged them, reversed from the order asked, the
 pull reading each from its acknowledgement, a listener that came meanwhile hearing them all, none
 told of a link lost before its `up` and a name let go before it told nothing, a reconnection a stop

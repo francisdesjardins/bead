@@ -6,6 +6,33 @@ namespace Bead.Tests;
 /// </summary>
 public sealed class RequestFieldsTests
 {
+    // spec 15.12; Kestrel's own: the other sides' HTTP parsers hand a field on as its octets
+    [Fact]
+    public void EncodingOf_leaves_Kestrel_a_Content_Length_decodes_a_field_one_character_an_octet_and_marks_a_Connection_that_holds_an_octet_no_option_does()
+    {
+        byte[] lone = [(byte)'a', 0xE9, 0x9B];
+
+        Assert.Null(RequestFields.EncodingOf("Content-Length"));
+        Assert.Null(RequestFields.EncodingOf("content-length"));
+        Assert.Equal("a\u00e9\u009b", RequestFields.EncodingOf("X-Other")!.GetString(lone));
+
+        var connection = RequestFields.EncodingOf("Connection")!;
+
+        Assert.Equal("close, TE\t", connection.GetString("close, TE\t"u8));
+        Assert.Equal("", connection.GetString([]));
+
+        // what the walk refuses, beside two options, which Kestrel leaves as they are
+        foreach (var octets in (byte[][])[lone, [0xC3, 0xA9], [0x01], [.. "close, "u8, 0x7F], [0xE9]])
+        {
+            Assert.Equal("\u0001, close, keep-alive", connection.GetString(octets));
+        }
+
+        Assert.False(HostsAndOrigins.IsTakenField("connection", connection.GetString(lone)));
+
+        // a NUL stays Kestrel's to refuse, a trailer's among them
+        Assert.Equal("\0", connection.GetString("close, a\0b"u8));
+    }
+
     // spec 15.12; RFC 9110 §8.6
     [Fact]
     public void IsCountedLength_takes_digits_alone_whose_number_is_2_63_1_at_most_leading_zeros_read_by_value_and_refuses_any_other()

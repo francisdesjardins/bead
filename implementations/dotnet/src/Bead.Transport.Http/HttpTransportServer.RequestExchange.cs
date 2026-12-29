@@ -82,6 +82,8 @@ public sealed partial class HttpTransportServer
 
             internal required Action<(TConnection Connection, string Why)> Drop { get; init; }
 
+            internal required Func<TConnection, Writing> WritingOf { get; init; }
+
             internal required Func<Func<CancellationToken, Task>?> Answering { get; init; }
         }
 
@@ -218,6 +220,14 @@ public sealed partial class HttpTransportServer
         {
             var (connection, waiting, headAt) = call;
             var declared = context.Request.ContentLength;
+
+            if (declared == 0)
+            {
+                // ! a request that declares no body is sent no 100 (spec 15.12). Kestrel sends
+                // one as an HTTP/2 read waits on an open stream while its fields hold Expect
+                context.Request.Headers.Remove("Expect");
+            }
+
             var body = new byte[(int)Math.Min(declared ?? ReadBytes, ReadBytes)];
             var reader = context.Request.BodyReader;
             var length = 0;
@@ -251,7 +261,19 @@ public sealed partial class HttpTransportServer
                             Timeout.InfiniteTimeSpan);
                     }
 
-                    var result = await coming;
+                    ReadResult result;
+
+                    try
+                    {
+                        result = await coming;
+                    }
+                    catch (InvalidOperationException reason)
+                    {
+                        // ! Kestrel throws so on a trailer it cannot decode, one that holds a NUL say:
+                        // HTTP's own refusal, never the 500 of a failure of Bead's
+                        throw new Microsoft.AspNetCore.Http.BadHttpRequestException(reason.Message, StatusCodes.Status400BadRequest, reason);
+                    }
+
                     var pieces = result.Buffer;
 
                     // ! its read ended before its body: what it brought stays its reader's, which the
@@ -506,10 +528,14 @@ public sealed partial class HttpTransportServer
                 void Lost()
                 {
                     waiting.Written.TrySetException(new IOException("the exchange's socket held its answer past its deadline"));
+                }
+
+                void Dropped()
+                {
                     _port.Drop((connection, ServerBounds.LateOf((_bounds.MinimumSendBytesPerSecond, _bounds.SendGracePeriod))));
                 }
 
-                if (await WritePaced(context, new PacedAnswer { Bytes = ending.Bytes, Lost = Lost, BytesPerSecond = _bounds.MinimumSendBytesPerSecond, Grace = _bounds.SendGracePeriod, Platform = _bounds.Platform }))
+                if (await WritePaced(context, new PacedAnswer { Bytes = ending.Bytes, Lost = Lost, Dropped = Dropped, Writing = _port.WritingOf(connection), BytesPerSecond = _bounds.MinimumSendBytesPerSecond, Grace = _bounds.SendGracePeriod, Platform = _bounds.Platform }))
                 {
                     return null;
                 }

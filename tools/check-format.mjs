@@ -58,6 +58,9 @@ const ROOT = [
   'site/src/styles.css',
 ];
 
+// under `docs`, what beadc generates for the guides' contracts, `generate --check`'s to hold
+const GENERATED = '!docs/guides/contracts/*/typescript/**';
+
 const OXFMT = 'implementations/typescript/node_modules/oxfmt/bin/oxfmt';
 const CONFIG = 'implementations/typescript/.oxfmtrc.json';
 
@@ -130,9 +133,11 @@ const unmatched = onlyStaged ? ['--no-error-on-unmatched-pattern'] : [];
 const result =
   paths.length === 0
     ? { status: 0 }
-    : spawnSync(process.execPath, [OXFMT, '-c', CONFIG, '--check', ...unmatched, ...paths], {
-        stdio: 'inherit',
-      });
+    : spawnSync(
+        process.execPath,
+        [OXFMT, '-c', CONFIG, '--check', ...unmatched, ...paths, GENERATED],
+        { stdio: 'inherit' }
+      );
 let status = result.status ?? 1;
 
 if (held.includes(CHANGELOG)) {

@@ -21,14 +21,14 @@ transport ([0036](0036-an-in-memory-transport-connects-two-routers-of-one-proces
 also takes connections over its other transports.
 
 **A server is built on one transport, and a service is offered on one server, once**: TypeScript's
-`IServer.transport` and its router built on it, `offer` throwing "a service is offered on one
-server, once"; C#'s `Server(IServerTransport transport, …)` and `RouterServer`, `Offer` throwing
-"this service's server side is offered already". A second transport given a server of its own is a
-second server: a second router, session manager and service manager, every service offered twice, a
-notification reaching the server it was offered on, a credential's session ended by its identifier
-(13.10) on one. The interop serves WebSocket and HTTP so, two servers and two offers. What a joining
-needs is per connection: `carriesCredential(handle)` and `isSecure(handle)`, `CarriesCredential` and
-`IsSecure`, and every event of a server's transport keyed by its handle.
+`IServer.transport` and its router built on it, and C#'s `Server(IServerTransport transport, …)` and
+`RouterServer`, `offer` throwing "a service is offered on one server, once" on both. A second
+transport given a server of its own is a second server: a second router, session manager and service
+manager, every service offered twice, a notification reaching the server it was offered on, a
+credential's session ended by its identifier (13.10) on one. The interop serves WebSocket and HTTP
+so, two servers and two offers. What a joining needs is per connection: `carriesCredential(handle)`
+and `isSecure(handle)`, `CarriesCredential` and `IsSecure`, and every event of a server's transport
+keyed by its handle.
 
 **A handle tells two types apart, never two transports of one type**: every handle opens with its
 type, `type=…;`, and ends `ordinal=n`, each transport counting its ranks from 1

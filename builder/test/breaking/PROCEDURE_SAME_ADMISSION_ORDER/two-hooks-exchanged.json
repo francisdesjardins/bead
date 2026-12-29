@@ -1,0 +1,46 @@
+{
+  "earlier": [
+    {
+      "op": "replace",
+      "path": "/services/0/procedures/0/admission",
+      "value": {
+        "allOf": [
+          {
+            "hook": "nobody"
+          },
+          {
+            "hook": "known"
+          }
+        ]
+      }
+    }
+  ],
+  "current": [
+    {
+      "op": "replace",
+      "path": "/services/0/procedures/0/admission",
+      "value": {
+        "allOf": [
+          {
+            "hook": "known"
+          },
+          {
+            "hook": "nobody"
+          }
+        ]
+      }
+    },
+    {
+      "op": "replace",
+      "path": "/services/0/serviceRevision",
+      "value": 4
+    }
+  ],
+  "findings": [
+    {
+      "rule": "PROCEDURE_SAME_ADMISSION_ORDER",
+      "pointer": "/services/0/procedures/0/admission/allOf",
+      "subject": "service:1/procedure:1"
+    }
+  ]
+}

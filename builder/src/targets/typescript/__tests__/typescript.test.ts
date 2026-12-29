@@ -23,7 +23,13 @@ import {
 } from '../options.ts';
 import { typescriptTarget } from '../typescript.ts';
 import { SUBSETS_GOLDEN, subsetsOf } from '../../__tests__/subsets.ts';
-import { keywordWiredOf, WIRING_GOLDEN, wiredOf } from '../../__tests__/wired.ts';
+import {
+  keywordWiredOf,
+  MEETING_GOLDEN,
+  meetingWiredOf,
+  WIRING_GOLDEN,
+  wiredOf,
+} from '../../__tests__/wired.ts';
 
 const BUILDER = fileURLToPath(new URL('../../../../', import.meta.url));
 const INTEROP = new URL('../../../../../spec/interop-blueprint.json', import.meta.url);
@@ -255,7 +261,10 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
           !GOLDEN_CONFIGS.has(name) &&
           !name.startsWith(HTTP_GOLDEN) &&
           !name.startsWith(SUBSETS_GOLDEN) &&
+          !name.startsWith('selected-service/') &&
+          !name.startsWith('selected-procedure/') &&
           !name.startsWith('keyword-wiring/') &&
+          !name.startsWith(MEETING_GOLDEN) &&
           !name.startsWith(WIRING_GOLDEN)
         );
       })
@@ -368,6 +377,42 @@ test('writes keyword and collision services with wiring as their compiled golden
   }
 });
 
+test('writes services and keys that spell a name of its own with wiring as their compiled goldens', () => {
+  const input = meetingWiredOf(['Audit', 'AuditCommands', 'MainAudit', 'Offer'], {
+    server: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+    client: {
+      transports: [
+        { key: 'main', kind: 'websocket' },
+        { key: 'audit', kind: 'websocket' },
+        { key: 'createWebSocket', kind: 'websocket' },
+      ],
+    },
+  });
+  const written = typescriptTarget.generate(input, { ...DEFAULTS });
+  const folder = join(GOLDEN, MEETING_GOLDEN);
+
+  if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
+    for (const file of written) {
+      mkdirSync(dirname(join(folder, file.name)), { recursive: true });
+      writeFileSync(join(folder, file.name), file.content);
+    }
+  }
+
+  for (const file of written) {
+    expect(file.content, file.name).toBe(
+      today(readFileSync(join(folder, file.name), 'utf8'), input.blueprint.specVersion)
+    );
+  }
+
+  const wiring = contentOf(written, 'bead_wiring.ts');
+
+  expect(wiring).toContain('const auditOffer = services.audit.server(server);');
+  expect(wiring).toContain(
+    'const auditOffer_ = new OfferClient(auditClient, services.offer.client);'
+  );
+  expect(wiring).toContain('const createWebSocketClient_ = createWebSocketClient(');
+});
+
 test("writes the wired output of the wiring's blueprint as its goldens byte for byte: createWiring over every kind it wires and a gateway, the procedures each takes and the service's records", () => {
   const { input, http } = wiredOf(typescriptTarget.wiring);
   const written = typescriptTarget.generate(input, {
@@ -405,9 +450,9 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
     );
   }
 
-  // * the wiring and the service's file name the runtime's contract 11
+  // * the wiring names the runtime's contract 14, the service's file its contract 11
   expect(contentOf(written, 'bead_wiring.ts')).toContain(
-    'void GENERATED_CODE_SUPPORTS_VERSION_11;'
+    'void GENERATED_CODE_SUPPORTS_VERSION_14;'
   );
   expect(contentOf(written, 'station_bead.ts')).toContain(
     'void GENERATED_CODE_SUPPORTS_VERSION_11;'
@@ -474,12 +519,12 @@ test("a function that gathers resolvers refuses one left out, a command's and ot
   );
 });
 
-test('a wiring refuses a record missing a resolver, options missing a transport, and a server given a clock or sessions', () => {
+test('a wiring refuses a record missing a resolver, options missing a transport, a server given a clock, and a broker transport given names', () => {
   const refused = refusedOf('use-wiring.ts', [
     "    // @ts-expect-error watch's resolver is missing\n",
     "    // @ts-expect-error the client's transports are missing\n",
     "        // @ts-expect-error the server's clock is its transports'\n",
-    "        // @ts-expect-error the server's sessions are its layers' on this side\n",
+    "      // @ts-expect-error a broker kind's names are its keys', which the wiring gives\n",
   ]);
 
   // * each by its missing member or its excess one
@@ -490,7 +535,7 @@ test('a wiring refuses a record missing a resolver, options missing a transport,
     /use-wiring\.ts\(\d+,\d+\): error TS2353: Object literal may only specify known properties, and 'clock'/u
   );
   expect(refused).toMatch(
-    /use-wiring\.ts\(\d+,\d+\): error TS2353: Object literal may only specify known properties, and 'sessions'/u
+    /use-wiring\.ts\(\d+,\d+\): error TS2353: Object literal may only specify known properties, and 'names'/u
   );
 });
 
@@ -1034,4 +1079,25 @@ test("a consumer's every use of a marked declaration is reported, and the file's
       return `${filename.replaceAll('\\', '/')}:${String(labels?.[0]?.span.line)}: ${message}`;
     })
   ).toEqual(expected);
+});
+
+test('names the contract 13 where a procedure it writes holds an admission of several rules, and 11 otherwise, though its blueprint requires the feature', () => {
+  const blueprint = interop();
+  const files = typescriptTarget.generate(interopInput(blueprint), INTEROP_OPTIONS);
+  const whole = contentOf(files, 'interop_bead.ts');
+
+  expect(whole).toContain('GENERATED_CODE_SUPPORTS_VERSION_13');
+  expect(whole).toContain("{ allOf: ['session', { hook: 'known' }, { hook: 'writer' }] }");
+  expect(whole.replaceAll(/\n\s*(?:\/\/\/|\*) /gu, ' ')).toContain(
+    'Admits a call in a session, then one its hook `known` admits, then one its hook `writer` admits.'
+  );
+
+  // * the cut keeps `requires` whole, so the number is read off what it writes
+  const cut = cutOf(blueprint, { client: { procedures: [{ include: ['Interop/echo'] }] } });
+
+  expect(cut.blueprint.requires).toEqual(['admission-all-of']);
+
+  const echoAlone = typescriptTarget.generate({ ...interopInput(blueprint), cut }, INTEROP_OPTIONS);
+
+  expect(contentOf(echoAlone, 'interop_bead.ts')).toContain('GENERATED_CODE_SUPPORTS_VERSION_11');
 });

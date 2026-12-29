@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use bead::internal::connect_target::connect_target_of;
 use bead::internal::url_host::tls_server_name_of;
-use bead::internal::url_path::{pathname_of, pathname_refusal_of};
+use bead::internal::url_path::{broker_target_of, pathname_of, pathname_refusal_of};
 use bead::internal::{
     JwtAgainst, JwtSessionIdentifier, JwtVerdict, LARGEST_PACKET_SIZE, LARGEST_REMAINING_LENGTH,
     MAXIMUM_DETAIL_BYTES, MqttPacket, MqttPublish, MqttPublishShapeOptions, MqttReading,
@@ -19,9 +19,9 @@ use bead::testing::instants;
 use bead::testing::is_excused;
 use bead::testing::parcels::{self, ParcelReading, ParcelRefusalVector, ParcelVector};
 use bead::testing::vectors::{
-    self, ConnectTargetRefusalVector, ConnectTargetVector, EnvelopeVector, EscapedDetailVector,
-    FailureRefusalVector, FailureVector, HeaderVector, PathnameRefusalVector, PathnameVector,
-    PrefixVector, ReadVector, RefusalVector,
+    self, BrokerTargetVector, ConnectTargetRefusalVector, ConnectTargetVector, EnvelopeVector,
+    EscapedDetailVector, FailureRefusalVector, FailureVector, HeaderVector, PathnameRefusalVector,
+    PathnameVector, PrefixVector, ReadVector, RefusalVector,
 };
 use bead::{Failure, FailureOrigin, FailureScope, JwtAlgorithm, JwtKey, RouterSide, json};
 use std::sync::Arc;
@@ -374,6 +374,25 @@ fn pathnames() -> Result<Vec<Trial>, String> {
         .collect())
 }
 
+fn broker_targets() -> Result<Vec<Trial>, String> {
+    let entries: Vec<BrokerTargetVector> = vectors::of("brokerTargets")?;
+
+    Ok(entries
+        .into_iter()
+        .map(|vector| {
+            Trial::test(
+                format!("writes the broker target of {}", vector.name),
+                move || {
+                    let target = broker_target_of(&vector.url);
+
+                    hold(target == vector.target, || format!("wrote {target:?}"))
+                },
+            )
+            .with_kind("brokerTargets")
+        })
+        .collect())
+}
+
 fn pathname_refusals() -> Result<Vec<Trial>, String> {
     let entries: Vec<PathnameRefusalVector> = vectors::of("pathnameRefusals")?;
 
@@ -456,23 +475,20 @@ fn connect_target_refusals() -> Result<Vec<Trial>, String> {
             Trial::test(
                 format!("refuses the connect target {}", vector.name),
                 move || {
-                    // * a u16 holds no port to refuse: each such entry is a row's
-                    hold(vector.refused == "host", || {
-                        format!("refused for its {}", vector.refused)
-                    })?;
-
                     let refused = connect_target_of(&vector.host, port_of(&vector.port)?);
-                    let Err(bead::TransportError::Connect(error)) = &refused else {
-                        return Err(format!("{refused:?}").into());
+                    let matches = match (vector.refused.as_str(), &refused) {
+                        ("host", Err(bead::TransportError::Connect(error))) => {
+                            error.message() == "the host given is no host name a client dials"
+                                && std::error::Error::source(error).is_none()
+                        }
+                        ("port", Err(bead::TransportError::Refused(error))) => {
+                            error.to_string()
+                                == "a connect's port is a whole number from 1 to 65535, not 0"
+                        }
+                        _ => false,
                     };
-
-                    // * the words name nothing of the host, and no reading of it is their cause
-                    hold(
-                        error.message() == "the host given is no host name a client dials",
-                        || format!("said {:?}", error.message()),
-                    )?;
-                    hold(std::error::Error::source(error).is_none(), || {
-                        "caused".to_owned()
+                    hold(matches, || {
+                        format!("refused for its {}: {refused:?}", vector.refused)
                     })
                 },
             )
@@ -720,6 +736,7 @@ fn scheme_of(scheme: &Value) -> Result<CredentialScheme, String> {
             "OPAQUE" => Ok(CredentialScheme::OPAQUE),
             "JWT" => Ok(CredentialScheme::JWT),
             "ELSEWHERE" => Ok(CredentialScheme::ELSEWHERE),
+            "NONE" => Ok(CredentialScheme::NONE),
             other => Err(format!("{other} is no scheme")),
         },
         Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => {
@@ -739,9 +756,33 @@ async fn refused_credential(vector: &CredentialRefusalVector) -> Result<(), Fail
     let scheme = scheme_of(&vector.scheme)?;
     let situation = vector.situation.as_str();
     let mut credentials = Credentials::default();
+    let is_authentication = situation.starts_with("authentication-");
+
+    if is_authentication {
+        let situation = situation.to_owned();
+        let end = now
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_secs();
+        credentials.audiences = vec!["api".to_owned()];
+        credentials.verify_access_token = Some(bead::AccessTokenVerifier::new(move |token, _| {
+            let situation = situation.clone();
+
+            async move {
+                Ok((situation != "authentication-makes-none").then(|| {
+                    serde_json::json!({
+                        "iss": "https://issuer.example",
+                        "sub": token,
+                        "aud": if situation == "authentication-other-audience" { "other" } else { "api" },
+                        "exp": if situation == "authentication-end-come" { end } else { end.saturating_add(60) },
+                    })
+                }))
+            }
+        }));
+    }
 
     // the verifier's settling, or none: none makes no session, a past end one whose end came
-    if !matches!(situation, "no-verifier" | "no-keys" | "scheme-to-come") {
+    if !is_authentication && !matches!(situation, "no-verifier" | "no-keys" | "scheme-to-come") {
         let ended_at = i64::try_from(
             now.duration_since(std::time::UNIX_EPOCH)
                 .map_err(|error| error.to_string())?
@@ -810,31 +851,79 @@ async fn refused_credential(vector: &CredentialRefusalVector) -> Result<(), Fail
     transport.tell(|listener| listener.on_connection(&second));
     clock.settle().await;
 
-    // an OPAQUE holds on the connection whose session its token is: second's here
-    let stored = server
-        .sessions()
-        .set(server.sessions().create(Arc::clone(&second)))?
-        .await?;
-    let token = stored
-        .session_token
-        .ok_or("a session stored draws its token")?;
-    let credential = match situation {
-        "another-connections-session" => Credential::Opaque(token),
-        "no-session" => Credential::Opaque(SessionToken::new([7; 16])?),
-        "no-keys" => Credential::Jwt(Bytes::from_static(b"a.b.c")),
-        "scheme-to-come" => Credential::ToCome {
-            scheme,
-            bytes: Bytes::new(),
-        },
-        "nothing-carried" | "no-verifier" | "verifier-makes-none" | "end-come" => {
-            Credential::Elsewhere
-        }
-        other => {
-            return Err(format!("{other} is no credential situation this player plays").into());
-        }
+    let authentication = |call_id, token| {
+        write_envelope(
+            &Envelope::Request {
+                header: RequestHeader {
+                    call_id,
+                    service_id: 0,
+                    procedure_id: 1,
+                    destination_id: None,
+                    opens_subscription: false,
+                    paced: false,
+                    total: None,
+                    credential: None,
+                },
+                payload: Bytes::from(format!("Bearer {token}")),
+            },
+            MAXIMUM_DETAIL_BYTES,
+        )
     };
-    let carried = (situation != "nothing-carried").then(|| "Interop sub=ada".to_owned());
-    let data = echo_presenting(credential)?;
+    let (data, carried) = if is_authentication {
+        if situation == "authentication-application-session" {
+            server
+                .sessions()
+                .set(server.sessions().create(Arc::clone(&first)))?
+                .await?;
+        }
+        if situation == "authentication-as-another" {
+            let data = authentication(3, "grace")?;
+
+            transport.tell(|listener| {
+                let mut message = TransportMessage::default();
+
+                message.data = data.clone();
+                listener.on_message(message, &first);
+            });
+            clock.settle().await;
+            let sent = core::mem::take(&mut *locked(&transport.sent));
+            hold(
+                matches!(sent.as_slice(), [(_, answer)] if matches!(
+                    read_envelope(answer, RouterSide::Client, &ReadEnvelopeOptions::default()),
+                    Ok(Some(Envelope::Result { header, .. })) if header.call_id == 3
+                )),
+                || "its first authentication answered".to_owned(),
+            )?;
+        }
+
+        (authentication(1, "ada")?, None)
+    } else {
+        // an OPAQUE holds on the connection whose session its token is: second's here
+        let stored = server
+            .sessions()
+            .set(server.sessions().create(Arc::clone(&second)))?
+            .await?;
+        let token = stored
+            .session_token
+            .ok_or("a session stored draws its token")?;
+        let credential = match situation {
+            "another-connections-session" => Credential::Opaque(token),
+            "no-session" => Credential::Opaque(SessionToken::new([7; 16])?),
+            "no-keys" => Credential::Jwt(Bytes::from_static(b"a.b.c")),
+            "scheme-to-come" => Credential::ToCome {
+                scheme,
+                bytes: Bytes::new(),
+            },
+            "nothing-carried" | "no-verifier" | "verifier-makes-none" | "end-come" => {
+                Credential::Elsewhere
+            }
+            other => {
+                return Err(format!("{other} is no credential situation this player plays").into());
+            }
+        };
+        let carried = (situation != "nothing-carried").then(|| "Interop sub=ada".to_owned());
+        (echo_presenting(credential)?, carried)
+    };
 
     transport.tell(|listener| {
         let mut message = TransportMessage::default();
@@ -872,9 +961,9 @@ async fn refused_credential(vector: &CredentialRefusalVector) -> Result<(), Fail
         told.len() == 1
             && refusal.code == vector.code
             && refusal.connection_handle == first
-            && refusal.credential_scheme == Some(scheme)
+            && refusal.credential_scheme == (!is_authentication).then_some(scheme)
             && refusal.procedure_id == 1
-            && refusal.service_id == 1
+            && refusal.service_id == u16::from(!is_authentication)
             && refusal.reason.as_deref() == Some(vector.reason.as_str())
             && refusal.stage == AccessRefusalStage::Credential,
         || format!("{}: told {told:?}", vector.name),
@@ -1209,6 +1298,7 @@ fn main() -> ExitCode {
         escaped_details(),
         pathnames(),
         pathname_refusals(),
+        broker_targets(),
         connect_targets(),
         connect_target_refusals(),
         jwt_verdicts(),

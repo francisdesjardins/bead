@@ -38,18 +38,28 @@ import { freePortOf, isPortTaken } from './free-port.mjs';
 const HELLO = new URL('../examples/hello/', import.meta.url);
 const WINDOWS = process.platform === 'win32';
 
-// the document beadc wrote, which the gateway serves byte for byte
-const DOCUMENT = readFileSync(new URL('gen/openapi.json', HELLO));
+// the document of the procedures a gateway takes, which beadc embeds in each half and each gateway
+// serves byte for byte: read from the TypeScript half, for the three. generated/openapi.json is the whole
+// contract's
+const DOCUMENT = Buffer.from(
+  JSON.parse(
+    /^export const OPENAPI_DOCUMENT = (".*");$/mu.exec(
+      readFileSync(new URL('typescript/generated/bead_http.ts', HELLO), 'utf8')
+    )[1]
+  )
+);
 
 // what a person asks the gateway with curl, in this order, each its own exchange and its own Bead
 // connection (decision 0037): a greeting; one given no name, whose command the gateway's connection
 // answers SERVICE_UNKNOWN, so its resolver fails; a count past its rule and one within it, which
-// the hook refuses first, since no exchange's connection was greeted; and the document
+// the hook refuses first, since no exchange's connection was greeted; the rpc beadc.yaml leaves
+// out, which has no route; and the document
 const ASKED = [
   ['POST', '/api/Hello/sayHello', '{"name":"Ada"}'],
   ['POST', '/api/Hello/sayHello', '{}'],
   ['POST', '/api/Hello/countDown', '{"from":11}'],
   ['POST', '/api/Hello/countDown', '{"from":3}'],
+  ['POST', '/api/Hello/listGreeted', '{}'],
   ['GET', '/openapi.json'],
 ];
 
@@ -326,8 +336,8 @@ const answersOf = async (port) => {
     const answer =
       path === '/openapi.json'
         ? content.equals(DOCUMENT)
-          ? "gen/openapi.json, beadc's, byte for byte"
-          : `other than gen/openapi.json, ${String(content.length)} bytes`
+          ? "beadc's, byte for byte"
+          : `other than beadc's, ${String(content.length)} bytes`
         : content.toString('utf8');
 
     lines.push(

@@ -248,12 +248,8 @@ fn play(entry: &Exposition) -> Result<(), Failed> {
     let routers = entry
         .routers
         .iter()
-        .map(|side| match side.as_str() {
-            "client" => Ok(router_metrics_of(&registry, RouterSide::Client)),
-            "server" => Ok(router_metrics_of(&registry, RouterSide::Server)),
-            _ => Err(format!("{side} is no side")),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|_| router_metrics_of(&registry))
+        .collect::<Vec<_>>();
     let mut declared = Declared::default();
 
     for declaration in &entry.declarations {

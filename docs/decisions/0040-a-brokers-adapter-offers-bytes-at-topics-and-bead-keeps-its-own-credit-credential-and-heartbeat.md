@@ -65,6 +65,8 @@ The options weighed:
 
 ## Decision
 
+`authenticate` belongs to Bead's router on a broker transport as on any other ([0064](0064-a-client-authenticates-its-connection-by-the-protocols-own-procedure.md)). Every DATA carrying its payload is given the lifetime of a credential.
+
 **An adapter brings one broker's client and offers bytes at topics** (spec 15.24), the same members
 on every side, name for name, each in its language's case: its handles' type, `BROKER` in memory;
 the id its broker authenticates its link by; to start a link that keeps no broker session, with its
@@ -102,9 +104,21 @@ an AMQP condition carries its broker's description as it came. It goes to the co
 where the parcel had one, and to the participant's otherwise. A refusal reaches the participant as a
 failed publication that carries an error; `no-subscriber` is an outcome, reported nothing, and so is
 a failure taken while its participant's stop is under way or its link is down, the stop or the loss
-reported instead. So an adapter tells its link's loss before it fails what that link held. Over AMQP
+reported instead. A refusal its broker gave before the loss is reported though the link is down, and
+a stop called since that parcel went silences that one too, settled or not. So an adapter tells its
+link's loss before it fails what that link held, and it fails what its broker refused with one error of the core:
+`BrokerDeniedError`, `BrokerDeniedException`, `BrokerError::Denied`. The order of the two does not
+say it alone, since a participant may hear a call's failure after the loss told behind it. Any other
+error is read, once the link is down, as a call that loss failed. Bead's own adapters over MQTT 5 and
+AMQP 1.0 give that error, and so may an application's. Several names refused by one cause, such as
+the end of their link, carry the same cause, and each server reports them once. Over AMQP
 1.0, a sending session its broker ends fails each publication it held, and reads alike on every
 side: `the broker of {id} ended the session that sends to {inboxes|names}: {condition}`.
+
+**A connect whose link is lost before its OPEN's word came waits for that word**, which its adapter
+gives right behind the loss: a refusal or `no-subscriber` fails it, and anything else fails it by the
+loss (spec 15.21). No timer is added. An adapter that never settles a call its link held leaves that
+connect to its own timeout, its cancel or its participant's stop.
 
 **Each side's core holds an in-memory broker** of that contract, with every optional capability:
 topics and subscriptions, alone and in groups, a group's members chosen in turn; each message copied

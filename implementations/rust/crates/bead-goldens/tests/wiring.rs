@@ -2,12 +2,14 @@
 //! stop after a failed start settles and frees each port the start bound, and a shaping function
 //! that sets the wiring's own fields is overridden. Over `keyword-wiring`, the server's options
 //! reach its server: a verifier and a registry, and limits raised with its transport's bound. Each
-//! service is asked what it offers once, given its server. These are the twins of the C# side's
+//! service is asked what it offers once, given its server; its report hears each report once, and
+//! what it panics goes no further. These are the twins of the C# side's
 //! `WiringTests`, of the TypeScript target's `wiring.test.ts` and of the TypeScript side's
 //! `goldens/wiring.test.ts`. That a stop lets go of what the resolvers hold is Rust's alone.
 
 use std::error::Error;
-use std::net::TcpListener;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -15,10 +17,10 @@ use std::time::Duration;
 use bead::{
     AdmissionHook, BrokerParticipant, BrokerParticipantOptions,
     BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
-    BrokerTransportServerOptions, CallError, ClientOptions, Credentials, ElsewhereSession,
-    HttpClientOptions, HttpGatewayOptions, HttpGatewayStartOptions,
+    BrokerTransportServerOptions, CallError, ClientOptions, CommandOptions, ConnectionHandle,
+    Credentials, ElsewhereSession, HttpClientOptions, HttpGatewayOptions, HttpGatewayStartOptions,
     HttpTransportClientConnectOptions, HttpTransportServerOptions, JsonCodec, MetricsRegistry,
-    MetricsRegistryOptions, MqttBrokerAdapter, MqttBrokerAdapterOptions, PayloadCodec,
+    MetricsRegistryOptions, MqttBrokerAdapter, MqttBrokerAdapterOptions, PartReport, PayloadCodec,
     ProtocolCode, RequestCredential, RequestOptions, ResolverCall, ResolverCallback, ResolverError,
     RouterLimitsOptions, ServerOptions, SessionManager, TextCodec, TransportServerStartOptions,
     WebSocketClientOptions, WebSocketTransportClientConnectOptions,
@@ -63,6 +65,9 @@ const LOOPBACK: &str = "127.0.0.1";
 const CARRIED: &str = "Probe sub=ada";
 
 const MIB: u64 = 1_048_576;
+
+// what a side's resolver fails with
+const TWO_LINES: &str = "one line\nand another";
 
 // the bound of every wait
 const FIVE_SECONDS: Duration = Duration::from_secs(5);
@@ -297,6 +302,67 @@ fn measured() -> ResolverCallback<JsonCodec, JsonCodec> {
     })
 }
 
+// what fails its call, over two lines
+fn failing<Codec: PayloadCodec>(_: Codec) -> ResolverCallback<Codec, Codec> {
+    Arc::new(|_request, _response| {
+        Box::pin(async { Err(ResolverError::other(std::io::Error::other(TWO_LINES))) })
+    })
+}
+
+// a report, as a test keeps it past the call that tells it
+#[derive(Debug, PartialEq, Eq)]
+struct Told {
+    line: String,
+    part: String,
+    connection_handle: Option<ConnectionHandle>,
+    error: Option<String>,
+    origin: Option<String>,
+}
+
+impl From<&PartReport<'_>> for Told {
+    fn from(report: &PartReport<'_>) -> Self {
+        Self {
+            line: report.line.to_owned(),
+            part: report.part.to_owned(),
+            connection_handle: report.connection_handle.cloned(),
+            error: report.error.map(ToString::to_string),
+            origin: report.refusal.and_then(|refusal| refusal.origin.clone()),
+        }
+    }
+}
+
+// the status line an upgrade is refused with: a page's, whose origin the server does not list
+fn refusal_of(port: u16) -> std::io::Result<String> {
+    let mut page = TcpStream::connect((LOOPBACK, port))?;
+    let mut status = String::new();
+
+    page.set_read_timeout(Some(FIVE_SECONDS))?;
+    write!(
+        page,
+        "GET / HTTP/1.1\r\nHost: {LOOPBACK}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nOrigin: https://page.example\r\n\r\n"
+    )?;
+    BufReader::new(page).read_line(&mut status)?;
+
+    Ok(status)
+}
+
+// `Async`'s `report` called once: the code its server fails it with
+async fn failed_of(wiring: &KeywordWiring) -> Option<ProtocolCode> {
+    let made = wiring
+        .clients()
+        .self_
+        .r#async
+        .request()
+        .report
+        .call(json!("ada"), &RequestOptions::default())
+        .ok()?;
+
+    match made.await {
+        Err(CallError::Failure(failure)) => failure.protocol_code(),
+        _ => None,
+    }
+}
+
 // what no test calls: the services whose procedures bear the names of the runtime's members
 fn uncalled<Codec: PayloadCodec>(_: Codec) -> ResolverCallback<Codec, Codec> {
     Arc::new(|_request, _response| Box::pin(async { Ok(()) }))
@@ -395,13 +461,13 @@ fn keyword_options_of(port: u16, given: Given) -> KeywordOptions {
     };
     let transports = KeywordTransports {
         server: KeywordServerTransports {
-            web_socket: KeywordWebSocketServer {
+            self_: KeywordWebSocketServer {
                 transport,
                 start: start_of(port),
             },
         },
         client: KeywordClientTransports {
-            web_socket: KeywordWebSocketClient { client, connect },
+            self_: KeywordWebSocketClient { client, connect },
         },
     };
     let mut options = KeywordOptions::new(services, transports);
@@ -429,7 +495,7 @@ async fn report_of(payload: Value, given: Given) -> Run {
         Ok(_) => Ok(
             match wiring
                 .clients()
-                .web_socket
+                .self_
                 .r#async
                 .request()
                 .report
@@ -559,7 +625,7 @@ async fn a_wiring_asks_each_service_what_it_offers_once_given_its_server_then_it
 
     let answered = wiring
         .clients()
-        .web_socket
+        .self_
         .r#async
         .request()
         .report
@@ -581,6 +647,142 @@ async fn a_wiring_asks_each_service_what_it_offers_once_given_its_server_then_it
     assert_eq!(*locked(&asked), ["server", "resolvers"]);
 
     wiring.stop().await.expect("its stop");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wirings_report_hears_each_report_once_as_one_line_beside_a_listener_of_the_applications_own()
+ {
+    let (tells, told) = channel();
+    let (owns, own) = channel();
+    let port = port().expect("a port");
+    let mut options = keyword_options_of(port, Given::default());
+
+    options.services.r#async.server = Arc::new(|_server| WiringAsyncOffer {
+        options: AsyncServerOptions::default(),
+        resolvers: Box::new(|_async| AsyncResolvers {
+            report: failing(JsonCodec),
+        }),
+    });
+    options.services.to.commands = Arc::new(|_client| ToCommandResolvers {
+        notify: failing(TextCodec),
+    });
+    options.report = Some(Arc::new(move |report| {
+        tells.send(Told::from(report)).expect("a test that hears");
+    }));
+
+    let wiring = KeywordWiring::new(&options).expect("its wiring");
+
+    wiring
+        .server()
+        .router()
+        .on_error(Arc::new(move |error, _connection_handle| {
+            owns.send(error.to_string()).expect("a test that hears");
+        }));
+    wiring.start().await.expect("its start");
+
+    // * its server's router
+    assert_eq!(
+        failed_of(&wiring).await,
+        Some(ProtocolCode::PROCEDURE_FAILED)
+    );
+
+    let failed = told.recv_timeout(FIVE_SECONDS).expect("a report");
+    let connection_handle = failed.connection_handle.clone().expect("its connection");
+
+    assert_eq!(
+        failed,
+        Told {
+            line: format!("{connection_handle}: one line\\nand another"),
+            part: "server".to_owned(),
+            connection_handle: Some(Arc::clone(&connection_handle)),
+            error: Some(TWO_LINES.to_owned()),
+            origin: None,
+        }
+    );
+
+    // * its server's transport
+    assert!(
+        refusal_of(port)
+            .expect("an answer")
+            .starts_with("HTTP/1.1 403 "),
+        "refused by its status"
+    );
+    assert_eq!(
+        told.recv_timeout(FIVE_SECONDS).expect("a report"),
+        Told {
+            line: "refused 403 origin-refused".to_owned(),
+            part: "server".to_owned(),
+            connection_handle: None,
+            error: None,
+            origin: Some("https://page.example".to_owned()),
+        }
+    );
+
+    // * its client's router, under its key
+    wiring
+        .services()
+        .to
+        .to(&connection_handle)
+        .command()
+        .notify
+        .call("ada".to_owned(), &CommandOptions::default())
+        .expect("its command")
+        .await
+        .expect_err("a command its client fails");
+
+    let client = told.recv_timeout(FIVE_SECONDS).expect("a report");
+
+    assert_eq!(client.line, "self client: one line\\nand another");
+    assert_eq!(client.part, "self client");
+
+    // * once each: a second would be told by the end of its stop
+    wiring.stop().await.expect("its stop");
+    assert!(told.try_recv().is_err(), "each report told once");
+    assert_eq!(own.try_iter().collect::<Vec<_>>(), [TWO_LINES]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wirings_report_that_throws_is_told_no_more_than_a_refusals_own_throw_and_the_wiring_goes_on()
+ {
+    let (tells, told) = channel();
+    let port = port().expect("a port");
+    let mut options = keyword_options_of(port, Given::default());
+
+    options.services.r#async.server = Arc::new(|_server| WiringAsyncOffer {
+        options: AsyncServerOptions::default(),
+        resolvers: Box::new(|_async| AsyncResolvers {
+            report: failing(JsonCodec),
+        }),
+    });
+    options.report = Some(Arc::new(move |report| {
+        tells.send(Told::from(report)).expect("a test that hears");
+
+        std::panic::panic_any("its own");
+    }));
+
+    let wiring = KeywordWiring::new(&options).expect("its wiring");
+    let next = || told.recv_timeout(FIVE_SECONDS).expect("a report");
+
+    wiring.start().await.expect("its start");
+
+    // * panicked on an error, dropped; on a refusal, told once more as an error of no connection
+    assert_eq!(
+        failed_of(&wiring).await,
+        Some(ProtocolCode::PROCEDURE_FAILED)
+    );
+    assert!(next().connection_handle.is_some(), "its connection");
+    refusal_of(port).expect("an answer");
+    assert_eq!(next().line, "refused 403 origin-refused");
+    assert_eq!(next().line, "no connection: a listener panicked: its own");
+
+    // * the call after them is answered as the first was
+    assert_eq!(
+        failed_of(&wiring).await,
+        Some(ProtocolCode::PROCEDURE_FAILED)
+    );
+    assert!(next().connection_handle.is_some(), "its connection");
+    wiring.stop().await.expect("its stop");
+    assert!(told.try_recv().is_err(), "told no more");
 }
 
 // through a whole wiring: each side's resolvers hold what reaches their own service, and a stop lets
@@ -687,9 +889,10 @@ async fn a_wired_server_given_a_verifier_answers_an_elsewhere_call_and_counts_it
 
     assert_eq!(answered, json!({ "length": 8 }));
     assert!(
-        registry.exposition().text.contains(
-            "bead_server_call_started_total{service=\"4\",procedure=\"report\",type=\"request\"} 1"
-        ),
+        registry
+            .exposition()
+            .text
+            .contains("bead_server_call_started_total{rpc_method=\"4/report\"} 1"),
         "{}",
         registry.exposition().text
     );

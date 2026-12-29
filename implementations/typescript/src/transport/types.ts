@@ -38,8 +38,8 @@ export interface IEmitter<E extends EmitterEventMap<E>> {
   ): boolean;
   /** How many registrations `event` has: a `once` counts until it fires. */
   listenerCount(event: keyof E): number;
-  off<K extends keyof E>(event: K, listener: EmitterListener<E[K]>): void;
-  on<K extends keyof E>(event: K, listener: EmitterListener<E[K]>): void;
+  off<K extends keyof E>(this: void, event: K, listener: EmitterListener<E[K]>): void;
+  on<K extends keyof E>(this: void, event: K, listener: EmitterListener<E[K]>): void;
   once<K extends keyof E>(event: K, listener: EmitterListener<E[K]>): void;
   removeAllListeners(event?: keyof E): void;
 }
@@ -150,6 +150,8 @@ export interface ITransportMessage {
   readonly address?: string | undefined;
   /** None when nothing was carried: an empty field carries none. */
   readonly credential?: string | undefined;
+  /** Whether the envelope holds a credential in its payload (spec 15.22). */
+  readonly isCredential?: boolean | undefined;
   /**
    * The envelope. Its bytes given to a send are the transport's from that call on, and are not
    * changed after it.
@@ -312,7 +314,8 @@ export interface IBrokerAdapter {
   on(event: 'message', listener: (message: IBrokerMessage) => void): unknown;
   /**
    * Publishes a payload, settling once its broker took it, at least once, or as it goes, at most
-   * once; or said refused when no subscriber takes it, where its broker says so.
+   * once; or said refused when no subscriber takes it, where its broker says so. One its broker
+   * refuses fails with a `BrokerDeniedError`, before its link's loss is told.
    */
   publish(publication: IBrokerPublication): Promise<BrokerPublished>;
   /** The largest payload a message to `topic`, its own inbox, carries whole. */
@@ -327,7 +330,10 @@ export interface IBrokerAdapter {
    * lets go of what it holds (decision 0003).
    */
   stop(): Promise<void>;
-  /** Holds a subscription, settling once its broker holds it. */
+  /**
+   * Holds a subscription, settling once its broker holds it. One its broker refuses fails with a
+   * `BrokerDeniedError`, before its link's loss is told.
+   */
   subscribe(topic: BrokerTopic, options?: IBrokerSubscription): Promise<void>;
   /**
    * Lets a subscription go, taking effect as it is called, settling once its broker let it go,

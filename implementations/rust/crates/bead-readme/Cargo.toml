@@ -1,0 +1,29 @@
+[package]
+name = "francisdesjardins-bead-readme"
+description = "The Rust README and guide examples, compiled against generated services."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+
+[lib]
+name = "hello"
+
+[dependencies]
+bead = { workspace = true, features = ["gateway", "websocket"] }
+bead-protobuf = { workspace = true, features = ["transcoding"] }
+buffa = { workspace = true }
+buffa-descriptor = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+hyper = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true

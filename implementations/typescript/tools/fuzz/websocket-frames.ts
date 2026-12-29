@@ -26,7 +26,7 @@ interface IReceiverLike {
   readonly _errored: boolean;
   readonly _opcode: number;
   readonly _state: number;
-  on(event: string, listener: () => void): unknown;
+  on(event: 'conclude' | 'error' | 'message' | 'ping' | 'pong', listener: () => void): unknown;
   // the parse itself, below the stream's queue: a chunk, its encoding, and what its end is handed
   readonly _write: (...write: never[]) => void;
 }
@@ -119,7 +119,7 @@ export const fuzz = (data: Uint8Array): void => {
     reader.isConcluded = true;
   });
 
-  for (const event of ['error', 'ping', 'pong']) {
+  for (const event of ['error', 'ping', 'pong'] as const) {
     receiver.on(event, () => {});
   }
 

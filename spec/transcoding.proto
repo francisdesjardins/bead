@@ -177,7 +177,11 @@ service TranscodingService {
   rpc WhoAmI(google.protobuf.Empty) returns (WhoAmIResponse) {
     option (bead.procedure) = {
       id: 16
-      admission: {session: {}}
+      admission: {
+        all_of: {
+          rules: [{session: {}}, {hook: "writer"}]
+        }
+      }
     };
   }
 

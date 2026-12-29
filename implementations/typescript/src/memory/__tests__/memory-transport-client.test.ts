@@ -862,6 +862,25 @@ test.describe('createMemoryTransportClient', () => {
     }
   });
 
+  test('says whether it is open, through its connect, its reconnection and its close', async () => {
+    await using server = createMemoryTransportServer();
+    await using client = createMemoryTransportClient();
+    await server.start();
+    const reconnecting: boolean[] = [];
+    client.on('reconnect', () => {
+      reconnecting.push(client.isOpen());
+    });
+
+    expect(client.isOpen()).toBe(false);
+    await client.connect({ server });
+    expect(client.isOpen()).toBe(true);
+    await client.reconnect();
+    expect(client.isOpen()).toBe(true);
+    expect(reconnecting).toEqual([false]);
+    await client.disconnect();
+    expect(client.isOpen()).toBe(false);
+  });
+
   // spec 15.13
   test("reconnects with its last connect's options, replacing its connection without a close", async () => {
     await using server = createMemoryTransportServer();

@@ -414,6 +414,7 @@ impl Peer {
                     run: crate::router::parts::ResolverRun::default(),
                     is_answered: false,
                     is_ended: false,
+                    is_past_session: false,
                     receiving: None,
                     series: None,
                     started_at: Duration::ZERO,
@@ -509,6 +510,7 @@ pub(crate) fn request_of(handle: &str) -> CoreRequest<State> {
         series: None,
         signal: None,
         transport_credential: None,
+        waits: None,
     }
 }
 

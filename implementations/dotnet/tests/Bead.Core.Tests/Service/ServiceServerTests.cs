@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Threading.Channels;
 using Bead.Codecs.V1;
 using Bead.Interop;
 using Google.Protobuf;
@@ -77,13 +78,80 @@ public sealed class ServiceServerTests
     // the interop's service, as generated code gives it, offered on no server
     private static InteropServer UnofferedInterop()
     {
-        return new InteropServer(new ServiceServerOptions<InteropProcedures> { Admissions = new InteropAdmissions { Nobody = Loud } });
+        return new InteropServer(new ServiceServerOptions<InteropProcedures> { Admissions = new InteropAdmissions { Known = Loud, Nobody = Loud, Writer = Loud } });
     }
 
-    // two addresses of service 9, from an id on
-    private static ProcedureAddress[] PlacedAt(ushort procedureId)
+    // the service of several rules offered on a link: Asked holds each hook's name as it is asked,
+    // and one refuses while Refusing holds its name, and throws while Throwing does
+    private sealed class Several
     {
-        return [new(9, procedureId), new(9, (ushort)(procedureId + 1))];
+        public Several(ServiceLink link)
+        {
+            var service = new ServiceServer<SeveralProcedures>(SeveralProcedures.All, new ServiceServerOptions<SeveralProcedures>
+            {
+                Admissions = new SeveralAdmissions(new Dictionary<string, AdmissionHook>
+                {
+                    ["staff"] = HookOf("staff", "staff alone"),
+                    ["writer"] = HookOf("writer", "writers alone"),
+                }),
+            });
+
+            service.On(SeveralProcedures.Login, (request, response) =>
+            {
+                link.Server.Sessions.Set(link.Server.Sessions.Create(request.ConnectionHandle) with { Data = request.Payload });
+
+                return response.Answer("in");
+            });
+            service.On(SeveralProcedures.Edit, (request, response) =>
+            {
+                return response.Answer($"edited {request.Payload}");
+            });
+            service.On(SeveralProcedures.Publish, (request, response) =>
+            {
+                return response.Answer($"published {request.Payload}");
+            });
+            service.On(SeveralProcedures.Write, (request, response) =>
+            {
+                return response.Answer($"wrote {request.Payload}");
+            });
+            service.Offer(link.Server);
+        }
+
+        public ConcurrentQueue<string> Asked { get; } = [];
+
+        public ConcurrentDictionary<string, bool> Refusing { get; } = new();
+
+        public ConcurrentDictionary<string, bool> Throwing { get; } = new();
+
+        private AdmissionHook HookOf(string name, string detail)
+        {
+            return new AdmissionHook
+            {
+                Admits = (_) =>
+                {
+                    Asked.Enqueue(name);
+
+                    if (Throwing.ContainsKey(name))
+                    {
+                        throw new InvalidOperationException($"{name} breaks");
+                    }
+
+                    return !Refusing.ContainsKey(name);
+                },
+                Detail = detail,
+            };
+        }
+    }
+
+    // the code and the detail a call of the service of several rules fails with
+    private static async Task<(ProtocolCode Code, string Detail)> FailureOf(Task call)
+    {
+        var failure = await Assert.ThrowsAsync<FailureException>(() =>
+        {
+            return call.WaitAsync(Patience, Cancelled);
+        });
+
+        return ((ProtocolCode)failure.Code, failure.Detail);
     }
 
     // the hooks of a service whose procedures name none
@@ -250,6 +318,36 @@ public sealed class ServiceServerTests
     }
 
     [Fact]
+    public async Task A_resolver_its_server_refuses_once_its_service_is_offered_is_not_kept()
+    {
+        await using var link = await ServiceLink.Open();
+        var greeter = GreeterOf();
+
+        greeter.Offer(link.Server);
+        link.Server.Services.GetRequestResolver(
+            GreeterProcedures.Whoami.Procedure,
+            new RequestResolverDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() })((request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+
+        var without = greeter.ProceduresWithoutResolver();
+
+        // its address is another's on that server: refused each time for that, and still without one
+        for (var times = 0; times < 2; times += 1)
+        {
+            Assert.Throws<ArgumentException>(() =>
+            {
+                greeter.On(GreeterProcedures.Whoami, (_, response) =>
+                {
+                    return Answered(response);
+                });
+            });
+            Assert.Equal(without, greeter.ProceduresWithoutResolver());
+        }
+    }
+
+    [Fact]
     public void Refuses_a_hook_the_options_lack_one_no_procedure_names_and_one_that_is_no_hook()
     {
         Assert.Throws<ArgumentException>(() =>
@@ -284,6 +382,246 @@ public sealed class ServiceServerTests
         });
 
         Assert.StartsWith("the hook loud admits by a function", first.Message, StringComparison.Ordinal);
+
+        // and one of a list alike, its second rule among them
+        var second = Assert.Throws<ArgumentException>(() =>
+        {
+            return new ServiceServer<SeveralProcedures>(
+                SeveralProcedures.All,
+                new ServiceServerOptions<SeveralProcedures> { Admissions = new SeveralAdmissions(new Dictionary<string, AdmissionHook> { ["staff"] = Loud }) });
+        });
+
+        Assert.StartsWith("edit is admitted by the hook writer, which the options do not give", second.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Asks_the_rules_of_an_admission_in_the_order_written_and_answers_with_the_first_that_refuses_its_code_and_its_detail()
+    {
+        await using var link = await ServiceLink.Open();
+        var several = new Several(link);
+        var client = new ServiceClient<SeveralProcedures>(SeveralProcedures.All, link.Client);
+        var edit = client.RequesterOf(SeveralProcedures.Edit);
+        var publish = client.RequesterOf(SeveralProcedures.Publish);
+
+        // * in no session: the session is asked first by one, last by the other
+        Assert.Equal((ProtocolCode.SessionRequired, "the call runs in no session"), await FailureOf(edit("a")));
+        several.Refusing["writer"] = true;
+        Assert.Equal((ProtocolCode.AccessDenied, "writers alone"), await FailureOf(publish("a")));
+        Assert.Equal(["writer"], several.Asked);
+
+        // in one: the first hook written that refuses answers, though both would
+        await client.RequesterOf(SeveralProcedures.Login)("ada").WaitAsync(Patience, Cancelled);
+        several.Refusing["staff"] = true;
+        several.Asked.Clear();
+        Assert.Equal((ProtocolCode.AccessDenied, "staff alone"), await FailureOf(edit("a")));
+        several.Refusing.Remove("staff", out _);
+        Assert.Equal((ProtocolCode.AccessDenied, "writers alone"), await FailureOf(edit("a")));
+        Assert.Equal(["staff", "staff", "writer"], several.Asked);
+
+        // and none of them refusing, the call reaches its resolver
+        several.Refusing.Clear();
+        Assert.Equal("edited a", await edit("a").WaitAsync(Patience, Cancelled));
+        Assert.Equal("published a", await publish("a").WaitAsync(Patience, Cancelled));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Runs_the_resolver_of_a_call_whose_admission_disposed_of_its_server_if_dispatch_wins_the_turn(bool startsImmediately)
+    {
+        var scheduler = new AdmissionDispatchScheduler(startsImmediately);
+        await using var link = await ServiceLink.Open(resolverScheduler: scheduler);
+        var ran = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposed = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var service = new ServiceServer<SeveralProcedures>(SeveralProcedures.All, new ServiceServerOptions<SeveralProcedures>
+        {
+            Admissions = new SeveralAdmissions(new Dictionary<string, AdmissionHook>
+            {
+                ["staff"] = Loud,
+                ["writer"] = new AdmissionHook
+                {
+                    Admits = (_) =>
+                    {
+                        disposed.SetResult(link.Server.DisposeAsync().AsTask());
+
+                        return true;
+                    },
+                },
+            }),
+        });
+
+        service.On(SeveralProcedures.Write, (_, response) =>
+        {
+            ran.SetResult();
+
+            return response.Answer("wrote");
+        });
+        service.Offer(link.Server);
+
+        var call = new ServiceClient<SeveralProcedures>(SeveralProcedures.All, link.Client).RequesterOf(SeveralProcedures.Write)("a");
+        var dispatch = await scheduler.Queued.WaitAsync(Patience, Cancelled);
+
+        await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return call.WaitAsync(Patience, Cancelled);
+        });
+        await (await disposed.Task.WaitAsync(Patience, Cancelled)).WaitAsync(Patience, Cancelled);
+        if (!startsImmediately)
+        {
+            scheduler.Run(dispatch);
+        }
+
+        Assert.Equal(startsImmediately, ran.Task.IsCompletedSuccessfully);
+    }
+
+    private sealed class AdmissionDispatchScheduler(bool startsImmediately) : TaskScheduler
+    {
+        private readonly TaskCompletionSource<Task> _first = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<Task> Queued
+        {
+            get { return _first.Task; }
+        }
+
+        public void Run(Task task)
+        {
+            Assert.True(TryExecuteTask(task));
+        }
+
+        protected override void QueueTask(Task task)
+        {
+            // Hold only the first dispatch so the test can let disposal finish before it starts.
+            if (!_first.TrySetResult(task) || startsImmediately)
+            {
+                Run(task);
+            }
+        }
+
+        protected override bool TryExecuteTaskInline(Task task, bool taskWasPreviouslyQueued)
+        {
+            return false;
+        }
+
+        protected override IEnumerable<Task> GetScheduledTasks()
+        {
+            return [];
+        }
+    }
+
+    [Fact]
+    public async Task Asks_no_rule_after_the_one_that_refuses_nor_after_one_that_throws()
+    {
+        await using var link = await ServiceLink.Open();
+        var several = new Several(link);
+        var client = new ServiceClient<SeveralProcedures>(SeveralProcedures.All, link.Client);
+        var edit = client.RequesterOf(SeveralProcedures.Edit);
+
+        await client.RequesterOf(SeveralProcedures.Login)("ada").WaitAsync(Patience, Cancelled);
+
+        // * the rules are asked in one turn, which ends before its answer goes: a rule asked wrongly
+        // is in the list once the caller holds that answer
+        several.Refusing["staff"] = true;
+        Assert.Equal((ProtocolCode.AccessDenied, "staff alone"), await FailureOf(edit("a")));
+        Assert.Equal(["staff"], several.Asked);
+
+        several.Refusing.Clear();
+        several.Throwing["staff"] = true;
+        Assert.Equal((ProtocolCode.ProcedureFailed, ""), await FailureOf(edit("a")));
+        Assert.Equal(["staff", "staff"], several.Asked);
+        Assert.Equal("staff breaks", (await link.FirstReported.WaitAsync(Patience, Cancelled)).Message);
+    }
+
+    [Fact]
+    public async Task Hands_every_rule_of_an_admission_the_session_its_call_resolved_to_though_one_of_them_ended_it()
+    {
+        await using var link = await ServiceLink.Open();
+        var seen = new ConcurrentQueue<object?>();
+        var service = new ServiceServer<SeveralProcedures>(SeveralProcedures.All, new ServiceServerOptions<SeveralProcedures>
+        {
+            Admissions = new SeveralAdmissions(new Dictionary<string, AdmissionHook>
+            {
+                ["staff"] = new()
+                {
+                    Admits = (request) =>
+                    {
+                        seen.Enqueue(request.Session?.Data);
+                        link.Server.Sessions.Delete(request.ConnectionHandle);
+
+                        return true;
+                    },
+                },
+                ["writer"] = new()
+                {
+                    Admits = (request) =>
+                    {
+                        seen.Enqueue(request.Session?.Data);
+
+                        return true;
+                    },
+                },
+            }),
+        });
+        var client = new ServiceClient<SeveralProcedures>(SeveralProcedures.All, link.Client);
+
+        service.On(SeveralProcedures.Login, (request, response) =>
+        {
+            link.Server.Sessions.Set(link.Server.Sessions.Create(request.ConnectionHandle) with { Data = request.Payload });
+
+            return response.Answer("in");
+        });
+        service.On(SeveralProcedures.Edit, (request, response) =>
+        {
+            return response.Answer($"{request.Session?.Data}");
+        });
+        service.Offer(link.Server);
+
+        await client.RequesterOf(SeveralProcedures.Login)("ada").WaitAsync(Patience, Cancelled);
+
+        Assert.Equal("ada", await client.RequesterOf(SeveralProcedures.Edit)("a").WaitAsync(Patience, Cancelled));
+        Assert.Equal(["ada", "ada"], seen);
+        Assert.Null(link.Server.Sessions.Get(ServiceLink.Handle));
+    }
+
+    [Fact]
+    public async Task Tells_the_hook_that_refused_a_call_by_the_name_its_contract_gives_it_and_no_reason_and_tells_none_that_throws()
+    {
+        await using var link = await ServiceLink.Open();
+        var several = new Several(link);
+        var client = new ServiceClient<SeveralProcedures>(SeveralProcedures.All, link.Client);
+        var told = new ConcurrentQueue<(ProtocolCode Code, string? Hook, string? Reason, ushort ProcedureId)>();
+        var all = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        link.Server.Router.AccessRefused += (refusal) =>
+        {
+            Assert.Equal(AccessRefusalStage.Admission, refusal.Stage);
+            told.Enqueue((refusal.Code, refusal.Hook, refusal.Reason, refusal.ProcedureId));
+
+            if (refusal.ProcedureId == 4)
+            {
+                all.TrySetResult();
+            }
+        };
+
+        // * the call whose hook throws first, then those refused: each is told in its call's own turn,
+        // so the first, told wrongly, would stand before the others
+        several.Throwing["writer"] = true;
+        Assert.Equal((ProtocolCode.ProcedureFailed, ""), await FailureOf(client.RequesterOf(SeveralProcedures.Publish)("a")));
+        several.Throwing.Clear();
+        several.Refusing["writer"] = true;
+        await FailureOf(client.RequesterOf(SeveralProcedures.Publish)("a"));
+        await FailureOf(client.RequesterOf(SeveralProcedures.Edit)("a"));
+
+        // a hook alone is told as one of several is
+        await FailureOf(client.RequesterOf(SeveralProcedures.Write)("a"));
+        await all.Task.WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(
+            [
+                (ProtocolCode.AccessDenied, "writer", null, 3),
+                (ProtocolCode.SessionRequired, null, "requireSession", 2),
+                (ProtocolCode.AccessDenied, "writer", null, 4),
+            ],
+            told);
     }
 
     // decision 0047: the hooks are required exactly when a procedure names one, refused as the
@@ -371,86 +709,88 @@ public sealed class ServiceServerTests
     }
 
     [Fact]
+    public void Refuses_a_second_service_id_and_one_name_at_two_addresses_before_its_hooks()
+    {
+        // * a hook no procedure names, which a sound list is refused for
+        var hooked = new ServiceServerOptions<MeetingProcedures> { Admissions = new UnnamedHook() };
+
+        foreach (var (procedures, refusal) in MeetingProcedures.RefusedLists)
+        {
+            foreach (var options in new[] { new ServiceServerOptions<MeetingProcedures>(), hooked })
+            {
+                var refused = Assert.Throws<ArgumentException>("procedures", () =>
+                {
+                    return new ServiceServer<MeetingProcedures>(procedures, options);
+                });
+
+                Assert.StartsWith(refusal, refused.Message, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Serves_and_calls_each_of_two_procedures_of_one_name_at_its_own_address()
     {
         await using var link = await ServiceLink.Open();
-        string[] places = ["here", "too"];
-        var asks = PlacedAt(1).Select((address) =>
-        {
-            return MeetingProcedures.Request(address, "ask");
-        }).ToArray();
-        var news = PlacedAt(3).Select((address) =>
-        {
-            return MeetingProcedures.Notifying(address, "news");
-        }).ToArray();
-        var ticks = PlacedAt(5).Select((address) =>
-        {
-            return MeetingProcedures.Command(address, "tick");
-        }).ToArray();
-        IServiceProcedure<MeetingProcedures>[] procedures = [.. asks, .. news, .. ticks];
-        var service = new ServiceServer<MeetingProcedures>(procedures);
-        var client = new ServiceClient<MeetingProcedures>(procedures, link.Client);
+        var heard = Channel.CreateUnbounded<string>();
+        var sides = new List<(string Place, Notifier<string> Notify)>();
+        var wanted = new List<string>();
 
-        service.On(asks[0], (_, response) =>
+        // * a list holds a name once: two services of one id, each with its own three procedures
+        foreach (var (first, window) in new (ushort, int)[] { (1, 3), (2, 5) })
         {
-            return response.Answer(places[0]);
-        });
+            var place = $"at {first}";
+            var ask = MeetingProcedures.Request(new ProcedureAddress(9, first), "ask");
+            var news = MeetingProcedures.Notifying(new ProcedureAddress(9, (ushort)(first + 2)), "news");
+            var tick = MeetingProcedures.Command(new ProcedureAddress(9, (ushort)(first + 4)), "tick");
+            IServiceProcedure<MeetingProcedures>[] procedures = [ask, news, tick];
+            var service = new ServiceServer<MeetingProcedures>(procedures);
+            var client = new ServiceClient<MeetingProcedures>(
+                procedures,
+                link.Client,
+                new ServiceClientOptions<MeetingProcedures> { Windows = new MeetingProcedures { News = window } });
 
-        // * the resolver of one is no resolver of the other of its name
-        Assert.Equal(
-            [new(9, 2), new(9, 3), new(9, 4)],
-            service.ProceduresWithoutResolver().Select((procedure) =>
+            service.On(ask, (_, response) =>
             {
-                return procedure.Address;
-            }));
-
-        service.On(asks[1], (_, response) =>
-        {
-            return response.Answer(places[1]);
-        });
-
-        foreach (var (place, described) in places.Zip(news))
-        {
-            service.On(described, async (_, response) =>
+                return response.Answer(place);
+            });
+            service.On(news, async (_, response) =>
             {
                 await response.RegisterNotification();
                 await response.Answer(place);
             });
-        }
-
-        foreach (var (place, tick) in places.Zip(ticks))
-        {
             client.On(tick, (_, response) =>
             {
                 return response.Answer(place);
             });
-        }
+            service.Offer(link.Server);
 
-        service.Offer(link.Server);
-
-        foreach (var (place, ask) in places.Zip(asks))
-        {
             Assert.Equal(place, await client.RequesterOf(ask)("").WaitAsync(Patience, Cancelled));
-        }
-
-        foreach (var (place, tick) in places.Zip(ticks))
-        {
             Assert.Equal(place, await service.CommandOf(tick, ServiceLink.Handle)("").WaitAsync(Patience, Cancelled));
-        }
+            Assert.Equal(window, client.NotificationOf(news).Window);
 
-        foreach (var (place, described) in places.Zip(news))
-        {
-            var heard = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            await using var registration = await client.NotificationOf(described).Register("", (notification) =>
+            await client.NotificationOf(news).Register("", (said) =>
             {
-                heard.TrySetResult(notification);
+                heard.Writer.TryWrite($"{place}: {said}");
 
                 return Task.CompletedTask;
             }).WaitAsync(Patience, Cancelled);
+            sides.Add((place, service.NotifierOf(news)));
+        }
 
-            await service.NotifierOf(described)(place).WaitAsync(Patience, Cancelled);
-            Assert.Equal(place, await heard.Task.WaitAsync(Patience, Cancelled));
+        // * a second round: one of the first, heard by the other too, would be told before it
+        foreach (var round in new[] { "first", "second" })
+        {
+            foreach (var (place, notify) in sides)
+            {
+                wanted.Add($"{place}: {place} {round}");
+                await notify($"{place} {round}").WaitAsync(Patience, Cancelled);
+            }
+        }
+
+        foreach (var said in wanted)
+        {
+            Assert.Equal(said, await heard.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled));
         }
     }
 

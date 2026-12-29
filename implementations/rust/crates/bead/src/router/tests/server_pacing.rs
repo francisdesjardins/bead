@@ -29,13 +29,17 @@ struct Paced {
 
 impl Paced {
     fn new(maximum: Option<u64>) -> Self {
-        let served = Served::new(&RouterServerOptions {
+        Self::serving(&RouterServerOptions {
             pacing: Some(PacingLimitsOptions {
                 maximum_queued_notifications: maximum,
                 ..PacingLimitsOptions::default()
             }),
             ..RouterServerOptions::default()
-        });
+        })
+    }
+
+    fn serving(options: &RouterServerOptions) -> Self {
+        let served = Served::new(options);
         served.transport.open(&first(), true);
         served.transport.open(&second(), true);
         let released = CancellationToken::new();
@@ -116,6 +120,204 @@ impl Paced {
         self.released.cancel();
         self.served.settle().await;
     }
+}
+
+// spec 13.13.5
+#[tokio::test]
+async fn ends_with_a_connections_session_what_was_subscribed_before_it_authenticated_paced_or_in_flight()
+ {
+    use crate::router::types::SessionIdentifier;
+
+    let issuer = "https://issuer.example";
+    for identifier in [
+        Some(SessionIdentifier::Sid {
+            issuer: issuer.to_owned(),
+            sid: "one".to_owned(),
+        }),
+        Some(SessionIdentifier::Sub {
+            issuer: issuer.to_owned(),
+            sub: "ada".to_owned(),
+        }),
+        None,
+    ] {
+        check_subscriptions_before_authentication(identifier, issuer).await;
+    }
+}
+
+async fn check_subscriptions_before_authentication(
+    identifier: Option<crate::router::types::SessionIdentifier>,
+    issuer: &str,
+) {
+    use core::time::Duration;
+
+    use crate::router::types::Subscriber;
+
+    let paced = authenticated_pacer(issuer);
+    let served = &paced.served;
+    served.transport.deliver(&request((1, true, "")), &first());
+    served
+        .transport
+        .deliver(&request((3, false, "hold")), &second());
+    served
+        .transport
+        .deliver(&request((5, false, "")), &second());
+    served.settle().await;
+    assert_eq!(
+        served.sent_since(),
+        ["first result 1 ok", "second result 5 ok"]
+    );
+    for word in ["a", "b", "c"] {
+        paced
+            .notify(
+                word,
+                &NotifyOptions {
+                    filter: Some(Arc::new(|subscriber| {
+                        subscriber.connection_handle == first()
+                    })),
+                    ..NotifyOptions::default()
+                },
+            )
+            .await;
+    }
+    assert_eq!(served.sent_since(), ["first notification 1 a"]);
+    assert_pending_authenticated(&paced, 0).await;
+
+    authenticate_before_draining(&paced).await;
+
+    let authenticated = |subscriber: &Subscriber| {
+        subscriber
+            .session
+            .as_ref()
+            .and_then(|session| session.data.as_ref())
+            .and_then(|data| data["sub"].as_str())
+            == Some("ada")
+    };
+    paced
+        .notify(
+            "during",
+            &NotifyOptions {
+                filter: Some(Arc::new(move |subscriber| {
+                    subscriber.connection_handle == second() && authenticated(subscriber)
+                })),
+                ..NotifyOptions::default()
+            },
+        )
+        .await;
+    assert_eq!(served.sent_since(), ["second notification 3 during"]);
+    served.transport.deliver(&cancel_of(3), &second());
+    paced.release().await;
+    paced
+        .notify(
+            "after",
+            &NotifyOptions {
+                filter: Some(Arc::new(authenticated)),
+                ..NotifyOptions::default()
+            },
+        )
+        .await;
+    assert_eq!(served.sent_since(), ["second notification 5 after"]);
+    served.transport.deliver(&credit(1, 4), &first());
+    served.settle().await;
+    assert_eq!(
+        served.sent_since(),
+        [
+            "first notification 1 b",
+            "first notification 1 c",
+            "first notification 1 after"
+        ]
+    );
+    served.clock.advance(Duration::from_secs(4)).await;
+    assert_eq!(served.sent_since(), Vec::<String>::new());
+
+    if let Some(identifier) = identifier {
+        served.router.end_session(identifier).await;
+    } else {
+        served.router.end_sessions_of(issuer.to_owned()).await;
+    }
+    served.settle().await;
+    let mut ended = served.sent_since();
+    ended.sort_unstable();
+    assert_eq!(
+        ended,
+        [
+            "first failure 1 SESSION_REQUIRED",
+            "second failure 5 SESSION_REQUIRED"
+        ]
+    );
+    paced.notify("past end", &NotifyOptions::default()).await;
+    served.clock.advance(Duration::from_secs(4)).await;
+    assert_eq!(served.sent_since(), Vec::<String>::new());
+}
+
+fn authenticated_pacer(issuer: &str) -> Paced {
+    use crate::credentials::{AccessTokenVerifier, Credentials};
+
+    let exp = crate::runtime::clock::milliseconds_since_epoch(super::january_first()) / 1000;
+    let issuer_claim = issuer.to_owned();
+    Paced::serving(&RouterServerOptions {
+        credentials: Some(Credentials {
+            audiences: vec!["api".to_owned()],
+            verify_access_token: Some(AccessTokenVerifier::new(move |_, _| {
+                let issuer = issuer_claim.clone();
+                async move {
+                    Ok(Some(serde_json::json!({
+                        "aud": "api",
+                        "exp": exp.saturating_add(600),
+                        "iss": issuer,
+                        "sid": "one",
+                        "sub": "ada",
+                    })))
+                }
+            })),
+            ..Credentials::default()
+        }),
+        ..RouterServerOptions::default()
+    })
+}
+
+async fn authenticate_before_draining(paced: &Paced) {
+    use crate::envelope::authenticate::{authenticate_procedure, authentication_of};
+
+    let served = &paced.served;
+    for connection in [first(), second()] {
+        served.transport.deliver(
+            &Envelope::Request {
+                header: super::server::header_of((7, &authenticate_procedure())),
+                payload: authentication_of("ada"),
+            },
+            &connection,
+        );
+    }
+    served.settle().await;
+    let mut answered = served.transport.take();
+    answered.sort_by_key(|(connection, _)| super::server::name_of(Some(connection)));
+    assert_eq!(
+        answered
+            .iter()
+            .map(|(connection, answer)| (connection, answer.kind(), answer.call_id()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                &first(),
+                crate::envelope::constants::EnvelopeKind::Result,
+                7
+            ),
+            (
+                &second(),
+                crate::envelope::constants::EnvelopeKind::Result,
+                7
+            )
+        ]
+    );
+    assert_pending_authenticated(paced, 2).await;
+}
+
+async fn assert_pending_authenticated(paced: &Paced, authenticated: u64) {
+    let counts = paced.served.router.gauges().await.unwrap().counts;
+    assert_eq!(counts["authenticatedSessions"], authenticated);
+    assert_eq!(counts["queuedNotifications"], 2);
+    assert_eq!(counts["subscriptionsInFlight"], 1);
+    assert_eq!(counts["subscriptionsWaiting"], 1);
 }
 
 fn request((call_id, paced, payload): (u32, bool, &str)) -> Envelope {

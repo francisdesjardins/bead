@@ -6,8 +6,8 @@
 //! connection; a 426 names `websocket` in its `Upgrade`, and `upgrade` in its `Connection`.
 
 use crate::screening::hosts_and_origins::{
-    Authority, HOST_REFUSAL, HostRequest, ORIGIN_REFUSAL, TakenOrigins, authority_of,
-    has_visible_fields, is_counted_length, is_taken_host, is_taken_origin, is_target_in_form,
+    Authority, HOST_REFUSAL, HostRequest, ORIGIN_REFUSAL, ReadField, TakenOrigins, authority_of,
+    has_taken_fields, is_counted_length, is_taken_host, is_taken_origin, is_target_in_form,
     is_transfer_encoding_framed, is_visible_target, origin_of, own_authority_of, request_target_of,
 };
 
@@ -185,13 +185,13 @@ fn trimmed(value: &str) -> &str {
 
 // the values of each line of the field `name`, as they came but for the whitespace around them,
 // counted where each stands
-fn lines_of<'a>(request: &HandshakeRequest<'a>, name: &str) -> Vec<&'a str> {
+fn lines_of<'a>(request: &HandshakeRequest<'a>, name: ReadField) -> Vec<&'a str> {
     request
         .raw_fields
         .as_chunks::<2>()
         .0
         .iter()
-        .filter(|[field, _]| field.eq_ignore_ascii_case(name))
+        .filter(|[field, _]| field.eq_ignore_ascii_case(name.name()))
         .map(|[_, value]| trimmed(value))
         .collect()
 }
@@ -228,6 +228,16 @@ fn is_key(text: &str) -> bool {
         })
 }
 
+/// Whether a client offers these tokens, each distinct in any ASCII case (spec 15.2).
+#[cfg(feature = "websocket")]
+pub(crate) fn is_offered_list(protocols: &[String]) -> bool {
+    let mut seen = std::collections::HashSet::with_capacity(protocols.len());
+
+    protocols
+        .iter()
+        .all(|protocol| is_token(protocol) && seen.insert(protocol.to_ascii_lowercase()))
+}
+
 // whether a list of subprotocols is of distinct tokens (RFC 6455 §4.1 item 10), none empty
 fn is_protocol_list(lines: &[&str]) -> bool {
     let elements = elements_of(lines);
@@ -243,8 +253,8 @@ fn is_protocol_list(lines: &[&str]) -> bool {
 // `Transfer-Encoding` alone whose one coding is `chunked`, over HTTP/1.1, or a `Content-Length` of
 // one line of digits alone whose number is 2⁶³ − 1 at most (RFC 9110 §8.6), or neither
 fn is_framed(request: &HandshakeRequest<'_>) -> bool {
-    let codings = lines_of(request, "transfer-encoding");
-    let lengths = lines_of(request, "content-length");
+    let codings = lines_of(request, ReadField::TransferEncoding);
+    let lengths = lines_of(request, ReadField::ContentLength);
 
     // ! a Content-Length beside a Transfer-Encoding, whatever it holds, is an error (RFC 9112 §6.3
     // item 3), never a length the Transfer-Encoding overrides
@@ -261,8 +271,8 @@ fn is_framed(request: &HandshakeRequest<'_>) -> bool {
 
 // whether a request has content: a `Content-Length` past 0, or a `Transfer-Encoding`
 fn has_content(request: &HandshakeRequest<'_>) -> bool {
-    !lines_of(request, "transfer-encoding").is_empty()
-        || lines_of(request, "content-length")
+    !lines_of(request, ReadField::TransferEncoding).is_empty()
+        || lines_of(request, ReadField::ContentLength)
             .iter()
             .any(|length| length.bytes().any(|byte| byte != b'0'))
 }
@@ -270,18 +280,18 @@ fn has_content(request: &HandshakeRequest<'_>) -> bool {
 // a version 13 upgrade's form beside its version: one key, its subprotocols, an `Authorization`
 // at most, which is no list to combine (RFC 9110 §5.3), and no content
 fn is_well_formed(request: &HandshakeRequest<'_>) -> bool {
-    let protocols = lines_of(request, "sec-websocket-protocol");
+    let protocols = lines_of(request, ReadField::SecWebsocketProtocol);
 
-    matches!(lines_of(request, "sec-websocket-key").as_slice(), [key] if is_key(key))
+    matches!(lines_of(request, ReadField::SecWebsocketKey).as_slice(), [key] if is_key(key))
         && (protocols.is_empty() || is_protocol_list(&protocols))
-        && lines_of(request, "authorization").len() <= 1
+        && lines_of(request, ReadField::Authorization).len() <= 1
         && !has_content(request)
 }
 
 // a request's authority (spec 15.12), as the judgement reads it; none for what HTTP refuses
 fn authority_named_by<'a>(request: &HandshakeRequest<'a>) -> Option<Authority<'a>> {
     authority_of(
-        &lines_of(request, "host"),
+        &lines_of(request, ReadField::Host),
         &HostRequest::new(
             request.http_version == "1.1",
             request_target_of(request.target),
@@ -300,18 +310,18 @@ pub fn told_of_handshake(request: &HandshakeRequest<'_>) -> HandshakeTold {
         authority: authority_named_by(request)
             .and_then(|named| named.authority)
             .map(str::to_owned),
-        origin: origin_of(&lines_of(request, "origin")),
+        origin: origin_of(&lines_of(request, ReadField::Origin)),
     }
 }
 
 /// What a server answers a request at its WebSocket's address that it does not upgrade, judged in
 /// the order of spec 15.2, the first that applies answering; none for an upgrade it takes.
 ///
-/// 1. what HTTP refuses of its own, a field value holding a control character but a tab or an
-///    octet past ASCII (RFC 9110 §5.5), a target refused by spec 15.12's rule or in none of HTTP's
-///    forms, a `Host` missing, repeated or no host, a target in absolute-form that names none or
-///    another scheme (RFC 9112 §3.2, §3.2.2), a `Content-Length` other than one line of digits
-///    alone, one whose number passes 2⁶³ − 1, one beside a `Transfer-Encoding`, or a
+/// 1. what HTTP refuses of its own, a field value holding a control character but a tab, or an octet
+///    past ASCII in a field it reads (RFC 9110 §5.5), a target refused by spec 15.12's rule or in
+///    none of HTTP's forms, a `Host` missing, repeated or no host, a target in absolute-form that
+///    names none or another scheme (RFC 9112 §3.2, §3.2.2), a `Content-Length` other than one line of
+///    digits alone, one whose number passes 2⁶³ − 1, one beside a `Transfer-Encoding`, or a
 ///    `Transfer-Encoding` whose final coding is not `chunked`, that lists a coding before its
 ///    `chunked` or anything after its first, or one an HTTP/1.0 request carries (RFC 9112 §6.1,
 ///    §6.3; spec 15.12), 400 unmarked;
@@ -335,7 +345,7 @@ pub fn refusal_of_handshake(
 ) -> Option<HandshakeRefusal> {
     // * before anything else: what HTTP refuses of its own, Bead's own reader being the HTTP server
     // here
-    if !has_visible_fields(request.raw_fields)
+    if !has_taken_fields(request.raw_fields)
         || !is_visible_target(request.target)
         || !is_target_in_form(request.method, request.target)
         || !is_framed(request)
@@ -363,8 +373,8 @@ pub fn refusal_of_handshake(
     // ! a `HEAD` cannot switch, and an `HTTP/1.0` request's `Upgrade` is ignored (RFC 9110 §7.8)
     if method == "HEAD"
         || request.http_version != "1.1"
-        || !has_token(&lines_of(request, "upgrade"), "websocket")
-        || !has_token(&lines_of(request, "connection"), "upgrade")
+        || !has_token(&lines_of(request, ReadField::Upgrade), "websocket")
+        || !has_token(&lines_of(request, ReadField::Connection), "upgrade")
     {
         return Some(refused(
             426,
@@ -372,7 +382,7 @@ pub fn refusal_of_handshake(
         ));
     }
 
-    match lines_of(request, "sec-websocket-version").as_slice() {
+    match lines_of(request, ReadField::SecWebsocketVersion).as_slice() {
         [VERSION] => {}
         [_, _, ..] => return Some(malformed_handshake()),
         [] | [_] => {
@@ -394,7 +404,7 @@ pub fn refusal_of_handshake(
     }
 
     let own = own_authority_of(authority, taken.hosts);
-    let origin = origin_of(&lines_of(request, "origin"));
+    let origin = origin_of(&lines_of(request, ReadField::Origin));
 
     if !is_taken_origin(origin.as_deref(), &TakenOrigins::new(own, taken.origins)) {
         return Some(refused(403, (WEBSOCKET_REFUSALS.origin, &[])));

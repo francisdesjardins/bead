@@ -11,7 +11,7 @@ A request names its procedure by two ids, its service's and its own, each on 2 b
 Nothing else of a procedure travels. Yet a procedure has a name on every side, and the name reaches
 further than the ids:
 
-- it labels the metrics, `procedure="whoami"`, its service's id beside it (debugging 8.3), and
+- it labels the metrics, `rpc_method="1/whoami"` (debugging 8.3), and
   `spec/metrics.json` pins 15 of the interop's 18 names as label values;
 - a debug filter keeps or leaves out a call by it, across every service, an ASCII letter matching in
   either case (debugging 6.4 and 6.5);
@@ -61,7 +61,7 @@ would let a line feed by. Probed on 2026-10-05:
 So a side that checks a name by its platform's regular expression takes one another refuses, and a
 side that lowers a name before it compares reads `Kelvin` as `kelvin`.
 
-**What a name must survive.** A metrics label value, beside its service's id (debugging 8.3); a
+**What a name must survive.** A metrics label value qualified by its service's id (debugging 8.3); a
 filter word, which reaches the procedures of that name in every service, where a comma and ASCII
 white space part words, `-` leaves out, `*` stands for any run and a parenthesis is refused, and
 where an ASCII letter matches in either case (debugging 6.1, 6.4); a TypeScript key and a C# member;
@@ -97,7 +97,7 @@ routing; 4.10 never writes one, and no side's writer does (`header.ts`, with `FI
   keeps ports 0 to 1023 as System Ports ([RFC 6335
   §6](https://www.rfc-editor.org/rfc/rfc6335#section-6)). It moves service 1: the interop's
   (`spec/interop-blueprint.json`), with the bytes of the conversations that call it and every
-  `service="1"` label of `spec/metrics.json`, and the demo's
+  `rpc_method="1/whoami"` label of `spec/metrics.json`, and the demo's
   (`implementations/typescript/demo/procedures.ts`); and every test that declares a service below
   256, on every side. [0008](0008-three-version-axes-and-names-qualified-by-their-owner.md) lets the
   wire be revised in place until it is published.
@@ -223,6 +223,8 @@ passes on: `_OTHER`, `say "hi"`, `café`.
 
 ## Decision
 
+Service 0 defines one procedure, `authenticate`, at procedure id 1 ([0064](0064-a-client-authenticates-its-connection-by-the-protocols-own-procedure.md)). The reservation gives every transport one address for the exchange.
+
 **A service and its procedures are known by ids, which travel, and by names, which never cross
 Bead's wire.** Spec section 16 states what binds a side, hand-written or generated; it changes no
 envelope, and a reader reads every id section 4 lets it read. What binds a blueprint besides is the
@@ -290,12 +292,12 @@ holds a service or a procedure on its connection, which the server's transport m
 `SERVICE_UNKNOWN` or `PROCEDURE_UNKNOWN` (9.2, step 5; 9.11). Never a name, a revision or a
 reservation.
 
-| Identity             | On the wire | A side holds it                                                   | `beadc` holds it                                         |
-| -------------------- | ----------- | ----------------------------------------------------------------- | -------------------------------------------------------- |
-| A service's id       | yes         | its range, at every declaration                                   | its range; unique in a blueprint; reservations; for life |
-| A procedure's id     | yes         | its range, at every declaration                                   | its range; unique in its service; reservations; for life |
-| A procedure's name   | no          | its form, at every declaration; folded uniqueness where it counts | the same, reservations, for life                         |
-| A service's revision | no          | its range, at every declaration                                   | its range; `breaking` its moves                          |
+| Identity             | On the wire | A side holds it                                                                            | `beadc` holds it                                         |
+| -------------------- | ----------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| A service's id       | yes         | its range, at every declaration                                                            | its range; unique in a blueprint; reservations; for life |
+| A procedure's id     | yes         | its range, at every declaration                                                            | its range; unique in its service; reservations; for life |
+| A procedure's name   | no          | its form, at every declaration; folded uniqueness where it counts, and in a service's list | the same, reservations, for life                         |
+| A service's revision | no          | its range, at every declaration                                                            | its range; `breaking` its moves                          |
 
 **`spec/identities.json` pins what a router refuses with no memory**, under its schema, its
 generator `make_identities.py` from the standard library alone
@@ -318,7 +320,10 @@ second revision counts into.
 **A hand-written side declares under the rules a generated one does.** A name off the form, a
 revision of 0 or a service 0 fail as the side declares it, on every side alike: a client side's
 requesters as it is built and its commands' resolvers as `on` registers them, a service server's
-resolvers and commands as it is offered, or as a resolver is registered after.
+resolvers and commands as it is offered, or as a resolver is registered after. A service's list
+is refused, as it is built, for a second service id or a second address of a name. Where the procedure
+refused, or one before it in the list, has such a fault, that fault is told instead
+([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
 
 **A declaration pays a scan of its name, and a call that makes no requester pays nothing.** The
 service manager declares a requester at each `getRequest` (`service/requester.ts`), and the demo
@@ -327,12 +332,11 @@ with no allocation and no lock. A registry's fold compares character by characte
 a folded string, and takes a name held at its address exactly as it is, unfolded
 (`MetricsRegistry.cs`).
 
-**Two names at one address are refused where a side counts, in a blueprint, and within one list of
-the service layer; one name at two addresses, where a side counts and in a blueprint.** A side given
-no registry takes `1/1 echo` and `1/2 echo` both and serves each at its own address; its trace then
-shows the two. A side
-that counts takes a service at two revisions, two generated copies of it in one process say, and
-counts both into one series, its trace telling each call's revision.
+**Two names at one address, and one name at two addresses, are refused where a side counts, in a
+blueprint, and within one list of the service layer.** A side given no registry takes `1/1 echo` and
+`1/2 echo` both from two service servers and serves each at its own address; its trace then shows the
+two. A side that counts takes a service at two revisions, two generated copies of it in one process
+say, and counts both into one series, its trace telling each call's revision.
 
 **A filter word reaches a name in every service.** `echo` in two services is two procedures that one
 `echo` pattern keeps, as debugging 6.5 has it; a qualifier of service in a filter is the companion's

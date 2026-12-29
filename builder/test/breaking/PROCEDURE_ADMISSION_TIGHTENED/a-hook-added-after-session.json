@@ -1,0 +1,35 @@
+{
+  "earlier": [
+    {
+      "op": "replace",
+      "path": "/services/0/procedures/0/admission",
+      "value": "session"
+    }
+  ],
+  "current": [
+    {
+      "op": "replace",
+      "path": "/services/0/procedures/0/admission",
+      "value": {
+        "allOf": [
+          "session",
+          {
+            "hook": "nobody"
+          }
+        ]
+      }
+    },
+    {
+      "op": "replace",
+      "path": "/services/0/serviceRevision",
+      "value": 4
+    }
+  ],
+  "findings": [
+    {
+      "rule": "PROCEDURE_ADMISSION_TIGHTENED",
+      "pointer": "/services/0/procedures/0/admission",
+      "subject": "service:1/procedure:1"
+    }
+  ]
+}

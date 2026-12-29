@@ -7,18 +7,19 @@ use super::locked;
 use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions};
 use crate::envelope::constants::{FailureScope, ProcedureKind, ProtocolCode, RouterSide};
 use crate::envelope::payloads::TextCodec;
-use crate::failures::errors::{CallError, ResolverError};
+use crate::failures::errors::{CallError, Refusal, ResolverError};
 use crate::failures::failure::Failure;
 use crate::failures::failure::FailureOrigin;
 use crate::failures::violations::{Judged, ReadViolations, Violation, violations_of};
+use crate::service::identity::IdentityRefusal;
 use crate::service::manager::{
     CommandOptions, NotificationDependencies, NotifyOptions, RegistrationOptions,
     RequestDependencies, RequestOptions, RequestResolverDependencies, ResolverCallback, Validate,
 };
 use crate::service::{
-    AdmissionHook, AdmissionRule, Descriptor, DescriptorInit, ListedFailure, NotifyingDescriptor,
-    ServiceClient, ServiceClientOptions, ServiceProcedure, ServiceServer, ServiceServerOptions,
-    command_of, failures_of, notifying_of, request_of,
+    AdmissionHook, AdmissionRule, Descriptor, DescriptorInit, ListedAdmissionRule, ListedFailure,
+    NotifyingDescriptor, ServiceClient, ServiceClientOptions, ServiceProcedure, ServiceServer,
+    ServiceServerOptions, command_of, failures_of, notifying_of, request_of,
 };
 use crate::testing::pair::{Pair, PairOptions, echo};
 use crate::testing::surface::Consumer;
@@ -121,6 +122,90 @@ pub(super) fn shared_addresses() -> Vec<(Vec<ServiceProcedure>, &'static str)> {
             wave_is,
         ),
     ]
+}
+
+/// Services that hold a second service id, or one name at two addresses, each with the refusal it is
+/// given as it is built, and the typed reason of one whose own identity is at fault.
+pub(super) fn refused_lists() -> Vec<(Vec<ServiceProcedure>, Option<IdentityRefusal>, String)> {
+    let request = |address, name| -> ServiceProcedure {
+        (&request_of(at(address, name)).expect("a request")).into()
+    };
+    let ask = || request((9, 1), "ask");
+    let ask_again = || request((9, 2), "ask");
+    let report = || request((10, 1), "report");
+    let zero = || request((0, 1), "zero");
+    let command = command_of(at((9, 2), "ask")).expect("a command");
+    let mut unrevised = at((9, 2), "unrevised");
+    unrevised.procedure.service_revision = 0;
+    let unrevised = request_of(unrevised).expect("a request");
+
+    let clash = |refusal: &str| (None, refusal.to_owned());
+    let ask_is = "ask is at 9/2, where the service holds ask at 9/1: a name has one address";
+    let out_of_its_range = |named: &str| {
+        (
+            Some(IdentityRefusal::OutOfItsRange),
+            format!(
+                "{named}, is out of its range: a service and a procedure are from 1 to 65535, a revision from 1 to 2147483647 (spec 16.2)"
+            ),
+        )
+    };
+
+    [
+        // * the first of the list is named, whatever its address
+        (
+            vec![request((9, 2), "hello"), ask(), report()],
+            clash("report is at 10/1, where the service holds hello at 9/2: a service has one id"),
+        ),
+        (
+            vec![
+                request((9, 1), "getHTTPStatus"),
+                request((9, 2), "getHttpStatus"),
+            ],
+            clash(
+                "getHttpStatus is at 9/2, where the service holds getHTTPStatus at 9/1: a name has one address",
+            ),
+        ),
+        (vec![ask(), (&command).into()], clash(ask_is)),
+        // * its address, or its service's id, is told before its name
+        (vec![ask(), ask_again(), report()], clash(ask_is)),
+        (
+            vec![ask(), request((9, 2), "other"), ask_again()],
+            clash("ask is at 9/2, where the service holds other already"),
+        ),
+        (
+            vec![ask(), request((10, 1), "ask")],
+            clash("ask is at 10/1, where the service holds ask at 9/1: a service has one id"),
+        ),
+        // * a procedure whose own identity is at fault is told of that, the first one of the list
+        (
+            vec![ask(), zero()],
+            out_of_its_range("\"zero\" at 0/1, revision 1"),
+        ),
+        (
+            vec![zero(), ask()],
+            out_of_its_range("\"zero\" at 0/1, revision 1"),
+        ),
+        (
+            vec![ask(), (&unrevised).into(), zero()],
+            out_of_its_range("\"unrevised\" at 9/2, revision 0"),
+        ),
+        (
+            vec![request((9, 1), "Ask"), ask_again()],
+            (
+                Some(IdentityRefusal::OffItsForm),
+                "\"Ask\" at 9/1 is off its form: a procedure's name is a lower-case ASCII letter, then up to 62 ASCII letters or digits (spec 16.4)"
+                    .to_owned(),
+            ),
+        ),
+        // * one after the procedure refused is not read
+        (
+            vec![ask(), report(), zero()],
+            clash("report is at 10/1, where the service holds ask at 9/1: a service has one id"),
+        ),
+    ]
+    .into_iter()
+    .map(|(procedures, (reason, refusal))| (procedures, reason, refusal))
+    .collect()
 }
 
 pub(super) struct Greeter {
@@ -461,7 +546,7 @@ async fn declares_each_resolver_and_requester_once_to_a_registry() {
     assert_eq!(declarations, ["requester clock", "requester guarded"]);
 }
 
-async fn call(
+pub(super) async fn call(
     pair: &Pair,
     (descriptor, payload): (&TextDescriptor, &str),
 ) -> Result<String, CallError> {
@@ -608,6 +693,27 @@ fn refuses_a_hook_the_options_lack_one_no_procedure_names_and_one_that_is_no_hoo
         .expect_err("an unnamed hook")
         .message(),
         "the hook quiet is given, and no procedure names it"
+    );
+    // and one of a list alike, its second rule among them
+    let edit = request_of(init(
+        (2, "edit"),
+        AdmissionRule::AllOf(&[
+            ListedAdmissionRule::Hook("loud"),
+            ListedAdmissionRule::Hook("writer"),
+        ]),
+    ))
+    .expect("edit");
+    assert_eq!(
+        ServiceServer::new(
+            vec![ServiceProcedure::from(&edit)],
+            &ServiceServerOptions {
+                admissions: Some(BTreeMap::from([("loud", loud())])),
+                ..ServiceServerOptions::default()
+            }
+        )
+        .expect_err("the second hook of a list missing")
+        .message(),
+        "edit is admitted by the hook writer, which the options do not give"
     );
     let consumer = Consumer::new();
     consumer.accepts("pub fn check(mut options: bead::ServiceServerOptions, hook: bead::AdmissionHook) { options.admissions = Some(std::collections::BTreeMap::from([(\"loud\", hook)])); }");
@@ -863,6 +969,49 @@ async fn lists_the_procedures_without_a_resolver_which_the_router_answers_proced
         greeter.clock.procedure().procedure_kind,
         Some(ProcedureKind::Command)
     );
+}
+
+#[tokio::test]
+async fn a_resolver_its_server_refuses_once_its_service_is_offered_is_not_kept() {
+    let pair = pair().await;
+    let (taking, late) = (Greeter::new(), Greeter::new());
+    let taker = taking.service(loud());
+    let greeter = late.service(loud());
+
+    taker
+        .on(
+            &taking.login,
+            Arc::new(|_, response| response.answer("the first service".to_owned())),
+        )
+        .expect("login registered");
+    taker.offer(&pair.server).expect("offered");
+    greeter.offer(&pair.server).expect("offered");
+
+    let names = || {
+        greeter
+            .procedures_without_resolver()
+            .into_iter()
+            .map(|procedure| procedure.procedure_name)
+            .collect::<Vec<_>>()
+    };
+    let without = names();
+
+    // its address is another's on that server: refused each time for that, and still without one
+    for time in ["first", "second"] {
+        let refused = greeter
+            .on(
+                &late.login,
+                Arc::new(|_, response| response.answer("late".to_owned())),
+            )
+            .expect_err("refused");
+
+        assert!(
+            refused.message().contains("already a registered resolver"),
+            "{time}: {}",
+            refused.message()
+        );
+        assert_eq!(names(), without, "{time}");
+    }
 }
 
 pub(super) const NOT_EMPTY_DETAIL: &str = "{\"bounds\":{\"min_len\":\"1\"},\"message\":\"must be at least 1 characters\",\"ruleId\":\"string.min_len\"}\n{\"more\":0}";
@@ -1179,6 +1328,24 @@ fn refuses_two_procedures_at_one_address_under_two_names_or_one_before_its_hooks
     }
 }
 
+#[test]
+fn refuses_a_second_service_id_and_one_name_at_two_addresses_before_its_hooks() {
+    // * a hook no procedure names, which a sound list is refused for
+    let hooked = ServiceServerOptions {
+        admissions: Some(BTreeMap::from([("loud", loud())])),
+        ..ServiceServerOptions::default()
+    };
+
+    for (procedures, reason, refusal) in refused_lists() {
+        for options in [&ServiceServerOptions::default(), &hooked] {
+            let refused = ServiceServer::new(procedures.clone(), options).expect_err(&refusal);
+
+            assert_eq!(refused.message(), refusal);
+            assert_eq!(refused.reason(), reason.map(Refusal::Identity));
+        }
+    }
+}
+
 // a resolver that answers `said`, its requester subscribed first when it notifies
 fn saying(said: &'static str, notifies: bool) -> ResolverCallback<TextCodec, TextCodec> {
     Arc::new(move |_, response| {
@@ -1222,107 +1389,85 @@ async fn command_answer_of(
 #[tokio::test]
 async fn serves_and_calls_each_of_two_procedures_of_one_name_at_its_own_address() {
     let pair = pair().await;
-    let asks = [(9, 1), (9, 2)].map(|address| request_of(at(address, "ask")).expect("a request"));
-    let news = [(9, 3), (9, 4)]
-        .map(|address| notifying_of(at(address, "news"), TextCodec).expect("one that notifies"));
-    let ticks = [(9, 5), (9, 6)].map(|address| command_of(at(address, "tick")).expect("a command"));
-    let procedures: Vec<ServiceProcedure> = asks
-        .iter()
-        .map(ServiceProcedure::from)
-        .chain(news.iter().map(ServiceProcedure::from))
-        .chain(ticks.iter().map(ServiceProcedure::from))
-        .collect();
-    let places = ["here", "too"];
-    let service = ServiceServer::new(procedures.clone(), &ServiceServerOptions::default())
-        .expect("its service");
-    let client = ServiceClient::new(procedures, &pair.client, &ServiceClientOptions::default())
-        .expect("its client side");
-    // * a handle given before the offer looks its own procedure up once offered
-    let early = service.command_of(&ticks[0]).expect("given early");
-    let notifiers = news
-        .each_ref()
-        .map(|described| service.notifier_of(described).expect("given early"));
-
-    service.on(&asks[0], saying("here", false)).expect("asked");
-
-    // * the resolver of one is no resolver of the other of its name
-    assert_eq!(
-        service
-            .procedures_without_resolver()
-            .iter()
-            .map(|left| (left.service_id, left.procedure_id))
-            .collect::<Vec<_>>(),
-        [(9, 2), (9, 3), (9, 4)]
-    );
-
-    service.on(&asks[1], saying("too", false)).expect("asked");
-
-    for (place, described) in places.into_iter().zip(&news) {
-        service
-            .on_notifying(described, saying(place, true))
-            .expect("subscribed to");
-    }
-
-    for (place, tick) in places.into_iter().zip(&ticks) {
-        client.on(tick, saying(place, false)).expect("commanded");
-    }
-
-    service.offer(&pair.server).expect("offered");
-
-    for (place, ask) in places.into_iter().zip(&asks) {
-        assert_eq!(answer_of(&client, ask).await, place);
-    }
-
-    for (place, tick) in places.into_iter().zip(&ticks) {
-        assert_eq!(command_answer_of((&service, &pair), tick).await, place);
-    }
-
-    assert_eq!(
-        early
-            .to(&pair.connection_handle)
-            .call(String::new(), &CommandOptions::default())
-            .expect("a call")
-            .await
-            .expect("answered"),
-        "here"
-    );
-
     let heard = Arc::new(Mutex::new(Vec::new()));
-    let mut registrations = Vec::new();
+    let mut wanted = Vec::new();
+    let mut sides = Vec::new();
 
-    for (place, described) in places.into_iter().zip(&news) {
+    // * a list holds a name once: two services of one id, each with its own three procedures
+    for (first, place, window) in [(1, "here", 3), (2, "too", 5)] {
+        let ask = request_of(at((9, first), "ask")).expect("a request");
+        let news = notifying_of(at((9, first + 2), "news"), TextCodec).expect("one that notifies");
+        let tick = command_of(at((9, first + 4), "tick")).expect("a command");
+        let procedures: Vec<ServiceProcedure> = vec![(&ask).into(), (&news).into(), (&tick).into()];
+        let service = ServiceServer::new(procedures.clone(), &ServiceServerOptions::default())
+            .expect("its service");
+        let client = ServiceClient::new(
+            procedures,
+            &pair.client,
+            &ServiceClientOptions {
+                windows: Some(BTreeMap::from([("news".to_owned(), window)])),
+                ..ServiceClientOptions::default()
+            },
+        )
+        .expect("its client side");
+        // * a handle given before the offer looks its own procedure up once offered
+        let early = service.command_of(&tick).expect("given early");
+        let notifier = service.notifier_of(&news).expect("given early");
+
+        service.on(&ask, saying(place, false)).expect("asked");
+        service
+            .on_notifying(&news, saying(place, true))
+            .expect("subscribed to");
+        client.on(&tick, saying(place, false)).expect("commanded");
+        service.offer(&pair.server).expect("offered");
+
+        assert_eq!(answer_of(&client, &ask).await, place);
+        assert_eq!(command_answer_of((&service, &pair), &tick).await, place);
+        assert_eq!(
+            early
+                .to(&pair.connection_handle)
+                .call(String::new(), &CommandOptions::default())
+                .expect("a call")
+                .await
+                .expect("answered"),
+            place
+        );
+
+        let notification = client.notification_of(&news).expect("its notification");
         let hearing = Arc::clone(&heard);
 
-        registrations.push(
-            client
-                .notification_of(described)
-                .expect("its notification")
+        assert_eq!(notification.as_like().window(), Some(window));
+        sides.push((
+            place,
+            notifier,
+            notification
                 .register(
                     String::new(),
-                    Arc::new(move |said| {
-                        locked(&hearing).push((place, said));
+                    Arc::new(move |said: String| {
+                        locked(&hearing).push(format!("{place}: {said}"));
                         Box::pin(async { Ok(()) })
                     }),
                     &RegistrationOptions::default(),
                 )
                 .await
                 .expect("subscribed"),
-        );
+        ));
     }
 
-    for (place, notifier) in places.into_iter().zip(&notifiers) {
-        notifier
-            .notify(place.to_owned(), &NotifyOptions::default())
-            .await;
+    // * a second round: one of the first, heard by the other too, would be told before it
+    for round in ["first", "second"] {
+        for (place, notifier, _) in &sides {
+            wanted.push(format!("{place}: {place} {round}"));
+            notifier
+                .notify(format!("{place} {round}"), &NotifyOptions::default())
+                .await;
+        }
     }
 
     pair.settle().await;
-    assert_eq!(
-        *locked(&heard),
-        places.map(|place| (place, place.to_owned()))
-    );
+    assert_eq!(*locked(&heard), wanted);
 
-    for registration in registrations {
+    for (_, _, registration) in sides {
         registration.unregister().await.expect("unregistered");
     }
 }

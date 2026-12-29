@@ -11,13 +11,26 @@ public sealed partial class RouterClientTests
 {
     // helpers
 
-    // a line of echo's series among the calls a client makes, requests, by the rest of its name, its
-    // labels and its value
-    private static string MadeOf(string rest)
+    // A metric sample for the requester's echo procedure.
+    private static string MadeOf((string Family, string Value) sample, string? status = null)
     {
-        const string Labels = "service=\"2\",procedure=\"echo\",type=\"request\"";
+        const string Method = "rpc_method=\"2/echo\"";
+        var (family, value) = sample;
+        var duration = family.StartsWith("duration", StringComparison.Ordinal);
+        var prefix = duration ? "rpc" : "bead";
+        var labels = duration ? $"rpc_system_name=\"bead\",{Method}" : Method;
 
-        return $"bead_client_call_{rest.Replace("{}", $"{{{Labels}}}", StringComparison.Ordinal).Replace("{outcome", $"{{{Labels},outcome", StringComparison.Ordinal)}";
+        if (status is not null)
+        {
+            if (status != "OK")
+            {
+                labels += $",error_type=\"{status}\"";
+            }
+
+            labels += $",rpc_status_code=\"{status}\"";
+        }
+
+        return $"{prefix}_client_call_{family}{{{labels}}} {value}";
     }
 
     // the handled and started counts a registry holds, and the _count of each duration
@@ -25,7 +38,7 @@ public sealed partial class RouterClientTests
     {
         return [.. MetricsTests.CountsOf(registry).Where((line) =>
         {
-            return !line.Contains("_bucket{", StringComparison.Ordinal);
+            return !line.Contains("_sum{", StringComparison.Ordinal);
         }).Order(StringComparer.Ordinal)];
     }
 
@@ -77,7 +90,7 @@ public sealed partial class RouterClientTests
             await scripted.Settle();
 
             Assert.Equal([5], accepted.Triggered);
-            Assert.Contains("bead_notifications_heard_total{service=\"2\",procedure=\"echo\"} 1", MetricsTests.CountsOf(registry));
+            Assert.Contains("bead_notifications_heard_total{rpc_method=\"2/echo\"} 1", MetricsTests.CountsOf(registry));
 
             await router.UnregisterNotification(accepted).WaitAsync(Patience, Cancelled);
 
@@ -108,27 +121,27 @@ public sealed partial class RouterClientTests
 
         string[] expected =
         [
-            "bead_client_call_duration_seconds_count{service=\"1\",procedure=\"echo\",type=\"request\"} 1",
-            "bead_client_call_handled_total{service=\"1\",procedure=\"echo\",type=\"request\",outcome=\"result\"} 1",
-            "bead_client_call_started_total{service=\"1\",procedure=\"echo\",type=\"request\"} 1",
-            "bead_server_call_duration_seconds_count{service=\"1\",procedure=\"echo\",type=\"request\"} 1",
-            "bead_server_call_handled_total{service=\"1\",procedure=\"echo\",type=\"request\",outcome=\"result\"} 1",
-            "bead_server_call_started_total{service=\"1\",procedure=\"echo\",type=\"request\"} 1",
-            "bead_client_call_duration_seconds_count{service=\"1\",procedure=\"ask\",type=\"request\"} 1",
-            "bead_client_call_handled_total{service=\"1\",procedure=\"ask\",type=\"request\",outcome=\"result\"} 1",
-            "bead_client_call_started_total{service=\"1\",procedure=\"ask\",type=\"request\"} 1",
-            "bead_server_call_duration_seconds_count{service=\"1\",procedure=\"ask\",type=\"request\"} 1",
-            "bead_server_call_handled_total{service=\"1\",procedure=\"ask\",type=\"request\",outcome=\"result\"} 1",
-            "bead_server_call_started_total{service=\"1\",procedure=\"ask\",type=\"request\"} 1",
+            "rpc_client_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\"} 1",
+            "bead_client_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"OK\"} 1",
+            "bead_client_call_started_total{rpc_method=\"1/echo\"} 1",
+            "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\"} 1",
+            "bead_server_call_handled_total{rpc_method=\"1/echo\",rpc_status_code=\"OK\"} 1",
+            "bead_server_call_started_total{rpc_method=\"1/echo\"} 1",
+            "rpc_client_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/ask\",rpc_status_code=\"OK\"} 1",
+            "bead_client_call_handled_total{rpc_method=\"1/ask\",rpc_status_code=\"OK\"} 1",
+            "bead_client_call_started_total{rpc_method=\"1/ask\"} 1",
+            "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/ask\",rpc_status_code=\"OK\"} 1",
+            "bead_server_call_handled_total{rpc_method=\"1/ask\",rpc_status_code=\"OK\"} 1",
+            "bead_server_call_started_total{rpc_method=\"1/ask\"} 1",
 
             // the command: made by the server, among its client families; answered by the client,
             // among its server families
-            "bead_client_call_duration_seconds_count{service=\"1\",procedure=\"clock\",type=\"command\"} 1",
-            "bead_client_call_handled_total{service=\"1\",procedure=\"clock\",type=\"command\",outcome=\"result\"} 1",
-            "bead_client_call_started_total{service=\"1\",procedure=\"clock\",type=\"command\"} 1",
-            "bead_server_call_duration_seconds_count{service=\"1\",procedure=\"clock\",type=\"command\"} 1",
-            "bead_server_call_handled_total{service=\"1\",procedure=\"clock\",type=\"command\",outcome=\"result\"} 1",
-            "bead_server_call_started_total{service=\"1\",procedure=\"clock\",type=\"command\"} 1",
+            "rpc_client_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/clock\",rpc_status_code=\"OK\"} 1",
+            "bead_client_call_handled_total{rpc_method=\"1/clock\",rpc_status_code=\"OK\"} 1",
+            "bead_client_call_started_total{rpc_method=\"1/clock\"} 1",
+            "rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"1/clock\",rpc_status_code=\"OK\"} 1",
+            "bead_server_call_handled_total{rpc_method=\"1/clock\",rpc_status_code=\"OK\"} 1",
+            "bead_server_call_started_total{rpc_method=\"1/clock\"} 1",
         ];
 
         Assert.Equal(expected.Order(StringComparer.Ordinal), CallCountsOf(registry));
@@ -174,8 +187,8 @@ public sealed partial class RouterClientTests
         Assert.Single(sent);
         Assert.Equal(sent, tracedSent);
         Assert.Equal([DebugDirection.Tx, DebugDirection.Rx], told);
-        Assert.Contains(MadeOf("started_total{} 1"), CallCountsOf(registry));
-        Assert.Contains(MadeOf("handled_total{outcome=\"result\"} 1"), CallCountsOf(registry));
+        Assert.Contains(MadeOf(("started_total", "1")), CallCountsOf(registry));
+        Assert.Contains(MadeOf(("handled_total", "1"), "OK"), CallCountsOf(registry));
         Assert.Empty(unheard.Errors);
         Assert.Empty(listened.Errors);
     }
@@ -280,12 +293,12 @@ public sealed partial class RouterClientTests
 
         Assert.Equal(
             [
-                $"bead_client_call_duration_seconds_count{{service=\"1\",procedure=\"echo\",type=\"request\"}} {each}",
-                $"bead_client_call_handled_total{{service=\"1\",procedure=\"echo\",type=\"request\",outcome=\"result\"}} {each}",
-                $"bead_client_call_started_total{{service=\"1\",procedure=\"echo\",type=\"request\"}} {each}",
-                $"bead_server_call_duration_seconds_count{{service=\"1\",procedure=\"echo\",type=\"request\"}} {each}",
-                $"bead_server_call_handled_total{{service=\"1\",procedure=\"echo\",type=\"request\",outcome=\"result\"}} {each}",
-                $"bead_server_call_started_total{{service=\"1\",procedure=\"echo\",type=\"request\"}} {each}",
+                $"bead_client_call_handled_total{{rpc_method=\"1/echo\",rpc_status_code=\"OK\"}} {each}",
+                $"bead_client_call_started_total{{rpc_method=\"1/echo\"}} {each}",
+                $"bead_server_call_handled_total{{rpc_method=\"1/echo\",rpc_status_code=\"OK\"}} {each}",
+                $"bead_server_call_started_total{{rpc_method=\"1/echo\"}} {each}",
+                $"rpc_client_call_duration_seconds_count{{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\"}} {each}",
+                $"rpc_server_call_duration_seconds_count{{rpc_system_name=\"bead\",rpc_method=\"1/echo\",rpc_status_code=\"OK\"}} {each}",
             ],
             CallCountsOf(registry));
     }
@@ -331,7 +344,7 @@ public sealed partial class RouterClientTests
             {
                 inTheirTurns = [.. CallCountsOf(registry).Where((line) =>
                 {
-                    return line.Contains("procedure=\"echo\"", StringComparison.Ordinal);
+                    return line.Contains("rpc_method=\"2/echo\"", StringComparison.Ordinal);
                 }).Order(StringComparer.Ordinal)];
             });
             gate.Set();
@@ -342,7 +355,7 @@ public sealed partial class RouterClientTests
 
         await scripted.Settle();
         Assert.Equal(
-            [MadeOf("duration_seconds_count{} 2"), MadeOf("handled_total{outcome=\"failure\",code=\"DESTINATION_UNREACHABLE\"} 1"), MadeOf("handled_total{outcome=\"failure\",code=\"SESSION_REQUIRED\"} 1"), MadeOf("started_total{} 2")],
+            [MadeOf(("handled_total", "1"), "DESTINATION_UNREACHABLE"), MadeOf(("handled_total", "1"), "SESSION_REQUIRED"), MadeOf(("started_total", "2")), MadeOf(("duration_seconds_count", "1"), "DESTINATION_UNREACHABLE"), MadeOf(("duration_seconds_count", "1"), "SESSION_REQUIRED")],
             inTheirTurns);
 
         using var aborted = new CancellationTokenSource();
@@ -356,7 +369,7 @@ public sealed partial class RouterClientTests
         Assert.IsType<ArgumentException>(await Asked(RequestOf(null, Options with { Credential = Credential.Of((CredentialScheme)4, [1]) })));
         Assert.IsType<ArgumentOutOfRangeException>(await Asked(RequestOf(null, Options with { Timeout = TimeSpan.Zero })));
         Assert.IsType<OperationCanceledException>(await Asked(RequestOf(null, Options with { CancellationToken = aborted.Token })));
-        Assert.Contains(MadeOf("started_total{} 2"), CallCountsOf(registry));
+        Assert.Contains(MadeOf(("started_total", "2")), CallCountsOf(registry));
         Assert.Equal(
             [(ushort)ProtocolCode.SessionRequired, (ushort)ProtocolCode.DestinationUnreachable],
             new[] { noSession, uncarried }.Select((reason) =>
@@ -397,10 +410,10 @@ public sealed partial class RouterClientTests
 
         Assert.Equal(((ushort)ProtocolCode.SessionRequired, "the default credential was withdrawn"), (withdrawn.Code, withdrawn.Failure.Detail));
         Assert.Equal(
-            [MadeOf("duration_seconds_count{} 2"), MadeOf("handled_total{outcome=\"failure\",code=\"SESSION_REQUIRED\"} 2"), MadeOf("started_total{} 2")],
+            [MadeOf(("handled_total", "2"), "SESSION_REQUIRED"), MadeOf(("started_total", "2")), MadeOf(("duration_seconds_count", "2"), "SESSION_REQUIRED")],
             CallCountsOf(registry).Where((line) =>
             {
-                return line.Contains("procedure=\"echo\"", StringComparison.Ordinal);
+                return line.Contains("rpc_method=\"2/echo\"", StringComparison.Ordinal);
             }).Order(StringComparer.Ordinal));
         Assert.Single(transport.Sent);
     }
@@ -432,10 +445,10 @@ public sealed partial class RouterClientTests
             return router.Request(ReadOnlyMemory<byte>.Empty, RequestOf() with { Series = series }).WaitAsync(Patience, Cancelled);
         })).Message);
         Assert.Equal(
-            [MadeOf("duration_seconds_count{} 2"), MadeOf("handled_total{outcome=\"cancelled\"} 1"), MadeOf("handled_total{outcome=\"error\"} 1"), MadeOf("started_total{} 2")],
+            [MadeOf(("handled_total", "1"), "cancelled"), MadeOf(("handled_total", "1"), "error"), MadeOf(("started_total", "2")), MadeOf(("duration_seconds_count", "1"), "cancelled"), MadeOf(("duration_seconds_count", "1"), "error")],
             CallCountsOf(registry).Where((line) =>
             {
-                return line.Contains("procedure=\"echo\"", StringComparison.Ordinal);
+                return line.Contains("rpc_method=\"2/echo\"", StringComparison.Ordinal);
             }).Order(StringComparer.Ordinal));
     }
 
@@ -459,10 +472,18 @@ public sealed partial class RouterClientTests
 
             Task disposing;
 
+            // held, so both come before the dispose's own turn
+            using var gate = new ManualResetEventSlim();
+            router.Core.Loop.Post(() =>
+            {
+                gate.Wait(Patience, Cancelled);
+            });
+
             if (isSignalFirst)
             {
                 await ending.CancelAsync();
                 disposing = router.DisposeAsync().AsTask();
+                gate.Set();
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 {
                     return waiting.WaitAsync(Patience, Cancelled);
@@ -472,6 +493,7 @@ public sealed partial class RouterClientTests
             {
                 disposing = router.DisposeAsync().AsTask();
                 await ending.CancelAsync();
+                gate.Set();
                 Assert.Equal("the router was disposed before the answer", (await Assert.ThrowsAsync<DisconnectException>(() =>
                 {
                     return waiting.WaitAsync(Patience, Cancelled);
@@ -479,12 +501,19 @@ public sealed partial class RouterClientTests
             }
 
             await disposing.WaitAsync(Patience, Cancelled);
+            var status = isSignalFirst ? "cancelled" : "closed";
             Assert.Equal(
-                [MadeOf("duration_seconds_count{} 1"), MadeOf($"handled_total{{outcome=\"{(isSignalFirst ? "cancelled" : "closed")}\"}} 1"), MadeOf("started_total{} 1")],
+                [MadeOf(("handled_total", "1"), status), MadeOf(("started_total", "1")), MadeOf(("duration_seconds_count", "1"), status)],
                 CallCountsOf(registry).Where((line) =>
                 {
-                    return line.Contains("procedure=\"echo\"", StringComparison.Ordinal);
+                    return line.Contains("rpc_method=\"2/echo\"", StringComparison.Ordinal);
                 }).Order(StringComparer.Ordinal));
+
+            // its peer told, as of any call cancelled (spec 10.1)
+            Assert.Equal(isSignalFirst ? [EnvelopeKind.Request, EnvelopeKind.Cancel] : [EnvelopeKind.Request], scripted.Transport.Envelopes.Select((envelope) =>
+            {
+                return envelope.Kind;
+            }));
         }
     }
 
@@ -526,10 +555,10 @@ public sealed partial class RouterClientTests
             ],
             failures);
         Assert.Equal(
-            [MadeOf("duration_seconds_count{} 6"), MadeOf("handled_total{outcome=\"closed\"} 4"), MadeOf("handled_total{outcome=\"error\"} 2"), MadeOf("started_total{} 6")],
+            [MadeOf(("handled_total", "4"), "closed"), MadeOf(("handled_total", "2"), "error"), MadeOf(("started_total", "6")), MadeOf(("duration_seconds_count", "4"), "closed"), MadeOf(("duration_seconds_count", "2"), "error")],
             CallCountsOf(registry).Where((line) =>
             {
-                return line.Contains("procedure=\"echo\"", StringComparison.Ordinal);
+                return line.Contains("rpc_method=\"2/echo\"", StringComparison.Ordinal);
             }).Order(StringComparer.Ordinal));
 
         // the kit records the send it refuses open, the one call that reached its transport
@@ -568,7 +597,7 @@ public sealed partial class RouterClientTests
         await again.WaitAsync(Patience, Cancelled);
         await scripted.Router.UnregisterNotification(notification).WaitAsync(Patience, Cancelled);
 
-        // and again, a close drops it with no code; a subscription not yet answered, none
+        // and again, a close drops it as closed; a subscription not yet answered, none
         var last = await scripted.Subscribe(notification);
 
         transport.Deliver(ResultOf(5));
@@ -580,13 +609,13 @@ public sealed partial class RouterClientTests
         Assert.Equal([nameof(ProtocolCode.SubscriptionUnknown)], CodesOf(scripted.Errors));
         Assert.Equal(
             [
-                "bead_notifications_heard_total{service=\"2\",procedure=\"echo\"} 1",
-                "bead_subscriptions_dropped_total{service=\"2\",procedure=\"echo\"} 1",
-                "bead_subscriptions_dropped_total{service=\"2\",procedure=\"echo\",code=\"CAPACITY_EXCEEDED\"} 1",
+                "bead_client_subscriptions_dropped_total{rpc_method=\"2/echo\",error_type=\"CAPACITY_EXCEEDED\",rpc_status_code=\"CAPACITY_EXCEEDED\"} 1",
+                "bead_client_subscriptions_dropped_total{rpc_method=\"2/echo\",error_type=\"closed\",rpc_status_code=\"closed\"} 1",
+                "bead_notifications_heard_total{rpc_method=\"2/echo\"} 1",
             ],
             MetricsTests.CountsOf(registry).Where((line) =>
             {
-                return line.StartsWith("bead_notifications_", StringComparison.Ordinal) || line.StartsWith("bead_subscriptions_", StringComparison.Ordinal);
+                return line.StartsWith("bead_notifications_", StringComparison.Ordinal) || line.StartsWith("bead_client_subscriptions_", StringComparison.Ordinal);
             }));
     }
 
@@ -623,30 +652,30 @@ public sealed partial class RouterClientTests
 
         Assert.Equal(
             [
-                MadeOf("duration_seconds_sum{} 0.0001"),
-                MadeOf("duration_seconds_count{} 2"),
-                MadeOf("handled_total{outcome=\"result\"} 2"),
-                MadeOf("started_total{} 2"),
+                MadeOf(("handled_total", "2"), "OK"),
+                MadeOf(("started_total", "2")),
+                MadeOf(("duration_seconds_sum", "0.0001"), "OK"),
+                MadeOf(("duration_seconds_count", "2"), "OK"),
             ],
             lines.Where((line) =>
             {
-                return line.StartsWith("bead_client_call_", StringComparison.Ordinal)
-                    && line.Contains("procedure=\"echo\"", StringComparison.Ordinal)
+                return (line.StartsWith("bead_client_call_", StringComparison.Ordinal) || line.StartsWith("rpc_client_call_", StringComparison.Ordinal))
+                    && line.Contains("rpc_method=\"2/echo\"", StringComparison.Ordinal)
                     && !line.Contains("_bucket{", StringComparison.Ordinal)
                     && !line.EndsWith(" 0", StringComparison.Ordinal);
             }));
 
-        // the bucket of 0 holds the first, and the bucket of 100 µs, 0.0001, both
+        // both calls fall in the 100 µs bucket
         string BucketOf(string le, int count)
         {
-            return $"bead_client_call_duration_seconds_bucket{{service=\"2\",procedure=\"echo\",type=\"request\",le=\"{le}\"}} {count}";
+            return $"rpc_client_call_duration_seconds_bucket{{rpc_system_name=\"bead\",rpc_method=\"2/echo\",rpc_status_code=\"OK\",le=\"{le}\"}} {count}";
         }
 
         Assert.Equal(
-            [BucketOf("0.0", 1), BucketOf("1e-05", 1), BucketOf("5e-05", 1), BucketOf("0.0001", 2), BucketOf("0.0003", 2)],
+            [BucketOf("0.0001", 2), BucketOf("0.00025", 2), BucketOf("0.0005", 2), BucketOf("0.001", 2), BucketOf("0.0025", 2)],
             lines.Where((line) =>
             {
-                return line.StartsWith("bead_client_call_duration_seconds_bucket{service=\"2\"", StringComparison.Ordinal);
+                return line.StartsWith("rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"2/echo\"", StringComparison.Ordinal);
             }).Take(5));
     }
 

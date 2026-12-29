@@ -14,8 +14,8 @@ from make_durations import document as durations
 from refusals import (
     ANOTHER_AUDIENCE, NO_AUDIENCE, TRANSPORT_CARRIES_NO_CREDENTIAL, TRANSPORT_IN_CLEAR, payload_past,
     ADMITS_NOBODY, CALL_IN_NO_SESSION, CONNECTION_SESSION_ENDED, CREDENTIAL_ALONE, CREDENTIAL_SESSION_ENDED,
-    DOES_NOT_HOLD, ENDS_NO_CONNECTIONS, FAILS_ON_PURPOSE, NO_CREDENTIAL, REGISTERED,
-    SCHEMES_TAKEN, CARRIES_NO_REQUEST, CONNECTION_CLOSED, NO_RELAYED_SUBSCRIPTION, NO_TRANSFER,
+    DOES_NOT_HOLD, ENDS_NO_CONNECTIONS, FAILS_ON_PURPOSE, KNOWS_NOBODY, NO_CREDENTIAL, REGISTERED, WRITERS_ALONE,
+    APPLICATIONS_SESSION, AUTHENTICATED_AS_ANOTHER, NOT_A_BEARER_TOKEN, SCHEMES_TAKEN, CARRIES_NO_REQUEST, CONNECTION_CLOSED, NO_RELAYED_SUBSCRIPTION, NO_TRANSFER,
     OFFSET_BELOW, NO_OPENING_BYTE, TOTAL_NOT_ZERO, no_service, no_procedure,
     off_chunks, no_flag, envelope_past, cut, relays_nothing,
     no_destination, unreachable, queue_past, issuer_waits, answered_at_once,
@@ -93,6 +93,11 @@ def milliseconds_at(place):
                for each, (outcome, held) in zip(WRITTEN, held_at(place))]
     return written + [extra for extra in EXTRAS if extra[0] not in {each for each, _, _ in written}]
 
+
+# what register holds in no destination, then in no audience: each value a text of its JSON
+REGISTERS_REFUSED = [
+    '{}', *['{"destination":%s}' % written for written in ['0', '-1', '12.5', '4294967296', 'null', '"12"', 'true']],
+    *['{"audience":%s,"destination":12}' % written for written in ['null', '7']]]
 
 # a member left out is no timeout, which login and register take as none
 TIMEOUTS_REFUSED = [written for written, outcome, _ in milliseconds_at(TIMEOUT) if outcome == 'refused']
@@ -403,9 +408,9 @@ def jwt(token):
     return f'00 02 {word(len(data), 2)}  {hexadecimal(data + bytes(-len(data) % 4))}'
 
 
-def subscribing(call_id, block):
+def subscribing(call_id, block, *, hold=None):
     # a request to ticks that opens a subscription, presenting a credential: SUBSCRIPTION and CREDENTIAL
-    return json_request(call_id, 'ticks', 'null', flags=0x18, words=3 + len(block.split()) // 4, tail=block)
+    return json_request(call_id, 'ticks', 'null' if hold is None else '{"hold":%d}' % hold, flags=0x18, words=3 + len(block.split()) // 4, tail=block)
 
 
 def ticked(call_id, value, block):
@@ -578,6 +583,13 @@ def jwt_conversations():
              on(subscribing(7, jwt(HS_GRACE)), 'client'), on(result(7, 'null'), 'client'),
              on(ticked(9, 2, jwt(HS_GRACE)), 'client'), on(notification(7, '2'), 'client'), on(result(9, 'null'), 'client'),
              on(ticked(11, 3, jwt(ES_GRACE)), 'client'), on(notification(3, '3'), 'client'), on(result(11, 'null'), 'client')]),
+        ('a call that subscribes, answered once its credential\'s session ended, opens it anew: the credential still holds',
+         ['13.6', '13.10'], None, [
+             opened('client'), opened('admin'),
+             on(subscribing(1, jwt(HS_GRACE), hold=1), 'client'),
+             on(json_request(1, 'endSession', GRACE), 'admin'), on(result(1, 'null'), 'admin'),
+             on(ticked(3, 1, jwt(HS_GRACE)), 'client'), on(notification(1, '1'), 'client'), on(result(1, 'null'), 'client'), on(result(3, 'null'), 'client'),
+             on(ticked(5, 2, jwt(HS_GRACE)), 'client'), on(notification(1, '2'), 'client'), on(result(5, 'null'), 'client')]),
         # endSessionsOf, on a connection of its own, ends every session of the HS256 issuer on every
         # connection that keeps one, grace's and carol's, and nothing of the ES256 issuer's under the
         # same sub; grace's token still holds, and its tick runs in a session no longer kept
@@ -837,6 +849,246 @@ def elsewhere_conversations():
              advance(1000), failure(3, SESSION_REQUIRED, detail=DOES_NOT_HOLD)]),
     ]
 
+# the protocol's own service and its one procedure (13.13, 16.3)
+PROTOCOL_SERVICE, AUTHENTICATE = 0, 1
+# the end of an access token whose verifier's grammar gives none: an hour
+AN_HOUR = 3_600_000
+
+
+def authenticate(call_id, token, **options):
+    # its payload is Bearer, a space and the token, never quoted: no JSON; bytes go as they are
+    payload = token if isinstance(token, bytes) else f'Bearer {token}'.encode('ascii')
+    return request(call_id, AUTHENTICATE, hexadecimal(payload), service_id=PROTOCOL_SERVICE, **options)
+
+
+def authenticated(call_id, left=AN_HOUR, name=None):
+    # its answer: the milliseconds its session has left, on 4 bytes; one that opens a session announces
+    # it, its token named, and so does one that renews it, changed or not (13.3)
+    step = {'expect': {'kind': RESULT, 'callId': call_id, 'payload': word(left, 4), 'credential': OPENED}}
+    return step if name is None else named(step, name)
+
+
+def expiring(seconds, sub='ada'):
+    return f'{sub}.exp-{START + seconds}'
+
+
+def under_sid(sid, seconds=HOUR):
+    # grace's JWT of the HS256 issuer, under a session of her own
+    return jwt(hs256({**access(jti=f'at-sid-{sid}', exp=START + seconds), 'sid': sid}))
+
+
+def as_session(call_id, procedure, value, name='ada'):
+    return presenting(call_id, procedure, value, opaque(f'<{name}>'))
+
+
+def subscribe_in_session(call_id, name='ada'):
+    return json_request(call_id, 'ticks', 'null', flags=0x18, words=8, tail=opaque(f'<{name}>'))
+
+
+def authenticated_conversations():
+    """13.13 and 16.3: a connection authenticated by the protocol's own procedure, its token resolved by
+    the interop server's verifier of access tokens. The token is in the payload, whatever the transport
+    carries, so each plays over every one."""
+    no_session = {'detail': CALL_IN_NO_SESSION}
+    refused = {'detail': DOES_NOT_HOLD}
+
+    return [
+        # the calls after it arm nothing: the verifier was asked once
+        ('a connection authenticates once: its calls presenting OPAQUE, or none, run in the session its token resolved to, its verifier asked once',
+         ['9.2.6', '13.1', '13.3', '13.13', '13.13.1', '16.3.1'], None, [
+             authenticate(1, 'ada.after-1000'), armed(1000), advance(1000), authenticated(1, name='ada'),
+             as_session(3, 'whoami', 'null'), result(3, '"ada"'),
+             as_session(5, 'whoami', 'null'), result(5, '"ada"'),
+             json_request(7, 'whoami', 'null'), result(7, '"ada"')]),
+        # 60,000 ms left, a second later 59,000, then past what a timer holds
+        ('an authentication is answered the milliseconds its session has left on the wall clock, 2³¹ − 1 at most',
+         ['13.13.4'], None, [
+             authenticate(1, expiring(60)), authenticated(1, 60_000, 'ada'),
+             authenticate(3, f'ada.after-1000.exp-{START + 60}'), armed(1000), advance(1000),
+             authenticated(3, 59_000),
+             authenticate(5, expiring(2 ** 31 // 1000 + 60)), authenticated(5, 2 ** 31 - 1)]),
+        # RFC 6750's own token, one whose end has come, one of another audience, then a verifier that fails
+        ('a token that does not hold, of another audience, whose end has come, or whose verifier fails, is refused, and its connection stays as it was',
+         ['9.0', '13.11', '13.13.1'], None, [
+             authenticate(1, 'mF_9.B5f-4.1JqM'), failure(1, SESSION_REQUIRED, **refused),
+             authenticate(3, 'ada'), authenticated(3, name='ada'),
+             authenticate(5, 'mF_9.B5f-4.1JqM'), failure(5, SESSION_REQUIRED, **refused),
+             authenticate(7, expiring(0)), failure(7, SESSION_REQUIRED, **refused),
+             authenticate(9, 'ada.aud-other'), failure(9, SESSION_REQUIRED, **refused),
+             authenticate(11, 'FAIL'), failure(11, PROCEDURE_FAILED), report('exception'),
+             as_session(13, 'whoami', 'null'), result(13, '"ada"')]),
+        # empty, no token, a space last, a line break, an octet past ASCII, and another auth-scheme, which
+        # the server's ELSEWHERE verifier would take
+        ('an authentication whose payload is no bearer token is answered PAYLOAD_UNDECODABLE, no verifier asked',
+         ['13.13.1'], None, [
+             step for index, payload in enumerate((b'', b'Bearer ', b'Bearer ada ', b'Bearer ada\r\n', b'Bearer ad\xC3\xA9', b'Interop sub=ada'))
+             for step in (authenticate(2 * index + 1, payload),
+                          failure(2 * index + 1, PAYLOAD_UNDECODABLE, detail=NOT_A_BEARER_TOKEN))]),
+        # while its session holds, then once it ended, which an answer told
+        ('a token of another person than the one a connection authenticated as is refused ACCESS_DENIED, its session ended or not',
+         ['13.13.2'], None, [
+             authenticate(1, expiring(1)), authenticated(1, 1000, 'ada'),
+             authenticate(3, 'bob'), failure(3, ACCESS_DENIED, detail=AUTHENTICATED_AS_ANOTHER),
+             as_session(5, 'whoami', 'null'), result(5, '"ada"'),
+             json_request(7, 'slow', '{"milliseconds":1000}'), armed(1000), advance(1000), result(7, '1000', ENDED),
+             authenticate(9, 'bob'), failure(9, ACCESS_DENIED, detail=AUTHENTICATED_AS_ANOTHER)]),
+        ('a connection its application gave a session keeps it, and refuses an authentication ACCESS_DENIED',
+         ['13.13.2'], None, [
+             login(1, 'carol'), named(result(1, '"carol"', OPENED), 'carol'),
+             authenticate(3, 'ada'), failure(3, ACCESS_DENIED, detail=APPLICATIONS_SESSION),
+             as_session(5, 'whoami', 'null', 'carol'), result(5, '"carol"')]),
+        # none runs in none, its token is refused, and what is opened anew has a token of its own
+        ('past the end of the session a connection authenticated, its token is refused and a call presenting none runs in none, until it authenticates again under a token drawn anew',
+         ['9.2.6', '13.2', '13.13.3', '13.13.5'], None, [
+             authenticate(1, expiring(1)), authenticated(1, 1000, 'ada'),
+             json_request(3, 'slow', '{"milliseconds":1000}'), armed(1000), advance(1000), result(3, '1000', ENDED),
+             as_session(5, 'echo', '"x"'), failure(5, SESSION_REQUIRED, **refused),
+             json_request(7, 'whoami', 'null'), failure(7, SESSION_REQUIRED, **no_session),
+             authenticate(9, 'ada'), authenticated(9, name='again'),
+             as_session(11, 'whoami', 'null'), failure(11, SESSION_REQUIRED, **refused),
+             as_session(13, 'whoami', 'null', 'again'), result(13, '"ada"')]),
+        # while its session holds, then once it ended, which an answer told
+        ('an application sets no session on a connection that authenticated, its session ended or not',
+         ['13.13.5'], None, [
+             authenticate(1, expiring(1)), authenticated(1, 1000, 'ada'),
+             login(3, 'carol'), failure(3, PROCEDURE_FAILED, detail=''), report('exception'),
+             json_request(5, 'whoami', 'null'), result(5, '"ada"'),
+             json_request(7, 'slow', '{"milliseconds":1000}'), armed(1000), advance(1000), result(7, '1000', ENDED),
+             login(9, 'carol'), failure(9, PROCEDURE_FAILED, detail=''), report('exception'),
+             json_request(11, 'whoami', 'null'), failure(11, SESSION_REQUIRED, **no_session)]),
+        # the call runs with its own end, and the session authenticated keeps the one it had
+        ('a call that presents a token of the same person moves nothing of the session its connection authenticated',
+         ['13.10', '13.13.5'], None, [
+             authenticate(1, expiring(2)), authenticated(1, 2000, 'ada'),
+             subscribe_in_session(3), result(3, 'null'), armed(2000),
+             elsewhere(5, 'whoami', 'null', 'Bearer ada'), result(5, '"ada"'),
+             armed(2000), advance(2000), failure(3, SESSION_REQUIRED, credential=ENDED, detail=CREDENTIAL_SESSION_ENDED)]),
+        # one held as nobody, then one made once that session ended: the connection's, each reads and
+        # ends with the session it holds, and a call in that session holds no second one
+        ('a subscription made before its connection authenticated, or between two of its sessions, is heard in the next and ends with it',
+         ['11.3', '13.6', '13.13.5'], None, [
+             subscribe(1), result(1, 'null'),
+             authenticate(3, expiring(1) + '.role-admin'), authenticated(3, 1000, 'ada'),
+             tick_role(5, 1, 'admin'), notification(1, '1'), result(5, 'null'),
+             subscribe_in_session(7), result(7, 'null'),
+             as_session(9, 'tick', '{"value":2}'), notification(1, '2'), result(9, 'null'),
+             armed(1000), advance(1000), failure(1, SESSION_REQUIRED, credential=ENDED, detail=CREDENTIAL_SESSION_ENDED),
+             subscribe(11), result(11, 'null'), tick_role(13, 3, 'admin'), result(13, 'null'),
+             authenticate(15, expiring(3) + '.role-admin'), authenticated(15, 2000, 'again'),
+             tick_role(17, 4, 'admin'), notification(11, '4'), result(17, 'null'),
+             armed(2000), advance(2000), failure(11, SESSION_REQUIRED, credential=ENDED, detail=CREDENTIAL_SESSION_ENDED)]),
+        # the sooner end's request came last, and gives the session nothing, before its own end or past it
+        ('a session two access tokens of one identifier share has the data of the one whose end it keeps',
+         ['13.10'], None, [
+             carrying(json_request(1, 'ticks', 'null', flags=0x18, words=4, tail=ELSEWHERE_BLOCK), f'Bearer {expiring(3)}.role-admin'),
+             result(1, 'null'), armed(3000),
+             elsewhere(3, 'whoami', 'null', f'Bearer {expiring(1)}.role-reader'), result(3, '"ada"'),
+             tick_role(5, 1, 'reader'), result(5, 'null'),
+             tick_role(7, 2, 'admin'), notification(1, '2'), result(7, 'null'),
+             *slow(9, 1000), tick_role(11, 3, 'admin'), notification(1, '3'), result(11, 'null')]),
+        # each token an issuer gives may name a session of its own; endSession names the person alone
+        ('an authentication renewed under another sid of the same person keeps its subscriptions, and ends by the person\'s sub',
+         ['13.10', '13.13.2', '13.13.3'], None, [
+             opened('client'), opened('admin'),
+             on(authenticate(1, expiring(1) + '.sid-phone'), 'client'), on(authenticated(1, 1000, 'ada'), 'client'),
+             on(subscribe_in_session(3), 'client'), on(result(3, 'null'), 'client'), armed(1000),
+             on(authenticate(5, expiring(3) + '.sid-laptop'), 'client'), on(authenticated(5, 3000), 'client'), armed(3000),
+             on(json_request(1, 'endSession', '{"issuer":"%s","sub":"ada"}' % ACCESS_ISSUER), 'admin'), on(result(1, 'null'), 'admin'),
+             on(failure(3, SESSION_REQUIRED, credential=ENDED, detail=CREDENTIAL_SESSION_ENDED), 'client')]),
+        ('a sid ends its session alone, and a sub every session of its person, whatever its sid',
+         ['13.10'], None, [
+             opened('client'), opened('other'), opened('admin'),
+             on(subscribing(1, under_sid('phone')), 'client'), on(result(1, 'null'), 'client'),
+             on(subscribing(1, under_sid('laptop')), 'other'), on(result(1, 'null'), 'other'),
+             on(subscribing(3, jwt(HS_GRACE)), 'other'), on(result(3, 'null'), 'other'),
+             on(json_request(1, 'endSession', '{"issuer":"%s","sid":"phone"}' % ISSUERS['HS256']), 'admin'), on(result(1, 'null'), 'admin'),
+             on(failure(1, SESSION_REQUIRED, detail=CREDENTIAL_SESSION_ENDED), 'client'),
+             on(json_request(3, 'endSession', GRACE), 'admin'), on(result(3, 'null'), 'admin'),
+             on(failure(1, SESSION_REQUIRED, detail=CREDENTIAL_SESSION_ENDED), 'other'),
+             on(failure(3, SESSION_REQUIRED, detail=CREDENTIAL_SESSION_ENDED), 'other')]),
+        # the subscription's timer is armed for the end it is first kept with, then again as it moves
+        ('an authentication renewed keeps its session\'s token and its subscriptions, their end moved later',
+         ['13.3', '13.10', '13.13.3', '13.13.4'], None, [
+             authenticate(1, expiring(1)), authenticated(1, 1000, 'ada'),
+             subscribe_in_session(3), result(3, 'null'), armed(1000),
+             authenticate(5, expiring(3)), authenticated(5, 3000), armed(3000),
+             advance(1000), as_session(7, 'tick', '{"value":1}'), notification(3, '1'), result(7, 'null'),
+             armed(2000), advance(2000), failure(3, SESSION_REQUIRED, credential=ENDED, detail=CREDENTIAL_SESSION_ENDED),
+             as_session(9, 'whoami', 'null'), failure(9, SESSION_REQUIRED, **refused)]),
+        ('an authentication renewed with a sooner end ends its connection\'s subscriptions at that end',
+         ['13.10', '13.13.3'], None, [
+             authenticate(1, expiring(3)), authenticated(1, 3000, 'ada'),
+             subscribe_in_session(3), result(3, 'null'), armed(3000),
+             authenticate(5, expiring(1)), authenticated(5, 1000), armed(1000),
+             advance(1000), failure(3, SESSION_REQUIRED, credential=ENDED, detail=CREDENTIAL_SESSION_ENDED)]),
+        # the first settles last, and must not take the later one's place
+        ('of two authentications that settle in the other order than they came, the one that came last counts',
+         ['13.13.3'], None, [
+             authenticate(1, f'ada.after-2000.exp-{START + 3}'), armed(2000),
+             authenticate(3, f'ada.after-1000.exp-{START + 60}'), armed(1000), advance(1000), authenticated(3, 59_000, 'ada'),
+             armed(1000), advance(1000), authenticated(1, 58_000),
+             *slow(5, 1000), as_session(7, 'whoami', 'null'), result(7, '"ada"')]),
+        # its first chunk opened it, before the other came: the other's end counts, whatever comes last
+        ('an authentication that comes as a transfer takes its place as it opens, not as it is whole',
+         ['12.1', '13.13.3'], CHUNKED, [
+             authentication_opening(1, SOONER_TOKEN[:44], len(SOONER_TOKEN)), credited(1, len(SOONER_TOKEN)),
+             authenticate(3, 'a' * 32), authenticated(3, name='a'),
+             chunk_in(1, 44, SOONER_TOKEN[44:], True), authenticated(1)]),
+        ('an authentication cancelled while its verifier waits leaves its connection as it was', ['10.2', '13.13.1'], None, [
+            authenticate(1, 'ada.after-1000'), armed(1000), cancel(1), armed(1000), advance(1000),
+            json_request(3, 'whoami', 'null'), failure(3, SESSION_REQUIRED, **no_session)]),
+        # an opening of 64 bytes holds 44 of its payload, 50 long
+        ('an authentication past chunkBytes comes as a transfer', ['12.1', '13.13'], CHUNKED, [
+            authentication_opening(1, LONG_TOKEN[:44], len(LONG_TOKEN)), credited(1, len(LONG_TOKEN)),
+            chunk_in(1, 44, LONG_TOKEN[44:], True), armed(1000), advance(1000), authenticated(1, name='a'),
+            as_session(3, 'whoami', 'null', 'a'), result(3, '"%s"' % ('a' * 32))]),
+        ('a transport that takes procedures of its own list takes an authentication all the same', ['9.11', '16.3'], None, [
+            opened_as('client', [(SERVICE_ID, PROCEDURES['whoami'])]),
+            on(authenticate(1, 'ada'), 'client'), on(authenticated(1, name='ada'), 'client'),
+            on(as_session(3, 'whoami', 'null'), 'client'), on(result(3, '"ada"'), 'client')]),
+        ('an ELSEWHERE whose transport carried a bearer token runs in the session the verifier of access tokens makes of it',
+         ['9.2.6', '13.11'], None, [
+             elsewhere(1, 'whoami', 'null', 'Bearer ada'), result(1, '"ada"'),
+             elsewhere(3, 'whoami', 'null', 'bearer bob'), result(3, '"bob"'),
+             elsewhere(5, 'whoami', 'null', 'Bearer mF_9.B5f-4.1JqM'), failure(5, SESSION_REQUIRED, **refused)]),
+        # one identifier, whichever way the token came: two connections, one that authenticated and one
+        # whose transport carried the token, each a subscription
+        ('a person\'s sessions end by one identifier, the one a connection authenticated and the one an ELSEWHERE opened alike',
+         ['13.10', '13.11', '13.13.5'], None, [
+             opened('client'), opened('other'), opened('admin'),
+             on(authenticate(1, 'ada'), 'client'), on(authenticated(1, name='ada'), 'client'),
+             on(subscribe_in_session(3), 'client'), on(result(3, 'null'), 'client'), armed(AN_HOUR),
+             on(carrying(json_request(1, 'ticks', 'null', flags=0x18, words=4, tail=ELSEWHERE_BLOCK), 'Bearer ada'), 'other'),
+             on(result(1, 'null'), 'other'), armed(AN_HOUR),
+             on(json_request(1, 'endSession', '{"issuer":"%s","sub":"ada"}' % ACCESS_ISSUER), 'admin'), on(result(1, 'null'), 'admin'),
+             on(failure(3, SESSION_REQUIRED, credential=ENDED, detail=CREDENTIAL_SESSION_ENDED), 'client'),
+             on(failure(1, SESSION_REQUIRED, detail=CREDENTIAL_SESSION_ENDED), 'other')]),
+        ('the sessions of an access token\'s issuer end by that issuer, what each connection authenticated among them, and a token that still holds opens one anew',
+         ['13.10', '13.13.5'], None, [
+             opened('client'), opened('admin'),
+             on(authenticate(1, 'ada'), 'client'), on(authenticated(1, name='ada'), 'client'),
+             on(json_request(1, 'endSessionsOf', '{"issuer":"%s"}' % ACCESS_ISSUER), 'admin'), on(result(1, 'null'), 'admin'),
+             on(as_session(3, 'whoami', 'null'), 'client'), on(failure(3, SESSION_REQUIRED, credential=ENDED, **refused), 'client'),
+             on(authenticate(5, 'ada'), 'client'), on(authenticated(5, name='again'), 'client'),
+             on(as_session(7, 'whoami', 'null', 'again'), 'client'), on(result(7, '"ada"'), 'client')]),
+    ]
+
+
+
+# a payload of 50 bytes, its sub of 32, the longest the verifier's grammar holds
+LONG_TOKEN = b'Bearer ' + b'a' * 32 + b'.after-1000'
+# the same person's, its end three seconds past the wall clock's start
+SOONER_TOKEN = b'Bearer ' + b'a' * 32 + b'.exp-%d' % (START + 3)
+
+
+def authentication_opening(call_id, data, total):
+    # an authentication that opens a transfer: TRANSFER, the total on 8 bytes
+    return authenticate(call_id, data, flags=0x04, words=5, tail=word(total, 8))
+
+
+ACCESS_ISSUER = SERVICE['credentials']['accessToken']['issuer']
+
+
 TWO_CALLS = {'maximumAnsweringCalls': 2}
 ONE_CALL = {'maximumAnsweringCalls': 1}
 
@@ -1030,6 +1282,11 @@ def bytes_refused():
             for step in refused_by_its_resolver(1 + 2 * index, 'bytes', payload)]
 
 
+def register_refused(first):
+    return [step for index, payload in enumerate(REGISTERS_REFUSED)
+            for step in refused_by_its_resolver(first + 2 * index, 'register', payload)]
+
+
 def login_timeouts():
     calls = itertools.count(1, 2)
     # null is refused all the same
@@ -1063,12 +1320,34 @@ conversations = [
         json_request(3, 'fail', 'null'), failure(3, ON_PURPOSE, APPLICATION, detail=FAILS_ON_PURPOSE)]),
     ('a service unknown is answered SERVICE_UNKNOWN', ['9.2.5'], None, [
         json_request(1, 1, '{}', service_id=9), failure(1, SERVICE_UNKNOWN, detail=no_service(9))]),
-    ('a request to service 0 is read, and answered SERVICE_UNKNOWN by routing', ['4.7', '9.2.5'], None, [
-        json_request(1, 1, '{}', service_id=0), failure(1, SERVICE_UNKNOWN, detail=no_service(0))]),
+    ('a request to a procedure of service 0 that is not defined is read, and answered PROCEDURE_UNKNOWN by routing', ['4.7', '9.2.5', '16.3'], None, [
+        json_request(1, 2, '{}', service_id=0), failure(1, PROCEDURE_UNKNOWN, detail=no_procedure(2, 0))]),
     ('a procedure unknown, in a service known, is answered PROCEDURE_UNKNOWN', ['9.2.5'], None, [
         json_request(1, 99, '{}'), failure(1, PROCEDURE_UNKNOWN, detail=no_procedure(99))]),
     ('an admission that refuses is answered with its refusal', ['9.2.6'], None, [
         json_request(1, 'denied', 'null'), failure(1, ACCESS_DENIED, detail=ADMITS_NOBODY)]),
+    # an admission of several rules, guarded's and barred's: a connection for each name, so that every
+    # call is answered by its own session's rules
+    ('an admission of several rules is asked in the order written: the first that refuses answers, with its own code and detail',
+     ['9.2.6'], None, [
+         opened('nameless'), opened('stranger'), opened('reader'), opened('writer'),
+         on(json_request(1, 'guarded', '"x"'), 'nameless'),
+         on(failure(1, SESSION_REQUIRED, detail=CALL_IN_NO_SESSION), 'nameless'),
+         on(login(1, 'eve'), 'stranger'), on(result(1, '"eve"', OPENED), 'stranger'),
+         on(json_request(3, 'guarded', '"x"'), 'stranger'),
+         on(failure(3, ACCESS_DENIED, detail=KNOWS_NOBODY), 'stranger'),
+         on(login(1, 'grace'), 'reader'), on(result(1, '"grace"', OPENED), 'reader'),
+         on(json_request(3, 'guarded', '"x"'), 'reader'),
+         on(failure(3, ACCESS_DENIED, detail=WRITERS_ALONE), 'reader'),
+         on(login(1, 'ada'), 'writer'), on(result(1, '"ada"', OPENED), 'writer'),
+         on(json_request(3, 'guarded', '"x"'), 'writer'), on(result(3, '"x"'), 'writer')]),
+    ('a hook written before session refuses a call in no session ACCESS_DENIED, which session after it would refuse SESSION_REQUIRED',
+     ['9.2.6'], None, [
+         json_request(1, 'barred', 'null'), failure(1, ACCESS_DENIED, detail=ADMITS_NOBODY)]),
+    ('an admission of several rules is asked before the payload is read, and one of them that throws ends it: PROCEDURE_FAILED, reported',
+     ['9.0', '9.2.6'], None, [
+         login(1, 'breaks'), result(1, '"breaks"', OPENED),
+         request(3, 'guarded', 'FF'), failure(3, PROCEDURE_FAILED, detail=''), report('exception')]),
     ('a request with a destination, to a server that relays nothing, is answered DESTINATION_UNKNOWN', ['9.2.4', '14.1'], None, [
         json_request(1, 'echo', 'null', flags=0x02, words=4, tail='00 00 00 05'), failure(1, DESTINATION_UNKNOWN, detail=relays_nothing(5))]),
     ('a request that opens a transfer, to a server that takes none, is answered PAYLOAD_TOO_LARGE', ['9.2.8', '12.2.6'],
@@ -1098,6 +1377,17 @@ conversations = [
     with_listener('report', ('a call the report listener makes goes behind what the reporting turn answers', ['9.0'], None, [
         json_request(1, 'broken', 'null'), failure(1, PROCEDURE_FAILED, detail=''),
         command(2, 'clock', QUESTION), report('exception'), answer(2, '"noon"')])),
+    # 9.0: a call the server's application makes as a message moves its session's activity goes
+    # behind what that message's turn answers
+    with_listener('activity', ('a call a session\'s listener makes as a message comes goes behind what that message\'s turn answers', ['9.0', '13.7'], None, [
+        login(1, 'ada'), result(1, '"ada"', OPENED),
+        wall(1), json_request(3, 99, '{}'), failure(3, PROCEDURE_UNKNOWN, detail=no_procedure(99)),
+        command(2, 'clock', QUESTION), answer(2, '"noon"')])),
+    # 9.0: and among what that turn defers, ahead of the refusal deferred after it
+    with_listener('activity', ('a call a session\'s listener makes as a message comes goes before the refusal its turn defers', ['9.0', '13.7', '15.1'], None, [
+        login(1, 'ada'), result(1, '"ada"', OPENED),
+        wall(1), elsewhere(3, 'echo', '"x"'), command(2, 'clock', QUESTION),
+        failure(3, SESSION_REQUIRED, detail=NO_CREDENTIAL), answer(2, '"noon"')])),
     ('a payload that is not JSON is answered PAYLOAD_UNDECODABLE', ['9.5'], None, [
         *undecodable(1, 'echo', 'FF')]),
     # 18: checked's rules, which each server gives its descriptor by hand, judged once its payload
@@ -1250,6 +1540,19 @@ conversations = [
         login(1, 'ada'), result(1, '"ada"', OPENED), subscribe(3), result(3, 'null'),
         json_request(5, 'logout', 'null'), failure(3, SESSION_REQUIRED, credential=ENDED, detail=CONNECTION_SESSION_ENDED), result(5, 'null'),
         tick(7, 1), result(7, 'null')]),
+    # the tick releases the subscribing call held, in flight until then: its answer goes, and its end
+    ('a call that subscribes, answered once its connection\'s session ended, is ended right behind its answer', ['13.6'], None, [
+        login(1, 'ada'), result(1, '"ada"', OPENED), subscribe(3, hold=1),
+        json_request(5, 'logout', 'null'), result(5, 'null', ENDED),
+        tick(7, 1), notification(3, '1'), result(3, 'null'), failure(3, SESSION_REQUIRED, detail=CONNECTION_SESSION_ENDED), result(7, 'null'),
+        tick(9, 2), result(9, 'null')]),
+    ('a call that subscribes, answered once its connection\'s session ended, leaves its place to the one the next session\'s call took meanwhile',
+     ['11.3', '13.6'], None, [
+         login(1, 'ada'), result(1, '"ada"', OPENED), subscribe(3, hold=1),
+         json_request(5, 'logout', 'null'), result(5, 'null', ENDED),
+         login(7, 'bob'), result(7, '"bob"', OPENED), subscribe(9), result(9, 'null'),
+         tick(11, 1), notification(3, '1'), result(3, 'null'), failure(3, SESSION_REQUIRED, detail=CONNECTION_SESSION_ENDED), result(11, 'null'),
+         tick(13, 2), notification(9, '2'), result(13, 'null')]),
     # 13.8 and 13.10: a JWT's session, kept while it bounds a subscription, and its end
     *jwt_conversations(),
     # 9.2, step 6: a request's credential resolves to its call's session, which its admission reads
@@ -1308,6 +1611,7 @@ conversations = [
         elsewhere(1, 'echo', '"x"'), command(2, 'clock', QUESTION),
         failure(1, SESSION_REQUIRED, detail=NO_CREDENTIAL), answer(2, '"noon"')])),
     *elsewhere_conversations(),
+    *authenticated_conversations(),
     # 9.2, steps 1 and 2: what would answer another call
     ('a request on the server\'s own parity is reported, never answered', ['9.2.1'], None, [
         json_request(2, 'echo', 'null'), report(MALFORMED)]),
@@ -1684,6 +1988,14 @@ conversations += [
          on(relayed(3, 'echo', '"x"'), 'client'), leg_b(2, 'echo', '"x"'),
          armed(1), advance(1),
          on(cancelled(2), 'device'), on(failure(3, DESTINATION_LOST, detail=lost(DEVICE)), 'client'), on(report('exception'), 'client')])),
+    # 14.1: a destination and an audience register cannot hold, each no registration, then the same
+    # destination registered as 12.0 writes 12 (RFC 8259 §6), and refused still while it stands
+    ('register holds its destination and its audience: one refused registers nothing, and an integer is taken however its JSON writes it',
+     ['14.1'], None, [
+         *register_refused(1),
+         json_request(1 + 2 * len(REGISTERS_REFUSED), 'register', '{"audience":"a","destination":%d.0}' % DEVICE),
+         result(1 + 2 * len(REGISTERS_REFUSED), str(DEVICE)),
+         *refused_by_its_resolver(3 + 2 * len(REGISTERS_REFUSED), 'register', REGISTERS_REFUSED[-1])]),
     # 14.5: a result leg B brings as a transfer waits for the relay's budget, which the client's upload
     # holds, as any result's does; past half its inactivity leg B ends once its transport had it
     sharing_leg_b(('a result leg B brings that the relay\'s budget does not admit within its wait ends leg B, cancelled, and leg A is answered DESTINATION_LOST',
@@ -1832,6 +2144,19 @@ def credentials_through_a_relay():
              opened('client'), opened('device'), *registered_as(DEVICE, audience),
              to(1, '"x"', elsewhere, destination=99, carried='Interop fail=true'),
              refused_with(1, DESTINATION_UNKNOWN, no_destination(99))]),
+        # a token is its receiver's: forwarded, it would authenticate leg B for every requester
+        ('an authentication that names a destination is answered SERVICE_UNKNOWN by its relay, which forwards none and authenticates nothing', ['14.3'], None, [
+            opened('client'), opened('device'), *registered_as(DEVICE, audience),
+            on(authenticate(1, 'ada', flags=0x02, words=4, tail=word(DEVICE, 4)), 'client'),
+            refused_with(1, SERVICE_UNKNOWN, no_service(0)),
+            on(json_request(3, 'whoami', 'null'), 'client'), refused_with(3, SESSION_REQUIRED, CALL_IN_NO_SESSION)]),
+        sharing_leg_b(('a relay that shares leg B admits a call in the session leg A authenticated, which crosses presenting none, and refuses it once that session ended',
+         ['13.13.5', '14.2.1', '14.3.1', '14.7'], None, [
+             opened('client'), opened('device'), *registered_as(DEVICE),
+             on(authenticate(1, expiring(1)), 'client'), on(authenticated(1, 1000, 'ada'), 'client'),
+             to(3, '"x"', opaque('<ada>')), *crosses(3, 2, '"x"', leg_b_presenting(2, '"x"')),
+             on(json_request(5, 'slow', '{"milliseconds":1000}'), 'client'), armed(1000), advance(1000), on(result(5, '1000', ENDED), 'client'),
+             to(7, '"y"', opaque('<ada>')), refused_with(7, SESSION_REQUIRED, DOES_NOT_HOLD)])),
         ('an ELSEWHERE its transport carried crosses a relay to a destination registered with an audience, its credential moved to leg B\'s transport as it came',
          ['14.2.3', '14.3.1', '14.3.5'], None, [
              opened('client'), opened('device'), *registered_as(DEVICE, audience),
@@ -2083,7 +2408,7 @@ document = {
         'A conversation that opens its connections, open, plays them all at once: every other step names its connection, on, but a step that moves time, which is the server\'s, and each connection has its own expectations; one that opens none plays one connection, opened before its first step. twoWay false beside open declares a connection that carries nothing back, as an HTTP client that does not listen; carries false, one whose transport carries no credential beside an envelope it sends, as a WebSocket\'s toward its client or a listen\'s batch; secure false, one that reaches off the machine in the clear, neither over TLS nor within the machine. By default a connection carries a credential and is secure. procedures beside open declares the procedures that connection\'s transport takes, by service id and procedure id (section 9.11): absent, every one; empty, none. A connection closed and opened again is a new connection under the same name.',
         'Before each send, after close, and at the end, nothing more was sent or reported: what a conversation does not expect, a server does not do.',
         'limits, where given, are the server\'s limits, by the names section 12.2 gives them, in milliseconds for a time; any other is its default. pacing, where given, bounds the queues of its paced subscriptions. relay, where given, sets the options of the server\'s relay: verifies true has it verify what it forwards (decision 0010); beforeRoute names its admission, requireCredential by default, shareLegBSession or requireSession.',
-        'listener, where given, is what the server\'s application does from within a telling: on the first telling of its kind on a connection, and once, it calls command, a command of the interop service\'s, on that connection, with the clock\'s question as its payload, and lets its answer go. telling report is a report it hears with that connection; read, its debug listener hearing an envelope read on it.',
+        'listener, where given, is what the server\'s application does from within a telling: on the first telling of its kind on a connection, and once, it calls command, a command of the interop service\'s, on that connection, with the clock\'s question as its payload, and lets its answer go. telling report is a report it hears with that connection; read, its debug listener hearing an envelope read on it; activity, its sessions telling that a message moved the last activity of that connection\'s session (13.7).',
         'The server is given the interop service\'s credentials: credentials.jwt, its keys, its audience, and its key set with the issuers it answers for, which answers on the server\'s clock as its words say, and with maximumWaitingCalls, the most calls that wait for one issuer\'s deadline at once; and credentials.elsewhere, its verifier, which settles on the server\'s clock as its words say. A server whose limits hold chunkBytes or maximumEnvelopeBytes under 1,024 bytes is given no JWT key and no key set, which section 12.2 forbids beside them, and takes no JWT. A JWT a send presents is written as its characters\' bytes, as any header byte is.',
         'clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.',
     ],

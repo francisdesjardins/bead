@@ -144,6 +144,8 @@ access tokens in a URI query parameter"
 
 ## Decision
 
+A client renews the session of a live connection by the protocol's own procedure ([0064](0064-a-client-authenticates-its-connection-by-the-protocols-own-procedure.md)). A transport credential provider is asked for every connect attempt (spec 15.2).
+
 **A WebSocket upgrade that carries no `Origin` carries one credential, toward its server alone**
 (spec 15.2): its `Authorization`, as it came, whole, its auth-scheme included, its surrounding
 whitespace removed, none when the field is empty or absent — the form 15.5 reads a `POST`'s in. The
@@ -264,12 +266,12 @@ dispose each end it at once, its state and its refusal as each side gives them, 
 its dispose into the attempt's token; and the three bound everything a connect awaits: the
 credential provider, the WebSocket client's `Invoker`, the HTTP client's `Handler`, and the
 TypeScript side's `fetch`. What is still awaited is observed and dropped: a late credential is
-never presented, a late failure never left unobserved. One provider call is in flight at a time,
-per client: a call is cancelled when no attempt waits on it, and an attempt that meets a call
-already cancelled waits for it to settle, within its own bound, before it calls the provider again,
-since under a refresh token's rotation two refreshes at once revoke the grant
-([RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)); only a live call is
-joined. The attempt's own token decides: a cancellation it did not make is the provider's failure,
+never presented, a late failure never left unobserved. One ask of a credential source is in flight
+at a time. An attempt waits for that source's earlier ask to settle, within its own bound, then
+asks afresh (spec 15.2). It can ask another source at once. Serializing asks of one source
+keeps its refreshes apart under refresh token rotation
+([RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)).
+The attempt's own token decides: a cancellation it did not make is the provider's failure,
 `the credential provider failed`, on every side. The end is told to the provider guarded, never
 inline, so a callback's throw or block reaches neither the refusal nor the connect; and on the C#
 side the pending call is published under the client's lock and the provider called once the lock is
@@ -279,13 +281,15 @@ released, so a provider that works before it returns holds no dispose, send or c
 
 **One connection, one credential.** A credential renewed over a WebSocket is a new connection: the
 subscriptions of the one it leaves end, so a long-lived subscriber presents a `JWT`, which renews in
-its envelope and keeps them (spec 13.10). The application keeps the router's default and the
-provider in step, and a call between them is told.
+its envelope and keeps them (spec 13.10). A connection authenticated by an access token renews its
+session in place, and keeps them too (spec 13.13). The application keeps the router's default and
+the provider in step, and a call between them is told.
 
-**A page presents a `JWT`.** A page's upgrade carries no credential Bead takes, so a browser's user
-authenticated at an edge proxy — one that writes `Authorization` from its cookie — gains nothing
-below it. A server's DevTools panel masks nothing new: the trace shows a header's scheme alone
-(`debugging.md` 5.1), and the credential never enters an envelope.
+**A page presents a `JWT`, or authenticates its connection** (spec 15.2). A page's upgrade carries
+no credential Bead takes, so a browser's user authenticated at an edge proxy — one that writes
+`Authorization` from its cookie — gains nothing below it. A server's DevTools panel masks nothing
+new: the trace shows a header's scheme alone (`debugging.md` 5.1), and the credential never enters
+an envelope.
 
 **An HTTP connect's `Authorization` stays read by no one** (spec 15.5), each `POST` carrying its
 own, where a WebSocket's upgrade is the one place its connection carries one; the case that proves
@@ -296,7 +300,8 @@ connect on the 3xx, and its application gives the connect the URL the server mov
 
 **Ahead, each by a decision of its own that meets the Tenth Man**: a hook that verifies at the
 upgrade and refuses before the 101, bound by this record's rule on an upgrade that carries an
-`Origin`; and a credential replaced in place on a live connection, SignalR's refresh.
+`Origin`; and the credential a WebSocket's upgrade carried, replaced in place on its live
+connection.
 
 **The gate.** `spec/transports.json`, over WebSocket, played by every side: the upgrade's credential
 beside every envelope, as it came and trimmed, standing for nothing but `ELSEWHERE`; none from an
@@ -358,7 +363,7 @@ the answer that holds:
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A page's upgrade carries an `Authorization` after all: WHATWG builds it with credentials mode `include`, and Fetch appends the browser's cached Basic, Digest or Negotiate authentication; measured in Chromium 153 and Firefox 155 from the server's origin and from another. The server would take a user's ambient HTTP authentication as `ELSEWHERE` for every page step 7 takes, the cross-site WebSocket hijacking a cookie brings, which CORS keeps off an HTTP `POST` (O1) | Accepted: an upgrade that carries an `Origin` carries no credential, whatever its `Authorization`; only one from no page does (15.12), and Bead's clients write no `Origin`. 15.2 states it, citing Fetch. A case plays a taken origin with `authorization`, `ELSEWHERE` answered `SESSION_REQUIRED`, no credential came, and a twin on each server plays the server's own origin. Taking the server's own origin besides: not taken — one rule with no exception, and a page presents a `JWT`. The rule binds the verifying hook, which is ahead.                                                                                                         |
 | The C# WebSocket client follows a 3xx answered to its upgrade (`Racing` leaves `AllowAutoRedirect` true), dropping `Authorization` on the way, where the TypeScript client and both HTTP clients refuse redirects: `carries` would hold for bytes the server never read, and `IsSecure`, judged from the URL given, could say secure of a socket taken off the machine (O2)                                                                                                        | Accepted: `Racing` sets `AllowAutoRedirect = false`, the one invoker an application reaches, `Invoker` being the tests'; 15.6 states that a client follows no redirect, a redirect judged as any status that is not 2xx, an upgrade's failing its connect, its status named; a twin on both clients.                                                                                                                                                                                                                                                                                                                                                       |
-| A credential fixed at the connect is replayed by every reconnection, the moment it is likeliest dead: the reconnection succeeds, every `ELSEWHERE` is refused and the default withdrawn, `reconnect` takes no target, and only a disconnect and a connect recover, ending every subscription (O3)                                                                                                                                                                                  | Accepted: the connect takes `credential`, a string, or `credentialProvider`, a function called at each attempt, a reconnection's included, with the attempt's signal or token, on both sides, name for name, both together refused. A provider's throw fails its attempt; a value that is no field value fails it as a programmer's error, never tried again. The READMEs show the renewal: connect again, the provider handing the new credential, the router's default given the same bytes from one source; a call between the two is told. A credential replaced in place on a live connection, SignalR's refresh, is ahead, by a decision of its own. |
+| A credential fixed at the connect is replayed by every reconnection, the moment it is likeliest dead: the reconnection succeeds, every `ELSEWHERE` is refused and the default withdrawn, `reconnect` takes no target, and only a disconnect and a connect recover, ending every subscription (O3)                                                                                                                                                                                  | Accepted: the connect takes `credential`, a string, or `credentialProvider`, a function called at each attempt, a reconnection's included, with the attempt's signal or token, on both sides, name for name, both together refused. A provider's throw fails its attempt; a value that is no field value fails it as a programmer's error, never tried again. The READMEs show the renewal: connect again, the provider handing the new credential, the router's default given the same bytes from one source; a call between the two is told. Replacing the upgrade's credential in place, on its live connection, stays ahead, by a decision of its own. |
 | The interop pair, the one place one side's client meets the other side's server, and two doc comments still state the rule reversed: "an ELSEWHERE goes over HTTP alone … over a WebSocket it fails before it goes" (O6)                                                                                                                                                                                                                                                           | Accepted: the pair is "an ELSEWHERE goes in each POST's Authorization over HTTP and in its upgrade's over a WebSocket: whoami answers the sub it names", each client given the credential at its connect against the other language's interop server; each side's `send` documents the rule.                                                                                                                                                                                                                                                                                                                                                               |
 | The TypeScript refusal over the platform's global `WebSocket` tests identity: a wrapper or a subclass of a page's passes, the browser ignores the third argument, and `carries` holds for bytes never written, a silent fallback; it also levels Node's global down without naming it (O7)                                                                                                                                                                                         | Accepted: a credential is refused unless the constructor has `ws`'s shape, its prototype with `ping`, `terminate` and `on`, the test the client makes of a socket's beat, checked before the socket is built and before a provider is called, a `ProgrammerError` naming `ws` and the envelope's `JWT`. The platform row reads "written over a `ws`-shaped constructor; refused over any other, a page's and Node's global among them"; undici's call shape is no standard, so no "Leveled down" row follows.                                                                                                                                              |
 | On a relay, `carries` compares bytes a requester chose with the relay's own upgrade credential octet for octet, where 13.8 holds secrets to constant time; and the client compares the untrimmed string where the server trims, so `' Bearer x'` beside a default `'Bearer x'` fails calls the server would take (O9)                                                                                                                                                              | Accepted: the comparison is in constant time on both sides, every character of the carried credential read wherever the two differ, as 9.2 step 6 compares a session token (TypeScript, free of `node:crypto` since the module loads in a page) and `CryptographicOperations.FixedTimeEquals` (C#), time telling at most the length. A credential with a space or a tab first or last is no field value (RFC 9110 §5.5): every client refuses it before it goes, the HTTP clients too (15.5), so both ends compare one form.                                                                                                                               |

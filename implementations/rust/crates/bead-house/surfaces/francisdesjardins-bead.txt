@@ -49,6 +49,8 @@ crate
   use credentials::admissions::require_credential
   use credentials::admissions::require_session
   use credentials::admissions::share_leg_b_session
+  use credentials::authenticating::AccessTokenAsk
+  use credentials::authenticating::AccessTokenProvider
   use credentials::jwt_verifier::JwtAlgorithm
   use credentials::jwt_verifier::JwtKey
   use credentials::session_manager::Session
@@ -56,6 +58,7 @@ crate
   use credentials::session_manager::SessionManagerOptions
   use credentials::session_token::SessionToken
   use credentials::session_token::SessionTokenDrawError
+  use credentials::AccessTokenVerifier
   use credentials::Credentials
   use credentials::ElsewhereSession
   use credentials::ElsewhereVerdict
@@ -125,6 +128,11 @@ crate
   use failures::failure::Failure
   use failures::failure::FailureOrigin
   use failures::failure::ProcedureAddress
+  use failures::reports::PartReport
+  use failures::reports::ReportListener
+  use failures::reports::Reporter
+  use failures::reports::attach_reporter
+  use failures::reports::reporter_of
   use failures::violations::CLOSING_BYTES
   use failures::violations::Judged
   use failures::violations::ReadViolations
@@ -261,6 +269,8 @@ crate
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_5 #[cfg(feature = "gateway")]
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_8
   use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_12
+  use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_13
+  use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_14
   use service::identity::DeclarationWay
   use service::identity::Deprecation
   use service::identity::IdentityRefusal
@@ -311,6 +321,7 @@ crate
   use service::Descriptor
   use service::DescriptorInit
   use service::FailureCatalogue
+  use service::ListedAdmissionRule
   use service::ListedFailure
   use service::NotifyingDescriptor
   use service::ServiceClient
@@ -445,9 +456,12 @@ crate::broker::adapter
     derives Clone
   enum BrokerError #[non_exhaustive]
     Refused(ProgrammerError)
+    Denied { message: String, source: Option<Arc<dyn Error + Send + Sync>> } #[non_exhaustive]
     Failed { message: String, source: Option<Arc<dyn Error + Send + Sync>> } #[non_exhaustive]
     fn failed<M: Into<String>>(message: M) -> Self
     fn caused<M: Into<String>>(message: M, source: Arc<dyn Error + Send + Sync>) -> Self
+    fn denied<M: Into<String>>(message: M) -> Self
+    fn denied_by<M: Into<String>>(message: M, source: Arc<dyn Error + Send + Sync>) -> Self
     implements Display, Error, From
     derives Clone, Debug
   trait BrokerListener: Send + Sync
@@ -606,6 +620,7 @@ crate::client
   struct ClientOptions #[non_exhaustive]
     pub runtime: Option<Handle>
     pub credential: Option<RequestCredential>
+    pub access_token: Option<crate::credentials::authenticating::AccessTokenProvider>
     pub credentials: Option<Credentials>
     pub limits: Option<RouterLimitsOptions>
     pub metrics_registry: Option<MetricsRegistry>
@@ -645,12 +660,17 @@ crate::credentials
   type ElsewhereVerdict = Result<Option<ElsewhereSession>, Box<dyn Error + Send + Sync>>
   type ElsewhereVerifier = Arc<dyn Fn(String, CancellationToken) -> BoxFuture<ElsewhereVerdict> + Send + Sync>
   struct Credentials #[non_exhaustive]
-    pub audience: Option<String>
+    pub audiences: Vec<String>
     pub keys: Vec<JwtKey>
     pub key_set: Option<JwtKeySet>
     pub verify: Option<ElsewhereVerifier>
+    pub verify_access_token: Option<AccessTokenVerifier>
     implements Debug
     derives Clone, Default
+  struct AccessTokenVerifier(Arc<dyn Fn(String, CancellationToken) -> BoxFuture<Claims> + Send + Sync>);
+    fn new<F, A>(verify: F) -> Self where F: Fn(String, CancellationToken) -> A + Send + Sync + 'static, A: Future<Output = Result<Option<Value>, Box<dyn Error + Send + Sync>>> + Send + 'static,
+    implements Debug
+    derives Clone
 crate::credentials::admissions
   struct BeforeRequest
     fn new<A: Fn(&AdmissionRequest) -> bool + Send + Sync + 'static>(admits: A, refusal: Option<Failure>) -> Self
@@ -660,6 +680,15 @@ crate::credentials::admissions
   fn require_session() -> BeforeRequest
   fn require_credential() -> BeforeRequest
   fn share_leg_b_session() -> BeforeRequest
+crate::credentials::authenticating
+  struct AccessTokenAsk #[non_exhaustive]
+    pub refresh: bool
+    pub signal: CancellationToken
+    derives Clone, Debug
+  struct AccessTokenProvider(Arc<dyn Fn(AccessTokenAsk) -> BoxFuture<Given> + Send + Sync>);
+    fn new<F, A, T>(give: F) -> Self where F: Fn(AccessTokenAsk) -> A + Send + Sync + 'static, A: Future<Output = Result<T, Box<dyn Error + Send + Sync>>> + Send + 'static, T: Into<Option<String>>,
+    implements Debug
+    derives Clone
 crate::credentials::jwt_verifier
   enum JwtAlgorithm #[non_exhaustive]
     Es256
@@ -857,7 +886,7 @@ crate::debug::metrics
     fn declare_resolver(&self, procedure: &Procedure, notifies: bool) -> Result<ResolverSeries, ProgrammerError>
     fn declare_notification(&self, procedure: &Procedure) -> Result<NotificationSeries, ProgrammerError>
     derives Clone, Debug
-  fn router_metrics_of(registry: &MetricsRegistry, side: RouterSide) -> RouterMetrics
+  fn router_metrics_of(registry: &MetricsRegistry) -> RouterMetrics
 crate::debug::participant
   enum ParcelVerdict #[non_exhaustive]
     Advisory
@@ -1101,6 +1130,8 @@ crate::envelope::payloads
     fn decode(&self, bytes: &Bytes) -> Result<Self::Value, CodecRefusal>
     fn encode(&self, value: &Self::Value) -> Result<Bytes, CodecRefusal>
     fn encoding(&self) -> &'static str
+    fn message(&self) -> Option<&str>
+    fn is_same_schema(&self, _other: &Self) -> bool where Self: Sized,
   struct RawCodec;
     implements PayloadCodec
     derives Clone, Copy, Debug, Default
@@ -1219,6 +1250,21 @@ crate::failures::failure
     fn record(&self) -> FailureRecord
     implements Display, Error
     derives Clone, Debug
+crate::failures::reports
+  struct PartReport<'report> #[non_exhaustive]
+    pub line: &'report str
+    pub part: &'report str
+    pub error: Option<&'report RouterError>
+    pub connection_handle: Option<&'report ConnectionHandle>
+    pub refusal: Option<&'report TransportServerRefusal>
+    derives Clone, Debug
+  type ReportListener = Arc<dyn Fn(&PartReport<'_>) + Send + Sync>
+  struct Reporter
+    fn listener(self) -> Arc<dyn Fn(&RouterError) + Send + Sync>
+    implements ClientListener, Debug
+    derives Clone
+  fn reporter_of(part: &str, report: &ReportListener) -> Reporter
+  fn attach_reporter(server: &Server, report: &ReportListener)
 crate::failures::violations
   struct Violation
     pub bounds: Option<Map<String, Value>>
@@ -1344,6 +1390,7 @@ crate::http::transport_server
     pub exchange_timeout: Option<Duration> #[cfg(feature = "http")]
     pub headers_timeout: Option<Duration> #[cfg(feature = "http")]
     pub hosts: Option<Vec<String>> #[cfg(feature = "http")]
+    pub keep_alive_timeout: Option<Duration> #[cfg(feature = "http")]
     pub inactivity_timeout: Option<Duration> #[cfg(feature = "http")]
     pub maximum_body_bytes: Option<u64> #[cfg(feature = "http")]
     pub maximum_connections: Option<u64> #[cfg(feature = "http")]
@@ -1578,7 +1625,9 @@ crate::net::url_host
   fn is_host_name(read: &str) -> bool
   fn tls_server_name_of(read: &str) -> Option<&str>
 crate::net::url_path
+  fn written_path_of(text: &str) -> String
   fn pathname_of(pathname: &str) -> Option<String>
+  fn broker_target_of(url: &str) -> String
   fn pathname_refusal_of(pathname: &str) -> String
 crate::notifications
   struct PacingLimits #[non_exhaustive]
@@ -1609,6 +1658,7 @@ crate::router::client
     pub clock: Option<SharedClock>
     pub runtime: Option<Handle>
     pub credential: Option<RequestCredential>
+    pub access_token: Option<AccessTokenProvider>
     pub credentials: Option<Credentials>
     pub limits: Option<RouterLimitsOptions>
     pub last_call_id: Option<u32>
@@ -1658,6 +1708,7 @@ crate::router::core
   struct AdmissionRefusal #[non_exhaustive]
     pub failure: Failure
     pub by: Option<String>
+    pub hook: Option<String>
     fn new(failure: Failure) -> Self
     derives Clone, Debug
   type AdmitFn = Arc<dyn Fn(&AdmissionRequest) -> Result<Option<AdmissionRefusal>, ResolverError> + Send + Sync>
@@ -1815,9 +1866,9 @@ crate::router::types
     pub maximum_untaken_bytes: Option<u64>
     derives Clone, Debug, Default, Eq, PartialEq
   enum SessionIdentifier #[non_exhaustive]
-    Elsewhere { id: String }
-    JwtSid { issuer: String, sid: String }
-    JwtSub { issuer: String, sub: String }
+    Id { id: String }
+    Sid { issuer: String, sid: String }
+    Sub { issuer: String, sub: String }
     fn key(&self) -> String
     derives Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
   fn session_key_of(identifier: Option<&SessionIdentifier>) -> String
@@ -1893,6 +1944,7 @@ crate::router::types
   struct TransportMessage #[non_exhaustive]
     pub data: Bytes
     pub credential: Option<String>
+    pub is_credential: bool
     pub address: Option<String>
     pub port: Option<u16>
     pub may_overtake: bool
@@ -1912,6 +1964,7 @@ crate::router::types
     pub stage: AccessRefusalStage
     pub code: u16
     pub reason: Option<String>
+    pub hook: Option<String>
     pub credential_scheme: Option<CredentialScheme>
     pub service_id: u16
     pub procedure_id: u16
@@ -2016,7 +2069,7 @@ crate::screening::hosts_and_origins
   fn assert_listening_address(address: &str) -> Result<(), ProgrammerError>
   fn is_visible_field(value: &str) -> bool
   fn credential_of<'a>(lines: &[&'a str]) -> Option<&'a str>
-  fn has_visible_fields(raw: &[&str]) -> bool
+  fn has_taken_fields(raw: &[&str]) -> bool
   fn is_visible_target(target: Option<&str>) -> bool
   fn origin_of(lines: &[&str]) -> Option<String>
   fn is_authority(value: &str) -> bool
@@ -2044,6 +2097,7 @@ crate::screening::http_policy
     pub body_grace_period: Option<Duration>
     pub headers_timeout: Option<Duration>
     pub hosts: Option<Vec<String>>
+    pub keep_alive_timeout: Option<Duration>
     pub maximum_body_bytes: Option<u64>
     pub maximum_connections: Option<u64>
     pub maximum_connections_per_address: Option<u64>
@@ -2060,6 +2114,7 @@ crate::screening::http_policy
     const fn body_grace_period(&self) -> Option<Duration>
     const fn headers_timeout(&self) -> Option<Duration>
     fn hosts(&self) -> Option<&[String]>
+    const fn keep_alive_timeout(&self) -> Option<Duration>
     const fn maximum_body_bytes(&self) -> Option<u64>
     const fn maximum_connections(&self) -> Option<u64>
     const fn maximum_connections_per_address(&self) -> Option<u64>
@@ -2201,7 +2256,7 @@ crate::server
     fn session_token_of(&self, connection_handle: ConnectionHandle) -> BoxFuture<Option<SessionToken>>
     fn set(&self, session: Session) -> Result<BoxFuture<Result<Session, CallError>>, ProgrammerError>
     fn get_or_else_set(&self, connection_handle: ConnectionHandle) -> BoxFuture<Result<Session, CallError>>
-    fn delete(&self, connection_handle: ConnectionHandle) -> BoxFuture<bool>
+    fn delete(&self, connection_handle: ConnectionHandle) -> BoxFuture<Result<bool, CallError>>
     fn touch(&self, connection_handle: ConnectionHandle) -> BoxFuture<Result<Option<Session>, CallError>>
     fn update_data(&self, session: Session) -> BoxFuture<Option<Session>>
     fn update_connection_inactivity_timeout(&self, session: Session) -> Result<BoxFuture<Result<Option<Session>, CallError>>, ProgrammerError>
@@ -2238,6 +2293,11 @@ crate::service
   fn failures_of(service_id: u16, failures: &[ListedFailure]) -> Result<FailureCatalogue, ProgrammerError>
   enum AdmissionRule #[non_exhaustive]
     None
+    Session
+    Hook(&'static str)
+    AllOf(&'static [ListedAdmissionRule])
+    derives Clone, Copy, Debug, Eq, PartialEq
+  enum ListedAdmissionRule #[non_exhaustive]
     Session
     Hook(&'static str)
     derives Clone, Copy, Debug, Eq, PartialEq
@@ -2314,6 +2374,8 @@ crate::service::generated_code
   const GENERATED_CODE_SUPPORTS_VERSION_5: bool
   const GENERATED_CODE_SUPPORTS_VERSION_8: bool
   const GENERATED_CODE_SUPPORTS_VERSION_12: bool
+  const GENERATED_CODE_SUPPORTS_VERSION_13: bool
+  const GENERATED_CODE_SUPPORTS_VERSION_14: bool
 crate::service::identity
   enum IdentityRefusal #[non_exhaustive]
     OutOfItsRange
@@ -2412,7 +2474,9 @@ crate::service::manager
   struct RegistrationOptions #[non_exhaustive]
     pub timeout: Option<Duration>
     pub destination_id: Option<u32>
+    pub credential: Option<RequestCredential>
     pub signal: Option<CancellationToken>
+    fn credential(mut self, credential: RequestCredential) -> Self
     fn timeout(mut self, timeout: Duration) -> Self
     fn destination_id(mut self, destination_id: u32) -> Self
     fn signal(mut self, signal: CancellationToken) -> Self
@@ -2677,6 +2741,7 @@ crate::transcoding::http_gateway
     pub body_grace_period: Option<Duration> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
     pub headers_timeout: Option<Duration> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
     pub hosts: Option<Vec<String>> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
+    pub keep_alive_timeout: Option<Duration> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
     pub maximum_body_bytes: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
     pub maximum_connections: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]
     pub maximum_connections_per_address: Option<u64> #[cfg(feature = "transcoding")] #[cfg(feature = "gateway")]

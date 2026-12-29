@@ -3,7 +3,7 @@
   "title": "Bead's interop service's API, spec/interop-blueprint.json: a blueprint of the builder's (decision 0022)",
   "$ref": "bead-blueprint.schema.json",
   "properties": {
-    "requires": { "maxItems": 0 },
+    "requires": { "const": ["admission-all-of"] },
     "services": { "minItems": 1, "maxItems": 1 }
   }
 }

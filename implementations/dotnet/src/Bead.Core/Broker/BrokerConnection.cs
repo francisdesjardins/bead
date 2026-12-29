@@ -469,7 +469,7 @@ internal sealed class BrokerConnection
     /// Sends an envelope in DATA parcels: whole where it fits the smaller of its peer's bound and
     /// what its adapter publishes to its peer's inbox, in parts otherwise, each as large as that bound
     /// lets it but the last, the credential on the first (spec 15.20); each held to what may wait for
-    /// its broker. The part that carries a credential lives in its broker twice its heartbeat, none
+    /// its broker. The part that carries a credential, and each of an envelope whose payload holds one, lives in its broker twice its heartbeat, none
     /// when its heartbeat is never, so that a credential waits there no longer than a live connection
     /// may be silent (spec 15.22).
     /// </summary>
@@ -495,7 +495,7 @@ internal sealed class BrokerConnection
 
         foreach (var part in parts)
         {
-            _ = Publish((part, part.Credential is null ? null : life));
+            _ = Publish((part, part.Credential is null && !message.IsCredential ? null : life));
         }
     }
 
@@ -544,7 +544,7 @@ internal sealed class BrokerConnection
 
         _unsent += bytes.Length;
 
-        var epoch = _participant.LinkEpoch;
+        var asked = _participant.AskedUnder;
         var published = _participant.Publish(new BrokerPublication { Topic = PeerInbox, Payload = bytes, ExpiresAfter = expiresAfter }, parcel);
 
         _ = published.ContinueWith(
@@ -553,7 +553,7 @@ internal sealed class BrokerConnection
                 _participant.Scheduler.Post(() =>
                 {
                     _unsent -= bytes.Length;
-                    Published((parcel, done), epoch);
+                    Published((parcel, done), asked);
                 });
             },
             CancellationToken.None,
@@ -607,10 +607,10 @@ internal sealed class BrokerConnection
     // * in its participant's turn, a parcel's outcome: one its broker refused, or no subscriber
     // took, ends it as a dropped socket does, its peer's inbox gone; the refusal reported, naming it,
     // to its owner, unless its stop or its link's loss failed it (spec 15.1, 15.21)
-    private void Published((BrokerParcel Parcel, Task<BrokerPublished> Done) outcome, long epoch)
+    private void Published((BrokerParcel Parcel, Task<BrokerPublished> Done) outcome, (long Epoch, BrokerStopRecord Stop) asked)
     {
         var (parcel, done) = outcome;
-        var refused = _participant.RefusalOf(parcel, (done, epoch));
+        var refused = _participant.RefusalOf(parcel, (done, asked));
 
         if (State == BrokerConnectionState.Closed)
         {

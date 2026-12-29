@@ -11,11 +11,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::client::Client;
 use crate::credentials::admissions::{BeforeRequest, CALL_IN_NO_SESSION, require_session};
+use crate::debug::metrics::ProcedureSeries;
 use crate::envelope::constants::{ProcedureKind, ProtocolCode, RouterSide};
 use crate::envelope::payloads::PayloadCodec;
 use crate::failures::errors::{CallError, ProgrammerError};
 use crate::failures::failure::{Failure, ProcedureAddress};
-use crate::router::core::AdmissionRequest;
+use crate::router::core::{AdmissionRequest, Batch, Registration};
 use crate::server::Server;
 use crate::service::identity::Procedure;
 use crate::service::manager::{
@@ -131,7 +132,8 @@ impl FailureCatalogue {
 
 // ── Descriptors ──────────────────────────────────────────────────────────────────────────────
 
-/// Who may call a procedure: anybody, a call with a session, or a hook of its server's by name.
+/// Who may call a procedure: anybody, a call with a session, a hook of its server's by name, or two
+/// rules or more, asked in their order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AdmissionRule {
@@ -141,6 +143,51 @@ pub enum AdmissionRule {
     Session,
     /// The hook of this name its server's options give.
     Hook(&'static str),
+    /// Two rules or more, each once, asked in their order: the first that refuses answers, with its
+    /// own code and its own detail, and none after it is asked (spec 9.2, step 6).
+    AllOf(&'static [ListedAdmissionRule]),
+}
+
+/// One rule of an admission of several: a call with a session, or a hook of its server's by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ListedAdmissionRule {
+    /// A call with a session.
+    Session,
+    /// The hook of this name its server's options give.
+    Hook(&'static str),
+}
+
+impl AdmissionRule {
+    // the rules it asks, in their order; none for anybody
+    fn rules(self) -> Vec<ListedAdmissionRule> {
+        match self {
+            Self::None => Vec::new(),
+            Self::Session => vec![ListedAdmissionRule::Session],
+            Self::Hook(name) => vec![ListedAdmissionRule::Hook(name)],
+            Self::AllOf(rules) => rules.to_vec(),
+        }
+    }
+
+    // the hooks it asks, in their order
+    fn hooks(self) -> impl Iterator<Item = &'static str> {
+        self.rules().into_iter().filter_map(|rule| match rule {
+            ListedAdmissionRule::Session => None,
+            ListedAdmissionRule::Hook(name) => Some(name),
+        })
+    }
+
+    // whether it is a rule: each hook of a name, and an `AllOf` of two rules at least, each once
+    fn is_rule(self) -> bool {
+        let rules = self.rules();
+        let is_listed_once = rules
+            .iter()
+            .enumerate()
+            .all(|(at, rule)| !rules.iter().take(at).any(|earlier| earlier == rule));
+
+        self.hooks().all(|name| !name.is_empty())
+            && (!matches!(self, Self::AllOf(_)) || (rules.len() > 1 && is_listed_once))
+    }
 }
 
 /// What a descriptor is made of: its procedure, who may call it, the failures it lists, its
@@ -238,11 +285,9 @@ fn describe<Req: PayloadCodec, Res: PayloadCodec>(
         )));
     }
 
-    if let AdmissionRule::Hook(hook) = init.admission
-        && hook.is_empty()
-    {
+    if !init.admission.is_rule() {
         return Err(ProgrammerError::new(format!(
-            "{name}'s admission is none, session or a hook by name"
+            "{name}'s admission is none, session, a hook by name, or an allOf of two or more of the last two, each once"
         )));
     }
 
@@ -385,12 +430,18 @@ pub struct ServiceServerOptions {
 // what a requester or a notifier is, kept by its procedure's address and found again by its type
 type Made = Arc<dyn Any + Send + Sync>;
 
-// what makes a command's requester as its service is offered
-type CommandMaker =
-    Arc<dyn Fn(&Server, (bool, bool)) -> Result<Made, ProgrammerError> + Send + Sync>;
+// a command's requester, given the series its declaration made
+type Declared = Box<dyn FnOnce(Option<ProcedureSeries>) -> Made + Send>;
 
-// what registers a resolver on the server offered, and gives its notifier, when it notifies
-type Binder = Box<dyn FnOnce(&Server, &Bound) -> Result<Option<Made>, ProgrammerError> + Send>;
+// what makes a command's requester as its service is offered, all but its declaration
+type CommandMaker =
+    Arc<dyn Fn(&Server, (bool, bool)) -> Result<Declared, ProgrammerError> + Send + Sync>;
+
+// what makes a resolver for the server offered, which the offer registers, and its notifier, when it
+// notifies
+type Binder = Box<
+    dyn FnOnce(&Server, &Bound) -> Result<(Registration, Option<Made>), ProgrammerError> + Send,
+>;
 
 // how a client side makes what calls a procedure its server answers
 #[derive(Clone, Copy)]
@@ -469,13 +520,13 @@ where
             let descriptor = descriptor.clone();
             let maker: CommandMaker = Arc::new(move |server: &Server, judging: (bool, bool)| {
                 let init = &descriptor.init;
-                let requester = server
+                let declared = server
                     .services()
-                    .get_command(&init.procedure, requester_dependencies(init, judging))?;
+                    .manager
+                    .command_to_declare(&init.procedure, requester_dependencies(init, judging))?;
+                let declared: Declared = Box::new(move |series| Arc::new(declared(series)));
 
-                let made: Made = Arc::new(requester);
-
-                Ok(made)
+                Ok(declared)
             });
 
             maker
@@ -573,14 +624,16 @@ impl ServiceProcedure {
     }
 }
 
-// the second of two procedures at one address refused, whatever their names and their kinds, and one
-// descriptor given twice
-fn check_addresses(procedures: &[ServiceProcedure]) -> Result<(), ProgrammerError> {
+// refused, the first at fault in the list's order: the second of two procedures at one address,
+// whatever their names and their kinds, and one descriptor given twice; one of another service id
+// than the first's; and one of a name another holds (spec 16.6, 16.7)
+fn check_procedures(procedures: &[ServiceProcedure]) -> Result<(), ProgrammerError> {
     let mut held = BTreeMap::new();
+    let mut names = BTreeMap::new();
 
-    for described in procedures {
-        let address = described.procedure.address();
-        let name = described.procedure.procedure_name.as_str();
+    for (index, ServiceProcedure { procedure, .. }) in procedures.iter().enumerate() {
+        let address = procedure.address();
+        let name = procedure.procedure_name.as_str();
 
         if let Some(holder) = held.insert(address, name) {
             return Err(ProgrammerError::new(format!(
@@ -588,6 +641,40 @@ fn check_addresses(procedures: &[ServiceProcedure]) -> Result<(), ProgrammerErro
                 address.service_id, address.procedure_id
             )));
         }
+
+        let before = procedures.iter().map(|known| &known.procedure).take(index);
+        let folded = name.to_ascii_lowercase();
+        // * those before it are all of the first's service id
+        let other = before
+            .clone()
+            .next()
+            .filter(|first| first.service_id != address.service_id)
+            .or_else(|| names.get(&folded).copied());
+        let Some(other) = other else {
+            names.insert(folded, procedure);
+
+            continue;
+        };
+
+        // ! an identity at fault is told by its own reason (spec 16.10): service 0 is no second service
+        for declared in before.chain([procedure]) {
+            identity::check_declaration(declared)?;
+        }
+
+        let rule = if other.service_id == address.service_id {
+            "a name has one address"
+        } else {
+            "a service has one id"
+        };
+
+        return Err(ProgrammerError::new(format!(
+            "{name} is at {}/{}, where the service holds {} at {}/{}: {rule}",
+            address.service_id,
+            address.procedure_id,
+            other.procedure_name,
+            other.service_id,
+            other.procedure_id
+        )));
     }
 
     Ok(())
@@ -599,6 +686,18 @@ struct Bound {
     fail_fast: bool,
 }
 
+// where a service stands with the one server it is offered on
+enum Offer {
+    // not offered yet: a resolver given is kept
+    Awaited,
+    // ! being offered: a resolver given meanwhile joins the offer, which it would escape registered
+    // alone
+    Underway,
+    On(Server),
+    // refused, and offered no more
+    Refused,
+}
+
 struct Inner {
     procedures: Vec<ServiceProcedure>,
     bound: Bound,
@@ -606,10 +705,121 @@ struct Inner {
     // each resolver registered, by its procedure's address, in the order registered. ! It is moved
     // to the server offered, since it may hold what this service sends, which holds this service
     binders: Vec<(ProcedureAddress, Option<Binder>)>,
-    offered: Option<Server>,
-    // ! by address, never by name: two procedures of one list may have one name
+    offer: Offer,
+    // ! by address, never by name: two spellings may be one name (spec 16.6), which no map's key folds
     commands: BTreeMap<ProcedureAddress, Made>,
     notifiers: BTreeMap<ProcedureAddress, Made>,
+}
+
+impl Inner {
+    // the resolvers given and not yet made for a server, taken out
+    fn given(&mut self) -> Vec<(ProcedureAddress, Binder)> {
+        self.binders
+            .iter_mut()
+            .filter_map(|(address, binder)| Some((*address, binder.take()?)))
+            .collect()
+    }
+
+    // ! registered with this service's lock held: a call answered at once finds its commands and its
+    // notifiers made, and no resolver given meanwhile goes in alone. The lock is never asked for
+    // under the table's or the registry's
+    fn register(
+        &mut self,
+        server: &Server,
+        offering: &mut Offering,
+    ) -> Result<(), ProgrammerError> {
+        // * refused, unless the whole of it is registered
+        self.offer = Offer::Refused;
+
+        let series = server.router().register_all(&offering.batch)?;
+
+        for ((address, declared), series) in offering.commands.drain(..).zip(series) {
+            self.commands.insert(address, declared(series));
+        }
+
+        self.notifiers.extend(offering.notifiers.drain(..));
+        self.offer = Offer::On(server.clone());
+
+        Ok(())
+    }
+}
+
+// what an offer makes before it registers anything, up to what refuses to be made
+#[derive(Default)]
+struct Offering {
+    batch: Batch,
+    commands: Vec<(ProcedureAddress, Declared)>,
+    notifiers: Vec<(ProcedureAddress, Made)>,
+}
+
+impl Offering {
+    fn make_commands(
+        &mut self,
+        server: &Server,
+        (procedures, judging): (&[ServiceProcedure], (bool, bool)),
+    ) {
+        for described in procedures {
+            let Some(make) = &described.command else {
+                continue;
+            };
+
+            match make(server, judging) {
+                Ok(declared) => {
+                    self.batch.requesters.push(described.procedure.clone());
+                    self.commands
+                        .push((described.procedure.address(), declared));
+                }
+                Err(refused) => {
+                    self.batch.refused = Some(refused);
+
+                    return;
+                }
+            }
+        }
+    }
+
+    fn make_resolvers(
+        &mut self,
+        server: &Server,
+        (binders, bound): (Vec<(ProcedureAddress, Binder)>, &Bound),
+    ) {
+        for (address, binder) in binders {
+            if self.batch.refused.is_some() {
+                return;
+            }
+
+            match binder(server, bound) {
+                Ok((registration, notifier)) => {
+                    self.batch.registrations.push(registration);
+                    self.notifiers
+                        .extend(notifier.map(|notifier| (address, notifier)));
+                }
+                Err(refused) => self.batch.refused = Some(refused),
+            }
+        }
+    }
+}
+
+// ! an offer that unwinds, an application's codec panicking as it is copied, spends its service as one
+// refused does: left under way, it would take each resolver given after, keep it and register none
+struct Unwinding<'service>(&'service ServiceServer);
+
+impl Drop for Unwinding<'_> {
+    fn drop(&mut self) {
+        let given = {
+            let mut inner = locked(&self.0.inner);
+
+            if !matches!(inner.offer, Offer::Underway) {
+                return;
+            }
+
+            inner.offer = Offer::Refused;
+            inner.given()
+        };
+
+        // * dropped with the lock let go of, as a refusal drops them
+        drop((given, self.0.unneeded_hooks()));
+    }
 }
 
 /// The server of one service: its resolvers registered by descriptor, offered on one server, its
@@ -655,43 +865,65 @@ impl<Given: Clone + Send + Sync + 'static> Lookup<Given> for Looking {
     }
 }
 
-// the admission a procedure's rule asks: a session's, or a hook's, refusing ACCESS_DENIED
-fn admission_of(admission: AdmissionRule, bound: &Bound) -> Option<BeforeRequest> {
-    match admission {
-        AdmissionRule::None => None,
-        AdmissionRule::Session => Some(require_session()),
-        AdmissionRule::Hook(name) => bound.hooks.get(name).map(|hook| {
-            let admits = Arc::clone(&hook.admits);
-            let denied = Failure::protocol(ProtocolCode::ACCESS_DENIED, RouterSide::Server);
-            let refusal = match &hook.detail {
-                Some(detail) => denied.saying(detail.clone()),
-                None => denied,
-            };
+// the admission of `hook`, which its contract names `name`, refusing ACCESS_DENIED with its detail
+fn admission_of_hook((name, hook): (&'static str, &AdmissionHook)) -> BeforeRequest {
+    let admits = Arc::clone(&hook.admits);
+    let denied = Failure::protocol(ProtocolCode::ACCESS_DENIED, RouterSide::Server);
+    let refusal = match &hook.detail {
+        Some(detail) => denied.saying(detail.clone()),
+        None => denied,
+    };
 
-            BeforeRequest::new(
-                move |request: &AdmissionRequest| admits(request),
-                Some(refusal),
-            )
-        }),
-    }
+    BeforeRequest::new(
+        move |request: &AdmissionRequest| admits(request),
+        Some(refusal),
+    )
+    .of_hook(name)
 }
+
+// the admission a procedure's rule asks: a session's, a hook's, or several in their order
+fn admission_of(
+    admission: AdmissionRule,
+    bound: &Bound,
+) -> Result<Option<BeforeRequest>, ProgrammerError> {
+    let rules = admission
+        .rules()
+        .into_iter()
+        .map(|rule| match rule {
+            ListedAdmissionRule::Session => Ok(require_session()),
+            // ! never passed over: a hook let go of would leave its procedure open to every request
+            ListedAdmissionRule::Hook(name) => bound
+                .hooks
+                .get(name)
+                .map(|hook| admission_of_hook((name, hook)))
+                .ok_or_else(|| {
+                    ProgrammerError::new(format!("the hook {name} is not its service's to ask"))
+                }),
+        })
+        .collect::<Result<_, _>>()?;
+
+    Ok(BeforeRequest::in_order(rules))
+}
+
+// what a request's resolver is made of, and the codes its procedure lists
+type Answering<Req, Res> = (RequestResolverDependencies<Req, Res>, Arc<[u16]>);
 
 fn dependencies_of<Req: PayloadCodec + Clone, Res: PayloadCodec + Clone>(
     descriptor: &Descriptor<Req, Res>,
     bound: &Bound,
-) -> (RequestResolverDependencies<Req, Res>, Arc<[u16]>) {
+) -> Result<Answering<Req, Res>, ProgrammerError> {
     let init = &descriptor.init;
 
-    (
+    Ok((
         RequestResolverDependencies {
             request: init.request.clone(),
             result: init.result.clone(),
-            before_request: admission_of(init.admission, bound),
+            before_request: admission_of(init.admission, bound)?,
             validate: init.validate.clone(),
             fail_fast: bound.fail_fast,
         },
         init.failures.iter().map(ListedFailure::code).collect(),
-    )
+    ))
 }
 
 impl ServiceServer {
@@ -699,19 +931,20 @@ impl ServiceServer {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for two procedures at one address; then for a hook a procedure names
-    /// that the options do not give, or one given that no procedure names.
+    /// A [`ProgrammerError`] for two procedures at one address, of two service ids or of one name
+    /// (spec 16.6); then for a hook a procedure names that the options do not give, or one given that
+    /// no procedure names.
     pub fn new(
         procedures: Vec<ServiceProcedure>,
         options: &ServiceServerOptions,
     ) -> Result<Self, ProgrammerError> {
-        check_addresses(&procedures)?;
+        check_procedures(&procedures)?;
 
         let given = options.admissions.clone().unwrap_or_default();
         let mut named: Vec<&'static str> = Vec::new();
 
         for described in &procedures {
-            if let AdmissionRule::Hook(hook) = described.admission {
+            for hook in described.admission.hooks() {
                 if !given.contains_key(hook) {
                     return Err(ProgrammerError::new(format!(
                         "{} is admitted by the hook {hook}, which the options do not give",
@@ -738,7 +971,7 @@ impl ServiceServer {
                 },
                 validates: options.validates.unwrap_or(false),
                 binders: Vec::new(),
-                offered: None,
+                offer: Offer::Awaited,
                 commands: BTreeMap::new(),
                 notifiers: BTreeMap::new(),
             })),
@@ -752,8 +985,7 @@ impl ServiceServer {
         binder: Binder,
     ) -> Result<(), ProgrammerError> {
         let address = procedure.address();
-        let mut binder = Some(binder);
-        let (offered, bound) = {
+        let (server, bound) = {
             let mut inner = locked(&self.inner);
             let is_answered = inner.procedures.iter().any(|known| {
                 Arc::ptr_eq(&known.descriptor, descriptor)
@@ -767,6 +999,13 @@ impl ServiceServer {
                 )));
             }
 
+            if matches!(inner.offer, Offer::Refused) {
+                return Err(ProgrammerError::new(format!(
+                    "{} is given to a service whose offer was refused",
+                    procedure.procedure_name
+                )));
+            }
+
             if inner.binders.iter().any(|(held, _)| *held == address) {
                 return Err(ProgrammerError::new(format!(
                     "{} is already a registered resolver",
@@ -774,32 +1013,37 @@ impl ServiceServer {
                 )));
             }
 
-            let kept = if inner.offered.is_none() {
-                binder.take()
-            } else {
-                None
+            let Offer::On(server) = &inner.offer else {
+                inner.binders.push((address, Some(binder)));
+
+                return Ok(());
             };
 
-            inner.binders.push((address, kept));
+            (server.clone(), inner.bound.clone())
+        };
+        let (registration, mut notifier) = binder(&server, &bound)?;
+        let batch = Batch {
+            registrations: vec![registration],
+            ..Batch::default()
+        };
+        // ! the notifier of a resolver refused is dropped with this lock let go of, as the batch is:
+        // its codec's drop is the application's code, which may ask this service
+        let registered = {
+            let mut inner = locked(&self.inner);
 
-            (inner.offered.clone(), inner.bound.clone())
+            // ! kept behind its registration: one its server refuses is kept by neither
+            server.router().register_all(&batch).map(|_series| {
+                inner.binders.push((address, None));
+
+                if let Some(notifier) = notifier.take() {
+                    inner.notifiers.insert(address, notifier);
+                }
+            })
         };
 
-        if let Some(server) = offered
-            && let Some(binder) = binder
-        {
-            let registered = binder(&server, &bound).map(|notifier| {
-                if let Some(notifier) = notifier {
-                    locked(&self.inner).notifiers.insert(address, notifier);
-                }
-            });
+        drop(self.unneeded_hooks());
 
-            drop(self.unneeded_hooks());
-
-            return registered;
-        }
-
-        Ok(())
+        registered
     }
 
     /// Registers `callback` as the resolver of `descriptor`'s procedure, on the server offered, or
@@ -824,14 +1068,13 @@ impl ServiceServer {
         let identity: Made = Arc::<DescriptorInit<Req, Res>>::clone(&descriptor.init);
         let descriptor = descriptor.clone();
         let binder: Binder = Box::new(move |server: &Server, bound: &Bound| {
-            let (dependencies, listed) = dependencies_of(&descriptor, bound);
-
-            server
+            let (dependencies, listed) = dependencies_of(&descriptor, bound)?;
+            let registration = server
                 .services()
                 .get_request_resolver(descriptor.procedure(), dependencies)?
-                .register((callback, Some(listed)), false)?;
+                .registration((callback, Some(listed)), false);
 
-            Ok(None)
+            Ok((registration, None))
         });
 
         self.add((&procedure, ProcedureKind::Request, &identity), binder)
@@ -860,7 +1103,7 @@ impl ServiceServer {
         let identity: Made = Arc::<DescriptorInit<Req, Res>>::clone(&descriptor.descriptor.init);
         let descriptor = descriptor.clone();
         let binder: Binder = Box::new(move |server: &Server, bound: &Bound| {
-            let (dependencies, listed) = dependencies_of(&descriptor.descriptor, bound);
+            let (dependencies, listed) = dependencies_of(&descriptor.descriptor, bound)?;
             let resolver: NotificationResolverOf<Req, Res, Not> =
                 server.services().get_notification_resolver(
                     descriptor.descriptor.procedure(),
@@ -869,83 +1112,62 @@ impl ServiceServer {
                         (*descriptor.notification).clone(),
                     ),
                 )?;
-            let notifier: Notifier<Not> = resolver.register((callback, Some(listed)))?;
-
+            let (registration, notifier) = resolver.registration((callback, Some(listed)));
             let made: Made = Arc::new(notifier);
 
-            Ok(Some(made))
+            Ok((registration, Some(made)))
         });
 
         self.add((&procedure, ProcedureKind::Notifies, &identity), binder)
     }
 
-    /// Offers the service on `server`: its commands made, its resolvers registered.
+    /// Offers the service on `server`, whole or not at all: its commands made and its resolvers
+    /// registered at once, one given meanwhile among them.
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for a service offered already, or a resolver its server refuses.
+    /// A [`ProgrammerError`] for a service offered already, or a command or a resolver its server
+    /// refuses: nothing of the service is then registered, and it is offered no more.
     pub fn offer(&self, server: &Server) -> Result<(), ProgrammerError> {
-        let (procedures, binders, bound, validates) = {
+        let (procedures, bound, validates) = {
             let mut inner = locked(&self.inner);
 
-            if inner.offered.is_some() {
+            if !matches!(inner.offer, Offer::Awaited) {
                 return Err(ProgrammerError::new(
                     "a service is offered on one server, once",
                 ));
             }
 
-            inner.offered = Some(server.clone());
+            inner.offer = Offer::Underway;
 
             (
                 inner.procedures.clone(),
-                inner
-                    .binders
-                    .iter_mut()
-                    .filter_map(|(address, binder)| Some((*address, binder.take()?)))
-                    .collect::<Vec<_>>(),
                 inner.bound.clone(),
                 inner.validates,
             )
         };
-        let offered = self
-            .make_commands(server, (&procedures, (validates, bound.fail_fast)))
-            .and_then(|()| self.register_all(server, (binders, &bound)));
+        let _unwinding = Unwinding(self);
+        let mut offering = Offering::default();
+
+        offering.make_commands(server, (&procedures, (validates, bound.fail_fast)));
+
+        // ! made with this service's lock let go of, an application's codec being cloned, so more may
+        // be given meanwhile: registered once none is left to make
+        let offered = loop {
+            let mut inner = locked(&self.inner);
+            let given = inner.given();
+
+            if given.is_empty() {
+                break inner.register(server, &mut offering);
+            }
+
+            drop(inner);
+            offering.make_resolvers(server, (given, &bound));
+        };
 
         drop(self.unneeded_hooks());
 
         offered
-    }
-
-    fn make_commands(
-        &self,
-        server: &Server,
-        (procedures, judging): (&[ServiceProcedure], (bool, bool)),
-    ) -> Result<(), ProgrammerError> {
-        for described in procedures {
-            if let Some(make) = &described.command {
-                let made = make(server, judging)?;
-
-                locked(&self.inner)
-                    .commands
-                    .insert(described.procedure.address(), made);
-            }
-        }
-
-        Ok(())
-    }
-
-    fn register_all(
-        &self,
-        server: &Server,
-        (binders, bound): (Vec<(ProcedureAddress, Binder)>, &Bound),
-    ) -> Result<(), ProgrammerError> {
-        for (address, binder) in binders {
-            if let Some(notifier) = binder(server, bound)? {
-                locked(&self.inner).notifiers.insert(address, notifier);
-            }
-        }
-
-        Ok(())
     }
 
     // ! the hooks no procedure left without a resolver names, taken out, since the resolvers they
@@ -953,19 +1175,18 @@ impl ServiceServer {
     // application's code
     fn unneeded_hooks(&self) -> BTreeMap<&'static str, AdmissionHook> {
         let mut inner = locked(&self.inner);
+        let is_refused = matches!(inner.offer, Offer::Refused);
         let needed: Vec<&'static str> = inner
             .procedures
             .iter()
             .filter(|described| {
-                !inner
-                    .binders
-                    .iter()
-                    .any(|(held, _)| *held == described.procedure.address())
+                !is_refused
+                    && !inner
+                        .binders
+                        .iter()
+                        .any(|(held, _)| *held == described.procedure.address())
             })
-            .filter_map(|described| match described.admission {
-                AdmissionRule::Hook(name) => Some(name),
-                AdmissionRule::None | AdmissionRule::Session => None,
-            })
+            .flat_map(|described| described.admission.hooks())
             .collect();
 
         inner
@@ -1144,9 +1365,8 @@ pub struct ServiceClientOptions {
     /// with `PAYLOAD_INVALID` (spec 18.2): `false` when none.
     pub validates: Option<bool>,
     /// The window of each procedure that notifies, by its name, above 0: its subscription paced at
-    /// it (spec 11.4). It paces every procedure of that name. One not given goes unpaced; a window
-    /// for a name that is no procedure of the service that notifies is refused as the client side
-    /// is built.
+    /// it (spec 11.4). One not given goes unpaced; a window for a name that is no procedure of the
+    /// service that notifies is refused as the client side is built.
     pub windows: Option<BTreeMap<String, u64>>,
 }
 
@@ -1188,16 +1408,17 @@ impl ServiceClient {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for two procedures at one address; then for a window given for a name
-    /// that is no procedure of the service that notifies; then for a window of 0, or a procedure its
-    /// client's services hold already at another window, a second client side over one client; then
-    /// for a procedure its router refuses to declare.
+    /// A [`ProgrammerError`] for two procedures at one address, of two service ids or of one name
+    /// (spec 16.6); then for a window given for a name that is no procedure of the service that
+    /// notifies; then for a window of 0, or a procedure its client's services hold already at another
+    /// window, a second client side over one client; then for a procedure its router refuses to
+    /// declare.
     pub fn new<T: ClientTransport + ?Sized>(
         procedures: Vec<ServiceProcedure>,
         client: &Client<T>,
         options: &ServiceClientOptions,
     ) -> Result<Self, ProgrammerError> {
-        check_addresses(&procedures)?;
+        check_procedures(&procedures)?;
 
         let windows = options.windows.clone().unwrap_or_default();
 
@@ -1353,7 +1574,7 @@ impl ServiceClient {
             )));
         }
 
-        if let AdmissionRule::Hook(hook) = init.admission {
+        if let Some(hook) = init.admission.hooks().next() {
             return Err(ProgrammerError::new(format!(
                 "{name} is admitted by the hook {hook}, which a client side is given none of"
             )));

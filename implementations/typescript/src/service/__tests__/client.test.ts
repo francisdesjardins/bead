@@ -1,7 +1,27 @@
-import { UninterpretedOption_NamePartSchema } from '@bufbuild/protobuf/wkt';
-import { create } from '@bufbuild/protobuf';
+import {
+  DurationSchema,
+  FieldDescriptorProto_Label,
+  FieldDescriptorProto_Type,
+  FieldDescriptorProtoSchema,
+  FileDescriptorProtoSchema,
+  type Timestamp,
+  TimestampSchema,
+  UninterpretedOption_NamePartSchema,
+  file_google_protobuf_timestamp,
+} from '@bufbuild/protobuf/wkt';
+import {
+  create,
+  createFileRegistry,
+  type DescField,
+  type DescMessage,
+  fromBinary,
+  isFieldSet,
+  isMessage,
+  toBinary,
+} from '@bufbuild/protobuf';
 import { ProbeSchema } from '../../envelope/__tests__/codecs_pb';
 import { expect, test } from '@playwright/test';
+import { judgeRules } from '../../proto/validate';
 import { protoCodecOf } from '../../proto/codec';
 import { notificationsOf } from '../../router/__tests__/server-fixtures';
 import { FailureScope, ProtocolCode } from '../../envelope/constants';
@@ -10,7 +30,7 @@ import { createMetricsRegistry } from '../../debug/metrics-registry';
 import { type IPayloadCodec, PAYLOAD_CODECS } from '../../envelope/payloads';
 import type { IDebugEvent, IProcedure } from '../../router/types';
 import { violationsOf } from '../../failures/violations';
-import { ProgrammerError } from '../../transport/errors';
+import { CancelError, ProgrammerError } from '../../transport/errors';
 import { commandOf, requestOf, type ServiceProcedures } from '../descriptors';
 import { createServiceClient, type IServiceClient, type ServiceCommandResolvers } from '../client';
 import { createServiceServer } from '../server';
@@ -24,6 +44,7 @@ import {
   NOT_EMPTY,
   NOT_EMPTY_DETAIL,
   notEmpty,
+  REFUSED_LISTS,
   SHARED_ADDRESSES,
 } from './fixtures';
 
@@ -77,6 +98,56 @@ const namePartOf = ({ request, result }: { request: 'proto' | 'raw'; result: 'pr
       result: codecOf(result),
     }),
   });
+};
+
+/** The one procedure of a service that notifies `schema`, as code generated of it describes it. */
+const notifyingOf = (schema: DescMessage, validate?: typeof notEmpty) => {
+  const codec = protoCodecOf(schema) as unknown as IPayloadCodec<Timestamp>;
+
+  return Object.freeze({
+    news: requestOf({
+      admission: 'none',
+      failures: {},
+      notification: codec,
+      procedure: { procedureId: 2, procedureName: 'news', serviceId: 8, serviceRevision: 1 },
+      request: codec,
+      result: codec,
+      ...(validate === undefined ? {} : { validate }),
+    }),
+  });
+};
+
+/**
+ * `Timestamp` once more, of a schema of its own: a message generated in two packages, the second from
+ * another version when given a field `zone`, its label the one given.
+ */
+const timestampAgain = (zone?: FieldDescriptorProto_Label): DescMessage => {
+  const file = fromBinary(
+    FileDescriptorProtoSchema,
+    toBinary(FileDescriptorProtoSchema, file_google_protobuf_timestamp.proto)
+  );
+
+  if (zone !== undefined) {
+    file.syntax = 'proto2';
+    file.messageType[0]?.field.push(
+      create(FieldDescriptorProtoSchema, {
+        jsonName: 'zone',
+        label: zone,
+        name: 'zone',
+        number: 3,
+        type: FieldDescriptorProto_Type.STRING,
+      })
+    );
+  }
+
+  return createFileRegistry(file, () => {
+    return undefined;
+  }).getMessage('google.protobuf.Timestamp') as DescMessage;
+};
+
+/** A message of `schema`, its fields those given. */
+const messageOf = (schema: DescMessage, fields: Record<string, unknown>): Timestamp => {
+  return create(schema, fields) as unknown as Timestamp;
 };
 
 // a NamePart that leaves is_extension unset, `name_part` "a" alone
@@ -215,22 +286,28 @@ test.describe('createServiceClient', () => {
 
   test('refuses a command admitted by a hook, which a client side is given none of', async () => {
     await using connected = await connectWorker();
-    const procedures = Object.freeze({
-      clock: commandOf({
-        admission: { hook: 'loud' },
-        failures: {},
-        procedure: { procedureId: 9, procedureName: 'clock', serviceId: 8, serviceRevision: 1 },
-        request: PAYLOAD_CODECS.text,
-        result: PAYLOAD_CODECS.text,
-      }),
-    });
-    const client = createServiceClient(procedures, connected.client);
+    const refusal = new ProgrammerError(
+      'clock is admitted by the hook loud, which a client side is given none of'
+    );
 
-    expect(() => {
-      client.on('clock', (_request, response) => {
-        return response('noon');
+    for (const admission of [{ hook: 'loud' }, { allOf: ['session', { hook: 'loud' }] }] as const) {
+      const procedures = Object.freeze({
+        clock: commandOf({
+          admission,
+          failures: {},
+          procedure: { procedureId: 9, procedureName: 'clock', serviceId: 8, serviceRevision: 1 },
+          request: PAYLOAD_CODECS.text,
+          result: PAYLOAD_CODECS.text,
+        }),
       });
-    }).toThrow(ProgrammerError);
+      const client = createServiceClient(procedures, connected.client);
+
+      expect(() => {
+        client.on('clock', (_request, response) => {
+          return response('noon');
+        });
+      }).toThrow(refusal);
+    }
   });
 
   test('makes each requester and notification once, at its window', async () => {
@@ -315,7 +392,7 @@ test.describe('createServiceClient', () => {
       // * a window for no procedure that notifies, which a service of distinct addresses is refused for
       expect(() => {
         return createServiceClient(procedures, connected.client, {
-          windows: { gone: 1 } as never,
+          windows: { gone: 1 },
         });
       }).toThrow(new ProgrammerError(refusal));
     }
@@ -332,19 +409,17 @@ test.describe('createServiceClient', () => {
     ).toBe(2);
   });
 
-  test('makes the requester and the notification of each of two procedures of one name', async () => {
+  test('refuses a second service id, and one name at two addresses, before its windows', async () => {
     await using connected = await connectWorker();
-    const client = createServiceClient(
-      { news: at(9, 1).notifying('news'), newsToo: at(9, 2).notifying('news') },
-      connected.client,
-      { windows: { news: 3 } }
-    );
-    const { news, newsToo } = client.notifications;
 
-    expect([news.procedureId, newsToo.procedureId]).toEqual([1, 2]);
-    expect([client.request.news.procedureId, client.request.newsToo.procedureId]).toEqual([1, 2]);
-    // * a window is given by its member's key, so the one left out goes unpaced
-    expect([news.window, newsToo.window]).toEqual([3, undefined]);
+    for (const { procedures, refusal } of REFUSED_LISTS) {
+      // * a window for no procedure that notifies, which a sound list is refused for
+      for (const options of [{}, { windows: { gone: 1 } }]) {
+        expect(() => {
+          return createServiceClient(procedures, connected.client, options as never);
+        }, refusal).toThrow(new ProgrammerError(refusal));
+      }
+    }
   });
 
   test('fails a call before it goes with PAYLOAD_INVALID, when its options say so, and sends nothing', async () => {
@@ -397,6 +472,282 @@ test.describe('createServiceClient', () => {
     expect(sent).toEqual([]);
     await expect(validating.request.echo('hi')).resolves.toBe('hi');
     expect(sent).toEqual(['hi']);
+  });
+
+  test('two client sides generated from one proto share a subscription, and each hears it', async () => {
+    await using connected = await connectWorker();
+    const procedures = notifyingOf(TimestampSchema);
+    const again = timestampAgain();
+    const news = createServiceServer(procedures);
+    const heard: string[] = [];
+    const asked: bigint[] = [];
+
+    news.on('news', (request, response) => {
+      asked.push(request.payload.seconds);
+      response.registerNotification();
+
+      return response(request.payload);
+    });
+    news.offer(connected.server);
+
+    const first = createServiceClient(procedures, connected.client);
+    const second = createServiceClient(notifyingOf(again), connected.client);
+    const hearing = (name: string, schema: DescMessage) => {
+      return (value: Timestamp) => {
+        heard.push(`${name} ${value.seconds} ${isMessage(value, schema)}`);
+      };
+    };
+
+    await first.notifications.news(
+      messageOf(TimestampSchema, { seconds: 1n }),
+      hearing('first', TimestampSchema)
+    );
+    await second.notifications.news(messageOf(again, { seconds: 2n }), hearing('second', again));
+    await news.notify.news(create(TimestampSchema, { seconds: 7n }));
+    await expect
+      .poll(() => {
+        return heard;
+      })
+      .toEqual(['first 7 true', 'second 7 true']);
+    // the first to register asks for both: what the second gives goes nowhere
+    expect(asked).toEqual([1n]);
+    expect(() => {
+      createServiceClient(notifyingOf(DurationSchema), connected.client);
+    }).toThrow(new ProgrammerError('8/2 is already a notification of other payloads'));
+  });
+
+  test('callbacks of two copies are called in the order they registered', async () => {
+    await using connected = await connectWorker();
+    const news = createServiceServer(notifyingOf(TimestampSchema));
+    const heard: string[] = [];
+
+    news.on('news', (request, response) => {
+      response.registerNotification();
+
+      return response(request.payload);
+    });
+    news.offer(connected.server);
+
+    const first = createServiceClient(notifyingOf(TimestampSchema), connected.client);
+    const second = createServiceClient(notifyingOf(timestampAgain()), connected.client);
+
+    for (const [name, copy] of [
+      ['b', second],
+      ['a', first],
+      ['c', second],
+      ['d', first],
+    ] as const) {
+      await copy.notifications.news(create(TimestampSchema), () => {
+        heard.push(name);
+      });
+    }
+
+    await news.notify.news(create(TimestampSchema));
+    await expect
+      .poll(() => {
+        return heard;
+      })
+      .toEqual(['b', 'a', 'c', 'd']);
+  });
+
+  test('the first callback of a second client side, registered while a notification is read, hears that one', async () => {
+    await using connected = await connectWorker();
+    const news = createServiceServer(notifyingOf(TimestampSchema));
+    const heard: string[] = [];
+    const joining: Promise<unknown>[] = [];
+
+    news.on('news', (request, response) => {
+      response.registerNotification();
+
+      return response(request.payload);
+    });
+    news.offer(connected.server);
+
+    const first = createServiceClient(notifyingOf(TimestampSchema), connected.client);
+    const second = createServiceClient(notifyingOf(timestampAgain()), connected.client);
+    const hearing = (name: string) => {
+      return (value: Timestamp) => {
+        heard.push(`${name} ${value.seconds}`);
+      };
+    };
+
+    await first.notifications.news(create(TimestampSchema), hearing('a'));
+    // told once the notification is read, before the callbacks are called
+    connected.client.services.on('debug', (_error, { type }) => {
+      if (type === 'notification' && joining.length === 0) {
+        joining.push(second.notifications.news(create(TimestampSchema), hearing('b')));
+      }
+    });
+    await news.notify.news(create(TimestampSchema, { seconds: 1n }));
+    await expect
+      .poll(() => {
+        return joining.length;
+      })
+      .toBe(1);
+    await Promise.all(joining);
+    await news.notify.news(create(TimestampSchema, { seconds: 2n }));
+    await expect
+      .poll(() => {
+        return heard;
+      })
+      .toEqual(['a 1', 'b 1', 'a 2', 'b 2']);
+  });
+
+  test('a second copy waiting on the first to register fails as the first is cancelled, and asks anew the next time', async () => {
+    await using connected = await connectWorker();
+    const procedures = notifyingOf(TimestampSchema);
+    const again = timestampAgain();
+    const news = createServiceServer(procedures);
+    const asked: bigint[] = [];
+    const cancelled = Promise.withResolvers<void>();
+
+    // the first is not answered before it is cancelled
+    news.on('news', async (request, response) => {
+      asked.push(request.payload.seconds);
+
+      if (asked.length === 1) {
+        await cancelled.promise;
+      }
+
+      response.registerNotification();
+
+      return response(request.payload);
+    });
+    news.offer(connected.server);
+
+    const first = createServiceClient(procedures, connected.client);
+    const second = createServiceClient(notifyingOf(again), connected.client);
+    const givingUp = new AbortController();
+    const ignores = () => {};
+    const both = Promise.allSettled([
+      first.notifications.news(messageOf(TimestampSchema, { seconds: 1n }), ignores, {
+        signal: givingUp.signal,
+      }),
+      second.notifications.news(messageOf(again, { seconds: 2n }), ignores),
+    ]);
+
+    await expect
+      .poll(() => {
+        return asked;
+      })
+      .toEqual([1n]);
+
+    givingUp.abort();
+    expect(
+      (await both).map((settled) => {
+        return settled.status === 'rejected' && settled.reason instanceof CancelError;
+      })
+    ).toEqual([true, true]);
+    cancelled.resolve();
+    await second.notifications.news(messageOf(again, { seconds: 3n }), ignores);
+    expect(asked).toEqual([1n, 3n]);
+  });
+
+  test("a second client side of a later version asks and hears by the first's codec", async () => {
+    await using connected = await connectWorker();
+    const later = timestampAgain(FieldDescriptorProto_Label.OPTIONAL);
+    const news = createServiceServer(notifyingOf(later));
+    const told: unknown[] = [];
+    const judging = (name: string) => {
+      return () => {
+        told.push(`judged by the ${name}'s rules`);
+
+        return judgeRules(() => {
+          return false;
+        }, undefined);
+      };
+    };
+    const hears = (name: string) => {
+      return (value: Timestamp) => {
+        told.push([name, value.seconds, 'zone' in value, value.$unknown?.length]);
+      };
+    };
+
+    news.on('news', (request, response) => {
+      told.push(['asked', request.payload.seconds, isFieldSet(request.payload as never, zone)]);
+      response.registerNotification();
+
+      return response(request.payload);
+    });
+    news.offer(connected.server);
+
+    const zone = later.field['zone'] as DescField;
+    const options = { validates: true };
+    const first = createServiceClient(
+      notifyingOf(TimestampSchema, judging('first')),
+      connected.client,
+      options
+    );
+    const second = createServiceClient(
+      notifyingOf(later, judging('second')),
+      connected.client,
+      options
+    );
+
+    // the later registers first, a field of its version set
+    await second.notifications.news(
+      messageOf(later, { seconds: 1n, zone: 'utc' }),
+      hears('second')
+    );
+    await first.notifications.news(create(TimestampSchema), hears('first'));
+    await news.notify.news(messageOf(later, { seconds: 7n, zone: 'utc' }));
+    await expect
+      .poll(() => {
+        return told;
+      })
+      .toEqual([
+        "judged by the first's rules",
+        ['asked', 1n, false],
+        ['second', 7n, false, 1],
+        ['first', 7n, false, 1],
+      ]);
+  });
+
+  // spec 17.2.3
+  test("a notification the first's codec refuses reaches no client side, and one it reads reaches each", async () => {
+    const lax = timestampAgain(FieldDescriptorProto_Label.OPTIONAL);
+    const strict = timestampAgain(FieldDescriptorProto_Label.REQUIRED);
+
+    for (const [schemas, expected] of [
+      [[strict, lax], ['a required field unset']],
+      [
+        [lax, strict],
+        ['heard by 0', 'heard by 1'],
+      ],
+    ] as const) {
+      await using connected = await connectWorker();
+      const news = createServiceServer(notifyingOf(lax));
+      const told: string[] = [];
+
+      connected.client.router.on('error', (error) => {
+        told.push((error as FailureError).detail);
+      });
+      news.on('news', (request, response) => {
+        response.registerNotification();
+
+        return response(request.payload);
+      });
+      news.offer(connected.server);
+
+      const copies = schemas.map((schema) => {
+        return createServiceClient(notifyingOf(schema), connected.client);
+      });
+
+      for (const [at, copy] of copies.entries()) {
+        await copy.notifications.news(messageOf(strict, { zone: 'utc' }), (value) => {
+          told.push(value.seconds === 7n ? 'the last' : `heard by ${String(at)}`);
+        });
+      }
+
+      await news.notify.news(create(TimestampSchema));
+      // ! read by both: it comes after the one a side may refuse, so nothing of that one is still due
+      await news.notify.news(messageOf(lax, { seconds: 7n, zone: 'utc' }));
+      await expect
+        .poll(() => {
+          return told;
+        })
+        .toEqual([...expected, 'the last', 'the last']);
+    }
   });
 
   test('validates a subscribing request as a plain one, when its options say so', async () => {
@@ -471,7 +822,7 @@ test.describe('createServiceClient', () => {
     await using connected = await connectWorker({ clientMetricsRegistry });
     const echo = createServiceServer(ECHO_PROCEDURES);
     const validating = createServiceClient(ECHO_PROCEDURES, connected.client, { validates: true });
-    const labels = 'service="8",procedure="echo",type="request"';
+    const labels = 'rpc_method="8/echo"';
     const steps: [unknown, IDebugEvent][] = [];
 
     echo.on('echo', (request, response) => {
@@ -491,9 +842,11 @@ test.describe('createServiceClient', () => {
 
     expect(text).toContain(`bead_client_call_started_total{${labels}} 1\n`);
     expect(text).toContain(
-      `bead_client_call_handled_total{${labels},outcome="failure",code="PAYLOAD_INVALID"} 1\n`
+      `bead_client_call_handled_total{${labels},error_type="PAYLOAD_INVALID",rpc_status_code="PAYLOAD_INVALID"} 1\n`
     );
-    expect(text).toContain(`bead_client_call_duration_seconds_count{${labels}} 1\n`);
+    expect(text).toContain(
+      `rpc_client_call_duration_seconds_count{rpc_system_name="bead",${labels},error_type="PAYLOAD_INVALID",rpc_status_code="PAYLOAD_INVALID"} 1\n`
+    );
     expect((await refused).code).toBe(ProtocolCode.PAYLOAD_INVALID);
 
     // its tx step told as it was refused, naming no call, then its failure

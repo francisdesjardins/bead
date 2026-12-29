@@ -98,7 +98,7 @@ fn refuses_end_sessions_of_an_issuer_that_is_no_string_ending_nothing() {
         "()",
         "None::<String>",
         "7",
-        "bead::SessionIdentifier::Elsewhere { id: String::new() }",
+        "bead::SessionIdentifier::Id { id: String::new() }",
     ] {
         consumer.refuses(&format!("pub fn check(router: &bead::RouterServer) {{ drop(router.end_sessions_of({value})); }}"), ("E0308", "mismatched types"));
     }

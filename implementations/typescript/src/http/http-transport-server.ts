@@ -37,7 +37,7 @@ import {
   assertHosts,
   assertListeningAddress,
   assertOrigins,
-  hasVisibleFields,
+  hasTakenFields,
   isListedOrigin,
   isTakenHost,
   isTakenOrigin,
@@ -53,6 +53,7 @@ import {
   assertCount,
   boundHandshakeOf,
   boundHeadOf,
+  boundKeptOf,
   boundSessionOf,
   createSendPace,
   droppedOf,
@@ -192,6 +193,8 @@ interface IDrawn extends IDrawnConnection {
   sequence: number;
   /** The exchanges of requests, by call id, from their first 8 bytes to their answer. */
   readonly waiting: Map<number, IExchange>;
+  /** Loses each answer its clients' sockets still hold, which goes with the connection dropped. */
+  readonly writing: Set<() => void>;
   /**
    * Its gate: the envelopes read whole while its router paused it, each handed on once resumed, in
    * order, or dropped with it (spec 15.12).
@@ -368,6 +371,8 @@ export const createHTTPTransportServer = (
     headersTimeout: givenHeadersTimeout = HEADERS_TIMEOUT,
     hosts,
     inactivityTimeout: givenInactivityTimeout = INACTIVITY_TIMEOUT,
+    // * an application that bounds the head alone keeps the one time it had for both
+    keepAliveTimeout: givenKeepAliveTimeout = givenHeadersTimeout,
     maximumBodyBytes = MAXIMUM_BODY_BYTES,
     maximumConnections = MAXIMUM_CONNECTIONS,
     maximumConnectionsPerAddress = MAXIMUM_CONNECTIONS_PER_ADDRESS,
@@ -400,6 +405,7 @@ export const createHTTPTransportServer = (
   const maximumWait = assertHeldFinite('maximumWait', givenMaximumWait);
   assertCount('maximumWaitingExchanges', { value: maximumWaitingExchanges });
   const headersTimeout = assertHeldFinite('headersTimeout', givenHeadersTimeout);
+  const keepAliveTimeout = assertHeldFinite('keepAliveTimeout', givenKeepAliveTimeout);
   assertCount('minimumBodyBytesPerSecond', { value: minimumBodyBytesPerSecond });
   const bodyGracePeriod = assertHeldFinite('bodyGracePeriod', givenBodyGracePeriod);
   const pace: ISendPaceOptions = {
@@ -582,21 +588,34 @@ export const createHTTPTransportServer = (
         tell(CLOSE_EVENT, [false, connectionHandle]);
       };
 
-      // an answer's bytes, held to the pace its socket takes them at; `late` hears, naming the
-      // bound, once its socket still holds them past their deadline
+      // an answer's bytes, held to the pace its socket takes them at: past its deadline it could not be
+      // written, which drops its connection at both ends, and each other answer the connection still
+      // writes goes with it, `lost` told of its own (spec 15.7, 15.12)
       const paceAnswer = (
-        response: IHTTPResponseLike,
-        { bytes, late }: { bytes: number; late: (why: string) => void }
+        { connection, response }: { connection: IDrawn; response: IHTTPResponseLike },
+        { bytes, lost }: { bytes: number; lost?: () => void }
       ): void => {
         if (response.writableFinished) {
           return;
         }
 
+        const { writing } = connection;
+        const lose = (): void => {
+          writing.delete(lose);
+          paced.stop();
+          lost?.();
+          cut(response);
+          streamOver(response);
+        };
         const paced = createSendPace(
           {
             clock: platform,
             late: () => {
-              late(lateOf(pace));
+              for (const each of writing) {
+                each();
+              }
+
+              drop(connection, lateOf(pace));
             },
             queue: sendQueueOf(response),
             unsent: () => {
@@ -606,8 +625,13 @@ export const createHTTPTransportServer = (
           pace
         );
 
+        writing.add(lose);
         paced.hand(bytes);
+        onWritten(response, () => {
+          writing.delete(lose);
+        });
         response.on('close', () => {
+          writing.delete(lose);
           paced.stop();
         });
       };
@@ -645,16 +669,7 @@ export const createHTTPTransportServer = (
         }
 
         response.end();
-        // ! held to its pace: one past its deadline is an answer that could not be written, its
-        // exchange lost, which drops its connection at both ends (spec 15.7, 15.12)
-        paceAnswer(response, {
-          bytes: length,
-          late: (why) => {
-            cut(response);
-            streamOver(response);
-            drop(connection, why);
-          },
-        });
+        paceAnswer(listen, { bytes: length });
       };
 
       // an envelope of the server's own waits in its connection's outbox, numbered, for a listen to
@@ -815,6 +830,7 @@ export const createHTTPTransportServer = (
           outboxBytes: 0,
           sequence: 0,
           waiting: new Map(),
+          writing: new Set(),
           gate: createHold(({ hand }) => {
             hand();
           }),
@@ -1050,11 +1066,11 @@ export const createHTTPTransportServer = (
         // * over HTTP/2, a stream whose answer is written before its body ended is reset behind it
         resetOn(response, { clock: platform });
 
-        // * a field or a target past visible ASCII, or a target holding a #, before anything else:
+        // * a field or a target it does not take, a # in one among them, before anything else:
         // Node's parser answers a control character itself and hands a # on, nghttp2 in :path too,
         // and drops a padded field over HTTP/2 unless `strictFieldWhitespaceValidation` is false
         if (
-          !hasVisibleFields(request.rawHeaders) ||
+          !hasTakenFields(request.rawHeaders) ||
           !isVisibleTarget(request.url) ||
           // and a Transfer-Encoding section 15.12 refuses, which Node hands on over HTTP/1.0, or one
           // beside a Content-Length, which it hands on under `insecureHTTPParser`, and a
@@ -1084,6 +1100,8 @@ export const createHTTPTransportServer = (
           return (finish(exchange, { reason: HTTP_REFUSALS.HOST, status: 403 }), undefined);
         }
 
+        // ! octet for octet: were the target normalized here, `/b%65ad` would pass a filter in front that
+        // keeps `/bead`
         if (targetOf(request)?.path !== pathname) {
           return (finish(exchange, { reason: HTTP_REFUSALS.PATH, status: 404 }), undefined);
         }
@@ -1209,10 +1227,12 @@ export const createHTTPTransportServer = (
             // * no 100 before the transport judged a request's head (spec 15.12)
             routeExpectations(instance);
 
-            // * its head within `headersTimeout`, judged each second, its 408 the server's own; a
-            // kept-alive socket, an HTTP/2 session and a TLS handshake idle no longer than that; no
-            // time for the whole request, which a body's rate holds instead (spec 15.12)
-            boundHeadOf(instance, headersTimeout);
+            // * its head and its TLS handshake within `headersTimeout`, judged each second, a head's
+            // 408 the server's own; a kept-alive socket and an HTTP/2 session idle no longer than
+            // `keepAliveTimeout`; no time for the whole request, which a body's rate holds instead
+            // (spec 15.12)
+            boundHeadOf(instance, { headersTimeout, keepAliveTimeout });
+            boundKeptOf(instance, { headersTimeout, keepAliveTimeout, platform });
             const socketOf = boundHandshakeOf(instance, { headersTimeout, platform });
             answerBeforeClose(instance);
 
@@ -1228,7 +1248,7 @@ export const createHTTPTransportServer = (
               entry.onError(error);
             });
             entry.instance.on('session', (session) => {
-              boundSessionOf(session, { headersTimeout, platform, socketOf });
+              boundSessionOf(session, { keepAliveTimeout, platform, socketOf });
               sessions.add(session);
               session.once('close', () => {
                 sessions.delete(session);
@@ -1453,17 +1473,15 @@ export const createHTTPTransportServer = (
             }
 
             response.end(bytes);
-            // ! held to its pace: one past its deadline is an answer that could not be written,
-            // its exchange lost, which drops its connection at both ends (spec 15.7, 15.12)
-            paceAnswer(response, {
-              bytes: bytes.length,
-              late: (why) => {
-                reject(new GenericError('the exchange closed before its answer went out'));
-                cut(response);
-                streamOver(response);
-                drop(connection, why);
-              },
-            });
+            paceAnswer(
+              { connection, response },
+              {
+                bytes: bytes.length,
+                lost: () => {
+                  reject(new GenericError('the exchange closed before its answer went out'));
+                },
+              }
+            );
           });
         },
       };

@@ -6,13 +6,9 @@
 
 // dependencies
 
-import rhea, {
-  type Connection,
-  type EventContext,
-  type Receiver,
-  type Sender,
-  type Session,
-} from 'rhea';
+import rhea, { type EventContext } from 'rhea';
+import type { Connection, Receiver, Sender, Session } from './endpoints';
+import { BrokerDeniedError } from '../broker/broker-denied-error';
 import { GenericError, toCancelError } from '../transport/errors';
 import { laterTask } from '../runtime/later-task';
 
@@ -22,8 +18,23 @@ import { laterTask } from '../runtime/later-task';
 export interface IAmqpManagementRequest {
   readonly body?: unknown;
   readonly method: 'DELETE' | 'GET' | 'POST' | 'PUT';
+  /**
+   * Told what refuses it, its answer or its broker's end of its pair, as that is read: before the
+   * end of its connection behind it.
+   */
+  readonly onRefused?: ((refusal: Error) => void) | undefined;
   readonly path: string;
+  /**
+   * What an answer refuses, which fails the request; none where it takes it. Given one, its broker's
+   * end of the pair refuses it too.
+   */
+  readonly refusalOf?: ((answer: IAmqpManagementAnswer) => Error | undefined) | undefined;
   readonly signal?: AbortSignal | undefined;
+}
+
+/** What names an inbox its management is asked for, and hears its refusal as it is read. */
+interface IInboxRequest extends Pick<IAmqpManagementRequest, 'onRefused' | 'signal'> {
+  readonly queue: string;
 }
 
 /** What the management answered: its status, the answer's subject, and its body. */
@@ -131,7 +142,7 @@ export const requestOf = (
   connection: Connection,
   request: IAmqpManagementRequest
 ): Promise<IAmqpManagementAnswer> => {
-  const { body = null, method, path, signal } = request;
+  const { body = null, method, onRefused, path, refusalOf, signal } = request;
 
   requests += 1;
 
@@ -198,13 +209,28 @@ export const requestOf = (
         const error = (link ?? context.session)?.error;
 
         answerDetach(link);
-        fail(
-          new GenericError(
-            refused === what
-              ? `its broker refused the management's ${what} as it asked ${method} ${path}: ${conditionOf(error)}`
-              : `the management's ${what} ended as it asked ${method} ${path}: ${conditionOf(error)}`
-          )
-        );
+
+        if (isSettled) {
+          return;
+        }
+
+        const words =
+          refused === what
+            ? `its broker refused the management's ${what} as it asked ${method} ${path}: ${conditionOf(error)}`
+            : `the management's ${what} ended as it asked ${method} ${path}: ${conditionOf(error)}`;
+
+        if (refusalOf === undefined) {
+          fail(new GenericError(words));
+
+          return;
+        }
+
+        // ! what its broker's end refuses, told at once as its answer's is: a request its permissions
+        // refuse is answered by no status (spec 15.33)
+        const refusal = new BrokerDeniedError(words);
+
+        fail(refusal);
+        onRefused?.(refusal);
       };
     };
     // * an ATTACH that names no terminus of its own is a refusal, its DETACH to follow, whose
@@ -230,7 +256,7 @@ export const requestOf = (
         return;
       }
 
-      const session = connection.create_session();
+      const session: Session = connection.create_session();
 
       current = session;
       session.on('session_error', ended('session'));
@@ -265,7 +291,11 @@ export const requestOf = (
           return;
         }
 
-        const receiver = session.open_receiver({ ...common, autoaccept: false, credit_window: 0 });
+        const receiver: Receiver = session.open_receiver({
+          ...common,
+          autoaccept: false,
+          credit_window: 0,
+        });
 
         // ! its credit granted with its ATTACH, before its request goes: rhea writes a session's
         // transfers before its links' FLOWs, and RabbitMQ ends a session asked with none
@@ -299,7 +329,22 @@ export const requestOf = (
           isSettled = true;
           detach();
           end();
-          resolve({ body: message?.body, status: Number(message?.subject) });
+
+          const answer: IAmqpManagementAnswer = {
+            body: message?.body,
+            status: Number(message?.subject),
+          };
+          const refusal = refusalOf?.(answer);
+
+          if (refusal === undefined) {
+            resolve(answer);
+
+            return;
+          }
+
+          // ! at once: this promise's own turn comes after a CLOSE read behind the answer (spec 15.24)
+          onRefused?.(refusal);
+          reject(refusal);
         });
       });
     };
@@ -327,9 +372,9 @@ export const queuePathOf = (queue: string): string => {
  */
 export const declareInbox = async (
   connection: Connection,
-  { queue, signal }: { queue: string; signal?: AbortSignal | undefined }
+  { onRefused, queue, signal }: IInboxRequest
 ): Promise<void> => {
-  const { body, status } = await requestOf(connection, {
+  await requestOf(connection, {
     body: rhea.types.wrap_map({
       arguments: rhea.types.wrap_map({ 'x-queue-type': 'classic' }),
       auto_delete: false,
@@ -337,23 +382,25 @@ export const declareInbox = async (
       exclusive: true,
     }),
     method: 'PUT',
+    onRefused,
     path: queuePathOf(queue),
+    refusalOf: ({ body, status }) => {
+      return status === 200 || status === 201
+        ? undefined
+        : new BrokerDeniedError(
+            `its broker answered the declaration of ${queue} ${answerOf(status, body)}`
+          );
+    },
     signal,
   });
-
-  if (status !== 200 && status !== 201) {
-    throw new GenericError(
-      `its broker answered the declaration of ${queue} ${answerOf(status, body)}`
-    );
-  }
 };
 
 /** Binds `queue` to the topic exchange `exchange` by its own name; answered 204 (spec 15.33). */
 export const bindInbox = async (
   connection: Connection,
-  { exchange, queue, signal }: { exchange: string; queue: string; signal?: AbortSignal | undefined }
+  { exchange, onRefused, queue, signal }: IInboxRequest & { readonly exchange: string }
 ): Promise<void> => {
-  const { body, status } = await requestOf(connection, {
+  await requestOf(connection, {
     body: rhea.types.wrap_map({
       arguments: rhea.types.wrap_map({}),
       binding_key: queue,
@@ -361,13 +408,17 @@ export const bindInbox = async (
       source: exchange,
     }),
     method: 'POST',
+    onRefused,
     path: '/bindings',
+    refusalOf: ({ body, status }) => {
+      return status === 204
+        ? undefined
+        : new BrokerDeniedError(
+            `its broker answered the binding of ${queue} ${answerOf(status, body)}`
+          );
+    },
     signal,
   });
-
-  if (status !== 204) {
-    throw new GenericError(`its broker answered the binding of ${queue} ${answerOf(status, body)}`);
-  }
 };
 
 /** Deletes `queue`, an inbox let go; answered 200 (spec 15.34). */

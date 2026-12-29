@@ -11,7 +11,6 @@ import {
   type OutgoingHttpHeaders,
 } from 'node:http';
 import {
-  connect as connectHTTP2,
   constants as http2Constants,
   createSecureServer,
   createServer as createHTTP2Server,
@@ -30,17 +29,20 @@ import { httpPolicyOf } from '../../screening/http-policy';
 import { createMemoryTransportServer } from '../../memory/memory-transport-server';
 import { LINGER_MILLISECONDS } from '../../transport/server-bounds';
 import type { IHTTPRequestLike, IHTTPResponseLike } from '../../transport/server-types';
-import { createTestClock } from '../../transport/__tests__/fixtures';
+import { testProcess, createTestClock } from '../../transport/__tests__/fixtures';
 import type { IClock } from '../../runtime/clock';
 import { CancelError, GenericError, ProgrammerError } from '../../transport/errors';
 import { nextTask } from '../../runtime/later-task';
-import { createHTTPGateway, type IHTTPGateway } from '../http-gateway';
+import { createHTTPGateway, type IHTTPGateway, routeExpectations } from '../http-gateway';
 import type { IHttpRouteInit } from '../routes';
 import { HTTP_ROUTES, OPENAPI_DOCUMENT } from './generated/bead_http';
 import { TranscodingProcedures } from './generated/transcoding_bead';
 import { EdgesSchema, TickSchema } from './generated/transcoding_pb';
 import { NeedsSchema } from './generated/transcoding-required_pb';
 import {
+  type HTTP2TestServer,
+  answeredOn,
+  connectHTTP2,
   closedAfter,
   closingAnswerOf,
   continuedOn,
@@ -55,6 +57,7 @@ import {
   takenUntilStalled,
   expectingListenerOf,
 } from '../../http/__tests__/http-transport-server-fixtures';
+import type { TestTcpSocket } from '../../net/__tests__/loopbacks-fixtures';
 import { drawnNonEphemeral, holdIPv6Listen, isFreeOn } from '../../net/__tests__/addresses';
 import { createFakeHTTPServer } from '../../http/__tests__/fake-http-server';
 import { NO_HOST_FORMS } from '../../screening/__tests__/no-host-forms';
@@ -296,7 +299,7 @@ const exchanged = (
 };
 
 /** Reads `socket` until what came holds `end`, and gives what came; fails as it closes before. */
-const readUntil = (socket: Socket, end: string): Promise<string> => {
+const readUntil = (socket: TestTcpSocket, end: string): Promise<string> => {
   const chunks: Buffer[] = [];
 
   return new Promise((resolve, reject) => {
@@ -1573,7 +1576,7 @@ test('ends an exchange whose host throws as its head is written, reported, and a
     unhandled.push(reason);
   };
 
-  process.on('unhandledRejection', onUnhandled);
+  testProcess.on('unhandledRejection', onUnhandled);
 
   try {
     // its host fails a refusal's head once, its 500 then answered, or each time, its response then
@@ -1673,7 +1676,7 @@ test('ends an exchange whose host throws as its head is written, reported, and a
 
     expect(unhandled).toEqual([]);
   } finally {
-    process.off('unhandledRejection', onUnhandled);
+    testProcess.off('unhandledRejection', onUnhandled);
   }
 });
 
@@ -2909,22 +2912,11 @@ test('answers every request pipelined behind a call in its turn once its timeout
     `POST /api/Transcoding/hang HTTP/1.1\r\nhost: ${own}\r\ncontent-type: application/json\r\n` +
       `content-length: 2\r\n\r\n{}${book.repeat(PIPELINED)}`
   );
-  await expect
-    .poll(
-      () => {
-        return statusesOf(read.text).length;
-      },
-      { timeout: 8_000 }
-    )
-    .toBe(PIPELINED + 1);
+  expect(await answeredOn(read, PIPELINED + 1)).toHaveLength(PIPELINED + 1);
 
   // the socket kept: one more answered on it
   socket.write(book);
-  await expect
-    .poll(() => {
-      return statusesOf(read.text).length;
-    })
-    .toBe(PIPELINED + 2);
+  expect(await answeredOn(read, PIPELINED + 2)).toHaveLength(PIPELINED + 2);
 
   expect(statusesOf(read.text)).toEqual([
     '504',
@@ -3007,14 +2999,7 @@ test("answers every request pipelined behind a call on a mounted gateway in its 
       `POST /api/Transcoding/hang HTTP/1.1\r\nhost: ${own}\r\ncontent-type: application/json\r\n` +
         `content-length: 2\r\n\r\n{}${pair.repeat(PIPELINED / 2)}`
     );
-    await expect
-      .poll(
-        () => {
-          return statusesOf(read.text).length;
-        },
-        { timeout: 8_000 }
-      )
-      .toBe(PIPELINED + 1);
+    expect(await answeredOn(read, PIPELINED + 1)).toHaveLength(PIPELINED + 1);
 
     expect(statusesOf(read.text)).toEqual([
       '504',
@@ -3228,7 +3213,7 @@ test('answers a request that carries close with its own answer, and reads nothin
   }
 });
 
-test('resets over HTTP/2 the stream of a request whose target or a field holds an octet past visible ASCII, PROTOCOL_ERROR, nothing written', async () => {
+test('resets over HTTP/2 the stream of a request whose target or a field it reads holds an octet past visible ASCII, PROTOCOL_ERROR, nothing written', async () => {
   await using fixture = await startTranscoding();
   await using gateway = createHTTPGateway({
     createServer: (listener) => {
@@ -3270,7 +3255,7 @@ test('resets over HTTP/2 the stream of a request whose target or a field holds a
   try {
     // ! nghttp2 resets a control character in :path before the gateway reads the request; é, the one
     // octet of its Latin-1 code, a NUL percent-encoded in its path, a path no route matches among
-    // them, and a field past ASCII the gateway resets, before its path is matched
+    // them, and a field it reads past ASCII the gateway resets, before its path is matched
     expect(
       await Promise.all(
         [
@@ -3278,7 +3263,7 @@ test('resets over HTTP/2 the stream of a request whose target or a field holds a
           { ':path': '/v1/books/é' },
           { ':path': '/v1/books/a%00b' },
           { ':path': '/nowhere%00' },
-          { ':path': '/v1/books/2', 'x-other': 'café' },
+          { ':path': '/v1/books/2', accept: 'café' },
         ].map(answerOf)
       )
     ).toEqual(
@@ -3286,6 +3271,11 @@ test('resets over HTTP/2 the stream of a request whose target or a field holds a
         return http2Constants.NGHTTP2_PROTOCOL_ERROR;
       })
     );
+    // a field it does not read holds opaque data
+    expect(await answerOf({ ':path': '/v1/books/2', cookie: 'city=Montréal' })).toEqual([
+      200,
+      '{"name":"2","title":"A tale"}',
+    ]);
     // what its target percent-encodes is no octet of it
     expect(await answerOf({ ':path': '/v1/books/a%01b' })).toEqual([
       200,
@@ -3567,6 +3557,81 @@ test('closes a kept-alive socket idle past headers timeout at its own listener w
 
     expectIdleEnd(await closedAfter(socket));
     expect(read.text).toBe(answer);
+  } finally {
+    socket.destroy();
+  }
+});
+
+// spec 15.12
+test('holds a kept-alive socket at its own listener to keep-alive timeout, and one silent from its open to headers timeout', async () => {
+  await using fixture = await startTranscoding({
+    createServer: (listener) => {
+      return createNodeServer(listener);
+    },
+    headersTimeout: 10_000,
+    keepAliveTimeout: 1_000,
+  });
+  const kept = await rawSocketOn(fixture.port);
+  const silent = await rawSocketOn(fixture.port);
+
+  try {
+    const staying = closedAfter(silent.socket, 4_500);
+
+    kept.socket.write(
+      `GET /v1/books/2 HTTP/1.1\r\nhost: 127.0.0.1:${String(fixture.port)}\r\n\r\n`
+    );
+    await expect
+      .poll(() => {
+        return kept.read.text.endsWith('"title":"A tale"}');
+      })
+      .toBe(true);
+    const answer = kept.read.text;
+
+    expectIdleEnd(await closedAfter(kept.socket));
+    expect(kept.read.text).toBe(answer);
+    expect(await staying).toBeUndefined();
+  } finally {
+    kept.socket.destroy();
+    silent.socket.destroy();
+  }
+});
+
+// spec 15.12
+test('gives a head begun behind the answer to a call with a body its headers timeout at its own listener', async () => {
+  await using fixture = await startTranscoding({
+    createServer: (listener) => {
+      return createNodeServer(listener);
+    },
+    headersTimeout: 8_000,
+    keepAliveTimeout: 1_000,
+    timeout: 1_000,
+  });
+  const own = `127.0.0.1:${String(fixture.port)}`;
+  const { read, socket } = await rawSocketOn(fixture.port);
+
+  try {
+    socket.write(
+      `POST /api/Transcoding/hang HTTP/1.1\r\nhost: ${own}\r\ncontent-type: application/json\r\n` +
+        'content-length: 2\r\n\r\n{}'
+    );
+    await expect
+      .poll(() => {
+        return fixture.counts.hanging;
+      })
+      .toBe(1);
+    socket.write('GET /v1/books/2 HTTP');
+    await expect
+      .poll(() => {
+        return statusesOf(read.text);
+      })
+      .toEqual(['504']);
+    const answered = performance.now();
+
+    await closedAfter(socket, 12_000);
+    expect(statusesOf(read.text)).toEqual(['504', '408']);
+    // past its keep-alive timeout, 15.12's 2 seconds, a platform's check and a second more, where Node
+    // counts its headers timeout from the head's first byte, before that answer
+    expect(performance.now() - answered).toBeGreaterThan(5_000);
   } finally {
     socket.destroy();
   }
@@ -5109,6 +5174,76 @@ test("resets over HTTP/2 the response left unread past its deadline, and keeps o
   ]);
 });
 
+// spec 15.12; RFC 9113 §8.1.1
+test('sends no 100 over HTTP/2 to a request whose content-length is 0, answers it once its stream ends, and makes no call for one whose octets come', async () => {
+  test.setTimeout(20_000);
+  await using fixture = await startTranscoding({
+    bodyGracePeriod: 5_000,
+    createServer: (listener) => {
+      return createHTTP2Server((request, response) => {
+        listener(request, response);
+      });
+    },
+  });
+  let connections = 0;
+  fixture.memory.on('connection', () => {
+    connections += 1;
+  });
+
+  for (const body of [Buffer.alloc(0), Buffer.from('hello')]) {
+    await using raw = await rawSessionOverHTTP2(fixture.port, { cleartext: true });
+    raw.request(1, {
+      fields: [
+        ['content-type', 'application/octet-stream'],
+        ['content-length', '0'],
+        ['expect', '100-continue'],
+      ],
+      isOpen: true,
+      path: '/api/Transcoding/raw',
+    });
+
+    if (body.length === 0) {
+      await sleep(1_500);
+      expect(raw.frames).toEqual([]);
+      expect(connections).toBe(0);
+    }
+
+    raw.data(1, { body });
+
+    if (body.length === 0) {
+      await raw.until((frames) => {
+        return streamEndOf(frames, 1).isWhole;
+      }, 10_000);
+      expect(
+        raw.frames.flatMap(({ status }) => {
+          return status === undefined ? [] : [status];
+        })
+      ).toEqual([200]);
+    } else {
+      // Node 26 ends the session, Node 24 the stream alone (RFC 9113 §8.1.1)
+      const refused = () => {
+        return raw.frames.flatMap(({ type, code }) => {
+          return type === 'GOAWAY' || type === 'RST_STREAM' ? [`${type} ${String(code)}`] : [];
+        });
+      };
+
+      await expect.poll(refused, { timeout: 5_000 }).toHaveLength(1);
+      await sleep(1_500);
+      expect([
+        [`GOAWAY ${String(http2Constants.NGHTTP2_INTERNAL_ERROR)}`],
+        [`RST_STREAM ${String(http2Constants.NGHTTP2_PROTOCOL_ERROR)}`],
+      ]).toContainEqual(refused());
+      expect(
+        raw.frames.filter(({ type }) => {
+          return type === 'HEADERS';
+        })
+      ).toEqual([]);
+    }
+
+    expect(connections).toBe(1);
+  }
+});
+
 // spec 15.12; transcoding 10.2; RFC 9113 §6.9.1, §9.1
 test('ends an HTTP/2 session at its own listener whose client never gives its window back within 2 seconds of headers timeout past a response it read whole', async () => {
   // ! the response fills its session's window, 65,535 octets, which its client never gives back
@@ -5137,9 +5272,9 @@ test("ends an HTTP/2 session at its own listener whose socket takes nothing more
     createServer: (listener) => {
       const server = createSecureServer(TLS_FIXTURE, (request, response) => {
         listener(request, response);
-      });
+      }) as HTTP2TestServer;
 
-      server.on('connection', (socket: Socket) => {
+      server.on('connection', (socket) => {
         sockets.add(socket);
         socket.once('close', () => {
           sockets.delete(socket);
@@ -5619,7 +5754,7 @@ test('stops a stream when its response write throws', async () => {
     unhandled.push(reason);
   };
 
-  process.on('unhandledRejection', onUnhandled);
+  testProcess.on('unhandledRejection', onUnhandled);
 
   try {
     await using fixture = await startTranscoding({
@@ -5687,7 +5822,7 @@ test('stops a stream when its response write throws', async () => {
       socket.destroy();
     }
   } finally {
-    process.off('unhandledRejection', onUnhandled);
+    testProcess.off('unhandledRejection', onUnhandled);
   }
 });
 
@@ -6348,6 +6483,47 @@ test('ends at its stop each exchange under way on its own listener and half a he
   }
 });
 
+// spec 15.7; transcoding 10.2
+test('ends at its stop an HTTP/1.1 connection whose client reads nothing of its answer', async () => {
+  const answered = Promise.withResolvers<void>();
+  await using fixture = await startTranscoding({
+    createServer: (listener) => {
+      return createNodeServer((request, response) => {
+        listener(request, response);
+        answered.resolve();
+      });
+    },
+    // * at its default pace it has hours to be taken
+    document: ' '.repeat(16 * 1_048_576),
+  });
+  const stalled = connect(fixture.port, '127.0.0.1');
+  let isClosed = false;
+
+  // ! paused before it connects: what comes waits in its socket
+  stalled.pause();
+  stalled.on('error', () => {});
+  stalled.on('close', () => {
+    isClosed = true;
+  });
+
+  try {
+    stalled.write(`GET /openapi.json HTTP/1.1\r\nhost: 127.0.0.1:${String(fixture.port)}\r\n\r\n`);
+    await answered.promise;
+    await sleep(300);
+    expect(isClosed, 'its connection kept until the stop').toBe(false);
+    await fixture.gateway.stop();
+    // * reading would free the socket: a write fails once its server let it go. ! An empty line alone,
+    // which its server skips before a request (RFC 9112 §2.2): it closes the socket of any other octet
+    await until(() => {
+      stalled.write('\r\n');
+
+      return isClosed;
+    }, 4_000);
+  } finally {
+    stalled.destroy();
+  }
+});
+
 test('refuses a second start while its first binds, a gateway listens once', async () => {
   const { bound, gateway, memory, servers } = heldGatewayOf();
   const starting = gateway.start({ address: '127.0.0.1' });
@@ -6760,6 +6936,118 @@ test("hands a request that expects 100 to the listener the application's createS
 
   expect(statuses).toEqual([['200'], ['100', '200'], ['100', '200'], ['417']]);
   expect(seen, 'the requests its listener saw').toBe(4);
+});
+
+// spec 15.12; transcoding 10.1
+test("mounted on a server routeExpectations took, judges Expect as on its own server: no 100 before a refusal from its head, and its 417 after HTTP's own refusals", async () => {
+  test.setTimeout(30_000);
+  await using fixture = await startTranscoding();
+  await using mounted = createHTTPGateway({ routes: HTTP_ROUTES, transport: fixture.memory });
+
+  for (const routeBeforeListen of [true, false]) {
+    const application = createNodeServer((request, response) => {
+      mounted.listener(request, response);
+    });
+    if (routeBeforeListen) {
+      routeExpectations(application);
+    }
+
+    await new Promise<void>((resolve) => {
+      application.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      routeExpectations(application);
+      routeExpectations(application);
+      const address = application.address();
+
+      if (address === null || typeof address === 'string') {
+        throw new Error('the application listens on the loopback');
+      }
+
+      const { port } = address;
+      const head = echoHeadOf(port, { expects: ['100-continue'], isClosing: true });
+      const read = await continuedOn(port, { body: '{x', head });
+      const refusal = await closedTextOn(
+        port,
+        head.replace('content-type: application/json', 'content-type: text/plain')
+      );
+
+      expect(statusesOf(read)).toEqual(['100', '400']);
+      expect(statusesOf(refusal)).toEqual(['415']);
+
+      for (const [options, status] of [
+        [{ authority: 'a@b', expects: ['foo'] }, '400'],
+        [{ expects: ['foo'] }, '417'],
+        [{ expects: [','] }, '200'],
+      ] as const) {
+        const octets = echoHeadOf(port, { ...options, isClosing: true });
+        expect(statusesOf(await closedTextOn(port, octets + '{}'))).toEqual([status]);
+      }
+    } finally {
+      application.closeAllConnections();
+      await new Promise<void>((resolve) => {
+        application.close(() => {
+          resolve();
+        });
+      });
+    }
+  }
+});
+
+// spec 15.12; Node's parser hands on each octet, whoever made the server
+test("mounted on an application's server, takes an octet past ASCII in a field or a trailer it does not read, and answers 400 unmarked one in a field it reads", async () => {
+  await using fixture = await startTranscoding();
+  await using mounted = createHTTPGateway({ routes: HTTP_ROUTES, transport: fixture.memory });
+  const application = createNodeServer((request, response) => {
+    mounted.listener(request, response);
+  });
+
+  await new Promise<void>((resolve) => {
+    application.listen(0, '127.0.0.1', resolve);
+  });
+
+  try {
+    const address = application.address();
+    const port = typeof address === 'object' && address !== null ? address.port : 0;
+    // each character is one octet: é is the lone 0xE9, and é in UTF-8 its two
+    const answerOf = async (
+      field: string,
+      framed = 'content-length: 2\r\n\r\n{}'
+    ): Promise<string> => {
+      const text = await closedTextOn(
+        port,
+        [
+          'POST /api/Transcoding/echo HTTP/1.1',
+          `host: 127.0.0.1:${String(port)}`,
+          'content-type: application/json',
+          'connection: close',
+          field,
+          framed,
+        ].join('\r\n')
+      );
+
+      return `${text.slice(9, 12)}${/^bead-refusal:/imu.test(text) ? ' marked' : ''}`;
+    };
+    const trailed = (trailer: string): Promise<string> => {
+      return answerOf('transfer-encoding: chunked', `\r\n2\r\n{}\r\n0\r\n${trailer}\r\n\r\n`);
+    };
+
+    expect(await answerOf('cookie: city=Montr\u00e9al')).toBe('200');
+    expect(await answerOf('cookie: city=\u00c3\u0089vry')).toBe('200');
+    expect(await answerOf('x-other: a\u009bb')).toBe('200');
+    expect(await answerOf('accept: \u00e9')).toBe('400');
+    expect(await answerOf('connection: \u00c3\u00a9')).toBe('400');
+    expect(await trailed('x-other: \u00e9')).toBe('200');
+    expect(await trailed('connection: \u00e9')).toBe('200');
+    expect(await trailed('connection: a\u0000b')).toBe('400');
+  } finally {
+    application.closeAllConnections();
+    await new Promise<void>((resolve) => {
+      application.close(() => {
+        resolve();
+      });
+    });
+  }
 });
 
 // spec 15.12; transcoding 10.1

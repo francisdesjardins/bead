@@ -1,3 +1,5 @@
+import { authenticationOf } from '../../envelope/authenticate';
+import { lineOf } from './core-fixtures';
 import { createHmac } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
@@ -21,6 +23,8 @@ import type { ITransportMessage } from '../../transport/types';
 import { bytesOf, readEnvelope } from '../../envelope/envelope';
 import { headerBytesOf } from '../../envelope/header';
 import { createPayloadPlacement } from '../payload-placement';
+import { requestOf as describeRequest } from '../../service/descriptors';
+import { createServiceServer } from '../../service/server';
 import { connectionSessionOf } from '../../credentials/call-session';
 import { toSessionToken } from '../../envelope/identifiers';
 import { createServiceManager, filterDebug } from '../../service/service-manager';
@@ -3357,13 +3361,295 @@ test.describe('createRouterServer, credentials', () => {
     ]);
   });
 
+  test("ends an authentication's subscriptions at a sooner end whose timer its clock refuses (spec 13.13.3)", async () => {
+    const clock = createTestClock(NOW);
+    const schedule = clock.setTimeout;
+    const sooner = 60_000;
+    clock.setTimeout = (callback, delay) => {
+      if (delay === sooner) {
+        throw new Error('the clock refuses the sooner end');
+      }
+
+      return schedule(callback, delay);
+    };
+    const { deliver, sent, transport } = createScriptedTransport({ clock });
+    const authenticate = { ...echo, procedureId: 1, procedureName: 'authenticate', serviceId: 0 };
+    using router = createRouterServer(transport, {
+      clock,
+      credentials: {
+        audiences: [AUDIENCE],
+        verifyAccessToken: (token) => {
+          return Promise.resolve({
+            aud: AUDIENCE,
+            exp: NOW / 1_000 + (token === 'initial' ? 600 : sooner / 1_000),
+            iss: ISSUER,
+            sub: 'ada',
+          });
+        },
+      },
+    });
+    const newsResolver = createServiceManager(router).getNotificationResolver(news, {
+      serializer: answering,
+    })((_request, response) => {
+      return response('ok');
+    });
+
+    deliver(first, requestOf(1, { payload: authenticationOf('initial'), procedure: authenticate }));
+    await expect
+      .poll(() => {
+        return answersOf(sent).at(-1)?.slice(0, 3);
+      })
+      .toEqual([first, 'result', 1]);
+    deliver(first, subscribingOf(3));
+    await expect
+      .poll(() => {
+        return answersOf(sent).at(-1);
+      })
+      .toEqual([first, 'result', 3, 'ok']);
+
+    deliver(first, requestOf(5, { payload: authenticationOf('shorter'), procedure: authenticate }));
+    await expect
+      .poll(() => {
+        return answersOf(sent).filter((answer) => {
+          return answer[1] === 'failure';
+        });
+      })
+      .toEqual([[first, 'failure', 3, ProtocolCode.SESSION_REQUIRED]]);
+    expect(router.gauges().counts['authenticatedSessions']).toBe(0);
+    const answered = sent.length;
+    await newsResolver.notify('later');
+    expect(sent).toHaveLength(answered);
+  });
+
+  test("counts the sessions its connections authenticated, apart from those a call's own credential opened", async () => {
+    const clock = createTestClock(NOW);
+    const { carry, deliver, sent, transport } = createScriptedTransport({ clock });
+    const authenticate = { ...echo, procedureId: 1, procedureName: 'authenticate', serviceId: 0 };
+    using router = createRouterServer(transport, {
+      clock,
+      credentials: {
+        audiences: [AUDIENCE],
+        verify: (carried) => {
+          return Promise.resolve({ data: { sub: carried }, end: NOW + 300_000, id: carried });
+        },
+        verifyAccessToken: (token) => {
+          return Promise.resolve({
+            aud: AUDIENCE,
+            exp: NOW / 1_000 + 600,
+            iss: ISSUER,
+            ...(token === 'sid' ? { sid: 'one' } : {}),
+            sub: 'ada',
+          });
+        },
+      },
+    });
+    const notification = createServiceManager(router).getNotificationResolver(news, {
+      serializer: answering,
+    })((_request, response) => {
+      return response('ok');
+    });
+    deliver(first, requestOf(1, { payload: authenticationOf('sid'), procedure: authenticate }));
+    deliver(second, requestOf(1, { payload: authenticationOf('sub'), procedure: authenticate }));
+    await expect
+      .poll(() => {
+        return router.gauges().counts['authenticatedSessions'];
+      })
+      .toBe(2);
+    deliver(first, subscribingOf(3));
+    carry(first, { credential: 'ada', envelope: subscribingOf(5, { credential: ELSEWHERE }) });
+    await expect
+      .poll(() => {
+        return answersOf(sent).filter((answer) => {
+          return answer[3] === 'ok';
+        });
+      })
+      .toEqual([
+        [first, 'result', 3, 'ok'],
+        [first, 'result', 5, 'ok'],
+      ]);
+    expect(router.gauges().counts).toMatchObject({
+      authenticatedSessions: 2,
+      credentialSessions: 1,
+      timedCredentialSessions: 1,
+    });
+
+    await router.endSession({ issuer: ISSUER, sub: 'ada' });
+    expect(router.gauges().counts).toMatchObject({
+      authenticatedSessions: 0,
+      credentialSessions: 1,
+      timedCredentialSessions: 1,
+    });
+    expect(answersOf(sent)).toContainEqual([first, 'failure', 3, ProtocolCode.SESSION_REQUIRED]);
+    await notification.notify('still subscribed');
+    expect(answersOf(sent).at(-1)).toEqual([
+      first,
+      EnvelopeKind.NOTIFICATION,
+      5,
+      'still subscribed',
+    ]);
+    await router.endSession({ id: 'ada' });
+    expect(answersOf(sent).at(-1)).toEqual([first, 'failure', 5, ProtocolCode.SESSION_REQUIRED]);
+    expect(router.gauges().counts).toMatchObject({
+      authenticatedSessions: 0,
+      credentialSessions: 0,
+      timedCredentialSessions: 0,
+    });
+  });
+
+  test("keeps an application's own session to the later end, whatever identifier it gives (spec 13.10)", async () => {
+    for (const identifier of [{ id: 'ada' }, { issuer: ISSUER, sub: 'ada' }]) {
+      const clock = createTestClock(NOW);
+      const { deliver, sent, transport } = createScriptedTransport({ clock });
+      using router = createRouterServer(transport, {
+        clock,
+        sessionOf: ({ header }) => {
+          return { data: undefined, end: NOW + (header.callId === 3 ? 10_000 : 5_000), identifier };
+        },
+      });
+      const services = createServiceManager(router);
+      const other = { ...news, procedureId: 7, procedureName: 'other' };
+      for (const [callId, procedure] of [
+        [1, news],
+        [3, other],
+      ] as const) {
+        services.getNotificationResolver(procedure, { serializer: answering })(
+          (_request, response) => {
+            return response('registered');
+          }
+        );
+        deliver(first, subscribingOf(callId, { procedure }));
+        await expect
+          .poll(() => {
+            return answersOf(sent).at(-1);
+          })
+          .toEqual([first, 'result', callId, 'registered']);
+      }
+
+      await clock.tickAsync(9_999);
+      expect(sent).toHaveLength(2);
+      await clock.tickAsync(1);
+      expect(answersOf(sent).slice(2)).toEqual(
+        expect.arrayContaining([
+          [first, 'failure', 1, ProtocolCode.SESSION_REQUIRED],
+          [first, 'failure', 3, ProtocolCode.SESSION_REQUIRED],
+        ])
+      );
+      await clock.tickAsync(4_000);
+      expect(sent).toHaveLength(4);
+    }
+  });
+
+  test('gives a Bearer credential to verifyAccessToken and any other to verify, and no payload to verify (spec 13.11)', async () => {
+    for (const hasAccessVerifier of [true, false]) {
+      const clock = createTestClock(NOW);
+      const { carry, deliver, sent, transport } = createScriptedTransport({ clock });
+      const checked: string[] = [];
+      const authenticate = { ...echo, procedureId: 1, procedureName: 'authenticate', serviceId: 0 };
+      using router = createRouterServer(transport, {
+        clock,
+        credentials: {
+          audiences: [AUDIENCE],
+          verify: (carried) => {
+            checked.push('elsewhere ' + carried);
+
+            return Promise.resolve({ id: 'ada' });
+          },
+          verifyAccessToken: hasAccessVerifier
+            ? (token) => {
+                checked.push('access ' + token);
+
+                return Promise.resolve({
+                  aud: AUDIENCE,
+                  exp: NOW / 1_000 + 600,
+                  iss: ISSUER,
+                  sub: 'ada',
+                });
+              }
+            : undefined,
+        },
+      });
+      createServiceManager(router).getRequestResolver(echo, { serializer: answering })(
+        (request, response) => {
+          return response(request.payload);
+        }
+      );
+
+      for (const [callId, credential] of [
+        [1, 'bEaReR here'],
+        [3, 'Interop other'],
+      ] as const) {
+        carry(first, {
+          credential,
+          envelope: requestOf(callId, { credential: ELSEWHERE, payload: text.encode('body') }),
+        });
+        await expect
+          .poll(() => {
+            return answersOf(sent).at(-1);
+          })
+          .toEqual([first, 'result', callId, 'body']);
+      }
+      if (!hasAccessVerifier) {
+        deliver(
+          first,
+          requestOf(5, { payload: authenticationOf('in-body'), procedure: authenticate })
+        );
+        await expect
+          .poll(() => {
+            return answersOf(sent).at(-1);
+          })
+          .toEqual([first, 'failure', 5, ProtocolCode.SERVICE_UNKNOWN]);
+      }
+      expect(checked).toEqual([
+        hasAccessVerifier ? 'access here' : 'elsewhere bEaReR here',
+        'elsewhere Interop other',
+      ]);
+    }
+  });
+
+  test('answers ACCESS_DENIED where a resolver gives SESSION_REQUIRED to a call that presented a credential (spec 9.2)', async () => {
+    const { deliver, sent, transport } = createScriptedTransport();
+    using router = createRouterServer(transport, {
+      sessionOf: () => {
+        return { data: 'leg A' };
+      },
+    });
+    const raw = { ...echo, procedureId: 6, procedureName: 'raw' };
+    const refusal = { ...SERVER_FAILURES.sessionRequired, detail: 'sign in first' };
+    createServiceManager(router).getRequestResolver(echo, { serializer: answering })(
+      (_request, response) => {
+        return response(null, refusal);
+      }
+    );
+    router.registerResolver(
+      Object.assign((request: IRequestResolverProps<Handle>) => {
+        return router.respond({ failure: refusal }, request);
+      }, raw)
+    );
+
+    for (const [callId, code, procedure, credential] of [
+      [1, ProtocolCode.SESSION_REQUIRED, echo, undefined],
+      [3, ProtocolCode.ACCESS_DENIED, echo, OPAQUE],
+      [5, ProtocolCode.ACCESS_DENIED, raw, OPAQUE],
+    ] as const) {
+      deliver(
+        first,
+        requestOf(callId, { ...(credential === undefined ? {} : { credential }), procedure })
+      );
+      await expect
+        .poll(() => {
+          return failuresOf(sent).at(-1);
+        })
+        .toEqual([callId, code, 'sign in first']);
+    }
+  });
+
   test("answers an admission's SESSION_REQUIRED to a call that presented a credential ACCESS_DENIED, and to one that presented none SESSION_REQUIRED", async () => {
     const clock = createTestClock(NOW);
     const { carry, deliver, sent, transport } = createScriptedTransport({ clock });
     using router = createRouterServer(transport, {
       clock,
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keys: [KEY],
         verify: () => {
           return Promise.resolve({ id: 'ada' });
@@ -3727,7 +4013,7 @@ test.describe('createRouterServer, credentials', () => {
     for (const credentials of [{ keys: [key] }, { keySet }]) {
       expect(() => {
         return createRouterServer(transport, {
-          credentials: { ...credentials, audience: 'https://bead.example' },
+          credentials: { ...credentials, audiences: ['https://bead.example'] },
           limits,
         });
       }).toThrow(/limits do not hold together/);
@@ -3736,7 +4022,7 @@ test.describe('createRouterServer, credentials', () => {
     expect(() => {
       return createRouterServer(transport, {
         credentials: {
-          audience: 'https://bead.example',
+          audiences: ['https://bead.example'],
           keys: [{ ...key, jwk: { k: 'A'.repeat(42), kty: 'oct' } }],
         },
       });
@@ -3779,7 +4065,7 @@ test.describe('createRouterServer, credentials', () => {
 
     expect(() => {
       return createRouterServer(transport, {
-        credentials: { audience: 'https://bead.example', keySet: { ask, issuers: [] } },
+        credentials: { audiences: ['https://bead.example'], keySet: { ask, issuers: [] } },
       });
     }).toThrow(ProgrammerError);
 
@@ -3878,7 +4164,7 @@ test.describe('createRouterServer, credentials', () => {
         session: {
           data: { name: 'ada' },
           end,
-          identifier: { id: 'ada', scheme: CredentialScheme.ELSEWHERE },
+          identifier: { id: 'ada' },
         },
       },
     ]);
@@ -3939,9 +4225,9 @@ test.describe('createRouterServer, credentials', () => {
       },
     });
     await notification.notify('to all');
-    await router.endSession({ id: 'bob', scheme: CredentialScheme.ELSEWHERE });
+    await router.endSession({ id: 'bob' });
     // none keeps it now: it ends nothing
-    await router.endSession({ id: 'bob', scheme: CredentialScheme.ELSEWHERE });
+    await router.endSession({ id: 'bob' });
 
     expect(answersOf(sent)).toEqual([
       [first, EnvelopeKind.NOTIFICATION, 3, 'to ada'],
@@ -3956,7 +4242,7 @@ test.describe('createRouterServer, credentials', () => {
       })
     ).toEqual([
       [1, undefined],
-      [3, { id: 'ada', scheme: CredentialScheme.ELSEWHERE }],
+      [3, { id: 'ada' }],
     ]);
   });
 
@@ -3967,7 +4253,7 @@ test.describe('createRouterServer, credentials', () => {
     const credential = { scheme: CredentialScheme.JWT, token: jwtOf(NOW / 1_000 + 60) } as const;
     using server = createRouterServer(pipe.server, {
       clock,
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     using client = createRouterClient(pipe.client, { clock, credential });
     const serverServices = createServiceManager(server);
@@ -4091,7 +4377,7 @@ test.describe('createRouterServer, credentials', () => {
     const { deliver, sent, transport } = createScriptedTransport({ clock });
     using router = createRouterServer(transport, {
       clock,
-      credentials: { audience: AUDIENCE, keySet },
+      credentials: { audiences: [AUDIENCE], keySet },
     });
     const errors = recordErrors(router);
     const presenting = {
@@ -4137,7 +4423,7 @@ test.describe('createRouterServer, credentials', () => {
     const { deliver, sent, transport } = createScriptedTransport({ clock });
     const router = createRouterServer(transport, {
       clock,
-      credentials: { audience: AUDIENCE, keySet },
+      credentials: { audiences: [AUDIENCE], keySet },
     });
     const errors = recordErrors(router);
     // a router left live, given the same call: once it answered, the disposed one had its key and
@@ -4146,7 +4432,7 @@ test.describe('createRouterServer, credentials', () => {
     const live = createScriptedTransport({ clock: liveClock });
     using liveRouter = createRouterServer(live.transport, {
       clock: liveClock,
-      credentials: { audience: AUDIENCE, keySet },
+      credentials: { audiences: [AUDIENCE], keySet },
     });
     const request = requestOf(1, {
       credential: {
@@ -4196,7 +4482,7 @@ test.describe('createRouterServer, credentials', () => {
     const credential = { scheme: CredentialScheme.JWT, token: jwtOf(NOW / 1_000 + 3_600) } as const;
     using server = createRouterServer(pipe.server, {
       clock,
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     using client = createRouterClient(pipe.client, { clock, credential });
     const errors = recordErrors(server);
@@ -4258,7 +4544,7 @@ test.describe('createRouterServer, credentials', () => {
     } as const;
     using server = createRouterServer(pipe.server, {
       clock,
-      credentials: { audience: AUDIENCE, keySet: { ...keySet, maximumWaitingCalls: 1 } },
+      credentials: { audiences: [AUDIENCE], keySet: { ...keySet, maximumWaitingCalls: 1 } },
     });
     using client = createRouterClient(pipe.client, { clock, credential });
     const errors = recordErrors(server);
@@ -4339,7 +4625,7 @@ test.describe('createRouterServer, credentials', () => {
     using router = createRouterServer(transport, {
       clock,
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keys: [KEY, { ...KEY, issuer: otherIssuer }],
         verify: (carried) => {
           return Promise.resolve({ data: carried, id: carried });
@@ -4408,8 +4694,8 @@ test.describe('createRouterServer, credentials', () => {
           return Number(a) - Number(b);
         })
     ).toEqual([
-      [first, 5, { issuer: otherIssuer, scheme: CredentialScheme.JWT, sub: 'grace' }],
-      [first, 7, { id: ISSUER, scheme: CredentialScheme.ELSEWHERE }],
+      [first, 5, { issuer: otherIssuer, sub: 'grace' }],
+      [first, 7, { id: ISSUER }],
     ]);
 
     // ending refuses no credential: one that still holds opens its session anew
@@ -4440,7 +4726,7 @@ test.describe('createRouterServer, credentials', () => {
     const { deliver, sent, transport } = createScriptedTransport({ clock });
     using router = createRouterServer(transport, {
       clock,
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     const errors = recordErrors(router);
     const subscribing = subscribingOf(1);
@@ -4479,8 +4765,8 @@ test.describe('createRouterServer, credentials', () => {
 test.describe('createRouterServer, the session a filter reads', () => {
   const MINUTE = 60_000;
   const ELSEWHERE = Object.freeze({ scheme: CredentialScheme.ELSEWHERE });
-  const GRACE = Object.freeze({ issuer: ISSUER, scheme: CredentialScheme.JWT, sub: 'grace' });
-  const ADA = Object.freeze({ id: 'ada', scheme: CredentialScheme.ELSEWHERE });
+  const GRACE = Object.freeze({ issuer: ISSUER, sub: 'grace' });
+  const ADA = Object.freeze({ id: 'ada' });
   const DESTINATION = 'https://device.example';
   const LATE_KID = 'set-2';
   const LATE_KEY: IJwtSetKey = { ...SET_KEY, jwk: { ...SET_KEY.jwk, kid: LATE_KID } };
@@ -4541,7 +4827,7 @@ test.describe('createRouterServer, the session a filter reads', () => {
     const router = createRouterServer(scripted.transport, {
       clock,
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keys: [KEY],
         keySet,
         verify: (carried) => {
@@ -5164,7 +5450,7 @@ test.describe('createRouterServer, the session a filter reads', () => {
   test('reads a session given to subscribe that its router did not resolve as it was given, a call it takes later giving the data', async () => {
     const { deliver, open, transport } = createScriptedTransport();
     using router = createRouterServer(transport, {
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     const handed = Promise.withResolvers<IRequestResolverProps<Handle>>();
     const end = Math.floor(Date.now() / 1_000) * 1_000 + 3_600_000;
@@ -5224,7 +5510,7 @@ test.describe('createRouterServer, the session a filter reads', () => {
   test('leaves out a role withdrawn while its token still holds, once the hook and the filter read it withdrawn', async () => {
     const { deliver, sent, transport } = createScriptedTransport();
     using router = createRouterServer(transport, {
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     const services = createServiceManager(router);
     const withdrawn = new Set<unknown>();
@@ -5407,6 +5693,37 @@ test.describe('createRouterServer, relaying', () => {
     };
   };
 
+  test("relays a destination's SESSION_REQUIRED unchanged, to a call that presented OPAQUE (spec 9.2)", async () => {
+    using relayed = createRelayed({
+      sessionOf: () => {
+        return { data: 'leg A' };
+      },
+    });
+    const { deliver, deviceRouter, sent } = relayed;
+    const signIn = { ...echo, procedureId: 6, procedureName: 'signIn' };
+    const refusal = { ...SERVER_FAILURES.sessionRequired, detail: 'sign in at the destination' };
+    createServiceManager(deviceRouter).getRequestResolver(signIn, { serializer: answering })(
+      (_request, response) => {
+        return response(null, refusal);
+      }
+    );
+
+    deliver(first, requestOf(1, { credential: OPAQUE, destinationId: 7, procedure: signIn }));
+    await expect
+      .poll(() => {
+        const answer = sent[0]?.envelope;
+
+        return answer?.kind === EnvelopeKind.FAILURE ? answer.failure : undefined;
+      })
+      .toEqual({
+        code: ProtocolCode.SESSION_REQUIRED,
+        detail: refusal.detail,
+        relays: 1,
+        scope: FailureScope.PROTOCOL,
+      });
+    expect(answersOf(sent)).toEqual([[first, 'failure', 1, ProtocolCode.SESSION_REQUIRED]]);
+  });
+
   test("relays a request to the destination it names, admitted once, and brings the answer back under its call id — a failure of the target's one relay more", async () => {
     let admissions = 0;
     using relayed = createRelayed({
@@ -5452,6 +5769,119 @@ test.describe('createRouterServer, relaying', () => {
     expect(router.destinations()).toEqual([
       { destinationId: 7, isClosed: false, label: 'the device' },
     ]);
+  });
+
+  test("a relay returns the first refusal of a destination's ordered admission with its detail", async () => {
+    const transport = createMemoryTransportServer();
+    await using deviceServer = createServer({ transport });
+    await using outbound = createMemoryTransportClient();
+    using toDevice = createRouterClient(outbound);
+    const legA = createScriptedTransport();
+    const { deliver, sent } = legA;
+    using relay = createRouterServer(legA.transport, { relay: admitting });
+    const procedure = { ...echo, procedureId: 4, procedureName: 'edit' };
+    let admitWriter = false;
+    const service = createServiceServer(
+      {
+        edit: describeRequest({
+          procedure,
+          admission: { allOf: [{ hook: 'writer' }, 'session'] },
+          request: text,
+          result: text,
+          failures: {},
+        }),
+      },
+      {
+        admissions: {
+          writer: {
+            admits: () => {
+              return admitWriter;
+            },
+            detail: 'writers alone',
+          },
+        },
+      }
+    );
+
+    service.on('edit', () => {
+      throw new Error('a refused call reached its resolver');
+    });
+    service.offer(deviceServer);
+    await transport.start();
+    await outbound.connect({ server: transport });
+    legA.open(first);
+    relay.registerDestination(toDevice, { destinationId: 7, label: 'the device' });
+
+    deliver(first, requestOf(1, { destinationId: 7, procedure }));
+    await expect
+      .poll(() => {
+        return sent.length;
+      })
+      .toBe(1);
+    admitWriter = true;
+    deliver(first, requestOf(3, { destinationId: 7, procedure }));
+    await expect
+      .poll(() => {
+        return sent.length;
+      })
+      .toBe(2);
+
+    expect(answersOf(sent)).toEqual([
+      [first, 'failure', 1, ProtocolCode.ACCESS_DENIED],
+      [first, 'failure', 3, ProtocolCode.SESSION_REQUIRED],
+    ]);
+    expect(
+      sent.map(({ envelope }) => {
+        return envelope?.kind === EnvelopeKind.FAILURE
+          ? [envelope.failure.detail, envelope.failure.relays]
+          : undefined;
+      })
+    ).toEqual([
+      ['writers alone', 1],
+      ['the call runs in no session', 1],
+    ]);
+  });
+
+  // spec 10.1, 14.4: leg A ended by its CANCEL or its close, the dispose made in the same turn
+  test("cancels leg B on a connection of its own as leg A ends right ahead of its router's dispose", async () => {
+    for (const isClosed of [false, true]) {
+      const { close, deliver, open, sent, transport } = createScriptedTransport();
+      const router = createRouterServer(transport, {
+        relay: {
+          beforeRoute: () => {
+            return true;
+          },
+        },
+      });
+
+      open(first);
+      open(second);
+      router.registerDestination({ connectionHandle: second }, { destinationId: 7 });
+      deliver(first, requestOf(1, { destinationId: 7 }));
+      await expect
+        .poll(() => {
+          return sent.length;
+        })
+        .toBe(1);
+
+      if (isClosed) {
+        close(first);
+      } else {
+        deliver(first, cancelOf(1));
+      }
+
+      router[Symbol.dispose]();
+      await expect
+        .poll(() => {
+          return sent.map(({ connectionHandle, envelope }) => {
+            return [connectionHandle, envelope?.kind, envelope?.header.callId];
+          });
+        })
+        .toEqual([
+          [second, EnvelopeKind.REQUEST, 2],
+          [second, EnvelopeKind.CANCEL, 2],
+        ]);
+    }
   });
 
   test("hands beforeRoute a JWT unresolved, refusing a scheme to come CREDENTIAL_UNSUPPORTED and an ELSEWHERE that carried nothing SESSION_REQUIRED before it; OPAQUE resolves to leg A's connection's session, which beforeRoute reads", async () => {
@@ -5618,7 +6048,7 @@ test.describe('createRouterServer, relaying', () => {
     const { asks, keySet } = createKeySet();
     using router = createRouterServer(legA.transport, {
       clock,
-      credentials: { audience: AUDIENCE, keySet: { ...keySet, maximumWaitingCalls: 1 } },
+      credentials: { audiences: [AUDIENCE], keySet: { ...keySet, maximumWaitingCalls: 1 } },
       relay: { ...admitting, verifies: true },
     });
     using behind = createDevice({ clock });
@@ -6197,7 +6627,7 @@ test.describe('createRouterServer, its gauges', () => {
 test.describe('createRouterServer, its paced subscriptions', () => {
   /** A server whose `news` resolver answers at once, but for `hold`, which it holds until released. */
   const createPaced = (routerOptions?: Parameters<typeof createRouterServer>[1]) => {
-    const scripted = createScriptedTransport();
+    const scripted = createScriptedTransport({ clock: routerOptions?.clock });
     const router = createRouterServer(scripted.transport, routerOptions);
     const services = createServiceManager(router);
     const errors = recordErrors(router);
@@ -6373,6 +6803,135 @@ test.describe('createRouterServer, its paced subscriptions', () => {
 
     expect(sentSince()).toEqual([[second, EnvelopeKind.NOTIFICATION, 5, 'e']]);
     expect(errors).toEqual([]);
+  });
+
+  test("ends with a connection's session what was subscribed before it authenticated, paced or in flight (spec 13.13.5)", async () => {
+    for (const by of ['sid', 'sub', 'issuer'] as const) {
+      const clock = createTestClock(NOW);
+      const paced = createPaced({
+        clock,
+        credentials: {
+          audiences: [AUDIENCE],
+          verifyAccessToken: () => {
+            return Promise.resolve({
+              aud: AUDIENCE,
+              exp: NOW / 1_000 + 600,
+              iss: ISSUER,
+              sid: 'one',
+              sub: 'ada',
+            });
+          },
+        },
+      });
+      const { deliver, release, resolver, router, sent, sentSince } = paced;
+      using _router = router;
+      deliver(first, pacedOf(1));
+      deliver(second, subscribingOf(3, { payload: text.encode('hold') }));
+      deliver(second, subscribingOf(5));
+      await expect
+        .poll(() => {
+          return answersOf(sent);
+        })
+        .toEqual([
+          [first, 'result', 1, 'ok'],
+          [second, 'result', 5, 'ok'],
+        ]);
+      sentSince();
+
+      for (const word of ['a', 'b', 'c']) {
+        await resolver.notify(word, {
+          filter: ({ connectionHandle }) => {
+            return connectionHandle === first;
+          },
+        });
+      }
+      expect(sentSince()).toEqual([[first, EnvelopeKind.NOTIFICATION, 1, 'a']]);
+      expect(router.gauges().counts).toMatchObject({
+        queuedNotifications: 2,
+        subscriptionsInFlight: 1,
+        subscriptionsWaiting: 1,
+      });
+
+      const authenticate = { ...echo, procedureId: 1, procedureName: 'authenticate', serviceId: 0 };
+      for (const connection of [first, second]) {
+        deliver(
+          connection,
+          requestOf(7, { payload: authenticationOf('ada'), procedure: authenticate })
+        );
+      }
+      await expect
+        .poll(() => {
+          return answersOf(sent).map((answer) => {
+            return answer.slice(0, 3);
+          });
+        })
+        .toEqual([
+          [first, 'result', 7],
+          [second, 'result', 7],
+        ]);
+      sentSince();
+      expect(router.gauges().counts).toMatchObject({
+        authenticatedSessions: 2,
+        queuedNotifications: 2,
+        subscriptionsInFlight: 1,
+        subscriptionsWaiting: 1,
+      });
+
+      await resolver.notify('during', {
+        filter: ({ connectionHandle, session }) => {
+          return (
+            connectionHandle === second &&
+            (session?.data as { sub?: string } | undefined)?.sub === 'ada'
+          );
+        },
+      });
+      expect(sentSince()).toEqual([[second, EnvelopeKind.NOTIFICATION, 3, 'during']]);
+      deliver(second, cancelOf(3));
+      release();
+      await expect
+        .poll(() => {
+          return router.gauges().counts['subscriptionsWaiting'];
+        })
+        .toBe(0);
+      await resolver.notify('after', {
+        filter: ({ session }) => {
+          return (session?.data as { sub?: string } | undefined)?.sub === 'ada';
+        },
+      });
+      expect(sentSince()).toEqual([[second, EnvelopeKind.NOTIFICATION, 5, 'after']]);
+      deliver(first, pacedCreditOf(1, 4));
+      await expect
+        .poll(() => {
+          return answersOf(sent);
+        })
+        .toEqual([
+          [first, EnvelopeKind.NOTIFICATION, 1, 'b'],
+          [first, EnvelopeKind.NOTIFICATION, 1, 'c'],
+          [first, EnvelopeKind.NOTIFICATION, 1, 'after'],
+        ]);
+      sentSince();
+      await clock.tickAsync(4_000);
+      expect(sentSince()).toEqual([]);
+
+      if (by === 'issuer') {
+        await router.endSessionsOf(ISSUER);
+      } else {
+        await router.endSession(
+          by === 'sid' ? { issuer: ISSUER, sid: 'one' } : { issuer: ISSUER, sub: 'ada' }
+        );
+      }
+      const ended = sentSince();
+      expect(ended).toHaveLength(2);
+      expect(ended).toEqual(
+        expect.arrayContaining([
+          [first, 'failure', 1, ProtocolCode.SESSION_REQUIRED],
+          [second, 'failure', 5, ProtocolCode.SESSION_REQUIRED],
+        ])
+      );
+      await resolver.notify('past end');
+      await clock.tickAsync(4_000);
+      expect(sentSince()).toEqual([]);
+    }
   });
 
   test('answers with the failure a call in flight whose queue goes past its bounds, and hands its place over', async () => {
@@ -6672,14 +7231,6 @@ test.describe('createRouterServer, its paced subscriptions', () => {
 });
 
 test.describe('createRouterServer, its metrics', () => {
-  // a line of a series of `procedure`'s, as the exposition writes it: by the rest of its name, its
-  // labels and its value
-  const lineOf = (family: string, labels: string) => {
-    return (rest: string): string => {
-      return `${family}${rest.replace('{}', `{${labels}}`).replace('{outcome', `{${labels},outcome`)}`;
-    };
-  };
-
   // debugging 2.1
   test('sends the same bytes for an answer and a notification whether they are traced, filtered and counted or nobody listens', async () => {
     // the bytes a router hands its transport for an answer, a subscription's and a notification
@@ -6734,9 +7285,7 @@ test.describe('createRouterServer, its metrics', () => {
 
     expect(watched.heard).toEqual(['rx', 'tx', 'rx', 'tx', 'tx']);
     expect(watched.steps).toEqual(['rx echo', 'tx echo', 'rx news', 'tx news', 'tx news']);
-    expect(watched.counted).toContain(
-      'bead_notifications_sent_total{service="2",procedure="news",outcome="sent"} 1'
-    );
+    expect(watched.counted).toContain('bead_notifications_sent_total{rpc_method="2/news"} 1');
     expect(plain.raw).toHaveLength(3);
     expect(watched.raw).toEqual(plain.raw);
   });
@@ -6829,15 +7378,15 @@ test.describe('createRouterServer, its metrics', () => {
         procedure: echo,
         series,
       });
-      const made = lineOf('bead_client_call_', 'service="2",procedure="echo",type="command"');
+      const made = lineOf('client', '2/echo');
 
       expect(countedOf(metricsRegistry)).toEqual([
-        made('duration_seconds_count{} 1'),
-        made('handled_total{outcome="closed"} 1'),
+        made('handled_total{error_type="closed",rpc_status_code="closed"} 1'),
         made('started_total{} 1'),
+        made('duration_seconds_count{error_type="closed",rpc_status_code="closed"} 1'),
       ]);
       expect(metricsRegistry.exposition().text).toContain(
-        'bead_client_call_duration_seconds_bucket{service="2",procedure="echo",type="command",le="0.0"} 1\n'
+        'rpc_client_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/echo",error_type="closed",rpc_status_code="closed"} 0\n'
       );
       await expect(asking).rejects.toBeInstanceOf(DisconnectError);
     }
@@ -6846,12 +7395,18 @@ test.describe('createRouterServer, its metrics', () => {
   // spec 9.1; debugging 9.6: what comes first ends the command, though the dispose lets go of it in a
   // later turn
   test('counts a command whose signal ends after the dispose as closed, failed as disposed, and one whose signal ended before it as cancelled', async () => {
-    const made = lineOf('bead_client_call_', 'service="2",procedure="echo",type="command"');
+    const made = lineOf('client', '2/echo');
 
-    for (const isSignalFirst of [true, false]) {
+    // * within a telling, the dispose's own turn is behind both
+    for (const [isSignalFirst, isTold] of [
+      [true, false],
+      [true, true],
+      [false, false],
+      [false, true],
+    ] as const) {
       const metricsRegistry = createMetricsRegistry();
       const clock = createTestClock();
-      const { open, transport } = createScriptedTransport({ clock });
+      const { emitter, open, sent, transport } = createScriptedTransport({ clock });
       const router = createRouterServer(transport, { clock, metricsRegistry });
       const controller = new AbortController();
 
@@ -6863,24 +7418,302 @@ test.describe('createRouterServer, its metrics', () => {
         series: router.declareRequester(echo),
       });
 
+      const end = (): void => {
+        if (isSignalFirst) {
+          controller.abort();
+          router[Symbol.dispose]();
+        } else {
+          router[Symbol.dispose]();
+          controller.abort();
+        }
+      };
+
+      if (isTold) {
+        router.on('error', end);
+        emitter.emit('message', { data: Uint8Array.of(0x0a, 0x02) }, first);
+      } else {
+        end();
+      }
+
       if (isSignalFirst) {
-        controller.abort();
-        router[Symbol.dispose]();
         await expect(waiting).rejects.toBeInstanceOf(CancelError);
       } else {
-        router[Symbol.dispose]();
-        controller.abort();
         await expect(waiting).rejects.toThrow(
           new DisconnectError('the router was disposed before the answer')
         );
       }
 
+      const status = isSignalFirst ? 'cancelled' : 'closed';
+
       expect(countedOf(metricsRegistry)).toEqual([
-        made('duration_seconds_count{} 1'),
-        made(`handled_total{outcome="${isSignalFirst ? 'cancelled' : 'closed'}"} 1`),
+        made(`handled_total{error_type="${status}",rpc_status_code="${status}"} 1`),
         made('started_total{} 1'),
+        made(`duration_seconds_count{error_type="${status}",rpc_status_code="${status}"} 1`),
       ]);
+      // its peer told, as of any call cancelled (spec 10.1)
+      expect(
+        sent.map(({ envelope }) => {
+          return envelope?.header.kind;
+        })
+      ).toEqual(
+        isSignalFirst ? [EnvelopeKind.REQUEST, EnvelopeKind.CANCEL] : [EnvelopeKind.REQUEST]
+      );
     }
+  });
+
+  // spec 9.1; debugging 9.7: what comes first ends the command, though the close lets go of it in a
+  // later turn
+  test('a command whose signal ends after its connection closed fails as closed, and one whose signal ended before as cancelled', async () => {
+    const made = lineOf('client', '2/echo');
+
+    for (const [steps, isClosed] of [
+      ['close abort', true],
+      ['close abort dispose', true],
+      ['abort close', false],
+      ['abort close dispose', false],
+    ] as const) {
+      // * within a telling, the close's own turn is behind each
+      for (const isTold of [false, true]) {
+        const at = `${steps}, ${isTold ? 'told' : 'outside'}`;
+        const metricsRegistry = createMetricsRegistry();
+        const clock = createTestClock();
+        const { close, emitter, open, transport } = createScriptedTransport({ clock });
+        using router = createRouterServer(transport, { clock, metricsRegistry });
+        const controller = new AbortController();
+
+        open(first);
+
+        const waiting = router.request(new Uint8Array(0), {
+          options: { ...options, connectionHandle: first, signal: controller.signal },
+          procedure: echo,
+          series: router.declareRequester(echo),
+        });
+        waiting.catch(noop);
+
+        const end = (): void => {
+          for (const step of steps.split(' ')) {
+            if (step === 'abort') {
+              controller.abort();
+            } else if (step === 'close') {
+              close(first);
+            } else {
+              router[Symbol.dispose]();
+            }
+          }
+        };
+
+        if (isTold) {
+          router.on('error', end);
+          emitter.emit('message', { data: Uint8Array.of(0x0a, 0x02) }, first);
+        } else {
+          end();
+        }
+
+        if (isClosed) {
+          await expect(waiting, at).rejects.toBeInstanceOf(DisconnectError);
+        } else {
+          await expect(waiting, at).rejects.toBeInstanceOf(CancelError);
+        }
+
+        const status = isClosed ? 'closed' : 'cancelled';
+
+        expect(countedOf(metricsRegistry), at).toContain(
+          made(`handled_total{error_type="${status}",rpc_status_code="${status}"} 1`)
+        );
+      }
+    }
+  });
+
+  // spec 9.1; debugging 9.1 and 9.3: made within a telling, so each step comes before the call's turn
+  test("a call whose signal ends after its router's dispose and before its turn fails as disposed, and one whose signal ended before that dispose as cancelled", async () => {
+    const made = lineOf('client', '2/echo');
+
+    for (const [steps, isDisposed] of [
+      ['dispose abort', true],
+      ['dispose abort dispose', true],
+      ['abort dispose', false],
+      ['abort dispose dispose', false],
+    ] as const) {
+      const metricsRegistry = createMetricsRegistry();
+      const clock = createTestClock();
+      const { emitter, open, sent, transport } = createScriptedTransport({ clock });
+      const router = createRouterServer(transport, { clock, metricsRegistry });
+      const controller = new AbortController();
+      let waiting: Promise<unknown> | undefined;
+
+      router.on('error', () => {
+        waiting = router.request(new Uint8Array(0), {
+          options: { ...options, connectionHandle: first, signal: controller.signal },
+          procedure: echo,
+          series: router.declareRequester(echo),
+        });
+        // heard as it ends, behind the turn it waits for
+        waiting.catch(noop);
+
+        for (const step of steps.split(' ')) {
+          if (step === 'abort') {
+            controller.abort();
+          } else {
+            router[Symbol.dispose]();
+          }
+        }
+      });
+      open(first);
+      emitter.emit('message', { data: Uint8Array.of(0x0a, 0x02) }, first);
+      await nextTask();
+
+      if (isDisposed) {
+        await expect(waiting, steps).rejects.toThrow(
+          new DisconnectError('the router was disposed before the answer')
+        );
+        expect(countedOf(metricsRegistry), steps).toContain(
+          made('handled_total{error_type="closed",rpc_status_code="closed"} 1')
+        );
+      } else {
+        await expect(waiting, steps).rejects.toBeInstanceOf(CancelError);
+        expect(countedOf(metricsRegistry), steps).toEqual([]);
+      }
+
+      // * past every bound a side gives a send (spec 15.12): one cancelled never goes
+      await clock.tickAsync(5_000);
+      expect(sent, steps).toHaveLength(isDisposed ? 1 : 0);
+    }
+  });
+
+  // spec 9.1; debugging 9.1 and 9.3: made within a telling, so its signal ends before its turn
+  test('a command whose signal ends before its turn goes nowhere and counts nothing', async () => {
+    const metricsRegistry = createMetricsRegistry();
+    const clock = createTestClock();
+    const { emitter, open, sent, transport } = createScriptedTransport({ clock });
+    using router = createRouterServer(transport, { clock, metricsRegistry });
+    const controller = new AbortController();
+    let waiting: Promise<unknown> | undefined;
+
+    router.on('error', () => {
+      waiting = router.request(new Uint8Array(0), {
+        options: { ...options, connectionHandle: first, signal: controller.signal },
+        procedure: echo,
+        series: router.declareRequester(echo),
+      });
+      // heard as it ends, behind the turn it waits for
+      waiting.catch(noop);
+      controller.abort();
+    });
+    open(first);
+    emitter.emit('message', { data: Uint8Array.of(0x0a, 0x02) }, first);
+    await nextTask();
+
+    await expect(waiting).rejects.toBeInstanceOf(CancelError);
+    // * past every bound a side gives a send (spec 15.12)
+    await clock.tickAsync(5_000);
+    expect(sent).toEqual([]);
+    expect(countedOf(metricsRegistry)).toEqual([]);
+  });
+
+  // spec 9.1: its signal ended first, though the dispose is heard first
+  test("a command under way whose signal's own listener disposes of its router ends as cancelled", async () => {
+    const metricsRegistry = createMetricsRegistry();
+    const clock = createTestClock();
+    const { open, sent, transport } = createScriptedTransport({ clock });
+    const router = createRouterServer(transport, { clock, metricsRegistry });
+    const controller = new AbortController();
+
+    controller.signal.addEventListener('abort', () => {
+      router[Symbol.dispose]();
+    });
+    open(first);
+
+    const waiting = router.request(new Uint8Array(0), {
+      options: { ...options, connectionHandle: first, signal: controller.signal },
+      procedure: echo,
+      series: router.declareRequester(echo),
+    });
+
+    expect(sent).toHaveLength(1);
+    controller.abort();
+
+    await expect(waiting).rejects.toBeInstanceOf(CancelError);
+    expect(countedOf(metricsRegistry)).toContain(
+      lineOf(
+        'client',
+        '2/echo'
+      )('handled_total{error_type="cancelled",rpc_status_code="cancelled"} 1')
+    );
+    expect(
+      sent.map(({ envelope }) => {
+        return envelope?.header.kind;
+      })
+    ).toEqual([EnvelopeKind.REQUEST, EnvelopeKind.CANCEL]);
+  });
+
+  // spec 9.1; debugging 9.3
+  test("a call whose signal had ended as it was made is refused behind a programmer's error, and counts nothing", async () => {
+    const metricsRegistry = createMetricsRegistry();
+    const clock = createTestClock();
+    const { open, sent, transport } = createScriptedTransport({ clock });
+    using router = createRouterServer(transport, { clock, metricsRegistry });
+    const series = router.declareRequester(echo);
+    const ended = { ...options, connectionHandle: first, signal: AbortSignal.abort() };
+
+    open(first);
+    // a credential no header of its request holds, whatever its payload
+    await expect(
+      router.request(new Uint8Array(0), {
+        options: {
+          ...ended,
+          credential: { scheme: CredentialScheme.JWT, token: 'a'.repeat(1_005) },
+        },
+        procedure: echo,
+        series,
+      })
+    ).rejects.toBeInstanceOf(ProgrammerError);
+    await expect(
+      router.request(new Uint8Array(0), { options: ended, procedure: echo, series })
+    ).rejects.toBeInstanceOf(CancelError);
+    await clock.tickAsync(5_000);
+    expect(sent).toEqual([]);
+    expect(countedOf(metricsRegistry)).toEqual([]);
+  });
+
+  // spec 9.1
+  test('keeps no listener on the signal of a call made within a telling', async () => {
+    const { emitter, open, transport } = createScriptedTransport();
+    const router = createRouterServer(transport);
+    const controller = new AbortController();
+    const kept: string[] = [];
+    const made: Promise<unknown>[] = [];
+    const { signal } = controller;
+
+    signal.addEventListener = (type: string, listener: EventListener) => {
+      kept.push('added');
+      AbortSignal.prototype.addEventListener.call(signal, type, listener);
+    };
+    signal.removeEventListener = (type: string, listener: EventListener) => {
+      kept.push('removed');
+      AbortSignal.prototype.removeEventListener.call(signal, type, listener);
+    };
+    router.on('error', () => {
+      made.push(
+        router.request(new Uint8Array(0), {
+          options: { ...options, connectionHandle: first, signal: signal },
+          procedure: echo,
+        })
+      );
+      router[Symbol.dispose]();
+    });
+    open(first);
+    emitter.emit('message', { data: Uint8Array.of(0x0a, 0x02) }, first);
+    await expect(Promise.all(made)).rejects.toBeInstanceOf(DisconnectError);
+    expect(made).toHaveLength(1);
+    expect(
+      kept.filter((what) => {
+        return what === 'added';
+      }).length
+    ).toBe(
+      kept.filter((what) => {
+        return what === 'removed';
+      }).length
+    );
   });
 
   // debugging 9.2
@@ -6917,8 +7750,8 @@ test.describe('createRouterServer, its metrics', () => {
         return line.startsWith('bead_notifications');
       })
     ).toEqual([
-      'bead_notifications_sent_total{service="2",procedure="news",outcome="sent"} 1',
-      'bead_notifications_sent_total{service="2",procedure="news",outcome="failed"} 1',
+      'bead_notifications_sent_total{rpc_method="2/news"} 1',
+      'bead_notifications_sent_total{rpc_method="2/news",error_type="error"} 1',
     ]);
   });
 
@@ -6966,7 +7799,7 @@ test.describe('createRouterServer, its metrics', () => {
       countedOf(metricsRegistry).filter((line) => {
         return line.startsWith('bead_notifications');
       })
-    ).toEqual(['bead_notifications_sent_total{service="2",procedure="news",outcome="failed"} 2']);
+    ).toEqual(['bead_notifications_sent_total{rpc_method="2/news",error_type="error"} 2']);
   });
 
   // debugging 9.4.6
@@ -7012,13 +7845,13 @@ test.describe('createRouterServer, its metrics', () => {
         return line.startsWith('bead_server_call_handled_total');
       })
     ).toEqual([
-      'bead_server_call_handled_total{service="2",procedure="echo",type="request",outcome="failure",code="PROCEDURE_FAILED"} 1',
-      'bead_server_call_handled_total{service="2",procedure="news",type="request",outcome="failure",code="SUBSCRIPTION_UNSUPPORTED"} 1',
+      'bead_server_call_handled_total{rpc_method="2/echo",error_type="PROCEDURE_FAILED",rpc_status_code="PROCEDURE_FAILED"} 1',
+      'bead_server_call_handled_total{rpc_method="2/news",rpc_status_code="SUBSCRIPTION_UNSUPPORTED"} 1',
     ]);
     // a subscription refused in its own answer is its call's failure: none dropped
     expect(
       countedOf(metricsRegistry).filter((line) => {
-        return line.startsWith('bead_subscriptions_dropped_total');
+        return line.startsWith('bead_server_subscriptions_dropped_total');
       })
     ).toEqual([]);
   });
@@ -7054,7 +7887,7 @@ test.describe('createRouterServer, its metrics', () => {
     return {
       answers: answersOf(sent),
       counted: countedOf(metricsRegistry).filter((line) => {
-        return line.startsWith('bead_server_call_');
+        return line.startsWith('bead_server_call_') || line.startsWith('rpc_server_call_');
       }),
       errors,
     };
@@ -7062,11 +7895,13 @@ test.describe('createRouterServer, its metrics', () => {
 
   // a request's call counted once, a failure under PROCEDURE_FAILED: never as its codec's refusal,
   // PAYLOAD_UNDECODABLE, nor as an error
-  const echoed = lineOf('bead_server_call_', 'service="2",procedure="echo",type="request"');
+  const echoed = lineOf('server', '2/echo');
   const countedProcedureFailed = [
-    echoed('duration_seconds_count{} 1'),
-    echoed('handled_total{outcome="failure",code="PROCEDURE_FAILED"} 1'),
+    echoed('handled_total{error_type="PROCEDURE_FAILED",rpc_status_code="PROCEDURE_FAILED"} 1'),
     echoed('started_total{} 1'),
+    echoed(
+      'duration_seconds_count{error_type="PROCEDURE_FAILED",rpc_status_code="PROCEDURE_FAILED"} 1'
+    ),
   ];
 
   // debugging 9.4.14, spec 9.0, 17.2
@@ -7110,11 +7945,11 @@ test.describe('createRouterServer, its metrics', () => {
     using client = createRouterClient(pipe.client, { clock, metricsRegistry });
     const ask: IProcedure = { ...echo, procedureId: 2, procedureName: 'ask' };
     const clockOf: IProcedure = { ...echo, procedureId: 3, procedureName: 'clock' };
-    const made = (procedure: string, type = 'request') => {
-      return lineOf('bead_client_call_', `service="2",procedure="${procedure}",type="${type}"`);
+    const made = (procedure: string) => {
+      return lineOf('client', `2/${procedure}`);
     };
-    const answered = (procedure: string, type = 'request') => {
-      return lineOf('bead_server_call_', `service="2",procedure="${procedure}",type="${type}"`);
+    const answered = (procedure: string) => {
+      return lineOf('server', `2/${procedure}`);
     };
     const serverServices = createServiceManager(server);
     const asked = serverServices.getCommand(clockOf, { serializer: asking });
@@ -7145,24 +7980,24 @@ test.describe('createRouterServer, its metrics', () => {
     // its server families
     expect(countedOf(metricsRegistry).toSorted()).toEqual(
       [
-        made('echo')('duration_seconds_count{} 1'),
-        made('echo')('handled_total{outcome="result"} 1'),
+        made('echo')('handled_total{rpc_status_code="OK"} 1'),
+        answered('echo')('handled_total{rpc_status_code="OK"} 1'),
+        made('ask')('handled_total{rpc_status_code="OK"} 1'),
+        answered('ask')('handled_total{rpc_status_code="OK"} 1'),
+        made('clock')('handled_total{rpc_status_code="OK"} 1'),
+        answered('clock')('handled_total{rpc_status_code="OK"} 1'),
         made('echo')('started_total{} 1'),
-        answered('echo')('duration_seconds_count{} 1'),
-        answered('echo')('handled_total{outcome="result"} 1'),
         answered('echo')('started_total{} 1'),
-        made('ask')('duration_seconds_count{} 1'),
-        made('ask')('handled_total{outcome="result"} 1'),
         made('ask')('started_total{} 1'),
-        answered('ask')('duration_seconds_count{} 1'),
-        answered('ask')('handled_total{outcome="result"} 1'),
         answered('ask')('started_total{} 1'),
-        made('clock', 'command')('duration_seconds_count{} 1'),
-        made('clock', 'command')('handled_total{outcome="result"} 1'),
-        made('clock', 'command')('started_total{} 1'),
-        answered('clock', 'command')('duration_seconds_count{} 1'),
-        answered('clock', 'command')('handled_total{outcome="result"} 1'),
-        answered('clock', 'command')('started_total{} 1'),
+        made('clock')('started_total{} 1'),
+        answered('clock')('started_total{} 1'),
+        made('echo')('duration_seconds_count{rpc_status_code="OK"} 1'),
+        answered('echo')('duration_seconds_count{rpc_status_code="OK"} 1'),
+        made('ask')('duration_seconds_count{rpc_status_code="OK"} 1'),
+        answered('ask')('duration_seconds_count{rpc_status_code="OK"} 1'),
+        made('clock')('duration_seconds_count{rpc_status_code="OK"} 1'),
+        answered('clock')('duration_seconds_count{rpc_status_code="OK"} 1'),
       ].toSorted()
     );
   });
@@ -7174,7 +8009,7 @@ test.describe('createRouterServer, its metrics', () => {
     using router = createRouterServer(transport, { clock, metricsRegistry });
     const errors = recordErrors(router);
     const other: IProcedure = { ...echo, procedureId: 7, procedureName: 'other' };
-    const answered = lineOf('bead_server_call_', 'service="2",procedure="other",type="request"');
+    const answered = lineOf('server', '2/other');
 
     // a resolver of its own whose handler fails before it answers: its router answers it
     router.registerResolver(
@@ -7189,16 +8024,18 @@ test.describe('createRouterServer, its metrics', () => {
     expect(answersOf(sent)).toEqual([[first, 'failure', 1, ProtocolCode.PROCEDURE_FAILED]]);
     expect(reportedOf(errors)).toEqual([['this handler breaks, on purpose', first]]);
     expect(metricsRegistry.exposition().text).toContain(
-      'bead_server_call_duration_seconds_bucket{service="2",procedure="other",type="request",le="0.0"} 1\n'
+      'rpc_server_call_duration_seconds_sum{rpc_system_name="bead",rpc_method="2/other",error_type="PROCEDURE_FAILED",rpc_status_code="PROCEDURE_FAILED"} 0\n'
     );
     expect(countedOf(metricsRegistry)).toEqual([
-      answered('duration_seconds_count{} 1'),
-      answered('handled_total{outcome="failure",code="PROCEDURE_FAILED"} 1'),
+      answered('handled_total{error_type="PROCEDURE_FAILED",rpc_status_code="PROCEDURE_FAILED"} 1'),
       answered('started_total{} 1'),
+      answered(
+        'duration_seconds_count{error_type="PROCEDURE_FAILED",rpc_status_code="PROCEDURE_FAILED"} 1'
+      ),
     ]);
   });
 
-  test('drops each subscription a close or its disposal ends with no code, and none its client cancels', async () => {
+  test('drops each subscription a close or its disposal ends as closed, and none its client cancels', async () => {
     const metricsRegistry = createMetricsRegistry();
     const clock = createTestClock();
     const { close, deliver, open, transport } = createScriptedTransport({ clock });
@@ -7206,7 +8043,7 @@ test.describe('createRouterServer, its metrics', () => {
     const third: Handle = 'type=WS;ip=127.0.0.1;port=50003;ordinal=1';
     const droppedOf = () => {
       return countedOf(metricsRegistry).filter((line) => {
-        return line.startsWith('bead_subscriptions_dropped_total');
+        return line.startsWith('bead_server_subscriptions_dropped_total');
       });
     };
 
@@ -7236,14 +8073,14 @@ test.describe('createRouterServer, its metrics', () => {
     await sleep(0);
 
     expect(droppedOf()).toEqual([
-      'bead_subscriptions_dropped_total{service="2",procedure="news"} 1',
+      'bead_server_subscriptions_dropped_total{rpc_method="2/news",rpc_status_code="closed"} 1',
     ]);
 
     router[Symbol.dispose]();
     await sleep(0);
 
     expect(droppedOf()).toEqual([
-      'bead_subscriptions_dropped_total{service="2",procedure="news"} 2',
+      'bead_server_subscriptions_dropped_total{rpc_method="2/news",rpc_status_code="closed"} 2',
     ]);
   });
 
@@ -7285,12 +8122,12 @@ test.describe('createRouterServer, its metrics', () => {
     ]);
     expect(
       countedOf(metricsRegistry).filter((line) => {
-        return line.startsWith('bead_subscriptions_dropped_total');
+        return line.startsWith('bead_server_subscriptions_dropped_total');
       })
     ).toEqual([
-      'bead_subscriptions_dropped_total{service="2",procedure="news",code="ACCESS_DENIED"} 1',
-      'bead_subscriptions_dropped_total{service="2",procedure="news",code="application"} 1',
-      'bead_subscriptions_dropped_total{service="2",procedure="news",code="_OTHER"} 1',
+      'bead_server_subscriptions_dropped_total{rpc_method="2/news",rpc_status_code="ACCESS_DENIED"} 1',
+      'bead_server_subscriptions_dropped_total{rpc_method="2/news",rpc_status_code="application"} 1',
+      'bead_server_subscriptions_dropped_total{rpc_method="2/news",rpc_status_code="_OTHER"} 1',
     ]);
     // nothing under none, and every code a series, made at 0 as its procedure was declared
     expect(
@@ -7298,7 +8135,7 @@ test.describe('createRouterServer, its metrics', () => {
         .exposition()
         .text.split('\n')
         .filter((line) => {
-          return line.startsWith('bead_subscriptions_dropped_total{service="2",procedure="news"');
+          return line.startsWith('bead_server_subscriptions_dropped_total{rpc_method="2/news"');
         })
     ).toHaveLength(26);
   });
@@ -7396,7 +8233,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
 
   test("tells each access it refuses, its stage, its code, its reason and what was called, with the connection and the request's address and port, never the credential", async () => {
     const { errors, send, sent, told } = createRefusing({
-      credentials: { audience: AUDIENCE, keys: [KEY] },
+      credentials: { audiences: [AUDIENCE], keys: [KEY] },
     });
     const token = 'eyJ.not.a-token';
 
@@ -7463,7 +8300,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
       const isSet = Array.isArray(audience);
       const { open, router, send, told } = createRefusing({
         clock,
-        credentials: { audience: isSet ? audience[0] : audience, keys },
+        credentials: { audiences: isSet ? audience.slice(0, 1) : [audience], keys },
         ...(isSet ? { relay: { beforeRoute: admitsAll, verifies: true } } : {}),
       });
 
@@ -7512,6 +8349,70 @@ test.describe('createRouterServer, the accesses it refuses', () => {
 
   test("tells each credential refused by the reason spec/vectors.json's credentialRefusals gives it", async () => {
     for (const { code, name, reason, scheme, situation } of VECTORS.credentialRefusals) {
+      if (situation.startsWith('authentication-')) {
+        const clock = createTestClock(NOW);
+        const procedure = { ...echo, procedureId: 1, procedureName: 'authenticate', serviceId: 0 };
+        const { router, send, sent, told } = createRefusing({
+          clock,
+          credentials: {
+            audiences: ['api'],
+            verifyAccessToken: (token) => {
+              if (situation === 'authentication-makes-none') {
+                return Promise.resolve(undefined);
+              }
+
+              return Promise.resolve({
+                aud: situation === 'authentication-other-audience' ? 'other' : 'api',
+                exp: NOW / 1_000 + (situation === 'authentication-end-come' ? 0 : 60),
+                iss: ISSUER,
+                sub: token,
+              });
+            },
+          },
+          sessionTokenOf: () => {
+            return situation === 'authentication-application-session' ? TOKEN : undefined;
+          },
+        });
+        const sendAuthentication = (callId: number, token: string) => {
+          send(requestOf(callId, { payload: authenticationOf(token), procedure }));
+        };
+
+        if (situation === 'authentication-as-another') {
+          sendAuthentication(3, 'grace');
+          await expect
+            .poll(() => {
+              return answersOf(sent).map((answer) => {
+                return answer.slice(0, 3);
+              });
+            })
+            .toEqual([[first, 'result', 3]]);
+        }
+
+        sendAuthentication(1, 'ada');
+        await expect
+          .poll(
+            () => {
+              return told.length;
+            },
+            { message: name }
+          )
+          .toBe(1);
+        expect(answersOf(sent).at(-1), name).toEqual([first, 'failure', 1, code]);
+        expect(told, name).toEqual([
+          {
+            ...FROM,
+            code,
+            connectionHandle: first,
+            procedureId: 1,
+            reason,
+            serviceId: 0,
+            stage: 'credential',
+          },
+        ]);
+        router[Symbol.dispose]();
+        continue;
+      }
+
       // * the scheme the entry names, a name or a number to come, as the C# side reads it
       const credentialScheme = typeof scheme === 'number' ? scheme : CredentialScheme[scheme];
       const clock = createTestClock(NOW);
@@ -7549,7 +8450,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
         'nothing-carried': ELSEWHERE,
         'scheme-to-come': { bytes: new Uint8Array(0), scheme: credentialScheme },
         'verifier-makes-none': ELSEWHERE,
-      }[situation];
+      }[situation as Exclude<typeof situation, `authentication-${string}`>];
 
       send(
         requestOf(1, { credential }),
@@ -7657,7 +8558,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
       },
       clock,
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keySet: { ...keySet, maximumWaitingCalls: 1 },
         verify: () => {
           return Promise.reject(new Error('the verifier fails'));
@@ -7711,7 +8612,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
     const { errors, send, sent } = createRefusing({
       clock: createTestClock(NOW),
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keys: [
           {
             algorithm: 'ES256',
@@ -8057,7 +8958,7 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
     const started = clock.Date.now();
     const router = createRouterServer(transport, {
       credentials: {
-        audience: AUDIENCE,
+        audiences: [AUDIENCE],
         keys: [KEY],
         verify: (carried) => {
           const [id = '', end] = carried.split(':');
@@ -8156,7 +9057,7 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
       await settle();
 
       if (isEnded) {
-        await router.endSession({ id: 'ada', scheme: CredentialScheme.ELSEWHERE });
+        await router.endSession({ id: 'ada' });
         control.refuses = (delay) => {
           return delay === 61_000;
         };
@@ -9105,6 +10006,7 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
         .catch((reason: unknown) => {
           return reason;
         });
+      const status = ending === 'failure' ? 'DESTINATION_UNREACHABLE' : 'error';
       const label = `${member}, scheme ${String(credential.scheme)}`;
 
       await settle();
@@ -9119,7 +10021,7 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
         ending === undefined
           ? []
           : [
-              `bead_client_call_handled_total{service="2",procedure="echo",type="command",outcome="${ending}"${ending === 'failure' ? ',code="DESTINATION_UNREACHABLE"' : ''}} 1`,
+              `bead_client_call_handled_total{rpc_method="2/echo",error_type="${status}",rpc_status_code="${status}"} 1`,
             ]
       );
 

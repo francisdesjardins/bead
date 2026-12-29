@@ -113,7 +113,7 @@ async fn count_what_its_pieces_hold_together_and_nothing_once_its_connections_we
 async fn uncounted_series() {
     for dotnet in [false, true] {
         let registry = registry();
-        let metrics = registry.attach(RouterSide::Server);
+        let metrics = registry.attach();
         let declared = metrics.declare_requester(&echo()).expect("a named series");
         let counted = Peer::new(RouterSide::Server, &RouterLimitsOptions::default());
         let uncounted = Peer::new(RouterSide::Server, &RouterLimitsOptions::default());
@@ -162,9 +162,7 @@ async fn uncounted_series() {
         uncounted.settle().await;
         assert_eq!(
             counts(&registry),
-            [
-                "bead_client_call_started_total{service=\"_OTHER\",procedure=\"_OTHER\",type=\"command\"} 1"
-            ]
+            ["bead_client_call_started_total{rpc_method=\"_OTHER\"} 1"]
         );
         for (peer, waiting) in [(&counted, asking), (&uncounted, uncounted_asking)] {
             peer.owner
@@ -199,7 +197,7 @@ fn unreadable(state: &mut State) {
 async fn counts_an_unreadable_request_once_when_its_refusal_transport_throws_or_rejects() {
     for is_thrown in [true, false] {
         let registry = registry();
-        let metrics = registry.attach(RouterSide::Server);
+        let metrics = registry.attach();
         let peer = Peer::new(RouterSide::Server, &RouterLimitsOptions::default());
         let failure = Arc::new(std::io::Error::other("the refusal transport failed"));
         let refused: Arc<dyn std::error::Error + Send + Sync> = failure;
@@ -270,12 +268,19 @@ async fn counts_an_unreadable_request_once_when_its_refusal_transport_throws_or_
             "a 0x10 header of flags 0x00 is 12 bytes, not 8 of 8"
         );
         let mut expected = vec![
-            "bead_server_call_duration_seconds_count{service=\"_OTHER\",procedure=\"_OTHER\",type=\"request\"} 2".to_owned(),
-            format!("bead_server_call_handled_total{{service=\"_OTHER\",procedure=\"_OTHER\",type=\"request\",outcome=\"failure\",code=\"ENVELOPE_MALFORMED\"}} {}", if is_thrown { 1 } else { 2 }),
-            "bead_server_call_started_total{service=\"_OTHER\",procedure=\"_OTHER\",type=\"request\"} 2".to_owned(),
+            format!(
+                "bead_server_call_handled_total{{rpc_method=\"_OTHER\",rpc_status_code=\"ENVELOPE_MALFORMED\"}} {}",
+                if is_thrown { 1 } else { 2 }
+            ),
+            format!(
+                "rpc_server_call_duration_seconds_count{{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",rpc_status_code=\"ENVELOPE_MALFORMED\"}} {}",
+                if is_thrown { 1 } else { 2 }
+            ),
+            "bead_server_call_started_total{rpc_method=\"_OTHER\"} 2".to_owned(),
         ];
         if is_thrown {
-            expected.push("bead_server_call_handled_total{service=\"_OTHER\",procedure=\"_OTHER\",type=\"request\",outcome=\"error\"} 1".to_owned());
+            expected.push("bead_server_call_handled_total{rpc_method=\"_OTHER\",error_type=\"error\",rpc_status_code=\"error\"} 1".to_owned());
+            expected.push("rpc_server_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"_OTHER\",error_type=\"error\",rpc_status_code=\"error\"} 1".to_owned());
         }
         expected.sort();
         assert_eq!(counts(&registry), expected);
@@ -298,7 +303,7 @@ async fn counts_a_call_that_carries_no_series_under_other_and_a_router_given_no_
 #[tokio::test]
 async fn holds_a_duration_in_whole_microseconds_its_fraction_dropped_a_time_spans_ticks_over_10() {
     let registry = registry();
-    let metrics = registry.attach(RouterSide::Client);
+    let metrics = registry.attach();
     let series = metrics.declare_requester(&echo()).expect("echo declared");
     let peer = Peer::new(RouterSide::Client, &RouterLimitsOptions::default());
     peer.owner
@@ -329,6 +334,6 @@ async fn holds_a_duration_in_whole_microseconds_its_fraction_dropped_a_time_span
     }
 
     let text = registry.exposition().text;
-    assert!(text.lines().any(|line| line == "bead_client_call_duration_seconds_sum{service=\"2\",procedure=\"echo\",type=\"request\"} 0.030601"), "each duration drops its fractional microsecond: {text}");
-    assert!(text.lines().any(|line| line == "bead_client_call_duration_seconds_bucket{service=\"2\",procedure=\"echo\",type=\"request\",le=\"1e-05\"} 1"), "the first call occupies the 10 us bucket: {text}");
+    assert!(text.lines().any(|line| line == "rpc_client_call_duration_seconds_sum{rpc_system_name=\"bead\",rpc_method=\"2/echo\",rpc_status_code=\"OK\"} 0.030601"), "each duration drops its fractional microsecond: {text}");
+    assert!(text.lines().any(|line| line == "rpc_client_call_duration_seconds_bucket{rpc_system_name=\"bead\",rpc_method=\"2/echo\",rpc_status_code=\"OK\",le=\"0.0001\"} 1"), "the first call occupies the 100 us bucket: {text}");
 }

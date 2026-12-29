@@ -32,7 +32,8 @@ and the gateway bring ASP.NET Core's framework with them, since each serves on K
 
 ## A client
 
-With the `HelloClient` that beadc generates for [`examples/hello`](../../examples/hello/README.md):
+With the `HelloClient` that beadc generates for [`examples/hello`](../../examples/hello/README.md),
+connect on `port` and answer the first command with your `Name`:
 
 ```csharp
 await using var client = new WebSocketClient();
@@ -66,9 +67,14 @@ through a connection's life.
 
 ### Credentials
 
+Set `AccessToken` on a client to authenticate its connection with an access token from your
+identity provider. The first call that uses the connection's session waits for authentication.
+The client renews it before it ends. A call or notification registration can explicitly give
+none to go without waiting. See [the access-token example](../../docs/guides/cookbook-realtime.md#authenticate-with-your-identity-providers-token).
+
 A client can present a credential with each call. `client.Router.Credential` is the default, a
 `Credential.Jwt(token)` for most clients. It is withdrawn when a call that presented it is refused
-`SESSION_REQUIRED`, and the application renews it:
+`SESSION_REQUIRED`. Here `SignIn` renews the credential for your `client`:
 
 ```csharp
 // the call that renews presents none: until a default is given again, a call that would
@@ -90,7 +96,8 @@ links are secure. Anywhere else the call fails before it goes, with `DESTINATION
 
 `Credential.Elsewhere(value)` stands for a credential the transport carries beside the envelope. Over HTTP it
 is the `Authorization` of each `POST`. Over WebSocket it is the `Authorization` of the upgrade, so one
-connection carries one, and changing it means connecting again:
+connection carries one, and changing it means connecting again. Here `SignIn` returns your upgrade's
+credential, and `port` is the server's port:
 
 ```csharp
 // one source for the upgrade's credential and the router's default, renewed together
@@ -139,6 +146,8 @@ credential, in the clear. Set `AllowAutoRedirect = false` on it, or the client i
 yourself.
 
 ## A server
+
+Start the server's transport on `port`:
 
 ```csharp
 await using var server = new WebSocketServer<string>(new WebSocketServerOptions
@@ -254,7 +263,11 @@ Those strings come from the client, so quote them in a log. A page's WebSocket s
 
 ### Credentials and sessions
 
-`ServerOptions.Credentials` says what the server verifies. A `JWT` needs an `Audience`, and `Keys`, a `KeySet`
+Set `VerifyAccessToken` and `Audiences` on the server's credentials to accept a connection's access
+token. The verifier gives the token's claims. The server uses them to open the connection's
+session and count the time it has left (spec 13.11, 13.13).
+
+`ServerOptions.Credentials` says what the server verifies. A `JWT` needs `Audiences`, and `Keys`, a `KeySet`
 that asks your code for the keys of the issuers it names, or both. It must be an access token as RFC 9068
 defines it, signed with `ES256` or `HS256`. An `ELSEWHERE` needs `Verify`, which gives an `ElsewhereSession`,
 or `null` when the credential does not hold. A scheme you gave nothing for is refused
@@ -278,11 +291,12 @@ call it refuses for its credential or its admission:
 ```csharp
 server.Router.AccessRefused += (refusal) =>
 {
-    Console.Error.WriteLine($"access refused {refusal.Stage} {refusal.Code} {refusal.Reason}: {refusal.ServiceId}/{refusal.ProcedureId} from {refusal.Address}:{refusal.Port}");
+    Console.Error.WriteLine($"access refused {refusal.Stage} {refusal.Code} {refusal.Reason ?? refusal.Hook}: {refusal.ServiceId}/{refusal.ProcedureId} from {refusal.Address}:{refusal.Port}");
 };
 ```
 
-Every token a scanner tries is an event, so limit what you write. The rules are in
+`Reason` is one of Bead's words, and `Hook` the name of the admission hook that refused. Every token a scanner
+tries is an event, so limit what you write. The rules are in
 [the specification, section 13](../../spec/spec.md#13-sessions).
 
 ### Bounds and health
@@ -323,9 +337,12 @@ to a handle no connection has reaches nobody. `Outbound` holds all four as deleg
 resolver one of its own.
 
 To write a resolver in a file of its own, make it a function of what your application gives it, then of what
-the service sends. This is the form `beadc init` writes:
+the service sends. This is the form `beadc init` writes. Here `hello` is the generated
+`HelloServer` and `dependencies` is your application's `Dependencies`:
 
 ```csharp
+hello.On(HelloProcedures.SayHello, SayHello.Of(dependencies, hello.Outbound));
+
 internal sealed class Dependencies(ConcurrentDictionary<string, bool> greeted)
 {
     public ConcurrentDictionary<string, bool> Greeted { get; } = greeted;
@@ -342,8 +359,6 @@ internal static class SayHello
         };
     }
 }
-
-hello.On(HelloProcedures.SayHello, SayHello.Of(dependencies, hello.Outbound));
 ```
 
 A command's resolver is given the service's client class instead of its `Outbound`. `Dependencies` takes its
@@ -383,10 +398,21 @@ message.
 A log that puts the line in a quoted or a JSON field encodes it as it does any text, since a `"` in it is left as
 it is.
 
+`Reporter.Attach(server, report)` gives one function what a server's router and its transport report, a `PartReport`
+each: its `Line`, and the error, the connection or the refusal it comes from. `Reporter.Of("client", report)` is a
+listener of `Error` that gives it what a client's router or its transport reports.
+
 `hello.Notifications.CountDown.Register(payload, callback)` subscribes, and the registration's
 `Unregister()` takes the callback away. With a window of 1, as in the client above, the server sends the next
 notification once your callback's task has completed. Without one, callbacks start in order and can overlap.
 [The specification, section 11](../../spec/spec.md#11-subscriptions-and-pacing) says what a paced queue keeps.
+
+A client subscribes to a procedure once. While that subscription stands, a second callback joins it and
+sends no request, so its payload goes nowhere. A callback of another client side built on the same client,
+of the same revision of the contract, joins it too, so two client sides that ask for different things take a
+client each. A notification asked for again at another revision is refused, so a side of another revision
+takes a client of its own. If the first registration fails or is cancelled before it is answered, the ones
+that joined it meanwhile fail with it. Register them again.
 
 A payload whose envelope would pass 1 MiB goes as a transfer, in chunks, except over HTTP. `RouterLimits` sets
 the bounds of a router, listed in [the specification, 12.2](../../spec/spec.md#12-transfers), and both ends
@@ -404,7 +430,8 @@ router, or a `ConnectionTarget` for a connection of the server's own, and the cl
 
 By default a relay admits only a call that presents a `JWT` or an `ELSEWHERE`, which it forwards for the
 destination to verify. A destination registered without an `Audience` takes neither. To let a call in on its
-session at the relay, write the `BeforeRoute` yourself and check the destination there:
+session at the relay, check the destination in `BeforeRoute`. Here `Account` is your session data,
+and its `Reaches` method says which destination it may call:
 
 ```csharp
 // a requester reaches a destination its session names, or forwards a credential its
@@ -450,10 +477,10 @@ Start each transport yourself, at its own address. Two transports of one type ar
 
 A server transport also takes `Procedures`, the ones it answers. A call to any other gets the answer of a
 procedure that does not exist. beadc writes that list for each transport `beadc.yaml`
-[names](../../builder/README.md#several-packages-from-one-contract):
+[names](../../builder/README.md#several-packages-from-one-contract). Hello's list is `ServedProcedures.WebSocket`:
 
 ```csharp
-await using var admin = new WebSocketTransportServer(new WebSocketTransportServerOptions { Procedures = ServedProcedures.Admin });
+await using var webSocket = new WebSocketTransportServer(new WebSocketTransportServerOptions { Procedures = ServedProcedures.WebSocket });
 ```
 
 A broker's server transport takes `ProceduresByName` as well, a list for each name it serves.
@@ -482,6 +509,9 @@ When the link is lost, every connection of the participant closes, and the parti
 tries without end unless `Reconnect` bounds it, or stays down with `Reconnects = false`. When another link
 takes over its id, it stays down until you start it again. You can start a participant again after `Stop`, not
 after its dispose. Its adapter needs no dispose of its own.
+
+A server transport's `Error` also tells each report of its participant, after the transport's own dispose too.
+Declare what its handlers use, a log for instance, before the participant, so that `await using` closes it last.
 
 `MemoryBroker` is a whole broker in one process, for tests. `Fault` makes it hold, drop or repeat a message,
 and an adapter's `Lose` and `TakeOver` end its link.
@@ -524,7 +554,8 @@ client certificate is required. The broker must already have the exchange and a 
 
 A gateway answers a service's procedures as plain HTTP and JSON, for callers that do not speak Bead. beadc
 writes its routes, its OpenAPI document and an HTTP client into `BeadHttp.cs` when an output of `beadc.yaml`
-has a [`gateway`](../../builder/README.md#http-and-the-openapi-document).
+has a [`gateway`](../../builder/README.md#http-and-the-openapi-document). Join your `webSocket` server
+transport to the memory transport, and give the gateway BeadHttp.cs's `HttpRoutes`:
 
 ```csharp
 await using var memory = new MemoryTransportServer();
@@ -557,7 +588,10 @@ The gateway takes the hosts, origins, proxies and bounds an HTTP server takes. B
 
 To answer on your own ASP.NET Core application, map it with `endpoints.MapBeadGateway(gateway)` in place of
 `Start`. It is the application's fallback, and answers 404 to a path that is not its own. A middleware that
-reads the body before the gateway must buffer it with `EnableBuffering`, or the call is answered 500. Mounting
+reads the body before the gateway must buffer it with `EnableBuffering`, or the call is answered 500. Your
+application's Kestrel decodes a request's fields, and by default answers 400 to one that is not UTF-8. If you
+give it a `RequestHeaderEncodingSelector`, return `null` for `Content-Length`: with an encoding given for that
+field, Kestrel takes a control character beside its digits. Mounting
 the WebSocket or HTTP server in an application of yours is ahead.
 
 The generated `<Service>HttpClient` calls a gateway through `HttpClient`, on the default routes. Each procedure
@@ -570,6 +604,13 @@ same `FailureException` and never reconnects. [`spec/transcoding.md`](../../spec
 procedure, how long it took, and what went out or came in. A router's `Debug` tells each envelope, and a broker
 participant's each parcel. Of a credential, they show the scheme alone. While nobody listens, each call, envelope
 or parcel costs one check.
+
+ASP.NET Core's own diagnostics, which OpenTelemetry's instrumentation reads, show a request of Bead's own
+listeners as Kestrel decoded it. Each octet of a field is one Latin-1 character, so `Montréal` sent in UTF-8
+reads `MontrÃ©al`. A `Connection` that holds a control character or an octet past ASCII reads
+`U+0001, close, keep-alive`, whatever its client sent, in a head Bead refuses and in a trailer it takes. Kestrel
+itself refuses a head whose field holds a NUL, and an observer gets its `BadRequest` event alone, without the
+request's fields.
 
 `DebugFilters` wraps a listener so it hears part of it, in the words of
 [`spec/debugging.md`, section 6](../../spec/debugging.md#6-the-filter). A `MetricsRegistry`, given to a client

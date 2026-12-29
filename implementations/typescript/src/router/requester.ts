@@ -4,12 +4,19 @@
 
 import { assertHeld, type IClock, type TimeoutId } from '../runtime/clock';
 import { createPromise } from '../runtime/create-promise';
-import { CancelError, ProgrammerError, TimeoutError, toError } from '../transport/errors';
+import {
+  CancelError,
+  ProgrammerError,
+  TimeoutError,
+  toCancelError,
+  toError,
+} from '../transport/errors';
 import type { IGauges } from '../transport/types';
 import { writtenOf } from '../runtime/written-of';
 import { CredentialScheme, EnvelopeKind } from '../envelope/constants';
 import { DisconnectError, FailureError, failureErrorOf } from '../failures/errors';
 import { headerBytesOf } from '../envelope/header';
+import { PROTOCOL_SERVICE } from '../envelope/authenticate';
 import {
   CallEnding,
   endingOf,
@@ -24,6 +31,7 @@ import {
   reservationOf,
 } from './pending-calls';
 import type { IReceivingTransfers } from './receiving-transfers';
+import type { ICallSignals } from './call-signals';
 import type { IRouterWriter } from './writer';
 import type { ISendingTransfers } from './sending-transfers';
 import { ChunkOutcome, type IChunk, type IOutgoingTransfer } from './transfer';
@@ -76,6 +84,7 @@ export interface IRouterRequesterOptions<Handle extends string> extends Pick<
   IRouterCoreOptions,
   'lastCallId' | 'metrics'
 > {
+  callSignals: ICallSignals;
   clock: IClock;
   limits: IRouterLimits;
   placement: IPayloadPlacement;
@@ -116,6 +125,13 @@ export interface IRouterRequester<Handle extends string> {
     envelope: ChunkEnvelope,
     options: { call: ICallAddress<Handle>; chunk: IChunk }
   ) => void;
+  /**
+   * Tells the peer of each call its signal ended and this side still waits on: asked ahead of the
+   * dispose's mark, past which nothing goes (spec 10.1).
+   */
+  endCancelled: () => void;
+  /** Fails every call that waits for its connection to authenticate, as `IRouterCore`'s does. */
+  rejectWaiting: IRouterCore<Handle>['rejectWaiting'];
   /** Makes a call, and settles as its answer, its timer, its signal or its connection does. */
   request: IRouterCore<Handle>['request'];
   /** Reserves a call id, as `IRouterCore`'s `reserve` does. */
@@ -203,6 +219,7 @@ const isTimeout = (timeout: number | undefined): timeout is number => {
 export const createRouterRequester = <Handle extends string>(
   port: IRouterRequesterPort<Handle>,
   {
+    callSignals,
     clock,
     lastCallId,
     limits,
@@ -238,6 +255,19 @@ export const createRouterRequester = <Handle extends string>(
     },
   });
 
+  // what fails each call that waits for its connection to authenticate, and the last authentication
+  // that went
+  const waitingCalls = new Set<(reason: Error) => void>();
+  let authentication: IWaitingCall<Handle> | undefined;
+  // the calls that went and their signal ended, until their peer is told
+  const cancelledCalls = new Set<IWaitingCall<Handle>>();
+  const isAuthenticationPending = (): boolean => {
+    return (
+      authentication !== undefined &&
+      pendingCalls.get(authentication.call) === authentication.pendingRequest
+    );
+  };
+
   // how long a call id stays reserved once its call ends: as its timeout says — and, once its result
   // came in part, as long as the peer keeps the call abandoned, should that be longer, since what
   // the credit let the peer send may still come
@@ -267,6 +297,15 @@ export const createRouterRequester = <Handle extends string>(
       { header: { callId, kind: EnvelopeKind.CANCEL }, kind: EnvelopeKind.CANCEL },
       connectionHandle
     );
+  };
+
+  // tells the peer of a call its signal ended, gone out and unanswered: before its caller hears of it,
+  // so a call made again in its place goes out behind the cancel
+  const endCancelled = ({ call, pendingRequest }: IWaitingCall<Handle>): void => {
+    if (pendingRequest.isSent && pendingCalls.get(call) === pendingRequest) {
+      pendingCalls.forget(call);
+      sendCancel({ ...call, timeout: reservedFor(pendingRequest) });
+    }
   };
 
   // ends a call this side waits on before its answer came whole: forgotten first, so what it holds
@@ -384,6 +423,7 @@ export const createRouterRequester = <Handle extends string>(
       send: (chunk) => {
         deliver(chunkEnvelopeOf(callId, chunk), {
           connectionHandle,
+          isCredential: header.serviceId === PROTOCOL_SERVICE,
           // the last one handed off, the call waits on its timeout — unless a result opened as it
           // went, which waits on its own inactivity
           onHandOff: chunk.isLast
@@ -415,6 +455,7 @@ export const createRouterRequester = <Handle extends string>(
       {
         connectionHandle,
         credential: transportCredential,
+        isCredential: header.serviceId === PROTOCOL_SERVICE,
         onHandOff: () => {
           handOff(waiting);
         },
@@ -636,6 +677,7 @@ export const createRouterRequester = <Handle extends string>(
       refusal,
       series: given,
       transportCredential,
+      waits,
     }
   ) => {
     const { destinationId, signal, timeout: givenTimeout } = requestOptions;
@@ -653,6 +695,10 @@ export const createRouterRequester = <Handle extends string>(
     // counted, the monotonic reading it started at, and whether it ended
     let startedAt: number | undefined;
     let isEnded = false;
+    // lets go of its signal, once it is heeded
+    let release: (() => void) | undefined;
+    // what bounds its wait for its connection to authenticate
+    let waitingTimer: TimeoutId | undefined;
     // ! made only for a call counted: one counted nothing allocates nothing for it
     const end =
       series === undefined
@@ -663,77 +709,100 @@ export const createRouterRequester = <Handle extends string>(
               series.end(ending, microsecondsOf(clock.performance.now() - startedAt));
             }
           };
-    const onAbort =
-      end === undefined
-        ? undefined
-        : (): void => {
-            end(CallEnding.CANCELLED);
-          };
 
-    // the call's timer is the core's, which the signal alone is not
-    return createPromise<IRouterResult>(
-      (resolved, rejected) => {
-        // what no call can take draws nothing, and is no call: it is not counted
-        if (!isPayloadLimit(procedure.maximumPayloadBytes)) {
-          const refused = new ProgrammerError(
-            `a payload's limit is a whole number above 0, not ${writtenOf(procedure.maximumPayloadBytes)}`
-          );
+    return createPromise<IRouterResult>((resolved, rejected) => {
+      // what no call can take draws nothing, and is no call: it is not counted
+      if (!isPayloadLimit(procedure.maximumPayloadBytes)) {
+        const refused = new ProgrammerError(
+          `a payload's limit is a whole number above 0, not ${writtenOf(procedure.maximumPayloadBytes)}`
+        );
 
-          return (rejected(refused), undefined);
-        }
+        return (rejected(refused), undefined);
+      }
 
-        // held, which its timer, its reservation and its TimeoutError all take
-        const timeout = assertHeld("a call's timeout", givenTimeout);
+      // held, which its timer, its reservation and its TimeoutError all take
+      const timeout = assertHeld("a call's timeout", givenTimeout);
 
-        // ! a credential no header of its request holds, whatever its payload, is a programmer's
-        // error, thrown before the call starts and not counted (spec 4.4)
-        assertHeaderHolds({ credential, destinationId, opensSubscription, paced, procedure });
+      // ! a credential no header of its request holds, whatever its payload, is a programmer's
+      // error, thrown before the call starts and not counted (spec 4.4)
+      assertHeaderHolds({ credential, destinationId, opensSubscription, paced, procedure });
 
-        // * the call starts once nothing makes it a programmer's error and its signal is not
-        // aborted, and ends wherever its router settles it, each refusal after in this turn
-        if (series !== undefined) {
-          series.start();
-          startedAt = clock.performance.now();
+      // a signal ended already draws nothing: the call never starts, and is not counted
+      if (signal?.aborted === true) {
+        return (rejected(toCancelError(signal)), undefined);
+      }
 
-          // ! counted as the signal ends, which rejects the call now and is heard of a microtask
-          // later: a dispose between the two rejects it again, and would count it closed
-          if (onAbort !== undefined) {
-            signal?.addEventListener('abort', onAbort, { once: true });
-          }
-        }
+      // * the call starts once nothing makes it a programmer's error and its signal is not
+      // aborted, and ends wherever its router settles it, each refusal after in this turn
+      if (series !== undefined) {
+        series.start();
+        startedAt = clock.performance.now();
+      }
 
-        const resolve =
-          end === undefined
-            ? resolved
-            : (result: IRouterResult): void => {
-                end(CallEnding.RESULT);
-                resolved(result);
-              };
-        const reject =
-          end === undefined
-            ? rejected
-            : (reason: Error): void => {
-                end(madeEndingOf(reason));
-                rejected(reason);
-              };
+      const resolve =
+        end === undefined
+          ? resolved
+          : (result: IRouterResult): void => {
+              end(CallEnding.RESULT);
+              resolved(result);
+            };
+      const reject =
+        end === undefined
+          ? rejected
+          : (reason: Error): void => {
+              end(madeEndingOf(reason));
+              rejected(reason);
+            };
 
-        if (refusal !== undefined) {
-          return (reject(refusal), undefined);
-        }
+      if (refusal !== undefined) {
+        return (reject(refusal), undefined);
+      }
 
-        // ! past the calls its peer answers at once, it fails before it goes, drawing no call id,
-        // as an HTTP/2 endpoint never passes the streams its peer lets it open (spec 9.1)
-        if (pendingCalls.countOn(connectionHandle) >= limits.maximumAnsweringCalls) {
-          const detail = `the calls waiting on ${connectionHandle} are ${String(limits.maximumAnsweringCalls)} at most`;
-          const exceeded = new FailureError(
-            { ...failures.capacityExceeded, detail },
-            { destinationId, procedureAddress }
-          );
+      if (signal !== undefined) {
+        release = callSignals.heed(signal, {
+          connectionHandle,
+          ended: () => {
+            waitingCalls.delete(reject);
+            reject(toCancelError(signal));
 
-          return (reject(exceeded), undefined);
-        }
+            if (waiting !== undefined) {
+              cancelledCalls.add(waiting);
+            }
+          },
+        });
+      }
 
-        // drawn once the call starts: an aborted signal draws nothing
+      const isAuthentication = procedure.serviceId === PROTOCOL_SERVICE;
+      // ! a call that waits for an authentication has its place already, and the authentication
+      // takes one only while no call waits for it (spec 13.14)
+      const placesOn = (): number => {
+        return isAuthentication
+          ? pendingCalls.countOn(connectionHandle)
+          : pendingCalls.countOn(connectionHandle) +
+              Math.max(waitingCalls.size - (isAuthenticationPending() ? 1 : 0), 0);
+      };
+
+      // ! past the calls its peer answers at once, it fails before it goes, drawing no call id,
+      // as an HTTP/2 endpoint never passes the streams its peer lets it open (spec 9.1)
+      if (placesOn() >= limits.maximumAnsweringCalls) {
+        const detail = `the calls waiting on ${connectionHandle} are ${String(limits.maximumAnsweringCalls)} at most`;
+        const exceeded = new FailureError(
+          { ...failures.capacityExceeded, detail },
+          { destinationId, procedureAddress }
+        );
+
+        return (reject(exceeded), undefined);
+      }
+
+      // goes in this turn, or once its connection authenticated, in the place it has
+      const go = ({
+        credential: presented,
+        timeout: left,
+      }: {
+        credential: Credential | undefined;
+        timeout: number;
+      }): undefined => {
+        // drawn once the call goes: an aborted signal draws nothing
         const callId = pendingCalls.draw(connectionHandle);
 
         if (callId === undefined) {
@@ -753,7 +822,7 @@ export const createRouterRequester = <Handle extends string>(
           kind: EnvelopeKind.REQUEST,
           ...(opensSubscription === true ? { opensSubscription } : {}),
           ...(paced === true ? { paced } : {}),
-          ...(credential === undefined ? {} : { credential }),
+          ...(presented === undefined ? {} : { credential: presented }),
         };
         // how it goes is decided before anything is kept of it: past its limit, nothing goes
         const maximumPayloadBytes = payloadLimitOf(procedure);
@@ -774,12 +843,17 @@ export const createRouterRequester = <Handle extends string>(
           procedureAddress,
           reject,
           resolve,
-          timeout,
+          timeout: left,
         };
         const call = { callId, connectionHandle };
 
         waiting = { call, pendingRequest };
         pendingCalls.add(call, pendingRequest);
+
+        if (isAuthentication) {
+          authentication = waiting;
+        }
+
         // ! within the telling: a call made from it goes behind this one (spec 9.0)
         port.heard(() => {
           onCallId?.(callId);
@@ -789,12 +863,13 @@ export const createRouterRequester = <Handle extends string>(
           return (sendRequest(outgoing, { header, transportCredential, waiting }), undefined);
         }
 
-        wait(timeout, waiting);
+        wait(left, waiting);
         deliver(
           { header, kind: EnvelopeKind.REQUEST, payload },
           {
             connectionHandle,
             credential: transportCredential,
+            isCredential: header.serviceId === PROTOCOL_SERVICE,
             onHandOff: () => {
               handOff({ call, pendingRequest });
             },
@@ -809,33 +884,72 @@ export const createRouterRequester = <Handle extends string>(
         );
 
         return undefined;
-      },
-      { signal }
-    )
+      };
+
+      if (waits === undefined) {
+        go({ credential, timeout });
+
+        return undefined;
+      }
+
+      const from = clock.performance.now();
+
+      // * it ends in the timer's own turn, as one that went does: what comes behind finds it ended
+      waitingTimer = isTimeout(timeout)
+        ? clock.setTimeout(() => {
+            if (waitingCalls.delete(reject)) {
+              reject(
+                new TimeoutError(timeout, `no answer came in ${String(timeout)} milliseconds`)
+              );
+            }
+          }, timeout)
+        : undefined;
+      waitingCalls.add(reject);
+      waits().then(
+        (presented) => {
+          // ended meanwhile, by its timer, its signal, its connection or a dispose: it goes nowhere
+          if (!waitingCalls.delete(reject)) {
+            return;
+          }
+
+          clock.clearTimeout(waitingTimer);
+
+          try {
+            go({
+              credential: presented,
+              timeout: isTimeout(timeout)
+                ? Math.max(1, Math.ceil(timeout - (clock.performance.now() - from)))
+                : timeout,
+            });
+          } catch (reason) {
+            reject(toError(reason));
+          }
+        },
+        (reason: unknown) => {
+          waitingCalls.delete(reject);
+          reject(toError(reason));
+        }
+      );
+
+      return undefined;
+    })
       .catch((reason: unknown) => {
         // thrown by the executor, which settles it beside its reject
         end?.(madeEndingOf(reason));
 
-        // gone out and unanswered, ended by its signal: the peer is told before the caller hears
-        // of it, so a call made again in its place goes out behind the cancel
-        if (
-          waiting?.pendingRequest.isSent === true &&
-          pendingCalls.get(waiting.call) === waiting.pendingRequest &&
-          reason instanceof CancelError
-        ) {
-          pendingCalls.forget(waiting.call);
-          sendCancel({ ...waiting.call, timeout: reservedFor(waiting.pendingRequest) });
+        if (waiting !== undefined && reason instanceof CancelError) {
+          endCancelled(waiting);
         }
 
         throw reason;
       })
       .finally(() => {
-        if (onAbort !== undefined) {
-          signal?.removeEventListener('abort', onAbort);
-        }
+        release?.();
+        clock.clearTimeout(waitingTimer);
 
         // its own entry only: a response or a close took it out already, and another may hold it
         if (waiting !== undefined) {
+          cancelledCalls.delete(waiting);
           pendingCalls.forget(waiting.call, waiting.pendingRequest);
         }
       });
@@ -908,6 +1022,11 @@ export const createRouterRequester = <Handle extends string>(
 
   return {
     cancel,
+    endCancelled: () => {
+      for (const waiting of cancelledCalls) {
+        endCancelled(waiting);
+      }
+    },
     gateMalformedAnswer,
     gateMalformedResultChunk,
     gauges: () => {
@@ -920,6 +1039,18 @@ export const createRouterRequester = <Handle extends string>(
     receiveResultChunk,
     request,
     reserve,
+    rejectWaiting: (reason) => {
+      // a call whose signal had ended by now leaves the waiting ones by it
+      callSignals.closed();
+
+      const rejected = [...waitingCalls];
+
+      waitingCalls.clear();
+
+      for (const reject of rejected) {
+        reject(reason);
+      }
+    },
     takeAll: (connectionHandle?: Handle) => {
       const rejected = pendingCalls.takeAll(connectionHandle);
 

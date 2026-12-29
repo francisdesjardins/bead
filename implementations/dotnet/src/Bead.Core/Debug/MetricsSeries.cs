@@ -71,6 +71,9 @@ internal static class MetricsCodes
     /// <summary>The 15 codes of a procedure's series in the server families, by their indices.</summary>
     public static readonly int[] Server = [IndexOf(18), IndexOf(19), IndexOf(22), IndexOf(32), IndexOf(33), IndexOf(34), IndexOf(35), IndexOf(36), IndexOf(48), IndexOf(49), IndexOf(50), IndexOf(51), IndexOf(52), IndexOf(64), Application];
 
+    /// <summary>The ten codes that are an error of the side that answers under <c>_OTHER</c>.</summary>
+    public static readonly int[] OtherErrors = [IndexOf(2), IndexOf(3), IndexOf(16), IndexOf(17), IndexOf(18), IndexOf(19), IndexOf(22), IndexOf(64), IndexOf(65), Other];
+
     /// <summary>Every one of the 25, by its index.</summary>
     public static readonly int[] Every = [.. Enumerable.Range(0, Names.Length)];
 
@@ -113,28 +116,26 @@ internal static class MetricsCodes
 }
 
 /// <summary>
-/// The buckets of a call's duration, A66's 41 bounds and <c>+Inf</c> (spec/debugging.md 11.3), each
+/// The buckets of a call's duration, 18 bounds and <c>+Inf</c> (spec/debugging.md 11.3), each
 /// written as its <c>le</c> from a table: no number is formatted as it is written.
 /// </summary>
 internal static class MetricsBuckets
 {
-    /// <summary>How many buckets a histogram writes: 41 bounds and <c>+Inf</c>.</summary>
-    public const int Count = 42;
+    /// <summary>How many buckets a histogram writes: 18 bounds and <c>+Inf</c>.</summary>
+    public const int Count = 19;
 
     /// <summary>Each bucket's <c>le</c>, OpenMetrics' canonical number for its bound, rising, then <c>+Inf</c>.</summary>
     public static readonly string[] Les =
     [
-        "0.0", "1e-05", "5e-05", "0.0001", "0.0003", "0.0006", "0.0008", "0.001", "0.002", "0.003", "0.004", "0.005", "0.006",
-        "0.008", "0.01", "0.013", "0.016", "0.02", "0.025", "0.03", "0.04", "0.05", "0.065", "0.08", "0.1", "0.13", "0.16",
-        "0.2", "0.25", "0.3", "0.4", "0.5", "0.65", "0.8", "1.0", "2.0", "5.0", "10.0", "20.0", "50.0", "100.0", "+Inf",
+        "0.0001", "0.00025", "0.0005", "0.001", "0.0025", "0.005", "0.01", "0.025", "0.05", "0.1",
+        "0.25", "0.5", "1.0", "2.5", "5.0", "10.0", "30.0", "60.0", "+Inf",
     ];
 
     // the bounds, in microseconds, rising
     private static readonly long[] Bounds =
     [
-        0, 10, 50, 100, 300, 600, 800, 1_000, 2_000, 3_000, 4_000, 5_000, 6_000, 8_000, 10_000, 13_000, 16_000, 20_000,
-        25_000, 30_000, 40_000, 50_000, 65_000, 80_000, 100_000, 130_000, 160_000, 200_000, 250_000, 300_000, 400_000,
-        500_000, 650_000, 800_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000, 20_000_000, 50_000_000, 100_000_000,
+        100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000,
+        250_000, 500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000, 30_000_000, 60_000_000,
     ];
 
     /// <summary>
@@ -166,9 +167,16 @@ internal sealed class CallTable
     // by a code's index, its column under failure; -1 for one the table has not
     private readonly int[] _codes = new int[MetricsCodes.Names.Length];
 
-    private CallTable((CallOutcome[] Outcomes, int[] Codes) taken)
+    private CallTable((CallOutcome[] Outcomes, int[] Codes) taken, int[]? errors)
     {
-        var columns = new List<(string Outcome, string? Code)>();
+        var columns = new List<string>();
+
+        // * every end has a status, and error_type repeats it where the end is an error (8.4)
+        static string Labels(string status, bool isError)
+        {
+            return isError ? $",error_type=\"{status}\",rpc_status_code=\"{status}\"" : $",rpc_status_code=\"{status}\"";
+        }
+
 
         Array.Fill(_outcomes, -1);
         Array.Fill(_codes, -1);
@@ -178,7 +186,7 @@ internal sealed class CallTable
             if (outcome != CallOutcome.Failure)
             {
                 _outcomes[(int)outcome] = columns.Count;
-                columns.Add((NameOf(outcome), null));
+                columns.Add(Labels(NameOf(outcome), outcome != CallOutcome.Result && (errors is null || outcome == CallOutcome.Error)));
 
                 continue;
             }
@@ -186,7 +194,7 @@ internal sealed class CallTable
             foreach (var code in taken.Codes)
             {
                 _codes[code] = columns.Count;
-                columns.Add(("failure", MetricsCodes.Names[code]));
+                columns.Add(Labels(MetricsCodes.Names[code], errors is null || errors.Contains(code)));
             }
         }
 
@@ -194,22 +202,22 @@ internal sealed class CallTable
     }
 
     /// <summary>A procedure's, in the server families: 19 columns, 15 codes.</summary>
-    public static CallTable ServerProcedure { get; } = new((Answered, MetricsCodes.Server));
+    public static CallTable ServerProcedure { get; } = new((Answered, MetricsCodes.Server), [MetricsCodes.ProcedureFailed]);
 
     /// <summary><c>_OTHER</c>'s, in the server families: 29 columns, every code.</summary>
-    public static CallTable ServerOther { get; } = new((Answered, MetricsCodes.Every));
+    public static CallTable ServerOther { get; } = new((Answered, MetricsCodes.Every), MetricsCodes.OtherErrors);
 
     /// <summary>A procedure's and <c>_OTHER</c>'s, in the client families: 30 columns, every code.</summary>
-    public static CallTable Client { get; } = new((Made, MetricsCodes.Every));
+    public static CallTable Client { get; } = new((Made, MetricsCodes.Every), null);
 
     /// <summary>Its columns, in the exposition's order: an outcome, and its code under failure.</summary>
-    public IReadOnlyList<(string Outcome, string? Code)> Columns { get; }
+    public IReadOnlyList<string> Columns { get; }
 
     private static string NameOf(CallOutcome outcome)
     {
         return outcome switch
         {
-            CallOutcome.Result => "result",
+            CallOutcome.Result => "OK",
             CallOutcome.Timeout => "timeout",
             CallOutcome.Cancelled => "cancelled",
             CallOutcome.Closed => "closed",
@@ -244,10 +252,21 @@ internal sealed class CallTable
 /// each bucket's own count, and its sum in whole microseconds.
 /// </summary>
 /// <param name="Started">Its started count, never below the sum of its handled counts.</param>
-/// <param name="Handled">Its handled counts, by column; their sum is its <c>_count</c>.</param>
-/// <param name="Buckets">Each bucket's own count, their sum never above its handled counts'.</param>
-/// <param name="Sum">Its sum, in whole microseconds.</param>
-internal sealed record CallReading(long Started, long[] Handled, long[] Buckets, long Sum);
+/// <param name="Ends">Each end, by column.</param>
+internal sealed record CallReading(long Started, CallEndReading[] Ends);
+
+/// <summary>One end's counts from an exposition's reading.</summary>
+internal readonly record struct CallEndReading
+{
+    /// <summary>The buckets, when this end has a histogram.</summary>
+    public long[]? Buckets { get; init; }
+
+    /// <summary>The duration sum in whole microseconds.</summary>
+    public long Sum { get; init; }
+
+    /// <summary>The number of calls that ended this way.</summary>
+    public long Count { get; init; }
+}
 
 /// <summary>
 /// One series of calls, made at 0 as its procedure is declared, or as its registry is given to a
@@ -257,14 +276,12 @@ internal sealed record CallReading(long Started, long[] Handled, long[] Buckets,
 /// </summary>
 internal sealed class CallSeries(CallTable table, string labels)
 {
-    private readonly long[] _handled = new long[table.Columns.Count];
-
     // each bucket's own count, the exposition adding them up as it writes them
-    private readonly long[] _buckets = new long[MetricsBuckets.Count];
+    private readonly long[] _buckets = new long[table.Columns.Count * MetricsBuckets.Count];
+    private readonly long[] _sums = new long[table.Columns.Count];
     private long _started;
-    private long _sum;
 
-    /// <summary>Its labels as the exposition writes them, but <c>outcome</c>, <c>code</c> and <c>le</c>.</summary>
+    /// <summary>Its labels as the exposition writes them, before the labels of a call's end.</summary>
     public string Labels { get; } = labels;
 
     /// <summary>Its columns.</summary>
@@ -279,10 +296,11 @@ internal sealed class CallSeries(CallTable table, string labels)
     /// <summary>A call ended, so long after it started: every end is observed (11.2).</summary>
     public void End((CallOutcome Outcome, Failure? Failure) ending, long microseconds)
     {
-        // ! counted in this order, which Read reads backwards: its handled count first
-        Interlocked.Increment(ref _handled[Table.ColumnOf(ending)]);
-        Interlocked.Increment(ref _buckets[MetricsBuckets.Of(microseconds)]);
-        Interlocked.Add(ref _sum, microseconds);
+        var column = Table.ColumnOf(ending);
+
+        // ! its bucket, then its sum, which Read reads backwards
+        Interlocked.Increment(ref _buckets[(column * MetricsBuckets.Count) + MetricsBuckets.Of(microseconds)]);
+        Interlocked.Add(ref _sums[column], microseconds);
     }
 
     /// <summary>
@@ -293,29 +311,37 @@ internal sealed class CallSeries(CallTable table, string labels)
     /// </summary>
     public CallReading Read()
     {
-        var sum = Volatile.Read(ref _sum);
-        var buckets = new long[_buckets.Length];
-        var handled = new long[_handled.Length];
+        var ends = new CallEndReading[_sums.Length];
+        Span<long> read = stackalloc long[MetricsBuckets.Count];
 
-        for (var index = 0; index < buckets.Length; index += 1)
+        for (var column = 0; column < ends.Length; column += 1)
         {
-            buckets[index] = Volatile.Read(ref _buckets[index]);
+            var sum = Volatile.Read(ref _sums[column]);
+            var count = 0L;
+
+            for (var index = 0; index < read.Length; index += 1)
+            {
+                read[index] = Volatile.Read(ref _buckets[(column * MetricsBuckets.Count) + index]);
+                count += read[index];
+            }
+
+            ends[column] = new CallEndReading
+            {
+                Buckets = column == 0 || count != 0 ? read.ToArray() : null,
+                Sum = sum,
+                Count = count,
+            };
         }
 
-        for (var index = 0; index < handled.Length; index += 1)
-        {
-            handled[index] = Volatile.Read(ref _handled[index]);
-        }
-
-        return new CallReading(Volatile.Read(ref _started), handled, buckets, sum);
+        return new CallReading(Volatile.Read(ref _started), ends);
     }
 }
 
 /// <summary>
 /// A procedure's subscriptions dropped, at either end, by code: none and every one of the 25 (7.6),
-/// made at 0 as it is declared; the side that notifies and the side that hears count into the same.
+/// made at 0 as it is declared and held by the side that counts it.
 /// </summary>
-internal sealed class DroppedSeries(string labels)
+internal sealed class DroppedSeries(string labels, bool isServer)
 {
     // by a code's index, then none at the end
     private readonly long[] _counts = new long[MetricsCodes.Names.Length + 1];
@@ -339,14 +365,16 @@ internal sealed class DroppedSeries(string labels)
     }
 
     /// <summary>Its series, in the exposition's order: none first, then by code; each with its count.</summary>
-    public IEnumerable<(string? Code, long Count)> Series()
+    public IEnumerable<(string Labels, long Count)> Series()
     {
-        yield return (null, Volatile.Read(ref _counts[None]));
-
         for (var index = 0; index < MetricsCodes.Names.Length; index += 1)
         {
-            yield return (MetricsCodes.Names[index], Volatile.Read(ref _counts[index]));
+            var status = MetricsCodes.Names[index];
+
+            yield return (!isServer || index == MetricsCodes.ProcedureFailed ? $",error_type=\"{status}\",rpc_status_code=\"{status}\"" : $",rpc_status_code=\"{status}\"", Volatile.Read(ref _counts[index]));
         }
+
+        yield return (isServer ? ",rpc_status_code=\"closed\"" : ",error_type=\"closed\",rpc_status_code=\"closed\"", Volatile.Read(ref _counts[None]));
     }
 }
 
@@ -359,7 +387,7 @@ internal sealed class NotifyingSeries(string labels, DroppedSeries dropped)
     /// <summary>Its labels as the exposition writes them, but <c>outcome</c>.</summary>
     public string Labels { get; } = labels;
 
-    /// <summary>Its subscriptions dropped, which the side that hears counts into too.</summary>
+    /// <summary>Its subscriptions dropped, at the side that notifies.</summary>
     public DroppedSeries Dropped { get; } = dropped;
 
     /// <summary>A notification handed to its transport for one subscription.</summary>
@@ -389,7 +417,7 @@ internal sealed class HearingSeries(string labels, DroppedSeries dropped)
     /// <summary>Its labels as the exposition writes them.</summary>
     public string Labels { get; } = labels;
 
-    /// <summary>Its subscriptions dropped, which the side that notifies counts into too.</summary>
+    /// <summary>Its subscriptions dropped, at the side that hears.</summary>
     public DroppedSeries Dropped { get; } = dropped;
 
     /// <summary>A notification its router paired with a subscription it holds.</summary>
@@ -411,34 +439,39 @@ internal sealed class HearingSeries(string labels, DroppedSeries dropped)
 internal sealed record ResolverSeries(CallSeries Calls, NotifyingSeries? Notifying);
 
 /// <summary>
-/// What one router counts into: its registry, its side — which gives each call its type (8.2) — and
-/// its <c>_OTHER</c> series, made as the registry is given to it. What it declares goes to its
-/// registry, under the type its side gives.
+/// What one router counts into: its registry and its <c>_OTHER</c> series, made as the registry
+/// is given to it.
 /// </summary>
-internal sealed class RouterSeries((MetricsRegistry Registry, RouterSide Side) given)
+internal sealed class RouterSeries(MetricsRegistry registry)
 {
     /// <summary>The calls it answers that it has no declaration for.</summary>
-    public CallSeries Answered { get; } = given.Registry.CallsOf((CallRole.Server, null), given.Side);
+    public CallSeries Answered { get; } = registry.CallsOf((CallRole.Server, null));
 
     /// <summary>The calls it makes that carry no series.</summary>
-    public CallSeries Made { get; } = given.Registry.CallsOf((CallRole.Client, null), given.Side);
+    public CallSeries Made { get; } = registry.CallsOf((CallRole.Client, null));
+
+    /// <summary>Runs <paramref name="declare"/>, whose declarations its registry keeps together, all or none.</summary>
+    public void Together(Action declare)
+    {
+        registry.Together(declare);
+    }
 
     /// <summary>A resolver registered: its procedure to the server families, and to the notification families when it notifies.</summary>
     public ResolverSeries DeclareResolver(Procedure procedure, bool notifies)
     {
-        return given.Registry.DeclareResolver((procedure, notifies), given.Side);
+        return registry.DeclareResolver((procedure, notifies));
     }
 
     /// <summary>A requester made: its procedure to the client families.</summary>
     public CallSeries DeclareRequester(Procedure procedure)
     {
-        return given.Registry.DeclareRequester(procedure, given.Side);
+        return registry.DeclareRequester(procedure);
     }
 
     /// <summary>A notification registered, on the side that hears: its procedure to the notification families.</summary>
     public HearingSeries DeclareNotification(Procedure procedure)
     {
-        return given.Registry.DeclareNotification(procedure);
+        return registry.DeclareNotification(procedure);
     }
 }
 

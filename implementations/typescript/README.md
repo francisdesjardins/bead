@@ -31,6 +31,8 @@ The package has no root entry. You import from its subpaths:
 
 ## A client
 
+Connect the client to the server's `port`:
+
 ```ts
 const client = createWebSocketClient();
 
@@ -70,8 +72,13 @@ called. A promise a listener returns is yours to catch: Node ends the process on
 
 ### Credentials
 
+Set `accessToken` on a client to authenticate its connection with an access token from your
+identity provider. The first call that uses the connection's session waits for authentication.
+The client renews it before it ends. A call or notification registration can explicitly give
+none to go without waiting. See [the access-token example](../../docs/guides/cookbook-realtime.md#authenticate-with-your-identity-providers-token).
+
 A client can present a credential with each call. Give a `JWT` as the client's default, and renew it when
-the router withdraws it:
+the router withdraws it. Here `token` is the signed credential and `signIn` returns a fresh one:
 
 ```ts
 const client = createWebSocketClient({ credential: { scheme: CredentialScheme.JWT, token } });
@@ -99,7 +106,7 @@ whose two links are secure. Anywhere else the call fails before it goes, with `D
 `ELSEWHERE` stands for a credential the transport carries beside the envelope. Over HTTP it is the
 `Authorization` of each request's `POST`. Over WebSocket it is the `Authorization` of the upgrade, which
 only `ws` can write, so a page presents a `JWT`. One connection carries one such credential, so changing it
-means connecting again:
+means connecting again. Here `signIn` returns the credential and `port` is the server's port:
 
 ```ts
 import { WebSocket } from 'ws';
@@ -149,10 +156,12 @@ proxy that sends it elsewhere gets your credential, in the clear
 
 ## A server
 
+Give the server your verifier's `jwk` and the `port` to listen on:
+
 ```ts
 const server = createWebSocketServer({
   credentials: {
-    audience: 'https://api.example.com',
+    audiences: ['https://api.example.com'],
     keys: [{ algorithm: 'ES256', issuer: 'https://id.example.com', jwk }],
   },
 });
@@ -220,7 +229,7 @@ write its own address there, so list the proxies instead if yours is reachable t
 ([0030](../../docs/decisions/0030-a-server-believes-x-forwarded-for-from-the-proxies-it-names-and-counts.md)).
 
 `refusal` tells each refusal the transport judges, with its status, its reason, the host and origin asked
-for and the client's address, never a credential:
+for and the client's address, never a credential. Listen on the HTTP transport `server`:
 
 ```ts
 server.on('refusal', ({ address, authority, origin, port, reason, status }) => {
@@ -234,7 +243,11 @@ Those strings come from the client, so quote them in a log. A page's WebSocket s
 
 ### Credentials and sessions
 
-`credentials` says what the server verifies. A `JWT` needs an `audience`, and `keys`, a `keySet` that
+Set `verifyAccessToken` and `audiences` on the server's credentials to accept a connection's access
+token. The verifier gives the token's claims. The server uses them to open the connection's
+session and count the time it has left (spec 13.11, 13.13).
+
+`credentials` says what the server verifies. A `JWT` needs `audiences`, and `keys`, a `keySet` that
 fetches the keys of the issuers it names, or both. It must be an access token as RFC 9068 defines it, signed
 with `ES256` or `HS256`. An `ELSEWHERE` needs `verify(carried, signal)`, which gives `{ id, data, end }`,
 or nothing when the credential does not hold. A scheme you gave nothing for is refused
@@ -253,7 +266,8 @@ credential's session before its time: `server.router.endSession(identifier)` end
 holds opens a new one.
 
 The router tells each call it refuses for its credential or its admission through `accessRefused`, with the
-stage, the code, the reason, the procedure and the client's address, and never the credential. The rules are
+stage, the code, the reason, the name of the hook that refused it, the procedure and the client's address, and
+never the credential. The rules are
 in [the specification, section 13](../../spec/spec.md#13-sessions), and the
 [cookbook](../../docs/guides/cookbook-realtime.md#authenticate-calls-with-a-jwt-and-admission-hooks) follows
 a `JWT` from client to hook.
@@ -310,8 +324,9 @@ export const GreeterProcedures = Object.freeze({
 ```
 
 `requestOf` declares a call the client makes, one it can also subscribe to when it has a `notification`.
-`commandOf` declares a call the server makes to a client. `admission` is `none`, `session`, or the name of a
-hook the server provides. `failures` lists the failures the procedure can answer, taken from the service's
+`commandOf` declares a call the server makes to a client. `admission` is `none`, `session`, the name of a
+hook the server provides, or several of the last two: `{ allOf: ['session', { hook: 'polite' }] }` asks them in
+that order, and the first that refuses answers. `failures` lists the failures the procedure can answer, taken from the service's
 catalogue.
 
 A payload is read and written by a codec: `PAYLOAD_CODECS.raw`, `.text` or `.json`, `protoCodecOf(schema)`
@@ -319,6 +334,8 @@ from `proto` for a protobuf message, or your own with `payloadCodecOf({ decode, 
 refuses what it cannot read with a `SyntaxError`, and what it cannot write with a `TypeError`.
 
 ### Serving
+
+Offer the greeter on your Bead `server`. Use the caller's `connectionHandle` to send it a command:
 
 ```ts
 const greeter = createServiceServer(GreeterProcedures, {
@@ -345,7 +362,8 @@ await greeter.to(connectionHandle).command.clock('now');
 
 To write that resolver in a file of its own, use `definersOf`. It gives a definer for each procedure, a
 command's included, which infers the resolver's types. You write one type, what your application gives its
-resolvers:
+resolvers. Here `IWeather` describes your weather service, `weather` supplies it, and `greeter` serves
+the procedures above:
 
 ```ts
 const resolver = definersOf<{ weather: IWeather }>()(GreeterProcedures);
@@ -396,6 +414,8 @@ closed. When nobody answers it in time, `closeOnCommandTimeout: true` on the ser
 
 ### Calling
 
+Give the greeter a Bead `client` for its calls. Here `render` displays each notification:
+
 ```ts
 const greeter = createServiceClient(GreeterProcedures, client, { windows: { news: 1 } });
 
@@ -406,7 +426,10 @@ greeter.on('clock', (_request, response) => {
 const greeting = await greeter.request
   .sayHello('Ada', { timeout: 2_000 })
   .catch((error: unknown) => {
-    return GreeterFailures.is(error, 'NOBODY_TO_GREET') ? 'nobody' : Promise.reject(error);
+    if (GreeterFailures.is(error, 'NOBODY_TO_GREET')) {
+      return 'nobody';
+    }
+    throw error;
   });
 
 await using news = await greeter.notifications.news('subscribe', (item) => {
@@ -440,6 +463,11 @@ violation.
 acts on a terminal. A log that puts the line in a quoted or a JSON field encodes it as it does any text, since a
 `"` in it is left as it is.
 
+`attachReporter(server, report)`, from `server`, gives one function what a server's router and its transport
+report, an `IPartReport` each: its `line`, and the error, the connection or the refusal it comes from.
+`reporterOf('client', report)` is a listener of `error` that gives it what a client's router or its transport
+reports.
+
 ### Subscriptions
 
 `notifications.<name>(payload, callback, options?)` subscribes and gives a registration. `await using` or
@@ -457,7 +485,11 @@ Without a window, notifications go out as they are made. With one, a callback th
 subscription. To space notifications in time instead, do it around `notify`.
 
 A client subscribes to a procedure once. While that subscription stands, a second callback joins it and
-sends no request, so its payload goes nowhere.
+sends no request, so its payload goes nowhere. A callback of another client side built on the same client,
+of the same revision of the contract, joins it too, so two client sides that ask for different things take a
+client each. A notification asked for again at another revision is refused, so a side of another revision
+takes a client of its own. If the first registration fails or is cancelled before it is answered, the ones
+that joined it meanwhile fail with it. Register them again.
 
 ### Large payloads and limits
 
@@ -479,7 +511,8 @@ picks it with `destinationId`. The relay reads no payload.
 
 By default a relay admits only a call that presents a `JWT` or an `ELSEWHERE`, which it forwards for the
 destination to verify. A destination registered without an `audience` takes neither. To let a call in on its
-session at the relay, write the `beforeRoute` yourself and check the destination there:
+session at the relay, check the destination in `beforeRoute`. Here `requireCredential` checks
+for a credential the relay can forward, and `devicesOf` reads the destination IDs from your session:
 
 ```ts
 // a requester reaches a destination its session names, or forwards a credential its destination verifies
@@ -620,6 +653,9 @@ It tries without end unless `reconnect` bounds it, or stays down with `reconnect
 takes over its id, it stays down until you start it again. You can start a participant again after `stop`,
 not after its dispose.
 
+A server transport's `error` also tells each report of its participant, after the transport's own dispose too.
+Close what its listeners use, a log for instance, once the participant's dispose settled.
+
 `createMemoryBroker()` is a whole broker in one process, for tests, which can hold, drop or repeat a
 message.
 
@@ -675,7 +711,8 @@ must already have the exchange and a queue for each name, which
 A gateway answers a service's procedures as plain HTTP and JSON, for callers that do not speak Bead. beadc
 writes its routes, its OpenAPI document and an HTTP client into `bead_http.ts` when an output of
 `beadc.yaml` has a [`gateway`](../../builder/README.md#http-and-the-openapi-document). It needs
-`@bufbuild/protobuf@^2.17.0`.
+`@bufbuild/protobuf@^2.17.0`. Join your `webSocket` server transport to the memory transport, and give
+the gateway the document, problem types and routes from `bead_http.ts`:
 
 ```ts
 const memory = createMemoryTransportServer();
@@ -712,6 +749,16 @@ not serve. To answer on a server of yours, mount `gateway.listener` there: it re
 that is not its own. Put it before anything that reads a body, such as Express's body parsers, or call it
 from Fastify's `onRequest`. A body already read is answered 500.
 
+Call `routeExpectations(server)` from `@francisdesjardins/bead/http-gateway` on the server you mount
+the gateway on. It lets the gateway judge `Expect` as on its own listener. The call can come before
+or after the server listens.
+
+```ts
+import { routeExpectations } from '@francisdesjardins/bead/http-gateway';
+
+routeExpectations(server);
+```
+
 The generated `<Service>HttpClient` calls a gateway through `fetch`, on the default routes. Each procedure
 is a method, and one that notifies has a `subscribe…` method that you read with `for await`. It throws the
 same `FailureError` and never reconnects. [`spec/transcoding.md`](../../spec/transcoding.md) states all of
@@ -724,7 +771,7 @@ its procedure, how long it took, and what went out or came in. A router's `debug
 broker participant's each parcel. They show at most a credential's scheme. While nobody listens, each call,
 envelope or parcel costs one check.
 
-`filterDebug` and `filterEnvelopeDebug` keep part of it, in the words of the `debug` package:
+`filterDebug` and `filterEnvelopeDebug` filter your Bead `client`'s events in the words of the `debug` package:
 
 ```ts
 const filter = () => {
@@ -753,7 +800,8 @@ runs. A first filter that does not hold throws a `ProgrammerError`. A later one 
 place, and nothing tells you.
 
 `createMetricsRegistry()` counts calls, notifications and durations, by service and procedure. Give it as
-`metricsRegistry` to a client or a server, and serve its text to Prometheus:
+`metricsRegistry` to a client or a server, and serve its text to Prometheus. The Bead server listens
+on `port`:
 
 ```ts
 import { createServer } from 'node:http';

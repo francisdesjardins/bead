@@ -5,6 +5,7 @@ import type { WebSocket as WsWebSocket, WebSocketServer } from 'ws';
 import { WebSocketServer as WsServer } from 'ws';
 import { createWebSocketServer } from '../websocket-server';
 import {
+  nodeBufferOf,
   allClosed,
   createTestClock,
   host,
@@ -65,8 +66,8 @@ const startEnvelopeServer = async () => {
   const readers: ((received: IReceivedEnvelope) => void)[] = [];
 
   server.on('connection', (socket) => {
-    socket.on('message', (data: Buffer) => {
-      const envelope = readEnvelope(bytesOf(data), {
+    socket.on('message', (data) => {
+      const envelope = readEnvelope(bytesOf(nodeBufferOf(data)), {
         failures: SERVER_FAILURES,
         maximumEnvelopeBytes: Number.MAX_SAFE_INTEGER,
       });

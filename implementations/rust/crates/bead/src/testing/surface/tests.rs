@@ -64,6 +64,10 @@ fn modified(library: &Library, seconds: u64) {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test reads one archive from parallel consumers on native threads"
+)]
 fn shares_one_archive_read_across_parallel_consumers() {
     let archives = Archives::new();
     let library = archives.library("bead-a", b"archive bytes");

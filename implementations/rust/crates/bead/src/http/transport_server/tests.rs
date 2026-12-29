@@ -11,6 +11,7 @@ use super::*;
 use crate::envelope::constants::{EnvelopeKind, RESERVATION};
 use crate::http::peer::Told as Heard;
 use crate::http::peer::*;
+use crate::http::server_fields::{AFTER_HEADER, WAIT_HEADER};
 use crate::router::types::LIMIT_DEFAULTS;
 use crate::testing::wire::{ResponseReader, text_of_latin1};
 use crate::testing::{Instant, SteppingClock, patience, rest};
@@ -20,22 +21,43 @@ mod listens;
 mod over_tls;
 mod tls_wire;
 
-// spec 15.40
+// what a server answers: its status, and its refusal where it is one
+type Answered = (u16, Option<&'static str>);
+
+const PATH_UNKNOWN: Answered = (404, Some(HTTP_REFUSALS.path));
+
+// a pathname, a target's path, and what its server answers there, as every side's twin plays it
+const PATHS_ANSWERED: [(&str, &str, Answered); 18] = [
+    ("/bead path", "/bead%20path", (201, None)),
+    ("a/../bead", "/bead", (201, None)),
+    ("bead|path", "/bead%7Cpath", (201, None)),
+    ("bead|path", "/bead|path", PATH_UNKNOWN),
+    ("bead[path]", "/bead%5Bpath%5D", (201, None)),
+    ("bead[path]", "/bead[path]", PATH_UNKNOWN),
+    ("bead[path]", "/bead%5bpath%5d", PATH_UNKNOWN),
+    ("bead%", "/bead%25", (201, None)),
+    ("bead%", "/bead%", PATH_UNKNOWN),
+    ("bead%", "/bead%2525", PATH_UNKNOWN),
+    ("bead%zz", "/bead%zz", PATH_UNKNOWN),
+    ("/bead", "/b%65ad", PATH_UNKNOWN),
+    ("/bead%41path", "/bead%41path", (201, None)),
+    ("/bead%41path", "/beadApath", PATH_UNKNOWN),
+    ("/bead%7cpath", "/bead%7cpath", (201, None)),
+    ("/bead%7cpath", "/bead%7Cpath", PATH_UNKNOWN),
+    ("/a%2fb", "/a/b", PATH_UNKNOWN),
+    ("/b", "/a/%2e%2e/b", PATH_UNKNOWN),
+];
+
+// * hyper cuts a target at its #, so a raw one never reaches a path that writes %23
+const FRAGMENTS_ANSWERED: [(&str, &str, Answered); 2] = [
+    ("/a#b", "/a%23b", (201, None)),
+    ("/a#b", "/a#b", PATH_UNKNOWN),
+];
+
+// spec 15.40; RFC 3986 §6.2.1
 #[tokio::test]
 async fn answers_at_the_path_its_pathname_writes_octet_for_octet() {
-    let unknown = Some(HTTP_REFUSALS.path.to_owned());
-
-    for (pathname, target, answer) in [
-        ("/bead path", "/bead%20path", (201, None)),
-        ("a/../bead", "/bead", (201, None)),
-        ("/bead%41path", "/bead%41path", (201, None)),
-        ("/bead%41path", "/beadApath", (404, unknown.clone())),
-        ("bead|path", "/bead%7Cpath", (201, None)),
-        ("bead|path", "/bead|path", (404, unknown.clone())),
-        // * hyper cuts a target at its #, so a raw one never reaches a path that writes %23
-        ("/a#b", "/a%23b", (201, None)),
-        ("/a#b", "/a#b", (404, unknown.clone())),
-    ] {
+    for (pathname, target, answer) in PATHS_ANSWERED.into_iter().chain(FRAGMENTS_ANSWERED) {
         let started = started(&HttpTransportServerOptions {
             pathname: Some(pathname.to_owned()),
             ..HttpTransportServerOptions::default()
@@ -54,7 +76,7 @@ async fn answers_at_the_path_its_pathname_writes_octet_for_octet() {
         let answered = raw_answer_of(started.port, request.as_bytes()).await;
 
         assert_eq!(
-            (answered.status, answered.refusal),
+            (answered.status, answered.refusal.as_deref()),
             answer,
             "{pathname:?}, {target:?}"
         );
@@ -379,6 +401,312 @@ async fn answers_408_a_head_begun_late_in_a_kept_alive_socket_s_idle_span_that_d
     started.stop().await;
 }
 
+// how long a test waits past a bound of a second: spec 15.12's 2 seconds, a platform's second and
+// half a second more, a bound of another side's 10 seconds never near
+const PAST_IDLE_TIMEOUT: Duration = Duration::from_millis(4_500);
+const OTHER_TIMEOUT: Duration = Duration::from_secs(10);
+
+// writes `head` on `stream`, its first 20 bytes then, `past` later, the others, and reads its status
+async fn status_in_two<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    (head, past): (&[u8], Duration),
+) -> u16 {
+    let (first, others) = head.split_at(20);
+
+    stream.write_all(first).await.unwrap();
+    rest(past).await;
+    // * a server that closed meanwhile is told by the answer read
+    stream.write_all(others).await.ok();
+
+    read_answer(stream, &mut ResponseReader::new())
+        .await
+        .head
+        .status
+}
+
+// spec 15.12
+#[tokio::test]
+async fn answers_a_head_begun_within_keep_alive_timeout_and_whole_past_it_within_headers_timeout() {
+    let started = started(&HttpTransportServerOptions {
+        headers_timeout: Some(OTHER_TIMEOUT),
+        keep_alive_timeout: Some(IDLE_TIMEOUT),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let head = Post::default().request(started.port);
+    let mut socket = TcpStream::connect((HOST, started.port)).await.unwrap();
+
+    assert_eq!(
+        status_in_two(&mut socket, (&head, Duration::ZERO)).await,
+        201,
+        "drawn"
+    );
+    assert_eq!(
+        status_in_two(&mut socket, (&head, PAST_IDLE_TIMEOUT)).await,
+        201,
+        "a head within its own time"
+    );
+    started.stop().await;
+}
+
+// spec 15.12
+#[tokio::test]
+async fn answers_408_a_head_begun_behind_the_answer_under_way_that_does_not_come_whole() {
+    let started = started(&HttpTransportServerOptions {
+        headers_timeout: Some(Duration::from_secs(3)),
+        keep_alive_timeout: Some(IDLE_TIMEOUT),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let port = started.port;
+    let drawn = posted(
+        port,
+        &Post {
+            fields: vec![format!("{LISTEN_HEADER}: ?1")],
+            ..Post::default()
+        },
+    )
+    .await;
+    let token = &drawn.head.fields[CONNECTION_TOKEN_HEADER];
+    let mut socket = TcpStream::connect((HOST, port)).await.unwrap();
+    let mut reader = ResponseReader::new();
+
+    socket
+        .write_all(
+            head_of(
+                ("GET", "/bead"),
+                (
+                    port,
+                    &[
+                        &format!("{CONNECTION_TOKEN_HEADER}: {token}"),
+                        &format!("{AFTER_HEADER}: 0"),
+                        &format!("{WAIT_HEADER}: 1000"),
+                    ],
+                ),
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    rest(Duration::from_millis(500)).await;
+    socket
+        .write_all(&Post::default().request(port)[..20])
+        .await
+        .unwrap();
+    assert_eq!(
+        read_answer(&mut socket, &mut reader).await.head.status,
+        204,
+        "its listen's end"
+    );
+
+    let answered = Instant::now();
+    let answer = read_answer(&mut socket, &mut ResponseReader::new()).await;
+
+    assert_eq!(answer.head.status, 408, "its head never whole");
+    // the whole headers timeout from that answer's end, where the keep-alive one would end it first
+    assert!(
+        answered.elapsed() > Duration::from_millis(2_500),
+        "{:?} in",
+        answered.elapsed()
+    );
+    started.stop().await;
+}
+
+// spec 15.12
+#[tokio::test]
+async fn gives_a_head_begun_behind_the_answer_to_a_request_with_a_body_its_headers_timeout() {
+    let started = started(&HttpTransportServerOptions {
+        headers_timeout: Some(Duration::from_secs(6)),
+        keep_alive_timeout: Some(IDLE_TIMEOUT),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let port = started.port;
+    let (handle, token) = connect(&started).await;
+    let mut socket = TcpStream::connect((HOST, port)).await.unwrap();
+    let asked = Post {
+        token: Some(&token),
+        body: envelope_of(REQUEST, (1, 0)),
+        ..Post::default()
+    };
+
+    socket.write_all(&asked.request(port)).await.unwrap();
+    started.recorder.messages(1).await;
+    // its request is whole, its answer under way
+    rest(Duration::from_millis(200)).await;
+    socket
+        .write_all(&Post::default().request(port)[..20])
+        .await
+        .unwrap();
+    rest(Duration::from_millis(200)).await;
+    started
+        .send(&envelope_of(RESULT, (1, 0)), &handle)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_answer(&mut socket, &mut ResponseReader::new())
+            .await
+            .head
+            .status,
+        200,
+        "its call's answer"
+    );
+
+    let answered = Instant::now();
+    let answer = read_answer(&mut socket, &mut ResponseReader::new()).await;
+
+    assert_eq!(answer.head.status, 408, "its head never whole");
+    // past its keep-alive timeout, 15.12's 2 seconds, a platform's check and a second more
+    assert!(
+        answered.elapsed() > Duration::from_secs(5),
+        "{:?} in",
+        answered.elapsed()
+    );
+    started.stop().await;
+}
+
+// spec 15.12, RFC 9112 §2.2: an empty line before a request line begins no head
+#[tokio::test]
+async fn closes_a_kept_alive_socket_that_sends_empty_lines_alone_without_another_response() {
+    let started = started(&HttpTransportServerOptions {
+        headers_timeout: Some(IDLE_TIMEOUT),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let port = started.port;
+    let (mut reading, mut writing) = TcpStream::connect((HOST, port)).await.unwrap().into_split();
+    let mut reader = ResponseReader::new();
+
+    writing
+        .write_all(&Post::default().request(port))
+        .await
+        .unwrap();
+    assert_eq!(
+        read_answer(&mut reading, &mut reader).await.head.status,
+        201,
+        "drawn"
+    );
+
+    let from = Instant::now();
+    let dripping = crate::testing::spawn(async move {
+        loop {
+            writing.write_all(b"\r\n").await.ok();
+            rest(Duration::from_millis(300)).await;
+        }
+    });
+    let mut came = reader.take_rest();
+    let (took, rest) = end_of(&mut reading, from).await;
+
+    dripping.abort();
+    came.extend_from_slice(&rest);
+    assert_idle_end(took, "empty lines alone");
+    assert_eq!(String::from_utf8_lossy(&came), "", "no second response");
+    started.stop().await;
+}
+
+// spec 15.12
+#[tokio::test]
+async fn holds_a_socket_silent_from_its_open_to_headers_timeout_whatever_its_keep_alive_timeout() {
+    let held = started(&HttpTransportServerOptions {
+        headers_timeout: Some(IDLE_TIMEOUT),
+        keep_alive_timeout: Some(OTHER_TIMEOUT),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let kept = started(&HttpTransportServerOptions {
+        headers_timeout: Some(OTHER_TIMEOUT),
+        keep_alive_timeout: Some(IDLE_TIMEOUT),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let mut ended = TcpStream::connect((HOST, held.port)).await.unwrap();
+    let mut open = TcpStream::connect((HOST, kept.port)).await.unwrap();
+    let (took, _) = end_of(&mut ended, Instant::now()).await;
+
+    assert_idle_end(took, "silent from its open");
+    rest(PAST_IDLE_TIMEOUT).await;
+    open.write_all(&Post::default().request(kept.port))
+        .await
+        .unwrap();
+    assert_eq!(
+        read_answer(&mut open, &mut ResponseReader::new())
+            .await
+            .head
+            .status,
+        201,
+        "kept past its keep-alive timeout"
+    );
+    held.stop().await;
+    kept.stop().await;
+}
+
+// spec 15.12
+#[tokio::test]
+async fn reads_whole_at_its_address_and_its_web_socket_s_a_first_head_begun_late_in_its_socket_s_silence_within_headers_timeout_of_its_first_byte()
+ {
+    let headers_timeout = Some(Duration::from_secs(3));
+    let started = started(&HttpTransportServerOptions {
+        headers_timeout,
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let web_socket = crate::websocket::transport_server::WebSocketTransportServer::new(
+        &crate::WebSocketTransportServerOptions {
+            headers_timeout,
+            ..crate::WebSocketTransportServerOptions::default()
+        },
+    )
+    .unwrap();
+    let web_socket_port = web_socket
+        .start(&TransportServerStartOptions {
+            address: Some(HOST.to_owned()),
+            find_open_port: Some(true),
+            ..TransportServerStartOptions::default()
+        })
+        .await
+        .unwrap()
+        .port;
+    let status_of = async |port: u16, head: Vec<u8>| {
+        let mut socket = TcpStream::connect((HOST, port)).await.unwrap();
+
+        rest(Duration::from_secs(2)).await;
+        status_in_two(&mut socket, (&head, Duration::from_secs(2))).await
+    };
+    // * at the WebSocket's address no upgrade, refused once its head is whole
+    let answered = tokio::join!(
+        status_of(started.port, Post::default().request(started.port)),
+        status_of(
+            web_socket_port,
+            format!("GET / HTTP/1.1\r\nHost: {HOST}\r\n\r\n").into_bytes()
+        )
+    );
+
+    assert_eq!(answered, (201, 426), "each head whole within its time");
+    web_socket.stop().await.unwrap();
+    started.stop().await;
+}
+
+// spec 15.12
+#[tokio::test]
+async fn takes_its_policy_s_headers_timeout_for_a_keep_alive_timeout_neither_gives() {
+    let policy = HttpPolicy::of(&crate::HttpPolicyOptions {
+        headers_timeout: Some(IDLE_TIMEOUT),
+        ..crate::HttpPolicyOptions::default()
+    })
+    .unwrap();
+    let started = started(&HttpTransportServerOptions {
+        policy: Some(policy),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let mut socket = TcpStream::connect((HOST, started.port)).await.unwrap();
+    let (took, came) = idle_past_answer((&mut socket, started.port)).await;
+
+    assert_idle_end(took, "its policy's");
+    assert!(came.is_empty(), "no second response");
+    started.stop().await;
+}
+
 // a refusal's status and mark, and what it tells of its request: its authority and its origin
 type Mark<'a> = (u16, &'a str);
 type Told<'a> = (Option<&'a str>, Option<&'a str>);
@@ -689,6 +1017,7 @@ async fn answers_an_answer_sent_as_its_request_is_handed_on_in_one_go() {
                 credential: None,
                 address: None,
                 port: None,
+                is_credential: false,
                 may_overtake: false,
                 is_text: false,
             };
@@ -759,6 +1088,7 @@ async fn hands_a_request_on_with_its_authorization_whole_and_any_other_envelope_
                     credential: Some(BEARER.to_owned()),
                     address: None,
                     port: None,
+                    is_credential: false,
                     may_overtake: false,
                     is_text: false,
                 };
@@ -3543,6 +3873,7 @@ async fn keeps_a_connection_whose_refused_exchange_lost_its_socket_and_closes_on
         credential: None,
         address: None,
         port: None,
+        is_credential: false,
         may_overtake: false,
         is_text: false,
     };
@@ -4034,7 +4365,7 @@ async fn tells_each_refusal_it_judges_of_its_own_its_status_its_reason_the_reque
     for head in [
         "POST /bead HTTP/1.1\r\nHost: localhost:\r\nContent-Length: 0\r\n\r\n",
         "POST /bead HTTP/1.1\r\nHost: a.test\r\nHost: b.test\r\nContent-Length: 0\r\n\r\n",
-        "POST /bead HTTP/1.1\r\nHost: bead.test\r\nX-Other: caf\u{e9}\r\nContent-Length: 0\r\n\r\n",
+        "POST /bead HTTP/1.1\r\nHost: bead.test\r\naccept: caf\u{e9}\r\nContent-Length: 0\r\n\r\n",
     ] {
         let answer = raw_answer_of(port, &crate::testing::wire::latin1_of(head).unwrap()).await;
 
@@ -4196,6 +4527,7 @@ async fn loses_an_answer_whose_client_reads_slower_than_minimum_send_bytes_per_s
         credential: None,
         address: None,
         port: None,
+        is_credential: false,
         may_overtake: false,
         is_text: false,
     };
@@ -4563,6 +4895,7 @@ async fn answers_a_request_whole_when_its_answer_comes_before_40_ms_passed_from_
                 credential: None,
                 address: None,
                 port: None,
+                is_credential: false,
                 may_overtake: false,
                 is_text: false,
             };

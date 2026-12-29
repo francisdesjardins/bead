@@ -61,7 +61,7 @@ export const ALLOWED = Object.freeze({
   'implementations/typescript/src/service/requester.ts': 1,
   'implementations/typescript/src/service/resolver.ts': 1,
   'implementations/typescript/src/transcoding/http-gateway.ts': 2,
-  'implementations/dotnet/src/Bead.Core/Notifications/Notification.cs': 1,
+  'implementations/dotnet/src/Bead.Core/Notifications/NotificationShared.cs': 1,
   'implementations/dotnet/src/Bead.Core/Router/RouterCore.cs': 2,
   'implementations/dotnet/src/Bead.Core/Service/ServiceManager.Requester.cs': 1,
   'implementations/dotnet/src/Bead.Core/Service/ServiceManager.Resolver.cs': 1,

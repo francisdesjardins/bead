@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Bead.Tests;
 
 /// <summary>
@@ -115,6 +117,34 @@ public sealed partial class RouterServerTests
 
     // definition
 
+    // spec 9.2
+    [Fact]
+    public async Task Relays_a_destination_s_SESSION_REQUIRED_unchanged_to_a_call_that_presented_OPAQUE()
+    {
+        using var device = StartRelayed(new Setup
+        {
+            SessionOf = (request, _) =>
+            {
+                return ValueTask.FromResult(CallSession.ConnectionSessionOf(request.Header.Credential, (Token, "leg A")));
+            },
+        });
+        var signIn = Echo with { ProcedureId = 6, ProcedureName = "signIn" };
+        var refusal = Failure.OfProtocol(ProtocolCode.SessionRequired, "sign in at the destination");
+        var services = new ServiceManager(device.Router);
+        services.GetRequestResolver(signIn, new RequestResolverDependencies<string, string> { Serializer = Text })((_, response) =>
+        {
+            return response.Fail(refusal);
+        });
+
+        Deliver(First, To(7, Presenting(RequestOf(1, signIn), Token)));
+        await Settle();
+
+        var answer = Assert.Single(_transport.Sent);
+        Assert.Equal(1u, answer.Envelope.Header.CallId);
+        Assert.Equal(refusal with { Relays = 1 }, answer.Envelope.Failure);
+    }
+
+
     [Fact]
     public async Task Relays_a_request_to_the_destination_it_names_admitted_once_and_brings_the_answer_back_under_its_call_id_a_failure_of_the_target_s_one_relay_more()
     {
@@ -160,6 +190,64 @@ public sealed partial class RouterServerTests
         // the target's own failures are answered, not reported
         Assert.Empty(_errors);
         Assert.Equal([new Destination(7, "the device")], Router.Destinations());
+    }
+
+    [Fact]
+    public async Task A_relay_returns_the_first_refusal_of_a_destinations_ordered_admission_with_its_detail()
+    {
+        await using var transport = new MemoryTransportServer(new MemoryTransportServerOptions { Clock = _time });
+        await using var device = new Server<string>(transport, new ServerOptions { Scheduler = _scheduler, ResolverScheduler = _scheduler });
+        await using var outbound = new MemoryTransportClient();
+        using var toDevice = new RouterClient(outbound, new RouterClientOptions { Scheduler = _scheduler, ResolverScheduler = _scheduler });
+        var procedure = SeveralProcedures.Publish;
+        var admitWriter = false;
+        var service = new ServiceServer<SeveralProcedures>([procedure], new ServiceServerOptions<SeveralProcedures>
+        {
+            Admissions = new SeveralAdmissions(new Dictionary<string, AdmissionHook>
+            {
+                ["writer"] = new AdmissionHook
+                {
+                    Admits = (_) => { return admitWriter; },
+                    Detail = "writers alone",
+                },
+            }),
+        });
+        service.On(procedure, (_, _) => { throw new InvalidOperationException("a refused call reached its resolver"); });
+        service.Offer(device);
+        await transport.Start();
+        await outbound.Connect(new MemoryTransportClientConnectOptions { Server = transport });
+        Start(new RouterServerOptions { Relay = Admitting });
+        _transport.Open(First);
+        Router.RegisterDestination(toDevice, new DestinationOptions { DestinationId = 7, Label = "the device" });
+
+        var firstReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _transport.OnSend = (_, envelope) =>
+        {
+            if (envelope.Header is FailureHeader { CallId: 1 })
+            {
+                firstReply.TrySetResult();
+            }
+            if (envelope.Header is FailureHeader { CallId: 3 })
+            {
+                secondReply.TrySetResult();
+            }
+        };
+
+        Deliver(First, To(7, RequestOf(1, procedure.Procedure)));
+        await firstReply.Task.WaitAsync(Patience, Cancelled);
+        admitWriter = true;
+        Deliver(First, To(7, RequestOf(3, procedure.Procedure)));
+        await secondReply.Task.WaitAsync(Patience, Cancelled);
+        await Settle();
+
+        Assert.Equal(
+            [
+                Failure.OfProtocol(ProtocolCode.AccessDenied, "writers alone") with { Relays = 1 },
+                Failure.OfProtocol(ProtocolCode.SessionRequired, "the call runs in no session") with { Relays = 1 },
+            ],
+            _transport.Sent.Select((entry) => { return entry.Envelope.Failure; }));
+        Assert.Equal(["first failure 1 AccessDenied", "first failure 3 SessionRequired"], SentSince());
     }
 
     [Fact]
@@ -332,6 +420,87 @@ public sealed partial class RouterServerTests
         Assert.Empty(device.Pipe.ClientSent);
     }
 
+    // spec 14.7
+    [Fact]
+    public async Task Lends_its_connections_session_to_a_call_it_forwards_after_a_call_of_its_own_alone()
+    {
+        var asks = 0;
+        await using var transport = new MemoryTransportServer(new MemoryTransportServerOptions { Clock = _time });
+        await using var destination = new Server<string>(transport, new ServerOptions
+        {
+            Credentials = new Credentials
+            {
+                Audiences = ["api"],
+                VerifyAccessToken = (token, _) =>
+                {
+                    Assert.Equal("relay", token);
+
+                    return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
+                    {
+                        aud = "api",
+                        exp = _time.GetUtcNow().ToUnixTimeSeconds() + 600,
+                        iss = Issuer,
+                        sub = token,
+                    }));
+                },
+            },
+        });
+        destination.Services.GetRequestResolver(Echo, new RequestResolverDependencies<string, string> { Serializer = Text })((request, response) =>
+        {
+            var person = request.Session?.Data is JsonElement claims ? claims.GetProperty("sub").GetString() : null;
+
+            return response.Answer(person ?? "nobody");
+        });
+        await transport.Start();
+        await using var outbound = new MemoryTransportClient(new MemoryTransportClientOptions { Clock = _time });
+        using var legB = new RouterClient(outbound, new RouterClientOptions
+        {
+            AccessToken = (_) =>
+            {
+                Interlocked.Increment(ref asks);
+
+                return ValueTask.FromResult<string?>("relay");
+            },
+        });
+        await outbound.Connect(new MemoryTransportClientConnectOptions { Server = transport });
+        var legA = new Pipe(First, null) { Clock = _time, IsSecure = true };
+        using var relaying = new RouterServer(legA.Server, new RouterServerOptions
+        {
+            Relay = new RelayOptions { BeforeRoute = destination.ShareLegBSession },
+            SessionOf = (request, _) =>
+            {
+                return ValueTask.FromResult(CallSession.ConnectionSessionOf(request.Header.Credential, (Token, "requester")));
+            },
+        });
+        using var requester = new RouterClient(legA.Client, new RouterClientOptions());
+        relaying.RegisterDestination(legB, new DestinationOptions { DestinationId = 7 });
+        legA.Open();
+
+        Assert.Equal("nobody", await Forwarded());
+        Assert.Equal(0, asks);
+        var own = await legB.Request(ReadOnlyMemory<byte>.Empty, new RouterRequest(Echo, new ResolvedRequestOptions { Timeout = Patience }))
+            .WaitAsync(Patience, Cancelled);
+        Assert.Equal("relay", Text.Decode(own.Payload));
+        Assert.Equal("relay", await Forwarded());
+        await destination.Router.EndSession(new SessionIdentifier { Issuer = Issuer, Sub = "relay" });
+        Assert.Equal("nobody", await Forwarded());
+        await outbound.Reconnect();
+        Assert.Equal("nobody", await Forwarded());
+        _time.Advance(TimeSpan.FromSeconds(14));
+        Assert.Equal(1, asks);
+
+        async Task<string> Forwarded()
+        {
+            var answer = await requester.Request(ReadOnlyMemory<byte>.Empty, new RouterRequest(Echo, new ResolvedRequestOptions
+            {
+                DestinationId = 7,
+                Timeout = Patience,
+            })).WaitAsync(Patience, Cancelled);
+
+            return Text.Decode(answer.Payload);
+        }
+    }
+
     [Fact]
     public async Task Answers_a_JWT_past_the_calls_its_key_set_lets_wait_CAPACITY_EXCEEDED_at_its_first_step_reporting_nothing_as_a_relay_that_verifies()
     {
@@ -344,7 +513,7 @@ public sealed partial class RouterServerTests
         {
             Credentials = new Credentials
             {
-                Audience = Audience,
+                Audiences = [Audience],
                 KeySet = new JwtKeySet
                 {
                     Issuers = [Issuer],
@@ -586,6 +755,44 @@ public sealed partial class RouterServerTests
         await Settle();
 
         Assert.Empty(time.Armed.Skip(armed));
+    }
+
+    // docs/support.md, Differences: leg A ended by its CANCEL or its close, the dispose made ahead of
+    // that turn, sets leg B's token aside
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Leaves_leg_B_on_a_connection_of_its_own_uncancelled_as_leg_A_ends_right_ahead_of_its_router_s_dispose(bool isClosed)
+    {
+        using var gate = new ManualResetEventSlim();
+
+        Start(new RouterServerOptions { Relay = Admitting });
+        _transport.Open(First);
+        _transport.Open(Second);
+        Router.RegisterDestination(new ConnectionTarget(Second), new DestinationOptions { DestinationId = 7 });
+        Deliver(First, To(7, RequestOf(1, payload: "hi")));
+        await Settle();
+        Assert.Equal(["second request 2 hi"], SentSince());
+        _scheduler.Post(() =>
+        {
+            gate.Wait(Patience, Cancelled);
+        });
+
+        if (isClosed)
+        {
+            _transport.Closed(First);
+        }
+        else
+        {
+            Deliver(First, CancelOf(1));
+        }
+
+        Router.Dispose();
+        gate.Set();
+        await Settle();
+        _time.Advance(TimeSpan.FromSeconds(5));
+        await Settle();
+        Assert.Empty(SentSince());
     }
 
     [Fact]

@@ -1,6 +1,8 @@
 {
   "format": "bead-blueprint/1",
-  "requires": [],
+  "requires": [
+    "admission-all-of"
+  ],
   "reservedServices": {
     "ids": [],
     "names": []
@@ -297,6 +299,51 @@
           "result": {
             "encoding": "json"
           }
+        },
+        {
+          "admission": {
+            "allOf": [
+              "session",
+              {
+                "hook": "known"
+              },
+              {
+                "hook": "writer"
+              }
+            ]
+          },
+          "description": "Admits a call by three rules, asked in their order.",
+          "failures": [],
+          "procedureId": 20,
+          "procedureKind": "request",
+          "procedureName": "guarded",
+          "request": {
+            "encoding": "json"
+          },
+          "result": {
+            "encoding": "json"
+          }
+        },
+        {
+          "admission": {
+            "allOf": [
+              {
+                "hook": "nobody"
+              },
+              "session"
+            ]
+          },
+          "description": "Admits nobody, by a hook asked before the session.",
+          "failures": [],
+          "procedureId": 21,
+          "procedureKind": "request",
+          "procedureName": "barred",
+          "request": {
+            "encoding": "json"
+          },
+          "result": {
+            "encoding": "json"
+          }
         }
       ],
       "reserved": {
@@ -306,8 +353,8 @@
       },
       "serviceId": 1,
       "serviceName": "Interop",
-      "serviceRevision": 2
+      "serviceRevision": 3
     }
   ],
-  "specVersion": "0.24.0"
+  "specVersion": "0.25.0"
 }

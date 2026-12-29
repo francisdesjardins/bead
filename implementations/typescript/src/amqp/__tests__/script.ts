@@ -9,16 +9,8 @@
 
 import { once } from 'node:events';
 import type { Server, Socket } from 'node:net';
-import rhea, {
-  type AmqpError,
-  type Connection,
-  type Delivery,
-  type EventContext,
-  type Message,
-  type Receiver,
-  type Sender,
-  type Session,
-} from 'rhea';
+import rhea, { type AmqpError, type Delivery, type EventContext, type Message } from 'rhea';
+import type { Connection, Container, Receiver, Sender, Session } from '../endpoints';
 
 // interfaces
 
@@ -230,7 +222,7 @@ export const createAmqpScript = async (options?: {
       return 'accepted';
     },
   };
-  const container = rhea.create_container({ id: 'script' });
+  const container: Container = rhea.create_container({ id: 'script' });
   // the PLAIN each connection authenticated by, as it came
   const plains = new WeakMap<object, { password: string; username: string }>();
   const tls = options?.tls;
@@ -255,7 +247,7 @@ export const createAmqpScript = async (options?: {
     // a connection that ended before its OPEN came is no link
   });
   container.on('connection_open', (context: EventContext) => {
-    const { connection } = context;
+    const connection: Connection = context.connection;
     const attaches: IScriptedAttach[] = [];
     const deliveries: IScriptedDelivery[] = [];
     const detached: IScriptedAttach[] = [];

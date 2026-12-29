@@ -86,9 +86,8 @@ const FIRST_RETRY: Duration = Duration::from_secs(1);
 const RETRY_CEILING: Duration = Duration::from_secs(30);
 
 // how long a pooled connection goes unused before its pool closes it, as undici keeps 4 s: under
-// Node's 5 s `keepAliveTimeout` and every Bead server's `headersTimeout` at its default (spec
-// 15.12); a server's `headersTimeout` under 5 s races it, as hyper and Kestrel send no
-// `Keep-Alive` hint to read
+// Node's 5 s `keepAliveTimeout` and every Bead server's at its default (spec 15.12); a server's
+// `keepAliveTimeout` under 5 s races it, as hyper and Kestrel send no `Keep-Alive` hint to read
 pub(crate) const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(4);
 
 // what a `Retry-After` that says nothing readable asks: the server's own second
@@ -154,8 +153,8 @@ pub struct HttpTransportClientConnectOptions {
     /// The server's port.
     pub port: u16,
     /// The path the server answers on, written as spec 15.40 writes it: the URL Standard's
-    /// `pathname` setter, `|` as `%7C`. `/bead` when none. One whose path holds `%00` is refused
-    /// at the connect.
+    /// `pathname` setter, held to RFC 3986, an escape as given. `/bead` when none. One whose path
+    /// holds `%00` is refused at the connect.
     pub pathname: Option<String>,
     /// Whether its exchanges go over TLS, `https`: `false` when none.
     pub secured: Option<bool>,

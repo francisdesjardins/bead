@@ -2393,3 +2393,56 @@ pub(super) async fn loses_its_link_at_its_broker_s_end() {
     assert_eq!(read.end, Some(ReadEnd::Fin), "its end, no reset");
     held.ended(&read).await;
 }
+
+// spec 15.21, 15.27
+#[tokio::test]
+async fn fails_a_start_whose_name_its_mqtt_broker_refuses_behind_a_message_over_a_websocket_it_closes_behind_that_refusal()
+ {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let participant = relinking_over(&options_over(&listener));
+    let (offered, _offers) = mpsc::unbounded_channel();
+    let peer = spawn(async move {
+        let mut peer = accepted(&listener, offered).await;
+
+        assert_eq!(binary_of(&mut peer).await[0], 0x10, "a CONNECT");
+        peer.send(Message::Binary(Bytes::from(connack(&Connack::default()))))
+            .await
+            .unwrap();
+
+        let inbox = binary_of(&mut peer).await;
+
+        peer.send(Message::Binary(Bytes::from(suback(
+            u16::from_be_bytes([inbox[2], inbox[3]]),
+            1,
+        ))))
+        .await
+        .unwrap();
+
+        let name = binary_of(&mut peer).await;
+        // * a PUBLISH of QoS 1 to its inbox, the refusal, then its close
+        let mut bytes = vec![0x32, 17, 0, 10];
+
+        bytes.extend_from_slice(b"bead/i/ada");
+        bytes.extend_from_slice(&[0, 9, 0, 1, 2]);
+        bytes.extend(suback(u16::from_be_bytes([name[2], name[3]]), 0x87));
+        peer.send(Message::Binary(Bytes::from(bytes)))
+            .await
+            .unwrap();
+        peer.close(None).await.ok();
+        while let Some(Ok(_)) = peer.next().await {}
+    });
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["admin"]))
+        .unwrap();
+    let refused = patience(PATIENCE, server.start())
+        .await
+        .unwrap()
+        .unwrap_err();
+
+    assert_eq!(
+        refused.to_string(),
+        "the broker of ada refused the subscription to bead/s/admin: 0x87"
+    );
+    participant.dispose().await;
+    patience(PATIENCE, peer).await.unwrap().unwrap();
+}

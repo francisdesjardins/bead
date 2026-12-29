@@ -24,7 +24,8 @@ and it has not run in production.
 
 What is left to write is the resolvers and the calls. This is adapted from
 [`examples/hello`](examples/hello), whose C# and Rust halves do the same. There, the wiring beadc writes joins
-the parts:
+the parts. Here `server` listens on `port`, `dependencies` go to each resolver, and the `greeted`
+admission hook checks that `sayHello` has greeted the caller before `countDown` runs:
 
 ```ts
 // the server: a resolver in a file of its own, which asks its caller back before it answers
@@ -71,10 +72,12 @@ await greeter.notifications.countDown({ from: 3 }, async ({ remaining }) => {
   client in one TypeScript program, then a call you add yourself. After it,
   [Getting started](docs/guides/getting-started.md) builds a complete project, a C# server and a
   TypeScript client.
+- To add Bead to a project you already have, follow [Installing Bead](docs/guides/installing.md).
 - To decide whether it fits, read [How Bead fits together](docs/guides/architecture-overview.md),
   which sets it beside gRPC-Web, Connect and SignalR.
 - For a `JWT`, sessions, roles, reconnection, Prometheus or the DevTools panel, there are
-  [recipes](docs/guides/cookbook-realtime.md).
+  [recipes](docs/guides/cookbook-realtime.md), among them how to authenticate a connection with
+  [your identity provider's token](docs/guides/cookbook-realtime.md#authenticate-with-your-identity-providers-token).
 - To know the protocol, read [the page](https://beadproto.dev/) first, then
   [the specification](spec/spec.md).
 

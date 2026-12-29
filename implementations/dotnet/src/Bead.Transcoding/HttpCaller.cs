@@ -92,6 +92,7 @@ public sealed class HttpCaller : IDisposable
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private readonly HttpClient _http;
     private readonly Uri _url;
+    private readonly string _path;
     private readonly HttpCallerOptions _options;
     private readonly JsonForm _form;
 
@@ -101,7 +102,7 @@ public sealed class HttpCaller : IDisposable
         ArgumentNullException.ThrowIfNull(routes);
         ArgumentNullException.ThrowIfNull(url);
 
-        if (!url.IsAbsoluteUri || (url.Scheme != "http" && url.Scheme != "https") || url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0 || !IsLiteralEnded(url))
+        if (!url.IsAbsoluteUri || (url.Scheme != "http" && url.Scheme != "https") || url.Port == 0 || url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0 || !IsLiteralEnded(url))
         {
             throw new ArgumentException(UrlRefused, nameof(url));
         }
@@ -137,11 +138,38 @@ public sealed class HttpCaller : IDisposable
         HttpRedirects.AssertHandler(handler, nameof(options));
 
         _url = new UriBuilder(url) { Host = host }.Uri;
+
+        // ! read from the URL as it was given: `_url` is UriBuilder's text, its `%41` decoded
+        var path = UrlPath.WrittenOf(UrlPath.RestOf(url.OriginalString));
+
+        _path = path.EndsWith('/') ? path : $"{path}/";
         _http = new HttpClient(handler, disposeHandler: _options.Handler is null) { Timeout = Timeout.InfiniteTimeSpan };
         _form = new JsonForm(routes.SelectMany((route) =>
         {
             return new[] { route.Request.Descriptor, route.Result.Descriptor, route.Notification?.Descriptor }.OfType<Google.Protobuf.Reflection.MessageDescriptor>();
         }));
+    }
+
+    // a default route's reference resolved against the base (RFC 3986 §5.2), as spec 15.40 writes a path;
+    // null off the base's origin
+    private Uri? TargetOf(string reference)
+    {
+        var resolved = new Uri(_url, reference);
+        var origin = _url.GetLeftPart(UriPartial.Authority);
+
+        // ! judged on the reference resolved: text joined behind the origin never leaves it
+        if (resolved.GetLeftPart(UriPartial.Authority) != origin)
+        {
+            return null;
+        }
+
+        // * a relative path is merged with the base's (§5.2.3); a reference that opens with a `/`, a `\` or
+        // a scheme replaces it
+        var isMerged = reference is not ['/' or '\\', ..] && !Uri.TryCreate(reference, UriKind.Absolute, out _);
+        var path = UrlPath.WrittenOf(isMerged ? _path + reference : resolved.AbsolutePath);
+
+        // ! built as text: a Uri resolved from a base canonicalizes the path again, `%41` decoded with it
+        return new Uri(origin + path, new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true });
     }
 
     // ! .NET's Uri drops the text between an IP literal and its path that is no port, as in
@@ -323,13 +351,8 @@ public sealed class HttpCaller : IDisposable
             throw new ArgumentException("an HTTP client calls a default POST route with a whole body and result", nameof(route));
         }
 
-        var baseUrl = new UriBuilder(_url) { Path = _url.AbsolutePath.TrimEnd('/') + "/" }.Uri;
-        var target = new Uri(baseUrl, template.Template.StartsWith('/') ? template.Template[1..] : template.Template);
-
-        if (target.GetLeftPart(UriPartial.Authority) != _url.GetLeftPart(UriPartial.Authority))
-        {
-            throw new ArgumentException("an HTTP route stays on its gateway origin", nameof(route));
-        }
+        var target = TargetOf(template.Template.StartsWith('/') ? template.Template[1..] : template.Template)
+            ?? throw new ArgumentException("an HTTP route stays on its gateway origin", nameof(route));
 
         var authorization = options?.WithoutAuthorization == true ? null : options?.Authorization ?? _options.Authorization;
 

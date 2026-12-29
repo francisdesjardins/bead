@@ -22,9 +22,8 @@ public sealed record ServiceClientOptions<TService>
 {
     /// <summary>
     /// The window of each procedure that notifies, above 0: its subscription paced at it (spec
-    /// 11.4). It paces every procedure of its name. One not given goes unpaced. A window for a
-    /// procedure the service lacks, or one that does not notify, is an
-    /// <see cref="ArgumentException"/>.
+    /// 11.4). One not given goes unpaced. A window for a procedure the service lacks, or one that
+    /// does not notify, is an <see cref="ArgumentException"/>.
     /// </summary>
     public IServiceWindows<TService>? Windows { get; init; }
 
@@ -62,7 +61,7 @@ public sealed class ServiceClient<TService>
 
     private readonly Lock _gate = new();
     private readonly ServiceManager _services;
-    private readonly Dictionary<ProcedureAddress, IServiceProcedure<TService>> _procedures = [];
+    private readonly Dictionary<ProcedureAddress, IServiceProcedure<TService>> _procedures;
     private readonly Dictionary<ProcedureAddress, object> _requesters = [];
     private readonly Dictionary<ProcedureAddress, object> _notifications = [];
     private readonly HashSet<ProcedureAddress> _answered = [];
@@ -70,9 +69,9 @@ public sealed class ServiceClient<TService>
 
     /// <summary>
     /// The client side of <paramref name="procedures"/>, over <paramref name="client"/>: two at one
-    /// address, one the service layer did not describe, and a window for a procedure the service
-    /// lacks or one that does not notify, are an <see cref="ArgumentException"/>; a window below 1
-    /// too, as its notification refuses it.
+    /// address, of two service ids or of one name (spec 16.6), one the service layer did not
+    /// describe, and a window for a procedure the service lacks or one that does not notify, are an
+    /// <see cref="ArgumentException"/>; a window below 1 too, as its notification refuses it.
     /// A procedure its client's services hold already at another window, a second client side over
     /// one Bead client, is an <see cref="InvalidOperationException"/>.
     /// </summary>
@@ -86,10 +85,7 @@ public sealed class ServiceClient<TService>
 
         var judging = new RequesterJudging { FailFast = _failFast, Validates = options?.Validates ?? false };
 
-        foreach (var procedure in procedures)
-        {
-            ServiceLayer.Hold(_procedures, procedure);
-        }
+        _procedures = ServiceLayer.HeldOf(procedures);
 
         var notifying = _procedures.Values.Where((procedure) =>
         {
@@ -180,7 +176,7 @@ public sealed class ServiceClient<TService>
         ArgumentNullException.ThrowIfNull(callback);
         ServiceLayer.CheckKnown(_procedures, procedure);
 
-        if (procedure.Admission.HookName is { } hook)
+        if (procedure.Admission.Hooks.FirstOrDefault() is { } hook)
         {
             throw new ArgumentException(
                 $"{procedure.Procedure.ProcedureName} is admitted by the hook {hook}, which a client side is given none of",

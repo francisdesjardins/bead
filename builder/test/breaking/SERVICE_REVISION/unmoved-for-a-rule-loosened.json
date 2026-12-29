@@ -3,7 +3,7 @@
     {
       "op": "replace",
       "path": "/requires",
-      "value": ["validate"]
+      "value": ["admission-all-of", "validate"]
     },
     {
       "op": "add",
@@ -55,7 +55,7 @@
     {
       "op": "replace",
       "path": "/requires",
-      "value": ["validate"]
+      "value": ["admission-all-of", "validate"]
     },
     {
       "op": "add",

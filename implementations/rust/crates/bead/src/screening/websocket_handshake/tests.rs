@@ -11,6 +11,25 @@ use super::{
     WebSocketRefusals, refusal_of_handshake, told_of_handshake,
 };
 
+#[cfg(feature = "websocket")]
+#[test]
+fn the_subprotocol_lists() {
+    use crate::testing::vectors;
+
+    let lists: Vec<vectors::SubprotocolListVector> =
+        vectors::of("subprotocolLists").expect("the subprotocol lists");
+
+    assert!(!lists.is_empty());
+    for list in lists {
+        assert_eq!(
+            super::is_offered_list(&list.protocols),
+            list.taken,
+            "{}",
+            list.name
+        );
+    }
+}
+
 const KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
 
 // RFC 6455 §1.3's handshake, from a host and an origin the server takes
@@ -340,7 +359,7 @@ fn refuses_what_http_refuses_of_its_own_first_a_host_missing_repeated_or_no_host
 }
 
 #[test]
-fn refuses_first_unmarked_a_field_holding_a_control_character_but_a_tab_or_an_octet_past_ascii_or_whose_value_starts_or_ends_with_a_space_or_a_tab_whatever_else_the_request_holds()
+fn refuses_first_unmarked_a_field_holding_a_control_character_but_a_tab_one_it_reads_holding_an_octet_past_ascii_or_one_whose_value_starts_or_ends_with_a_space_or_a_tab_whatever_else_the_request_holds()
  {
     let padded = format!("  {KEY}\t");
 
@@ -349,7 +368,7 @@ fn refuses_first_unmarked_a_field_holding_a_control_character_but_a_tab_or_an_oc
     assert_eq!(
         answers_of(&[
             plain(&[("Origin", "http://caf\u{e9}.example")]),
-            plain(&[("X-Other", "caf\u{e9}")]),
+            plain(&[("accept", "caf\u{e9}")]),
             plain(&[("X-Other", "a\u{7}b")]),
             plain(&[("X-Other", "a\u{7f}b")]),
             without(
@@ -360,7 +379,7 @@ fn refuses_first_unmarked_a_field_holding_a_control_character_but_a_tab_or_an_oc
                 &["host"]
             ),
             request_of(
-                &[("X-Other", "caf\u{e9}")],
+                &[("accept", "caf\u{e9}")],
                 Shape {
                     method: Some("POST"),
                     without: &["upgrade"],

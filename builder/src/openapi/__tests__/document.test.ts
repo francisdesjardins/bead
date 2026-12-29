@@ -6,8 +6,9 @@ import { expect, test } from '@playwright/test';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 
 import { checkRoots } from '../../check.ts';
-import { editionRoot } from '../../front-end/__tests__/derive.ts';
+import { editionRoot, writeRoot } from '../../front-end/__tests__/derive.ts';
 import { hasError } from '../../diagnostics.ts';
+import type { AdmissionRule } from '../../model/admission.ts';
 import type { IBlueprint } from '../../model/blueprint.ts';
 import {
   comparePrecedence,
@@ -16,6 +17,7 @@ import {
   servedRoutesOf,
   templateOf,
 } from '../../model/routes.ts';
+import { cutOf } from '../../model/selection.ts';
 import { documentOf, documentValueOf } from '../document.ts';
 import { messageSchemaOf } from '../schemas.ts';
 
@@ -378,7 +380,7 @@ test("one blueprint gives one sequence of bytes: members sorted, two spaces, a f
     'paths',
     'tags',
   ]);
-  expect(value.info).toEqual({ title: 'Interop', version: 'Interop.2' });
+  expect(value.info).toEqual({ title: 'Interop', version: 'Interop.3' });
   expect(value.components.securitySchemes).toEqual({
     credential: { type: 'apiKey', in: 'header', name: 'x-key' },
   });
@@ -548,4 +550,284 @@ test('keeps the rules of a body a variable binds into', () => {
     additionalProperties: false,
     description: "x.v1.UpdateBookRequest. Bead's mapping reads each field by its proto name too.",
   });
+});
+
+// transcoding 11.5 and 11.6: what an admission's rules give an operation
+test('lists a 401 on every operation, a 403 where the admission holds a hook, and requires a credential where it holds session', () => {
+  const UNAUTHORIZED =
+    'SESSION_REQUIRED: a call that needs a session and has none, or a credential that does not hold.';
+  const FORBIDDEN =
+    "ACCESS_DENIED: a call that is refused; or the gateway's own refusal, named by bead-refusal.";
+  const admissions: readonly (readonly [AdmissionRule, boolean, boolean])[] = [
+    ['none', false, false],
+    ['session', false, true],
+    [{ hook: 'staff' }, true, false],
+    [{ allOf: ['session', { hook: 'staff' }] }, true, true],
+    [{ allOf: [{ hook: 'staff' }, 'session'] }, true, true],
+    [{ allOf: [{ hook: 'staff' }, { hook: 'clerk' }] }, true, false],
+  ];
+  const blueprint = transcodingBlueprint();
+  const [service] = blueprint.services;
+  const echo = service?.procedures.find((procedure) => {
+    return procedure.procedureName === 'echo';
+  });
+
+  if (service === undefined || echo === undefined) {
+    throw new Error('spec/transcoding.proto declares echo');
+  }
+
+  for (const [admission, forbids, requires] of admissions) {
+    const document = documentValueOf({
+      ...blueprint,
+      services: [{ ...service, procedures: [{ ...echo, admission }] }],
+    }) as {
+      paths: Record<
+        string,
+        Record<string, { responses: Record<string, { description: string }>; security: unknown }>
+      >;
+    };
+    const [path] = Object.values(document.paths);
+    const operation = path?.['post'];
+    const named = JSON.stringify(admission);
+
+    expect(operation?.responses['401'], named).toMatchObject({
+      description: UNAUTHORIZED,
+      headers: { 'WWW-Authenticate': {} },
+    });
+    expect(operation?.responses['403']?.description, named).toBe(forbids ? FORBIDDEN : undefined);
+    expect(operation?.security, named).toEqual([...(requires ? [] : [{}]), { credential: [] }]);
+  }
+});
+
+// a blueprint of `x/v1/x.proto`, its messages and its services in `body`, of an admission of none
+const contractOf = (root: string, body: string): IBlueprint => {
+  return blueprintOf(
+    writeRoot('x/v1/x.proto', {
+      root,
+      text: `syntax = "proto3";
+
+package x.v1;
+
+import "bead/options.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/any.proto";
+
+option (bead.file) = {
+  admission: {
+    none: {}
+  }
+};
+${body}`,
+    })
+  );
+};
+
+// the document of a gateway that selects `include`, every procedure where it names none
+const gatewayDocumentOf = (blueprint: IBlueprint, include?: readonly string[]): string => {
+  const { gateway } = cutOf(blueprint, {
+    gateway: include === undefined ? {} : { procedures: [{ include }] },
+  });
+
+  if (gateway === undefined) {
+    throw new Error('the cut holds no gateway');
+  }
+
+  return documentOf(gateway);
+};
+
+// the names of a document's schemas, and of those its references name
+const schemaNamesOf = (text: string): { readonly held: string[]; readonly named: string[] } => {
+  const document = JSON.parse(text) as { components: { schemas: Record<string, unknown> } };
+  const named = [...text.matchAll(/"\$ref": "#\/components\/schemas\/([^"]+)"/gu)].map((found) => {
+    return found[1] ?? '';
+  });
+
+  return {
+    held: Object.keys(document.components.schemas),
+    named: [...new Set(named)].sort(),
+  };
+};
+
+// transcoding 11.7: a schema only where an operation reaches it, wherever it names it from
+test('holds the schemas its operations reach, wherever they name one, and no other', () => {
+  const blueprint = contractOf(
+    'reached',
+    `
+enum InQuery { IN_QUERY_NONE = 0; }
+enum InPath { IN_PATH_NONE = 0; }
+enum InMap { IN_MAP_NONE = 0; }
+enum InOneof { IN_ONEOF_NONE = 0; }
+enum InCommand { IN_COMMAND_NONE = 0; }
+
+message FindRequest { InQuery query = 1; InPath path = 2; }
+message Tree {
+  Tree left = 1;
+  repeated Branch branches = 2;
+  map<string, Leaf> leaves = 3;
+  oneof kind { Choice choice = 4; InOneof other = 5; }
+}
+message Branch { string id = 1; }
+message Leaf { InMap at = 1; }
+message Choice { string id = 1; }
+
+message BindRequest { Bound bound = 1; }
+message Bound { string name = 1; Deep deep = 2; }
+message Deep { string id = 1; }
+message BindResponse { Part part = 1; Aside aside = 2; }
+message Part { string id = 1; }
+message Aside { string id = 1; }
+
+message WatchRequest { string ref = 1 [json_name = "$ref"]; }
+message WatchResponse { string id = 1; }
+message Beat { Pulse pulse = 1; }
+message Pulse { string id = 1; }
+
+message PackRequest { Envelope envelope = 1; }
+message Envelope {
+  // What it carries.
+  google.protobuf.Any detail = 1;
+}
+message PackResponse { string id = 1; }
+
+message ObeyRequest { InCommand at = 1; }
+message ObeyResponse { string id = 1; }
+
+// Answers.
+service XService {
+  option (bead.service) = { id: 1 revision: 1 };
+  // Finds.
+  rpc Find(FindRequest) returns (Tree) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (bead.procedure) = { id: 1 };
+    option (google.api.http) = { get: "/v1/find/{path}" };
+  }
+  // Binds.
+  rpc Bind(BindRequest) returns (BindResponse) {
+    option (bead.procedure) = { id: 2 };
+    option (google.api.http) = { post: "/v1/bind/{bound.name}" body: "*" response_body: "part" };
+  }
+  // Watches.
+  rpc Watch(WatchRequest) returns (WatchResponse) {
+    option (bead.procedure) = { id: 3 notifies: { message: "Beat" } };
+  }
+  // Packs.
+  rpc Pack(PackRequest) returns (PackResponse) { option (bead.procedure) = { id: 4 }; }
+  // Obeys.
+  rpc Obey(ObeyRequest) returns (ObeyResponse) { option (bead.procedure) = { id: 5 command: {} }; }
+}
+`
+  );
+  const whole = schemaNamesOf(documentOf(blueprint));
+  const reachedBy = (procedure: string): string[] => {
+    const { held, named } = schemaNamesOf(gatewayDocumentOf(blueprint, [`X/${procedure}`]));
+
+    expect(named, procedure).toEqual(held);
+
+    return held;
+  };
+  const ofTree = ['Branch', 'Choice', 'InMap', 'InOneof', 'Leaf'];
+  const xs = (names: readonly string[]): string[] => {
+    return [
+      'Problem',
+      ...names.map((name) => {
+        return `x.v1.${name}`;
+      }),
+    ].sort();
+  };
+
+  expect(reachedBy('find')).toEqual(xs(['FindRequest', 'InPath', 'InQuery', 'Tree', ...ofTree]));
+  // * its default route answers its whole result, its rule its `part` alone
+  expect(reachedBy('bind')).toEqual(
+    xs(['Aside', 'BindRequest', 'BindResponse', 'Bound', 'Deep', 'Part'])
+  );
+  expect(reachedBy('watch')).toEqual(xs(['Beat', 'Pulse', 'WatchRequest', 'WatchResponse']));
+  // * an Any keeps no other message: what one packs is named at run time alone (5.4, item 6)
+  expect(reachedBy('pack')).toEqual(xs(['Envelope', 'PackRequest', 'PackResponse']));
+
+  // * the whole document's are theirs together, a command's in none
+  expect(whole.named).toEqual(whole.held);
+  expect(whole.held).toEqual(
+    [
+      ...new Set(
+        ['find', 'bind', 'watch', 'pack'].flatMap((procedure) => {
+          return reachedBy(procedure);
+        })
+      ),
+    ].sort()
+  );
+});
+
+// transcoding 11.7 and 11.5: a ValidationProblem only where a request holds rules
+test('holds a ValidationProblem where an operation answers 422, and none elsewhere', () => {
+  const root = editionRoot('ruled', {
+    imports: ['buf/validate/validate.proto'],
+    messages: [
+      '// Ruled.',
+      'message Ruled {',
+      '  string name = 1 [(buf.validate.field).string.min_len = 1];',
+      '}',
+      '',
+      '// Free.',
+      'message Free {',
+      '  string name = 1;',
+      '}',
+    ],
+    rpcs: [
+      ['Judge', 'Ruled', 'post: "/v1/judge" body: "*"'],
+      ['Take', 'Free', 'post: "/v1/take" body: "*"'],
+    ],
+  });
+  const blueprint = blueprintOf(root);
+
+  expect(schemaNamesOf(gatewayDocumentOf(blueprint, ['X/judge'])).held).toEqual([
+    'Problem',
+    'ValidationProblem',
+    'x.v1.Response',
+    'x.v1.Ruled',
+  ]);
+  expect(schemaNamesOf(gatewayDocumentOf(blueprint, ['X/take'])).held).toEqual([
+    'Problem',
+    'x.v1.Free',
+    'x.v1.Response',
+  ]);
+});
+
+// transcoding 11.2: the services of its info and its tags
+test("names no service of commands alone, so the blueprint's document is byte for byte a gateway's of every procedure; one of no route names its services", () => {
+  const orders = `
+// Orders.
+service OrdersService {
+  option (bead.service) = { id: 2 revision: 4 };
+  // Obeys.
+  rpc Obey(Thing) returns (Thing) { option (bead.procedure) = { id: 1 command: {} }; }
+}
+`;
+  const thing = `
+message Thing { string id = 1; }
+`;
+  const blueprint = contractOf(
+    'commands-beside',
+    `${thing}
+// Answers.
+service AlphaService {
+  option (bead.service) = { id: 1 revision: 1 };
+  // Reads.
+  rpc Read(Thing) returns (Thing) { option (bead.procedure) = { id: 1 }; }
+}
+${orders}`
+  );
+  const alone = documentValueOf(contractOf('commands-alone', `${thing}${orders}`));
+
+  expect(documentValueOf(blueprint)).toMatchObject({
+    info: { title: 'Alpha', version: 'Alpha.1' },
+    tags: [{ name: 'Alpha' }],
+  });
+  expect(documentOf(blueprint)).toBe(gatewayDocumentOf(blueprint));
+  expect(alone).toMatchObject({
+    info: { title: 'Orders', version: 'Orders.4' },
+    tags: [{ name: 'Orders' }],
+    paths: {},
+    components: { schemas: {} },
+  });
+  expect(oasValidator()(alone)).toBe(true);
 });

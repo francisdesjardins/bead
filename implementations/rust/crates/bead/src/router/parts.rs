@@ -18,7 +18,7 @@ use crate::envelope::{
 };
 use crate::failures::errors::ProgrammerError;
 use crate::failures::failure::{Failure, ProcedureAddress, byte_count_of};
-use crate::router::core::microseconds_of;
+use crate::router::core::{CallSignal, microseconds_of};
 use crate::router::transfer::{
     Chunk, ChunkOutcome, IncomingBounds, IncomingTransfer, OutgoingTransfer,
 };
@@ -851,6 +851,7 @@ pub(crate) type OnSent = Box<dyn FnMut(bool) + Send>;
 /// A request waiting for its response.
 pub(crate) struct PendingRequest {
     pub(crate) id: u64,
+    pub(crate) call_id: u32,
     pub(crate) destination_id: Option<u32>,
     pub(crate) is_sent: bool,
     pub(crate) maximum_payload_bytes: u64,
@@ -859,6 +860,8 @@ pub(crate) struct PendingRequest {
     pub(crate) receiving: Option<ResultReceiving>,
     pub(crate) reply: Option<CallReply>,
     pub(crate) sending: bool,
+    // * what ends it, beside its call id: its end stands before whatever settles the call behind it
+    pub(crate) signal: Option<CallSignal>,
     pub(crate) timeout: Option<Duration>,
     pub(crate) timer: HeldTimer,
 }
@@ -1159,6 +1162,8 @@ pub(crate) struct Answering {
     pub(crate) run: ResolverRun,
     pub(crate) is_answered: bool,
     pub(crate) is_ended: bool,
+    /// Whether its connection's session ended since its request was taken.
+    pub(crate) is_past_session: bool,
     pub(crate) receiving: Option<RequestReceiving>,
     pub(crate) series: Option<ProcedureSeries>,
     pub(crate) started_at: Duration,
@@ -1367,6 +1372,22 @@ impl AnsweringCalls {
         true
     }
 
+    /// Marks the calls open on `handle` as its session ends, whatever session each runs in: one
+    /// that runs in its connection's was taken while that session held.
+    pub(crate) fn end_session(&mut self, handle: &ConnectionHandle) {
+        if let Some(calls) = self.answering.get_mut(handle) {
+            for answering in calls.values_mut() {
+                answering.is_past_session = true;
+            }
+        }
+    }
+
+    /// Whether the session of its connection ended since the call `opened` names was taken.
+    pub(crate) fn is_past_session(&self, opened: (&CallAddress, u64)) -> bool {
+        self.answering_of(opened)
+            .is_some_and(|answering| answering.is_past_session)
+    }
+
     /// Gives a call what it receives of its payload, until the call leaves; a call not open
     /// receives nothing.
     pub(crate) fn attach(&mut self, call: &CallAddress, receiving: RequestReceiving) {
@@ -1531,6 +1552,8 @@ impl AnsweringCalls {
 #[derive(Debug, Default)]
 pub(crate) struct Announcements {
     announced: HashMap<ConnectionHandle, Option<SessionToken>>,
+    // the connection whose next answer announces, changed or not
+    again: Option<ConnectionHandle>,
 }
 
 /// What an announcement recorded, to undo should its answer not go out.
@@ -1565,7 +1588,7 @@ impl Announcements {
             Previous::Untold => current.is_none(),
         };
 
-        if is_unchanged {
+        if self.again.take().as_ref() != Some(handle) && is_unchanged {
             return None;
         }
 
@@ -1584,6 +1607,12 @@ impl Announcements {
                 previous,
             },
         ))
+    }
+
+    /// Has the answer about to go to `handle`, an authentication's, announce its session, changed or
+    /// not: over HTTP an older answer's NONE may come after it (spec 13.3, 15.5).
+    pub(crate) fn again(&mut self, handle: &ConnectionHandle) {
+        self.again = Some(Arc::clone(handle));
     }
 
     /// Undoes what an announcement recorded, unless something since recorded over it or forgot it.

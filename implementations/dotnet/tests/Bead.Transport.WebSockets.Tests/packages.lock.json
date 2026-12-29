@@ -20,6 +20,16 @@
           "Mono.Cecil": "0.11.6"
         }
       },
+      "Microsoft.Testing.Extensions.HangDump": {
+        "type": "Direct",
+        "requested": "[2.5.3, )",
+        "resolved": "2.5.3",
+        "contentHash": "GoEUNX+/qTKD394NvLTHo+Vp/CNYc8Fi3VdM8UwTzkRXMWGL2dPzh5ha4Fc42aBsIeVjw4Z+IoSJ5/n82bGSOg==",
+        "dependencies": {
+          "Microsoft.Diagnostics.NETCore.Client": "0.2.607501",
+          "Microsoft.Testing.Platform": "[2.5.3, 3.0.0)"
+        }
+      },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
         "requested": "[18.13.4, )",
@@ -45,6 +55,14 @@
         "resolved": "6.0.0",
         "contentHash": "UcSjPsst+DfAdJGVDsu346FX0ci0ah+lw3WRtn18NUwEqRt70HaOQ7lI72vy3+1LxtqI3T5GWwV39rQSrCzAeg=="
       },
+      "Microsoft.Diagnostics.NETCore.Client": {
+        "type": "Transitive",
+        "resolved": "0.2.607501",
+        "contentHash": "17Yxzao41A1oZZ5lCCAnnXOy9up5i/GVEGazBjJAUZ4UISsNAotUt6h7zvCDgfKIC46CD7jszgLzLZoscSIJQA==",
+        "dependencies": {
+          "Microsoft.Extensions.Logging.Abstractions": "6.0.4"
+        }
+      },
       "Microsoft.DiaSymReader": {
         "type": "Transitive",
         "resolved": "2.2.10",
@@ -54,6 +72,11 @@
         "type": "Transitive",
         "resolved": "10.0.10",
         "contentHash": "rfZA1RjR021RPqSmIPovfz2aOd79TGqJ9BengbjnzIISOVwjLmuSDnhCMmiY/1c6iYvGolQ1iNGzkav0u11XEA=="
+      },
+      "Microsoft.Extensions.Logging.Abstractions": {
+        "type": "Transitive",
+        "resolved": "6.0.4",
+        "contentHash": "K14wYgwOfKVELrUh5eBqlC8Wvo9vvhS3ZhIvcswV2uS/ubkTRPSQsN557EZiYUSSoZNxizG+alN4wjtdyLdcyw=="
       },
       "Microsoft.Testing.Extensions.Telemetry": {
         "type": "Transitive",
@@ -171,8 +194,8 @@
       "bead.interop": {
         "type": "Project",
         "dependencies": {
-          "FrancisDesjardins.Bead.Core": "[0.21.0, )",
-          "FrancisDesjardins.Bead.Protobuf": "[0.21.0, )"
+          "FrancisDesjardins.Bead.Core": "[0.22.0, )",
+          "FrancisDesjardins.Bead.Protobuf": "[0.22.0, )"
         }
       },
       "FrancisDesjardins.Bead.Core": {
@@ -181,14 +204,14 @@
       "FrancisDesjardins.Bead.Protobuf": {
         "type": "Project",
         "dependencies": {
-          "FrancisDesjardins.Bead.Core": "[0.21.0, )",
+          "FrancisDesjardins.Bead.Core": "[0.22.0, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
       "FrancisDesjardins.Bead.Transport.WebSockets": {
         "type": "Project",
         "dependencies": {
-          "FrancisDesjardins.Bead.Core": "[0.21.0, )"
+          "FrancisDesjardins.Bead.Core": "[0.22.0, )"
         }
       },
       "Google.Protobuf": {

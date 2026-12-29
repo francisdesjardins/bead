@@ -23,11 +23,12 @@ import { createEcmaScriptPlugin } from '@bufbuild/protoplugin';
 import { foundOf } from '../../descriptors.ts';
 import {
   type IServiceEntry,
+  ADMISSION_ALL_OF_FEATURE,
   LEGACY_REQUIRED_FEATURE,
   VALIDATE_FEATURE,
 } from '../../model/blueprint.ts';
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
-import { cutOf, type TransportKind } from '../../model/selection.ts';
+import { cutOf, leadOf, type TransportKind } from '../../model/selection.ts';
 import { bindingsOf, bindsMessages, isMessage, serviceModelOf } from '../../model/service.ts';
 import { wiringModelOf } from '../../model/wiring.ts';
 import { beadcVersion, PROTOBUF_FLOOR, protocGenEsVersion } from '../../version.ts';
@@ -40,6 +41,7 @@ import {
   marksDeprecation,
   Messages,
   sourceNameOf,
+  serviceContractOf,
 } from '../target.ts';
 import { HTTP_FILE, printHttp } from './http.ts';
 import type { ITypeScriptOptions } from './options.ts';
@@ -110,7 +112,7 @@ const parameterOf = (options: ITypeScriptOptions): string => {
 /** The TypeScript target: a `_bead.ts` for each service's file, over the service layer. */
 export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
   name: 'typescript',
-  features: new Set([LEGACY_REQUIRED_FEATURE, VALIDATE_FEATURE]),
+  features: new Set([ADMISSION_ALL_OF_FEATURE, LEGACY_REQUIRED_FEATURE, VALIDATE_FEATURE]),
   http: true,
   wiring: new Set<TransportKind>(['websocket', 'http', 'mqtt', 'amqp']),
   generate: (input: ITargetInput, options: ITypeScriptOptions): readonly IGeneratedFile[] => {
@@ -184,7 +186,14 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
             '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here'
           );
           f.print(CONTRACT_DIRECTIVE);
-          f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_11', runtime), ';');
+          f.print(
+            'void ',
+            f.import(
+              `GENERATED_CODE_SUPPORTS_VERSION_${String(serviceContractOf(services))}`,
+              runtime
+            ),
+            ';'
+          );
         }
 
         // * an output whose server names its transports: the procedures each takes, beside the
@@ -268,7 +277,7 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
       const own = file.name === SERVED_FILE || file.name === WIRING_FILE;
       const held =
         file.name === HTTP_FILE ? gateway.services : own ? [] : (files.get(file.name) ?? []);
-      const [service] = own ? blueprint.services : held;
+      const service = own ? leadOf(cut) : held[0];
       const header = headerOf(blueprint, {
         source: sourceNameOf(input.sources, service?.proto?.file),
         ...(options.messages === Messages.GENERATE && held.some(bindsMessages)

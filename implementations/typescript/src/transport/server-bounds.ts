@@ -2,7 +2,7 @@
 
 // dependencies
 
-import type { IClock, TimeoutId } from '../runtime/clock';
+import { type IClock, LONGEST_TIMER, type TimeoutId } from '../runtime/clock';
 import { GenericError, ProgrammerError } from './errors';
 import { laterTask } from '../runtime/later-task';
 import { writtenOf } from '../runtime/written-of';
@@ -53,6 +53,7 @@ export interface IHeadBoundServerLike {
   connectionsCheckingInterval?: number | undefined;
   headersTimeout?: number | undefined;
   keepAliveTimeout?: number | undefined;
+  keepAliveTimeoutBuffer?: number | undefined;
   requestTimeout?: number | undefined;
 }
 
@@ -113,18 +114,58 @@ export interface IHandshakeServerLike {
     listener: (socket: IPeerSocketLike) => void
   ): unknown;
   setSecureContext(context: unknown): unknown;
+  /** `node:http2`'s alone, under TLS or in clear. */
+  updateSettings?(settings: unknown): unknown;
 }
 
-/** What an idle bound is held to: its time, and the clock its timers run on. */
-export interface IIdleBoundOptions {
-  /** How long, in milliseconds, a TLS handshake may take, or a session go with no answer. */
+/** The part of a socket a kept socket's bound reads and ends: Node's `net.Socket`. */
+export interface IKeptSocketLike {
+  readonly bytesRead: number;
+  readonly bytesWritten: number;
+  readonly timeout?: number | undefined;
+  destroy(): unknown;
+  once(event: 'close', listener: () => void): unknown;
+}
+
+/** The part of a request a kept socket's bound reads: Node's `IncomingMessage`. */
+interface IKeptRequestLike {
+  readonly complete?: boolean;
+  readonly httpVersionMajor?: number;
+  readonly socket?: object | null;
+  once(event: 'end', listener: () => void): unknown;
+}
+
+/** The span between two heads of a kept socket, begun at the first: its timer, once one is armed. */
+interface IKeptSpan {
+  timer: TimeoutId | undefined;
+}
+
+/** An answer a kept socket's bound follows: Node's `IncomingMessage` and its `ServerResponse`. */
+export interface IFollowedAnswer {
+  readonly request: object;
+  readonly response: object;
+}
+
+/** The part of Node's HTTP server a kept socket's bound hears: each request, and its answer's end. */
+interface IKeptServerLike {
+  on(event: 'request', listener: (request: object, response: object) => void): unknown;
+}
+
+/** How long, in milliseconds, a server waits for a head, and the clock its timers run on. */
+export interface IHeadBoundOptions {
+  /** How long a TLS handshake or a head may take, and a socket go from its open with no head. */
   headersTimeout: number;
+  /** How long a socket may go past an answer, or a session with none under way, with no head. */
+  keepAliveTimeout: number;
   /** Its stack's platform clock, whatever clock the server is given. */
   platform: IClock;
 }
 
 /** What bounds a session: its idle span, and what finds its socket by its name. */
-export interface ISessionBoundOptions extends IIdleBoundOptions {
+export interface ISessionBoundOptions extends Pick<
+  IHeadBoundOptions,
+  'keepAliveTimeout' | 'platform'
+> {
   readonly socketOf?: ((name: string) => IPeerSocketLike | undefined) | undefined;
 }
 
@@ -204,6 +245,12 @@ export const LINGER_MILLISECONDS = 2_000;
 
 // how often what waits for a socket, and a server's heads, are judged
 const CHECK_MILLISECONDS = 1_000;
+
+// the `keepAliveTimeout` of a server of Node's given none
+const NODE_KEEP_ALIVE_TIMEOUT = 5_000;
+
+// what follows the answers of each server whose kept sockets are bound
+const followers = new WeakMap<object, (answer: IFollowedAnswer) => void>();
 
 // what Node's HTTP server answers each refusal of its parser's with, by its code, 400 for any
 // other, as its `socketOnError` writes it when no listener hears `clientError`
@@ -309,24 +356,222 @@ const unrefOf = (timer: TimeoutId): TimeoutId => {
 
 /**
  * Sets the bounds Node's HTTP server holds a request's head to, before it listens: its head within
- * `headersTimeout`, judged each second; a kept-alive socket's idle span, its `keepAliveTimeout`,
- * the same time (spec 15.12); and no time for the whole request, a body's rate being the
+ * `headersTimeout`, judged each second; its `keepAliveTimeout`, which each answer hints, the same
+ * unless given (spec 15.12); and no time for the whole request, a body's rate being the
  * transport's own. A server without them, `node:http2`'s in clear, is left as it is; its secure one
- * with `allowHTTP1` has them, and is set alike.
+ * with `allowHTTP1` has them, and is set alike. A server the application gave another
+ * `keepAliveTimeout` is a {@link ProgrammerError}, never set over in silence.
  */
-export const boundHeadOf = (server: IHeadBoundServerLike, headersTimeout: number): void => {
+export const boundHeadOf = (
+  server: IHeadBoundServerLike,
+  {
+    headersTimeout,
+    keepAliveTimeout = headersTimeout,
+  }: Pick<IHeadBoundOptions, 'headersTimeout'> & Partial<IHeadBoundOptions>
+): void => {
   if (typeof server.headersTimeout !== 'number') {
     return;
   }
 
+  const { keepAliveTimeout: given = NODE_KEEP_ALIVE_TIMEOUT } = server;
+
+  if (given !== NODE_KEEP_ALIVE_TIMEOUT && given !== keepAliveTimeout) {
+    throw new ProgrammerError(
+      `the server createServer built has a keepAliveTimeout of ${writtenOf(given)}, where ${writtenOf(keepAliveTimeout)} holds: give it as the option keepAliveTimeout`
+    );
+  }
+
   server.headersTimeout = headersTimeout;
-  server.keepAliveTimeout = headersTimeout;
+  // ! Node adds its buffer to it, and a timer past the longest fires at once
+  server.keepAliveTimeout = Math.min(keepAliveTimeout, LONGEST_TIMER - CHECK_MILLISECONDS);
   server.requestTimeout = 0;
   server.connectionsCheckingInterval = CHECK_MILLISECONDS;
 };
 
 /**
- * Holds an HTTP/2 session with no answer under way to `headersTimeout` (spec 15.12): its time runs
+ * Holds an HTTP/1.1 socket kept past an answer to `keepAliveTimeout` for the first byte of its next
+ * head, a check late, nothing written (spec 15.12). A socket that read something within it has
+ * `headersTimeout` more, a check late again: a head begun has come whole or had its 408 by then, and
+ * empty lines alone (RFC 9112 §2.2) end there, since Node tells no head's first byte. Set after
+ * {@link boundHeadOf}. Its timers run on `platform` and keep no process alive.
+ */
+export const boundKeptOf = (
+  server: IHeadBoundServerLike,
+  { headersTimeout, keepAliveTimeout, platform }: IHeadBoundOptions
+): void => {
+  if (typeof server.headersTimeout !== 'number') {
+    return;
+  }
+
+  // ! Node's own time on a kept socket ends a head begun in time, and moves at each read, an empty
+  // line's too: it is put past a head's 408, where it ends only what the timers below were not told
+  const span = Math.min(keepAliveTimeout + headersTimeout + 2 * CHECK_MILLISECONDS, LONGEST_TIMER);
+
+  server.keepAliveTimeoutBuffer = span - (server.keepAliveTimeout ?? 0);
+
+  const kept = new WeakMap<IKeptSocketLike, IKeptSpan>();
+  const followed = new WeakSet<object>();
+
+  // ! `take` and `idle` stand apart from the listeners of a request: a timer, or the socket's own
+  // listener, made among them would hold that request, and the body it read, as long as its socket
+  const take = (socket: IKeptSocketLike): IKeptSpan => {
+    const last = kept.get(socket);
+    const next: IKeptSpan = { timer: undefined };
+
+    if (last === undefined) {
+      socket.once('close', () => {
+        platform.clearTimeout(kept.get(socket)?.timer);
+        kept.delete(socket);
+      });
+    } else {
+      platform.clearTimeout(last.timer);
+    }
+
+    kept.set(socket, next);
+
+    return next;
+  };
+
+  // times a socket from its answer's end, `bytesRead` what it had read with its request, `silence`
+  // what it has for its next read
+  const idle = (
+    socket: IKeptSocketLike,
+    {
+      bytesRead,
+      current,
+      silence = keepAliveTimeout,
+    }: { readonly bytesRead: number; readonly current: IKeptSpan; readonly silence?: number }
+  ): void => {
+    // * Node times a socket once its last answer ended, none pipelined behind it; a body read to
+    // its end after a later request is told times nothing
+    if (socket.timeout !== span || kept.get(socket) !== current) {
+      return;
+    }
+
+    const { bytesWritten } = socket;
+
+    const wait = (milliseconds: number, past: () => void): void => {
+      current.timer = unrefOf(
+        platform.setTimeout(
+          () => {
+            // ! a head read whole takes Node's time off, an upgrade's among them, and an answer
+            // no event told moves what its socket wrote
+            if (socket.timeout === span && socket.bytesWritten === bytesWritten) {
+              past();
+            }
+          },
+          Math.min(milliseconds, LONGEST_TIMER)
+        )
+      );
+    };
+
+    const end = (): void => {
+      socket.destroy();
+    };
+
+    wait(silence + CHECK_MILLISECONDS, () => {
+      if (socket.bytesRead === bytesRead) {
+        end();
+      } else {
+        wait(headersTimeout + CHECK_MILLISECONDS, end);
+      }
+    });
+  };
+
+  const follow = (answer: IFollowedAnswer): void => {
+    const request = answer.request as IKeptRequestLike;
+    const response = answer.response as { once(event: 'close', listener: () => void): unknown };
+    const socket = request.socket as IKeptSocketLike | null | undefined;
+
+    if (
+      request.httpVersionMajor !== 1 ||
+      socket === undefined ||
+      socket === null ||
+      followed.has(response)
+    ) {
+      return;
+    }
+
+    followed.add(response);
+
+    const current = take(socket);
+
+    // what the socket had read with this request whole: past it, a head's bytes or an empty line's
+    let { bytesRead } = socket;
+    let isWhole = false;
+    let isOwed = false;
+
+    // ! a route that stops reading its body hears no `end`, so Node's parser is asked too, each half
+    // second to keep within 15.12's 2 seconds. A head begun since that body's end is not told from
+    // it: the socket has a head's time where that is the longer
+    const ask = (): void => {
+      if (kept.get(socket) !== current) {
+        return;
+      }
+
+      if (request.complete === false) {
+        current.timer = unrefOf(platform.setTimeout(ask, CHECK_MILLISECONDS / 2));
+
+        return;
+      }
+
+      // ! a timer that fired still holds its callback, and this request with it: `idle` puts none in
+      // its place on a socket upgraded meanwhile
+      current.timer = undefined;
+      isOwed = false;
+      idle(socket, {
+        bytesRead: socket.bytesRead,
+        current,
+        silence: Math.max(keepAliveTimeout, headersTimeout),
+      });
+    };
+
+    // ! a request with no body, or its body in its head's read, is whole once Node's parser returns:
+    // its `end` waits for a reader, the answer's end at the latest, and what came between is no
+    // longer told from it
+    queueMicrotask(() => {
+      isWhole = request.complete === true;
+    });
+    request.once('end', () => {
+      if (!isWhole) {
+        isWhole = true;
+        ({ bytesRead } = socket);
+      }
+
+      if (isOwed) {
+        platform.clearTimeout(current.timer);
+        idle(socket, { bytesRead, current });
+      }
+    });
+    response.once('close', () => {
+      // ! a route may answer before its request's body is whole, and read on: until it is, Node's
+      // own time holds the socket, moved by each read of that body
+      isOwed = !isWhole && request.complete === false;
+
+      if (isOwed) {
+        ask();
+      } else {
+        idle(socket, { bytesRead: isWhole ? bytesRead : socket.bytesRead, current });
+      }
+    });
+  };
+
+  followers.set(server, follow);
+  (server as unknown as IKeptServerLike).on('request', (request, response) => {
+    follow({ request, response });
+  });
+};
+
+/**
+ * Follows an answer `server`'s `request` event does not tell, one an application's own
+ * `checkContinue` or `checkExpectation` listener writes, for the bound {@link boundKeptOf} set.
+ */
+export const followAnswerOf = (server: object, answer: IFollowedAnswer): void => {
+  followers.get(server)?.(answer);
+};
+
+/**
+ * Holds an HTTP/2 session with no answer under way to `keepAliveTimeout` (spec 15.12): its time runs
  * from the call, stops at each stream it opens, and runs again in full once its last stream has
  * written its answer whole or closed, a stream reset among them; a PING or a SETTINGS moves
  * nothing. Past its time, the session closes, its GOAWAY Node's own, and is destroyed
@@ -335,7 +580,7 @@ export const boundHeadOf = (server: IHeadBoundServerLike, headersTimeout: number
  */
 export const boundSessionOf = (
   session: ISessionLike,
-  { headersTimeout, platform, socketOf }: ISessionBoundOptions
+  { keepAliveTimeout, platform, socketOf }: ISessionBoundOptions
 ): void => {
   // read while its socket is open: a socket gone has no name
   const name = nameOf(session.socket ?? {});
@@ -362,7 +607,7 @@ export const boundSessionOf = (
             }
           }, LINGER_MILLISECONDS)
         );
-      }, headersTimeout)
+      }, keepAliveTimeout)
     );
   };
 
@@ -427,24 +672,46 @@ export const onWritten = (response: IWrittenResponseLike, written: () => void): 
  * Holds each TLS handshake on `server` to `headersTimeout` (spec 15.12): a socket whose handshake
  * has not ended by then is destroyed, nothing written. A socket is told from its `connection` to
  * its `secureConnection` by its addresses and ports, which no two open sockets share. A server
- * that is not under TLS, which has no `setSecureContext`, is left as it is. Its timers run on
+ * that is not under TLS, which has no `setSecureContext`, has none to hold. Its timers run on
  * `platform` and keep no process alive. Gives what finds the open socket of a name once its
- * handshake ended.
+ * handshake ended, or, over HTTP/2 in clear, once it opened.
  */
 export const boundHandshakeOf = (
   server: object,
-  { headersTimeout, platform }: IIdleBoundOptions
+  { headersTimeout, platform }: Pick<IHeadBoundOptions, 'headersTimeout' | 'platform'>
 ): ((name: string) => IPeerSocketLike | undefined) => {
-  const secured = new Map<string, IPeerSocketLike>();
+  const opened = new Map<string, IPeerSocketLike>();
   const socketOf = (name: string): IPeerSocketLike | undefined => {
-    return secured.get(name);
+    return opened.get(name);
   };
 
-  if (typeof (server as Partial<IHandshakeServerLike>).setSecureContext !== 'function') {
+  const keep = (key: string, socket: IPeerSocketLike): void => {
+    opened.set(key, socket);
+    socket.once('close', () => {
+      if (opened.get(key) === socket) {
+        opened.delete(key);
+      }
+    });
+  };
+
+  const secure = server as IHandshakeServerLike;
+  const { setSecureContext, updateSettings } = server as Partial<IHandshakeServerLike>;
+
+  if (typeof setSecureContext !== 'function') {
+    // * a server of HTTP/1.1 alone opens no session, whose bound would look for its socket
+    if (typeof updateSettings === 'function') {
+      secure.on('connection', (socket) => {
+        const key = nameOf(socket);
+
+        if (key !== undefined) {
+          keep(key, socket);
+        }
+      });
+    }
+
     return socketOf;
   }
 
-  const secure = server as IHandshakeServerLike;
   const pending = new Map<string, TimeoutId>();
 
   const settle = (key: string): void => {
@@ -480,12 +747,7 @@ export const boundHandshakeOf = (
 
     if (key !== undefined) {
       settle(key);
-      secured.set(key, socket);
-      socket.once('close', () => {
-        if (secured.get(key) === socket) {
-          secured.delete(key);
-        }
-      });
+      keep(key, socket);
     }
   });
 

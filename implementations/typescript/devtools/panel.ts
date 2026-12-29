@@ -37,8 +37,9 @@ import { logOf, readLog } from './model/log';
 import type { ISpan } from './model/scale';
 import { codeOfCall } from './model/snippets';
 import { spanOfCalls } from './model/state';
-import { clockOf, numberOf } from './model/words';
+import { clockOf, numberOf, shownOf } from './model/words';
 import { callRowsOf, envelopeListRowsOf } from './views/calls';
+import { type ColumnWidths, resizeColumns, widthsOf, widthsTextOf } from './views/columns';
 import { type DetailTab, detailOf } from './views/detail';
 import { make, noteOf, replaceKeeping } from './views/dom';
 import { metricsViewOf } from './views/metrics';
@@ -93,6 +94,7 @@ const SIDES = Object.freeze({
 
 /** What the panel's page keeps, under its own keys: its layout, and a share for each placement. */
 const KEPT = Object.freeze({
+  columns: 'bead-devtools-columns',
   layout: 'bead-devtools-layout',
   share: Object.freeze({
     bottom: 'bead-devtools-share-bottom',
@@ -404,6 +406,10 @@ export const startPanel = (host: IPanelHost): void => {
     return 'a call not seen open';
   };
 
+  const shownNameOf = (call: ICall): string => {
+    return shownOf(nameOf(call));
+  };
+
   const isShownSource = (source: number): boolean => {
     return shown.source.value === 'all' || shown.source.value === String(source);
   };
@@ -581,7 +587,7 @@ export const startPanel = (host: IPanelHost): void => {
           markers: state.book.markers.filter(({ key }) => {
             return key > first || keys.size === 0;
           }),
-          nameOf,
+          nameOf: shownNameOf,
           now,
           selected: state.selected,
           span: state.range ?? spanOfCalls(visible),
@@ -604,7 +610,7 @@ export const startPanel = (host: IPanelHost): void => {
               return one.envelope.at - other.envelope.at;
             }),
           isAllClients,
-          nameOf,
+          nameOf: shownNameOf,
           selected: state.selected,
         }),
       ]);
@@ -663,7 +669,7 @@ export const startPanel = (host: IPanelHost): void => {
         client: clientOf(call.source),
         copy,
         earlier: earlierOf(call),
-        nameOf,
+        nameOf: shownNameOf,
         now: Date.now(),
         openResource: host.openResource,
       },
@@ -836,7 +842,7 @@ export const startPanel = (host: IPanelHost): void => {
             calls,
             keeper: state.keeper,
             callsLetGo: state.book.callsLetGo,
-            nameOf,
+            nameOf: shownNameOf,
             now: Date.now(),
             onScrub: (at) => {
               state.at = at;
@@ -861,7 +867,7 @@ export const startPanel = (host: IPanelHost): void => {
               };
             }),
             isAllClients: isEveryClient(),
-            nameOf,
+            nameOf: shownNameOf,
             now: Date.now(),
             // * the detail is the Calls view's: a row opened shows it there, its row in sight
             onOpen: (key) => {
@@ -1274,7 +1280,7 @@ export const startPanel = (host: IPanelHost): void => {
             },
       ],
       [
-        `Hide ${name}`,
+        `Hide ${shownOf(name)}`,
         call.procedureName === undefined
           ? undefined
           : () => {
@@ -1283,7 +1289,7 @@ export const startPanel = (host: IPanelHost): void => {
             },
       ],
       [
-        `Show ${name} alone`,
+        `Show ${shownOf(name)} alone`,
         call.procedureName === undefined
           ? undefined
           : () => {
@@ -1444,6 +1450,19 @@ export const startPanel = (host: IPanelHost): void => {
     layOut();
   });
   window.addEventListener('resize', layOut);
+
+  const columns: Record<string, ColumnWidths> = {};
+
+  for (const table of document.querySelectorAll<HTMLTableElement>('#list table')) {
+    columns[table.id] = widthsOf(readKept(KEPT.columns), table.id);
+    resizeColumns(table, {
+      onWidths: (widths) => {
+        columns[table.id] = widths;
+        keep(KEPT.columns, widthsTextOf(columns));
+      },
+      widths: columns[table.id],
+    });
+  }
 
   // * the splitter is WAI-ARIA APG's Window Splitter, the list its primary pane: a separator
   // whose value is the list's share, moved by its arrows, sent to its limits by Home and End.

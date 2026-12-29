@@ -1,14 +1,21 @@
+import { connect as connectTcp } from 'node:net';
 import { once } from 'node:events';
-import { connect as connectTLS, type TLSSocket } from 'node:tls';
+import { connect, type ConnectionOptions } from 'node:tls';
 import { expect } from '@playwright/test';
 import { BEAD_MEDIA_TYPE } from '../../transport/constants';
 import { closedAfter, host } from './http-transport-server-fixtures';
+import type { TestTlsSocket } from '../../net/__tests__/tls-front';
 import { TLS_FIXTURE } from '../../net/__tests__/tls-fixture';
 
 /**
  * What the HTTP/2 tests of a transport and a gateway share: a request written frame by frame, so
  * that it carries what Node's client refuses to send.
  */
+
+/** A raw TLS connection, with the socket events its TLS types leave out. */
+export const connectTestTLS = (options: ConnectionOptions): TestTlsSocket => {
+  return connect(options);
+};
 
 // interfaces
 
@@ -139,7 +146,7 @@ export const rawResetOverHTTP2 = (
   }: IRawRequestOptions = {}
 ) => {
   return new Promise<number | undefined>((resolve, reject) => {
-    const socket = connectTLS({
+    const socket = connectTestTLS({
       ALPNProtocols: ['h2'],
       ca: TLS_FIXTURE.cert,
       host,
@@ -276,7 +283,8 @@ export const streamEndOf = (frames: readonly IRawFrame[], stream: number): IRawS
 };
 
 /**
- * A raw HTTP/2 session under TLS to the server on `port`, its dynamic table held at 0 octets: each
+ * A raw HTTP/2 session to the server on `port`, under TLS unless `cleartext` is set, its
+ * dynamic table held at 0 octets: each
  * frame it reads past the first HEADERS of a stream kept, so that a reset behind a whole answer is
  * seen, and a stream ended by the client alone when a request says so. Each stream's window is
  * `initialWindowSize`, the protocol's own 65,535 octets unless given, and neither a stream's nor the
@@ -284,15 +292,20 @@ export const streamEndOf = (frames: readonly IRawFrame[], stream: number): IRawS
  */
 export const rawSessionOverHTTP2 = async (
   port: number,
-  { initialWindowSize = 65_535 }: { initialWindowSize?: number } = {}
+  {
+    cleartext = false,
+    initialWindowSize = 65_535,
+  }: { cleartext?: boolean; initialWindowSize?: number } = {}
 ) => {
-  const socket = connectTLS({
-    ALPNProtocols: ['h2'],
-    ca: TLS_FIXTURE.cert,
-    host,
-    port,
-    servername: 'localhost',
-  });
+  const socket = cleartext
+    ? connectTcp({ host, port })
+    : connectTestTLS({
+        ALPNProtocols: ['h2'],
+        ca: TLS_FIXTURE.cert,
+        host,
+        port,
+        servername: 'localhost',
+      });
   const frames: IRawFrame[] = [];
   let read = Buffer.alloc(0);
 
@@ -338,7 +351,7 @@ export const rawSessionOverHTTP2 = async (
       }
     }
   });
-  await once(socket, 'secureConnect');
+  await once(socket, cleartext ? 'connect' : 'secureConnect');
   // its preface, then a SETTINGS whose SETTINGS_HEADER_TABLE_SIZE is 0, its
   // SETTINGS_INITIAL_WINDOW_SIZE beside it (RFC 9113 §6.5.2)
   const settings = Buffer.from([0x0, 0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x4, 0x0, 0x0, 0x0, 0x0]);
@@ -360,7 +373,7 @@ export const rawSessionOverHTTP2 = async (
     ) => {
       const head = [
         [':method', method],
-        [':scheme', 'https'],
+        [':scheme', cleartext ? 'http' : 'https'],
         [':authority', `${host}:${String(port)}`],
         [':path', path],
         ...fields,
@@ -385,6 +398,12 @@ export const rawSessionOverHTTP2 = async (
           })
         );
       }
+    },
+    /** Ends `stream` by a trailer section of `fields` (RFC 9113 §8.1). */
+    trailers: (stream: number, fields: readonly (readonly [string, string])[]) => {
+      socket.write(
+        frameOf(0x1, { flags: 0x5, payload: Buffer.concat(fields.map(literalOf)), stream })
+      );
     },
     /** Gives `octets` back to the window of `stream`, the session's when 0 (RFC 9113 §6.9). */
     widen: (stream: number, octets: number) => {
@@ -436,7 +455,7 @@ export const HEADERS_NEVER_WHOLE = frameOf(0x1, {
  * it reads, as it comes, and whether it closed.
  */
 export const tlsSocketOn = async (port: number, alpn: string) => {
-  const socket: TLSSocket = connectTLS({
+  const socket = connectTestTLS({
     ALPNProtocols: [alpn],
     ca: TLS_FIXTURE.cert,
     host,

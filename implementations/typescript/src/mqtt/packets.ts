@@ -37,6 +37,7 @@ export const REASON = Object.freeze({
   MALFORMED_PACKET: 0x81,
   NO_MATCHING_SUBSCRIBERS: 0x10,
   NO_SUBSCRIPTION_EXISTED: 0x11,
+  NOT_AUTHORIZED: 0x87,
   PROTOCOL_ERROR: 0x82,
   SESSION_TAKEN_OVER: 0x8e,
   SHARED_SUBSCRIPTIONS_NOT_SUPPORTED: 0x9e,
@@ -54,6 +55,12 @@ export const MAXIMUM_PACKET_SIZE = 16_777_216;
 
 /** MQTT 5.0 §2.1.2: CONNACK's packet type. */
 export const CONNACK = 2;
+
+/** A PUBLISH's packet type (MQTT 5.0 Table 2-1). */
+export const PUBLISH = 3;
+
+/** A PUBREL's packet type (MQTT 5.0 Table 2-1). */
+export const PUBREL = 6;
 
 /** MQTT 5.0 §2.1.2: DISCONNECT's packet type. */
 export const DISCONNECT = 14;

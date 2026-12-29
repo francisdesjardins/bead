@@ -2,13 +2,155 @@
 
 These recipes pick up where [the getting-started project](getting-started.md) ends: who may call, how a
 resolver signs someone in, whom to notify, what happens when a connection drops, how to test a resolver, how
-to watch the server, and how to see a page's calls. They use Bead 0.21.0. Most build on the project's
+to watch the server, and how to see a page's calls. They use Bead 0.22.0. Most build on the project's
 `StationService` and its C# server over WebSocket. The recipes on sessions and roles use an
 [office's service](#the-offices-service), and the one on tests uses [`examples/hello`](../../examples/hello).
 
 > Bead's libraries come from its GitHub release and `beadc` from GitHub's container registry. Nothing is
 > on npm, NuGet or crates.io yet ([Installing Bead](installing.md)). The [support matrix](../support.md)
 > says what each side has.
+
+## Authenticate with your identity provider's token
+
+An application gives its client an access-token provider and its server a verifier. The provider
+is asked on the first call that needs a session, again before its end, and after a refusal. The
+verifier returns the token's claims or gives no claims for a token it refuses. A verifier that
+cannot reach its issuer reports its own failure by throwing. The call waiting for it gets
+`PROCEDURE_FAILED`.
+
+In TypeScript, the application uses `jose`. Give its verifier your issuer's keys and use the same
+audience in the library and in Bead. `refused` contains the library's errors for a token that
+does not verify, such as `JWTExpired` and `JWTClaimValidationFailed`. Other errors, including a
+failed request for keys, reach the router as failures.
+
+```ts
+const server = createServer(
+  { transport: serverTransport },
+  {
+    credentials: {
+      audiences: [audience],
+      verifyAccessToken: async (token) => {
+        try {
+          return (await jwtVerify(token, keys, { audience, issuer })).payload;
+        } catch (reason) {
+          if (
+            refused.some((each) => {
+              return reason instanceof each;
+            })
+          ) {
+            return undefined;
+          }
+
+          throw reason;
+        }
+      },
+    },
+  }
+);
+
+const client = createClient(
+  { transport: clientTransport },
+  {
+    accessToken: ({ refresh, signal }) => {
+      return tokens.current({ refresh, signal });
+    },
+  }
+);
+```
+
+In C#, the application uses `Microsoft.IdentityModel.JsonWebTokens`. Fetch the issuer's
+configuration before validation so that a configuration lookup failure throws. The
+configuration manager serves a cached copy once fetched.
+
+```csharp
+var server = new Server<string>(serverTransport, new ServerOptions
+{
+    Credentials = new Credentials
+    {
+        Audiences = [audience],
+        VerifyAccessToken = async (token, cancellationToken) =>
+        {
+            await parameters.ConfigurationManager.GetBaseConfigurationAsync(cancellationToken);
+            var verified = await handler.ValidateTokenAsync(token, parameters);
+
+            return verified.IsValid ? ClaimsOf((JsonWebToken)verified.SecurityToken) : null;
+        },
+    },
+});
+
+var client = new Client<WebSocketTransportClient>(clientTransport, new ClientOptions
+{
+    AccessToken = async (ask) =>
+    {
+        return await tokens.Current(ask.Refresh, ask.CancellationToken);
+    },
+});
+
+static JsonElement ClaimsOf(JsonWebToken token)
+{
+    using var payload = JsonDocument.Parse(Base64UrlEncoder.DecodeBytes(token.EncodedPayload));
+
+    return payload.RootElement.Clone();
+}
+```
+
+On the Rust side, the application's verifier can use `jsonwebtoken`. Its `keys.verify` below
+returns the checked claims or none and reports an issuer lookup failure as an error.
+
+```rust
+let mut credentials = Credentials::default();
+credentials.audiences = vec![audience.to_owned()];
+credentials.verify_access_token = Some(AccessTokenVerifier::new(move |token, _signal| {
+    let keys = Arc::clone(&keys);
+
+    async move { Ok(keys.verify(&token).await?) }
+}));
+
+let mut options = ClientOptions::default();
+options.access_token = Some(AccessTokenProvider::new(move |ask| {
+    let tokens = Arc::clone(&tokens);
+
+    async move { Ok(tokens.current(ask.refresh, ask.signal).await?) }
+}));
+```
+
+A resolver that needs a signed-in caller uses the server's session admission. The resolver can
+read the person's `sub` from its session data. The data is the verifier's claims object in
+TypeScript, a `JsonElement` in C#, and a JSON value in Rust. Set the same audience in the verifier
+and in Bead's list. When one API has two names, include both. A token issued for another service
+opens no session here.
+
+A token cache must honor `refresh`. With MSAL, use `forceRefresh: true`. With Auth0, use
+`cacheMode: 'off'`. While the provider keeps giving a token, calls ask for a fresh one at most
+once a minute. An ask that fails can be repeated at the next call.
+
+When a provider returns none, a connection that has not authenticated yet stays anonymous. One that
+has already authenticated closes, and the call that asked fails. In TypeScript, it fails with
+`accessToken gives no token any more: its connection was let go`. Wait for the transport's `close`
+event before you call `reconnect`, which is refused while the connection closes.
+
+The session ends at the `exp` the verifier gives. A verifier that accepts a clock-skew allowance
+and wants the session to include it gives a later `exp`. An introspection response can omit
+`iss`, `sub` and `exp`. Supply the missing values before handing its claims to Bead. A token revoked
+before its `exp` goes unnoticed until the session ends, so a sooner `exp` shortens that time.
+
+Call `reconnect` when a person signs in or out. The next request authenticates the new
+connection. Reconnecting ends calls and subscriptions on the earlier connection. To sign a
+person out of a server, first have the verifier refuse their tokens, then call `endSession` by
+issuer and `sub`. A public feed listens for the current person's connection session. Its filters
+read that person, and the feed ends with their session. Register it again or keep it on its own
+client.
+
+Give a public call or registration `NONE` explicitly to let it go without waiting for
+authentication. A client that only answers commands makes a call of its own after connecting
+or reconnecting if it needs to authenticate. A custom transport tells the router whether it
+is open and closes when the router asks.
+
+Over HTTP, the access token crosses in the authentication payload. An edge that requires
+an `Authorization` field on every request can use the TypeScript client's `fetch` or the C#
+client's `Handler` to write it. A request through a relay presents the destination's own
+credential. If a relay's client lends its authenticated session on leg B, make one call of its
+own there after each connect. A forwarded call alone does not start authentication.
 
 ## Authenticate calls with a JWT and admission hooks
 
@@ -20,8 +162,8 @@ has its issuer and one algorithm, `ES256` or `HS256`.
 A client outside a browser can also write an `Authorization` header on its WebSocket upgrade. The scheme
 `ELSEWHERE` stands for a credential the transport carries like that, beside the envelope.
 
-**The server verifies.** `ServerOptions.Credentials` holds the keys and the audience. This
-compiles against the 0.21.0 packages, beside the getting-started project's `MetricsRegistry`:
+**The server verifies.** `ServerOptions.Credentials` holds the keys and the audience list. This
+compiles against the 0.22.0 packages, beside the getting-started project's `MetricsRegistry`:
 
 ```csharp
     public static ServerOptions Options(JsonElement jwk, MetricsRegistry metrics)
@@ -32,7 +174,7 @@ compiles against the 0.21.0 packages, beside the getting-started project's `Metr
             // * a JWT presented on a call is verified with these keys, for this audience
             Credentials = new Credentials
             {
-                Audience = "https://station.example.com",
+                Audiences = ["https://station.example.com"],
                 Keys =
                 [
                     new JwtKey { Issuer = "https://id.example.com", Algorithm = JwtAlgorithm.Es256, Jwk = jwk },
@@ -45,8 +187,10 @@ compiles against the 0.21.0 packages, beside the getting-started project's `Metr
 A `JWT` that is expired or does not verify is refused `SESSION_REQUIRED`. A scheme the server was not set up
 for is refused `CREDENTIAL_UNSUPPORTED`.
 
-**The `.proto` says who is admitted.** Admission is `none`, `session` (a call in a session), or a
-`hook` by name, set on the file, the service or the procedure, the nearest winning. Here is
+**The `.proto` says who is admitted.** Admission is `none`, `session` (a call in a session), a
+`hook` by name, or an `all_of` of several of the last two, set on the file, the service or the procedure,
+the nearest winning. An `all_of` asks its rules in the order written, and the first that refuses answers
+([several rules](../../builder/README.md#several-rules)). Here is
 [`examples/hello`](../../examples/hello)'s procedure that admits by a hook:
 
 ```proto
@@ -85,7 +229,7 @@ its wiring takes, `Options = HelloResolversOf.ServerOptions(dependencies)`:
 
 **A hook reads the call's session.** A hook is synchronous: it sees the request's connection and
 header, never its payload, and its call's session, `request.Session`. A `JWT`'s session data is
-its claims set, a `JsonElement`, so a hook admits on a claim. This one compiles against the 0.21.0
+its claims set, a `JsonElement`, so a hook admits on a claim. This one compiles against the 0.22.0
 packages too:
 
 ```csharp
@@ -145,13 +289,16 @@ What to know before shipping it:
 
 A connection has one session of its own, which the server opens and ends by its connection handle. A
 procedure admitted by `session` takes a call that runs in one, so a resolver that signs someone in
-opens the session, and one that signs them out ends it.
+opens the session, and one that signs them out ends it. A connection that authenticated with an
+[access token](#authenticate-with-your-identity-providers-token) already has its token's session, and
+opening or ending one by its handle fails there.
 
 ### The office's service
 
 The recipes on sessions and roles use this service. `signIn` takes any call, `signOut` a call in a
-session, and `orderChanged` the calls a hook named `admins` admits. Here it is without its messages and
-its command:
+session, and `orderChanged` a call in a session that a hook named `admins` admits: `session` comes first,
+so a caller who has not signed in is told to. Here is the service.
+[The whole `.proto`](contracts/office/proto/office/v1/office.proto) has its messages too.
 
 ```proto
 service OfficeService {
@@ -193,7 +340,14 @@ service OfficeService {
     option (bead.procedure) = {
       id: 4
       notifies: {message: "office.v1.Order"}
-      admission: {hook: "admins"}
+      admission: {
+        all_of: {
+          rules: [
+            {session: {}},
+            {hook: "admins"}
+          ]
+        }
+      }
     };
   }
 }
@@ -428,7 +582,8 @@ pub async fn answer(
         .dependencies
         .sessions
         .delete(request.connection_handle)
-        .await;
+        .await
+        .map_err(ResolverError::other)?;
 
     response.answer(SignOutResponse::default()).await
 }
@@ -564,6 +719,9 @@ export const officeServerOptionsOf = (_dependencies: IDependencies): OfficeServe
   };
 };
 ```
+
+The hook's `session` may be absent in its type, after a `session` rule too, since a hook may stand elsewhere
+without one.
 
 ```ts
 await notify.orderChanged(order, { filter: isAdmin });
@@ -706,7 +864,8 @@ with.
 - **An `ELSEWHERE`'s session** holds what the verifier made of the credential presented last. Once that
   credential's own end has passed, the session has no data until a call brings its own.
 - **The connection's own session** holds what the application set, the account of
-  [Open or end a session from a resolver](#open-or-end-a-session-from-a-resolver).
+  [Open or end a session from a resolver](#open-or-end-a-session-from-a-resolver). On a connection that
+  authenticated with an access token, it holds the claims of the last token the server accepted.
 
 ### Withdraw a role before its token ends
 
@@ -723,16 +882,17 @@ For a `JWT`, in two steps:
 
 ```ts
 withdraw(jti);
-await server.router.endSession({ scheme: CredentialScheme.JWT, issuer, sub });
+await server.router.endSession({ issuer, sub });
 ```
 
 ```csharp
 Roles.Withdraw(jti);
-await server.Router.EndSession(new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = issuer, Sub = sub });
+await server.Router.EndSession(new SessionIdentifier { Issuer = issuer, Sub = sub });
 ```
 
-A token that has a `sid` is identified by it, in place of its `sub`. The hook guards the procedures that
-name it, so give it to each procedure the role opens.
+An issuer and a `sub` end every session of that person. Where the tokens have a `sid`, give the issuer and
+the `sid` to end that one session. The hook guards the procedures that name it, so give it to each procedure
+the role opens.
 
 For an `ELSEWHERE`, in three:
 
@@ -765,7 +925,7 @@ export const ticketCredentials = (tickets: ITickets): ICredentials => {
 
 ```ts
 withdraw(ticket.id); // steps 1 and 2: both read this list
-await server.router.endSession({ scheme: CredentialScheme.ELSEWHERE, id: ticket.id });
+await server.router.endSession({ id: ticket.id });
 ```
 
 On the C# side the verifier is `Credentials.Verify`, which gives an `ElsewhereSession`.
@@ -961,7 +1121,7 @@ import type { IDependencies } from '../../../dependencies.ts';
 import { helloServerOptionsOf } from '../../hello.ts';
 import { sayHello } from '../say-hello.ts';
 
-test('sayHello asks the name it is not given', async () => {
+void test('sayHello asks the name it is not given', async () => {
   const dependencies: IDependencies = { greeted: new Set() };
   const memory = createMemoryTransportServer();
   await using server = createServer({ transport: memory });
@@ -974,7 +1134,7 @@ test('sayHello asks the name it is not given', async () => {
   const client = createClient({ transport: createMemoryTransportClient() });
   const caller = new HelloClient(client);
 
-  caller.on('askName', async (_request, response) => {
+  caller.on('askName', (_request, response) => {
     return response({ name: 'Ada' });
   });
   await client.connect({ server: memory });
@@ -1099,7 +1259,9 @@ commands:
 
 ```ts
 const notify: HelloOutbound['notify'] = {
-  countDown: async () => {},
+  countDown: () => {
+    return Promise.resolve();
+  },
 };
 
 /** What HelloService sends, its caller's name always Ada. */
@@ -1108,8 +1270,8 @@ const fake: HelloOutbound = {
   to: () => {
     return {
       command: {
-        askName: async () => {
-          return { $typeName: 'hello.v1.AskNameResponse', name: 'Ada' };
+        askName: () => {
+          return Promise.resolve({ $typeName: 'hello.v1.AskNameResponse', name: 'Ada' });
         },
       },
       notify,
@@ -1212,8 +1374,8 @@ itself, and the project hears them in its `main`. An ASP.NET Core application yo
 on itself and needs none of this.
 
 ASP.NET Core comes with the `FrancisDesjardins.Bead.Transport.WebSockets` package, which references
-its framework, so a `Microsoft.NET.Sdk` project needs no package for it; it writes its `using` lines
-itself: `Microsoft.AspNetCore.Builder`, `.Hosting`, `.Http`, `Microsoft.Extensions.Logging` for
+its framework, so a `Microsoft.NET.Sdk` project needs no package for it. Such a project writes its `using`
+lines itself: `Microsoft.AspNetCore.Builder`, `.Hosting` and `.Http`, `Microsoft.Extensions.Logging` for
 `ClearProviders`, and `Microsoft.Extensions.DependencyInjection` and `.Hosting` for the lifetime.
 
 `Exposition()` gives the text in Prometheus's text format 0.0.4 with its content type,
@@ -1221,26 +1383,211 @@ itself: `Microsoft.AspNetCore.Builder`, `.Hosting`, `.Http`, `Microsoft.Extensio
 host binds `http://127.0.0.1:0`, a free port on the loopback drawn at each start, which its first
 line reports; a deployment gives `UseUrls` the fixed address its Prometheus scrapes.
 
-Every series is labelled by `service`, its id in decimal, and `procedure`. A call's series adds
-`type`, `request` or `command`; an ended call's adds `outcome`, and a failure's adds `code`. The
-exposition writes a series for every outcome and code a family counts, at 0 until one comes. The
-families:
+Every sample identifies the procedure by `rpc_method`, such as `1/echo`. A router uses `_OTHER`
+for a procedure it has no declaration for. A call or subscription end has `rpc_status_code`,
+with `OK` for a result. `error_type` identifies an error for the role that counts it.
+The duration histograms add `rpc_system_name="bead"`. Counters and the results' histograms start at 0.
+Each other histogram appears as its first call ends.
 
-| Family                              | Counts                                                       |
-| ----------------------------------- | ------------------------------------------------------------ |
-| `bead_client_call_duration_seconds` | how long each call this side made took (a histogram)         |
-| `bead_client_call_handled_total`    | each call this side made, as it ended                        |
-| `bead_client_call_started_total`    | each call this side made, as its router took it              |
-| `bead_notifications_heard_total`    | each notification heard under a subscription this side holds |
-| `bead_notifications_sent_total`     | each notification for one subscription, `sent` or `failed`   |
-| `bead_server_call_duration_seconds` | how long each call this side answered took (a histogram)     |
-| `bead_server_call_handled_total`    | each call this side answered, as it ended                    |
-| `bead_server_call_started_total`    | each call this side answered, as its request opened it       |
-| `bead_subscriptions_dropped_total`  | each subscription ended other than by its client's cancel    |
+| Family                                    | Counts                                          |
+| ----------------------------------------- | ----------------------------------------------- |
+| `bead_client_call_handled_total`          | Ends of calls made                              |
+| `bead_client_call_started_total`          | Calls made                                      |
+| `bead_client_subscriptions_dropped_total` | Subscriptions dropped at the side that hears    |
+| `bead_notifications_heard_total`          | Notifications heard                             |
+| `bead_notifications_sent_total`           | Notifications sent or failed                    |
+| `bead_server_call_handled_total`          | Ends of calls answered                          |
+| `bead_server_call_started_total`          | Calls answered                                  |
+| `bead_server_subscriptions_dropped_total` | Subscriptions dropped at the side that notifies |
+| `rpc_client_call_duration_seconds`        | Durations of calls made                         |
+| `rpc_server_call_duration_seconds`        | Durations of calls answered                     |
 
-`bead_client_*` counts the calls a side makes, so a server's commands are there; `bead_server_*`
-counts those it answers. What is under way is a series' started count less its handled counts.
-Beside it, `await server.Health()` gives the verdict on the server's gauges, its `Status`
+A server's commands count among calls made. What is under way is the started count less the
+handled counts for the same role and method.
+
+```yaml
+scrape_configs:
+  - job_name: hello
+    static_configs:
+      - targets: ['127.0.0.1:9464']
+
+rule_files:
+  - bead.rules.yml
+```
+
+For an application that has a `/metrics` already, whose other libraries write there, the same job has two targets:
+
+```yaml
+scrape_configs:
+  - job_name: hello
+    static_configs:
+      # Bead's text
+      - targets: ['127.0.0.1:9464']
+        labels: { __metrics_path__: /metrics/bead }
+      # what the application's other libraries write
+      - targets: ['127.0.0.1:9464']
+    relabel_configs:
+      - { source_labels: [__metrics_path__], target_label: metrics_path }
+
+rule_files:
+  - bead.rules.yml
+```
+
+```yaml
+groups:
+  - name: bead
+    rules:
+      # more than 5 % of a procedure's calls failed at the server, for 10 minutes
+      - alert: BeadCallsFailing
+        expr: |
+          sum by (job, rpc_method) (rate(bead_server_call_handled_total{rpc_method!="_OTHER", error_type!=""}[5m]))
+            /
+          sum by (job, rpc_method) (rate(bead_server_call_handled_total{rpc_method!="_OTHER"}[5m]))
+            > 0.05
+        for: 10m
+        annotations:
+          summary: '{{ $labels.rpc_method }} fails {{ $value | humanizePercentage }} of its calls'
+
+      # the same share over an hour: a burst between two scrapes, or a procedure called now and then
+      - alert: BeadCallsFailedInTheHour
+        expr: |
+          sum by (job, rpc_method) (increase(bead_server_call_handled_total{rpc_method!="_OTHER", error_type!=""}[1h]))
+            /
+          sum by (job, rpc_method) (increase(bead_server_call_handled_total{rpc_method!="_OTHER"}[1h]))
+            > 0.05
+        annotations:
+          summary: '{{ $labels.rpc_method }} failed {{ $value | humanizePercentage }} of its calls in the last hour'
+
+      # more than 25 % of a procedure's calls given up by their callers, or refused for want of room
+      - alert: BeadCallsNotServed
+        expr: |
+          sum by (job, rpc_method) (rate(bead_server_call_handled_total{rpc_method!="_OTHER", rpc_status_code=~"cancelled|closed|CAPACITY_EXCEEDED"}[5m]))
+            /
+          sum by (job, rpc_method) (rate(bead_server_call_handled_total{rpc_method!="_OTHER"}[5m]))
+            > 0.25
+        for: 10m
+        annotations:
+          summary: '{{ $labels.rpc_method }} has {{ $value | humanizePercentage }} of its calls given up or refused for want of room'
+
+  # for a relay alone: put its job in place of `relay`. A server that relays nothing counts a call that
+  # names a destination under the same labels
+  - name: bead-relay
+    rules:
+      # more than 5 % of the calls it sent on ended with no answer, or found no room
+      - alert: BeadRelayLosingCalls
+        expr: |
+          sum by (job) (rate(bead_client_call_handled_total{job="relay", rpc_method="_OTHER", rpc_status_code=~"cancelled|closed|error|timeout|CAPACITY_EXCEEDED"}[5m]))
+            /
+          sum by (job) (rate(bead_client_call_handled_total{job="relay", rpc_method="_OTHER"}[5m]))
+            > 0.05
+        for: 10m
+        annotations:
+          summary: '{{ $labels.job }} got no answer or found no room for {{ $value | humanizePercentage }} of the calls it sent on'
+
+      # more than 5 % of the calls it was sent failed at it, behind it, or on the way
+      - alert: BeadRelayCallsFailing
+        expr: |
+          sum by (job) (rate(bead_server_call_handled_total{job="relay", rpc_method="_OTHER", rpc_status_code=~"DESTINATION_LOST|DESTINATION_UNKNOWN|DESTINATION_UNREACHABLE|PROCEDURE_FAILED"}[5m]))
+            /
+          sum by (job) (rate(bead_server_call_handled_total{job="relay", rpc_method="_OTHER"}[5m]))
+            > 0.05
+        for: 10m
+        annotations:
+          summary: '{{ $labels.job }} fails {{ $value | humanizePercentage }} of the calls it is sent to relay, or finds no destination for them'
+```
+
+- Bead's text has a path of its own, `/metrics` here. An application that has a `/metrics` already gives Bead's another
+  path, `/metrics/bead`, and the job a second target for it. Both stay under one `job`, so one query counts Bead's
+  calls beside gRPC's, and the label `metrics_path` tells their two `up` apart.
+- If nothing else in the process writes `rpc_client_call_duration_seconds` or `rpc_server_call_duration_seconds`, an
+  application can append Bead's text to its own instead. If a library does write one of them, Prometheus still takes
+  every series, but a strict reader such as `promtool check metrics` refuses the text.
+- The handled counters are written from 0, so they hold a first failure, and a burst between two scrapes. A failure's
+  histogram begins at its first count, and a `rate` over it misses what that scrape already held.
+- `BeadCallsFailing` wants a steady rate. A single burst leaves the five minutes it reads before its ten are over, and
+  a procedure called every ten minutes never fills them. `BeadCallsFailedInTheHour` reads both, once they pass 5 % of
+  the hour's calls, and stays up until they are an hour old: a burst of 500 passes on 150 calls a minute, and on 170 it
+  does not. On a procedure called a few times an hour, one failure raises it.
+- The alerts group by `job` too: `1/echo` is service 1 of one contract, and another application has its own.
+- The first two alert on the server's own errors.
+- No alert sees a call to a procedure or a service the server has no resolver for: it counts `PROCEDURE_UNKNOWN` or
+  `SERVICE_UNKNOWN` under `_OTHER`, which any caller can raise. A client released before its server is one cause. For a
+  resolver forgotten, the application reads `ProceduresWithoutResolver()` as it starts.
+- `BeadCallsNotServed` is for a server that hangs or is full. A caller that times out sends a cancel, and one that hangs
+  up, at the HTTP gateway say, closes its connection, so a slow procedure shows as `cancelled` and `closed`. So do a
+  page that cancels its requests as its user types and one left in the middle of a call: set the share by what a
+  procedure's callers do. On a side open to callers it does not know, a stranger can raise it, since a call past the
+  connection's bound is refused before its credential is read and a cancel needs none.
+- The last two are for a server that relays, whose relayed calls all count under `_OTHER`. Put the relay's job in place of
+  `relay`, and leave the group out where nothing relays: a server that relays nothing answers a call that names a
+  destination `DESTINATION_UNKNOWN`, before it reads any credential, and counts it under the same labels, so one stray
+  call a minute would raise the second alert.
+- `BeadRelayLosingCalls` reads the calls the relay sent on that got no answer, and those that found no room. A
+  connection takes `maximumAnsweringCalls` calls at once, 64 by default, and the relay refuses the others before they
+  go. Where a destination is slower than its load, or hangs under it, those refusals can be nearly all the alert reads.
+  The client a destination is registered through has to be given the registry too. On the default admission a stranger
+  reaches these calls only with a token that names the destination's audience, which the relay forwards unverified.
+- That alert counts the callers that cancel. Its share is low because it is taken over every destination, where a high
+  one would hide one destination in five that hangs. Raise the 5 % where callers cancel, on a page that searches as its
+  user types, say.
+- `BeadRelayCallsFailing` reads the calls the relay was sent: a destination gone, lost during the call or never
+  registered, a result too large for a leg, and a destination's own `PROCEDURE_FAILED`. A stranger can raise it with a
+  made-up token, or hide a fault under calls to no service.
+- Both read the relay as a whole, since no label names a destination: one gone among forty is 2.5 % of the calls and
+  raises neither. The relay's gauges count it. An application writes `gauges.Router.Counts["closedDestinations"]` as it
+  writes its connections, below. That count is of the destinations on the relay's own connections. One registered
+  through a client is never in it.
+- A client's own ratio does not see a result its caller could not decode: the call failed for its caller, and counts
+  `OK`. A client on an old contract is the usual cause, and the trace tells the failure.
+- If you set a `sample_limit`, add up 419 for each procedure answered, 661 for each one made, 28 for each one
+  that notifies, 27 for each notification registered, and 1,300. That is the most a side writes. Past the limit,
+  Prometheus drops the whole scrape.
+- `maximumProcedures` bounds the procedures a side declares, and never what its callers do. On a side that takes
+  `JWT` and is open to callers it does not know, one with no valid credential can bring each procedure from 4.5 KB of
+  text to about 19 KB. On Node, nothing else runs while that text is written.
+- What is under way:
+  `bead_server_call_started_total - sum without (error_type, rpc_status_code) (bead_server_call_handled_total)`.
+- Where an application merges the two texts itself, it keeps one `# HELP` and one `# TYPE` line for each
+  `rpc_*` family. The two libraries' help can differ.
+
+What a dashboard reads:
+
+| Asked                                                           | From                                                                                                                                                                                                 |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| calls a second, by procedure                                    | `rate(bead_server_call_started_total[5m])`                                                                                                                                                           |
+| failures, and why                                               | `bead_server_call_handled_total` by `rpc_status_code`; `error_type!=""` for the server's own                                                                                                         |
+| durations of the results                                        | `histogram_quantile` over `rpc_server_call_duration_seconds_bucket{rpc_system_name="bead", rpc_status_code="OK"}`; it leaves out every call its caller gave up on, so a slow procedure can look fast |
+| durations, the calls given up on included                       | the same over `rpc_system_name="bead", rpc_status_code=~"OK\|cancelled\|closed"`; it takes in quick cancels too                                                                                      |
+| calls under way                                                 | the difference above                                                                                                                                                                                 |
+| notifications, subscriptions lost                               | `bead_notifications_*_total`, `bead_*_subscriptions_dropped_total`                                                                                                                                   |
+| whether the server is up                                        | Prometheus's own `up`                                                                                                                                                                                |
+| its connections and its sessions, a relay's destinations closed | no family: its gauges, below                                                                                                                                                                         |
+| its open subscriptions                                          | nothing: a client's cancel counts nowhere                                                                                                                                                            |
+
+The two rows of durations select Bead's series by `rpc_system_name`. A library that follows gRPC's page writes the same
+families in 41 other bounds, and a quantile over the sum of the two systems' buckets is neither's: with Bead at 45 ms and
+gRPC at 70 ms, it reads 90.
+
+The connections and the sessions are in `await server.Gauges()`. An application writes them after Bead's text, under
+names of its own, which no family of Bead's can meet later:
+
+```csharp
+application.MapGet("/metrics", async () =>
+{
+    var exposition = metrics.Exposition();
+    var gauges = await server.Gauges();
+
+    // * the application's own names: Bead's families begin with bead_ and rpc_
+    var connections = $"# HELP hello_connections The connections the server holds.\n# TYPE hello_connections gauge\nhello_connections {gauges.Transport.Counts["connections"]}\n";
+    var sessions = $"# HELP hello_sessions The sessions the server holds.\n# TYPE hello_sessions gauge\nhello_sessions {gauges.Sessions.Counts["sessions"] + gauges.Router.Counts["authenticatedSessions"]}\n";
+
+    return Results.Text(exposition.Text + connections + sessions, exposition.ContentType);
+});
+```
+
+The text passes `promtool check metrics`.
+
+`await server.Health()` gives the verdict on the server's gauges, its `Status`
 `HealthStatus.Pass`, `Warn` or `Fail`, and `await server.Gauges()` the gauges themselves, which
 the application serves at a `/health` of its own; the library opens no endpoint for either.
 
@@ -1279,7 +1626,7 @@ The release attaches no extension. To run the panel of the same release as the p
 build it from Bead's sources at the release's tag:
 
 ```sh
-git clone --branch v0.21.0 https://github.com/francisdesjardins/bead bead-source
+git clone --branch v0.22.0 https://github.com/francisdesjardins/bead bead-source
 cd bead-source/implementations/typescript
 node .yarn/releases/yarn-4.18.1.cjs install --immutable
 node .yarn/releases/yarn-4.18.1.cjs devtools:build   # unpacked, into devtools/dist/
@@ -1287,7 +1634,7 @@ node .yarn/releases/yarn-4.18.1.cjs devtools:build   # unpacked, into devtools/d
 
 Yarn 4 is vendored under `.yarn/releases/`; where `yarn` is installed, `yarn install --immutable`
 and `yarn devtools:build` are the same. The extension's manifest names the package's version,
-0.21.0. Then, in Chrome, open `chrome://extensions`, turn on developer mode, choose
+0.22.0. Then, in Chrome, open `chrome://extensions`, turn on developer mode, choose
 **Load unpacked**, and pick `devtools/dist/`.
 
 The panel shows what came after it opened, and the getting-started page makes its calls as it
@@ -1309,6 +1656,8 @@ What to know:
 
 - A client built in a page announces itself to the panel unless its options say
   `devtools: false`; a client that announces builds nothing for the panel until one opens.
+- Update DevTools to 0.22 before you upgrade the page it inspects. An older panel misreads the page's
+  metrics.
 - A page opened before the extension was installed shows nothing until it reloads, which the
   panel offers. A page whose hook is older than the panel shows a notice to reload the extension.
 - The panel reads a TypeScript client in the page; the C# server shows through the calls that

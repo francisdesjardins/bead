@@ -4,7 +4,7 @@ mod credentials;
 mod lifecycle;
 mod timers;
 
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
@@ -24,6 +24,10 @@ use crate::runtime::clock::SharedClock;
 use crate::server::ServerOptions;
 use crate::service::identity::Procedure;
 use crate::service::manager::{RequestResolverDependencies, Response};
+use crate::service::{
+    AdmissionHook, AdmissionRule, DescriptorInit, ListedAdmissionRule, ServiceProcedure,
+    ServiceServer, ServiceServerOptions, request_of,
+};
 use crate::testing::SteppingClock;
 use crate::testing::pair::{Pair, PairOptions, echo};
 
@@ -217,6 +221,134 @@ impl Relayed {
             .await
             .expect("disposed");
     }
+}
+
+// spec 9.2
+#[tokio::test]
+async fn relays_a_destinations_session_required_unchanged_to_a_call_that_presented_opaque() {
+    use crate::envelope::{Credential, RequestHeader};
+    use crate::router::types::CallSession;
+
+    let relayed = Relayed::new(&RelayedOptions {
+        relay: admitting(),
+        server: RouterServerOptions {
+            session_of: Some(Arc::new(|_, _| {
+                Ok(Some(CallSession {
+                    data: Some(serde_json::json!("leg A")),
+                    end: None,
+                    identifier: None,
+                }))
+            })),
+            ..RouterServerOptions::default()
+        },
+        ..RelayedOptions::default()
+    })
+    .await;
+    let sign_in = procedure((6, "signIn"));
+    let detail = "sign in at the destination";
+    relayed
+        .device
+        .server
+        .services()
+        .get_request_resolver(
+            &sign_in,
+            RequestResolverDependencies::new(TextCodec, TextCodec),
+        )
+        .unwrap()
+        .on(Arc::new(move |_, response: Response<TextCodec>| {
+            response.fail(
+                &Failure::protocol(
+                    ProtocolCode::SESSION_REQUIRED,
+                    crate::envelope::constants::RouterSide::Server,
+                )
+                .saying(detail),
+            )
+        }))
+        .unwrap();
+    relayed.deliver(&Envelope::Request {
+        header: RequestHeader {
+            credential: Some(Credential::Opaque(super::token())),
+            destination_id: Some(7),
+            ..header_of((1, &sign_in))
+        },
+        payload: Bytes::new(),
+    });
+    relayed.served.settle().await;
+
+    assert_eq!(
+        relayed.served.transport.take(),
+        [(
+            first(),
+            failure((1, ProtocolCode::SESSION_REQUIRED), (detail, 1))
+        )]
+    );
+    relayed.dispose().await;
+}
+
+#[tokio::test]
+async fn a_relay_returns_the_first_refusal_of_a_destinations_ordered_admission_with_its_detail() {
+    let relayed = Relayed::new(&RelayedOptions {
+        relay: admitting(),
+        ..RelayedOptions::default()
+    })
+    .await;
+    let procedure = procedure((4, "edit"));
+    let descriptor = request_of(DescriptorInit {
+        procedure: procedure.clone(),
+        admission: AdmissionRule::AllOf(&[
+            ListedAdmissionRule::Hook("writer"),
+            ListedAdmissionRule::Session,
+        ]),
+        failures: vec![],
+        request: TextCodec,
+        result: TextCodec,
+        validate: None,
+    })
+    .expect("the descriptor");
+    let admit_writer = Arc::new(AtomicBool::new(false));
+    let admitted = Arc::clone(&admit_writer);
+    let writer = AdmissionHook {
+        admits: Arc::new(move |_| admitted.load(Ordering::Relaxed)),
+        detail: Some("writers alone".to_owned()),
+    };
+    let service = ServiceServer::new(
+        vec![ServiceProcedure::from(&descriptor)],
+        &ServiceServerOptions {
+            admissions: Some([("writer", writer)].into()),
+            ..ServiceServerOptions::default()
+        },
+    )
+    .expect("the service");
+    service
+        .on(
+            &descriptor,
+            Arc::new(|_, _| panic!("a refused call reached its resolver")),
+        )
+        .expect("the procedure");
+    service.offer(&relayed.device.server).expect("offered");
+    relayed.deliver(&request((1, 7), (&procedure, "")));
+    relayed.served.settle().await;
+    admit_writer.store(true, Ordering::Relaxed);
+    relayed.deliver(&request((3, 7), (&procedure, "")));
+    relayed.served.settle().await;
+
+    assert_eq!(
+        relayed.served.transport.take(),
+        [
+            (
+                first(),
+                failure((1, ProtocolCode::ACCESS_DENIED), ("writers alone", 1))
+            ),
+            (
+                first(),
+                failure(
+                    (3, ProtocolCode::SESSION_REQUIRED),
+                    ("the call runs in no session", 1)
+                )
+            ),
+        ]
+    );
+    relayed.dispose().await;
 }
 
 #[tokio::test]

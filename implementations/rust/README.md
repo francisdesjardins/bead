@@ -45,34 +45,41 @@ gives.
 
 ## A client
 
-With the `HelloClient` that beadc generates for [`examples/hello`](../../examples/hello/README.md), and a
-`WebSocketClient` as `client`:
+The `hello` package holds the code beadc generates for [`examples/hello`](../../examples/hello/README.md).
+To connect with its `HelloClient`, give it a `WebSocketClient`:
 
-```rust
-let options = HelloClientOptions {
+```rust,no_run
+use std::error::Error;
+
+use bead::{WebSocketClient, WebSocketTransportClientConnectOptions};
+use hello::generated::messages::hello::v1::AskNameResponse;
+use hello::generated::services::hello::v1::{HelloClient, HelloClientOptions, HelloWindows};
+
+async fn connect(client: &WebSocketClient, port: u16) -> Result<HelloClient, Box<dyn Error>> {
+    let mut windows = HelloWindows::default();
     // at a window of 1: each tick comes once the callback before it settled
-    windows: Some(HelloWindows {
-        count_down: Some(1),
-    }),
-    ..HelloClientOptions::default()
-};
-let hello = HelloClient::new(client.client(), &options)?;
+    windows.count_down = Some(1);
+    let mut options = HelloClientOptions::default();
+    options.windows = Some(windows);
+    let hello = HelloClient::new(client.client(), &options)?;
 
-hello.on_ask_name(|_request, response| {
-    response.answer(AskNameResponse {
-        name: "Ada".to_owned(),
-        ..AskNameResponse::default()
-    })
-})?;
+    hello.on_ask_name(|_request, response| {
+        response.answer(AskNameResponse {
+            name: "Ada".to_owned(),
+            ..AskNameResponse::default()
+        })
+    })?;
 
-client
-    .connect(&WebSocketTransportClientConnectOptions::new("127.0.0.1", port))
-    .await?;
+    client
+        .connect(&WebSocketTransportClientConnectOptions::new("127.0.0.1", port))
+        .await?;
+    Ok(hello)
+}
 ```
 
 Options are structs you fill by assignment, over `default()` or over the `new` that takes the required ones,
 as in the blocks below. Those a call takes have a setter for each field too, so you can write them in the
-call. Those beadc generates in your own crate can also be written as literals, as here.
+call. The crate where beadc writes its options can also write them as literals.
 
 `client.services()` makes the calls, `client.router()` holds the client's credential, and `client.transport()`
 the connection. `HttpClient` is the same client over HTTP. `pathname` is `/` by default over WebSocket and
@@ -96,6 +103,11 @@ subscribes again.
 
 ### Credentials
 
+Set `access_token` on a client to authenticate its connection with an access token from your
+identity provider. The first call that uses the connection's session waits for authentication.
+The client renews it before it ends. A call or notification registration can explicitly give
+none to go without waiting. See [the access-token example](../../docs/guides/cookbook-realtime.md#authenticate-with-your-identity-providers-token).
+
 A client can present a credential with each call: `RequestCredential::Jwt(token)` for most. Give the default
 in `ClientOptions`, or later with `client.router().set_credential`. When a call that presented it is refused
 `SESSION_REQUIRED`, the router withdraws it and tells `on_credential_withdrawn`. Until you set a credential
@@ -115,8 +127,16 @@ closure asked for one at each attempt, reconnections included. Attempts that sha
 other, so stop when its token is cancelled. The router's credential must hold the same bytes as the upgrade.
 
 ```rust
+use bead::{CredentialProvider, WebSocketTransportClientConnectOptions};
+
+fn connect_options(renew: CredentialProvider) -> WebSocketTransportClientConnectOptions {
+    let mut options = WebSocketTransportClientConnectOptions::new("127.0.0.1", 8411);
+    options.credential = Some(renew.into());
+    options
+}
+
+let mut options = WebSocketTransportClientConnectOptions::new("127.0.0.1", 8411);
 options.credential = Some("Bearer x".into());
-options.credential = Some((|_signal| renew()).into());
 ```
 
 ### TLS and localhost
@@ -135,14 +155,16 @@ a resolver. A client uses no proxy, for any host
 Build a `WebSocketServer` or an `HttpServer` from its options, offer your services on `server.server()`, then
 start its transport:
 
-```rust
-let mut start = TransportServerStartOptions::default();
+```rust,no_run
+use bead::{RouterError, TransportServerAddress, TransportServerStartOptions, WebSocketServer};
 
-start.address = Some("127.0.0.1".to_owned());
-start.port = Some(port);
-start.find_open_port = Some(port == 0);
-
-let address = server.transport().start(&start).await?;
+async fn start(server: &WebSocketServer, port: u16) -> Result<TransportServerAddress, RouterError> {
+    let mut start = TransportServerStartOptions::default();
+    start.address = Some("127.0.0.1".to_owned());
+    start.port = Some(port);
+    start.find_open_port = Some(port == 0);
+    server.transport().start(&start).await
+}
 ```
 
 `port` is 80 unless you give one, and `find_open_port` takes any free port. `start` gives the address. Dispose
@@ -196,7 +218,11 @@ write its own address there, so list the proxies instead if yours is reachable t
 
 ### Credentials and sessions
 
-`ServerOptions` takes `credentials`, what the server verifies. A `JWT` needs an `audience`, and `keys`, a
+Set `verify_access_token` and `audiences` on the server's credentials to accept a connection's access
+token. The verifier gives the token's claims. The server uses them to open the connection's
+session and count the time it has left (spec 13.11, 13.13).
+
+`ServerOptions` takes `credentials`, what the server verifies. A `JWT` needs `audiences`, and `keys`, a
 `key_set` that asks your code for the keys of the issuers it names, or both. It must be an access token as RFC
 9068 defines it, signed with `ES256` or `HS256`. An `ELSEWHERE` needs `verify`, which gives an
 `ElsewhereSession`, or `None` when the credential does not hold. A scheme you gave nothing for is refused
@@ -209,7 +235,7 @@ unless you give them one.
 
 `server.router().end_session` ends a credential's session before its time, and `end_sessions_of` every session
 of an issuer, when one of its keys leaks. `on_access_refused` tells each call refused for its credential or
-its admission, and never the credential. The rules are in [the specification, section
+its admission, with the name of the hook that refused it, and never the credential. The rules are in [the specification, section
 13](../../spec/spec.md#13-sessions).
 
 ### Bounds and health
@@ -247,32 +273,49 @@ a clone of what you gave at each call. This is the form `beadc init` writes:
 
 ```rust
 // src/resolvers/hello.rs
-#[derive(Clone)]
-pub struct Given {
-    pub dependencies: Arc<Dependencies>,
-    pub hello: HelloOutbound,
+mod hello {
+    use std::sync::Arc;
+
+    use bead::{ProgrammerError, resolver_of};
+    use hello::generated::services::hello::v1::{HelloOutbound, HelloServer};
+
+    pub struct Dependencies {
+        pub greeting: String,
+    }
+
+    #[derive(Clone)]
+    pub struct Given {
+        pub dependencies: Arc<Dependencies>,
+        pub hello: HelloOutbound,
+    }
+
+    // src/resolvers/hello/say_hello.rs
+    mod say_hello {
+        use bead::{ResolverCall, ResolverError};
+        use hello::generated::messages::hello::v1::{SayHelloRequest, SayHelloResponse};
+        use bead_protobuf::ProtoCodec;
+
+        use super::Given;
+
+        pub(super) async fn answer(
+            given: Given,
+            call: ResolverCall<ProtoCodec<SayHelloRequest>, ProtoCodec<SayHelloResponse>>,
+        ) -> Result<(), ResolverError> {
+            let ResolverCall { request, response, .. } = call;
+            response
+                .answer(SayHelloResponse {
+                    greeting: format!("{}, {}!", given.dependencies.greeting, request.payload.name),
+                    ..SayHelloResponse::default()
+                })
+                .await
+        }
+    }
+
+    fn register(hello: &HelloServer, given: &Given) -> Result<(), ProgrammerError> {
+        let say_hello = resolver_of(given, say_hello::answer);
+        hello.on_say_hello(move |request, response| say_hello(request, response))
+    }
 }
-
-// src/resolvers/hello/say_hello.rs
-pub async fn answer(
-    given: Given,
-    call: ResolverCall<ProtoCodec<SayHelloRequest>, ProtoCodec<SayHelloResponse>>,
-) -> Result<(), ResolverError> {
-    let ResolverCall { request, response, .. } = call;
-
-    given.dependencies.greeted(&request.connection_handle);
-    response
-        .answer(SayHelloResponse {
-            greeting: format!("Hello, {}!", request.payload.name),
-            ..SayHelloResponse::default()
-        })
-        .await
-}
-
-// where the service is offered
-let say_hello = resolver_of(&given, say_hello::answer);
-
-hello.on_say_hello(move |request, response| say_hello(request, response))?;
 ```
 
 `Dependencies` is a type of yours. A command's resolver is written the same way, with the service's client in
@@ -291,19 +334,25 @@ handle no connection has reaches nobody. `hello.outbound()` gives a resolver the
 closure:
 
 ```rust
-let caller = outbound.to(&request.connection_handle);
+use bead::{ConnectionHandle, NotifyOptions};
+use hello::generated::messages::hello::v1::Tick;
+use hello::generated::services::hello::v1::HelloOutbound;
 
-caller
-    .notify()
-    .count_down
-    .notify(
-        Tick {
-            remaining,
-            ..Tick::default()
-        },
-        &NotifyOptions::default(),
-    )
-    .await;
+async fn send_tick(outbound: &HelloOutbound, handle: &ConnectionHandle, remaining: i32) {
+    let caller = outbound.to(handle);
+
+    caller
+        .notify()
+        .count_down
+        .notify(
+            Tick {
+                remaining,
+                ..Tick::default()
+            },
+            &NotifyOptions::default(),
+        )
+        .await;
+}
 ```
 
 A filter reads the subscriber's `connection_handle` and its `session`: the session its subscription is in as
@@ -322,11 +371,24 @@ When nobody answers it in time, `close_on_command_timeout`, in `ServerOptions`, 
 On the client, a call takes its payload, then its options:
 
 ```rust
-let answer = hello
-    .request()
-    .say_hello
-    .call(payload, &RequestOptions::default().timeout(Duration::from_secs(2)))?
-    .await?;
+use std::error::Error;
+use std::time::Duration;
+
+use bead::RequestOptions;
+use hello::generated::messages::hello::v1::{SayHelloRequest, SayHelloResponse};
+use hello::generated::services::hello::v1::HelloClient;
+
+async fn greet(
+    hello: &HelloClient,
+    payload: SayHelloRequest,
+) -> Result<SayHelloResponse, Box<dyn Error>> {
+    let answer = hello
+        .request()
+        .say_hello
+        .call(payload, &RequestOptions::default().timeout(Duration::from_secs(2)))?
+        .await?;
+    Ok(answer)
+}
 ```
 
 The first `?` is for a call refused as you make it, for a timeout of zero, say. The options take a
@@ -338,6 +400,13 @@ The first `?` is for a call refused as you make it, for a timeout of zero, say. 
 registration's `unregister()` takes the callback away. With a window of 1, as in the client above, the server
 sends the next notification once your callback's future has completed. Without one, callbacks can overlap.
 
+A client subscribes to a procedure once. While that subscription stands, a second callback joins it and
+sends no request, so its payload goes nowhere. A callback of another client side built on the same client,
+of the same revision of the contract, joins it too, so two client sides that ask for different things take a
+client each. A notification asked for again at another revision is refused, so a side of another revision
+takes a client of its own. If the first registration fails or is cancelled before it is answered, the ones
+that joined it meanwhile fail with it. Register them again.
+
 The server checks a message's protovalidate rules before the resolver runs, and answers `PAYLOAD_INVALID`.
 `violations_of(&failure)` reads the violations back.
 
@@ -346,6 +415,10 @@ for a `PAYLOAD_INVALID` is its violations. A program reads the code and the viol
 
 `error_line_of(&error)` gives any error as one line, with nothing in it that acts on a terminal. A log that puts
 the line in a quoted or a JSON field encodes it as it does any text, since a `"` in it is left as it is.
+
+`attach_reporter(&server, &report)` gives one function what a server's router and its transport report, a `PartReport`
+each: its `line`, and the error, the connection or the refusal it comes from. `reporter_of("client", &report)` gives it
+what a client reports: it is the transport's listener, and its `listener()` the router's.
 
 A payload whose envelope would pass 1 MiB goes as a transfer, in chunks, except over HTTP. `limits` sets the
 bounds of a router, listed in [the specification, 12.2](../../spec/spec.md#12-transfers), and both ends must
@@ -397,15 +470,31 @@ names, and its `client` one that connects to a name. With `is_in_group`, the bro
 on one of the servers that share the name.
 
 ```rust
-use bead::{BrokerTransportClientConnectOptions, BrokerTransportClientOptions, Client, ClientOptions};
+use std::error::Error;
+use std::sync::Arc;
 
-let client = Client::new(calling.client(&BrokerTransportClientOptions::default())?, &ClientOptions::default())?;
-client.connect(&BrokerTransportClientConnectOptions::new("echo")).await?;
+use bead::{
+    BrokerParticipant, BrokerTransportClient, BrokerTransportClientConnectOptions,
+    BrokerTransportClientOptions, Client, ClientOptions,
+};
+
+async fn connect(
+    calling: &BrokerParticipant,
+) -> Result<Client<BrokerTransportClient>, Box<dyn Error>> {
+    let transport = calling.client(&BrokerTransportClientOptions::default())?;
+    let client = Client::new(Arc::new(transport), &ClientOptions::default())?;
+    client.connect(&BrokerTransportClientConnectOptions::new("echo")).await?;
+    Ok(client)
+}
 ```
 
 When the link is lost, every connection of the participant closes, and the participant links itself again. It
 tries without end unless `reconnect` bounds it, or stays down with `reconnects` at `Some(false)`. When another
 link takes over its id, it stays down until you start it again.
+
+A server transport's `on_error` also tells each report of its participant, after the transport's own dispose
+too, until you drop that transport. Close what its listeners use, a log for instance, once the participant's
+dispose settled.
 
 `MemoryBroker` is a whole broker in one process, for tests. Its `fault` can hold, drop or repeat a message.
 
@@ -424,24 +513,37 @@ has a [`gateway`](../../builder/README.md#http-and-the-openapi-document). In `ex
 wiring builds the server and its gateway. By hand, over WebSocket and the gateway's memory transport at once:
 
 ```rust
-let web_socket = WebSocketTransportServer::new(&WebSocketTransportServerOptions::default())?;
-let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default())?;
-let transports: Vec<Arc<dyn ServerTransport>> =
-    vec![Arc::new(web_socket.clone()), Arc::new(memory.clone())];
-let server = Server::new(
-    Arc::new(JoinedTransportServer::new(transports)?),
-    &ServerOptions::default(),
-)?;
+use std::error::Error;
+use std::sync::Arc;
 
-// * the gateway answers each procedure's routes as one more client of this server, one
-// connection an exchange, over the in-memory transport the server takes beside WebSocket
-let routes = HttpRoutes::get()?;
-let mut options = HttpGatewayOptions::new(memory.clone(), routes.all.clone());
+use bead::{
+    HttpGateway, HttpGatewayOptions, JoinedTransportServer, MemoryTransportServer,
+    MemoryTransportServerOptions, Server, ServerOptions, ServerTransport, WebSocketTransportServer,
+    WebSocketTransportServerOptions,
+};
+use hello::generated::bead_http::{HTTP_PROBLEM_TYPES, HttpRoutes, OPENAPI_DOCUMENT};
 
-options.document = Some(OPENAPI_DOCUMENT.as_bytes().into());
-options.problem_types = HTTP_PROBLEM_TYPES.map(str::to_owned);
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn Error>> {
+    let web_socket = WebSocketTransportServer::new(&WebSocketTransportServerOptions::default())?;
+    let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default())?;
+    let transports: Vec<Arc<dyn ServerTransport>> =
+        vec![Arc::new(web_socket.clone()), Arc::new(memory.clone())];
+    let server = Server::new(
+        Arc::new(JoinedTransportServer::new(transports)?),
+        &ServerOptions::default(),
+    )?;
 
-let gateway = HttpGateway::new(&options)?;
+    // * the gateway answers each procedure's routes as one more client of this server, one
+    // connection an exchange, over the in-memory transport the server takes beside WebSocket
+    let routes = HttpRoutes::get()?;
+    let mut options = HttpGatewayOptions::new(memory.clone(), routes.all.clone());
+
+    options.document = Some(OPENAPI_DOCUMENT.as_bytes().into());
+    options.problem_types = HTTP_PROBLEM_TYPES.map(str::to_owned);
+    let gateway = HttpGateway::new(&options)?;
+    Ok(())
+}
 ```
 
 Offer your services on `server`, then start `memory`, `web_socket` and `gateway`, each on its own. The gateway
@@ -471,11 +573,20 @@ are those of the `http` and `http-body` 1.x crates. With hyper, that is one `ser
 accept:
 
 ```rust
-let gateway = gateway.clone();
-let service = hyper::service::service_fn(move |request| {
-    let answer = gateway.answer(request, Some(peer));
-    async move { Ok::<_, std::convert::Infallible>(answer.await) }
-});
+use std::convert::Infallible;
+use std::net::SocketAddr;
+
+use bead::HttpGateway;
+use hyper::body::Incoming;
+use hyper::service::service_fn;
+use hyper::Request;
+
+let gateway_service = |gateway: HttpGateway, peer: SocketAddr| {
+    service_fn(move |request: Request<Incoming>| {
+        let answer = gateway.answer(request, Some(peer));
+        async move { Ok::<_, Infallible>(answer.await) }
+    })
+};
 ```
 
 It answers 404 to a path that is not its own. Your server keeps its own bounds and timeouts, for a request's
@@ -532,6 +643,7 @@ read.
 | `crates/bead-interop`         | The service every side serves alike                                                                |
 | `crates/bead-interop-server`  | Its server, which the other sides call, and the Rust client's trials against each side's server    |
 | `crates/bead-goldens`         | The builder's Rust output, compiled as a consumer would                                            |
+| `crates/bead-readme`          | The generated Hello service and the Rust README examples                                           |
 | `crates/bead-house`           | The house rules no lint holds, and each library's public surface                                   |
 | `benches/`, `fuzz/`, `tools/` | The benches, the fuzz targets, and the testees of protobuf's and protovalidate's conformance       |
 

@@ -207,8 +207,8 @@ async fn reads_a_body_whole_its_charge_given_back() {
     let reading = reading_of(16, (1_024, 240));
 
     assert_eq!(
-        read_body(Handed::of(&[b"ab", b"cd"]), &reading).await,
-        Ok(Bytes::from_static(b"abcd")),
+        read_body(Handed::of(&[b"ab", b"cd"]), &reading).await.ok(),
+        Some(Bytes::from_static(b"abcd")),
         "its frames in order"
     );
     assert_eq!(
@@ -222,17 +222,21 @@ async fn reads_a_body_whole_its_charge_given_back() {
 async fn refuses_a_body_past_its_bound_past_the_budget_behind_its_rate_or_failed() {
     let reading = reading_of(3, (1_024, 240));
 
-    assert_eq!(
-        read_body(Handed::of(&[b"ab", b"cd"]), &reading).await,
-        Err(Unread::TooLarge),
+    assert!(
+        matches!(
+            read_body(Handed::of(&[b"ab", b"cd"]), &reading).await,
+            Err(Unread::TooLarge)
+        ),
         "past maximumBodyBytes"
     );
 
     let reading = reading_of(16, (3, 240));
 
-    assert_eq!(
-        read_body(Handed::of(&[b"ab", b"cd"]), &reading).await,
-        Err(Unread::Busy),
+    assert!(
+        matches!(
+            read_body(Handed::of(&[b"ab", b"cd"]), &reading).await,
+            Err(Unread::Busy)
+        ),
         "past bodyBytesBudget"
     );
     assert_eq!(
@@ -245,18 +249,16 @@ async fn refuses_a_body_past_its_bound_past_the_budget_behind_its_rate_or_failed
     let mut stalled = Handed::of(&[b"a"]);
 
     stalled.is_stalled = true;
-    assert_eq!(
-        read_body(stalled, &reading).await,
-        Err(Unread::TooSlow),
+    assert!(
+        matches!(read_body(stalled, &reading).await, Err(Unread::TooSlow)),
         "behind its rate once its grace passed"
     );
 
     let mut failed = Handed::of(&[b"a"]);
 
     failed.fails = true;
-    assert_eq!(
-        read_body(failed, &reading).await,
-        Err(Unread::Gone),
+    assert!(
+        matches!(read_body(failed, &reading).await, Err(Unread::Failed(error)) if error.is::<Failed>()),
         "failed"
     );
 }
@@ -277,9 +279,8 @@ async fn reads_a_held_body_past_its_grace_while_its_bytes_keep_its_rate_until_it
     };
     let (read, ()) = tokio::join!(read, ended);
 
-    assert_eq!(
-        read,
-        Err(Unread::Gone),
+    assert!(
+        matches!(read, Err(Unread::Gone)),
         "its rate kept, its exchange's end alone"
     );
 }
@@ -289,14 +290,16 @@ async fn refuses_at_its_end_a_body_its_count_tells_was_read_before_it() {
     let mut reading = reading_of(16, (1_024, 240));
 
     reading.judged = Some(head(Some(4), (false, false)));
-    assert_eq!(
-        read_body(Handed::of(&[b"ab"]), &reading).await,
-        Err(Unread::Taken),
+    assert!(
+        matches!(
+            read_body(Handed::of(&[b"ab"]), &reading).await,
+            Err(Unread::Taken)
+        ),
         "short of its length"
     );
     assert_eq!(
-        read_body(Handed::of(&[b"ab", b"cd"]), &reading).await,
-        Ok(Bytes::from_static(b"abcd")),
+        read_body(Handed::of(&[b"ab", b"cd"]), &reading).await.ok(),
+        Some(Bytes::from_static(b"abcd")),
         "whole"
     );
 }

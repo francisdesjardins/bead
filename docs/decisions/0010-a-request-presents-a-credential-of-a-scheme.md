@@ -56,6 +56,8 @@ NULL that every other platform refuses, and three platforms take a forgery under
 
 ## Decision
 
+A client that holds an outside issuer's access token authenticates by the protocol's own procedure ([0064](0064-a-client-authenticates-its-connection-by-the-protocols-own-procedure.md)). A credential's session is identified by issuer and `sub`, issuer and `sid`, or an `id`. Ending by `sub` ends the person's sessions, including those a `sid` identifies. A `sid` ends the one it identifies. An authenticated session is the connection's. The tokens used by an individual call move only the sessions those credentials open. A side's audience list names the audiences it takes.
+
 ### The block and its schemes
 
 **The CREDENTIAL block carries a credential of a scheme, and it is the header's last block.**
@@ -138,7 +140,8 @@ Within step 6 of section 9.2, in this order:
    — it throws or rejects, its key set cannot be reached — refuses with `PROCEDURE_FAILED`,
    reported, as an admission that fails does, and never with `SESSION_REQUIRED`, which would
    withdraw a credential that holds;
-3. **its admission**, `beforeRequest`, synchronous, decides on the call's session.
+3. **its admission**, `beforeRequest`, synchronous, decides on the call's session. One of several
+   rules asks them in the order written, each on that session, and the first that refuses answers.
 
 `requireSession` tests the call's session, never the connection's: a call that presented a `JWT` is
 not in its connection's session, whatever that session holds. It refuses a call in none that
@@ -340,6 +343,8 @@ Set aside:
 session is kept and be answered once it is not: the application ended it, or its last subscription
 went. If that call subscribes, the session takes its credential's own end, whatever later end was
 kept before.
+
+A call that runs in its connection's session has no credential to open it anew. Answered once that session ended, it gets its answer, then `SESSION_REQUIRED` where the answer subscribed it (spec 13.6).
 
 **A right is withdrawn by the application's own admission, then by the session's end.** A token that
 says `admin` for 24 hours gives that role to a filter until it ends, though each later token of its

@@ -150,18 +150,28 @@ public sealed class ServiceClientTests
     public async Task Refuses_a_command_admitted_by_a_hook_which_a_client_side_is_given_none_of()
     {
         await using var link = await ServiceLink.Open();
-        var clock = new CommandProcedure<GreeterProcedures, string, string, NoFailure>(
-            new Procedure { ServiceId = 8, ProcedureId = 9, ProcedureName = "clock", ServiceRevision = 1 },
-            new ProcedureBindings<string, string> { Admission = AdmissionRule.Hook("loud"), Request = PayloadCodecs.Text, Result = PayloadCodecs.Text });
-        var client = new ServiceClient<GreeterProcedures>([clock], link.Client);
 
-        Assert.Throws<ArgumentException>(() =>
+        foreach (var admission in new[]
         {
-            client.On(clock, (_, response) =>
+            AdmissionRule.Hook("loud"),
+            AdmissionRule.AllOf([ListedAdmissionRule.Session, ListedAdmissionRule.Hook("loud")]),
+        })
+        {
+            var clock = new CommandProcedure<GreeterProcedures, string, string, NoFailure>(
+                new Procedure { ServiceId = 8, ProcedureId = 9, ProcedureName = "clock", ServiceRevision = 1 },
+                new ProcedureBindings<string, string> { Admission = admission, Request = PayloadCodecs.Text, Result = PayloadCodecs.Text });
+            var client = new ServiceClient<GreeterProcedures>([clock], link.Client);
+
+            var refusal = Assert.Throws<ArgumentException>(() =>
             {
-                return response.Answer("noon");
+                client.On(clock, (_, response) =>
+                {
+                    return response.Answer("noon");
+                });
             });
-        });
+
+            Assert.StartsWith("clock is admitted by the hook loud, which a client side is given none of", refusal.Message, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -268,27 +278,23 @@ public sealed class ServiceClientTests
     }
 
     [Fact]
-    public async Task Makes_the_requester_and_the_notification_of_each_of_two_procedures_of_one_name()
+    public async Task Refuses_a_second_service_id_and_one_name_at_two_addresses_before_its_windows()
     {
         await using var link = await ServiceLink.Open();
-        RequestProcedure<MeetingProcedures, string, string, string, NoFailure>[] news =
-        [
-            MeetingProcedures.Notifying(new ProcedureAddress(9, 1), "news"),
-            MeetingProcedures.Notifying(new ProcedureAddress(9, 2), "news"),
-        ];
-        var client = new ServiceClient<MeetingProcedures>(
-            news,
-            link.Client,
-            new ServiceClientOptions<MeetingProcedures> { Windows = new MeetingProcedures { News = 3 } });
 
-        Assert.NotSame(client.RequesterOf(news[0]), client.RequesterOf(news[1]));
-        Assert.NotSame(client.NotificationOf(news[0]), client.NotificationOf(news[1]));
-
-        // * a window is given by name, so it paces both
-        Assert.All(news, (described) =>
+        foreach (var (procedures, refusal) in MeetingProcedures.RefusedLists)
         {
-            Assert.Equal(3, client.NotificationOf(described).Window);
-        });
+            // * a window for no procedure that notifies, which a sound list is refused for
+            foreach (var windows in new[] { null, new MeetingProcedures { Gone = 1 } })
+            {
+                var refused = Assert.Throws<ArgumentException>("procedures", () =>
+                {
+                    return new ServiceClient<MeetingProcedures>(procedures, link.Client, new ServiceClientOptions<MeetingProcedures> { Windows = windows });
+                });
+
+                Assert.StartsWith(refusal, refused.Message, StringComparison.Ordinal);
+            }
+        }
     }
 
     [Fact]
@@ -567,12 +573,12 @@ public sealed class ServiceClientTests
         })).Code);
         await loop.WhenIdle().WaitAsync(Patience, Cancelled);
 
-        Assert.Contains("bead_client_call_started_total{service=\"8\",procedure=\"echo\",type=\"request\"} 1\n", inItsTurn, StringComparison.Ordinal);
+        Assert.Contains("bead_client_call_started_total{rpc_method=\"8/echo\"} 1\n", inItsTurn, StringComparison.Ordinal);
         Assert.Contains(
-            "bead_client_call_handled_total{service=\"8\",procedure=\"echo\",type=\"request\",outcome=\"failure\",code=\"PAYLOAD_INVALID\"} 1\n",
+            "bead_client_call_handled_total{rpc_method=\"8/echo\",error_type=\"PAYLOAD_INVALID\",rpc_status_code=\"PAYLOAD_INVALID\"} 1\n",
             inItsTurn,
             StringComparison.Ordinal);
-        Assert.Contains("bead_client_call_duration_seconds_count{service=\"8\",procedure=\"echo\",type=\"request\"} 1\n", inItsTurn, StringComparison.Ordinal);
+        Assert.Contains("rpc_client_call_duration_seconds_count{rpc_system_name=\"bead\",rpc_method=\"8/echo\",error_type=\"PAYLOAD_INVALID\",rpc_status_code=\"PAYLOAD_INVALID\"} 1\n", inItsTurn, StringComparison.Ordinal);
 
         // * its tx step told as it was refused, naming no call, then its failure
         Assert.Equal(2, steps.Count);

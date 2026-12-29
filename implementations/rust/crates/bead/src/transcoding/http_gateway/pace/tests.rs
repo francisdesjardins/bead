@@ -234,3 +234,44 @@ async fn drops_a_response_its_reader_leaves_unread_past_its_deadline_reported() 
         "its body cut"
     );
 }
+
+// spec 15.12: a stream's pace stops as nothing waits and runs again at its next event: its socket's end
+// reads it, and stops it, though another answer's pace came between
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn keeps_among_its_flow_s_paces_one_that_runs_again_after_another_answer_s() {
+    let flow = Arc::new(Flow::default());
+    let of_flow = || {
+        let (outlet, _committed) = Outlet::new(OutletSettings {
+            maximum_unsent_bytes: 1_024,
+            pace: SendPaceOptions {
+                minimum_send_bytes_per_second: 240,
+                send_grace_period: Duration::from_secs(5),
+            },
+            platform: Arc::new(platform_clock().expect("a runtime")),
+            flow: Some(Arc::clone(&flow)),
+            report: Arc::new(|_error| {}),
+        });
+        let body = HttpGatewayBody::over(outlet.shared());
+
+        (outlet, body)
+    };
+    let (stream, mut events) = of_flow();
+    let (answer, _body) = of_flow();
+    let first = stream.write(Bytes::from_static(b"an event"));
+
+    drop(polled(&mut events));
+    assert!(first.await, "its first event taken");
+    // its pace judges it within a second: nothing waits, and it stops
+    patience(PATIENCE, async {
+        while flow.is_paced() {
+            crate::testing::rest(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("its pace stopped");
+
+    drop(answer.write(Bytes::from_static(b"an answer")));
+    drop(stream.write(Bytes::from_static(b"its next event")));
+    answer.cut(None);
+    assert!(flow.is_paced(), "its next event judged still");
+}

@@ -9,10 +9,11 @@
 //! a verifier, a transport's send, a timer — runs off it and posts its outcome as a job of its own.
 
 use core::fmt;
+use core::ops::RangeInclusive;
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use bytes::Bytes;
@@ -20,7 +21,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::credentials::session_token::SessionToken;
 use crate::debug::DebugDirection;
-use crate::debug::metrics::{CallEnding, ProcedureSeries, ResolverSeries, RouterMetrics};
+use crate::debug::metrics::{
+    CallEnding, DeclaredSeries, Declaring, ProcedureSeries, ResolverSeries, RouterMetrics,
+};
 use crate::envelope::constants::{
     CredentialScheme, EnvelopeKind, EnvelopeLayout, FailureScope, ProtocolCode, RouterSide,
 };
@@ -112,8 +115,10 @@ impl fmt::Debug for AdmissionRequest {
     }
 }
 
-/// An admission's refusal: its failure, and the name of the admission Bead gives that refused it,
-/// which an access refused tells (spec 13.12); none for an application's own.
+/// An admission's refusal: its failure, and what an access refused tells of it (spec 13.12).
+///
+/// The name of the admission Bead gives, or the name its procedure's contract gives a hook; neither
+/// for one an application gives by hand.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct AdmissionRefusal {
@@ -121,13 +126,19 @@ pub struct AdmissionRefusal {
     pub failure: Failure,
     /// The admission of Bead's that refused it.
     pub by: Option<String>,
+    /// The hook that refused it, by the name its procedure's contract gives it.
+    pub hook: Option<String>,
 }
 
 impl AdmissionRefusal {
     /// Refuses admission with `failure`, without naming an admission of Bead's.
     #[must_use]
     pub fn new(failure: Failure) -> Self {
-        Self { failure, by: None }
+        Self {
+            failure,
+            by: None,
+            hook: None,
+        }
     }
 }
 
@@ -309,6 +320,8 @@ pub(crate) enum Resolved {
     /// A `JWT`'s whose `aud` does not name this side, which a relay verified for its destination: its
     /// call runs in it, and it moves nothing of a session this side keeps (spec 13.10).
     ForDestination(CallSession),
+    /// The session its connection authenticated, as that authentication presented it.
+    Authenticated(PresentedSession),
     Refused(String),
     None,
 }
@@ -351,6 +364,8 @@ pub(crate) struct BeforeAnswer {
     pub(crate) is_failure: bool,
     pub(crate) handler: Option<Handled>,
     pub(crate) presented: Option<PresentedSession>,
+    /// Whether the call ran in its connection's session, ended since.
+    pub(crate) is_past_session: bool,
 }
 
 /// What undoes what a side did before an answer that did not go out.
@@ -374,6 +389,10 @@ pub(crate) trait Side: Sized + Send + 'static {
     fn credential_schemes(&self) -> Vec<CredentialScheme> {
         Vec::new()
     }
+
+    /// A successful answer handed to its transport, of a call that ran in its connection's session,
+    /// ended since: a server's router ends what it subscribed (spec 13.6).
+    fn answered_past_session(&mut self, _dispatch: &Dispatch) {}
 
     /// What the router did: sent a request, or took the response to one.
     fn activity(&mut self, _activity: RouterActivity, _connection_handle: &ConnectionHandle) {}
@@ -528,6 +547,9 @@ pub(crate) trait Side: Sized + Send + 'static {
         (presented.session, None)
     }
 
+    /// A request to the protocol's own service, answered by the side itself.
+    fn protocol_request(&mut self, _dispatch: Arc<Dispatch>, _payload: Bytes) {}
+
     /// Subscribes the connection a request came from to its procedure: a server's router does; a
     /// client's, which notifies nobody, cannot.
     fn subscribe(&mut self, _dispatch: &Arc<Dispatch>) -> Result<u32, CallError> {
@@ -557,13 +579,31 @@ pub(crate) struct Disposal(Arc<Disposed>);
 #[derive(Debug, Default)]
 struct Disposed {
     is_set: AtomicBool,
-    // the signals of the calls under way; once it is set, those alone that had ended by then
-    signals: Mutex<BTreeMap<u64, CancellationToken>>,
+    // how many signals it held, which tells one from another, never given again
+    held: AtomicU64,
+    // the signals of the calls under way, by connection, so a close reads its own calls alone; once
+    // it is set, those alone that had ended by then
+    signals: Mutex<BTreeMap<(ConnectionHandle, u64), CancellationToken>>,
     // what its transport panicked with as a dispose let go of it
     unlistened: OnceLock<Panicked>,
 }
 
+// every call of a connection, by its key
+fn calls_on(connection_handle: &ConnectionHandle) -> RangeInclusive<(ConnectionHandle, u64)> {
+    (Arc::clone(connection_handle), 0)..=(Arc::clone(connection_handle), u64::MAX)
+}
+
 impl Disposal {
+    /// The signals of the calls to a connection that have ended by now: asked as its close is told, for
+    /// the later turn that ends its calls, which would find a signal ended in between too.
+    pub(crate) fn ended_on(&self, connection_handle: &ConnectionHandle) -> BTreeSet<u64> {
+        locked(&self.0.signals)
+            .range(calls_on(connection_handle))
+            .filter(|(_, token)| token.is_cancelled())
+            .map(|((_, id), _)| *id)
+            .collect()
+    }
+
     /// Marks it disposed.
     pub(crate) fn set(&self) {
         let mut signals = locked(&self.0.signals);
@@ -571,7 +611,7 @@ impl Disposal {
         self.0.is_set.store(true, Ordering::Release);
         // ! a signal that ends from now on ends no call: its call is the dispose's, though the
         // dispose's job settles it in a later turn (spec 9.1)
-        signals.retain(|_, signal| signal.is_cancelled());
+        signals.retain(|_, token| token.is_cancelled());
     }
 
     /// Whether it was disposed.
@@ -595,21 +635,24 @@ impl Disposal {
             .map_or(Ok(()), |panicked| Err(panicked.clone().into()))
     }
 
-    /// Holds a call's signal, to tell one that ended before the dispose from one that ended after.
-    pub(crate) fn watch(&self, token: &CancellationToken) -> CallSignal {
+    /// Holds the signal of a call to a connection, to tell one that ended before that connection's
+    /// close, or the dispose, from one that ended after.
+    pub(crate) fn watch(
+        &self,
+        (token, connection_handle): (&CancellationToken, &ConnectionHandle),
+    ) -> CallSignal {
         let mut signals = locked(&self.0.signals);
-        let id = signals
-            .last_key_value()
-            .map_or(0, |(id, _)| id.saturating_add(1));
+        let id = self.0.held.fetch_add(1, Ordering::Relaxed);
+        let key = (Arc::clone(connection_handle), id);
 
         if !self.is_set() {
-            signals.insert(id, token.clone());
+            signals.insert(key.clone(), token.clone());
         }
         drop(signals);
 
         CallSignal {
             disposal: self.clone(),
-            id,
+            key,
             token: token.clone(),
         }
     }
@@ -619,14 +662,19 @@ impl Disposal {
 #[derive(Debug)]
 pub(crate) struct CallSignal {
     disposal: Disposal,
-    id: u64,
+    key: (ConnectionHandle, u64),
     token: CancellationToken,
 }
 
 impl CallSignal {
     /// Whether it ended, its router not disposed by then.
     pub(crate) fn has_cancelled(&self) -> bool {
-        self.token.is_cancelled() && locked(&self.disposal.0.signals).contains_key(&self.id)
+        self.token.is_cancelled() && locked(&self.disposal.0.signals).contains_key(&self.key)
+    }
+
+    /// Whether it is among those [`Disposal::ended_on`] gave.
+    pub(crate) fn is_among(&self, ended: &BTreeSet<u64>) -> bool {
+        ended.contains(&self.key.1)
     }
 
     /// The signal itself.
@@ -637,7 +685,7 @@ impl CallSignal {
 
 impl Drop for CallSignal {
     fn drop(&mut self) {
-        locked(&self.disposal.0.signals).remove(&self.id);
+        locked(&self.disposal.0.signals).remove(&self.key);
     }
 }
 
@@ -655,10 +703,17 @@ pub(crate) struct Core<S> {
     pub(crate) sendings: SendingTransfers,
     pub(crate) answering: AnsweringCalls,
     pub(crate) pending: PendingCalls,
+    // the calls that wait for their connection to authenticate, and the last authentication that
+    // went, by its call and its id
+    pub(crate) waiting: u64,
+    pub(crate) authentication: Option<(CallAddress, u64)>,
     pub(crate) announcements: Announcements,
     pub(crate) resolvers: Resolvers,
     // the handle's mark, which a debug view reads
     pub(crate) disposal: Disposal,
+    // the signals that had ended as the last close taken was told: its turn sets them first, and ends
+    // its calls by them (spec 9.1)
+    pub(crate) ended_first: BTreeSet<u64>,
     // ! the state's mark, set first by the dispose's job, or as its owner ends: what skips an
     // answer, gates a send and sends a cancel read it, never the handle's, so the skip and the gate
     // always agree (decision 0045)
@@ -715,9 +770,12 @@ impl<S: Side> Core<S> {
                 ..AnsweringCalls::default()
             },
             pending: PendingCalls::new(side),
+            waiting: 0,
+            authentication: None,
             announcements: Announcements::default(),
             resolvers: Resolvers::default(),
             disposal: Disposal::default(),
+            ended_first: BTreeSet::new(),
             disposed: false,
             receiving_requests: BTreeMap::new(),
             results: BTreeMap::new(),
@@ -845,6 +903,8 @@ pub(crate) fn reported_call(error: CallError) -> RouterError {
 pub(crate) struct Deliver<S> {
     pub(crate) connection_handle: ConnectionHandle,
     pub(crate) credential: Option<String>,
+    // whether its payload holds a credential, which its broker keeps no longer (spec 15.22)
+    pub(crate) is_credential: bool,
     pub(crate) on_hand_off: Option<Job<S>>,
     pub(crate) then: Option<Then<S>>,
     // * held in place, never boxed, so a counted call allocates not a byte more than an uncounted
@@ -878,6 +938,7 @@ impl<S> Deliver<S> {
         Self {
             connection_handle: Arc::clone(connection_handle),
             credential: None,
+            is_credential: false,
             on_hand_off: None,
             then: None,
             ends: None,
@@ -935,6 +996,7 @@ pub(crate) fn deliver<S: Side>(state: &mut S, (envelope, options): (Envelope, De
     let Deliver {
         connection_handle,
         credential,
+        is_credential,
         on_hand_off,
         then,
         mut ends,
@@ -1029,6 +1091,7 @@ pub(crate) fn deliver<S: Side>(state: &mut S, (envelope, options): (Envelope, De
     let message = TransportMessage {
         data: bytes,
         credential,
+        is_credential,
         ..TransportMessage::default()
     };
 
@@ -1736,8 +1799,19 @@ pub(crate) type Responded<S> = Box<dyn FnOnce(&mut S, Result<(), CallError>) + S
 /// its connection, nothing goes out.
 pub(crate) fn respond<S: Side>(
     state: &mut S,
-    (answer, dispatch, done): (RouterAnswer, Arc<Dispatch>, Option<Responded<S>>),
+    (mut answer, dispatch, done): (RouterAnswer, Arc<Dispatch>, Option<Responded<S>>),
 ) {
+    // a resolver's SESSION_REQUIRED to a call that presented a credential is told ACCESS_DENIED, a
+    // destination's left as it came (spec 9.2, step 6)
+    if let RouterAnswer::Failure(record) = &mut answer
+        && dispatch.header.destination_id.is_none()
+        && dispatch.header.credential.is_some()
+        && record.scope == FailureScope::Protocol
+        && record.code == ProtocolCode::SESSION_REQUIRED.get()
+    {
+        record.code = ProtocolCode::ACCESS_DENIED.get();
+    }
+
     answer_call(
         state,
         (
@@ -1840,17 +1914,25 @@ fn answer_call<S: Side>(state: &mut S, (made, is_in_place): (CallAnswer<S>, bool
         RouterAnswer::Failure(_) => None,
     };
     let presented = locked(&dispatch.presented).clone();
+    let call = CallAddress {
+        connection_handle: Arc::clone(&handle),
+        call_id,
+    };
+    // * read once, as it is answered: a session that ends after it ends its subscription itself
+    let is_past_session = !is_failure
+        && presented
+            .as_ref()
+            .is_none_or(|presented| presented.is_authentication)
+        && locked(&dispatch.session).is_some()
+        && core.answering.is_past_session((&call, dispatch.id));
     let undo = state.before_answer(BeforeAnswer {
         connection_handle: Arc::clone(&handle),
         header: dispatch.header.clone(),
         is_failure,
         handler,
         presented,
+        is_past_session,
     });
-    let call = CallAddress {
-        connection_handle: Arc::clone(&handle),
-        call_id,
-    };
     // its answer going out: a second goes nowhere, and this one closes the call once done
     let is_its = state.core().answering.answer((&call, dispatch.id));
 
@@ -1897,6 +1979,10 @@ fn answer_call<S: Side>(state: &mut S, (made, is_in_place): (CallAnswer<S>, bool
         return crate::router::answers::send_result(state, (outgoing, dispatch, (undo, done)));
     }
 
+    if !is_failure && dispatch.header.service_id == 0 {
+        state.core().announcements.again(&handle);
+    }
+
     let envelope = match answer {
         RouterAnswer::Result(payload) => Envelope::Result {
             header: result_header,
@@ -1918,6 +2004,10 @@ fn answer_call<S: Side>(state: &mut S, (made, is_in_place): (CallAnswer<S>, bool
         if is_its {
             end_answering(state, (&handed, ending));
             close_answering(state, &handed);
+
+            if is_past_session {
+                state.answered_past_session(&handed);
+            }
         }
     }));
     options.then = Some(Box::new(
@@ -2024,11 +2114,24 @@ fn send_result_chunk<S: Side>(state: &mut S, (call, id, chunk): (&CallAddress, u
 
 // ── Dispatching ──────────────────────────────────────────────────────────────────────────────
 
+// what a refusal is told by: why, in one word, or the hook that refused it, by its contract's name
+#[derive(Default)]
+pub(super) struct ToldBy {
+    reason: Option<String>,
+    hook: Option<String>,
+}
+
+impl ToldBy {
+    pub(super) const fn reason(reason: Option<String>) -> Self {
+        Self { reason, hook: None }
+    }
+}
+
 // * tells the side a call refused as its credential resolved or as it was admitted, in the turn its
 // refusal is answered, built only while someone listens; never the credential (spec 13.12)
-fn tell_refused<S: Side>(
+pub(super) fn tell_refused<S: Side>(
     state: &mut S,
-    (dispatch, code, reason, refused_at): (&Dispatch, u16, Option<String>, AccessRefusalStage),
+    (dispatch, code, by, refused_at): (&Dispatch, u16, ToldBy, AccessRefusalStage),
 ) {
     if !state.is_telling_refusals() {
         return;
@@ -2039,7 +2142,8 @@ fn tell_refused<S: Side>(
     state.tell_refusal(AccessRefusal {
         stage: refused_at,
         code,
-        reason,
+        reason: by.reason,
+        hook: by.hook,
         credential_scheme: header.credential.as_ref().map(Credential::scheme),
         service_id: header.service_id,
         procedure_id: header.procedure_id,
@@ -2120,6 +2224,11 @@ fn dispatch_to<S: Side>(
     let Some(signal) = signal_of(state, &dispatch) else {
         return;
     };
+
+    if dispatch.header.service_id == 0 {
+        return state.protocol_request(dispatch, payload);
+    }
+
     let core = state.core();
     let owner = core.owner.clone();
     let session = locked(&dispatch.session).clone();
@@ -2181,7 +2290,7 @@ fn dispatch_to<S: Side>(
 }
 
 // gives back the place a resolver that outlived its call kept, and its transfer's, as it settles
-fn settle_resolver<S: Side>(state: &mut S, dispatch: &Dispatch) {
+pub(crate) fn settle_resolver<S: Side>(state: &mut S, dispatch: &Dispatch) {
     let core = state.core();
     let handle = &dispatch.connection_handle;
 
@@ -2270,17 +2379,17 @@ fn admit_routed<S: Side>(
                 return refuse(state, (failure, &dispatch));
             }
             Ok(Some(refusal)) => {
-                let told = is_admission_code(&refusal.failure).then_some(refusal.by.clone());
+                let told = is_admission_code(&refusal.failure).then(|| ToldBy {
+                    reason: refusal.by.clone(),
+                    hook: refusal.hook.clone(),
+                });
                 let failure = answered_of(state, (refusal.failure, &request));
                 let code = failure.code().get();
 
                 refuse(state, (failure, &dispatch));
 
-                if let Some(reason) = told {
-                    tell_refused(
-                        state,
-                        (&dispatch, code, reason, AccessRefusalStage::Admission),
-                    );
+                if let Some(by) = told {
+                    tell_refused(state, (&dispatch, code, by, AccessRefusalStage::Admission));
                 }
 
                 return;
@@ -2509,7 +2618,7 @@ fn resolve_session<S: Side>(
                     (
                         &dispatch,
                         code,
-                        Some("nothing-carried".to_owned()),
+                        ToldBy::reason(Some("nothing-carried".to_owned())),
                         AccessRefusalStage::Credential,
                     ),
                 );
@@ -2559,6 +2668,8 @@ fn resolve_session<S: Side>(
                             own_end: session.end,
                             session: Arc::new(session),
                             number: dispatch.id,
+                            is_authentication: false,
+                            learned_sub: None,
                         };
                         let (session, presented) = state.resolved(presented, &handle);
 
@@ -2567,6 +2678,14 @@ fn resolve_session<S: Side>(
                         (Some(session), None)
                     }
                     Resolved::ForDestination(session) => (Some(Arc::new(session)), None),
+                    Resolved::Authenticated(presented) => {
+                        let handle = Arc::clone(&dispatch.connection_handle);
+                        let (session, presented) = state.resolved(presented, &handle);
+
+                        *locked(&dispatch.presented) = presented;
+
+                        (Some(session), None)
+                    }
                     Resolved::Refused(reason) => (None, Some(reason)),
                     Resolved::None => (None, None),
                 };
@@ -2583,7 +2702,12 @@ fn resolve_session<S: Side>(
                     refuse(state, (failure, &dispatch));
                     tell_refused(
                         state,
-                        (&dispatch, code, refused, AccessRefusalStage::Credential),
+                        (
+                            &dispatch,
+                            code,
+                            ToldBy::reason(refused),
+                            AccessRefusalStage::Credential,
+                        ),
                     );
 
                     return;
@@ -2809,6 +2933,7 @@ fn receive_request<S: Side>(
             run: dispatch.run.clone(),
             is_answered: false,
             is_ended: false,
+            is_past_session: false,
             receiving: None,
             series,
             started_at,
@@ -2845,6 +2970,16 @@ fn receive_request<S: Side>(
         return refuse(state, (failure, &dispatch));
     }
 
+    // the protocol's own service is this side's, never a destination's (spec 14.3)
+    if header.service_id == 0 && header.destination_id.is_some() {
+        let failure = state
+            .core()
+            .failure(ProtocolCode::SERVICE_UNKNOWN)
+            .saying("no service 0".to_owned());
+
+        return refuse(state, (failure, &dispatch));
+    }
+
     // one that names a destination goes to the handler this side has for it — a relay's
     let destination = header
         .destination_id
@@ -2856,7 +2991,7 @@ fn receive_request<S: Side>(
         service_id: header.service_id,
         procedure_id: header.procedure_id,
     };
-    let is_taken = if registered.is_some() {
+    let is_taken = if registered.is_some() && header.service_id != 0 {
         state.takes_procedure(handle, address)
     } else {
         Some(true)
@@ -2931,7 +3066,7 @@ fn receive_request<S: Side>(
             (
                 &dispatch,
                 unsupported,
-                Some("scheme".to_owned()),
+                ToldBy::reason(Some("scheme".to_owned())),
                 AccessRefusalStage::Credential,
             ),
         );
@@ -3114,42 +3249,115 @@ pub(crate) fn register_resolver(
         (Option<&RouterMetrics>, &Disposal),
     ),
 ) -> Result<Option<ResolverSeries>, ProgrammerError> {
-    let address = (procedure.service_id, procedure.procedure_id);
+    let batch = Batch {
+        registrations: vec![Registration::new(procedure, handler)],
+        ..Batch::default()
+    };
+    let declared = register_all(resolvers, (&batch, (metrics, disposal)))?;
 
-    if handler.maximum_payload_bytes == Some(0) {
-        return Err(ProgrammerError::new(format!(
-            "{}'s payload limit is a whole number above 0, not 0",
-            procedure.procedure_name
-        )));
+    Ok(declared.and_then(|mut declared| declared.resolvers.pop()))
+}
+
+/// A resolver made and not yet registered: its procedure and its handler.
+pub(crate) struct Registration {
+    pub(crate) procedure: crate::service::identity::Procedure,
+    pub(crate) handler: Arc<Handler>,
+}
+
+impl Registration {
+    pub(crate) fn new(procedure: &crate::service::identity::Procedure, handler: Handler) -> Self {
+        Self {
+            procedure: procedure.clone(),
+            handler: Arc::new(handler),
+        }
     }
+}
 
-    // ! dropped once the table is let go of: its drop is the application's code, which may register
-    let handler = Arc::new(handler);
+/// What a service registers at once: the commands its server declares, its resolvers, and what
+/// refused the next one as it was made, told in its turn.
+#[derive(Default)]
+pub(crate) struct Batch {
+    pub(crate) requesters: Vec<crate::service::identity::Procedure>,
+    pub(crate) registrations: Vec<Registration>,
+    pub(crate) refused: Option<ProgrammerError>,
+}
+
+/// Registers a batch in `resolvers`, declared to the router's `metrics`, whole or not at all: each
+/// refusal comes in the order one registered alone would meet it, and leaves both as they were.
+//
+// ! the batch is lent, so that a handler refused, or registered once disposed, is dropped by the
+// caller with no lock held: its drop is the application's code, which may register
+pub(crate) fn register_all(
+    resolvers: &Resolvers,
+    (batch, (metrics, disposal)): (&Batch, (Option<&RouterMetrics>, &Disposal)),
+) -> Result<Option<DeclaredSeries>, ProgrammerError> {
+    // ! the table's lock, then the registry's, both held to the end: nothing registers between the
+    // last check and the first insertion
     let mut registered = locked(resolvers);
+    let declared = declare(batch, (&registered, metrics.map(RouterMetrics::declaring)))?;
+    // ! the mark read under the table's lock, which the dispose's job takes after it
+    let is_disposed = disposal.is_set();
 
-    if registered.contains_key(&address) {
-        return Err(ProgrammerError::new(format!(
-            "{} is already a registered resolver",
-            procedure.procedure_name
-        )));
+    for (at, Registration { procedure, handler }) in batch.registrations.iter().enumerate() {
+        registered.insert(
+            (procedure.service_id, procedure.procedure_id),
+            Registered {
+                handler: (!is_disposed).then(|| Arc::clone(handler)),
+                series: declared
+                    .as_ref()
+                    .and_then(|declared| declared.resolvers.get(at))
+                    .cloned(),
+            },
+        );
     }
 
-    // declared as it is registered: one the registry refuses is not registered either
-    let series = metrics
-        .map(|metrics| metrics.declare_resolver(procedure, handler.notifies))
-        .transpose()?;
-
-    registered.insert(
-        address,
-        Registered {
-            // ! the mark read under the table's lock, which the dispose's job takes after it
-            handler: (!disposal.is_set()).then(|| Arc::clone(&handler)),
-            series: series.clone(),
-        },
-    );
     drop(registered);
 
-    Ok(series)
+    Ok(declared)
+}
+
+// the series of a batch, each of its members judged against the resolvers registered, those before it
+// in the batch and the registry: one refused withdraws them all
+fn declare(
+    batch: &Batch,
+    (registered, mut declaring): (&BTreeMap<(u16, u16), Registered>, Option<Declaring<'_>>),
+) -> Result<Option<DeclaredSeries>, ProgrammerError> {
+    let mut given = BTreeSet::new();
+
+    for procedure in &batch.requesters {
+        if let Some(declaring) = &mut declaring {
+            declaring.requester(procedure)?;
+        }
+    }
+
+    for Registration { procedure, handler } in &batch.registrations {
+        let address = (procedure.service_id, procedure.procedure_id);
+
+        if handler.maximum_payload_bytes == Some(0) {
+            return Err(ProgrammerError::new(format!(
+                "{}'s payload limit is a whole number above 0, not 0",
+                procedure.procedure_name
+            )));
+        }
+
+        if registered.contains_key(&address) || !given.insert(address) {
+            return Err(ProgrammerError::new(format!(
+                "{} is already a registered resolver",
+                procedure.procedure_name
+            )));
+        }
+
+        // declared as it is registered: one the registry refuses is not registered either
+        if let Some(declaring) = &mut declaring {
+            declaring.resolver(procedure, handler.notifies)?;
+        }
+    }
+
+    if let Some(refused) = &batch.refused {
+        return Err(refused.clone());
+    }
+
+    Ok(declaring.map(Declaring::keep))
 }
 
 /// Rejects what waits for an answer — from `handle` only, when given — saying `reason`, forgets
@@ -3197,8 +3405,8 @@ pub(crate) fn reject_pending<S: Side>(
     }
 
     // then each call waiting settled, and each signal aborted, application code last
-    for reply in rejected {
-        reply(Err(CallError::Disconnected(reason.to_owned())));
+    for request in rejected {
+        crate::router::requester::disconnect(state, (request, reason));
     }
 
     for (_, answering) in taken {
@@ -3237,7 +3445,7 @@ impl<S: Side> Owned for S {
 }
 
 /// Rejects what still waits, aborts the signal of each call it still answers, and sends nothing
-/// more: no cancel either.
+/// more: the cancels a dispose still owes go ahead of it.
 pub(crate) fn dispose<S: Side>(state: &mut S) {
     state.core().mark_disposed();
 

@@ -22,6 +22,8 @@ export {
   ProtocolCode,
   SERVER_FAILURES,
 } from './router/router-client';
+export { reporterOf } from './failures/reports';
+export type { IPartReport } from './failures/reports';
 export { LONGEST_TIMER, PLATFORM_CLOCK } from './runtime/clock';
 export type { IClock, TimeoutId } from './runtime/clock';
 export {
@@ -47,6 +49,8 @@ export type {
   IMetricsRegistryOptions,
 } from './router/router-client';
 export type {
+  AccessTokenProvider,
+  IAccessTokenAsk,
   ICallSession,
   IIntakeLimits,
   IntakeLimitsOptions,
@@ -85,6 +89,7 @@ export const createClient = <Transport extends IClientTransportLike>(
   }: IClientLayers<Transport> = layers;
   const { clock } = transport;
   const router = createRouter(transport, {
+    accessToken: options?.accessToken,
     clock,
     credential: options?.credential,
     credentials: options?.credentials,

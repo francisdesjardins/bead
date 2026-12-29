@@ -1,8 +1,8 @@
 namespace Bead;
 
 /// <summary>
-/// Who may call a procedure: every call, a call with a session, or a hook the server side is given
-/// by name. A rule is data: the service layer makes each one's admission as the service is offered.
+/// Who may call a procedure: every call, a call with a session, a hook the server side is given by
+/// name, or two rules or more, asked in their order. A rule is data: the service layer makes each one's admission as the service is offered.
 /// </summary>
 public sealed record AdmissionRule
 {
@@ -10,6 +10,13 @@ public sealed record AdmissionRule
     {
         Kind = kind;
         HookName = hookName;
+        Rules = [];
+    }
+
+    private AdmissionRule(IReadOnlyList<ListedAdmissionRule> rules)
+    {
+        Kind = AdmissionKind.AllOf;
+        Rules = rules;
     }
 
     /// <summary>Every call is admitted.</summary>
@@ -24,8 +31,25 @@ public sealed record AdmissionRule
     /// <summary>The hook's name, for a hook's rule; none for the others.</summary>
     public string? HookName { get; }
 
-    // which of the three it is
+    /// <summary>The rules of an <see cref="AllOf"/>, in their order; empty for the others.</summary>
+    public IReadOnlyList<ListedAdmissionRule> Rules { get; }
+
+    // which of the four it is
     internal AdmissionKind Kind { get; }
+
+    // the hooks it asks, in their order: its own, or those of its rules
+    internal IEnumerable<string> Hooks
+    {
+        get
+        {
+            return HookName is null
+                ? Rules.Select((rule) =>
+                {
+                    return rule.HookName;
+                }).OfType<string>()
+                : [HookName];
+        }
+    }
 
     /// <summary>
     /// A call the hook <paramref name="name"/> admits, which a server side is given by that name;
@@ -37,9 +61,75 @@ public sealed record AdmissionRule
 
         return new AdmissionRule(AdmissionKind.Hook, name);
     }
+
+    /// <summary>
+    /// A call every one of <paramref name="rules"/> admits, asked in the order given: the first that
+    /// refuses answers, with its own code and its own detail, and none after it is asked (spec 9.2,
+    /// step 6). Fewer than two rules, and one given twice, are an <see cref="ArgumentException"/>.
+    /// </summary>
+    public static AdmissionRule AllOf(IReadOnlyList<ListedAdmissionRule> rules)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+
+        // * a copy, read-only: the caller's list stays its own
+        ListedAdmissionRule[] asked = [.. rules];
+
+        if (asked.Length < 2 || asked.Contains(null) || asked.Distinct().Count() != asked.Length)
+        {
+            throw new ArgumentException(
+                "an admission of several rules holds two or more, a session or a hook by name, each once",
+                nameof(rules));
+        }
+
+        return new AdmissionRule(Array.AsReadOnly(asked));
+    }
+
+    /// <summary>Whether it is the same rule: the same hook, and the same rules in the same order.</summary>
+    public bool Equals(AdmissionRule? other)
+    {
+        return other is not null
+            && Kind == other.Kind
+            && HookName == other.HookName
+            && Rules.SequenceEqual(other.Rules);
+    }
+
+    /// <inheritdoc/>
+    public override int GetHashCode()
+    {
+        return Rules.Aggregate(HashCode.Combine(Kind, HookName), HashCode.Combine);
+    }
 }
 
-/// <summary>The three rules of admission.</summary>
+/// <summary>
+/// One rule of an admission of several, <see cref="AdmissionRule.AllOf"/>: a call with a session, or
+/// a hook by its name.
+/// </summary>
+public sealed record ListedAdmissionRule
+{
+    private ListedAdmissionRule(string? hookName)
+    {
+        HookName = hookName;
+    }
+
+    /// <summary>A call in a session is admitted, as <see cref="AdmissionRule.Session"/> says.</summary>
+    public static ListedAdmissionRule Session { get; } = new((string?)null);
+
+    /// <summary>The hook's name, for a hook's rule; none for a session's.</summary>
+    public string? HookName { get; }
+
+    /// <summary>
+    /// A call the hook <paramref name="name"/> admits, which a server side is given by that name;
+    /// an empty name is an <see cref="ArgumentException"/>.
+    /// </summary>
+    public static ListedAdmissionRule Hook(string name)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+
+        return new ListedAdmissionRule(name);
+    }
+}
+
+/// <summary>The four admissions.</summary>
 internal enum AdmissionKind
 {
     /// <summary>Every call.</summary>
@@ -50,6 +140,9 @@ internal enum AdmissionKind
 
     /// <summary>A call a hook admits.</summary>
     Hook,
+
+    /// <summary>A call every one of its rules admits.</summary>
+    AllOf,
 }
 
 /// <summary>
@@ -238,7 +331,13 @@ public sealed class RequestProcedure<TService, TRequest, TResult, TNotification,
             Procedure,
             new NotificationDependencies<TRequest, TResult, TNotification>
             {
-                Serializer = new ClientNotificationCodecs<TRequest, TResult, TNotification>(Bindings, RequestJudge<TRequest>.Of(Bindings.Validate, (made.Judging, services))),
+                Serializer = new NotificationCodecs<TRequest, TResult, TNotification>
+                {
+                    Judge = RequestJudge<TRequest>.Of(Bindings.Validate, (made.Judging, services)),
+                    Notification = Bindings.Notification,
+                    Request = Bindings.Request,
+                    Result = Bindings.Result,
+                },
                 Window = made.Window,
             });
     }
@@ -399,31 +498,6 @@ internal sealed class ClientCodecs<TRequest, TResult>((IPayloadCodec<TRequest> R
     public TResult Decode(ReadOnlyMemory<byte> response)
     {
         return codecs.Result.Decode(response);
-    }
-}
-
-/// <summary>
-/// How the side that subscribes writes its request and reads its result and its notifications, by
-/// its codecs, its request judged first when given its judge, as a plain request's is.
-/// </summary>
-internal sealed class ClientNotificationCodecs<TRequest, TResult, TNotification>(ProcedureBindings<TRequest, TResult, TNotification> bindings, RequestJudge<TRequest>? judge)
-    : INotificationSerializerClient<TRequest, TResult, TNotification>
-{
-    public ReadOnlyMemory<byte> Encode(TRequest request)
-    {
-        judge?.Judge(request);
-
-        return bindings.Request.Encode(request);
-    }
-
-    public TResult Decode(ReadOnlyMemory<byte> response)
-    {
-        return bindings.Result.Decode(response);
-    }
-
-    public TNotification DecodeNotification(ReadOnlyMemory<byte> notification)
-    {
-        return bindings.Notification.Decode(notification);
     }
 }
 

@@ -27,7 +27,9 @@ use crate::failures::failure::Failure;
 use crate::failures::violations::{Judged, detail_bound_of, is_refused, violations_detail_of};
 use crate::notifications::NotificationKey;
 use crate::router::client::{NotificationLike, RouterClient};
-use crate::router::core::{AdmissionRequest, AdmitFn, Answerer, Handler, RequestResolverProps};
+use crate::router::core::{
+    AdmissionRequest, AdmitFn, Answerer, Handler, Registration, RequestResolverProps,
+};
 use crate::router::server::RouterServer;
 use crate::router::types::{
     BoxFuture, CallSession, ConnectionHandle, NotifyRequest, Recipients, RequestCredential,
@@ -274,8 +276,7 @@ impl CommandOptions {
     }
 }
 
-/// What a notification's registration takes: its subscribing call presents no credential, its
-/// subscription the connection's.
+/// What a notification's registration takes.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct RegistrationOptions {
@@ -283,11 +284,22 @@ pub struct RegistrationOptions {
     pub timeout: Option<Duration>,
     /// What it is for behind the peer.
     pub destination_id: Option<u32>,
+    /// [`RequestCredential::None`], so that it subscribes in no session, as an anonymous caller; any
+    /// other refuses the registration. Its subscription is its connection's when none is given.
+    pub credential: Option<RequestCredential>,
     /// What cancels its subscribing call.
     pub signal: Option<CancellationToken>,
 }
 
 impl RegistrationOptions {
+    /// Sets the credential its subscribing call presents.
+    #[must_use]
+    pub fn credential(mut self, credential: RequestCredential) -> Self {
+        self.credential = Some(credential);
+
+        self
+    }
+
     /// Sets its subscribing call's timeout.
     #[must_use]
     pub fn timeout(mut self, timeout: Duration) -> Self {
@@ -377,8 +389,6 @@ struct Inner {
     debug: Listened<DebugListener>,
     deprecated: Listened<DeprecatedListener>,
     dropped: Listened<DroppedListener>,
-    // the notifications this manager made, one per procedure, kept for its life
-    notifications: Mutex<std::collections::BTreeMap<(u16, u16), notification::Known>>,
 }
 
 /// What hears each subscription of a notification dropped, and the failure that ended it.
@@ -388,6 +398,9 @@ pub type DroppedListener = Arc<dyn Fn(&Procedure, Option<&Failure>) + Send + Syn
 #[derive(Clone)]
 pub struct ServiceManager {
     inner: Arc<Inner>,
+    // the notifications this manager made, one per procedure, kept for its life. ! Held beside what
+    // they hold and never within it: each holds `inner`, and a cycle would let go of neither
+    notifications: Arc<Mutex<std::collections::BTreeMap<(u16, u16), notification::Known>>>,
 }
 
 impl fmt::Debug for ServiceManager {
@@ -568,8 +581,8 @@ impl ServiceManager {
                 debug: Listened::default(),
                 deprecated: Listened::default(),
                 dropped: Listened::default(),
-                notifications: Mutex::new(std::collections::BTreeMap::new()),
             }),
+            notifications: Arc::default(),
         })
     }
 
@@ -607,13 +620,16 @@ impl ServiceManager {
     }
 
     /// The notification of `procedure`, a client's router's alone, one per procedure: asked for
-    /// again, the same is given.
+    /// again, the same is given, typed by the codecs it is asked for with. Two types generated from
+    /// one protobuf message are one payload, told by the message's full name: their callbacks share
+    /// one subscription, and each hears what its own copy reads. The first registration of any copy
+    /// subscribes for them all, and the payloads given to the others go nowhere.
     ///
     /// # Errors
     ///
     /// A [`ProgrammerError`] for a manager over a server's router, which notifies; then for a
     /// procedure off spec section 16, or against its kind (spec 16.11); then for one known with
-    /// another declaration or window, or a window of 0.
+    /// another declaration, window or payload, or a window of 0.
     pub fn get_notification<Req, Res, Not>(
         &self,
         procedure: &Procedure,
@@ -691,6 +707,36 @@ impl ServiceManager {
 
         Ok(CommandRequester {
             made: Handle::Made(self.requester_of(procedure, (dependencies, DebugType::Command))?),
+        })
+    }
+
+    // the same requester, checked and not yet declared: given the series of its declaration, which
+    // a service's offer makes with everything else it registers
+    pub(crate) fn command_to_declare<Req, Res>(
+        &self,
+        procedure: &Procedure,
+        dependencies: RequestDependencies<Req, Res>,
+    ) -> Result<
+        impl FnOnce(Option<ProcedureSeries>) -> CommandRequester<Req, Res> + use<Req, Res>,
+        ProgrammerError,
+    >
+    where
+        Req: PayloadCodec,
+        Res: PayloadCodec,
+    {
+        self.checked((procedure, Maker::Command))?;
+
+        let manager = Arc::clone(&self.inner);
+        let procedure = procedure.clone();
+
+        Ok(move |series| CommandRequester {
+            made: Handle::Made(Arc::new(RequestShared {
+                manager,
+                procedure,
+                dependencies,
+                series,
+                call_type: DebugType::Command,
+            })),
         })
     }
 
@@ -1415,8 +1461,7 @@ where
         self.shared.call_with(payload, (resolved, None))
     }
 
-    // a notification's subscribing call: it presents no credential, its subscription the
-    // connection's
+    // a notification's subscribing call: none in writing, or its connection's session
     pub(crate) fn subscribe_with(
         &self,
         payload: Req::Value,
@@ -1425,6 +1470,7 @@ where
         let mut resolved = self.shared.resolved_of(options.timeout)?;
 
         resolved.destination_id = options.destination_id;
+        resolved.credential.clone_from(&options.credential);
         resolved.signal.clone_from(&options.signal);
 
         self.shared.call_with(payload, (resolved, Some(subscribes)))
@@ -2167,9 +2213,31 @@ where
 
     pub(crate) fn register(
         self,
-        (callback, listed): (ResolverCallback<Req, Res>, Option<Arc<[u16]>>),
+        given: (ResolverCallback<Req, Res>, Option<Arc<[u16]>>),
         notifies: bool,
     ) -> Result<(), ProgrammerError> {
+        let manager = Arc::clone(&self.manager.inner);
+        let (procedure, handler) = self.handler_of(given, notifies);
+
+        manager.port.register_resolver(&procedure, handler)
+    }
+
+    // it with `callback`, to register with everything else its service's offer does
+    pub(crate) fn registration(
+        self,
+        given: (ResolverCallback<Req, Res>, Option<Arc<[u16]>>),
+        notifies: bool,
+    ) -> Registration {
+        let (procedure, handler) = self.handler_of(given, notifies);
+
+        Registration::new(&procedure, handler)
+    }
+
+    fn handler_of(
+        self,
+        (callback, listed): (ResolverCallback<Req, Res>, Option<Arc<[u16]>>),
+        notifies: bool,
+    ) -> (Procedure, Handler) {
         let Self {
             manager,
             procedure,
@@ -2205,7 +2273,7 @@ where
             notifies,
         };
 
-        manager.inner.port.register_resolver(&procedure, handler)
+        (procedure, handler)
     }
 }
 
@@ -2543,27 +2611,32 @@ where
         self,
         callback: ResolverCallback<Req, Res>,
     ) -> Result<Notifier<Not>, ProgrammerError> {
-        self.register((callback, None))
+        let Self {
+            resolver,
+            router,
+            notification,
+        } = self;
+        let notifier = Notifier::made((&resolver, router), notification);
+
+        resolver.register((callback, None), true)?;
+
+        Ok(notifier)
     }
 
-    pub(crate) fn register(
+    // it with `callback`, to register with everything else its service's offer does, and its
+    // notifier
+    pub(crate) fn registration(
         self,
-        (callback, listed): (ResolverCallback<Req, Res>, Option<Arc<[u16]>>),
-    ) -> Result<Notifier<Not>, ProgrammerError> {
-        let manager = Arc::clone(&self.resolver.manager.inner);
-        let procedure = self.resolver.procedure.clone();
+        given: (ResolverCallback<Req, Res>, Option<Arc<[u16]>>),
+    ) -> (Registration, Notifier<Not>) {
+        let Self {
+            resolver,
+            router,
+            notification,
+        } = self;
+        let notifier = Notifier::made((&resolver, router), notification);
 
-        self.resolver.register((callback, listed), true)?;
-
-        Ok(Notifier {
-            made: Handle::Made(Arc::new(NotifierShared {
-                manager,
-                router: self.router,
-                procedure,
-                codec: self.notification,
-            })),
-            recipients: Recipients::Every,
-        })
+        (resolver.registration(given, true), notifier)
     }
 }
 
@@ -2610,6 +2683,22 @@ impl<Not: PayloadCodec> fmt::Debug for Notifier<Not> {
 }
 
 impl<Not: PayloadCodec> Notifier<Not> {
+    // the notifier of `resolver`'s procedure, on the server's router it is made on
+    fn made<Req: PayloadCodec, Res: PayloadCodec>(
+        (resolver, router): (&ResolverOf<Req, Res>, RouterServer),
+        codec: Not,
+    ) -> Self {
+        Self {
+            made: Handle::Made(Arc::new(NotifierShared {
+                manager: Arc::clone(&resolver.manager.inner),
+                router,
+                procedure: resolver.procedure.clone(),
+                codec,
+            })),
+            recipients: Recipients::Every,
+        }
+    }
+
     // the notifier of `procedure` given before it is made: each notification looks it up, and one
     // sent before it is made goes to nobody
     pub(crate) fn looked(procedure: Procedure, lookup: Arc<dyn Lookup<Self>>) -> Self {

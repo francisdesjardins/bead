@@ -14,6 +14,8 @@ lookup every time after.
 
 ## Decision
 
+A registration's options take no credential or explicit `NONE`. Explicit `NONE` lets the registration go without waiting for authentication (spec 13.14).
+
 **A word means one thing, in the spec and in every implementation.** An _envelope_ is Bead's unit,
 never a _frame_, which is what WebSocket carries it in, nor a _message_, which is what a transport
 delimits. Its byte 1 is its _kind_. A procedure's kind, `procedureKind`, is how it is called,
@@ -81,11 +83,14 @@ settles with the first and gives its outcome
 remark](https://learn.microsoft.com/en-us/dotnet/api/system.iasyncdisposable.disposeasync) on
 `IAsyncDisposable.DisposeAsync` has a later call complete at once. Bead departs from it, as .NET's
 own `Timer.DisposeAsync` does while its callbacks run, so that whoever awaits a dispose knows that
-it ended. A server's own router, disposed on the TypeScript and C# sides by a call that awaits
+it ended. A broker's server transport is the exception, on its `error` alone: it tells its participant's
+reports after its own dispose, until the participant's settles
+([0038](0038-over-a-broker-a-connection-is-placed-once-at-its-open-named-by-both-its-ends.md)).
+A server's own router, disposed on the TypeScript and C# sides by a call that awaits
 nothing, throws on the first call alone, as
 [`IDisposable.Dispose`](https://learn.microsoft.com/en-us/dotnet/api/system.idisposable.dispose) and
 TC39's [Explicit Resource Management](https://tc39.es/proposal-explicit-resource-management/) ask. One
-made while the first runs returns, and leaves each removal to the first. A later call tries again to
+made while the first runs returns, and leaves each removal to the first. On the Rust side its dispose gives what its transport panicked with, as the server's does. A later call tries again to
 take off its transport the listeners that stayed, and returns. The dispose of its server disposes of
 that router ahead of all else, and fails with that first throw. A client's router disposed by such a
 call throws on the first call alone too, and its awaited dispose gives the outcome each time.

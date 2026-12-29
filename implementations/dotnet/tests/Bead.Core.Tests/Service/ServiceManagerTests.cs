@@ -128,13 +128,17 @@ public sealed partial class ServiceManagerTests
 
     // ! what a call made, a request answered, a notification sent and one heard allocate while
     // nobody listens, in bytes: the allocation gate's pin, which sees a field, a copy or a closure
-    // added to a step's path. Measured on .NET 10.0.12, the runtime of the SDK global.json names,
-    // x64, in the Debug build `dotnet test` makes, on Windows and on Linux alike. A runtime that
-    // moves them is pinned anew, by hand: run the gate, take the bytes its failure prints, and name
-    // the runtime, and why each step moved, in the commit. A call made holds the refusal its rules
-    // may judge it with, which its router's request carries (decision 0035); a request answered, the
-    // refusal its payload's codec may give, whose reason its answer carries (spec 17.2)
-    private static readonly long[] AllocatedWhileNobodyListens = [1264, 992, 544, 672];
+    // added to a step's path. Debug and Release have their own pins, measured on .NET 10.0.12 x64,
+    // the runtime of the SDK global.json names. A runtime that moves them is pinned anew, by hand:
+    // run the gate in both configurations and name the runtime and why each step moves in the
+    // commit. A call made holds the refusal its rules may judge it with, which its router's request
+    // carries (decision 0035); a request answered, the refusal its payload's codec may give, whose
+    // reason its answer carries (spec 17.2).
+#if DEBUG
+    private static readonly long[] AllocatedWhileNobodyListens = [1264, 992, 544, 584];
+#else
+    private static readonly long[] AllocatedWhileNobodyListens = [952, 696, 272, 472];
+#endif
 
     // helpers
 
@@ -843,6 +847,57 @@ public sealed partial class ServiceManagerTests
     }
 
     [Fact]
+    public void Refuses_a_notification_asked_for_again_with_another_payload_its_request_s_its_result_s_or_its_own_and_gives_the_same_at_the_same()
+    {
+        var manager = new ServiceManager(new RecordingRouter(RouterSide.Client));
+        var json = PayloadCodecs.Json;
+        var text = PayloadCodecs.Text;
+
+        INotification<TRequest, TNotification> Ask<TRequest, TResponse, TNotification>(
+            IPayloadCodec<TRequest> request,
+            (IPayloadCodec<TResponse> Result, IPayloadCodec<TNotification> Notification) heard)
+        {
+            return manager.GetNotification(Echo, new NotificationDependencies<TRequest, TResponse, TNotification>
+            {
+                Serializer = new NotificationCodecs<TRequest, TResponse, TNotification>
+                {
+                    Notification = heard.Notification,
+                    Request = request,
+                    Result = heard.Result,
+                },
+            });
+        }
+
+        var known = Ask(json, (json, json));
+
+        foreach (var other in new Action[]
+        {
+            () =>
+            {
+                Ask(json, (json, text));
+            },
+            () =>
+            {
+                Ask(text, (json, json));
+            },
+            () =>
+            {
+                Ask(json, (text, json));
+            },
+        })
+        {
+            Assert.Equal("2/1 is already a notification of other payloads", Assert.Throws<InvalidOperationException>(other).Message);
+        }
+
+        // at another window too, the window is told first
+        Assert.Equal("2/1 is already a notification with no window, not window 4", Assert.Throws<InvalidOperationException>(() =>
+        {
+            return manager.GetNotification(Echo, Notified(window: 4));
+        }).Message);
+        Assert.Same(known, Ask(json, (json, json)));
+    }
+
+    [Fact]
     public async Task A_registration_under_way_when_its_notification_is_dropped_fails_with_a_disconnect_exception()
     {
         var router = new RecordingRouter(RouterSide.Client);
@@ -1154,7 +1209,7 @@ public sealed partial class ServiceManagerTests
         {
             Data = "grace's",
             End = 4_102_444_800_000,
-            Identifier = new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = "https://a.example", Sub = "grace" },
+            Identifier = new SessionIdentifier { Issuer = "https://a.example", Sub = "grace" },
         };
         var heard = new List<Subscriber>();
 

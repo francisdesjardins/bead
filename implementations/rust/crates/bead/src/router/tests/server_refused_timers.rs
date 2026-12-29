@@ -123,7 +123,7 @@ impl Refusing {
             (shared, Arc::clone(&clock.clock)),
             &RouterServerOptions {
                 credentials: Some(Credentials {
-                    audience: Some(AUDIENCE.to_owned()),
+                    audiences: vec![AUDIENCE.to_owned()],
                     keys: vec![JwtKey {
                         algorithm: JwtAlgorithm::Hs256,
                         issuer: ISSUER.to_owned(),
@@ -434,7 +434,7 @@ async fn a_credential_s_session_no_timer_bounds_as_it_is_first_kept_ends_behind_
             refusing
                 .served
                 .router
-                .end_session(SessionIdentifier::Elsewhere {
+                .end_session(SessionIdentifier::Id {
                     id: "ada".to_owned(),
                 })
                 .await;
@@ -1347,8 +1347,9 @@ async fn a_server_s_own_call_whose_transport_throws_as_it_is_asked_what_the_call
  {
     let token = RequestCredential::Jwt("a.b.c".to_owned());
     let carried = RequestCredential::Elsewhere("ada:61000".to_owned());
-    let refused = "outcome=\"failure\",code=\"DESTINATION_UNREACHABLE\"";
-    let threw = "outcome=\"error\"";
+    let refused =
+        "error_type=\"DESTINATION_UNREACHABLE\",rpc_status_code=\"DESTINATION_UNREACHABLE\"";
+    let threw = "error_type=\"error\",rpc_status_code=\"error\"";
 
     for (credential, (question, carries), ending) in [
         (&RequestCredential::None, ("carries_credential", true), None),
@@ -1409,9 +1410,7 @@ async fn a_server_s_own_call_whose_transport_throws_as_it_is_asked_what_the_call
                 .filter(|line| line.starts_with("bead_client_call_handled"))
                 .collect::<Vec<_>>(),
             ending
-                .map(|ending| format!(
-                    "bead_client_call_handled_total{{type=\"command\",{ending}}} 1"
-                ))
+                .map(|ending| format!("bead_client_call_handled_total{{{ending}}} 1"))
                 .into_iter()
                 .collect::<Vec<_>>(),
             "{case}"

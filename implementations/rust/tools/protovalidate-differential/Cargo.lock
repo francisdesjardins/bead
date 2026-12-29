@@ -262,7 +262,7 @@ checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
 
 [[package]]
 name = "francisdesjardins-bead"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "bytes",
  "getrandom",
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "francisdesjardins-bead-protobuf"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "buffa",
  "buffa-descriptor",
@@ -853,9 +853,9 @@ dependencies = [
 
 [[package]]
 name = "tokio"
-version = "1.54.2"
+version = "1.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
+checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
 dependencies = [
  "pin-project-lite",
 ]

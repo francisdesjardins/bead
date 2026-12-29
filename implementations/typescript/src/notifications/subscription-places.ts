@@ -7,7 +7,7 @@ import { entriesOf, gaugesOf } from '../transport/gauges';
 import type { IGauges } from '../transport/types';
 import { sessionKeyOf } from '../credentials/call-session';
 import type { INotifyingSeries } from '../debug/metrics-registry';
-import type { CallId, ICallAddress, IProcedureAddress, SessionIdentifier } from '../router/types';
+import type { CallId, ICallAddress, IProcedureAddress } from '../router/types';
 import type {
   INotificationManager,
   IPresented,
@@ -58,14 +58,26 @@ export interface ISubscriptionPlaces {
   /** The subscribing calls in flight and those waiting for a place, counted, and their connections. */
   gauges(): IGauges<TransportServerConnectionHandle>;
   /**
+   * Ends an answered call whose session ended before its answer, and gives what that answer
+   * subscribed, a wait for a place among it; `undefined` for nothing. The call that waited on it
+   * takes its place.
+   */
+  end(call: ServerCall): ISubscribed | undefined;
+  /**
    * An answer about to go out for `call`: a failure takes away what the call subscribed, and hands
    * its place over; a success keeps it, subscribes the call — paced, when it asked — when it
    * `notifies` and its connection holds no place for `procedure` in its session, or has it wait on
    * a holder still in flight. What it returns undoes the success, should the answer not go out.
+   * Past its session, `end` follows it, and hands its place over.
    */
   settle(
     call: ISubscribingCall,
-    answer: { isFailure: boolean; notifies: boolean; procedure: IProcedureAddress }
+    answer: {
+      isFailure: boolean;
+      isPastSession?: boolean;
+      notifies: boolean;
+      procedure: IProcedureAddress;
+    }
   ): (() => void) | undefined;
   /**
    * Subscribes `call` to `procedure`, in its session — paced, when it asked — in flight until its
@@ -152,19 +164,23 @@ export const createSubscriptionPlaces = ({
     return successor;
   };
 
-  // a call that leaves before the place it waits for is free waits no more
-  const leaveWaiting = ({ callId, connectionHandle }: ServerCall): void => {
+  // a call that leaves before the place it waits for is free waits no more: what it waited as
+  const leaveWaiting = ({ callId, connectionHandle }: ServerCall): IWaiting | undefined => {
     const calls = waiting.get(connectionHandle);
+    let left: IWaiting | undefined;
 
     for (const [holder, successor] of calls ?? []) {
       if (successor.callId === callId) {
         calls?.delete(holder);
+        left = successor;
       }
     }
 
     if (calls?.size === 0) {
       waiting.delete(connectionHandle);
     }
+
+    return left;
   };
 
   // the place goes to the call that waited on it, while its connection is open and holds none
@@ -189,6 +205,18 @@ export const createSubscriptionPlaces = ({
     }
   };
 
+  const end = (call: ServerCall): ISubscribed | undefined => {
+    const { callId, connectionHandle } = call;
+    const left = leaveWaiting(call);
+    const isSubscribed = notifications.has(callId, connectionHandle);
+    const series = notifications.seriesOf(callId, connectionHandle) ?? left?.series;
+
+    notifications.unregister(callId, connectionHandle);
+    handOver(takeWaiting(call), connectionHandle);
+
+    return isSubscribed || left !== undefined ? { callId, series } : undefined;
+  };
+
   return {
     cancel: (call) => {
       takeInFlight(call);
@@ -207,13 +235,13 @@ export const createSubscriptionPlaces = ({
     },
     drop: ({ connectionHandle, identifier }) => {
       const sessionKey = sessionKeyOf(identifier);
-      const isOfSession = (held: SessionIdentifier | undefined): boolean => {
-        return sessionKeyOf(held) === sessionKey;
+      const isOfSession = (held: Omit<ISubscriptionPlace, 'connectionHandle'>): boolean => {
+        return sessionKeyOf(held.identifier) === sessionKey;
       };
       // a call waiting on one in flight already believes it is subscribed: it ends as one that is
       const calls = waiting.get(connectionHandle);
       const successors = [...(calls?.entries() ?? [])].filter(([, successor]) => {
-        return isOfSession(successor.presented?.session.identifier);
+        return isOfSession(placeOf({ connectionHandle, presented: successor.presented }));
       });
 
       for (const [holder] of successors) {
@@ -228,9 +256,7 @@ export const createSubscriptionPlaces = ({
         ...notifications
           .subscriptions(connectionHandle)
           .filter((held) => {
-            return (
-              isOfSession(held.identifier) && !isInFlight({ callId: held.callId, connectionHandle })
-            );
+            return isOfSession(held) && !isInFlight({ callId: held.callId, connectionHandle });
           })
           .map(({ callId }) => {
             return { callId, series: notifications.seriesOf(callId, connectionHandle) };
@@ -240,6 +266,7 @@ export const createSubscriptionPlaces = ({
         }),
       ];
     },
+    end,
     gauges: () => {
       return gaugesOf({
         // a call waits only on a holder in flight on its own connection
@@ -250,7 +277,7 @@ export const createSubscriptionPlaces = ({
         },
       });
     },
-    settle: (call, { isFailure, notifies, procedure }) => {
+    settle: (call, { isFailure, isPastSession = false, notifies, procedure }) => {
       const { callId, connectionHandle } = call;
       let isSubscribed = takeInFlight(call);
 
@@ -296,6 +323,13 @@ export const createSubscriptionPlaces = ({
 
       if (!isSubscribed) {
         return undefined;
+      }
+
+      // its session ended: its end, right behind its answer, hands its place over
+      if (isPastSession) {
+        return () => {
+          end(call);
+        };
       }
 
       // answered, the call keeps its place: what waited on it waits no more, unless the answer does

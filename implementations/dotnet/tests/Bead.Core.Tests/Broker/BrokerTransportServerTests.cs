@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 
 namespace Bead.Tests;
@@ -1311,6 +1312,110 @@ public sealed class BrokerTransportServerTests
         }
     }
 
+    [Fact]
+    public async Task Tells_its_participants_reports_once_it_is_disposed_too_while_no_other_server_transport_of_that_participant_stands()
+    {
+        var broker = new MemoryBroker();
+        var participant = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        var sender = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "sender" });
+        var heard = new ConcurrentQueue<string>();
+
+        BrokerTransportServer ServerOf(string name)
+        {
+            var server = participant.Server(new BrokerTransportServerOptions { Names = [name] });
+
+            server.Error += (_, _) =>
+            {
+                heard.Enqueue(name);
+            };
+
+            return server;
+        }
+
+        // a message that is no parcel, which its participant reports
+        async Task Reported(int count)
+        {
+            await sender.Publish(new BrokerPublication { Topic = ["bead", "i", "server"], Payload = new byte[] { 0 } });
+            await BrokerPair.Until(() =>
+            {
+                return heard.Count >= count;
+            }, $"report {count}");
+        }
+
+        await sender.Start();
+
+        var first = ServerOf("a");
+
+        await first.Start();
+        await first.DisposeAsync();
+        await Reported(1);
+
+        var second = ServerOf("b");
+
+        await Reported(2);
+        await second.DisposeAsync();
+        // * a later dispose gives nothing back
+        await first.DisposeAsync();
+        await Reported(3);
+        await participant.DisposeAsync();
+        await sender.Stop();
+
+        Assert.Equal(["a", "b", "b"], heard);
+    }
+
+    [Theory]
+    [InlineData("another stands")]
+    [InlineData("another is built")]
+    [InlineData("its participant's dispose")]
+    public async Task Holds_no_server_transport_disposed_while_another_stands_nor_once_its_participants_dispose_settled(string ends)
+    {
+        var participant = new BrokerParticipant(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+
+        if (ends == "another stands")
+        {
+            await participant.Server(new BrokerTransportServerOptions { Names = ["b"] }).Start();
+        }
+
+        var held = await HeldByADisposedOne(participant);
+
+        if (ends == "another is built")
+        {
+            await participant.Server(new BrokerTransportServerOptions { Names = ["a"] }).Start();
+        }
+        else if (ends == "its participant's dispose")
+        {
+            await participant.DisposeAsync();
+        }
+
+        await BrokerPair.Until(() =>
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+
+            return !held.IsAlive;
+        }, "what its listener holds collected");
+
+        // * the participant referenced to here, a later dispose of it settling with the first
+        await participant.DisposeAsync();
+
+        // what a disposed transport's listener holds, reached through that transport alone
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static async Task<WeakReference> HeldByADisposedOne(BrokerParticipant participant)
+        {
+            var pool = new ConcurrentQueue<string>();
+            var server = participant.Server(new BrokerTransportServerOptions { Names = ["a"] });
+
+            server.Error += (error, _) =>
+            {
+                pool.Enqueue(error.Message);
+            };
+            await server.Start();
+            await server.DisposeAsync();
+
+            return new WeakReference(pool);
+        }
+    }
+
     // spec 15.16
     [Theory]
     [InlineData(true)]
@@ -1546,6 +1651,7 @@ public sealed class BrokerTransportServerTests
     // first unsubscription is called, and passes every other call on
     private sealed class HoldingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     {
+        // each with its name for state
         public Queue<TaskCompletionSource> Subscribing { get; } = new();
 
         public Queue<TaskCompletionSource> Unsubscribing { get; } = new();
@@ -1634,7 +1740,7 @@ public sealed class BrokerTransportServerTests
         {
             if (topic is [_, "s", _])
             {
-                var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var held = new TaskCompletionSource(topic[2], TaskCreationOptions.RunContinuationsAsynchronously);
 
                 lock (Subscribing)
                 {
@@ -1849,33 +1955,29 @@ public sealed class BrokerTransportServerTests
             // * both asked before any answer
             await Held((holding.Subscribing, 2));
 
-            var awaited = holding.Subscribing.Dequeue();
+            // * no order holds between the names of starts that joined one link (spec 15.21)
+            var held = new[] { holding.Subscribing.Dequeue(), holding.Subscribing.Dequeue() };
+            var awaited = held.Single((one) =>
+            {
+                return one.Task.AsyncState is "orders";
+            });
 
-            holding.Subscribing.Dequeue().SetException(new IOException(Refused));
+            held.Single((one) =>
+            {
+                return one.Task.AsyncState is "admin";
+            }).SetException(new IOException(Refused));
             Assert.Equal(Refused, (await Assert.ThrowsAsync<IOException>(() =>
             {
                 return second.WaitAsync(BrokerPair.Patience, Cancelled);
             })).Message);
 
-            if (isLinkedBefore)
-            {
-                // * the participant's link is up without them: the other starts once its name is granted
-                Assert.False(first.IsCompleted);
-                awaited.SetResult();
-                await first.WaitAsync(BrokerPair.Patience, Cancelled);
-                Assert.Equal(["orders"], participant.Names);
-            }
-            else
-            {
-                // * the two linked their participant by one attempt, which that refusal failed: the
-                // other fails with it, its own name unanswered (docs/support.md, "Differences")
-                Assert.Equal(Refused, (await Assert.ThrowsAsync<IOException>(() =>
-                {
-                    return first.WaitAsync(BrokerPair.Patience, Cancelled);
-                })).Message);
-                Assert.Equal((false, 0), (participant.IsLinked, participant.Names.Count));
-                awaited.SetException(new IOException("its link ended"));
-            }
+            // * the refusal is its own start's alone: the link stays up, and the other server starts
+            // once its name is granted (spec 15.21)
+            Assert.False(first.IsCompleted);
+            awaited.SetResult();
+            await first.WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.True(participant.IsLinked);
+            Assert.Equal(["orders"], participant.Names);
 
             await Disposed((holding, participant));
         }

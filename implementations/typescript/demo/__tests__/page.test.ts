@@ -471,7 +471,7 @@ test.describe("the demo's page", () => {
           .getByRole('button', { name: 'Rust', exact: true })
           .click();
         await page
-          .getByRole('region', { name: 'gen/rust-client' })
+          .getByRole('region', { name: 'generated/rust-client' })
           .getByRole('radio', { name: 'a selection' })
           .check();
       }

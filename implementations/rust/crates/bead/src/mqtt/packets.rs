@@ -306,6 +306,9 @@ pub(crate) const NO_SUBSCRIPTION_EXISTED: u8 = 0x11;
 /// MQTT 5.0 §2.4, Table 2-6: Protocol Error.
 const PROTOCOL_ERROR: u8 = 0x82;
 
+/// MQTT 5.0 §2.4, Table 2-6: Not authorized.
+pub(crate) const NOT_AUTHORIZED: u8 = 0x87;
+
 /// MQTT 5.0 §2.4, Table 2-6: Session taken over.
 pub(crate) const SESSION_TAKEN_OVER: u8 = 0x8E;
 

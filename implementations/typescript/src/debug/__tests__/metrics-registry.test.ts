@@ -26,7 +26,7 @@ const answeredOf = (
 
   for (const line of text.split('\n')) {
     const sample =
-      /^bead_server_call_(handled_total|started_total|duration_seconds_count)\{(service="[^"]*",procedure="[^"]*",type="[^"]*")[^}]*\} (\d+)$/u.exec(
+      /^(?:bead_server_call_|rpc_server_call_)(handled_total|started_total|duration_seconds_count)\{(?:rpc_system_name="bead",)?(rpc_method="[^"]*")[^}]*\} (\d+)$/u.exec(
         line
       );
 
@@ -59,14 +59,12 @@ test.describe('attachedTo', () => {
     // as a copy of the module in another bundle makes it: its methods alone, no symbol of this one
     const elsewhere = Object.fromEntries(Object.entries(made)) as unknown as IMetricsRegistry;
 
-    for (const side of ['client', 'server'] as const) {
-      expect(() => {
-        attachedTo(wrapped, side);
-      }).toThrow(new ProgrammerError('a metrics registry is what createMetricsRegistry makes'));
-      expect(attachedTo(made, side)).toBeDefined();
-      expect(attachedTo(elsewhere, side)).toBeDefined();
-      expect(attachedTo(undefined, side)).toBeUndefined();
-    }
+    expect(() => {
+      attachedTo(wrapped);
+    }).toThrow(new ProgrammerError('a metrics registry is what createMetricsRegistry makes'));
+    expect(attachedTo(made)).toBeDefined();
+    expect(attachedTo(elsewhere)).toBeDefined();
+    expect(attachedTo(undefined)).toBeUndefined();
   });
 });
 
@@ -74,14 +72,12 @@ test.describe('createMetricsRegistry', () => {
   test('shares notification counts across repeated declarations and keeps another procedure separate', () => {
     const registry = createMetricsRegistry() as IMetricsRegistryInternal;
     const procedure = { ...echo, serviceId: 1, serviceRevision: 1 };
-    const first = registry
-      .attach('server')
-      .declareResolver(procedure, { notifies: true }).notifying;
+    const first = registry.attach().declareResolver(procedure, { notifies: true }).notifying;
     const second = registry
-      .attach('server')
+      .attach()
       .declareResolver({ ...procedure, serviceRevision: 2 }, { notifies: true }).notifying;
     const other = registry
-      .attach('server')
+      .attach()
       .declareResolver(
         { ...procedure, procedureId: 2, procedureName: 'other' },
         { notifies: true }
@@ -105,16 +101,16 @@ test.describe('createMetricsRegistry', () => {
           return line.startsWith('bead_notifications_sent_total{');
         })
     ).toEqual([
-      'bead_notifications_sent_total{service="1",procedure="echo",outcome="sent"} 2',
-      'bead_notifications_sent_total{service="1",procedure="echo",outcome="failed"} 1',
-      'bead_notifications_sent_total{service="1",procedure="other",outcome="sent"} 0',
-      'bead_notifications_sent_total{service="1",procedure="other",outcome="failed"} 1',
+      'bead_notifications_sent_total{rpc_method="1/echo"} 2',
+      'bead_notifications_sent_total{rpc_method="1/echo",error_type="error"} 1',
+      'bead_notifications_sent_total{rpc_method="1/other"} 0',
+      'bead_notifications_sent_total{rpc_method="1/other",error_type="error"} 1',
     ]);
   });
 
   test('writes a lone surrogate in a name as U+FFFD, as spec 7.4 writes a detail', () => {
     const registry = createMetricsRegistry() as IMetricsRegistryInternal;
-    const client = registry.attach('client');
+    const client = registry.attach();
 
     client.declareNotification({ ...echo, procedureName: 'a\uD800b' });
     client.declareNotification({ ...echo, procedureId: 2, procedureName: 'c\uDC00' });
@@ -128,16 +124,16 @@ test.describe('createMetricsRegistry', () => {
           return line.startsWith('bead_notifications_heard_total{');
         })
     ).toEqual([
-      'bead_notifications_heard_total{service="2",procedure="a�b"} 0',
-      'bead_notifications_heard_total{service="2",procedure="c�"} 0',
-      'bead_notifications_heard_total{service="2",procedure="😀"} 0',
+      'bead_notifications_heard_total{rpc_method="2/a�b"} 0',
+      'bead_notifications_heard_total{rpc_method="2/c�"} 0',
+      'bead_notifications_heard_total{rpc_method="2/😀"} 0',
     ]);
   });
 
   // spec 16.7
   test('refuses a declaration as it is made, in sentences that name its address, its names and its reason, declaring nothing', () => {
     const registry = createMetricsRegistry({ maximumProcedures: 1 }) as IMetricsRegistryInternal;
-    const metrics = registry.attach('server');
+    const metrics = registry.attach();
 
     metrics.declareResolver(echo, { notifies: false });
 
@@ -180,14 +176,14 @@ test.describe('createMetricsRegistry', () => {
     metrics.declareRequester({ ...echo, procedureId: 3, procedureName: 'slow' });
 
     expect(registry.exposition().text.split('\n')).toContain(
-      'bead_client_call_started_total{service="2",procedure="slow",type="command"} 0'
+      'bead_client_call_started_total{rpc_method="2/slow"} 0'
     );
   });
 
   // spec 16.7
   test('refuses a name its service holds at another address in another case, declaring nothing', () => {
     const registry = createMetricsRegistry() as IMetricsRegistryInternal;
-    const metrics = registry.attach('server');
+    const metrics = registry.attach();
 
     metrics.declareResolver({ ...echo, procedureName: 'getHTTPStatus' }, { notifies: false });
 
@@ -216,24 +212,25 @@ test.describe('createMetricsRegistry', () => {
         .text.split('\n')
         .filter((line) => {
           return (
-            line.startsWith('bead_server_call_started_total{service="') && !line.includes('_OTHER')
+            line.startsWith('bead_server_call_started_total{rpc_method="') &&
+            !line.includes('_OTHER')
           );
         })
     ).toEqual([
-      'bead_server_call_started_total{service="2",procedure="getHTTPStatus",type="request"} 0',
-      'bead_server_call_started_total{service="2",procedure="fail",type="request"} 0',
-      'bead_server_call_started_total{service="3",procedure="getHttpStatus",type="request"} 0',
+      'bead_server_call_started_total{rpc_method="2/getHTTPStatus"} 0',
+      'bead_server_call_started_total{rpc_method="2/fail"} 0',
+      'bead_server_call_started_total{rpc_method="3/getHttpStatus"} 0',
     ]);
   });
 
   // spec 16.7
   test('counts a service declared at a second revision into its series', () => {
     const registry = createMetricsRegistry() as IMetricsRegistryInternal;
-    const metrics = registry.attach('server');
+    const metrics = registry.attach();
     const first = metrics.declareResolver(echo, { notifies: false }).calls;
     // another router of the same side, given the registry, its service at a second revision
     const second = registry
-      .attach('server')
+      .attach()
       .declareResolver({ ...echo, serviceRevision: 4 }, { notifies: false }).calls;
     const other = metrics.declareResolver(
       { ...echo, procedureId: 2, procedureName: 'fail', serviceRevision: 5 },
@@ -247,12 +244,12 @@ test.describe('createMetricsRegistry', () => {
 
     const answered = answeredOf(registry.exposition().text);
 
-    expect(answered.get('service="2",procedure="echo",type="request"')).toEqual({
+    expect(answered.get('rpc_method="2/echo"')).toEqual({
       count: 2,
       handled: 2,
       started: 2,
     });
-    expect(answered.get('service="2",procedure="fail",type="request"')).toEqual({
+    expect(answered.get('rpc_method="2/fail"')).toEqual({
       count: 1,
       handled: 1,
       started: 1,
@@ -262,7 +259,7 @@ test.describe('createMetricsRegistry', () => {
   // debugging 8.5 and 11.2
   test('writes each series from one reading of its counts', () => {
     const registry = createMetricsRegistry() as IMetricsRegistryInternal;
-    const metrics = registry.attach('server');
+    const metrics = registry.attach();
     const echoing = metrics.declareResolver(echo, { notifies: false }).calls;
     const failing = metrics.declareResolver(
       { ...echo, procedureId: 2, procedureName: 'fail' },
@@ -292,18 +289,66 @@ test.describe('createMetricsRegistry', () => {
         return [labels, started - handled];
       })
     ).toEqual([
-      ['service="2",procedure="echo",type="request"', 1],
-      ['service="2",procedure="fail",type="request"', 0],
-      ['service="_OTHER",procedure="_OTHER",type="request"', 1],
+      ['rpc_method="2/echo"', 1],
+      ['rpc_method="2/fail"', 0],
+      ['rpc_method="_OTHER"', 1],
     ]);
     expect(text.indexOf('# HELP bead_server_call_handled_total')).toBeLessThan(
       text.indexOf('# HELP bead_server_call_started_total')
     );
   });
 
+  test('writes every line at the default ceiling, each of its 1,000 procedures ended in every way', () => {
+    const registry = createMetricsRegistry() as IMetricsRegistryInternal;
+    const router = registry.attach();
+    const endings = [
+      CallEnding.RESULT,
+      ProtocolCode.SERVICE_UNKNOWN,
+      ProtocolCode.PROCEDURE_UNKNOWN,
+      ProtocolCode.SUBSCRIPTION_UNSUPPORTED,
+      ProtocolCode.SESSION_REQUIRED,
+      ProtocolCode.ACCESS_DENIED,
+      ProtocolCode.PAYLOAD_TOO_LARGE,
+      ProtocolCode.CAPACITY_EXCEEDED,
+      ProtocolCode.CREDENTIAL_UNSUPPORTED,
+      ProtocolCode.CHUNK_INVALID,
+      ProtocolCode.CREDIT_EXCEEDED,
+      ProtocolCode.PAYLOAD_UNDECODABLE,
+      ProtocolCode.TRANSFER_STALLED,
+      ProtocolCode.PAYLOAD_INVALID,
+      ProtocolCode.PROCEDURE_FAILED,
+      CallEnding.APPLICATION,
+      CallEnding.CANCELLED,
+      CallEnding.CLOSED,
+      CallEnding.ERROR,
+    ];
+
+    for (let procedureId = 1; procedureId <= 1_000; procedureId += 1) {
+      const { calls } = router.declareResolver(
+        { ...echo, procedureId, procedureName: `echo${String(procedureId)}` },
+        { notifies: false }
+      );
+
+      for (const ending of endings) {
+        calls.start();
+        calls.end(ending, 0);
+      }
+    }
+
+    const lines = registry.exposition().text.split('\n');
+    expect(
+      lines.filter((line) => {
+        return line !== '' && !line.startsWith('#');
+      })
+    ).toHaveLength(419_103);
+    expect(lines.at(-2)).toBe(
+      'rpc_server_call_duration_seconds_count{rpc_system_name="bead",rpc_method="_OTHER",rpc_status_code="OK"} 0'
+    );
+  });
+
   // spec 16.7
   test('folds ASCII letters alone as it compares names, a name outside ASCII its own, and takes a name at its address exactly', () => {
-    const metrics = (createMetricsRegistry() as IMetricsRegistryInternal).attach('server');
+    const metrics = (createMetricsRegistry() as IMetricsRegistryInternal).attach();
     const resolve = (procedureId: number, procedureName: string) => {
       return metrics.declareResolver({ ...echo, procedureId, procedureName }, { notifies: false });
     };
@@ -364,11 +409,11 @@ test.describe('microsecondsOf', () => {
 test('counts a protocol failure outside a resolvers family as procedure failed', () => {
   const registry = createMetricsRegistry() as IMetricsRegistryInternal;
   const series = registry
-    .attach('server')
+    .attach()
     .declareResolver({ ...echo, serviceId: 1, serviceRevision: 1 }, { notifies: false }).calls;
   series.start();
   series.end(ProtocolCode.ENVELOPE_MALFORMED, 7);
   expect(registry.exposition().text.split('\n')).toContain(
-    'bead_server_call_handled_total{service="1",procedure="echo",type="request",outcome="failure",code="PROCEDURE_FAILED"} 1'
+    'bead_server_call_handled_total{rpc_method="1/echo",error_type="PROCEDURE_FAILED",rpc_status_code="PROCEDURE_FAILED"} 1'
   );
 });

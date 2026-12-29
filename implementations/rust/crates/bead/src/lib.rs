@@ -67,12 +67,13 @@ pub use client::{Client, ClientOptions};
 pub use credentials::admissions::{
     BeforeRequest, require_credential, require_session, share_leg_b_session,
 };
+pub use credentials::authenticating::{AccessTokenAsk, AccessTokenProvider};
 pub use credentials::jwt_verifier::{JwtAlgorithm, JwtKey};
 pub use credentials::session_manager::{Session, SessionEvent, SessionManagerOptions};
 pub use credentials::session_token::{SessionToken, SessionTokenDrawError};
 pub use credentials::{
-    Credentials, ElsewhereSession, ElsewhereVerdict, ElsewhereVerifier, JwtKeySet, JwtSetKey,
-    KeySetAnswer, KeySetAsk,
+    AccessTokenVerifier, Credentials, ElsewhereSession, ElsewhereVerdict, ElsewhereVerifier,
+    JwtKeySet, JwtSetKey, KeySetAnswer, KeySetAsk,
 };
 pub use debug::metrics::{
     METRICS_CONTENT_TYPE, METRICS_REGISTRY_DEFAULTS, MetricsExposition, MetricsRegistry,
@@ -99,6 +100,7 @@ pub use failures::errors::{
 };
 pub use failures::escaped::escaped_of;
 pub use failures::failure::{Failure, FailureOrigin, ProcedureAddress};
+pub use failures::reports::{PartReport, ReportListener, Reporter, attach_reporter, reporter_of};
 pub use failures::violations::{
     CLOSING_BYTES, Judged, ReadViolations, Violation, ViolationHolder, detail_bound_of,
     violations_detail_of, violations_of, words_of,
@@ -169,6 +171,7 @@ pub use server::{
 pub use service::generated_code::GENERATED_CODE_SUPPORTS_VERSION_5;
 pub use service::generated_code::{
     GENERATED_CODE_SUPPORTS_VERSION_8, GENERATED_CODE_SUPPORTS_VERSION_12,
+    GENERATED_CODE_SUPPORTS_VERSION_13, GENERATED_CODE_SUPPORTS_VERSION_14,
 };
 pub use service::identity::{DeclarationWay, Deprecation, IdentityRefusal, Procedure};
 pub use service::manager::{
@@ -183,10 +186,10 @@ pub use service::manager::{
     resolver_of,
 };
 pub use service::{
-    AdmissionHook, AdmissionRule, Descriptor, DescriptorInit, FailureCatalogue, ListedFailure,
-    NotifyingDescriptor, ServiceClient, ServiceClientOptions, ServiceConnection,
-    ServiceConnections, ServiceProcedure, ServiceServer, ServiceServerOptions, command_of,
-    failures_of, notifying_of, request_of,
+    AdmissionHook, AdmissionRule, Descriptor, DescriptorInit, FailureCatalogue,
+    ListedAdmissionRule, ListedFailure, NotifyingDescriptor, ServiceClient, ServiceClientOptions,
+    ServiceConnection, ServiceConnections, ServiceProcedure, ServiceServer, ServiceServerOptions,
+    command_of, failures_of, notifying_of, request_of,
 };
 #[cfg(feature = "transcoding")]
 pub use transcoding::form::{

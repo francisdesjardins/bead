@@ -8,13 +8,16 @@ use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 use core::time::Duration;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
+use crate::credentials::authentications::{
+    Authenticated, Verified, authenticate, authenticated_of,
+};
 use crate::credentials::call_session::{
     Carriage, connection_session_of, presented_credential_of, uncarried_of,
 };
@@ -22,7 +25,9 @@ use crate::credentials::session_token::SessionToken;
 use crate::credentials::{
     CredentialRequest, CredentialResolver, Credentials, assert_limits_hold_jwt, takes_jwt,
 };
-use crate::debug::metrics::{MetricsRegistry, NotificationSeries, ProcedureSeries, RouterMetrics};
+use crate::debug::metrics::{
+    DeclaredSeries, MetricsRegistry, NotificationSeries, ProcedureSeries, RouterMetrics,
+};
 use crate::debug::{DebugDirection, TracedEnvelope};
 use crate::envelope::constants::{CredentialScheme, ProtocolCode, RouterSide, SESSION_TOKEN_BYTES};
 use crate::envelope::{
@@ -35,9 +40,9 @@ use crate::notifications::{
     Subscription, pacing_limits_of,
 };
 use crate::router::core::{
-    BeforeAnswer, CallAnswer, CallSignal, Core, Dispatch, Disposal, Handler, Resolution, Resolved,
-    Resolvers, Responded, SessionRequest as CoreSessionRequest, Side, Undo, Unresolved,
-    answer_in_place, is_answering, reported, reported_call,
+    Batch, BeforeAnswer, CallAnswer, CallSignal, Core, Dispatch, Disposal, Handler, Registration,
+    Resolution, Resolved, Resolvers, Responded, SessionRequest as CoreSessionRequest, Side, Undo,
+    Unresolved, answer_in_place, is_answering, reported, reported_call,
 };
 use crate::router::intake::Intake;
 use crate::router::requester::CoreRequest;
@@ -46,7 +51,7 @@ use crate::router::types::{
     IntakeLimitsOptions, NotifyRequest, PresentedSession, Recipients, RequestCredential,
     RouterActivity, RouterAnswer, RouterError, RouterLimits, RouterLimitsOptions, RouterRequest,
     RouterResult, SessionIdentifier, Signal, Subscriber, SubscriberFilter, TransportMessage,
-    intake_limits_of, limits_of, session_key_of,
+    intake_limits_of, limits_of,
 };
 use crate::runtime::clock::{SharedClock, Timer};
 use crate::runtime::duration::{LONGEST_TIMER, hold};
@@ -151,11 +156,11 @@ impl fmt::Debug for RouterServerOptions {
 // is held at the end kept, the later of those its calls resolved to: a filter reads it as it is
 #[derive(Debug)]
 pub(crate) struct Kept {
-    id: u64,
-    calls: Vec<u32>,
-    presented: PresentedSession,
-    timer: Option<Arc<dyn Timer>>,
-    timing: u64,
+    pub(crate) id: u64,
+    pub(crate) calls: Vec<u32>,
+    pub(crate) presented: PresentedSession,
+    pub(crate) timer: Option<Arc<dyn Timer>>,
+    pub(crate) timing: u64,
 }
 
 impl Kept {
@@ -186,6 +191,10 @@ pub(crate) struct ServerState {
     // its transport is asked of each request that names no destination then, never otherwise
     names_procedures: bool,
     pub(crate) listener: Option<Weak<dyn ServerListener>>,
+    // the router's own under a server, which its own dispose takes off
+    own: Option<Weak<dyn ServerListener>>,
+    // the connections told closed as the server's listener is taken off
+    leaving: Leaving,
     // what each connection's transport handed it that no turn took yet, its bridge's count, which
     // its end resumes (decision 0046)
     intake: Arc<Intake>,
@@ -199,6 +208,8 @@ pub(crate) struct ServerState {
     pub(crate) waiting: Ordered<ConnectionHandle, Ordered<u32, Waiting>>,
     // by connection, then by the key the identifier gives
     pub(crate) kept: Ordered<ConnectionHandle, Ordered<String, Kept>>,
+    // the session each connection authenticated, held or ended: its identifier outlives it
+    pub(crate) authenticated: Ordered<ConnectionHandle, Authenticated>,
     // the request of each paced subscription its resolver subscribed in flight
     pub(crate) requests: BTreeMap<(ConnectionHandle, u32), Arc<Dispatch>>,
     pub(crate) notifyings: Arc<Mutex<BTreeMap<ProcedureAddress, NotificationSeries>>>,
@@ -318,12 +329,17 @@ impl Side for ServerState {
             is_failure,
             handler,
             presented,
+            is_past_session,
         } = answer;
         let call_id = header.call_id;
 
         // a call in flight whose credential's session ended meanwhile keeps it anew as its answer
-        // subscribes it, once that answer went
-        if !is_failure && let Some(presented) = presented.clone() {
+        // subscribes it, once that answer went; a connection's own is ended by `is_past_session`
+        if !is_failure
+            && let Some(presented) = presented
+                .clone()
+                .filter(|presented| !presented.is_authentication)
+        {
             let handle = Arc::clone(&connection_handle);
 
             self.core.later(move |state: &mut Self| {
@@ -343,16 +359,59 @@ impl Side for ServerState {
         settle_place(
             self,
             (
-                SubscribingCall {
-                    call_id,
-                    connection_handle,
-                    presented,
-                    paced: header.paced,
-                    series,
-                },
+                (
+                    SubscribingCall {
+                        call_id,
+                        connection_handle,
+                        presented,
+                        paced: header.paced,
+                        series,
+                    },
+                    is_past_session,
+                ),
                 (is_failure, notifies, procedure),
             ),
         )
+    }
+
+    // an answer of a session that ended leaves no subscription: its failure goes right behind it,
+    // and its place to the call that waited on it
+    fn answered_past_session(&mut self, dispatch: &Dispatch) {
+        let call = CallAddress {
+            connection_handle: Arc::clone(&dispatch.connection_handle),
+            call_id: dispatch.header.call_id,
+        };
+        let series = self
+            .notifications
+            .series_of(call.call_id, &call.connection_handle)
+            .or_else(|| {
+                self.waiting
+                    .get(&call.connection_handle)?
+                    .values()
+                    .find(|successor| successor.call.call_id == call.call_id)?
+                    .call
+                    .series
+                    .clone()
+            });
+
+        if !holds_or_waits(self, &call) {
+            return;
+        }
+
+        let failure = if self.authenticated.contains_key(&call.connection_handle) {
+            self.core
+                .failure(ProtocolCode::SESSION_REQUIRED)
+                .saying(CREDENTIAL_SESSION_ENDED)
+        } else {
+            connection_session_ended(self)
+        };
+
+        leave_waiting(self, &call);
+        end_subscription(self, (call.clone(), series, failure));
+
+        let successor = take_waiting(self, &call);
+
+        hand_over(self, (successor, &call.connection_handle));
     }
 
     // a cancel takes away what its call subscribed, established or still in flight
@@ -483,10 +542,12 @@ impl Side for ServerState {
         resume(self);
 
         // * tried a last time where a dispose met a panic, which that dispose gives
-        if let Err(panicked) = unlisten(self)
-            && self.core.disposal.outcome().is_ok()
-        {
-            self.listeners.report(&panicked.into(), None);
+        for unlistened in [unlisten(self), unlisten_own(self)] {
+            if let Err(panicked) = unlistened
+                && self.core.disposal.outcome().is_ok()
+            {
+                self.listeners.report(&panicked.into(), None);
+            }
         }
 
         crate::router::core::end(self, panicked);
@@ -535,6 +596,26 @@ impl Side for ServerState {
             )));
         }
 
+        // the protocol's own calls run in no session
+        if header.service_id == 0 {
+            return Resolution::Now(Ok(Resolved::None));
+        }
+
+        // once its connection authenticated, that session is the connection's, and none once ended
+        if self.authenticated.contains_key(handle) {
+            let held = authenticated_of(self, handle).filter(|held| match &credential {
+                None => true,
+                Some(Credential::Opaque(presented)) => held.token.is(presented),
+                Some(_) => false,
+            });
+
+            return Resolution::Now(Ok(match held {
+                Some(held) => Resolved::Authenticated(held.presented.clone()),
+                None if credential.is_some() => Resolved::Refused("session".to_owned()),
+                None => Resolved::None,
+            }));
+        }
+
         let session = if let Some(provider) = &self.session_of {
             match caught(("a session provider", || {
                 provider(
@@ -573,6 +654,10 @@ impl Side for ServerState {
         &mut self,
         connection_handle: &ConnectionHandle,
     ) -> Result<Option<SessionToken>, RouterError> {
+        if self.authenticated.contains_key(connection_handle) {
+            return Ok(authenticated_of(self, connection_handle).map(|held| held.token));
+        }
+
         if let Some(provider) = &self.session_token_of {
             return caught(("a session token provider", || provider(connection_handle)))
                 .unwrap_or_else(|panicked| Err(panicked.into()));
@@ -583,6 +668,102 @@ impl Side for ServerState {
 
     fn subscribe(&mut self, dispatch: &Arc<Dispatch>) -> Result<u32, CallError> {
         subscribe(self, dispatch)
+    }
+
+    // ! the verifier runs in a task of its own, a turn awaiting nothing; what it settles to is taken
+    // and answered in one turn, so a cancel falls before both or after both
+    fn protocol_request(&mut self, dispatch: Arc<Dispatch>, payload: Bytes) {
+        let token = crate::envelope::authenticate::access_token_of(&payload).map(str::to_owned);
+        let Some(token) = token else {
+            let failure = self
+                .core
+                .failure(ProtocolCode::PAYLOAD_UNDECODABLE)
+                .saying("not a bearer token".to_owned());
+
+            return crate::router::core::refuse(self, (failure, &dispatch));
+        };
+        let Some(signal) = crate::router::core::signal_of(self, &dispatch) else {
+            return;
+        };
+        let owner = self.core.owner.clone();
+        let verifying = self
+            .credentials
+            .resolve_access_token((token, signal.token().clone()));
+
+        dispatch.run.start();
+        self.core.owner.cover(async move {
+            let resolved = verifying.await;
+
+            owner.offer(Box::new(move |state: &mut Self| {
+                if dispatch.run.settle() {
+                    crate::router::core::settle_resolver(state, &dispatch);
+                }
+
+                if signal.is_aborted() {
+                    return;
+                }
+
+                let handle = Arc::clone(&dispatch.connection_handle);
+                let refused = match resolved {
+                    Ok(Resolved::Session(session)) => {
+                        match authenticate(
+                            state,
+                            (
+                                &handle,
+                                Verified {
+                                    number: dispatch.id,
+                                    session,
+                                },
+                            ),
+                        ) {
+                            Ok(left) => {
+                                return crate::router::core::respond(
+                                    state,
+                                    (
+                                        RouterAnswer::Result(Bytes::copy_from_slice(&left)),
+                                        dispatch,
+                                        None,
+                                    ),
+                                );
+                            }
+                            Err((failure, reason)) => (failure, reason.to_owned()),
+                        }
+                    }
+                    Ok(resolved) => (
+                        state
+                            .core
+                            .failure(ProtocolCode::SESSION_REQUIRED)
+                            .saying("the credential does not hold".to_owned()),
+                        if let Resolved::Refused(reason) = resolved {
+                            reason
+                        } else {
+                            "verifier".to_owned()
+                        },
+                    ),
+                    Err(Unresolved::Capacity(error)) => {
+                        state.report(RouterError::Other(Arc::new(error)), &handle);
+                        return;
+                    }
+                    Err(Unresolved::Other(error)) => {
+                        state.report(RouterError::Other(error), &handle);
+                        let failure = state.core.failure(ProtocolCode::PROCEDURE_FAILED);
+                        return crate::router::core::refuse(state, (failure, &dispatch));
+                    }
+                };
+                let code = refused.0.code().get();
+
+                crate::router::core::refuse(state, (refused.0, &dispatch));
+                crate::router::core::tell_refused(
+                    state,
+                    (
+                        &dispatch,
+                        code,
+                        crate::router::core::ToldBy::reason(Some(refused.1)),
+                        crate::router::types::AccessRefusalStage::Credential,
+                    ),
+                );
+            }));
+        });
     }
 
     fn resolved(
@@ -640,7 +821,9 @@ fn register_tracked(
 ) -> Result<u32, ProgrammerError> {
     let call_id = state.notifications.register(procedure, call)?;
 
-    if let Some(presented) = &call.presented {
+    if let Some(presented) = &call.presented
+        && !presented.is_authentication
+    {
         keep(state, (call_id, &call.connection_handle, presented));
     }
 
@@ -653,7 +836,7 @@ fn unregister_tracked(
 ) -> Option<u32> {
     let subscription = state.notifications.unregister(call_id, handle)?;
 
-    release(state, (call_id, subscription.identifier.as_ref(), handle));
+    release(state, (call_id, &subscription.session_key, handle));
 
     Some(call_id)
 }
@@ -686,7 +869,7 @@ fn later_of(first: Option<i64>, second: Option<i64>) -> Option<i64> {
     first.zip(second).map(|(first, second)| first.max(second))
 }
 
-fn wall_milliseconds(state: &ServerState) -> i64 {
+pub(crate) fn wall_milliseconds(state: &ServerState) -> i64 {
     crate::runtime::clock::milliseconds_since_epoch(state.core.clock.wall())
 }
 
@@ -705,9 +888,17 @@ fn timed_as<'state>(
 // * the wall clock read again, never counted down: the time left to `next` ends the session, or arms
 // the timer toward it. Gives whether the session took that end: a renewal whose timer the clock
 // refuses does not
-fn time(
+pub(crate) fn time(
     state: &mut ServerState,
     ((handle, key), next): ((&ConnectionHandle, &String), Option<i64>),
+) -> bool {
+    timed(state, (((handle, key), next), false))
+}
+
+// as `time`; an authentication's sooner end is never left to the timer of the later one
+fn timed(
+    state: &mut ServerState,
+    (((handle, key), next), is_authentication): (((&ConnectionHandle, &String), Option<i64>), bool),
 ) -> bool {
     let Some((held, id, timing)) = state
         .kept
@@ -739,7 +930,10 @@ fn time(
 
         timer = super::core::timer_of(state, (armed, handle));
 
-        if timer.is_none() && next != held {
+        if timer.is_none()
+            && next != held
+            && !(is_authentication && next.unwrap_or(0) < held.unwrap_or(i64::MAX))
+        {
             return false;
         }
     }
@@ -787,35 +981,34 @@ fn forget_kept(state: &mut ServerState, (handle, key): (&ConnectionHandle, &str)
 }
 
 // ends a session kept: forgotten first, so what its end takes away finds nothing to release
-fn end_kept(state: &mut ServerState, (handle, key): (&ConnectionHandle, &str)) {
-    if let Some(session) = forget_kept(state, (handle, key)) {
+pub(crate) fn end_kept(state: &mut ServerState, (handle, key): (&ConnectionHandle, &str)) {
+    if forget_kept(state, (handle, key)).is_some() {
+        // one session, one end: its timer's, reached or refused, is its connection's
+        if key.is_empty()
+            && let Some(held) = state.authenticated.get_mut(handle)
+        {
+            held.is_ended = true;
+            // the calls under way in it end behind their own answers (spec 13.6)
+            state.core.answering.end_session(handle);
+        }
+
         let failure = state
             .core
             .failure(ProtocolCode::SESSION_REQUIRED)
             .saying(CREDENTIAL_SESSION_ENDED);
 
-        end_session(
-            state,
-            (
-                handle,
-                session.presented.session.identifier.as_ref(),
-                failure,
-            ),
-        );
+        end_session(state, (handle, key, failure));
     }
 }
 
-fn is_jwts(session: &CallSession) -> bool {
-    matches!(
-        session.identifier,
-        Some(SessionIdentifier::JwtSid { .. } | SessionIdentifier::JwtSub { .. })
-    )
+fn is_jwts(presented: &PresentedSession) -> bool {
+    presented.issuer().is_some()
 }
 
 // whether `next` gives a session its data in place of `held`: of two `JWT`s, the one that ends last,
 // and the one taken last of two that end together; of two `ELSEWHERE`s, the one taken last
 fn gives_data(next: &PresentedSession, held: &PresentedSession) -> bool {
-    if is_jwts(&next.session) && next.own_end != held.own_end {
+    if is_jwts(next) && next.own_end != held.own_end {
         later_of(next.own_end, held.own_end) == next.own_end
     } else {
         next.number > held.number
@@ -836,8 +1029,11 @@ fn ending_at(session: &Arc<CallSession>, end: Option<i64>) -> Arc<CallSession> {
 
 // what a call presented, brought to the session kept, whatever the order resolutions settle in: its
 // end the later of the two, timed anew when it moves, and its data one of the two's
-fn bring(state: &mut ServerState, (handle, presented): (&ConnectionHandle, &PresentedSession)) {
-    let key = session_key_of(presented.session.identifier.as_ref());
+pub(crate) fn bring(
+    state: &mut ServerState,
+    (handle, presented): (&ConnectionHandle, &PresentedSession),
+) {
+    let key = presented.key();
     let Some(held) = state
         .kept
         .get(handle)
@@ -846,6 +1042,34 @@ fn bring(state: &mut ServerState, (handle, presented): (&ConnectionHandle, &Pres
     else {
         return;
     };
+
+    // an authentication's session is its last one's, end and data (spec 13.13)
+    if presented.is_authentication {
+        let is_later = state
+            .kept
+            .get(handle)
+            .and_then(|sessions| sessions.get(&key))
+            .is_some_and(|kept| presented.number > kept.presented.number);
+
+        let is_taken = is_later && timed(state, (((handle, &key), presented.own_end), true));
+
+        if let Some(kept) = state
+            .kept
+            .get_mut(handle)
+            .and_then(|sessions| sessions.get_mut(&key))
+        {
+            if is_taken {
+                kept.presented = presented.clone();
+            } else {
+                kept.presented
+                    .learned_sub
+                    .clone_from(&presented.learned_sub);
+            }
+        }
+
+        return;
+    }
+
     let moved = later_of(held, presented.own_end);
     let is_taken = moved == held || time(state, ((handle, &key), moved));
     let Some(kept) = state
@@ -859,7 +1083,7 @@ fn bring(state: &mut ServerState, (handle, presented): (&ConnectionHandle, &Pres
 
     // ! a `JWT`'s data is that of the token whose end the session keeps (spec 13.10): one whose end
     // it did not take gives it none
-    if gives_data(presented, &kept.presented) && (is_taken || !is_jwts(&presented.session)) {
+    if gives_data(presented, &kept.presented) && (is_taken || !is_jwts(presented)) {
         kept.presented = presented.clone();
         kept.presented.session = ending_at(&kept.presented.session, end);
     }
@@ -870,7 +1094,7 @@ fn keep(
     state: &mut ServerState,
     (call_id, handle, presented): (u32, &ConnectionHandle, &PresentedSession),
 ) {
-    let key = session_key_of(presented.session.identifier.as_ref());
+    let key = presented.key();
 
     if let Some(session) = state
         .kept
@@ -913,25 +1137,23 @@ fn keep(
 }
 
 // a subscription gone: its session, once it holds none, is kept no more
-fn release(
-    state: &mut ServerState,
-    (call_id, identifier, handle): (u32, Option<&SessionIdentifier>, &ConnectionHandle),
-) {
-    let Some(identifier) = identifier else {
+fn release(state: &mut ServerState, (call_id, key, handle): (u32, &str, &ConnectionHandle)) {
+    // its connection's session is not a credential's
+    if key.is_empty() {
         return;
-    };
-    let key = identifier.key();
+    }
+
     let is_empty = state
         .kept
         .get_mut(handle)
-        .and_then(|sessions| sessions.get_mut(&key))
+        .and_then(|sessions| sessions.get_mut(&key.to_owned()))
         .is_some_and(|session| {
             session.calls.retain(|held| *held != call_id);
             session.calls.is_empty()
         });
 
     if is_empty {
-        forget_kept(state, (handle, &key));
+        forget_kept(state, (handle, key));
     }
 }
 
@@ -941,7 +1163,7 @@ fn held(
     state: &mut ServerState,
     (call_id, handle, presented): (u32, &ConnectionHandle, &PresentedSession),
 ) {
-    let key = session_key_of(presented.session.identifier.as_ref());
+    let key = presented.key();
     let subscription = state
         .notifications
         .subscriptions(Some(handle))
@@ -955,10 +1177,7 @@ fn held(
 
     // a call whose answer did not go out, or that holds no subscription of that session, keeps
     // nothing
-    if subscription
-        .is_none_or(|subscription| session_key_of(subscription.identifier.as_ref()) != key)
-        || is_kept
-    {
+    if subscription.is_none_or(|subscription| subscription.session_key != key) || is_kept {
         return;
     }
 
@@ -972,10 +1191,11 @@ fn resolved_session(
     state: &mut ServerState,
     (mut presented, handle): (PresentedSession, &ConnectionHandle),
 ) -> (Arc<CallSession>, Option<PresentedSession>) {
-    let Some(identifier) = presented.session.identifier.as_ref() else {
+    if presented.session.identifier.is_none() {
         return (presented.session, None);
-    };
-    let key = identifier.key();
+    }
+
+    let key = presented.key();
 
     bring(state, (handle, &presented));
 
@@ -995,10 +1215,12 @@ fn resolved_session(
 // the end of the credential it came with
 fn session_read_by(state: &ServerState, subscription: &Subscription) -> Option<Arc<CallSession>> {
     let handle = &subscription.connection_handle;
-    let Some(own) = state
+    let own = state
         .notifications
         .presented_of(subscription.call_id, handle)
-    else {
+        .filter(|own| !own.is_authentication);
+
+    if own.is_none() && !state.authenticated.contains_key(handle) {
         return crate::server::sessions_of(state)
             .and_then(|sessions| {
                 connection_session_of(
@@ -1007,12 +1229,18 @@ fn session_read_by(state: &ServerState, subscription: &Subscription) -> Option<A
                 )
             })
             .map(Arc::new);
-    };
+    }
+
+    // ! none, and an authenticated call's own, are the connection's: whatever it holds now
     let kept = state
         .kept
         .get(handle)
-        .and_then(|sessions| sessions.get(&session_key_of(subscription.identifier.as_ref())));
-    let (presented, end) = kept.map_or((own, own.own_end), |kept| (&kept.presented, kept.end()));
+        .and_then(|sessions| sessions.get(&subscription.session_key));
+    let (presented, end) = match (kept, own) {
+        (Some(kept), _) => (&kept.presented, kept.end()),
+        (None, Some(own)) => (own, own.own_end),
+        (None, None) => return None,
+    };
 
     Some(
         if presented
@@ -1022,7 +1250,7 @@ fn session_read_by(state: &ServerState, subscription: &Subscription) -> Option<A
             Arc::new(CallSession {
                 data: None,
                 end,
-                identifier: subscription.identifier.clone(),
+                identifier: presented.session.identifier.clone(),
             })
         } else {
             ending_at(&presented.session, end)
@@ -1032,34 +1260,23 @@ fn session_read_by(state: &ServerState, subscription: &Subscription) -> Option<A
 
 /// Ends the credential's session `identifier` names on every connection that keeps it.
 pub(crate) fn end_credential_session(state: &mut ServerState, identifier: &SessionIdentifier) {
-    let key = identifier.key();
-    let handles: Vec<ConnectionHandle> = state
-        .kept
-        .iter()
-        .filter(|(_, sessions)| sessions.contains_key(&key))
-        .map(|(handle, _)| Arc::clone(handle))
-        .collect();
+    state.authenticated.retain(|_, held| {
+        held.is_ended |= held.presented.is_named_by(identifier);
+        true
+    });
 
-    for handle in handles {
-        end_kept(state, (&handle, &key));
-    }
+    end_kept_where(state, |presented| presented.is_named_by(identifier));
 }
 
-/// Ends every `JWT`'s session whose identifier's issuer is `issuer`, on every connection.
-pub(crate) fn end_sessions_of(state: &mut ServerState, issuer: &str) {
+// ends every kept session `is_ended` names, on every connection
+fn end_kept_where(state: &mut ServerState, is_ended: impl Fn(&PresentedSession) -> bool) {
     let ending: Vec<(ConnectionHandle, String)> = state
         .kept
         .iter()
         .flat_map(|(handle, sessions)| {
             sessions
                 .iter()
-                .filter(|(_, session)| match &session.presented.session.identifier {
-                    Some(
-                        SessionIdentifier::JwtSid { issuer: held, .. }
-                        | SessionIdentifier::JwtSub { issuer: held, .. },
-                    ) => held == issuer,
-                    Some(SessionIdentifier::Elsewhere { .. }) | None => false,
-                })
+                .filter(|(_, session)| is_ended(&session.presented))
                 .map(|(key, _)| (Arc::clone(handle), key.clone()))
                 .collect::<Vec<_>>()
         })
@@ -1068,6 +1285,16 @@ pub(crate) fn end_sessions_of(state: &mut ServerState, issuer: &str) {
     for (handle, key) in ending {
         end_kept(state, (&handle, &key));
     }
+}
+
+/// Ends every `JWT`'s session whose identifier's issuer is `issuer`, on every connection.
+pub(crate) fn end_sessions_of(state: &mut ServerState, issuer: &str) {
+    state.authenticated.retain(|_, held| {
+        held.is_ended |= held.presented.issuer() == Some(issuer);
+        true
+    });
+
+    end_kept_where(state, |presented| presented.issuer() == Some(issuer));
 }
 
 // ── Places ───────────────────────────────────────────────────────────────────────────────────
@@ -1126,7 +1353,7 @@ fn hand_over(state: &mut ServerState, (successor, handle): (Option<Waiting>, &Co
     if state.connections.contains_key(handle)
         && state
             .notifications
-            .subscription_of(successor.procedure, (handle, successor.call.identifier()))
+            .subscription_of(successor.procedure, (handle, &successor.call.session_key()))
             .is_none()
     {
         let registered = register_tracked(state, (successor.procedure, &successor.call));
@@ -1149,14 +1376,13 @@ fn cancel_place(state: &mut ServerState, call: &CallAddress) {
 // each call of it waiting; a call in flight is left to its answer
 fn drop_places(
     state: &mut ServerState,
-    (handle, identifier): (&ConnectionHandle, Option<&SessionIdentifier>),
+    (handle, key): (&ConnectionHandle, &str),
 ) -> Vec<(u32, Option<NotificationSeries>)> {
-    let key = session_key_of(identifier);
     let mut successors: Vec<(u32, Option<NotificationSeries>)> = Vec::new();
 
     if let Some(calls) = state.waiting.get_mut(handle) {
         calls.retain(|_, successor| {
-            let is_of = session_key_of(successor.call.identifier()) == key;
+            let is_of = successor.call.session_key() == key;
 
             if is_of {
                 successors.push((successor.call.call_id, successor.call.series.clone()));
@@ -1175,7 +1401,7 @@ fn drop_places(
         .subscriptions(Some(handle))
         .into_iter()
         .filter(|held| {
-            session_key_of(held.identifier.as_ref()) == key
+            held.session_key == key
                 && !is_in_flight(
                     state,
                     &CallAddress {
@@ -1237,7 +1463,10 @@ fn subscribed_of(
 // subscribes the call when it notifies, or has it wait on a holder in flight
 fn settle_place(
     state: &mut ServerState,
-    (call, (is_failure, notifies, procedure)): (SubscribingCall, (bool, bool, ProcedureAddress)),
+    ((call, is_past_session), (is_failure, notifies, procedure)): (
+        (SubscribingCall, bool),
+        (bool, bool, ProcedureAddress),
+    ),
 ) -> Option<Undo<ServerState>> {
     let address = CallAddress {
         connection_handle: Arc::clone(&call.connection_handle),
@@ -1263,7 +1492,7 @@ fn settle_place(
         .then(|| {
             state
                 .notifications
-                .subscription_of(procedure, (&call.connection_handle, call.identifier()))
+                .subscription_of(procedure, (&call.connection_handle, &call.session_key()))
         })
         .flatten();
 
@@ -1305,13 +1534,19 @@ fn settle_place(
     }
 
     // answered, the call keeps its place: what waited on it waits no more, unless the answer does
-    // not go out, which takes away what it subscribed and hands the place over
-    let successor = take_waiting(state, &address);
+    // not go out, which takes away what it subscribed and hands the place over; one whose session
+    // ended gives its place up as it goes, to the call that waits
+    let successor = (!is_past_session)
+        .then(|| take_waiting(state, &address))
+        .flatten();
     let handle = Arc::clone(&call.connection_handle);
     let call_id = call.call_id;
 
     Some(Box::new(move |state: &mut ServerState| {
         unregister_tracked(state, (call_id, &handle));
+
+        let successor = successor.or_else(|| take_waiting(state, &address));
+
         hand_over(state, (successor, &handle));
     }))
 }
@@ -1324,7 +1559,7 @@ fn subscribe_place(
 ) -> Result<u32, CallError> {
     if let Some(holder) = state
         .notifications
-        .subscription_of(procedure, (&call.connection_handle, call.identifier()))
+        .subscription_of(procedure, (&call.connection_handle, &call.session_key()))
     {
         return Ok(holder);
     }
@@ -1489,13 +1724,44 @@ fn exceed(state: &mut ServerState, call: CallAddress) {
     }
 }
 
-/// Ends what a session bounds on its connection — its connection's, or a credential's by its
-/// identifier: each established subscription, and each call waiting, with a failure on its call id.
+// whether the call holds its place, or waits on the one that does
+fn holds_or_waits(state: &ServerState, call: &CallAddress) -> bool {
+    let handle = &call.connection_handle;
+
+    state
+        .notifications
+        .subscriptions(Some(handle))
+        .iter()
+        .any(|held| held.call_id == call.call_id)
+        || state.waiting.get(handle).is_some_and(|calls| {
+            calls
+                .values()
+                .any(|successor| successor.call.call_id == call.call_id)
+        })
+}
+
+// what ends a subscription as its connection's session ends (spec 13.6)
+fn connection_session_ended(state: &ServerState) -> Failure {
+    state
+        .core
+        .failure(ProtocolCode::SESSION_REQUIRED)
+        .saying("its connection's session ended")
+}
+
+/// Ends the subscriptions of a connection's session as it ends.
+pub(crate) fn end_connection_session(state: &mut ServerState, handle: &ConnectionHandle) {
+    let failure = connection_session_ended(state);
+
+    end_session(state, (handle, "", failure));
+}
+
+/// Ends what a session bounds on its connection — its connection's, whose key is empty, or a
+/// credential's by its key: each established subscription, and each call waiting, with a failure on its call id.
 pub(crate) fn end_session(
     state: &mut ServerState,
-    (handle, identifier, failure): (&ConnectionHandle, Option<&SessionIdentifier>, Failure),
+    (handle, key, failure): (&ConnectionHandle, &str, Failure),
 ) {
-    for (call_id, series) in drop_places(state, (handle, identifier)) {
+    for (call_id, series) in drop_places(state, (handle, key)) {
         end_subscription(
             state,
             (
@@ -1596,7 +1862,7 @@ pub(crate) fn notify(
 
 // ── Transport events ─────────────────────────────────────────────────────────────────────────
 
-// the subscriptions a connection held, answered, dropped with it at this end, with no code
+// the subscriptions a connection held, answered, dropped with it at this end as closed
 fn drop_with(state: &ServerState, handle: &ConnectionHandle) {
     if state.core.metrics.is_some() {
         for (_, series) in subscribed_of(state, handle) {
@@ -1632,12 +1898,17 @@ pub(crate) fn on_connection(state: &mut ServerState, handle: &ConnectionHandle) 
     crate::router::relay::opened(&state.relay, handle);
 }
 
-pub(crate) fn on_close(state: &mut ServerState, handle: &ConnectionHandle) {
+pub(crate) fn on_close(
+    state: &mut ServerState,
+    (handle, ended): (&ConnectionHandle, BTreeSet<u64>),
+) {
+    state.core.ended_first = ended;
     // what it handed before its close was taken in the turns before this one: nothing of it is
     // left to resume
     state.intake.forget(handle);
     drop_with(state, handle);
     state.connections.remove(handle);
+    state.authenticated.remove(handle);
     // its destinations stay unreachable until each is registered anew, on another connection
     crate::router::relay::close_connection(&state.relay, handle);
     clear_places(state, Some(handle));
@@ -1652,6 +1923,7 @@ pub(crate) fn on_close(state: &mut ServerState, handle: &ConnectionHandle) {
 /// Disposes of the router: what each connection held is dropped, and every call ends; its state
 /// marked disposed first, so nothing of it goes out (decision 0045).
 pub(crate) fn dispose(state: &mut ServerState) {
+    crate::router::requester::end_cancelled(state);
     state.core.mark_disposed();
 
     let followed: Vec<ConnectionHandle> = state.connections.keys().cloned().collect();
@@ -1665,6 +1937,8 @@ pub(crate) fn dispose(state: &mut ServerState) {
     // * under a server, the listener is that server's, which its own dispose takes off
     if state.facade.is_none() {
         let_go(state);
+    } else {
+        let_go_of_own(state);
     }
 
     state.connections.clear();
@@ -1738,12 +2012,67 @@ fn unlisten(state: &mut ServerState) -> Result<(), Panicked> {
 // handle to the owner, so a router lives as long as its transport holds it (decision 0044); its
 // state holds the bridge and its transport weakly, so neither keeps it of its own
 struct Bridge {
+    leaving: Leaving,
     owner: Owner<ServerState>,
     disposal: Disposal,
     // what each connection handed and no turn took yet; its transport, held weakly as its state
     // holds it, paused and resumed by it (decision 0046)
     intake: Arc<Intake>,
     transport: Weak<dyn ServerTransport>,
+}
+
+// what a bridge keeps of the closes told while its server takes it off; none otherwise
+type Leaving = Arc<Mutex<Option<Vec<ConnectionHandle>>>>;
+
+// what a server's router hears by itself, its messages and its closes handed to it with its
+// server's part: the connections its transport opens
+struct OwnBridge {
+    owner: Owner<ServerState>,
+}
+
+impl ServerListener for OwnBridge {
+    fn on_connection(&self, connection_handle: &ConnectionHandle) {
+        let handle = Arc::clone(connection_handle);
+
+        self.owner.offer(Box::new(move |state: &mut ServerState| {
+            on_connection(state, &handle);
+        }));
+    }
+}
+
+/// As [`let_go`], for a server, whose dispose hears the closes told meanwhile: their connections.
+pub(crate) fn let_go_of_server(state: &mut ServerState) -> Vec<ConnectionHandle> {
+    let leaving = Arc::clone(&state.leaving);
+
+    *locked(&leaving) = Some(Vec::new());
+    let_go_of_own(state);
+    let_go(state);
+
+    locked(&leaving).take().unwrap_or_default()
+}
+
+// the router's own listener under a server, taken off by the router's own dispose
+fn let_go_of_own(state: &mut ServerState) {
+    let own = state.own.clone();
+    let unlistened = unlisten_own(state);
+
+    if unlistened.is_err() {
+        state.own = own;
+    }
+
+    state.core.disposal.keep(unlistened);
+}
+
+fn unlisten_own(state: &mut ServerState) -> Result<(), Panicked> {
+    match (
+        state.own.take().and_then(|own| own.upgrade()),
+        state.transport(),
+    ) {
+        (Some(listener), Some(transport)) => {
+            caught(("a transport", || transport.unlisten(&listener)))
+        }
+        _ => Ok(()),
+    }
 }
 
 // the transport paused or resumed on a connection, what it panicked with given back to be reported
@@ -1773,7 +2102,10 @@ impl ServerListener for Bridge {
         // each part reads its own mark in the job
         self.owner.offer(Box::new(move |state: &mut ServerState| {
             crate::server::on_connection(state, &handle);
-            on_connection(state, &handle);
+
+            if state.facade.is_none() {
+                on_connection(state, &handle);
+            }
         }));
     }
 
@@ -1840,12 +2172,23 @@ impl ServerListener for Bridge {
 
     fn on_close(&self, _was_clean: bool, connection_handle: &ConnectionHandle) {
         let handle = Arc::clone(connection_handle);
+
+        // ! told within the dispose that takes this bridge off: that dispose ends its session
+        if let Some(closed) = locked(&self.leaving).as_mut() {
+            closed.push(handle);
+
+            return;
+        }
+
         let is_routed = !self.disposal.is_set();
+
+        let ended = self.disposal.ended_on(connection_handle);
+
         self.owner.offer(Box::new(move |state: &mut ServerState| {
             crate::server::on_close(state, &handle);
 
             if is_routed {
-                on_close(state, &handle);
+                on_close(state, (&handle, ended));
             }
         }));
     }
@@ -1954,6 +2297,10 @@ impl RouterServer {
         Self::build(transport, (options, None))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a router put together: its options held, its owner made, its transport listened to"
+    )]
     pub(crate) fn build(
         transport: Arc<dyn ServerTransport>,
         (options, facade): (&RouterServerOptions, Option<crate::server::Facade>),
@@ -1989,12 +2336,43 @@ impl RouterServer {
         let metrics = options
             .metrics_registry
             .as_ref()
-            .map(|registry| registry.attach(RouterSide::Server));
+            .map(MetricsRegistry::attach);
         let listeners = Arc::new(ServerListeners::default());
         let notifyings = Arc::new(Mutex::new(BTreeMap::new()));
         let resolvers = Resolvers::default();
+
+        // its address alone, so that routing finds it: the side answers it itself
+        if crate::credentials::takes_access_tokens(&options.credentials.clone().unwrap_or_default())
+        {
+            let series = metrics
+                .as_ref()
+                .map(|metrics| {
+                    metrics.declare_resolver(
+                        &crate::envelope::authenticate::authenticate_procedure(),
+                        false,
+                    )
+                })
+                .transpose()?;
+
+            locked(&resolvers).insert(
+                (0, 1),
+                crate::router::core::Registered {
+                    handler: Some(Arc::new(Handler {
+                        resolve: Arc::new(|_| Box::pin(async { Ok(()) })),
+                        admit: None,
+                        maximum_payload_bytes: Some(65_535),
+                        forwards_credentials: false,
+                        notifies: false,
+                    })),
+                    series,
+                },
+            );
+        }
+
         let disposal = Disposal::default();
         let names_procedures = transport.names_procedures();
+        let leaving = Leaving::default();
+        let is_served = facade.is_some();
         let owner = Owner::spawn((&runtime, &clock), |weak: WeakOwner<ServerState>| {
             ServerState {
                 #[cfg(test)]
@@ -2016,6 +2394,8 @@ impl RouterServer {
                 transport: Arc::downgrade(&transport),
                 names_procedures,
                 listener: None,
+                own: None,
+                leaving: Arc::clone(&leaving),
                 intake: Arc::clone(&intake),
                 connections: Ordered::new(),
                 credentials,
@@ -2023,6 +2403,7 @@ impl RouterServer {
                 in_flight: Ordered::new(),
                 waiting: Ordered::new(),
                 kept: Ordered::new(),
+                authenticated: Ordered::new(),
                 requests: BTreeMap::new(),
                 notifyings: Arc::clone(&notifyings),
                 relay: relay.clone(),
@@ -2033,6 +2414,7 @@ impl RouterServer {
             }
         });
         let listener: Arc<dyn ServerListener> = Arc::new(Bridge {
+            leaving,
             owner: owner.clone(),
             disposal: disposal.clone(),
             intake,
@@ -2043,8 +2425,21 @@ impl RouterServer {
 
         transport.listen(listener);
 
+        // * the server's first, so its part of a connection comes before its router's
+        let own = is_served.then(|| {
+            let listener: Arc<dyn ServerListener> = Arc::new(OwnBridge {
+                owner: owner.clone(),
+            });
+            let own = Arc::downgrade(&listener);
+
+            transport.listen(listener);
+
+            own
+        });
+
         owner.offer(Box::new(move |state: &mut ServerState| {
             state.listener = Some(held);
+            state.own = own;
         }));
 
         Ok(Self {
@@ -2204,6 +2599,49 @@ impl RouterServer {
         Ok(())
     }
 
+    /// Registers a batch whole or not at all, each procedure's identity and kind checked as its
+    /// maker made it, and gives the series of each command it declares.
+    pub(crate) fn register_all(
+        &self,
+        batch: &Batch,
+    ) -> Result<Vec<Option<ProcedureSeries>>, ProgrammerError> {
+        let declared = crate::router::core::register_all(
+            &self.shared.resolvers,
+            (batch, (self.shared.metrics.as_ref(), &self.shared.disposal)),
+        )?;
+        let is_counted = declared.is_some();
+        let DeclaredSeries {
+            requesters,
+            resolvers,
+        } = declared.unwrap_or_default();
+
+        {
+            let mut notifyings = locked(&self.shared.notifyings);
+
+            for (Registration { procedure, .. }, series) in
+                batch.registrations.iter().zip(resolvers)
+            {
+                if let Some(notifying) = series.notifying {
+                    notifyings.insert(procedure.address(), notifying);
+                }
+            }
+        }
+
+        let commands = if is_counted {
+            requesters.into_iter().map(Some).collect()
+        } else {
+            vec![None; batch.requesters.len()]
+        };
+        #[cfg(test)]
+        if let Some(probe) = self.requester_probe() {
+            for (procedure, series) in batch.requesters.iter().zip(&commands) {
+                (probe.declared)(procedure, series.as_ref());
+            }
+        }
+
+        Ok(commands)
+    }
+
     /// Makes a call of the server's own to the connection its options name, sent as it is made.
     ///
     /// # Errors
@@ -2230,7 +2668,8 @@ impl RouterServer {
             .options
             .signal
             .as_ref()
-            .map(|signal| self.shared.disposal.watch(signal));
+            .zip(request.options.connection_handle.as_ref())
+            .map(|call| self.shared.disposal.watch(call));
 
         request_on(&self.shared.owner.downgrade(), ((payload, request), signal))
     }
@@ -2323,7 +2762,7 @@ impl RouterServer {
         }
 
         let posted = self.shared.owner.run(move |state: &mut ServerState| {
-            end_session(state, (&connection_handle, None, failure));
+            end_session(state, (&connection_handle, "", failure));
         });
 
         Box::pin(async move {
@@ -2386,11 +2825,6 @@ impl RouterServer {
 
         let disposed = self.shared.owner.run(|state: &mut ServerState| {
             dispose(state);
-
-            // * the listener it shares with its server, which that one's dispose tried once and left on
-            if state.facade.is_some() && state.core.disposal.outcome().is_err() {
-                let_go(state);
-            }
         });
         let disposal = self.shared.disposal.clone();
 
@@ -2474,17 +2908,26 @@ pub(crate) fn gauges(state: &ServerState) -> Result<Gauges, ProgrammerError> {
         .kept
         .values()
         .flat_map(Ordered::values)
+        .filter(|kept| !kept.presented.is_authentication)
         .map(|kept| u64::from(kept.timer.is_some()))
         .sum();
 
-    sessions.counts.insert(
-        "credentialSessions",
+    // the connection's own place has no key
+    let kept_under = |is_own: bool| {
         state
             .kept
             .values()
-            .map(|sessions| u64::try_from(sessions.len()).unwrap_or(u64::MAX))
-            .sum(),
-    );
+            .flat_map(Ordered::keys)
+            .filter(|key| key.is_empty() == is_own)
+            .map(|_| 1_u64)
+            .sum()
+    };
+    let (authenticated, presented): (u64, u64) = (kept_under(true), kept_under(false));
+
+    sessions
+        .counts
+        .insert("authenticatedSessions", authenticated);
+    sessions.counts.insert("credentialSessions", presented);
     sessions.counts.insert("timedCredentialSessions", timed);
     sessions
         .connection_handles
@@ -2625,6 +3068,7 @@ pub(crate) fn request_on(
                     series,
                     signal,
                     transport_credential: carried,
+                    waits: None,
                 },
                 Box::new(move |outcome| {
                     drop(reply.send(outcome));

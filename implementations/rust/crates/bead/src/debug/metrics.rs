@@ -7,7 +7,7 @@ use core::num::NonZeroU16;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::envelope::constants::{FailureScope, ProtocolCode, RouterSide};
+use crate::envelope::constants::{FailureScope, ProtocolCode};
 use crate::failures::errors::ProgrammerError;
 use crate::failures::failure::Failure;
 use crate::service::identity::{Procedure, are_one_name};
@@ -87,55 +87,14 @@ pub struct MetricsExposition {
     pub text: String,
 }
 
-// A66's bounds, in microseconds, and each one's `le`, then +Inf's (spec/debugging.md 11.3)
-const BOUNDS: [u64; 41] = [
-    0,
-    10,
-    50,
-    100,
-    300,
-    600,
-    800,
-    1_000,
-    2_000,
-    3_000,
-    4_000,
-    5_000,
-    6_000,
-    8_000,
-    10_000,
-    13_000,
-    16_000,
-    20_000,
-    25_000,
-    30_000,
-    40_000,
-    50_000,
-    65_000,
-    80_000,
-    100_000,
-    130_000,
-    160_000,
-    200_000,
-    250_000,
-    300_000,
-    400_000,
-    500_000,
-    650_000,
-    800_000,
-    1_000_000,
-    2_000_000,
-    5_000_000,
-    10_000_000,
-    20_000_000,
-    50_000_000,
-    100_000_000,
+// OpenTelemetry's bounds, in microseconds, and each one's `le`, then +Inf's (spec/debugging.md 11.3)
+const BOUNDS: [u64; 18] = [
+    100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000,
+    1_000_000, 2_500_000, 5_000_000, 10_000_000, 30_000_000, 60_000_000,
 ];
-const LES: [&str; 42] = [
-    "0.0", "1e-05", "5e-05", "0.0001", "0.0003", "0.0006", "0.0008", "0.001", "0.002", "0.003",
-    "0.004", "0.005", "0.006", "0.008", "0.01", "0.013", "0.016", "0.02", "0.025", "0.03", "0.04",
-    "0.05", "0.065", "0.08", "0.1", "0.13", "0.16", "0.2", "0.25", "0.3", "0.4", "0.5", "0.65",
-    "0.8", "1.0", "2.0", "5.0", "10.0", "20.0", "50.0", "100.0", "+Inf",
+const LES: [&str; 19] = [
+    "0.0001", "0.00025", "0.0005", "0.001", "0.0025", "0.005", "0.01", "0.025", "0.05", "0.1",
+    "0.25", "0.5", "1.0", "2.5", "5.0", "10.0", "30.0", "60.0", "+Inf",
 ];
 
 const MICROSECONDS_PER_SECOND: u64 = 1_000_000;
@@ -163,8 +122,8 @@ const ANSWERED_CODES: [ProtocolCode; 14] = [
 type Family = (&'static str, &'static str, &'static str);
 
 const CLIENT_DURATION: Family = (
-    "bead_client_call_duration_seconds",
-    "How long each call this side made took, from its start to its end, in seconds.",
+    "rpc_client_call_duration_seconds",
+    "Measures the duration of an outgoing Remote Procedure Call (RPC).",
     "histogram",
 );
 const CLIENT_HANDLED: Family = (
@@ -188,8 +147,8 @@ const SENT: Family = (
     "counter",
 );
 const SERVER_DURATION: Family = (
-    "bead_server_call_duration_seconds",
-    "How long each call this side answered took, from its arrival to its end, in seconds.",
+    "rpc_server_call_duration_seconds",
+    "Measures the duration of an incoming Remote Procedure Call (RPC).",
     "histogram",
 );
 const SERVER_HANDLED: Family = (
@@ -202,11 +161,38 @@ const SERVER_STARTED: Family = (
     "Each call this side answered, as its request opened it.",
     "counter",
 );
-const DROPPED: Family = (
-    "bead_subscriptions_dropped_total",
-    "Each subscription ended other than by its client's cancel, at this end.",
+const CLIENT_DROPPED: Family = (
+    "bead_client_subscriptions_dropped_total",
+    "Each subscription this side opened, ended other than by its own cancel.",
     "counter",
 );
+const SERVER_DROPPED: Family = (
+    "bead_server_subscriptions_dropped_total",
+    "Each subscription this side answered, ended other than by its client's cancel.",
+    "counter",
+);
+
+// the ten codes that are an error of the side that answers under _OTHER
+const OTHER_ERRORS: [&str; 10] = [
+    "LAYOUT_UNSUPPORTED",
+    "KIND_UNSUPPORTED",
+    "DESTINATION_UNKNOWN",
+    "DESTINATION_UNREACHABLE",
+    "SERVICE_UNKNOWN",
+    "PROCEDURE_UNKNOWN",
+    "SUBSCRIPTION_UNSUPPORTED",
+    "PROCEDURE_FAILED",
+    "DESTINATION_LOST",
+    "_OTHER",
+];
+
+fn status_labels(status: &str, is_error: bool) -> String {
+    if is_error {
+        format!(",error_type=\"{status}\",rpc_status_code=\"{status}\"")
+    } else {
+        format!(",rpc_status_code=\"{status}\"")
+    }
+}
 
 // a slot of a call family's handled series: its outcome, and its code when it has one
 #[derive(Debug, Clone, Copy)]
@@ -230,6 +216,22 @@ enum Layout {
 // result, a failure under each of the layout's codes, application, _OTHER where the layout holds
 // it, timeout where it is made, then cancelled, closed and error
 impl Layout {
+    fn labels(self) -> Vec<String> {
+        self.slots()
+            .into_iter()
+            .map(|Slot { outcome, code }| {
+                let status = code.unwrap_or(if outcome == "result" { "OK" } else { outcome });
+                let is_error = match self {
+                    Self::Made => status != "OK",
+                    Self::Answered => matches!(status, "PROCEDURE_FAILED" | "error"),
+                    Self::AnsweredOther => status == "error" || OTHER_ERRORS.contains(&status),
+                };
+
+                status_labels(status, is_error)
+            })
+            .collect()
+    }
+
     // the codes its failures are counted under by name: section 8's 23, or a procedure's answered
     // ones
     fn codes(self) -> &'static [ProtocolCode] {
@@ -346,31 +348,28 @@ impl Layout {
 #[derive(Debug, Clone)]
 struct CallData {
     layout: Layout,
-    buckets: Vec<u64>,
-    count: u64,
+    labels: Arc<[String]>,
+    buckets: Vec<[u64; 19]>,
     handled: Vec<u64>,
     started: u64,
-    // its _sum, held exactly: whole seconds, and whole microseconds under one second
-    sum_seconds: u64,
-    sum_microseconds: u64,
+    // each end's _sum, in whole microseconds
+    sums: Vec<u64>,
 }
 
 impl CallData {
     fn new(layout: Layout) -> Self {
         Self {
             layout,
-            buckets: vec![0; LES.len()],
-            count: 0,
+            labels: layout.labels().into(),
+            buckets: vec![[0; 19]; layout.count()],
             handled: vec![0; layout.count()],
             started: 0,
-            sum_seconds: 0,
-            sum_microseconds: 0,
+            sums: vec![0; layout.count()],
         }
     }
 
     fn end(&mut self, ending: CallEnding, microseconds: u64) {
         let slot = self.layout.slot_of(ending);
-        let under = microseconds % MICROSECONDS_PER_SECOND;
         let bucket = BOUNDS
             .iter()
             .position(|&bound| microseconds <= bound)
@@ -380,49 +379,59 @@ impl CallData {
             *handled = handled.saturating_add(1);
         }
 
-        if let Some(counted) = self.buckets.get_mut(bucket) {
+        if let Some(counted) = self
+            .buckets
+            .get_mut(slot)
+            .and_then(|held| held.get_mut(bucket))
+        {
             *counted = counted.saturating_add(1);
         }
 
-        self.count = self.count.saturating_add(1);
-        self.sum_seconds = self
-            .sum_seconds
-            .saturating_add(microseconds / MICROSECONDS_PER_SECOND);
-        self.sum_microseconds = self.sum_microseconds.saturating_add(under);
-
-        if self.sum_microseconds >= MICROSECONDS_PER_SECOND {
-            self.sum_microseconds = self
-                .sum_microseconds
-                .saturating_sub(MICROSECONDS_PER_SECOND);
-            self.sum_seconds = self.sum_seconds.saturating_add(1);
+        if let Some(sum) = self.sums.get_mut(slot) {
+            *sum = sum.saturating_add(microseconds);
         }
     }
 
+    fn read(&self) -> CallReading {
+        let buckets = self
+            .buckets
+            .iter()
+            .zip(&self.handled)
+            .enumerate()
+            .filter(|(slot, (_, count))| *slot == 0 || **count != 0)
+            .map(|(slot, (buckets, _))| (slot, *buckets))
+            .collect();
+
+        CallReading {
+            labels: Arc::clone(&self.labels),
+            buckets,
+            handled: self.handled.clone(),
+            started: self.started,
+            sums: self.sums.clone(),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct CallReading {
+    labels: Arc<[String]>,
+    buckets: Vec<(usize, [u64; 19])>,
+    handled: Vec<u64>,
+    started: u64,
+    sums: Vec<u64>,
+}
+
+impl CallReading {
     // a _sum of whole seconds and microseconds, written exactly: never an exponent (12.5)
-    fn sum(&self) -> String {
-        if self.sum_microseconds == 0 {
-            return self.sum_seconds.to_string();
+    fn sum(&self, slot: usize) -> String {
+        let sum = self.sums.get(slot).copied().unwrap_or(0);
+        let (seconds, under) = (sum / MICROSECONDS_PER_SECOND, sum % MICROSECONDS_PER_SECOND);
+
+        if under == 0 {
+            return seconds.to_string();
         }
 
-        let fraction = format!("{:06}", self.sum_microseconds);
-
-        format!("{}.{}", self.sum_seconds, fraction.trim_end_matches('0'))
-    }
-}
-
-// a call's type, by its router's side
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum CallType {
-    Request,
-    Command,
-}
-
-impl CallType {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Request => "request",
-            Self::Command => "command",
-        }
+        format!("{seconds}.{}", format!("{under:06}").trim_end_matches('0'))
     }
 }
 
@@ -434,7 +443,7 @@ const DROPPED_SLOTS: usize = ProtocolCode::NAMED.len().saturating_add(3);
 // its notifications heard, at the side that hears; its sent and failed, at the side that notifies
 #[derive(Debug, Clone)]
 struct Notified {
-    dropped: [u64; DROPPED_SLOTS],
+    dropped: [[u64; DROPPED_SLOTS]; 2],
     heard: Option<u64>,
     sent: Option<(u64, u64)>,
 }
@@ -444,8 +453,8 @@ struct Notified {
 #[derive(Debug, Clone, Default)]
 struct Entry {
     name: String,
-    made: BTreeMap<CallType, usize>,
-    answered: BTreeMap<CallType, usize>,
+    made: Option<usize>,
+    answered: Option<usize>,
     notified: Option<usize>,
 }
 
@@ -453,10 +462,10 @@ struct Entry {
 #[derive(Debug)]
 struct ExpositionSnapshot {
     entries: BTreeMap<(u16, u16), Entry>,
-    calls: Vec<CallData>,
+    calls: Vec<CallReading>,
     notifications: Vec<Notified>,
-    other_made: BTreeMap<CallType, usize>,
-    other_answered: BTreeMap<CallType, usize>,
+    other_made: Option<usize>,
+    other_answered: Option<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -469,12 +478,12 @@ struct State {
     notification_keys: HashSet<(u16, u16)>,
     // each service's names, and the procedure each names
     names: HashMap<u16, Vec<(String, u16)>>,
-    // every call series, and _OTHER's in each role, by type
+    // every call series, and _OTHER's in each role
     calls: Vec<CallData>,
     // every procedure's notification series, each reached by its place, as a call series is
     notifications: Vec<Notified>,
-    other_made: BTreeMap<CallType, usize>,
-    other_answered: BTreeMap<CallType, usize>,
+    other_made: Option<usize>,
+    other_answered: Option<usize>,
 }
 
 // the groups a declaration counts against
@@ -483,6 +492,25 @@ enum Group {
     Made,
     Answered,
     Notifications,
+}
+
+impl Group {
+    // the groups a resolver counts against, one that notifies as the side that notifies too
+    const fn of_resolver(notifies: bool) -> &'static [Self] {
+        if notifies {
+            &[Self::Answered, Self::Notifications]
+        } else {
+            &[Self::Answered]
+        }
+    }
+}
+
+// what one declaration added to its registry, so that a batch refused after it takes it back
+#[derive(Debug)]
+struct Admission {
+    key: (u16, u16),
+    groups: Vec<Group>,
+    is_new: bool,
 }
 
 impl State {
@@ -499,7 +527,7 @@ impl State {
         &mut self,
         procedure: &Procedure,
         groups: &[Group],
-    ) -> Result<(u16, u16), ProgrammerError> {
+    ) -> Result<Admission, ProgrammerError> {
         let key = (procedure.service_id, procedure.procedure_id);
         let at = format!("{}/{}", procedure.service_id, procedure.procedure_id);
         let quoted = |name: &str| serde_json::to_string(name).unwrap_or_default();
@@ -548,11 +576,14 @@ impl State {
             }
         }
 
-        for &group in groups {
-            self.keys_of(group).insert(key);
-        }
+        let added = groups
+            .iter()
+            .copied()
+            .filter(|&group| self.keys_of(group).insert(key))
+            .collect();
+        let is_new = !self.entries.contains_key(&key);
 
-        if !self.entries.contains_key(&key) {
+        if is_new {
             self.names
                 .entry(procedure.service_id)
                 .or_default()
@@ -566,7 +597,66 @@ impl State {
             );
         }
 
-        Ok(key)
+        Ok(Admission {
+            key,
+            groups: added,
+            is_new,
+        })
+    }
+
+    // takes back what `admission` added: its places under the ceiling, and its name
+    fn withdraw(&mut self, admission: &Admission) {
+        let (service_id, procedure_id) = admission.key;
+
+        for &group in &admission.groups {
+            self.keys_of(group).remove(&admission.key);
+        }
+
+        if admission.is_new {
+            self.entries.remove(&admission.key);
+
+            if let Some(named) = self.names.get_mut(&service_id) {
+                named.retain(|(_, held)| *held != procedure_id);
+            }
+        }
+    }
+
+    // the place of the series of the calls made to the procedure at `key`, made at 0 as its first
+    // requester is
+    fn made_at(&mut self, key: (u16, u16)) -> usize {
+        let known = self.entries.get(&key).and_then(|entry| entry.made);
+
+        known.unwrap_or_else(|| {
+            let at = self.new_calls(Layout::Made);
+
+            if let Some(entry) = self.entries.get_mut(&key) {
+                entry.made = Some(at);
+            }
+
+            at
+        })
+    }
+
+    // the places of the series of a resolver of the procedure at `key`: its calls answered, and its
+    // notifications sent when it notifies
+    fn answered_at(&mut self, key: (u16, u16), notifies: bool) -> (usize, Option<usize>) {
+        let known = self.entries.get(&key).and_then(|entry| entry.answered);
+        let at = known.unwrap_or_else(|| {
+            let at = self.new_calls(Layout::Answered);
+
+            if let Some(entry) = self.entries.get_mut(&key) {
+                entry.answered = Some(at);
+            }
+
+            at
+        });
+        let notifying = notifies.then(|| self.notified_at(key));
+
+        if let Some(series) = notifying.and_then(|at| self.notifications.get_mut(at)) {
+            series.sent.get_or_insert((0, 0));
+        }
+
+        (at, notifying)
     }
 
     fn new_calls(&mut self, layout: Layout) -> usize {
@@ -585,7 +675,7 @@ impl State {
 
         if at == made {
             self.notifications.push(Notified {
-                dropped: [0; DROPPED_SLOTS],
+                dropped: [[0; DROPPED_SLOTS]; 2],
                 heard: None,
                 sent: None,
             });
@@ -663,6 +753,8 @@ impl ProcedureSeries {
 pub struct NotificationSeries {
     state: Arc<Mutex<State>>,
     at: usize,
+    // 0 at the side that hears, 1 at the side that notifies
+    end: usize,
 }
 
 impl fmt::Debug for NotificationSeries {
@@ -707,10 +799,15 @@ impl NotificationSeries {
     /// Counts a subscription ended, other than by its client's cancel, by the code and the scope
     /// of its failure, or with none.
     pub fn dropped(&self, failure: Option<&Failure>) {
+        let end = self.end;
         let slot = drop_slot_of(failure.map(|failure| (failure.code(), failure.scope())));
 
         self.with(|notified| {
-            if let Some(dropped) = notified.dropped.get_mut(slot) {
+            if let Some(dropped) = notified
+                .dropped
+                .get_mut(end)
+                .and_then(|held| held.get_mut(slot))
+            {
                 *dropped = dropped.saturating_add(1);
             }
         });
@@ -758,7 +855,6 @@ pub struct ResolverSeries {
 #[derive(Debug, Clone)]
 pub struct RouterMetrics {
     registry: MetricsRegistry,
-    side: RouterSide,
     other_client: ProcedureSeries,
     other_server: ProcedureSeries,
 }
@@ -776,14 +872,6 @@ impl RouterMetrics {
         &self.other_server
     }
 
-    // the types a router of its side makes and answers (8.2)
-    fn types(&self) -> (CallType, CallType) {
-        match self.side {
-            RouterSide::Client => (CallType::Request, CallType::Command),
-            RouterSide::Server => (CallType::Command, CallType::Request),
-        }
-    }
-
     /// A requester made, its series in the families of the calls its side makes.
     ///
     /// # Errors
@@ -793,29 +881,13 @@ impl RouterMetrics {
         &self,
         procedure: &Procedure,
     ) -> Result<ProcedureSeries, ProgrammerError> {
-        let (made, _) = self.types();
         let mut state = locked(&self.registry.state);
-        let key = state.admit(procedure, &[Group::Made])?;
-        let known = state
-            .entries
-            .get(&key)
-            .and_then(|entry| entry.made.get(&made).copied());
-        let at = known.unwrap_or_else(|| {
-            let at = state.new_calls(Layout::Made);
-
-            if let Some(entry) = state.entries.get_mut(&key) {
-                entry.made.insert(made, at);
-            }
-
-            at
-        });
+        let key = state.admit(procedure, &[Group::Made])?.key;
+        let at = state.made_at(key);
 
         drop(state);
 
-        Ok(ProcedureSeries {
-            state: Arc::clone(&self.registry.state),
-            at,
-        })
+        Ok(self.calls_at(at))
     }
 
     /// A resolver registered, its series in the families of the calls its side answers; and, when
@@ -829,46 +901,41 @@ impl RouterMetrics {
         procedure: &Procedure,
         notifies: bool,
     ) -> Result<ResolverSeries, ProgrammerError> {
-        let (_, answered) = self.types();
         let mut state = locked(&self.registry.state);
-        let groups: &[Group] = if notifies {
-            &[Group::Answered, Group::Notifications]
-        } else {
-            &[Group::Answered]
-        };
-        let key = state.admit(procedure, groups)?;
-        let known = state
-            .entries
-            .get(&key)
-            .and_then(|entry| entry.answered.get(&answered).copied());
-        let at = known.unwrap_or_else(|| {
-            let at = state.new_calls(Layout::Answered);
-
-            if let Some(entry) = state.entries.get_mut(&key) {
-                entry.answered.insert(answered, at);
-            }
-
-            at
-        });
-
-        let notifying = notifies.then(|| state.notified_at(key));
-
-        if let Some(series) = notifying.and_then(|at| state.notifications.get_mut(at)) {
-            series.sent.get_or_insert((0, 0));
-        }
+        let key = state.admit(procedure, Group::of_resolver(notifies))?.key;
+        let places = state.answered_at(key, notifies);
 
         drop(state);
 
-        Ok(ResolverSeries {
-            calls: ProcedureSeries {
-                state: Arc::clone(&self.registry.state),
-                at,
-            },
+        Ok(self.resolver_at(places))
+    }
+
+    /// What declares several at once, all or none.
+    pub(crate) fn declaring(&self) -> Declaring<'_> {
+        Declaring {
+            state: locked(&self.registry.state),
+            metrics: self,
+            requesters: Vec::new(),
+            resolvers: Vec::new(),
+        }
+    }
+
+    fn calls_at(&self, at: usize) -> ProcedureSeries {
+        ProcedureSeries {
+            state: Arc::clone(&self.registry.state),
+            at,
+        }
+    }
+
+    fn resolver_at(&self, (at, notifying): (usize, Option<usize>)) -> ResolverSeries {
+        ResolverSeries {
+            calls: self.calls_at(at),
             notifying: notifying.map(|at| NotificationSeries {
                 state: Arc::clone(&self.registry.state),
                 at,
+                end: 1,
             }),
-        })
+        }
     }
 
     /// A notification registered, on the side that hears.
@@ -881,7 +948,7 @@ impl RouterMetrics {
         procedure: &Procedure,
     ) -> Result<NotificationSeries, ProgrammerError> {
         let mut state = locked(&self.registry.state);
-        let key = state.admit(procedure, &[Group::Notifications])?;
+        let key = state.admit(procedure, &[Group::Notifications])?.key;
         let at = state.notified_at(key);
 
         if let Some(series) = state.notifications.get_mut(at) {
@@ -893,15 +960,89 @@ impl RouterMetrics {
         Ok(NotificationSeries {
             state: Arc::clone(&self.registry.state),
             at,
+            end: 0,
         })
     }
 }
 
-/// What a router of `side` given `registry` counts through, for the conformance player, which
+/// Several declarations of one router, all kept or none. Its registry is held until they are kept,
+/// so nothing else reads one refused; dropped before, it takes back each it admitted.
+#[derive(Debug)]
+pub(crate) struct Declaring<'registry> {
+    state: MutexGuard<'registry, State>,
+    metrics: &'registry RouterMetrics,
+    requesters: Vec<Admission>,
+    resolvers: Vec<(Admission, bool)>,
+}
+
+/// The series of a batch kept, each list in the order its declarations came.
+#[derive(Debug, Default)]
+pub(crate) struct DeclaredSeries {
+    pub(crate) requesters: Vec<ProcedureSeries>,
+    pub(crate) resolvers: Vec<ResolverSeries>,
+}
+
+impl Declaring<'_> {
+    /// As [`RouterMetrics::declare_requester`], its series given once the batch is kept.
+    pub(crate) fn requester(&mut self, procedure: &Procedure) -> Result<(), ProgrammerError> {
+        self.requesters
+            .push(self.state.admit(procedure, &[Group::Made])?);
+
+        Ok(())
+    }
+
+    /// As [`RouterMetrics::declare_resolver`], its series given once the batch is kept.
+    pub(crate) fn resolver(
+        &mut self,
+        procedure: &Procedure,
+        notifies: bool,
+    ) -> Result<(), ProgrammerError> {
+        let admission = self.state.admit(procedure, Group::of_resolver(notifies))?;
+
+        self.resolvers.push((admission, notifies));
+
+        Ok(())
+    }
+
+    /// Keeps them all, each series made.
+    pub(crate) fn keep(mut self) -> DeclaredSeries {
+        let requesters = core::mem::take(&mut self.requesters);
+        let resolvers = core::mem::take(&mut self.resolvers);
+
+        DeclaredSeries {
+            requesters: requesters
+                .into_iter()
+                .map(|admission| self.metrics.calls_at(self.state.made_at(admission.key)))
+                .collect(),
+            resolvers: resolvers
+                .into_iter()
+                .map(|(admission, notifies)| {
+                    let places = self.state.answered_at(admission.key, notifies);
+
+                    self.metrics.resolver_at(places)
+                })
+                .collect(),
+        }
+    }
+}
+
+impl Drop for Declaring<'_> {
+    fn drop(&mut self) {
+        for (admission, _) in self.resolvers.iter().rev() {
+            self.state.withdraw(admission);
+        }
+
+        for admission in self.requesters.iter().rev() {
+            self.state.withdraw(admission);
+        }
+    }
+}
+
+/// What a router given `registry` counts through, for the conformance player, which
 /// counts with no router.
 #[must_use]
-pub fn router_metrics_of(registry: &MetricsRegistry, side: RouterSide) -> RouterMetrics {
-    registry.attach(side)
+pub fn router_metrics_of(registry: &MetricsRegistry) -> RouterMetrics {
+    registry.attach()
 }
 
 // a label's value as 0.0.4 writes one: `\`, `"` and line feed escaped
@@ -935,37 +1076,28 @@ impl MetricsRegistry {
         })
     }
 
-    /// What a router of `side` given the registry counts through, its `_OTHER` series made at 0 as
+    /// What a router given the registry counts through, its `_OTHER` series made at 0 as
     /// it is given it; a router calls it as it is built.
     #[must_use]
-    pub(crate) fn attach(&self, side: RouterSide) -> RouterMetrics {
-        let (made, answered) = match side {
-            RouterSide::Client => (CallType::Request, CallType::Command),
-            RouterSide::Server => (CallType::Command, CallType::Request),
-        };
+    pub(crate) fn attach(&self) -> RouterMetrics {
         let mut state = locked(&self.state);
-        let other_client = if let Some(&at) = state.other_made.get(&made) {
-            at
-        } else {
+        let other_client = state.other_made.unwrap_or_else(|| {
             let at = state.new_calls(Layout::Made);
 
-            state.other_made.insert(made, at);
+            state.other_made = Some(at);
             at
-        };
-        let other_server = if let Some(&at) = state.other_answered.get(&answered) {
-            at
-        } else {
+        });
+        let other_server = state.other_answered.unwrap_or_else(|| {
             let at = state.new_calls(Layout::AnsweredOther);
 
-            state.other_answered.insert(answered, at);
+            state.other_answered = Some(at);
             at
-        };
+        });
 
         drop(state);
 
         RouterMetrics {
             registry: self.clone(),
-            side,
             other_client: ProcedureSeries {
                 state: Arc::clone(&self.state),
                 at: other_client,
@@ -991,10 +1123,10 @@ impl MetricsRegistry {
 
         ExpositionSnapshot {
             entries: state.entries.clone(),
-            calls: state.calls.clone(),
+            calls: state.calls.iter().map(CallData::read).collect(),
             notifications: state.notifications.clone(),
-            other_made: state.other_made.clone(),
-            other_answered: state.other_answered.clone(),
+            other_made: state.other_made,
+            other_answered: state.other_answered,
         }
     }
 }
@@ -1011,12 +1143,9 @@ impl fmt::Display for ExpositionSnapshot {
         let labels_of = |key: Option<&(u16, u16)>| -> String {
             match key.and_then(|key| state.entries.get(key).map(|entry| (key.0, &entry.name))) {
                 Some((service, name)) => {
-                    format!(
-                        "service=\"{service}\",procedure=\"{}\"",
-                        label_value_of(name)
-                    )
+                    format!("rpc_method=\"{service}/{}\"", label_value_of(name))
                 }
-                None => "service=\"_OTHER\",procedure=\"_OTHER\"".to_owned(),
+                None => "rpc_method=\"_OTHER\"".to_owned(),
             }
         };
         let mut write_family = |(name, help, family): Family, samples: Vec<String>| {
@@ -1026,37 +1155,24 @@ impl fmt::Display for ExpositionSnapshot {
                 lines.extend(samples);
             }
         };
-        let call_series = |is_made: bool| -> Vec<(String, &CallData)> {
+        let call_series = |is_made: bool| -> Vec<(String, &CallReading)> {
             let mut series = Vec::new();
-            let mut each = |key: Option<&(u16, u16)>, by_type: &BTreeMap<CallType, usize>| {
-                for call_type in [CallType::Request, CallType::Command] {
-                    if let Some(data) = by_type.get(&call_type).and_then(|&at| state.calls.get(at))
-                    {
-                        series.push((
-                            format!("{},type=\"{}\"", labels_of(key), call_type.as_str()),
-                            data,
-                        ));
-                    }
+            let mut each = |key: Option<&(u16, u16)>, at: Option<usize>| {
+                if let Some(data) = at.and_then(|at| state.calls.get(at)) {
+                    series.push((labels_of(key), data));
                 }
             };
 
             for (key, entry) in &state.entries {
-                each(
-                    Some(key),
-                    if is_made {
-                        &entry.made
-                    } else {
-                        &entry.answered
-                    },
-                );
+                each(Some(key), if is_made { entry.made } else { entry.answered });
             }
 
             each(
                 None,
                 if is_made {
-                    &state.other_made
+                    state.other_made
                 } else {
-                    &state.other_answered
+                    state.other_answered
                 },
             );
 
@@ -1067,20 +1183,31 @@ impl fmt::Display for ExpositionSnapshot {
             let durations = series
                 .iter()
                 .flat_map(|(labels, data)| {
-                    let mut running = 0_u64;
-                    let mut samples: Vec<String> = LES
-                        .iter()
-                        .enumerate()
-                        .map(|(index, le)| {
-                            running = running
-                                .saturating_add(data.buckets.get(index).copied().unwrap_or(0));
+                    let mut samples: Vec<String> = Vec::new();
 
-                            format!("{}_bucket{{{labels},le=\"{le}\"}} {running}", duration.0)
-                        })
-                        .collect();
+                    for (slot, buckets) in &data.buckets {
+                        let Some(status) = data.labels.get(*slot) else {
+                            continue;
+                        };
+                        let count = data.handled.get(*slot).copied().unwrap_or(0);
+                        let labels = format!("rpc_system_name=\"bead\",{labels}{status}");
+                        let mut running = 0_u64;
 
-                    samples.push(format!("{}_sum{{{labels}}} {}", duration.0, data.sum()));
-                    samples.push(format!("{}_count{{{labels}}} {}", duration.0, data.count));
+                        for (le, &bucket) in LES.iter().zip(buckets) {
+                            running = running.saturating_add(bucket);
+                            samples.push(format!(
+                                "{}_bucket{{{labels},le=\"{le}\"}} {running}",
+                                duration.0
+                            ));
+                        }
+
+                        samples.push(format!(
+                            "{}_sum{{{labels}}} {}",
+                            duration.0,
+                            data.sum(*slot)
+                        ));
+                        samples.push(format!("{}_count{{{labels}}} {count}", duration.0));
+                    }
 
                     samples
                 })
@@ -1088,15 +1215,12 @@ impl fmt::Display for ExpositionSnapshot {
             let handles = series
                 .iter()
                 .flat_map(|(labels, data)| {
-                    data.layout
-                        .slots()
-                        .into_iter()
+                    data.labels
+                        .iter()
                         .enumerate()
-                        .map(|(slot, Slot { outcome, code })| {
-                            let coded = code.map_or_default(|code| format!(",code=\"{code}\""));
-
+                        .map(|(slot, status)| {
                             format!(
-                                "{}{{{labels},outcome=\"{outcome}\"{coded}}} {}",
+                                "{}{{{labels}{status}}} {}",
                                 handled.0,
                                 data.handled.get(slot).copied().unwrap_or(0)
                             )
@@ -1112,10 +1236,59 @@ impl fmt::Display for ExpositionSnapshot {
             [(duration, durations), (handled, handles), (started, starts)]
         };
 
-        for (family, samples) in calls(true, (CLIENT_DURATION, CLIENT_HANDLED, CLIENT_STARTED)) {
-            write_family(family, samples);
-        }
+        let codes = &ProtocolCode::NAMED;
+        let drops = |end: usize, name: &str| -> Vec<String> {
+            state
+                .entries
+                .iter()
+                .filter_map(|(key, entry)| notified_of(entry).map(|notified| (key, notified)))
+                .filter(|(_, notified)| {
+                    if end == 0 {
+                        notified.heard.is_some()
+                    } else {
+                        notified.sent.is_some()
+                    }
+                })
+                .flat_map(|(key, notified)| {
+                    let held = notified
+                        .dropped
+                        .get(end)
+                        .copied()
+                        .unwrap_or([0; DROPPED_SLOTS]);
+                    let count_of = |slot: usize| held.get(slot).copied().unwrap_or(0);
+                    codes
+                        .iter()
+                        .enumerate()
+                        .map(|(index, code)| {
+                            (
+                                code.name().unwrap_or_default(),
+                                count_of(index.saturating_add(1)),
+                            )
+                        })
+                        .chain([
+                            ("application", count_of(codes.len().saturating_add(1))),
+                            ("_OTHER", count_of(codes.len().saturating_add(2))),
+                            ("closed", count_of(0)),
+                        ])
+                        .map(|(status, count)| {
+                            format!(
+                                "{name}{{{}{}}} {count}",
+                                labels_of(Some(key)),
+                                status_labels(status, end == 0 || status == "PROCEDURE_FAILED")
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        let [client_durations, client_handled, client_started] =
+            calls(true, (CLIENT_DURATION, CLIENT_HANDLED, CLIENT_STARTED));
+        let [server_durations, server_handled, server_started] =
+            calls(false, (SERVER_DURATION, SERVER_HANDLED, SERVER_STARTED));
 
+        write_family(client_handled.0, client_handled.1);
+        write_family(client_started.0, client_started.1);
+        write_family(CLIENT_DROPPED, drops(0, CLIENT_DROPPED.0));
         write_family(
             HEARD,
             state
@@ -1133,67 +1306,26 @@ impl fmt::Display for ExpositionSnapshot {
             state
                 .entries
                 .iter()
-                .flat_map(|(key, entry)| {
+                .filter_map(|(key, entry)| {
                     notified_of(entry)
                         .and_then(|notified| notified.sent)
-                        .map_or_else(Vec::new, |(sent, failed)| {
-                            vec![
-                                format!(
-                                    "{}{{{},outcome=\"sent\"}} {sent}",
-                                    SENT.0,
-                                    labels_of(Some(key))
-                                ),
-                                format!(
-                                    "{}{{{},outcome=\"failed\"}} {failed}",
-                                    SENT.0,
-                                    labels_of(Some(key))
-                                ),
-                            ]
-                        })
+                        .map(|sent| (key, sent))
+                })
+                .flat_map(|(key, (sent, failed))| {
+                    let labels = labels_of(Some(key));
+
+                    [
+                        format!("{}{{{labels}}} {sent}", SENT.0),
+                        format!("{}{{{labels},error_type=\"error\"}} {failed}", SENT.0),
+                    ]
                 })
                 .collect(),
         );
-
-        for (family, samples) in calls(false, (SERVER_DURATION, SERVER_HANDLED, SERVER_STARTED)) {
-            write_family(family, samples);
-        }
-
-        let codes = &ProtocolCode::NAMED;
-
-        write_family(
-            DROPPED,
-            state
-                .entries
-                .iter()
-                .flat_map(|(key, entry)| {
-                    notified_of(entry).map_or_else(Vec::new, |notified| {
-                        notified
-                            .dropped
-                            .iter()
-                            .enumerate()
-                            .map(|(slot, count)| {
-                                let code = if slot == 0 {
-                                    String::new()
-                                } else if slot == codes.len().saturating_add(1) {
-                                    ",code=\"application\"".to_owned()
-                                } else if slot == codes.len().saturating_add(2) {
-                                    ",code=\"_OTHER\"".to_owned()
-                                } else {
-                                    let name = codes
-                                        .get(slot.saturating_sub(1))
-                                        .and_then(|code| code.name())
-                                        .unwrap_or_default();
-
-                                    format!(",code=\"{name}\"")
-                                };
-
-                                format!("{}{{{}{code}}} {count}", DROPPED.0, labels_of(Some(key)))
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                })
-                .collect(),
-        );
+        write_family(server_handled.0, server_handled.1);
+        write_family(server_started.0, server_started.1);
+        write_family(SERVER_DROPPED, drops(1, SERVER_DROPPED.0));
+        write_family(client_durations.0, client_durations.1);
+        write_family(server_durations.0, server_durations.1);
 
         if lines.is_empty() {
             Ok(())

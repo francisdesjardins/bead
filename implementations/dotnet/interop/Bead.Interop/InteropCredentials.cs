@@ -22,6 +22,11 @@ public static class InteropCredentials
         "^[Ii][Nn][Tt][Ee][Rr][Oo][Pp] (?:sub=(?<sub>[a-z]{1,32})(?:, after=(?<after>[1-9][0-9]{0,9}))?(?:, end=(?<end>[1-9][0-9]{0,15}))?|fail=true(?:, after=(?<failingAfter>[1-9][0-9]{0,9}))?)\\z",
         RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
 
+    // what the verifier of access tokens holds, by credentials.accessToken's grammar
+    private static readonly Regex AccessToken = new(
+        "^(?:(?<sub>[a-z]{1,32})(?:\\.after-(?<after>[1-9][0-9]{0,9}))?(?:\\.exp-(?<exp>[1-9][0-9]{0,9}))?(?:\\.aud-(?<aud>[a-z]{1,32}))?(?:\\.sid-(?<sid>[a-z]{1,32}))?(?:\\.role-(?<role>[a-z]{1,32}))?|FAIL(?:\\.after-(?<failingAfter>[1-9][0-9]{0,9}))?)\\z",
+        RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
+
     // the bounds of an after and an end, 2³¹ − 1 (spec 1.4) and 2⁵³ − 1 (spec 1.2)
     private const long LongestAfter = int.MaxValue;
     private const long LatestEnd = (1L << 53) - 1;
@@ -79,7 +84,7 @@ public static class InteropCredentials
 
         return new Credentials
         {
-            Audience = jwt.GetProperty("audience").GetString(),
+            Audiences = [jwt.GetProperty("audience").GetString()!],
             Keys = [.. jwt.GetProperty("keys").EnumerateArray().Select((key) =>
             {
                 return new JwtKey { Issuer = key.GetProperty("issuer").GetString()!, Algorithm = AlgorithmOf(key), Jwk = key.GetProperty("jwk").Clone() };
@@ -111,6 +116,10 @@ public static class InteropCredentials
             {
                 return Verify((carried, clock));
             },
+            VerifyAccessToken = (token, _) =>
+            {
+                return VerifyAccessToken((token, clock));
+            },
         };
     }
 
@@ -131,6 +140,55 @@ public static class InteropCredentials
             "HS256" => JwtAlgorithm.Hs256,
             var other => throw new ArgumentException($"the interop service names no algorithm {other}", nameof(key)),
         };
+    }
+
+    // credentials.accessToken's verifier: a token of holding settles with its claims, one of failing
+    // rejects, either once its after passed on the server's clock, whatever the call's signal, or at
+    // once; any other holds nothing
+    private static async ValueTask<JsonElement?> VerifyAccessToken((string Token, TimeProvider Clock) asked)
+    {
+        var (token, clock) = asked;
+        var match = AccessToken.Match(token);
+        var after = match.Groups["after"].Success ? match.Groups["after"] : match.Groups["failingAfter"];
+
+        if (!match.Success || (after.Success && long.Parse(after.Value, CultureInfo.InvariantCulture) > LongestAfter))
+        {
+            return null;
+        }
+
+        if (after.Success)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(long.Parse(after.Value, CultureInfo.InvariantCulture)), clock);
+        }
+
+        if (!match.Groups["sub"].Success)
+        {
+            throw new InvalidOperationException("this verifier fails, on purpose");
+        }
+
+        var claims = new Dictionary<string, object>
+        {
+            ["exp"] = match.Groups["exp"].Success ? long.Parse(match.Groups["exp"].Value, CultureInfo.InvariantCulture) : clock.GetUtcNow().ToUnixTimeSeconds() + 3_600,
+            ["iss"] = Service.GetProperty("credentials").GetProperty("accessToken").GetProperty("issuer").GetString()!,
+            ["sub"] = match.Groups["sub"].Value,
+        };
+
+        if (match.Groups["aud"].Success)
+        {
+            claims["aud"] = match.Groups["aud"].Value;
+        }
+
+        if (match.Groups["role"].Success)
+        {
+            claims["roles"] = new[] { match.Groups["role"].Value };
+        }
+
+        if (match.Groups["sid"].Success)
+        {
+            claims["sid"] = match.Groups["sid"].Value;
+        }
+
+        return JsonSerializer.SerializeToElement(claims);
     }
 
     // credentials.elsewhere's verifier: a value of holding settles with its session, its id its sub,

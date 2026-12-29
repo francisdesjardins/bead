@@ -260,6 +260,18 @@ internal sealed class SendPace
         }
     }
 
+    /// <summary>
+    /// What still waits is late now, lost with another's; nothing where none waits, or nothing is
+    /// judged.
+    /// </summary>
+    public void Lose()
+    {
+        if (_hooks.Unsent() > 0)
+        {
+            Drop();
+        }
+    }
+
     /// <summary>Nothing more is judged: the socket is gone, or done.</summary>
     public void Stop()
     {
@@ -327,7 +339,7 @@ internal sealed class SendPace
             return;
         }
 
-        TaskCompletionSource? dropping = null;
+        var isLate = false;
 
         lock (_gate)
         {
@@ -343,27 +355,42 @@ internal sealed class SendPace
             _judged = now;
             _isBehind = IsBehind();
 
-            if (_deadline is { } deadline && now > deadline)
-            {
-                // ! its deadline goes under this lock: a timer's ticks overlap where one is held up, and
-                // the next would begin a second drop
-                _deadline = null;
-                _dropping = dropping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            }
+            isLate = _deadline is { } deadline && now > deadline;
         }
 
-        if (dropping is not null)
+        if (isLate)
         {
-            Stop();
+            Drop();
+        }
+    }
 
-            try
+    // what waits dropped, once, whether its deadline or another's loss says so
+    private void Drop()
+    {
+        TaskCompletionSource dropping;
+
+        lock (_gate)
+        {
+            // ! its deadline goes under this lock: a timer's ticks overlap where one is held up, and the
+            // next would begin a second drop
+            if (_deadline is null)
             {
-                _hooks.Late();
+                return;
             }
-            finally
-            {
-                dropping.SetResult();
-            }
+
+            _deadline = null;
+            _dropping = dropping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        Stop();
+
+        try
+        {
+            _hooks.Late();
+        }
+        finally
+        {
+            dropping.SetResult();
         }
     }
 }

@@ -33,15 +33,16 @@ import {
   serverVariablesOf,
 } from './environment.ts';
 import type { IPlannedService, IProject } from './init.ts';
-import { holds, sidesOf } from './sides.ts';
+import { REPORT_LINES } from './reports.ts';
+import { holds, isWritten, leavesOf, sidesOf } from './sides.ts';
 import { CSHARP_VERSIONS } from './versions.ts';
 
 // constants
 
 const NUGET_CONFIG = `<?xml version="1.0" encoding="utf-8"?>
 <configuration>
-  <!-- Bead's packages from the release's, downloaded into bead-release/ and checked by its
-       SHA256SUMS; every other from nuget.org -->
+  <!-- Bead's packages from bead-release/, where this project keeps its release's; every other from
+       nuget.org -->
   <packageSources>
     <clear />
     <add key="bead-release" value="bead-release" />
@@ -94,6 +95,11 @@ const LINES = [
 
 const lowerFirst = (name: string): string => {
   return csharpIdentifierOf(`${name.slice(0, 1).toLowerCase()}${name.slice(1)}`);
+};
+
+// A member of a C# class cannot take the class's name.
+const factoryOf = (name: string): string => {
+  return name === 'Of' ? 'Of_' : 'Of';
 };
 
 // what a service sends, or its client, as a function names it beside its `dependencies`
@@ -149,9 +155,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
   // what the calls send a procedure: init's own contract's Echo the text `bead`, so its answer
   // shows the text crossed both ways; every other its request's default
   const requestOf = (procedure: IProcedureEntry): string => {
-    return project.own && procedure.procedureName === 'echo'
-      ? '"bead"'
-      : defaultOf(procedure.request);
+    return isWritten(project, procedure) ? '"bead"' : defaultOf(procedure.request);
   };
   const failureOf = (service: IPlannedService, procedure: IProcedureEntry): string => {
     return procedure.failures.length === 0
@@ -174,7 +178,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
   ): string[] => {
     const { indent } = details;
 
-    if (project.own && procedure.procedureName === 'echo') {
+    if (isWritten(project, procedure)) {
       return [
         '(request, response) =>',
         `${indent}{`,
@@ -242,6 +246,8 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       '    <Nullable>enable</Nullable>',
       '    <ImplicitUsings>enable</ImplicitUsings>',
       '    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>',
+      '    <!-- packages.lock.json holds the sha512 of each package taken: each later restore refuses any other -->',
+      '    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>',
       `    <RootNamespace>${root}</RootNamespace>`,
       '  </PropertyGroup>',
       '',
@@ -250,12 +256,9 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       ...packages.map((name) => {
         return `    <PackageReference Include="${name}" Version="${project.version}" />`;
       }),
-      ...(project.proto
-        ? [
-            `    <PackageReference Include="FrancisDesjardins.Bead.Protobuf" Version="${project.version}" />`,
-            `    <PackageReference Include="Google.Protobuf" Version="${CSHARP_VERSIONS.googleProtobuf}" />`,
-          ]
-        : []),
+      '    <!-- what the generated code of a message names -->',
+      `    <PackageReference Include="FrancisDesjardins.Bead.Protobuf" Version="${project.version}" />`,
+      `    <PackageReference Include="Google.Protobuf" Version="${CSHARP_VERSIONS.googleProtobuf}" />`,
       '  </ItemGroup>',
       '</Project>',
       '',
@@ -291,7 +294,6 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       about: [
         "// The resolvers of each service this server answers, over the application's dependencies and what",
         '// the service sends: Notify, and To, ToEach and ToOthers, which name the connections it sends to.',
-        '// Each fails its call until it is written.',
       ],
     },
     {
@@ -301,7 +303,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       given: 'Client',
       about: [
         "// The resolvers of each command a server asks of this client, over the application's dependencies",
-        "// and the service's client class. Each fails its call until it is written.",
+        "// and the service's client class.",
       ],
     },
   ] as const) {
@@ -329,6 +331,11 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
         `${name}.cs`,
         [
           ...about,
+          ...(services.some((service) => {
+            return leavesOf(project, proceduresOf(service));
+          })
+            ? ['// Each fails its call until it is written.']
+            : []),
           ...usings,
           `namespace ${root};`,
           ...services.flatMap((service) => {
@@ -361,18 +368,20 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
         const procedures = proceduresOf(service);
 
         for (const procedure of procedures) {
+          const member = upperFirst(procedure.procedureName);
+
           files.set(
-            `${name}/${service.name}/${upperFirst(procedure.procedureName)}.cs`,
+            `${name}/${service.name}/${member}.cs`,
             [
               `// The resolver of ${service.name}'s ${commands ? 'command ' : ''}${procedure.procedureName}.`,
               ...usings,
               `namespace ${root}.${name}.${service.name};`,
               '',
               `/// <summary>The resolver of ${commands ? 'the command ' : ''}<c>${procedure.procedureName}</c>.</summary>`,
-              `internal static class ${upperFirst(procedure.procedureName)}`,
+              `internal static class ${member}`,
               '{',
               `    /// <summary>The resolver, over the application's dependencies and ${commands ? `${service.name}'s client class` : `what ${service.name} sends`}.</summary>`,
-              `    public static ${callbackOf(service, procedure)} Of(${dependencies} dependencies, ${typeOf(service, given)} ${givenOf(service)})`,
+              `    public static ${callbackOf(service, procedure)} ${factoryOf(member)}(${dependencies} dependencies, ${typeOf(service, given)} ${givenOf(service)})`,
               '    {',
               '        _ = dependencies;',
               `        _ = ${givenOf(service)};`,
@@ -407,7 +416,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             ...procedures.map((procedure) => {
               const member = upperFirst(procedure.procedureName);
 
-              return `            ${member} = ${service.name}.${member}.Of(dependencies, ${givenOf(service)}),`;
+              return `            ${member} = ${service.name}.${member}.${factoryOf(member)}(dependencies, ${givenOf(service)}),`;
             }),
             '        };',
             '    }',
@@ -511,11 +520,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       ? `${service.name}${side}Of`
       : `${root}.${side}.${service.name}${side}Of`;
   };
-  const first = project.services[0];
-  const wiring =
-    first === undefined
-      ? 'BeadWiring'
-      : `global::${first.namespace === '' ? '' : `${first.namespace}.`}BeadWiring`;
+  const wiring = `global::${project.wiringNamespace === '' ? '' : `${project.wiringNamespace}.`}BeadWiring`;
   const data = server.length > 0 ? '<object>' : '';
   const sockets = server.filter((transport) => {
     return !isBrokerKind(transport.kind);
@@ -568,6 +573,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
           : []),
         `var wiring = new ${wiring}${data}(new ${wiring}Options${data}`,
         '{',
+        ...indented('    ', REPORT_LINES.csharp),
         `    Services = new ${wiring}Services${data}`,
         '    {',
         ...project.services.flatMap((service) => {
@@ -706,63 +712,6 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
         '    },',
         '});',
         '',
-        ...client.flatMap((transport) => {
-          return [
-            `wiring.Clients.${upperFirst(transport.key)}.Client.Router.Error += (reason) =>`,
-            '{',
-            `    Console.Error.Write($"${transport.key}: {ErrorLine.Of(reason)}\\n");`,
-            '};',
-            '',
-          ];
-        }),
-        ...client.flatMap((transport) => {
-          return [
-            `wiring.Clients.${upperFirst(transport.key)}.Client.Transport.Error += (reason) =>`,
-            '{',
-            `    Console.Error.Write($"${transport.key}: {ErrorLine.Of(reason)}\\n");`,
-            '};',
-            '',
-          ];
-        }),
-        ...brokers
-          .filter((kind) => {
-            return holds(client, kind);
-          })
-          .flatMap((kind) => {
-            return [
-              `wiring.Participants.${kind === 'mqtt' ? 'Mqtt' : 'Amqp'}.Client.Error += (reason) =>`,
-              '{',
-              `    Console.Error.Write($"${kind} client participant: {ErrorLine.Of(reason)}\\n");`,
-              '};',
-              '',
-            ];
-          }),
-        ...(server.length > 0
-          ? [
-              "// * the server's router reports, its transport's errors and refusals, and the gateway's",
-              'wiring.Server.Router.Error += (reason, connectionHandle) =>',
-              '{',
-              '    Console.Error.Write($"{connectionHandle ?? "no connection"}: {ErrorLine.Of(reason)}\\n");',
-              '};',
-              'wiring.Server.Transport.Error += (reason, connectionHandle) =>',
-              '{',
-              '    Console.Error.Write($"{connectionHandle ?? "no connection"}: {ErrorLine.Of(reason)}\\n");',
-              '};',
-              'wiring.Server.Transport.Refusal += (refusal) =>',
-              '{',
-              '    Console.Error.Write($"refused {refusal.Status} {refusal.Reason}\\n");',
-              '};',
-              ...(project.gateway
-                ? [
-                    'wiring.Gateway.Error += (reason) =>',
-                    '{',
-                    '    Console.Error.Write($"gateway: {ErrorLine.Of(reason)}\\n");',
-                    '};',
-                  ]
-                : []),
-              '',
-            ]
-          : []),
         ...(server.length > 0
           ? [
               '// * served until SIGINT or SIGTERM, each heard from here on, the start and the calls among it',

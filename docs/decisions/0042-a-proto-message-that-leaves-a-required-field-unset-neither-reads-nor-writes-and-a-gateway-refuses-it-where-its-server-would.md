@@ -59,15 +59,16 @@ whatever it holds, and a group or a delimited field throws.
 
 **Beside it, probed on `@bufbuild/protobuf` 2.16.0 and Google.Protobuf 3.36.2:**
 
-| Place                                                       | TypeScript                                                                                                       | C#                                                           |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| A singular closed enum given `01` then `05`                 | protobuf-es keeps `1`, and moves `05` among the unknown fields (`from-binary.js:197-223`)                        | Google.Protobuf holds `5`, its last record                   |
-| A repeated closed enum's or a map value's undeclared number | kept (`from-binary.js:267-281`, `:306-309`)                                                                      | kept                                                         |
-| A PATCH's mask set in the JSON draft, before the reading    | goes through 5.4's form: a body naming `line_1`, JSON `line1`, is refused, `a FieldMask path off lowerCamelCase` | set on the message once it is read, by proto names: it binds |
-| A member named by its proto name, refused                   | placed `#/anInt32` for `{"an_int32":"x"}`                                                                        | the same                                                     |
+| Place                                                       | TypeScript                                                                                | C#                                         |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------ |
+| A singular closed enum given `01` then `05`                 | protobuf-es keeps `1`, and moves `05` among the unknown fields (`from-binary.js:197-223`) | Google.Protobuf holds `5`, its last record |
+| A repeated closed enum's or a map value's undeclared number | kept (`from-binary.js:267-281`, `:306-309`)                                               | kept                                       |
+| A member named by its proto name, refused                   | placed `#/anInt32` for `{"an_int32":"x"}`                                                 | the same                                   |
 
-So 7.4's "which resolves there" is false of a member named by its proto name, and a mask set before
-the reading refuses what 4.5 binds.
+So a pointer written by JSON names does not resolve in a body that names a member by its proto name.
+A PATCH's mask set in the JSON, before the reading, goes through 5.4's form: a body naming `line_1`,
+JSON `line1`, is refused, `a FieldMask path off lowerCamelCase`. Set on the message once it is read,
+by proto names, it binds, as 4.5 asks.
 
 **The cost of a walk**, measured on a prototype (Release, one machine): over 1,000 items it took
 0.37 ms on the TypeScript side and 0.51 ms on the C# side, beside 0.20 ms for `toBinary` and
@@ -138,7 +139,8 @@ records check, the bound and the filter, and no walk.
 **Generated code's contract moves to 6.** A service's generated file calls the runtime codec, which
 a runtime without it lacks, so it names 6 or a later counter. That is 11 on the
 TypeScript and C# sides, `GENERATED_CODE_SUPPORTS_VERSION_11` and `GeneratedCode.SupportsVersion11`,
-and 12 on the Rust side, `bead::GENERATED_CODE_SUPPORTS_VERSION_12`
+and 12 on the Rust side, `bead::GENERATED_CODE_SUPPORTS_VERSION_12`, or 13 on every side where a
+procedure it writes is admitted by several rules
 ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
 The TypeScript and C# runtimes hold no 4, since code that names
 it checks no required field and so does not conform through the runtime. 5, the route table's, stays:
@@ -187,7 +189,7 @@ message holds one. buf's cardinality rules already judge a field made required o
 
 ## Consequences
 
-**Every file generated before contract 6 fails its build until it is regenerated**, on the
+**A service's file that names a contract before 6 fails its build until it is regenerated**, on the
 TypeScript and C# sides.
 
 **A PATCH of a message that holds a required field names that field on every call** whose mask is

@@ -4,13 +4,13 @@
 // of the server, which makes its dependencies, of the server's sessions here, then gives its options
 // and its resolvers over them; its options are records whose members are required, so a record of
 // resolvers missing one, and options missing a transport, do not compile (TS2741); a server
-// transport's own options are not, `ws` and `node:http` found by it; the server's options take no clock, its transports', and no
-// sessions, which its layers make on this side (TS2353); and a broker kind's transport takes no
-// names or procedures of its own, which its keys give. Never run; `yarn type-check` compiles it,
-// each `@ts-expect-error` an error the build would report, and the target's test "a wiring refuses
-// a record missing a resolver, options missing a transport, and a server given a clock or
-// sessions" compiles it again without them. The C# side refuses a missing member by CS9035, in
-// `Bead.Goldens.Tests`; the Rust side by E0063, in `bead-goldens`.
+// transport's own options are not, `ws` and `node:http` found by it; the server's options take its
+// sessions' defaults, and no clock, its transports' (TS2353); and a broker kind's transport takes
+// no names or procedures of its own, which its keys give. Never run; `yarn type-check` compiles it,
+// each `@ts-expect-error` an error the build would report. The target's test "a wiring refuses a
+// record missing a resolver, options missing a transport, a server given a clock, and a broker
+// transport given names" compiles it again without them. The C# side refuses a missing member by
+// CS9035, in `Bead.Goldens.Tests`; the Rust side by E0063, in `bead-goldens`.
 
 // dependencies
 
@@ -144,10 +144,7 @@ export const wirings = (): readonly IWiring<string>[] => {
       transports: { server, client, brokers, gateway },
     }),
     createWiring({
-      server: {
-        // @ts-expect-error the server's sessions are its layers' on this side
-        sessions: undefined,
-      },
+      server: { sessions: { sessionInactivityTimeout: 900_000 } },
       services,
       transports: { server, client, brokers, gateway },
     }),

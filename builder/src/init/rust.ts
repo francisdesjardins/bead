@@ -15,7 +15,7 @@
 // dependencies
 
 import type { IBinding, IProcedureEntry } from '../model/blueprint.ts';
-import { joined } from '../targets/lines.ts';
+import { indented, joined } from '../targets/lines.ts';
 import {
   identifierOf,
   serviceFieldOf,
@@ -32,7 +32,8 @@ import {
   serverVariablesOf,
 } from './environment.ts';
 import type { IPlannedService, IProject } from './init.ts';
-import { holds, sidesOf } from './sides.ts';
+import { REPORT_LINES } from './reports.ts';
+import { holds, isWritten, leavesOf, sidesOf } from './sides.ts';
 import { BEAD_GIT, RUST_VERSIONS } from './versions.ts';
 
 // constants
@@ -96,15 +97,12 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
         ]
       : [`// TODO: answer ${procedure.procedureName}`];
   };
-  const isOwnEcho = (procedure: IProcedureEntry): boolean => {
-    return project.own && procedure.procedureName === 'echo';
-  };
   // a resolver's closure in the record of a file, its first line its own: init's own echo answered,
   // every other failing its call
   const closureOf = (procedure: IProcedureEntry, sent: string): string[] => {
     const indent = '        ';
 
-    if (isOwnEcho(procedure)) {
+    if (isWritten(project, procedure)) {
       return [
         'Arc::new(|request, response| {',
         `${indent}    // * init's own contract: it answers its request's text`,
@@ -128,7 +126,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
     details: { readonly procedure: IProcedureEntry; readonly command: boolean }
   ): string => {
     const { procedure, command } = details;
-    const own = isOwnEcho(procedure);
+    const own = isWritten(project, procedure);
 
     return [
       `//! The resolver of ${service.name}'s ${command ? 'command ' : ''}\`${procedure.procedureName}\`.`,
@@ -203,15 +201,13 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
           return `"${feature}"`;
         })
         .join(', ')}] }`,
-      ...(project.proto
-        ? [
-            project.gateway
-              ? `bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "${BEAD_GIT}", tag = "${tag}", features = ["transcoding"] }`
-              : `bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "${BEAD_GIT}", tag = "${tag}" }`,
-            `buffa = { version = "${RUST_VERSIONS.buffa}", default-features = false, features = ["std"] }`,
-            `buffa-descriptor = { version = "${RUST_VERSIONS.buffa}", default-features = false, features = ["std", "reflect"] }`,
-          ]
-        : []),
+      '# what the generated code of a message names',
+      project.gateway
+        ? `bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "${BEAD_GIT}", tag = "${tag}", features = ["transcoding"] }`
+        : `bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "${BEAD_GIT}", tag = "${tag}" }`,
+      `buffa = { version = "${RUST_VERSIONS.buffa}", default-features = false, features = ["std"] }`,
+      `buffa-descriptor = { version = "${RUST_VERSIONS.buffa}", default-features = false, features = ["std", "reflect"] }`,
+      `buffa-types = { version = "${RUST_VERSIONS.buffa}", default-features = false, features = ["std", "reflect"] }`,
       `tokio = { version = "${RUST_VERSIONS.tokio}", features = ["macros", "rt-multi-thread", "signal"] }`,
       '',
     ].join('\n')
@@ -249,7 +245,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       about: [
         "//! The resolvers of each service this server answers, over the application's dependencies and what",
         '//! the service sends: `notify()`, and `to()`, `to_each()` and `to_others()`, which name the',
-        '//! connections it sends to. Each fails its call until it is written.',
+        '//! connections it sends to.',
       ],
       modules: [
         '//! The resolvers of each service this server answers, a module a service and a file a',
@@ -263,7 +259,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       given: 'Client',
       about: [
         "//! The resolvers of each command a server asks of this client, over the application's",
-        "//! dependencies and the service's client. Each fails its call until it is written.",
+        "//! dependencies and the service's client.",
       ],
       modules: [
         '//! The resolvers of each command a server asks of this client, a module a service and a file a',
@@ -302,15 +298,14 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
           return service.hooks.length > 0;
         });
       const failing = services.some((service) => {
-        return proceduresOf(service).some((procedure) => {
-          return !isOwnEcho(procedure);
-        });
+        return leavesOf(project, proceduresOf(service));
       });
 
       files.set(
         `src/${name}.rs`,
         [
-          ...about,
+          ...about.slice(0, -1),
+          `${about.at(-1) ?? ''}${failing ? ' Each fails its call until it is written.' : ''}`,
           '',
           'use std::sync::Arc;',
           '',
@@ -500,10 +495,9 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
               const name = snakeIdentifierOf(procedure.procedureName);
               // * init's own contract's Echo is sent the text `bead`, so its answer shows the text
               // crossed both ways; every other its request's default
-              const request =
-                project.own && procedure.procedureName === 'echo'
-                  ? 'String::from("bead")'
-                  : 'Default::default()';
+              const request = isWritten(project, procedure)
+                ? 'String::from("bead")'
+                : 'Default::default()';
 
               return [
                 '',
@@ -605,10 +599,6 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
   // callback or a listener is handed, and each transport's options
   const usesArc = server.length > 0 || client.length > 0 || depending;
   const beadUses = [
-    ...(server.length > 0 ? ['ConnectionHandle', 'ServerListener', 'TransportServerRefusal'] : []),
-    ...(client.length > 0 ? ['ClientListener'] : []),
-    ...(holds(client, 'websocket') || holds(client, 'http') ? ['RouterClientTransport'] : []),
-    ...(every.length > 0 ? ['RouterError'] : []),
     ...(sockets.length > 0 ? ['TransportServerStartOptions'] : []),
     ...(holds(server, 'websocket') ? ['WebSocketTransportServerOptions'] : []),
     ...(holds(server, 'http') ? ['HttpTransportServerOptions'] : []),
@@ -658,47 +648,6 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             return `use ${moduleOf(service).replace('crate::', '')}::${service.name}ClientOptions;`;
           })),
       '',
-      ...(server.length > 0
-        ? [
-            '// every report of the router, a line each',
-            'fn report(error: &RouterError, connection_handle: Option<&ConnectionHandle>) {',
-            '    let handle = connection_handle.map_or("no connection", |handle| &**handle);',
-            '',
-            '    eprintln!("{handle}: {}", bead::error_line_of(error));',
-            '}',
-            '',
-          ]
-        : []),
-      ...(client.length > 0
-        ? [
-            "// a client transport's reports, a line each, under its key",
-            "struct ClientReports(&'static str);",
-            '',
-            'impl ClientListener for ClientReports {',
-            '    fn on_error(&self, error: &RouterError) {',
-            '        eprintln!("{}: {}", self.0, bead::error_line_of(error));',
-            '    }',
-            '}',
-            '',
-          ]
-        : []),
-      ...(server.length > 0
-        ? [
-            "// the server transport's reports: its refusals, and its errors as the router's",
-            'struct ServerReports;',
-            '',
-            'impl ServerListener for ServerReports {',
-            '    fn on_refusal(&self, refusal: &TransportServerRefusal) {',
-            '        eprintln!("refused {} {}", refusal.status, refusal.reason);',
-            '    }',
-            '',
-            '    fn on_error(&self, error: &RouterError, connection_handle: Option<&ConnectionHandle>) {',
-            '        report(error, connection_handle);',
-            '    }',
-            '}',
-            '',
-          ]
-        : []),
       '// a decision of the environment, or its default',
       'fn text_of(name: &str, fallback: &str) -> String {',
       '    // ! a value that is no Unicode text is read as Node and .NET read it, never taken for absent',
@@ -957,41 +906,8 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
         ? ['        gateway: WiringGateway { gateway: None, start: gateway_start },']
         : []),
       '    };',
-      '    let wiring = Wiring::new(&WiringOptions::new(services, transports))?;',
+      ...indented('    ', REPORT_LINES.rust),
       '',
-      ...client.flatMap((transport) => {
-        return [
-          `    wiring.clients().${snakeIdentifierOf(transport.key)}.client.router().on_error(Arc::new(|error: &RouterError| {`,
-          `        eprintln!("${transport.key}: {}", bead::error_line_of(error));`,
-          '    }));',
-          '',
-        ];
-      }),
-      ...client.flatMap((transport) => {
-        return [
-          `    wiring.clients().${snakeIdentifierOf(transport.key)}.client.transport().listen(Arc::new(ClientReports("${transport.key}")));`,
-        ];
-      }),
-      ...brokers
-        .filter((kind) => {
-          return holds(client, kind);
-        })
-        .map((kind) => {
-          return `    wiring.participants().${kind}.client.on_error(Arc::new(|error: &RouterError| eprintln!("${kind} client participant: {}", bead::error_line_of(error))));`;
-        }),
-      ...(client.length > 0 ? [''] : []),
-      ...(server.length > 0
-        ? [
-            '    wiring.server().router().on_error(Arc::new(report));',
-            '    wiring.server().transport().listen(Arc::new(ServerReports));',
-            ...(project.gateway
-              ? [
-                  '    wiring.gateway().on_error(Arc::new(|error: &RouterError| eprintln!("gateway: {}", bead::error_line_of(error))));',
-                ]
-              : []),
-            '',
-          ]
-        : []),
       ...(server.length > 0
         ? [
             '    // * served until SIGINT or SIGTERM, each heard from here on, the start and the calls among it',

@@ -6,6 +6,7 @@
 // hold, a row of both sides against itself among them. Each run checks what the client answers and
 // what the server reports. On Linux each server is stopped by SIGTERM and exits 0 within 15 s.
 // Windows gives a child no SIGTERM, so there the harness ends a server's process.
+// Row 1 also prints the answer, failure and connect refusal of loopback fixtures (decision 0060).
 //
 // Each row of both sides over a WebSocket alone, rows 1 to 3, one a language, is then started against
 // two peers that are no Bead server. One ends every connection: the project exits 1, its last line
@@ -23,10 +24,14 @@
 //
 // Bead's libraries come from the working tree, the release's way:
 //
-// - the TypeScript tarball, packed by `yarn pack`, in each project's `bead-release/`;
-// - the C# side's packages, each project of `implementations/dotnet/src` packed, in each project's
-//   `bead-release/`, restored into a NuGet folder of the run's own, so a released package of the
-//   same version never shadows them;
+// - the TypeScript tarball, packed by `yarn pack`, at the release's address, which package.json
+//   names: `tools/release-address.mjs` answers npm there, into an npm cache of the run's own. The
+//   sha512 the project's lockfile then holds is the packed tarball's, or the row fails: a
+//   substitution that is missed would install the last release's and pass;
+// - the C# side's packages, each project of `implementations/dotnet/src` packed, those
+//   BEADC-TODO.md has a reader download in the project's `bead-release/`, restored into a NuGet
+//   folder of the run's own, so a released package of the same version never shadows them. The
+//   sha512 packages.lock.json then holds for each is the packed one's, or the row fails;
 // - the Rust crates by the release's git tag, from a bare repository of the run's own that holds one
 //   commit of the working tree under that tag. Git's `insteadOf` sends the tag's URL there for the
 //   run alone, so Bead is never fetched from the network. Cargo keeps what it fetched under that URL
@@ -39,7 +44,8 @@
 //   manifest allows;
 // - NuGet's references are exact.
 //
-// Row 1, inited again with the same flags, writes nothing, and git sees no change.
+// Row 1, inited again with the same flags, writes nothing, and git sees no change. Rows 1 and 2,
+// committed and cloned, install and build in the clone from an empty cache, as a teammate's does.
 //
 //   node tools/check-init.mjs [<row>…] [--work <folder>]   the rows named, or every row landed
 //   node tools/check-init.mjs --rows                       the rows themselves, a 2-way covering set
@@ -64,6 +70,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
@@ -100,6 +107,9 @@ export const B_VERSION = '1.0.0';
 
 // the row inited again with the same flags, which then writes nothing
 export const AGAIN = 1;
+
+// the rows committed and cloned, a language each whose libraries are no git dependency
+const CLONED = [1, 2];
 
 // ! init's own keys, builder/src/init/init.ts's KEYS: the key a transport of a kind takes in
 // beadc.yaml, which names its variables and the line its address is printed on
@@ -642,6 +652,46 @@ export const lockedCommitOf = (lock) => {
   return source ? source[1] : undefined;
 };
 
+// a file's Subresource Integrity (W3C), as npm's lockfile holds one
+export const integrityOf = (bytes) => {
+  return `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+};
+
+// the integrity the lock holds for Bead's tarball, or undefined where it holds none
+export const lockedIntegrityOf = (lock) => {
+  return JSON.parse(lock).packages?.['node_modules/@francisdesjardins/bead']?.integrity;
+};
+
+// the packages a C# project's BEADC-TODO.md has its reader download, by their files' names
+export const downloadedOf = (todo) => {
+  return [...todo.matchAll(/ -o bead-release\/(\S+\.nupkg) /gu)].map((found) => {
+    return found[1];
+  });
+};
+
+// the integrity NuGet's lock file holds for each package, by its file's name
+export const lockedPackagesOf = (lock) => {
+  return new Map(
+    Object.values(JSON.parse(lock).dependencies).flatMap((framework) => {
+      return Object.entries(framework).map(([name, { resolved, contentHash }]) => {
+        return [`${name}.${resolved}.nupkg`, `sha512-${contentHash}`];
+      });
+    })
+  );
+};
+
+// NuGet's lock file in a C# project
+// ! a restore in locked mode that finds none writes one, and passes
+export const nugetLockOf = (folder) => {
+  const path = join(folder, 'packages.lock.json');
+
+  if (!existsSync(path)) {
+    throw new Error(`${folder} holds no packages.lock.json`);
+  }
+
+  return readFileSync(path, 'utf8');
+};
+
 // the version each part states: beadc's, which init writes, then each side's
 export const versionsOf = (root) => {
   const json = (path) => {
@@ -690,6 +740,13 @@ const npmOf = () => {
   }
 
   return [process.execPath, cli];
+};
+
+// npm's command and arguments, as runTo takes them
+export const npmCommandOf = (args) => {
+  const [node, cli] = npmOf();
+
+  return [node, [cli, ...args]];
 };
 
 // a command run to its end, its output in `log`; it fails as a StepError
@@ -750,6 +807,12 @@ const DOTNET_ENV = {
 // every C# row of one run takes the packages packed by that run, under its work folder
 export const csharpEnvOf = (work) => {
   return { ...DOTNET_ENV, NUGET_PACKAGES: mkdtempSync(join(work, 'nuget-packages-')) };
+};
+
+// ! every TypeScript row of one run takes the tarball packed by that run: npm keeps what an address
+// answered in its cache
+export const typescriptEnvOf = (work) => {
+  return { ...process.env, npm_config_cache: mkdtempSync(join(work, 'npm-cache-')) };
 };
 
 // the TypeScript tarball, as a release packs it, under `release`
@@ -934,7 +997,7 @@ const contractOf = (root, folder, version) => {
       `  version: ${B_VERSION}`,
       'source:',
       '  proto: [proto]',
-      `blueprint: gen/${NAMES.B}.blueprint.json`,
+      `blueprint: generated/${NAMES.B}.blueprint.json`,
       'clean: true',
       '',
     ].join('\n')
@@ -957,6 +1020,33 @@ const commandOf = (row, folder) => {
   }
 
   return [join(folder, 'target', 'debug', `${NAMES[row.contract]}${WINDOWS ? '.exe' : ''}`), []];
+};
+
+// npm run in a project, Bead's address answered from the folder of the commit's tarball
+const npmAt = (context, args) => {
+  const [node, cli] = npmOf();
+
+  return [
+    join(context.root, 'tools', 'release-address.mjs'),
+    dirname(context.tarball()),
+    context.version,
+    '--',
+    node,
+    cli,
+    ...args,
+    '--no-audit',
+    '--no-fund',
+  ];
+};
+
+// the project committed, in a repository of its own
+const committed = (folder) => {
+  git(folder, ['-c', 'init.defaultBranch=main', 'init', '--quiet']);
+  git(folder, ['add', '--all']);
+  git(folder, [
+    ...['-c', 'user.name=check-init', '-c', 'user.email=check-init@localhost'],
+    ...['-c', 'commit.gpgsign=false', 'commit', '--quiet', '--message', 'init'],
+  ]);
 };
 
 // a row from an empty folder to a project its gates passed: init, generate --check, Bead's
@@ -988,6 +1078,10 @@ const prepare = (context, row, number) => {
   if (row.contract === 'B') {
     contractOf(root, folder, version);
   }
+  if (row.language === 'csharp') {
+    // ! what `dotnet new gitignore` writes, which leaves every package out of git
+    writeFileSync(join(folder, '.gitignore'), '*.nupkg\n');
+  }
   timed('init', () => {
     return runTo(log('init'), process.execPath, [cli, 'init', name, ...flagsOf(row)], {
       cwd: folder,
@@ -1001,33 +1095,51 @@ const prepare = (context, row, number) => {
     });
   });
   if (row.language === 'typescript') {
-    mkdirSync(join(folder, 'bead-release'));
-    cpSync(
-      context.tarball(),
-      join(folder, 'bead-release', `francisdesjardins-bead-${version}.tgz`)
-    );
-
-    const npm = npmOf();
-
     timed('npm install, dated', () => {
       return runTo(
         log('resolve'),
-        npm[0],
-        [npm[1], 'install', `--before=${context.before}`, '--no-audit', '--no-fund'],
+        process.execPath,
+        npmAt(context, ['install', `--before=${context.before}`]),
         { cwd: folder, env }
       );
     });
+
+    const packed = integrityOf(readFileSync(context.tarball()));
+    const locked = lockedIntegrityOf(readFileSync(join(folder, 'package-lock.json'), 'utf8'));
+
+    if (locked !== packed) {
+      throw new StepError(
+        `package-lock.json takes Bead at ${locked ?? 'no integrity'}, not the working tree's ${packed}`,
+        log('resolve')
+      );
+    }
     timed('tsc --noEmit', () => {
-      return runTo(log('gates'), npm[0], [npm[1], 'run', 'check'], { cwd: folder, env });
+      return runTo(log('gates'), ...npmCommandOf(['run', 'check']), { cwd: folder, env });
     });
   } else if (row.language === 'csharp') {
+    const downloaded = downloadedOf(readFileSync(join(folder, 'BEADC-TODO.md'), 'utf8'));
+
     mkdirSync(join(folder, 'bead-release'));
-    for (const each of readdirSync(context.nupkg())) {
+    for (const each of downloaded) {
       cpSync(join(context.nupkg(), each), join(folder, 'bead-release', each));
     }
     timed('dotnet build', () => {
       return runTo(log('gates'), 'dotnet', ['build', '-nologo'], { cwd: folder, env });
     });
+
+    const locks = lockedPackagesOf(nugetLockOf(folder));
+
+    for (const each of downloaded) {
+      const packed = integrityOf(readFileSync(join(context.nupkg(), each)));
+      const locked = locks.get(each);
+
+      if (locked !== packed) {
+        throw new StepError(
+          `packages.lock.json takes ${each} at ${locked ?? 'no hash'}, not the working tree's ${packed}`,
+          log('gates')
+        );
+      }
+    }
   } else {
     const mirror = context.mirror();
 
@@ -1062,21 +1174,11 @@ const prepare = (context, row, number) => {
     mkdirSync(join(folder, 'target', 'debug'), { recursive: true });
     cpSync(join(env.CARGO_TARGET_DIR, binary), join(folder, 'target', binary));
   }
+  if (number === AGAIN || CLONED.includes(number)) {
+    committed(folder);
+  }
   if (number === AGAIN) {
     timed('init again, nothing to add', () => {
-      const identity = [
-        '-c',
-        'user.name=check-init',
-        '-c',
-        'user.email=check-init@localhost',
-        '-c',
-        'commit.gpgsign=false',
-      ];
-
-      git(folder, ['-c', 'init.defaultBranch=main', 'init', '--quiet']);
-      git(folder, ['add', '--all']);
-      git(folder, [...identity, 'commit', '--quiet', '--message', 'init']);
-
       const again = runTo(log('again'), process.execPath, [cli, 'init', name, ...flagsOf(row)], {
         cwd: folder,
         env,
@@ -1091,6 +1193,21 @@ const prepare = (context, row, number) => {
       }
       if (status !== '') {
         throw new StepError(`a second init with the same flags changed:\n${status}`, log('again'));
+      }
+    });
+  }
+  if (CLONED.includes(number)) {
+    const clone = join(work, `row-${String(number)}-clone`);
+    const place = { cwd: clone, env: context.freshEnvOf(row) };
+
+    timed('a clone, from an empty cache', () => {
+      git(work, ['clone', '--quiet', folder, clone]);
+      if (row.language === 'typescript') {
+        runTo(log('clone'), process.execPath, npmAt(context, ['ci']), place);
+        runTo(log('clone-gates'), ...npmCommandOf(['run', 'check']), place);
+      } else {
+        nugetLockOf(clone);
+        runTo(log('clone'), 'dotnet', ['build', '-nologo', '-p:RestoreLockedMode=true'], place);
       }
     });
   }
@@ -1249,17 +1366,52 @@ const peerOf = async (answer) => {
   };
 };
 
+// a loopback peer answering Demo/Echo through the project's generated service
+const echoPeerOf = async (project, answer) => {
+  const { createWiring } = await import(
+    pathToFileURL(join(project.folder, 'generated/bead_wiring.ts')).href
+  );
+  const port = await freePortOf(TAKEN);
+  const wiring = createWiring({
+    services: {
+      demo: {
+        server: () => {
+          return {
+            resolvers: () => {
+              return { echo: answer };
+            },
+          };
+        },
+      },
+    },
+    transports: {
+      server: { webSocket: { start: { address: '127.0.0.1', port } } },
+      client: { webSocket: { connect: { host: '127.0.0.1', port } } },
+    },
+  });
+
+  try {
+    await wiring.start();
+  } catch (error) {
+    await wiring.stop();
+    throw error;
+  }
+
+  return { port, end: wiring.stop };
+};
+
 // a project of both sides over a WebSocket alone, its client's start failed, then a SIGTERM amid
 // a start its peer never answers, which Windows gives no child. What went wrong
 const endsOf = async (project) => {
   const problems = [];
-  const playing = async (answer, play, attempt = 1) => {
-    const peer = await peerOf(answer);
+  const playing = async (open, play, attempt = 1) => {
+    const listen = await freePortOf(TAKEN);
+    const peer = await open();
     let again = false;
     const process_ = launch(
       project,
       variablesOf(project.row, {
-        listen: { websocket: await freePortOf(TAKEN) },
+        listen: { websocket: listen },
         connect: { websocket: peer.port },
       })
     );
@@ -1278,16 +1430,18 @@ const endsOf = async (project) => {
       if (!process_.isDone()) {
         process_.child.kill('SIGKILL');
       }
-      peer.end();
+      await peer.end();
     }
     if (again) {
-      await playing(answer, play, attempt + 1);
+      await playing(open, play, attempt + 1);
     }
   };
 
   await playing(
-    (socket) => {
-      socket.destroy();
+    () => {
+      return peerOf((socket) => {
+        socket.destroy();
+      });
     },
     async (process_, peer) => {
       const end = await process_.endedWithin(START_MS);
@@ -1302,7 +1456,9 @@ const endsOf = async (project) => {
   );
   if (!WINDOWS) {
     await playing(
-      () => {},
+      () => {
+        return peerOf(() => {});
+      },
       async (process_, peer) => {
         await Promise.race([peer.reached, process_.endedWithin(START_MS)]);
 
@@ -1312,8 +1468,63 @@ const endsOf = async (project) => {
       }
     );
   }
+  if (project.number === 1) {
+    for (const { answer, printed } of [
+      {
+        answer: async (_request, response) => {
+          await response('{\n"text":"first\u202e\u2066"\n}');
+        },
+        printed: String.raw`echo: {\n\"text\":\"first\u202e\u2066\"\n}`,
+      },
+      {
+        answer: async (_request, response) => {
+          await response(null, { code: 1, detail: 'first\u202e\u2066\nsecond' });
+        },
+        printed: String.raw`echo: server application failure 1 (service 1, procedure 1): first\u202e\u2066\nsecond`,
+      },
+    ]) {
+      await playing(
+        () => {
+          return echoPeerOf(project, answer);
+        },
+        async (process_) => {
+          const answered = await process_.until(({ stdout }) => {
+            return /\necho: [^\n]*\n/u.test(stdout);
+          }, ANSWER_MS);
+          const problem = await stopped(process_);
+          const lines = process_.output.stdout.trimEnd().split(/\r?\n/u).slice(1);
+
+          return answered && lines.length === 1 && lines[0] === printed
+            ? problem
+            : `the client must print one line, ${printed}`;
+        }
+      );
+    }
+    await playing(
+      () => {
+        return peerOf((socket) => {
+          socket.once('data', () => {
+            socket.end(
+              'HTTP/1.1 503 Service Unavailable\r\nBead-Refusal: busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+            );
+          });
+        });
+      },
+      async (process_) => {
+        const end = await process_.endedWithin(START_MS);
+        const last = process_.output.stderr.trimEnd().split(/\r?\n/u).at(-1);
+
+        return end?.code === 1 && /^demo: .*\bbusy\b/u.test(last)
+          ? undefined
+          : 'the client must print the connect refusal mark';
+      }
+    );
+  }
   if (problems.length > 0) {
-    return `row ${String(project.number)}, a start that does not come: ${problems.join('; ')}`;
+    return `row ${String(project.number)}, loopback fixtures: ${problems.join('; ')}`;
+  }
+  if (project.number === 1) {
+    console.log('init: row 1, the peer answer, failure and refused connect: ok');
   }
   console.log(
     `init: row ${String(project.number)}, a start that does not come: ok, exit 1 where it failed${WINDOWS ? '' : ', exit 0 by SIGTERM amid it'}`
@@ -1775,6 +1986,9 @@ const main = async () => {
   const csharpEnv = once(() => {
     return csharpEnvOf(work);
   });
+  const typescriptEnv = once(() => {
+    return typescriptEnvOf(work);
+  });
   const context = {
     root: ROOT,
     work,
@@ -1798,7 +2012,7 @@ const main = async () => {
         return {
           ...process.env,
           RUSTUP_TOOLCHAIN: toolchain,
-          CARGO_TARGET_DIR: join(work, 'target'),
+          CARGO_TARGET_DIR: resolve(process.env.CARGO_TARGET_DIR ?? join(work, 'target')),
           CARGO_NET_GIT_FETCH_WITH_CLI: 'true',
           GIT_CONFIG_COUNT: '1',
           GIT_CONFIG_KEY_0: `url.${url}.insteadOf`,
@@ -1806,7 +2020,10 @@ const main = async () => {
         };
       }
 
-      return process.env;
+      return typescriptEnv();
+    },
+    freshEnvOf: (row) => {
+      return row.language === 'csharp' ? csharpEnvOf(work) : typescriptEnvOf(work);
     },
   };
   const projects = [];

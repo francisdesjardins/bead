@@ -24,8 +24,8 @@ and an option beside, or taken with the ceilings 15.12 gives, every pair of a bu
 a case each side plays, and the conversations' schema holds each limit to its range;
 each exposition the metrics pin reads as 0.0.4, its families in the order of their names under the
 companion's help and type, its buckets rising under the companion's bounds, each le OpenMetrics'
-canonical number for its bound, each _count the sum of its handled counts, none started below
-handled; each implementation's tests read every group, the conversations, the transports' cases,
+canonical number for its bound, each _count its last bucket, no call started below those that
+ended; each implementation's tests read every group, the conversations, the transports' cases,
 a case of which may name the row of docs/support.md it crosses, the clock cases, the debug filters, the
 metrics, the codecs' payloads and values, the identities' names, ids, folds and procedure kinds, the
 validations' verdicts and details, and the transcoding's groups,
@@ -1887,12 +1887,11 @@ def canonical(microseconds):
     return written if '.' in written or 'e' in written else written + '.0'
 
 
-# 11.3's table: each bound in microseconds and its le, three to a row, +Inf last
+# 11.3's table: each bound in microseconds and its le, +Inf last
 bounds = []
 
-for row in table_of(companion, '11.3'):
-    for bound, le in zip(row[::2], row[1::2]):
-        bounds.append((int(bound.replace(',', '')) if bound else None, le.strip('`')))
+for bound, le in table_of(companion, '11.3'):
+    bounds.append((int(bound.replace(',', '')) if bound else None, le.strip('`')))
 
 for bound, le in bounds:
     if bound is not None and le != canonical(bound):
@@ -1901,19 +1900,38 @@ for bound, le in bounds:
 
 rising = [bound for bound, _ in bounds[:-1]]
 
-if len(bounds) != 42 or bounds[-1] != (None, '+Inf') or None in rising or rising != sorted(set(rising)):
-    problems.append('debugging.md 11.3: its bounds are not 41 rising, then +Inf')
+if len(bounds) != 19 or bounds[-1] != (None, '+Inf') or None in rising or rising != sorted(set(rising)):
+    problems.append('debugging.md 11.3: its bounds are not 18 rising, then +Inf')
 
 LE = [le for _, le in bounds]
 
 # 8.1's table: each family, its type, its unit, its labels and its help
 families = {row[0].strip('`'): (row[1], [label.strip('`') for label in row[3].split(', ')], row[4])
             for row in table_of(companion, '8.1')}
-LABEL_ORDER = ['service', 'procedure', 'type', 'outcome', 'code', 'le']
-SAMPLE = re.compile(r'([a-z_]+)\{((?:[a-z]+="(?:[^"\\\n]|\\[\\"n])*",?)*)\} (\S+)')
-PAIR = re.compile(r'([a-z]+)="((?:[^"\\\n]|\\[\\"n])*)"')
+LABEL_ORDER = ['rpc_system_name', 'rpc_method', 'error_type', 'rpc_status_code', 'le']
+# 8.4's codes that are an error of the side that answers with them, as its text lists them
+listed = re.search(r'the ten codes that are one there are ([^.]*)\.', ' '.join(companion.split()))
+SERVER_ERRORS = set(re.findall(r'`([A-Z_]+)`', listed.group(1))) if listed else set()
+
+if len(SERVER_ERRORS) != 10:
+    problems.append('debugging.md 8.4: it lists not the ten codes that are an error of the side that answers')
+
+SAMPLE = re.compile(r'([a-z_]+)\{((?:[a-z_]+="(?:[^"\\\n]|\\[\\"n])*",?)*)\} (\S+)')
+PAIR = re.compile(r'([a-z_]+)="((?:[^"\\\n]|\\[\\"n])*)"')
 COUNT = re.compile(r'0|[1-9][0-9]*')
 SUM = re.compile(r'(0|[1-9][0-9]*)(\.[0-9]{0,5}[1-9])?')
+
+
+def error_of(role, labels):
+    """The error_type 8.4 gives an end by its role, its method and its status: the status, where it is an
+    error there, on a procedure's own series PROCEDURE_FAILED and error alone, and none otherwise."""
+    status = labels.get('rpc_status_code')
+
+    if role == 'client':
+        return None if status == 'OK' else status
+
+    faults = SERVER_ERRORS if labels.get('rpc_method') == '_OTHER' else {'PROCEDURE_FAILED'}
+    return status if status == 'error' or status in faults else None
 
 
 def sample_of(line, where):
@@ -1935,10 +1953,14 @@ def sample_of(line, where):
 
     keys = [key for key, _ in pairs]
     allowed = families[family][1] + (['le'] if name.endswith('_bucket') else [])
+    # what 8.4 leaves out of an end that is no error; every other label of the family is written
+    needed = set(allowed) - {'error_type'}
 
-    if keys != [key for key in LABEL_ORDER if key in keys] or not set(keys) <= set(allowed) \
-            or not {'service', 'procedure'} <= set(keys) or (name.endswith('_bucket') and 'le' not in keys):
+    if keys != [key for key in LABEL_ORDER if key in keys] or not needed <= set(keys) <= set(allowed):
         problems.append(f'{where}: {line!r} holds its labels out of 12.4\'s order, or labels its family has not')
+    elif 'rpc_status_code' in allowed and dict(pairs).get('error_type') != error_of(
+            'client' if '_client_' in family else 'server', dict(pairs)):
+        problems.append(f'{where}: {line!r} holds an error_type its rpc_status_code does not give its role (8.4)')
     elif name.endswith('_bucket') and dict(pairs)['le'] not in LE:
         problems.append(f'{where}: {line!r} has a le none of debugging.md 11.3\'s constants')
     elif not (SUM if name.endswith('_sum') else COUNT).fullmatch(value):
@@ -1950,8 +1972,8 @@ def sample_of(line, where):
 def check_exposition(lines, where):
     """An exposition read as 0.0.4: its families in the order of their names, each one group under the
     companion's help and type, and holding a series; each histogram's buckets rising to +Inf under the
-    companion's bounds, then its _sum and its _count, the sum of its handled counts; no started count
-    below handled."""
+    companion's bounds, then its _sum and its _count, their last, its handled count's; one of a call ended
+    with no result written once it counted (7.5); no started count below its calls that ended."""
     written, index = [], 0
     histograms, handled, started = {}, {}, {}
 
@@ -1985,7 +2007,8 @@ def check_exposition(lines, where):
                 continue
 
             _, name, labels, value = sample
-            series = (family.split('_call_')[0], labels['service'], labels['procedure'], labels.get('type'))
+            called = ('client' if '_client_' in family else 'server', labels['rpc_method'])
+            series = (*called, labels.get('error_type'), labels.get('rpc_status_code'))
 
             if name.endswith('_bucket'):
                 histograms.setdefault(series, {'le': [], 'buckets': []})
@@ -1994,9 +2017,9 @@ def check_exposition(lines, where):
             elif name.endswith('_count'):
                 histograms.setdefault(series, {'le': [], 'buckets': []})['count'] = int(value)
             elif family.endswith('_call_handled_total'):
-                handled[series] = handled.get(series, 0) + int(value)
+                handled[series] = int(value)
             elif family.endswith('_call_started_total'):
-                started[series] = int(value)
+                started[called] = int(value)
 
     if written != sorted(set(written)):
         problems.append(f'{where}: its families are not each one group, in the order of their names')
@@ -2004,15 +2027,20 @@ def check_exposition(lines, where):
     for series, histogram in histograms.items():
         if histogram['le'] != LE or histogram['buckets'] != sorted(histogram['buckets']) \
                 or histogram.get('count') != histogram['buckets'][-1]:
-            problems.append(f'{where}: {series[0]}\'s {series[1:]} has not its 42 buckets rising to +Inf, its _count '
+            problems.append(f'{where}: {series[0]}\'s {series[1:]} has not its 19 buckets rising to +Inf, its _count '
                             'their last')
-        elif histogram['count'] != handled.get(series):
-            problems.append(f'{where}: {series[0]}\'s {series[1:]} counts {histogram["count"]} in its _count, and '
-                            f'{handled.get(series)} handled')
+        elif histogram['count'] == 0 and series[2:] != (None, 'OK'):
+            problems.append(f'{where}: {series[0]}\'s {series[1:]} is written before it counts (7.5)')
 
-    for series, count in started.items():
-        if count < handled.get(series, 0):
-            problems.append(f'{where}: {series[0]}\'s {series[1:]} started {count}, below the {handled[series]} it handled')
+    for series, count in handled.items():
+        if count != histograms.get(series, {}).get('count', 0):
+            problems.append(f'{where}: {series[0]}\'s {series[1:]} handled {count}, which is not its histogram\'s _count (11.2)')
+
+    for called, count in started.items():
+        ended = sum(count for series, count in handled.items() if series[:2] == called)
+
+        if count < ended:
+            problems.append(f'{where}: {called[0]}\'s {called[1]} started {count}, below the {ended} that ended')
 
 
 for entry in named['expositions']:
