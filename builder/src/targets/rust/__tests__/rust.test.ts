@@ -387,7 +387,18 @@ test("writes spec/transcoding.proto's output with a gateway as its goldens byte 
 
 test('writes keyword and collision services with wiring as their compiled goldens', () => {
   const input = keywordWiredOf();
-  const written = rustTarget.generate(input, DEFAULTS);
+  const cut = cutOf(input.blueprint, {
+    server: { transports: [{ key: 'self', kind: 'websocket' }] },
+    client: { transports: [{ key: 'self', kind: 'websocket' }] },
+    wiring: true,
+  });
+  const written = rustTarget.generate({ ...input, cut }, DEFAULTS);
+  const wiring = contentOf(written, 'bead_wiring.rs');
+
+  expect(wiring).toContain('let self_transport =');
+  expect(wiring).toContain('let self_client =');
+  expect(wiring).toContain('transports.client.self_.client');
+  expect(wiring).not.toContain('self__');
   holdGolden({ folder: 'keyword-wiring/', written, specVersion: input.blueprint.specVersion });
 });
 
