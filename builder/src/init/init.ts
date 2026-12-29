@@ -1039,6 +1039,24 @@ export const initProject = async (
     };
   };
   const output = outputOf(merged);
+
+  if (heldOutput === undefined) {
+    // ! generate takes out of an output's folder what it does not write there: the service's is its own
+    const target = nodePath.resolve(folder, out);
+    const taken = (held?.outputs ?? []).findIndex((each) => {
+      return (
+        isInside(each.out, { target, path: nodePath }) ||
+        isInside(target, { target: each.out, path: nodePath })
+      );
+    });
+
+    if (taken >= 0) {
+      throw new InputError(
+        `init writes the service's code in ${out}, and outputs[${String(taken)}].out of beadc.yaml is that folder, one inside it or one that holds it: give that output another`
+      );
+    }
+  }
+
   const configText =
     existing === undefined
       ? recordText({

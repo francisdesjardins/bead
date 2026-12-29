@@ -207,6 +207,70 @@ test("adds a service to a contract it wrote, its contract the folder's own", () 
   expect(beadc(['generate', '--check'], folder)).toEqual({ status: 0, stdout: '', stderr: '' });
 });
 
+test('a service added to a contract leaves the outputs its owner wrote, each with its comment', () => {
+  needsProtoc();
+
+  const folder = folderOf();
+  const path = join(folder, 'beadc.yaml');
+  const init = ['init', 'demo', '--language', 'typescript', '--server', 'websocket'];
+
+  expect(beadc(['init', 'demo'], folder).status).toBe(0);
+
+  // * the output the getting started guide has its reader write
+  const output = [
+    '  # the C# side serves',
+    '  - language: csharp',
+    '    out: dotnet/generated',
+    '    server: {}',
+    '',
+  ].join('\n');
+
+  writeFileSync(
+    path,
+    readFileSync(path, 'utf8').replace('# the output', `outputs:\n${output}# the output`)
+  );
+
+  expect(beadc(init, folder)).toMatchObject({ status: 0, stderr: '' });
+
+  const config = readFileSync(path, 'utf8');
+
+  expect(config).toContain(`outputs:\n${output}  - language: typescript\n`);
+  expect(config).toContain('    wiring: {}');
+  expect(beadc(['generate', '--check'], folder)).toEqual({ status: 0, stdout: '', stderr: '' });
+  expect(beadc(init, folder).stdout).toContain('nothing to add');
+});
+
+test("a service added to a contract is refused where an output its owner wrote has the service's folder", () => {
+  needsProtoc();
+
+  const folder = folderOf();
+  const path = join(folder, 'beadc.yaml');
+
+  expect(beadc(['init', 'demo'], folder).status).toBe(0);
+
+  const written = readFileSync(path, 'utf8');
+
+  for (const out of ['generated', 'generated/csharp', '.']) {
+    writeFileSync(
+      path,
+      written.replace('clean: true', `outputs:\n  - { language: csharp, out: ${out} }\n`)
+    );
+
+    const before = filesOf(folder);
+
+    expect(
+      beadc(['init', 'demo', '--language', 'typescript', '--server', 'websocket'], folder),
+      out
+    ).toEqual({
+      status: 2,
+      stdout: '',
+      stderr:
+        "beadc: init writes the service's code in generated, and outputs[0].out of beadc.yaml is that folder, one inside it or one that holds it: give that output another\n",
+    });
+    expect(filesOf(folder), out).toEqual(before);
+  }
+});
+
 // ── A service ─────────────────────────────────────────────────────────────────
 
 test('writes a service that compiles and whose generate --check passes, in each language', () => {

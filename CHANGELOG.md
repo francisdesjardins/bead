@@ -309,6 +309,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   keeps what you wrote on it. Where the manifest gives Bead in a form init does not read, it gives
   the line to match. It gave lines that left the older version in place, and in Rust a dependency
   named twice.
+- `beadc init --language`, in a contract's folder, keeps the outputs you wrote in `beadc.yaml`, and puts the
+  service's after them. It replaced them all, comments with them, and said nothing. It refuses an output that
+  has the service's folder.
 - The lines a second `beadc init` gives for a file you own have three lines of context on each side,
   as `diff -u` does, and more above where another part of the file has the same. With one, several
   places in `main` could match.

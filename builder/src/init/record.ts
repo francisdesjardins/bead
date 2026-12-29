@@ -208,9 +208,13 @@ export const addService = (
     'outputs',
     true
   );
+  const given = document.get('outputs', true);
   const clean = document.has('clean');
 
-  if (clean) {
+  if (isSeq(given) && isSeq(outputs)) {
+    // ! the outputs its owner wrote, none of them wired: the service's goes after them
+    given.items.push(...outputs.items);
+  } else if (clean) {
     // ! `outputs` goes before `clean`, where a service's file holds it
     const items = (document.contents as YAMLMap).items;
     const at = items.findIndex((pair) => {
