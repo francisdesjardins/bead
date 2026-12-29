@@ -142,7 +142,8 @@ test.describe('guardPackets', () => {
     // within 1,000, its body awaited, then the next packet judged
     const within = guardedOf(1_000);
     const header = Uint8Array.from(ANNOUNCING_1000);
-    const body = new Uint8Array(997);
+    // its topic and its Packet Identifier no zero
+    const body = new Uint8Array(997).fill(1);
     const next = Uint8Array.from(PINGRESP);
 
     within.push(header);
@@ -492,14 +493,62 @@ test.describe('guardPackets', () => {
       expect(guarded.pushed).toEqual([read, after]);
       expect(guarded.tripped).toEqual([]);
     }
+  });
 
-    // and a PUBACK too short for its identifier
-    const short = guardedOf(1_100);
-    const read = Uint8Array.of(0x40, 0x01, 0x00);
+  test('trips on a packet too short for its Packet Identifier, and on a Packet Identifier of 0', () => {
+    const short = (name: string): string => {
+      return `a malformed packet: ${name} too short for its Packet Identifier`;
+    };
+    const zero = 'a malformed packet: a Packet Identifier of 0';
+    const cases = [
+      { bytes: [0x40, 0x00], reason: short('a PUBACK') },
+      { bytes: [0x40, 0x01, 0x00], reason: short('a PUBACK') },
+      { bytes: [0x62, 0x00], reason: short('a PUBREL') },
+      { bytes: [0x62, 0x01, 0x00], reason: short('a PUBREL') },
+      // a PUBLISH of QoS 1 of a Topic Length cut, then on the topic x of no identifier, and of one byte
+      { bytes: [0x32, 0x01, 0x00], reason: short('a PUBLISH') },
+      { bytes: [0x32, 0x03, 0x00, 0x01, 0x78], reason: short('a PUBLISH') },
+      { bytes: [0x32, 0x04, 0x00, 0x01, 0x78, 0x00], reason: short('a PUBLISH') },
+      { bytes: [0x40, 0x02, 0x00, 0x00], reason: zero },
+      { bytes: [0x62, 0x02, 0x00, 0x00], reason: zero },
+      { bytes: [0x90, 0x04, 0x00, 0x00, 0x00, 0x01], reason: zero },
+      { bytes: [0xb0, 0x04, 0x00, 0x00, 0x00, 0x00], reason: zero },
+      // a PUBLISH of QoS 1 and one of QoS 2, on the topic x
+      { bytes: [0x32, 0x06, 0x00, 0x01, 0x78, 0x00, 0x00, 0x00], reason: zero },
+      { bytes: [0x34, 0x06, 0x00, 0x01, 0x78, 0x00, 0x00, 0x00], reason: zero },
+    ];
 
-    short.push(read);
-    expect(short.pushed).toEqual([read]);
-    expect(short.tripped).toEqual([]);
+    for (const { bytes, reason } of cases) {
+      // whole, then a byte at a time
+      for (const reads of [
+        [bytes],
+        bytes.map((byte) => {
+          return [byte];
+        }),
+      ]) {
+        const guarded = guardedOf(1_100);
+
+        for (const read of reads) {
+          guarded.push(Uint8Array.from(read));
+        }
+
+        expect(guarded.tripped, hexOf(bytes[0] ?? 0)).toEqual([reason]);
+        // its CONNACK alone
+        expect(guarded.guard.handed).toBe(1);
+      }
+    }
+
+    // and nothing on a PUBLISH of QoS 1 of an identifier, nor on one of QoS 0, which holds none
+    for (const bytes of [
+      [0x32, 0x06, 0x00, 0x01, 0x78, 0x00, 0x01, 0x00],
+      [0x30, 0x06, 0x00, 0x01, 0x78, 0x00, 0x00, 0x00],
+    ]) {
+      const guarded = guardedOf(1_100);
+
+      guarded.push(Uint8Array.from(bytes));
+      expect(joinedOf(guarded.pushed)).toEqual(bytes);
+      expect(guarded.tripped).toEqual([]);
+    }
   });
 
   test("plays mqttAcknowledgementCodes: each code of a PUBACK, a SUBACK and an UNSUBACK named, refused or unreadable, as its packet's table says", () => {

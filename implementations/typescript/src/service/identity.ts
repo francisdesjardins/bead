@@ -137,6 +137,16 @@ export const areOneName = (one: string, other: string): boolean => {
 };
 
 /**
+ * `name` as {@link areOneName} reads it: two names are one where these are equal. A list looks a name
+ * up by it, where comparing each two would grow with the list's square.
+ */
+export const foldedNameOf = (name: string): string => {
+  return name.replace(/[A-Z]+/g, (letters) => {
+    return letters.toLowerCase();
+  });
+};
+
+/**
  * Refuses a declaration of `procedure` — a resolver registered, a requester made, a notification
  * registered — off spec section 16, with a {@link ProgrammerError} whose message names the
  * procedure, then the first reason of 16.10 that applies, after `is`: its service id or its procedure id not a whole number from 1

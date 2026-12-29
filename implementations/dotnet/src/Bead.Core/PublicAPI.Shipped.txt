@@ -13,6 +13,8 @@ Bead.AccessRefusal.CredentialScheme.init -> void
 Bead.AccessRefusal.DestinationId.get -> uint?
 Bead.AccessRefusal.DestinationId.init -> void
 Bead.AccessRefusal.Equals(Bead.AccessRefusal? other) -> bool
+Bead.AccessRefusal.Hook.get -> string?
+Bead.AccessRefusal.Hook.init -> void
 Bead.AccessRefusal.Port.get -> int?
 Bead.AccessRefusal.Port.init -> void
 Bead.AccessRefusal.ProcedureId.get -> ushort
@@ -26,6 +28,14 @@ Bead.AccessRefusal.Stage.init -> void
 Bead.AccessRefusalStage
 Bead.AccessRefusalStage.Admission = 1 -> Bead.AccessRefusalStage
 Bead.AccessRefusalStage.Credential = 0 -> Bead.AccessRefusalStage
+Bead.AccessTokenAsk
+Bead.AccessTokenAsk.<Clone>$() -> Bead.AccessTokenAsk!
+Bead.AccessTokenAsk.AccessTokenAsk() -> void
+Bead.AccessTokenAsk.CancellationToken.get -> System.Threading.CancellationToken
+Bead.AccessTokenAsk.CancellationToken.init -> void
+Bead.AccessTokenAsk.Equals(Bead.AccessTokenAsk? other) -> bool
+Bead.AccessTokenAsk.Refresh.get -> bool
+Bead.AccessTokenAsk.Refresh.init -> void
 Bead.AdmissionFailure
 Bead.AdmissionFailure.<Clone>$() -> Bead.AdmissionFailure!
 Bead.AdmissionFailure.Code.get -> Bead.ProtocolCode
@@ -54,6 +64,7 @@ Bead.AdmissionRule
 Bead.AdmissionRule.<Clone>$() -> Bead.AdmissionRule!
 Bead.AdmissionRule.Equals(Bead.AdmissionRule? other) -> bool
 Bead.AdmissionRule.HookName.get -> string?
+Bead.AdmissionRule.Rules.get -> System.Collections.Generic.IReadOnlyList<Bead.ListedAdmissionRule!>!
 Bead.AnswerTarget
 Bead.AnswerTarget.AnswerTarget() -> void
 Bead.AnswerTarget.AnswerTarget(string! ConnectionHandle, Bead.RequestHeader! Header) -> void
@@ -76,6 +87,9 @@ Bead.BrokerCapabilities.Will = 2 -> Bead.BrokerCapabilities
 Bead.BrokerDelivery
 Bead.BrokerDelivery.AtLeastOnce = 0 -> Bead.BrokerDelivery
 Bead.BrokerDelivery.AtMostOnce = 1 -> Bead.BrokerDelivery
+Bead.BrokerDeniedException
+Bead.BrokerDeniedException.BrokerDeniedException(string! message) -> void
+Bead.BrokerDeniedException.BrokerDeniedException(string! message, System.Exception! innerException) -> void
 Bead.BrokerDown
 Bead.BrokerDown.<Clone>$() -> Bead.BrokerDown!
 Bead.BrokerDown.BrokerDown() -> void
@@ -191,6 +205,7 @@ Bead.BrokerTransportClient.CloseConnection(Bead.TransportClientDisconnectOptions
 Bead.BrokerTransportClient.Connect(Bead.BrokerTransportClientConnectOptions! options) -> System.Threading.Tasks.Task!
 Bead.BrokerTransportClient.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Bead.BrokerTransportClient.Error -> System.Action<System.Exception!>?
+Bead.BrokerTransportClient.IsOpen.get -> bool
 Bead.BrokerTransportClient.IsSecure.get -> bool
 Bead.BrokerTransportClient.Message -> System.Action<Bead.TransportMessage>?
 Bead.BrokerTransportClient.Pause() -> void
@@ -308,6 +323,8 @@ Bead.Client<TTransport>.Transport.get -> TTransport
 Bead.ClientExtensions
 Bead.ClientOptions
 Bead.ClientOptions.<Clone>$() -> Bead.ClientOptions!
+Bead.ClientOptions.AccessToken.get -> System.Func<Bead.AccessTokenAsk!, System.Threading.Tasks.ValueTask<string?>>?
+Bead.ClientOptions.AccessToken.init -> void
 Bead.ClientOptions.ClientOptions() -> void
 Bead.ClientOptions.Credential.get -> Bead.Credential?
 Bead.ClientOptions.Credential.init -> void
@@ -375,8 +392,8 @@ Bead.CredentialSource.Provider.get -> System.Func<System.Threading.CancellationT
 Bead.CredentialSource.Value.get -> string?
 Bead.Credentials
 Bead.Credentials.<Clone>$() -> Bead.Credentials!
-Bead.Credentials.Audience.get -> string?
-Bead.Credentials.Audience.init -> void
+Bead.Credentials.Audiences.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Bead.Credentials.Audiences.init -> void
 Bead.Credentials.Credentials() -> void
 Bead.Credentials.Equals(Bead.Credentials? other) -> bool
 Bead.Credentials.KeySet.get -> Bead.JwtKeySet?
@@ -385,6 +402,8 @@ Bead.Credentials.Keys.get -> System.Collections.Generic.IReadOnlyList<Bead.JwtKe
 Bead.Credentials.Keys.init -> void
 Bead.Credentials.Verify.get -> System.Func<string!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Bead.ElsewhereSession?>>?
 Bead.Credentials.Verify.init -> void
+Bead.Credentials.VerifyAccessToken.get -> System.Func<string!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<System.Text.Json.JsonElement?>>?
+Bead.Credentials.VerifyAccessToken.init -> void
 Bead.CreditHeader
 Bead.CreditHeader.<Clone>$() -> Bead.CreditHeader!
 Bead.CreditHeader.CallId.get -> uint
@@ -621,6 +640,7 @@ Bead.HttpPolicy.BodyGracePeriod.get -> System.TimeSpan?
 Bead.HttpPolicy.Equals(Bead.HttpPolicy? other) -> bool
 Bead.HttpPolicy.HeadersTimeout.get -> System.TimeSpan?
 Bead.HttpPolicy.Hosts.get -> System.Collections.Generic.IReadOnlyList<string!>?
+Bead.HttpPolicy.KeepAliveTimeout.get -> System.TimeSpan?
 Bead.HttpPolicy.MaximumBodyBytes.get -> int?
 Bead.HttpPolicy.MaximumConnections.get -> int?
 Bead.HttpPolicy.MaximumConnectionsPerAddress.get -> int?
@@ -642,6 +662,8 @@ Bead.HttpPolicyOptions.HeadersTimeout.init -> void
 Bead.HttpPolicyOptions.Hosts.get -> System.Collections.Generic.IReadOnlyList<string!>?
 Bead.HttpPolicyOptions.Hosts.init -> void
 Bead.HttpPolicyOptions.HttpPolicyOptions() -> void
+Bead.HttpPolicyOptions.KeepAliveTimeout.get -> System.TimeSpan?
+Bead.HttpPolicyOptions.KeepAliveTimeout.init -> void
 Bead.HttpPolicyOptions.MaximumBodyBytes.get -> int?
 Bead.HttpPolicyOptions.MaximumBodyBytes.init -> void
 Bead.HttpPolicyOptions.MaximumConnections.get -> int?
@@ -747,6 +769,7 @@ Bead.IRouterClientTransport.Carries(string! credential) -> bool
 Bead.IRouterClientTransport.Clock.get -> System.TimeProvider!
 Bead.IRouterClientTransport.Close -> System.Action<bool, bool>?
 Bead.IRouterClientTransport.CloseConnection(Bead.TransportClientDisconnectOptions? options = null) -> System.Threading.Tasks.Task!
+Bead.IRouterClientTransport.IsOpen.get -> bool
 Bead.IRouterClientTransport.IsSecure.get -> bool
 Bead.IRouterClientTransport.Message -> System.Action<Bead.TransportMessage>?
 Bead.IRouterClientTransport.Pause() -> void
@@ -911,6 +934,10 @@ Bead.LayerGauges.LayerGauges() -> void
 Bead.LayerGauges.Orphans.get -> int
 Bead.LayerGauges.Orphans.init -> void
 Bead.LimitDefaults
+Bead.ListedAdmissionRule
+Bead.ListedAdmissionRule.<Clone>$() -> Bead.ListedAdmissionRule!
+Bead.ListedAdmissionRule.Equals(Bead.ListedAdmissionRule? other) -> bool
+Bead.ListedAdmissionRule.HookName.get -> string?
 Bead.MemoryBroker
 Bead.MemoryBroker.Adapter(Bead.MemoryBrokerAdapterOptions! options) -> Bead.MemoryBrokerAdapter!
 Bead.MemoryBroker.Fault(Bead.MemoryBrokerFault fault, Bead.MemoryBrokerFaultOptions? options = null) -> void
@@ -976,6 +1003,7 @@ Bead.MemoryTransportClient.CloseConnection(Bead.TransportClientDisconnectOptions
 Bead.MemoryTransportClient.Connect(Bead.MemoryTransportClientConnectOptions! options) -> System.Threading.Tasks.Task!
 Bead.MemoryTransportClient.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Bead.MemoryTransportClient.Error -> System.Action<System.Exception!>?
+Bead.MemoryTransportClient.IsOpen.get -> bool
 Bead.MemoryTransportClient.IsSecure.get -> bool
 Bead.MemoryTransportClient.MemoryTransportClient(Bead.MemoryTransportClientOptions? options = null) -> void
 Bead.MemoryTransportClient.Message -> System.Action<Bead.TransportMessage>?
@@ -1126,6 +1154,20 @@ Bead.ParcelVerdict.OffTopic = 5 -> Bead.ParcelVerdict
 Bead.ParcelVerdict.PairNotHeld = 3 -> Bead.ParcelVerdict
 Bead.ParcelVerdict.Retained = 4 -> Bead.ParcelVerdict
 Bead.ParcelVerdict.Taken = 0 -> Bead.ParcelVerdict
+Bead.PartReport
+Bead.PartReport.<Clone>$() -> Bead.PartReport!
+Bead.PartReport.ConnectionHandle.get -> string?
+Bead.PartReport.ConnectionHandle.init -> void
+Bead.PartReport.Equals(Bead.PartReport? other) -> bool
+Bead.PartReport.Error.get -> System.Exception?
+Bead.PartReport.Error.init -> void
+Bead.PartReport.Line.get -> string!
+Bead.PartReport.Line.init -> void
+Bead.PartReport.Part.get -> string!
+Bead.PartReport.Part.init -> void
+Bead.PartReport.PartReport() -> void
+Bead.PartReport.Refusal.get -> Bead.TransportServerRefusal?
+Bead.PartReport.Refusal.init -> void
 Bead.ParticipantDebugEvent
 Bead.ParticipantDebugEvent.<Clone>$() -> Bead.ParticipantDebugEvent!
 Bead.ParticipantDebugEvent.Answers.get -> ulong?
@@ -1308,6 +1350,8 @@ Bead.RegistrationOptions
 Bead.RegistrationOptions.<Clone>$() -> Bead.RegistrationOptions!
 Bead.RegistrationOptions.CancellationToken.get -> System.Threading.CancellationToken
 Bead.RegistrationOptions.CancellationToken.init -> void
+Bead.RegistrationOptions.Credential.get -> Bead.Credential?
+Bead.RegistrationOptions.Credential.init -> void
 Bead.RegistrationOptions.DestinationId.get -> uint?
 Bead.RegistrationOptions.DestinationId.init -> void
 Bead.RegistrationOptions.Equals(Bead.RegistrationOptions? other) -> bool
@@ -1324,6 +1368,7 @@ Bead.RelayOptions.Timeout.get -> System.TimeSpan
 Bead.RelayOptions.Timeout.init -> void
 Bead.RelayOptions.Verifies.get -> bool
 Bead.RelayOptions.Verifies.init -> void
+Bead.Reporter
 Bead.Request<TRequest, TResponse>
 Bead.RequestDefaults
 Bead.RequestDefaults.<Clone>$() -> Bead.RequestDefaults!
@@ -1495,6 +1540,8 @@ Bead.RouterClient.Transport.get -> Bead.IRouterClientTransport!
 Bead.RouterClient.UnregisterNotification(Bead.INotificationLike! notification, bool cancel = true) -> System.Threading.Tasks.Task!
 Bead.RouterClientOptions
 Bead.RouterClientOptions.<Clone>$() -> Bead.RouterClientOptions!
+Bead.RouterClientOptions.AccessToken.get -> System.Func<Bead.AccessTokenAsk!, System.Threading.Tasks.ValueTask<string?>>?
+Bead.RouterClientOptions.AccessToken.init -> void
 Bead.RouterClientOptions.Clock.get -> System.TimeProvider?
 Bead.RouterClientOptions.Clock.init -> void
 Bead.RouterClientOptions.Credential.get -> Bead.Credential?
@@ -1770,8 +1817,6 @@ Bead.SessionIdentifier.Id.get -> string?
 Bead.SessionIdentifier.Id.init -> void
 Bead.SessionIdentifier.Issuer.get -> string?
 Bead.SessionIdentifier.Issuer.init -> void
-Bead.SessionIdentifier.Scheme.get -> Bead.CredentialScheme
-Bead.SessionIdentifier.Scheme.init -> void
 Bead.SessionIdentifier.SessionIdentifier() -> void
 Bead.SessionIdentifier.Sid.get -> string?
 Bead.SessionIdentifier.Sid.init -> void
@@ -1894,6 +1939,8 @@ Bead.TransportMessage.Credential.get -> string?
 Bead.TransportMessage.Credential.init -> void
 Bead.TransportMessage.Deconstruct(out System.ReadOnlyMemory<byte> Bytes, out bool IsText) -> void
 Bead.TransportMessage.Equals(Bead.TransportMessage other) -> bool
+Bead.TransportMessage.IsCredential.get -> bool
+Bead.TransportMessage.IsCredential.init -> void
 Bead.TransportMessage.IsText.get -> bool
 Bead.TransportMessage.IsText.init -> void
 Bead.TransportMessage.MayOvertake.get -> bool
@@ -1982,6 +2029,8 @@ Bead.Violations
 const Bead.BrokerRefusal.NoSubscriber = "no-subscriber" -> string!
 const Bead.GeneratedCode.SupportsVersion11 = true -> bool
 const Bead.GeneratedCode.SupportsVersion12 = true -> bool
+const Bead.GeneratedCode.SupportsVersion13 = true -> bool
+const Bead.GeneratedCode.SupportsVersion14 = true -> bool
 const Bead.GeneratedCode.SupportsVersion5 = true -> bool
 const Bead.GeneratedCode.SupportsVersion8 = true -> bool
 const Bead.Health.WarningRatio = 0.8 -> double
@@ -2002,6 +2051,9 @@ const Bead.Violations.ClosingBytes = 26 -> int
 override Bead.AccessRefusal.Equals(object? obj) -> bool
 override Bead.AccessRefusal.GetHashCode() -> int
 override Bead.AccessRefusal.ToString() -> string!
+override Bead.AccessTokenAsk.Equals(object? obj) -> bool
+override Bead.AccessTokenAsk.GetHashCode() -> int
+override Bead.AccessTokenAsk.ToString() -> string!
 override Bead.AdmissionFailure.Equals(object? obj) -> bool
 override Bead.AdmissionFailure.GetHashCode() -> int
 override Bead.AdmissionFailure.ToString() -> string!
@@ -2132,6 +2184,9 @@ override Bead.JwtSetKey.ToString() -> string!
 override Bead.LayerGauges.Equals(object? obj) -> bool
 override Bead.LayerGauges.GetHashCode() -> int
 override Bead.LayerGauges.ToString() -> string!
+override Bead.ListedAdmissionRule.Equals(object? obj) -> bool
+override Bead.ListedAdmissionRule.GetHashCode() -> int
+override Bead.ListedAdmissionRule.ToString() -> string!
 override Bead.MemoryBrokerAdapterOptions.Equals(object? obj) -> bool
 override Bead.MemoryBrokerAdapterOptions.GetHashCode() -> int
 override Bead.MemoryBrokerAdapterOptions.ToString() -> string!
@@ -2174,6 +2229,9 @@ override Bead.NotifyRequest.ToString() -> string!
 override Bead.PacingLimits.Equals(object? obj) -> bool
 override Bead.PacingLimits.GetHashCode() -> int
 override Bead.PacingLimits.ToString() -> string!
+override Bead.PartReport.Equals(object? obj) -> bool
+override Bead.PartReport.GetHashCode() -> int
+override Bead.PartReport.ToString() -> string!
 override Bead.ParticipantDebugEvent.Equals(object? obj) -> bool
 override Bead.ParticipantDebugEvent.GetHashCode() -> int
 override Bead.ParticipantDebugEvent.ToString() -> string!
@@ -2309,6 +2367,8 @@ override Bead.Violation.GetHashCode() -> int
 override Bead.Violation.ToString() -> string!
 static Bead.AccessRefusal.operator !=(Bead.AccessRefusal? left, Bead.AccessRefusal? right) -> bool
 static Bead.AccessRefusal.operator ==(Bead.AccessRefusal? left, Bead.AccessRefusal? right) -> bool
+static Bead.AccessTokenAsk.operator !=(Bead.AccessTokenAsk? left, Bead.AccessTokenAsk? right) -> bool
+static Bead.AccessTokenAsk.operator ==(Bead.AccessTokenAsk? left, Bead.AccessTokenAsk? right) -> bool
 static Bead.AdmissionFailure.AccessDenied(string! detail = "") -> Bead.AdmissionFailure!
 static Bead.AdmissionFailure.SessionRequired(string! detail = "") -> Bead.AdmissionFailure!
 static Bead.AdmissionFailure.operator !=(Bead.AdmissionFailure? left, Bead.AdmissionFailure? right) -> bool
@@ -2317,6 +2377,7 @@ static Bead.AdmissionHook.operator !=(Bead.AdmissionHook? left, Bead.AdmissionHo
 static Bead.AdmissionHook.operator ==(Bead.AdmissionHook? left, Bead.AdmissionHook? right) -> bool
 static Bead.AdmissionRequest.operator !=(Bead.AdmissionRequest left, Bead.AdmissionRequest right) -> bool
 static Bead.AdmissionRequest.operator ==(Bead.AdmissionRequest left, Bead.AdmissionRequest right) -> bool
+static Bead.AdmissionRule.AllOf(System.Collections.Generic.IReadOnlyList<Bead.ListedAdmissionRule!>! rules) -> Bead.AdmissionRule!
 static Bead.AdmissionRule.Hook(string! name) -> Bead.AdmissionRule!
 static Bead.AdmissionRule.None.get -> Bead.AdmissionRule!
 static Bead.AdmissionRule.Session.get -> Bead.AdmissionRule!
@@ -2436,6 +2497,10 @@ static Bead.JwtSetKey.operator !=(Bead.JwtSetKey? left, Bead.JwtSetKey? right) -
 static Bead.JwtSetKey.operator ==(Bead.JwtSetKey? left, Bead.JwtSetKey? right) -> bool
 static Bead.LayerGauges.operator !=(Bead.LayerGauges? left, Bead.LayerGauges? right) -> bool
 static Bead.LayerGauges.operator ==(Bead.LayerGauges? left, Bead.LayerGauges? right) -> bool
+static Bead.ListedAdmissionRule.Hook(string! name) -> Bead.ListedAdmissionRule!
+static Bead.ListedAdmissionRule.Session.get -> Bead.ListedAdmissionRule!
+static Bead.ListedAdmissionRule.operator !=(Bead.ListedAdmissionRule? left, Bead.ListedAdmissionRule? right) -> bool
+static Bead.ListedAdmissionRule.operator ==(Bead.ListedAdmissionRule? left, Bead.ListedAdmissionRule? right) -> bool
 static Bead.MemoryBrokerAdapterOptions.operator !=(Bead.MemoryBrokerAdapterOptions? left, Bead.MemoryBrokerAdapterOptions? right) -> bool
 static Bead.MemoryBrokerAdapterOptions.operator ==(Bead.MemoryBrokerAdapterOptions? left, Bead.MemoryBrokerAdapterOptions? right) -> bool
 static Bead.MemoryBrokerFaultOptions.operator !=(Bead.MemoryBrokerFaultOptions? left, Bead.MemoryBrokerFaultOptions? right) -> bool
@@ -2465,6 +2530,8 @@ static Bead.NotifyRequest.operator ==(Bead.NotifyRequest? left, Bead.NotifyReque
 static Bead.PacingLimits.Default.get -> Bead.PacingLimits!
 static Bead.PacingLimits.operator !=(Bead.PacingLimits? left, Bead.PacingLimits? right) -> bool
 static Bead.PacingLimits.operator ==(Bead.PacingLimits? left, Bead.PacingLimits? right) -> bool
+static Bead.PartReport.operator !=(Bead.PartReport? left, Bead.PartReport? right) -> bool
+static Bead.PartReport.operator ==(Bead.PartReport? left, Bead.PartReport? right) -> bool
 static Bead.ParticipantDebugEvent.operator !=(Bead.ParticipantDebugEvent? left, Bead.ParticipantDebugEvent? right) -> bool
 static Bead.ParticipantDebugEvent.operator ==(Bead.ParticipantDebugEvent? left, Bead.ParticipantDebugEvent? right) -> bool
 static Bead.PayloadCodecs.Json.get -> Bead.IPayloadCodec<System.Text.Json.JsonElement>!
@@ -2492,6 +2559,8 @@ static Bead.RegistrationOptions.operator !=(Bead.RegistrationOptions? left, Bead
 static Bead.RegistrationOptions.operator ==(Bead.RegistrationOptions? left, Bead.RegistrationOptions? right) -> bool
 static Bead.RelayOptions.operator !=(Bead.RelayOptions? left, Bead.RelayOptions? right) -> bool
 static Bead.RelayOptions.operator ==(Bead.RelayOptions? left, Bead.RelayOptions? right) -> bool
+static Bead.Reporter.Attach(Bead.IBeadServer! server, System.Action<Bead.PartReport!>! report) -> void
+static Bead.Reporter.Of(string! part, System.Action<Bead.PartReport!>! report) -> System.Action<System.Exception!>!
 static Bead.RequestDefaults.operator !=(Bead.RequestDefaults? left, Bead.RequestDefaults? right) -> bool
 static Bead.RequestDefaults.operator ==(Bead.RequestDefaults? left, Bead.RequestDefaults? right) -> bool
 static Bead.RequestDependencies<TRequest, TResponse>.operator !=(Bead.RequestDependencies<TRequest, TResponse>? left, Bead.RequestDependencies<TRequest, TResponse>? right) -> bool

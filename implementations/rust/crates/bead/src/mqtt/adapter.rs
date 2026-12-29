@@ -55,6 +55,7 @@
 //! future only waits; its network connection's reads and its end come back to that owner as jobs
 //! of their own, each gated by the incarnation it came on.
 
+use core::error::Error;
 use core::fmt;
 use core::future::{Future, ready};
 use core::pin::pin;
@@ -72,8 +73,7 @@ use tokio_util::sync::CancellationToken;
 use crate::broker::adapter::{
     BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerDown, BrokerError, BrokerListener,
     BrokerMessage, BrokerMessageOptions, BrokerPublication, BrokerPublished, BrokerStart,
-    BrokerSubscription, Settle, SubscriptionRefusal, publication_not_of_tokens,
-    subscription_not_of_tokens,
+    BrokerSubscription, Settle, publication_not_of_tokens, subscription_not_of_tokens,
 };
 use crate::broker::parcel::{is_of_tokens, is_token};
 use crate::failures::errors::ProgrammerError;
@@ -977,18 +977,11 @@ struct Subscribing {
 
 impl Subscribing {
     // refused by its broker's own word (spec 15.27)
-    fn refuse(&mut self, (id, refusal): (&str, SubscriptionRefusal)) {
-        self.refuse_as(
-            (id, format!("the subscription to {}", self.filter)),
-            refusal,
-        );
-    }
-
-    fn refuse_as(&mut self, (id, refused): (&str, String), refusal: SubscriptionRefusal) {
-        self.settle(Err(BrokerError::caused(
-            format!("the broker of {id} refused {refused}: {}", refusal.word),
-            Arc::new(refusal),
-        )));
+    fn refuse(&mut self, (id, word): (&str, &str)) {
+        self.settle(Err(BrokerError::denied(format!(
+            "the broker of {id} refused the subscription to {}: {word}",
+            self.filter
+        ))));
     }
 
     // its caller answered `outcome`, where it still awaits; its bound disarmed
@@ -1109,6 +1102,19 @@ enum EndRefuses {
     Told,
 }
 
+// a link's end that refused what it left unanswered, the one cause of each of those refusals (spec
+// 15.27)
+#[derive(Debug)]
+struct RefusingEnd;
+
+impl fmt::Display for RefusingEnd {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("its broker ended the link")
+    }
+}
+
+impl Error for RefusingEnd {}
+
 // one network connection, from its CONNECT to its end
 struct Link {
     serial: u64,
@@ -1218,24 +1224,22 @@ impl Link {
         }
 
         let unanswered = self.subscribing.len();
-        let refusal = SubscriptionRefusal {
-            word: disconnect_of(NOT_AUTHORIZED),
-            ending: Some(self.serial),
-        };
+        let word = disconnect_of(NOT_AUTHORIZED);
+        let end: Arc<dyn Error + Send + Sync> = Arc::new(RefusingEnd);
 
         for (_, mut subscribing) in self.subscribing.drain() {
             if unanswered == 1 {
-                subscribing.refuse((id, refusal.clone()));
+                subscribing.refuse((id, &word));
 
                 continue;
             }
 
-            let refused = format!(
-                "one of the {unanswered} subscriptions it left unanswered, {} among them",
+            let message = format!(
+                "the broker of {id} refused one of the {unanswered} subscriptions it left unanswered, {} among them: {word}",
                 subscribing.filter
             );
 
-            subscribing.refuse_as((id, refused), refusal.clone());
+            subscribing.settle(Err(BrokerError::denied_by(message, Arc::clone(&end))));
         }
     }
 
@@ -2453,7 +2457,7 @@ impl State {
         // refuses it; its reader refused any other (spec 15.28)
         let code = acknowledgement.reason_code();
         let outcome = if code >= FIRST_FAILURE {
-            Err(BrokerError::failed(format!(
+            Err(BrokerError::denied(format!(
                 "the broker of {id} refused a publication, PUBACK {}",
                 code_of(code)
             )))
@@ -2732,13 +2736,7 @@ impl State {
             link.is_shared_refused = true;
         }
 
-        subscribing.refuse((
-            &id,
-            SubscriptionRefusal {
-                word: code_of(code),
-                ending: None,
-            },
-        ));
+        subscribing.refuse((&id, &code_of(code)));
     }
 
     // * a subscription given up once its SUBSCRIBE went retires its link

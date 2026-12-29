@@ -2,7 +2,7 @@
 
 Start here if you have never used Bead. You go from an empty folder to a server and a client that talk,
 then add a call of your own. Allow about ten minutes, and a little more for the first download, 110 MB.
-This guide uses Bead 0.21.0. Its files and outputs come from a project built and run this way.
+This guide uses Bead 0.22.0. Its files and outputs come from a project built and run this way.
 
 > Bead's libraries come from its GitHub release and `beadc` from GitHub's container registry. Nothing is
 > on npm, NuGet or crates.io yet ([Installing Bead](installing.md)). Bead has not run in production, and
@@ -18,14 +18,14 @@ TypeScript that carries them. It comes as a Docker image, which a small script r
 
 ```sh
 mkdir greeter && cd greeter
-docker run --rm ghcr.io/francisdesjardins/beadc:0.21.0 wrapper beadc.sh > beadc.sh
+docker run --rm ghcr.io/francisdesjardins/beadc:0.22.0 wrapper beadc.sh > beadc.sh
 bash beadc.sh init greeter --language typescript --server websocket --client websocket
 ```
 
 ```powershell
 # in PowerShell 7.6 (pwsh), not Windows PowerShell
 mkdir greeter; cd greeter
-docker run --rm ghcr.io/francisdesjardins/beadc:0.21.0 wrapper beadc.ps1 > beadc.ps1
+docker run --rm ghcr.io/francisdesjardins/beadc:0.22.0 wrapper beadc.ps1 > beadc.ps1
 ./beadc.ps1 init greeter --language typescript --server websocket --client websocket
 ```
 
@@ -39,37 +39,21 @@ You will open three of the files:
 - `src/resolvers.ts` is the server's side: one function for each call, which answers it.
 - `src/calls.ts` is the client's side: it makes each call and prints the answer.
 
-`src/main.ts` starts the server, connects the client to it and makes the calls, all in one program. The
-code in `generated/` is beadc's: never edit it.
+`src/main.ts` runs both sides in one program. It gives its settings to the code in `generated/`, which
+starts the server and connects the client. That code is beadc's: never edit it.
 
 ## 2. Run it
 
-Download Bead's library, which `package.json` expects in `bead-release/`, and check that it arrived whole:
-
-```sh
-mkdir -p bead-release && cd bead-release
-curl -fsSLO https://github.com/francisdesjardins/bead/releases/download/v0.21.0/francisdesjardins-bead-0.21.0.tgz
-curl -fsSLO https://github.com/francisdesjardins/bead/releases/download/v0.21.0/SHA256SUMS
-sha256sum -c SHA256SUMS --ignore-missing
-cd ..
-```
-
-It prints `francisdesjardins-bead-0.21.0.tgz: OK`. PowerShell runs the same lines, except `sha256sum`.
-Leave that one out, and run these two after `cd ..`. They print `True`:
-
-```powershell
-$sum = (Get-FileHash bead-release/francisdesjardins-bead-0.21.0.tgz).Hash
-[bool](Select-String -Path bead-release/SHA256SUMS -Pattern "$sum  francisdesjardins-bead-0.21.0.tgz" -SimpleMatch)
-```
-
-[Installing Bead](installing.md#check-the-releases-archives) also checks who made the file. Git ignores
-`bead-release/`, so whoever clones your project downloads it again. Now install, check the types and start:
+Install the dependencies, check the types and start. The commands are the same in bash and in PowerShell:
 
 ```sh
 npm install
 npm run check
 npm start
 ```
+
+`npm install` takes Bead's library from its GitHub release, whose address is in `package.json`. To check who
+made that file, see [Installing Bead](installing.md#check-the-releases-archives).
 
 `npm run check` reports no error, and `npm start` prints, after the command it runs:
 
@@ -106,11 +90,10 @@ message GreetResponse {
 `Greet` takes one message and answers with another. Its `id` is what a client calls it by, so each call has
 its own and keeps it for life. The number after a field, `= 1`, does the same for the field.
 
-Generate the code again. It now has messages, which need protobuf's library for TypeScript:
+Generate the code again, then check the types:
 
 ```sh
-./beadc.sh generate
-npm install @bufbuild/protobuf
+bash beadc.sh generate
 npm run check
 ```
 
@@ -144,15 +127,28 @@ The types of `name` and `greeting` come from the contract, on both sides. `npm r
 `npm start` prints one line more, `greet: Hello, Ada!`. If it says `address already in use` instead, an
 earlier `npm start` is still running: stop it with Ctrl-C.
 
+## 4. Commit it
+
+Commit `package-lock.json` and `.npmrc` with the rest. The lock holds the checksum of Bead's library, and
+every later install is held to it. npm 12 refuses to install from a release's address without that `.npmrc`,
+which `init` wrote.
+
+Git on Windows does not record that a script can be run. If you commit from there, add `beadc.sh` with this
+line, and a clone on Linux can run `./beadc.sh`:
+
+```sh
+git add --chmod=+x beadc.sh
+```
+
 ## In C# or in Rust
 
 The steps are the same, each project in a folder of its own, and its `BEADC-TODO.md` gives its commands.
 
-- C#: `--language csharp`, with the .NET 10 SDK. Messages of your own need one package more,
-  `FrancisDesjardins.Bead.Protobuf`, which you download into `bead-release/` like the first ones. It
-  brings `Google.Protobuf`.
-- Rust: `--language rust`, with Rust 1.99.1 or later. Cargo downloads Bead for you. Messages of your own need
-  three crates more, which [Installing Bead](installing.md#rust) names.
+- C#: `--language csharp`, with the .NET 10 SDK. NuGet cannot install from a release's address, so
+  `BEADC-TODO.md` has you download three packages into `bead-release/` and check them first. Commit that
+  folder and `packages.lock.json`.
+- Rust: `--language rust`, with Rust 1.99.1 or later. Cargo downloads Bead for you, by its release's Git tag.
+  Commit `Cargo.lock`.
 
 ## Where to go next
 

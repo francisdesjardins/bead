@@ -32,6 +32,7 @@ import { type WebSocket as WsSocket, WebSocketServer as WsServer } from 'ws';
 import { fromHexadecimal, VECTORS } from '../../envelope/__tests__/vectors';
 import { hasIPv6Loopback } from '../../net/__tests__/addresses';
 import { ParcelKind, readParcel, writeParcel } from '../../broker/parcel';
+import { BrokerDeniedError } from '../../broker/broker-denied-error';
 import { createBrokerParticipant } from '../../broker/broker-participant';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED } from '../../transport/constants';
 import { CancelError, GenericError, ProgrammerError } from '../../transport/errors';
@@ -1360,6 +1361,41 @@ test.describe('createMqttBrokerAdapter', () => {
     } finally {
       link.resume();
       await adapter.stop();
+    }
+  });
+
+  test("names the broker's OPEN refusal when a PUBACK of 0x87 comes before its DISCONNECT (spec 15.21, 15.28)", async () => {
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      await using participant = createBrokerParticipant({ adapter: adapterOf(script) });
+      const starting = participant.start();
+      const link = await script.link();
+      link.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+      await subackOf(link, 1);
+      await starting;
+
+      const opening = participant
+        .client()
+        .connect({ server: 'peer' })
+        .catch((reason: unknown) => {
+          return reason;
+        });
+      const open = (await link.next('publish')) as IPublishPacket;
+      expect(open.topic).toBe('bead/s/peer');
+      const identifier = open.messageId ?? 0;
+
+      link.write(
+        Uint8Array.of(0x40, 4, identifier >> 8, identifier & 0xff, 0x87, 0, 0xe0, 2, 0x87, 0)
+      );
+      link.end();
+
+      expect(String(await opening)).toContain('its broker refused an OPEN');
+      expect(String(await opening)).toContain('PUBACK 0x87');
+
+      // * its library's error beneath the refusal, its Reason Code read there
+      const refused = ((await opening) as Error).cause as Error;
+
+      expect(refused).toBeInstanceOf(BrokerDeniedError);
+      expect(refused.cause).toMatchObject({ code: 0x87 });
     }
   });
 
@@ -3395,6 +3431,46 @@ test.describe('createMqttBrokerAdapter', () => {
         await participant.stop();
       }
     }
+  });
+
+  test('links again after a DISCONNECT of 0x87 its broker writes with its CONNACK, counted by no maximumAttempts, its inbox not asked there (spec 15.21, 15.26)', async () => {
+    const errors: string[] = [];
+    await using participant = createBrokerParticipant({
+      adapter: adapterOf(script),
+      reconnect: { delay: 10, maximumAttempts: 1 },
+    });
+    participant.on('error', (error) => {
+      errors.push(error.message);
+    });
+    const starting = participant.start();
+    const first = await script.link();
+    first.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+    await subackOf(first, 1);
+    await starting;
+    first.end();
+
+    // * each link's CONNACK of 0x00 and its DISCONNECT of 0x87, in one write
+    for (let refused = 0; refused < 2; refused += 1) {
+      const link = await script.link();
+
+      link.write(Uint8Array.of(0x20, 3, 0, 0, 0, 0xe0, 2, 0x87, 0));
+      link.end();
+      await link.closed;
+      expect(
+        link.packets.filter(({ cmd }) => {
+          return cmd === 'subscribe';
+        })
+      ).toEqual([]);
+    }
+
+    const last = await script.link();
+    last.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+    await subackOf(last, 1);
+    await until(() => {
+      return participant.isLinked;
+    });
+    expect(errors).toEqual([]);
+    last.cut();
   });
 
   test('tells its down to each of its listeners though one throws, its participant linked again (spec 15.24)', async () => {
@@ -5566,6 +5642,31 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(cmdsOf(early)).toEqual(['connect']);
     expect(adapter.isLinked).toBe(false);
     expect(messages).toEqual([]);
+  });
+
+  test('loses its link, no DISCONNECT, on a packet too short for its Packet Identifier or of a Packet Identifier of 0 (spec 15.29)', async () => {
+    const kept: string[] = [];
+
+    for (const { bytes, name } of VECTORS.mqttMalformed) {
+      const adapter = adapterOf(script);
+      const { downs, messages } = heardOf(adapter);
+      const link = await linkUp({ adapter, script });
+
+      // * a PUBLISH to its inbox behind it in one write, never handed on
+      link.write(Uint8Array.from([...fromHexadecimal(bytes), ...INBOX_PUBLISH]));
+      await until(() => {
+        return downs.length > 0 || messages.length > 0;
+      });
+
+      if (downs.length !== 1 || messages.length > 0 || adapter.isLinked) {
+        kept.push(name);
+      }
+
+      expect(cmdsOf(link)).not.toContain('disconnect');
+      await adapter.stop();
+    }
+
+    expect(kept, 'the packets that left it a link').toEqual([]);
   });
 
   test('ends its stop at once, no DISCONNECT and no down, on a packet its client cannot read, an acknowledgement under 0x80 its table does not name or of a count other than one among it (spec 15.26, 15.29)', async () => {

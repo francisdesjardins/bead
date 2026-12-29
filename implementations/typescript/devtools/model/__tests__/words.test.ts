@@ -10,6 +10,7 @@ import {
   failureLineOf,
   failureWordsOf,
   originWordsOf,
+  shownLinesOf,
   shownOf,
   spanOf,
   violationFieldOf,
@@ -34,6 +35,12 @@ test('a text escaped already reads the same, and quotes stay as they are', () =>
 
   expect(shownOf(written)).toBe(written);
   expect(shownOf('first\u202e\nsecond')).toBe(String.raw`first\u202e\nsecond`);
+});
+
+test('a text of several lines keeps its line feeds, each line escaped', () => {
+  expect(shownLinesOf('{\n  "a": "\u202e\u007f"\n}\r')).toBe(
+    ['{', String.raw`  "a": "\u202e\u007f"`, String.raw`}\r`].join('\n')
+  );
 });
 
 test.describe('envelopeLineOf', () => {
@@ -156,6 +163,9 @@ test.describe('violationFieldOf, boundsWordsOf and closingWordsOf', () => {
     expect(key === undefined ? undefined : boundsWordsOf(key)).toBe('{"min_len":"2"}');
     expect(violationFieldOf({ ruleId: 'message.oneof' })).toBe('(the message)');
     expect(boundsWordsOf({ fieldPath: 'distinct', ruleId: 'repeated.unique' })).toBe('');
+    expect(boundsWordsOf({ bounds: { const: '\u202ea' }, ruleId: 'string.const' })).toBe(
+      String.raw`{"const":"\u202ea"}`
+    );
   });
 
   test('say what a closing line counts, that its side stopped, or that the detail was cut', () => {

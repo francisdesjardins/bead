@@ -961,6 +961,8 @@ public sealed class NotificationTests : IDisposable
     [Fact]
     public async Task A_copy_that_does_not_read_a_notification_leaves_the_other_hearing_it_and_its_failure_is_reported_once()
     {
+        const string SubscribedRefusal = "a required field unset";
+        const string JoinedRefusal = "not its message";
         var one = FirstCopy();
         var two = SecondCopy();
         var heard = new List<string>();
@@ -979,7 +981,7 @@ public sealed class NotificationTests : IDisposable
         }).WaitAsync(Patience, Cancelled);
         await using var first = await CopyOf(one).Register(JsonOf("null"), HeardBy(heard, "a")).WaitAsync(Patience, Cancelled);
 
-        two.Refuses = true;
+        two.Refusal = SubscribedRefusal;
         await Tick(1);
         await SettleUntil(() =>
         {
@@ -987,7 +989,9 @@ public sealed class NotificationTests : IDisposable
         });
 
         Assert.Equal(["a 1"], heard);
-        Assert.Equal((ushort)ProtocolCode.PayloadUndecodable, Assert.IsType<FailureException>(Assert.Single(_errors)).Code);
+        var refusal = Assert.IsType<FailureException>(Assert.Single(_errors));
+        Assert.Equal((ushort)ProtocolCode.PayloadUndecodable, refusal.Code);
+        Assert.Equal(SubscribedRefusal, refusal.Detail);
 
         var step = Assert.Single(traced, (told) =>
         {
@@ -997,8 +1001,8 @@ public sealed class NotificationTests : IDisposable
         Assert.Null(step.Error);
         Assert.Equal(1, Assert.IsType<JsonElement>(step.Step.Rx).GetInt32());
 
-        // none reads it: each says why, and one step is traced, its failure
-        one.Refuses = true;
+        // the joined copy's failure is reported before the router reports the subscribing copy's
+        one.Refusal = JoinedRefusal;
         await Tick(2);
         await SettleUntil(() =>
         {
@@ -1006,6 +1010,12 @@ public sealed class NotificationTests : IDisposable
         });
 
         Assert.Equal(["a 1"], heard);
+        Assert.Equal([SubscribedRefusal, JoinedRefusal, SubscribedRefusal], _errors.Select((error) =>
+        {
+            var failure = Assert.IsType<FailureException>(error);
+            Assert.Equal((ushort)ProtocolCode.PayloadUndecodable, failure.Code);
+            return failure.Detail;
+        }));
 
         var failed = Assert.Single(traced, (told) =>
         {
@@ -1072,7 +1082,7 @@ public sealed class NotificationTests : IDisposable
             }
         }
 
-        public bool Refuses { get; set; }
+        public string? Refusal { get; set; }
 
         public Func<uint, T, Task>? Unsubscribe { get; set; }
 
@@ -1080,7 +1090,7 @@ public sealed class NotificationTests : IDisposable
         {
             Interlocked.Increment(ref _read);
 
-            return Refuses ? throw new FormatException("a required field unset") : reading.Read(new JsonPayloads().Decode(payload));
+            return Refusal is { } reason ? throw new FormatException(reason) : reading.Read(new JsonPayloads().Decode(payload));
         }
 
         public ReadOnlyMemory<byte> Encode(T value)

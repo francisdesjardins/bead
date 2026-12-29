@@ -4,7 +4,7 @@ using Microsoft.Extensions.Time.Testing;
 namespace Bead.Tests;
 
 /// <summary>What a participant does with a name its broker refused by its own word (spec 15.21).</summary>
-public sealed class SubscriptionRefusalTests
+public sealed class BrokerDeniedExceptionTests
 {
     private const string Refused = "its broker refused the subscription to bead/s/admin: 0x87";
 
@@ -44,7 +44,7 @@ public sealed class SubscriptionRefusalTests
             {
                 if (one.Name == "admin")
                 {
-                    one.Refuse(new SubscriptionRefusal(Refused));
+                    one.Refuse(new BrokerDeniedException(Refused));
                 }
                 else
                 {
@@ -76,7 +76,7 @@ public sealed class SubscriptionRefusalTests
         await scripted.Taken(2);
         scripted.Inner.Lose();
         await starting.WaitAsync(BrokerPair.Patience, Cancelled);
-        await scripted.Answers(["interop", "admin"], new SubscriptionRefusal(Refused));
+        await scripted.Answers(["interop", "admin"], new BrokerDeniedException(Refused));
         await Until(() =>
         {
             return scripted.Participant.IsLinked && scripted.Told.Count == 4;
@@ -119,7 +119,7 @@ public sealed class SubscriptionRefusalTests
                 // ! in one turn: the refusal set before the loss is told, whichever is read first
                 if (isApart)
                 {
-                    admin.Refuse(new SubscriptionRefusal(Refused));
+                    admin.Refuse(new BrokerDeniedException(Refused));
                     await FailsRefused(failing);
                     scripted.Inner.Lose();
                 }
@@ -127,7 +127,7 @@ public sealed class SubscriptionRefusalTests
                 {
                     await scripted.Participant.Scheduler.Run(() =>
                     {
-                        admin.Refuse(new SubscriptionRefusal(Refused));
+                        admin.Refuse(new BrokerDeniedException(Refused));
                         scripted.Inner.Lose();
 
                         return Task.CompletedTask;
@@ -158,7 +158,7 @@ public sealed class SubscriptionRefusalTests
 
         scripted.Inner.Lose();
         await starting.WaitAsync(BrokerPair.Patience, Cancelled);
-        late.Refuse(new SubscriptionRefusal(Refused));
+        late.Refuse(new BrokerDeniedException(Refused));
         await scripted.Answers(["admin"]);
         await Until(() =>
         {
@@ -166,6 +166,232 @@ public sealed class SubscriptionRefusalTests
         });
         Assert.Equal(["admin"], scripted.Participant.Names);
         Assert.Empty(reported);
+    }
+
+    [Fact]
+    public async Task Fails_a_connect_by_its_brokers_word_on_its_OPEN_given_before_its_link_was_lost_or_right_behind_it_and_by_that_loss_where_none_came_spec_15_21_15_24()
+    {
+        const string Lost = "the link of ada went down as it connected";
+
+        var words = new (string Failure, Exception? Reason, BrokerPublished Published)[]
+        {
+            ("its broker refused an OPEN: its broker refused a publication: 0x87", new BrokerDeniedException("its broker refused a publication: 0x87"), default),
+            ("no participant serves the name: no-subscriber", null, BrokerPublished.NoSubscriber),
+            (Lost, null, BrokerPublished.Taken),
+            (Lost, new IOException("its link was lost"), default),
+        };
+
+        foreach (var ((failure, reason, published), isBehind) in words.SelectMany((word) => { return new[] { (word, false), (word, true) }; }))
+        {
+            // * what a loss fails is told behind it alone (spec 15.24)
+            if (reason is IOException and not BrokerDeniedException && !isBehind)
+            {
+                continue;
+            }
+
+            var inner = new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
+            var adapter = new CallingAdapter(inner) { HoldsKinds = new HashSet<byte> { BrokerParcelKinds.Open } };
+            await using var participant = new BrokerParticipant(adapter, new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan, Reconnects = false });
+            var connecting = participant.Client().Connect(new BrokerTransportClientConnectOptions { Server = "interop" });
+
+            await Until(() =>
+            {
+                return adapter.HeldKinds.Count == 1;
+            });
+
+            // * its word before its link's loss, in one turn, or once that loss was heard
+            if (isBehind)
+            {
+                inner.Lose();
+                await Until(() =>
+                {
+                    return !participant.IsLinked;
+                });
+                Assert.False(connecting.IsCompleted);
+                adapter.SettleParcel(reason, published);
+            }
+            else
+            {
+                await participant.Scheduler.Run(() =>
+                {
+                    adapter.SettleParcel(reason, published);
+                    inner.Lose();
+
+                    return Task.CompletedTask;
+                });
+            }
+
+            Assert.Equal(failure, (await Assert.ThrowsAsync<ConnectException>(() =>
+            {
+                return connecting.WaitAsync(BrokerPair.Patience, Cancelled);
+            })).Message);
+        }
+    }
+
+    [Fact]
+    public async Task Fails_by_its_participants_stop_or_its_timeout_a_connect_whose_link_was_lost_before_its_OPENs_word_and_whose_word_never_comes_spec_15_21()
+    {
+        foreach (var isStopped in new[] { true, false })
+        {
+            var inner = new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
+            var adapter = new CallingAdapter(inner) { HoldsKinds = new HashSet<byte> { BrokerParcelKinds.Open } };
+            await using var participant = new BrokerParticipant(adapter, new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan, Reconnects = false });
+            var connecting = participant.Client().Connect(new BrokerTransportClientConnectOptions
+            {
+                Server = "interop",
+                Timeout = isStopped ? BrokerPair.Patience : TimeSpan.FromMilliseconds(500),
+            });
+
+            await Until(() =>
+            {
+                return adapter.HeldKinds.Count == 1;
+            });
+            inner.Lose();
+            await Until(() =>
+            {
+                return !participant.IsLinked;
+            });
+
+            if (isStopped)
+            {
+                await participant.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
+            }
+
+            Assert.Equal(isStopped ? "the participant ada stopped as it connected" : "timed out after 500ms", (await Record.ExceptionAsync(() =>
+            {
+                return connecting.WaitAsync(BrokerPair.Patience, Cancelled);
+            }))?.Message);
+        }
+    }
+
+    [Fact]
+    public async Task Reports_once_the_names_its_broker_refused_by_one_cause_its_adapter_gives_them_spec_15_21()
+    {
+        await using var scripted = new Scripted(false);
+        var server = scripted.Participant.Server(new BrokerTransportServerOptions { Names = ["interop", "admin", "audit"] });
+        var reported = ReportedOf(server);
+        var starting = server.Start();
+
+        await scripted.Answers(["interop", "admin", "audit"]);
+        await starting.WaitAsync(BrokerPair.Patience, Cancelled);
+        scripted.Inner.Lose();
+
+        var ending = new IOException("0x87 ended its link");
+
+        foreach (var one in await scripted.Asked(["interop", "admin", "audit"]))
+        {
+            if (one.Name == "interop")
+            {
+                one.Grant();
+            }
+            else
+            {
+                one.Refuse(new BrokerDeniedException(Refused, ending));
+            }
+        }
+
+        await Until(() =>
+        {
+            return scripted.Participant.IsLinked;
+        });
+        Assert.Equal(["interop"], scripted.Participant.Names);
+        Assert.Equal([NotServed], reported);
+    }
+
+    [Fact]
+    public async Task Reports_a_parcel_its_broker_refused_before_its_link_was_lost_told_in_one_turn_spec_15_21()
+    {
+        var broker = new MemoryBroker();
+        var inner = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
+        var adapter = new CallingAdapter(inner) { HoldsKinds = new HashSet<byte> { BrokerParcelKinds.Reset } };
+        await using var participant = new BrokerParticipant(adapter, new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan });
+        var reported = new ConcurrentQueue<string>();
+        var peer = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "peer" });
+
+        participant.Error += (reason) =>
+        {
+            reported.Enqueue(reason.Message);
+        };
+        await participant.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+        await peer.Start();
+        await peer.Publish(new BrokerPublication
+        {
+            Topic = ["bead", "i", "ada"],
+            Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Accept, Opener = 1, Acceptor = 2, Sequence = 1, Id = "peer", Incarnation = 0, Bound = 65_536 }),
+        });
+        await Until(() =>
+        {
+            return adapter.HeldKinds.Count == 1;
+        });
+        await participant.Scheduler.Run(() =>
+        {
+            adapter.SettleParcel(new BrokerDeniedException("its broker refused a publication: 0x87"));
+            inner.Lose();
+
+            return Task.CompletedTask;
+        });
+        await Until(() =>
+        {
+            return !reported.IsEmpty;
+        });
+        Assert.Equal(["its broker refused a RESET: its broker refused a publication: 0x87"], reported);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reports_no_parcel_its_broker_refuses_once_its_participants_stop_settled_started_again_or_not_spec_15_21(bool isStartedAgain)
+    {
+        var broker = new MemoryBroker();
+        var inner = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
+        var adapter = new CallingAdapter(inner) { HoldsKinds = new HashSet<byte> { BrokerParcelKinds.Reset } };
+        await using var participant = new BrokerParticipant(adapter, new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan });
+        var reported = new ConcurrentQueue<string>();
+        var peer = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "peer" });
+
+        participant.Error += (reason) =>
+        {
+            reported.Enqueue(reason.Message);
+        };
+        await participant.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+        await peer.Start();
+        await Accepted(1);
+        await participant.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
+
+        if (isStartedAgain)
+        {
+            await participant.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+        }
+
+        adapter.SettleParcel(new BrokerDeniedException("its broker refused a publication: 0x87"));
+
+        if (!isStartedAgain)
+        {
+            await participant.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+        }
+
+        // * one it refuses on the link that runs is reported behind it, and that one alone
+        await Accepted(2);
+        adapter.SettleParcel(new BrokerDeniedException("its broker refused a publication: 0x97"));
+        await Until(() =>
+        {
+            return !reported.IsEmpty;
+        });
+        Assert.Equal(["its broker refused a RESET: its broker refused a publication: 0x97"], reported);
+
+        // an ACCEPT of no connection it holds, which it answers by a RESET its adapter holds
+        async Task Accepted(int held)
+        {
+            await peer.Publish(new BrokerPublication
+            {
+                Topic = ["bead", "i", "ada"],
+                Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Accept, Opener = 1, Acceptor = 2, Sequence = 1, Id = "peer", Incarnation = 0, Bound = 65_536 }),
+            });
+            await Until(() =>
+            {
+                return adapter.HeldKinds.Count == held;
+            });
+        }
     }
 
     [Fact]
@@ -180,7 +406,7 @@ public sealed class SubscriptionRefusalTests
         await scripted.Answers(["interop", "admin"]);
         await starting.WaitAsync(BrokerPair.Patience, Cancelled);
         scripted.Inner.Lose();
-        await scripted.Answers(["interop", "admin"], new SubscriptionRefusal(Refused));
+        await scripted.Answers(["interop", "admin"], new BrokerDeniedException(Refused));
         await Until(() =>
         {
             return scripted.Participant.IsLinked;
@@ -355,7 +581,7 @@ public sealed class SubscriptionRefusalTests
 
         var asked = await scripted.Asked(["interop", "admin"]);
 
-        asked[1].Refuse(new SubscriptionRefusal(Refused));
+        asked[1].Refuse(new BrokerDeniedException(Refused));
         await FailsRefused(failing);
         scripted.Inner.Lose();
         await started.WaitAsync(BrokerPair.Patience, Cancelled);
@@ -394,7 +620,7 @@ public sealed class SubscriptionRefusalTests
         var from = scripted.Told.Count;
 
         await client.CloseConnection();
-        await scripted.Answers(["interop", "admin"], new SubscriptionRefusal(Refused));
+        await scripted.Answers(["interop", "admin"], new BrokerDeniedException(Refused));
         await Until(() =>
         {
             return scripted.Participant.Names.Count == 1 && reported.Count == 1;
@@ -698,7 +924,7 @@ public sealed class SubscriptionRefusalTests
         // its link lost as its inbox is asked, refused first where it is, that loss told before what it fails
         private Task Cut()
         {
-            var refusal = _isInboxRefused ? new SubscriptionRefusal(Refused) : null;
+            var refusal = _isInboxRefused ? new BrokerDeniedException(Refused) : null;
 
             Inner.Lost(new BrokerDown());
 
@@ -714,7 +940,7 @@ public sealed class SubscriptionRefusalTests
         // settles once another link than those it told already is up
         public async Task Linked()
         {
-            await SubscriptionRefusalTests.Until(() =>
+            await BrokerDeniedExceptionTests.Until(() =>
             {
                 return Volatile.Read(ref _ups) > _seen && _participant.IsLinked;
             });
@@ -727,7 +953,7 @@ public sealed class SubscriptionRefusalTests
             var count = Waits.Count;
 
             Inner.Lose();
-            await SubscriptionRefusalTests.Until(() =>
+            await BrokerDeniedExceptionTests.Until(() =>
             {
                 return Waits.Count > count;
             });
@@ -743,7 +969,7 @@ public sealed class SubscriptionRefusalTests
         {
             foreach (var delay in due)
             {
-                await SubscriptionRefusalTests.Until(() =>
+                await BrokerDeniedExceptionTests.Until(() =>
                 {
                     return Waits.Count > _passed;
                 });
@@ -857,7 +1083,7 @@ public sealed class SubscriptionRefusalTests
         // what is asked, once at least `count` are
         public async Task<IReadOnlyList<Ask>> Taken(int count)
         {
-            await SubscriptionRefusalTests.Until(() =>
+            await BrokerDeniedExceptionTests.Until(() =>
             {
                 return _asked.Count >= count;
             });
@@ -898,7 +1124,20 @@ public sealed class SubscriptionRefusalTests
             var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
             _asked.Enqueue(new Ask { Name = asked.Name, Grant = answer.SetResult, Refuse = answer.SetException });
-            await answer.Task;
+
+            // * its broker's word through asynchronous calls of its own, as an application's adapter
+            // carries it (spec 15.24)
+            async Task Read()
+            {
+                await answer.Task;
+            }
+
+            async Task Carried()
+            {
+                await Read();
+            }
+
+            await Carried();
             await Inner.Subscribe(asked.Topic, new BrokerSubscription { Group = isInGroup ? asked.Name : null });
         }
     }

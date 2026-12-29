@@ -24,6 +24,7 @@
 use core::fmt;
 use core::future::Future;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use core::task::Poll;
 use core::time::Duration;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
@@ -313,6 +314,62 @@ pub(crate) struct PendingConnect {
     pub(crate) settled: oneshot::Sender<Pair>,
     /// Its connect's first end, which a failure of it is recorded in.
     pub(crate) end: Arc<FirstEnd>,
+    /// Whether its OPEN's word came, which its own task awaits.
+    pub(crate) word: Arc<OpenWord>,
+}
+
+/// Whether the word on a connect's OPEN came, and what its link's loss fails it with where it had not.
+#[derive(Default)]
+pub(crate) struct OpenWord(Mutex<Word>);
+
+#[derive(Default)]
+enum Word {
+    #[default]
+    Awaited,
+    Taken,
+    Lost(String),
+}
+
+impl OpenWord {
+    /// Its broker took it: what fails its connect where its link was lost first, none where it stands.
+    pub(crate) fn take(&self) -> Option<String> {
+        let mut word = locked(&self.0);
+
+        if let Word::Lost(why) = &*word {
+            return Some(why.clone());
+        }
+
+        *word = Word::Taken;
+        None
+    }
+
+    /// What its link's loss fails it with, where that loss came before its word.
+    pub(crate) fn lost(&self) -> Option<String> {
+        match &*locked(&self.0) {
+            Word::Lost(why) => Some(why.clone()),
+            Word::Awaited | Word::Taken => None,
+        }
+    }
+
+    // its link lost for `why`: whether its word is still to come, which then ends its connect
+    fn lose(&self, why: &str) -> bool {
+        let mut word = locked(&self.0);
+
+        if matches!(*word, Word::Taken) {
+            return false;
+        }
+
+        *word = Word::Lost(why.to_owned());
+        true
+    }
+}
+
+/// What a connect fails with whose OPEN its broker, or its adapter, refused.
+pub(crate) fn open_refused(error: BrokerError) -> TransportError {
+    TransportError::Connect(ConnectError::caused(
+        format!("its broker refused {}: {error}", kind_named(kinds::OPEN)),
+        Arc::new(error),
+    ))
 }
 
 impl PendingConnect {
@@ -378,6 +435,11 @@ impl BrokerRefusedError {
             status,
             layouts,
         }
+    }
+
+    /// The failure of a connect whose OPEN no subscriber takes.
+    pub(crate) fn no_subscriber() -> Self {
+        Self::new(BrokerRefusal::new(Self::NO_SUBSCRIBER))
     }
 
     /// `malformed`, `layout-refused`, `busy`, or [`Self::NO_SUBSCRIBER`].
@@ -498,6 +560,15 @@ impl StopRecord {
         told.retain(|(end, _)| end.strong_count() > 0);
         told.push((Arc::downgrade(end), error));
     }
+}
+
+/// What a publication is asked under, which its refusal is judged against: its link's incarnation,
+/// and the record of the stop current then (spec 15.21).
+#[derive(Debug, Clone)]
+pub(crate) struct AskedUnder {
+    /// Its link's incarnation.
+    pub(crate) incarnation: u128,
+    stop: Arc<StopRecord>,
 }
 
 // where it stands toward its application's stop and dispose: running, linked or not; stopping, its
@@ -821,6 +892,16 @@ impl Config {
         locked(&self.status).incarnation
     }
 
+    /// What a publication asked now is asked under.
+    pub(crate) fn asked_under(&self) -> AskedUnder {
+        let status = locked(&self.status);
+
+        AskedUnder {
+            incarnation: status.incarnation,
+            stop: Arc::clone(&status.record),
+        }
+    }
+
     /// Whether its link is up, its `up` told: its inbox and the names it asks before `up`
     /// subscribed, and not lost since.
     pub(crate) fn is_linked(&self) -> bool {
@@ -884,16 +965,17 @@ impl Config {
     }
 
     /// What a publication of `kind` that failed with `error` is reported as, naming the refusal of
-    /// its adapter or its broker, `error` its source; none once its stop is under way, its link is down or its link
-    /// connected again since `incarnation`, which it was asked under: the stop or the loss is
-    /// reported instead (spec 15.1, 15.21).
+    /// its adapter or its broker, `error` its source; none once the stop current as it was `asked`
+    /// came, its link is down or its link connected again since: the stop or the loss is reported
+    /// instead, but where its broker's own word failed it, which its adapter gives before that loss
+    /// (spec 15.1, 15.21).
     pub(crate) fn refusal_of(
         &self,
         (kind, error): (u8, &BrokerError),
-        incarnation: u128,
+        asked: &AskedUnder,
     ) -> Option<RouterError> {
-        let is_reported =
-            !self.is_stopping() && self.is_linked() && self.incarnation() == incarnation;
+        let is_on_link = self.is_linked() && self.incarnation() == asked.incarnation;
+        let is_reported = !asked.stop.is_marked() && (is_on_link || error.is_denied());
 
         // * in its words, what its adapter failed with its source
         is_reported.then(|| {
@@ -1103,6 +1185,8 @@ pub(crate) struct ParticipantState {
     pub(crate) owner: WeakOwner<Self>,
     connections: HashMap<Pair, Connection>,
     connects: HashMap<u64, PendingConnect>,
+    // each connect whose link was lost before its OPEN's word came, which that word ends
+    unsaid: HashMap<u64, PendingConnect>,
     departures: HashMap<String, Departure>,
     serial: u64,
     // each peer whose CLOSE or RESET its broker did not take as it last stopped, reset at its next link
@@ -1247,6 +1331,7 @@ impl ParticipantState {
     /// Gives up on a connect's answer, so a late ACCEPT of it is reset.
     pub(crate) fn give_up(&mut self, opener: u64) {
         self.connects.remove(&opener);
+        self.unsaid.remove(&opener);
     }
 
     pub(crate) fn is_open(&self, pair: Pair) -> bool {
@@ -1319,17 +1404,17 @@ impl ParticipantState {
             Err(refusal) => return Box::pin(async move { Err(refusal.into()) }),
         };
         self.config.trace_tx((&topic, &payload, parcel), || None);
+        let asked = self.config.asked_under();
         let published = self.config.publish((topic, payload, None));
         let owner = self.owner.clone();
         let kind = parcel.kind;
-        let incarnation = self.config.incarnation();
 
         Box::pin(async move {
             let outcome = published.await;
 
             if let Err(error) = outcome.clone() {
                 owner.offer(Box::new(move |state: &mut Self| {
-                    if let Some(refusal) = state.config.refusal_of((kind, &error), incarnation) {
+                    if let Some(refusal) = state.config.refusal_of((kind, &error), &asked) {
                         state.config.report(&refusal);
                     }
                 }));
@@ -1523,6 +1608,7 @@ impl ParticipantState {
         (parcel, expires_after): (Parcel, Option<Duration>),
     ) {
         let kind = parcel.kind;
+        let asked = self.config.asked_under();
         let Some(Handed {
             published,
             counters,
@@ -1535,7 +1621,6 @@ impl ParticipantState {
             return;
         };
         let owner = self.owner.clone();
-        let incarnation = self.config.incarnation();
 
         self.owner.cover(async move {
             let published = published.await;
@@ -1551,7 +1636,7 @@ impl ParticipantState {
                 let refusal = published
                     .as_ref()
                     .err()
-                    .and_then(|error| state.config.refusal_of((kind, error), incarnation));
+                    .and_then(|error| state.config.refusal_of((kind, error), &asked));
 
                 // a parcel its broker refused, or no subscriber took: its peer's inbox is gone, as a
                 // dropped socket's
@@ -2440,8 +2525,15 @@ impl ParticipantState {
             self.drop_connection(*pair, Some(ConnectError::new(why.clone())));
         }
 
-        for (_, pending) in self.connects.drain() {
-            pending.fail(TransportError::Connect(ConnectError::new(why.clone())));
+        // ! a connect whose OPEN's word had not come fails by that word, which its adapter gives right
+        // behind this loss: its broker may have refused it first, and an adapter's own future comes
+        // some polls after what failed it (spec 15.21, 15.24)
+        for (opener, pending) in self.connects.drain() {
+            if pending.word.lose(&why) {
+                self.unsaid.insert(opener, pending);
+            } else {
+                pending.fail(TransportError::Connect(ConnectError::new(why.clone())));
+            }
         }
 
         for (_, departure) in self.departures.drain() {
@@ -2593,7 +2685,7 @@ impl ParticipantState {
 
         let why = self.config.stopped_as_it_connected();
 
-        for (_, pending) in self.connects.drain() {
+        for (_, pending) in self.connects.drain().chain(self.unsaid.drain()) {
             pending.fail(TransportError::Connect(ConnectError::new(why.clone())));
         }
 
@@ -2602,10 +2694,13 @@ impl ParticipantState {
 }
 
 /// What a link's failure fails a connect with, hoisted, never nested: a failure's message and its
-/// source, or a misuse's words and the misuse its source, so that its kind is found.
+/// source, or a misuse's or a broker's refusal's words and itself its source, so that its kind is found.
 pub(crate) fn connect_error_of(error: BrokerError) -> ConnectError {
     match error {
         BrokerError::Refused(misuse) => ConnectError::caused(misuse.to_string(), Arc::new(misuse)),
+        BrokerError::Denied { ref message, .. } => {
+            ConnectError::caused(message.clone(), Arc::new(error))
+        }
         BrokerError::Failed {
             message,
             source: Some(source),
@@ -2634,7 +2729,7 @@ async fn linked_anew(
         ending.cancel();
     }
 
-    if error.subscription_refusal().is_none() && locked(&inner.config.status).is_down_as_it_links {
+    if !error.is_denied() && locked(&inner.config.status).is_down_as_it_links {
         return Ok(Opened::Lost);
     }
 
@@ -3228,6 +3323,7 @@ impl BrokerParticipant {
             owner,
             connections: HashMap::new(),
             connects: HashMap::new(),
+            unsaid: HashMap::new(),
             departures: HashMap::new(),
             serial: 0,
             unreset: Vec::new(),
@@ -3591,8 +3687,8 @@ impl BrokerParticipant {
             });
 
             core::future::poll_fn(|context| {
-                if let core::task::Poll::Ready(up) = up.as_mut().poll(context) {
-                    return core::task::Poll::Ready(up.map(|_live| ()).map_err(|_gone| {
+                if let Poll::Ready(up) = up.as_mut().poll(context) {
+                    return Poll::Ready(up.map(|_live| ()).map_err(|_gone| {
                         TransportError::Connect(ConnectError::new("the participant is gone"))
                     }));
                 }
@@ -3615,12 +3711,12 @@ impl BrokerParticipant {
         });
 
         core::future::poll_fn(|context| {
-            if let core::task::Poll::Ready(linked) = waiting.as_mut().poll(context) {
-                return core::task::Poll::Ready(linked);
+            if let Poll::Ready(linked) = waiting.as_mut().poll(context) {
+                return Poll::Ready(linked);
             }
 
             if stopping.as_mut().poll(context).is_ready() {
-                return core::task::Poll::Ready(Err(stopped()));
+                return Poll::Ready(Err(stopped()));
             }
 
             cancelled

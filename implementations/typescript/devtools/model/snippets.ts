@@ -9,6 +9,7 @@
 
 // dependencies
 
+import { PROTOCOL_SERVICE } from '../../src/envelope/authenticate';
 import { EnvelopeFlag, EnvelopeKind } from '../../src/envelope/constants';
 import { credentialBytesAt } from '../../src/envelope/header';
 import type { IWireEnvelope } from '../wire';
@@ -41,15 +42,24 @@ const hexOf = (bytes: Uint8Array): string => {
  * (decision 0015).
  */
 const withoutCredentialOf = ({ bytes, header, headerBytes }: IWireEnvelope): Uint8Array => {
-  const flags = bytes[2] ?? 0;
-
-  if (header['advisory'] === true || (flags & EnvelopeFlag.CREDENTIAL) === 0) {
+  if (header['advisory'] === true) {
     return bytes;
   }
 
+  const flags = bytes[2] ?? 0;
   const masked = bytes.slice();
 
-  masked.fill(0, credentialBytesAt(bytes[1] ?? 0, flags), headerBytes);
+  if ((flags & EnvelopeFlag.CREDENTIAL) !== 0) {
+    masked.fill(0, credentialBytesAt(bytes[1] ?? 0, flags), headerBytes);
+  }
+
+  // ! an authentication's credential is its payload (spec 13.13), in no CREDENTIAL block
+  if (
+    Number(header['kind']) === EnvelopeKind.REQUEST &&
+    Number(header['serviceId']) === PROTOCOL_SERVICE
+  ) {
+    masked.fill(0, headerBytes);
+  }
 
   return masked;
 };

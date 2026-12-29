@@ -24,7 +24,7 @@
     "readFields names the request's fields a server reads, in lower case, and what else a read field's name starts with: an octet past US-ASCII is refused in each, and taken as opaque data in any other (spec 15.12).",
     "Each item of differs names a row of docs/support.md a case crosses, which names the case, and the language it excuses: what that language's platform does otherwise before the transport reads the request. A harness plays every case but those a differs excuses its language from."
   ],
-  "specVersion": "0.24.0",
+  "specVersion": "0.25.0",
   "wallClock": "2026-01-01T00:00:00Z",
   "defaults": {
     "maximumConnections": 10000,

@@ -2,7 +2,7 @@
 
 These recipes pick up where [the getting-started project](getting-started.md) ends: who may call, how a
 resolver signs someone in, whom to notify, what happens when a connection drops, how to test a resolver, how
-to watch the server, and how to see a page's calls. They use Bead 0.21.0. Most build on the project's
+to watch the server, and how to see a page's calls. They use Bead 0.22.0. Most build on the project's
 `StationService` and its C# server over WebSocket. The recipes on sessions and roles use an
 [office's service](#the-offices-service), and the one on tests uses [`examples/hello`](../../examples/hello).
 
@@ -122,13 +122,17 @@ opens no session here.
 
 A token cache must honor `refresh`. With MSAL, use `forceRefresh: true`. With Auth0, use
 `cacheMode: 'off'`. While the provider keeps giving a token, calls ask for a fresh one at most
-once a minute. A provider that returns none leaves that connection anonymous. An ask that
-fails can be repeated at the next call.
+once a minute. An ask that fails can be repeated at the next call.
+
+When a provider returns none, a connection that has not authenticated yet stays anonymous. One that
+has already authenticated closes, and the call that asked fails. In TypeScript, it fails with
+`accessToken gives no token any more: its connection was let go`. Wait for the transport's `close`
+event before you call `reconnect`, which is refused while the connection closes.
 
 The session ends at the `exp` the verifier gives. A verifier that accepts a clock-skew allowance
 and wants the session to include it gives a later `exp`. An introspection response can omit
-`iss`, `sub` and `exp`. Supply the missing values before handing its claims to Bead. That end
-also bounds how long an authenticated connection can go without seeing revocation.
+`iss`, `sub` and `exp`. Supply the missing values before handing its claims to Bead. A token revoked
+before its `exp` goes unnoticed until the session ends, so a sooner `exp` shortens that time.
 
 Call `reconnect` when a person signs in or out. The next request authenticates the new
 connection. Reconnecting ends calls and subscriptions on the earlier connection. To sign a
@@ -159,7 +163,7 @@ A client outside a browser can also write an `Authorization` header on its WebSo
 `ELSEWHERE` stands for a credential the transport carries like that, beside the envelope.
 
 **The server verifies.** `ServerOptions.Credentials` holds the keys and the audience list. This
-compiles against the 0.21.0 packages, beside the getting-started project's `MetricsRegistry`:
+compiles against the 0.22.0 packages, beside the getting-started project's `MetricsRegistry`:
 
 ```csharp
     public static ServerOptions Options(JsonElement jwk, MetricsRegistry metrics)
@@ -225,7 +229,7 @@ its wiring takes, `Options = HelloResolversOf.ServerOptions(dependencies)`:
 
 **A hook reads the call's session.** A hook is synchronous: it sees the request's connection and
 header, never its payload, and its call's session, `request.Session`. A `JWT`'s session data is
-its claims set, a `JsonElement`, so a hook admits on a claim. This one compiles against the 0.21.0
+its claims set, a `JsonElement`, so a hook admits on a claim. This one compiles against the 0.22.0
 packages too:
 
 ```csharp
@@ -285,7 +289,9 @@ What to know before shipping it:
 
 A connection has one session of its own, which the server opens and ends by its connection handle. A
 procedure admitted by `session` takes a call that runs in one, so a resolver that signs someone in
-opens the session, and one that signs them out ends it.
+opens the session, and one that signs them out ends it. A connection that authenticated with an
+[access token](#authenticate-with-your-identity-providers-token) already has its token's session, and
+opening or ending one by its handle fails there.
 
 ### The office's service
 
@@ -858,7 +864,8 @@ with.
 - **An `ELSEWHERE`'s session** holds what the verifier made of the credential presented last. Once that
   credential's own end has passed, the session has no data until a call brings its own.
 - **The connection's own session** holds what the application set, the account of
-  [Open or end a session from a resolver](#open-or-end-a-session-from-a-resolver).
+  [Open or end a session from a resolver](#open-or-end-a-session-from-a-resolver). On a connection that
+  authenticated with an access token, it holds the claims of the last token the server accepted.
 
 ### Withdraw a role before its token ends
 
@@ -883,8 +890,9 @@ Roles.Withdraw(jti);
 await server.Router.EndSession(new SessionIdentifier { Issuer = issuer, Sub = sub });
 ```
 
-A token that has a `sid` is identified by it, in place of its `sub`. The hook guards the procedures that
-name it, so give it to each procedure the role opens.
+An issuer and a `sub` end every session of that person. Where the tokens have a `sid`, give the issuer and
+the `sid` to end that one session. The hook guards the procedures that name it, so give it to each procedure
+the role opens.
 
 For an `ELSEWHERE`, in three:
 
@@ -1366,8 +1374,8 @@ itself, and the project hears them in its `main`. An ASP.NET Core application yo
 on itself and needs none of this.
 
 ASP.NET Core comes with the `FrancisDesjardins.Bead.Transport.WebSockets` package, which references
-its framework, so a `Microsoft.NET.Sdk` project needs no package for it; it writes its `using` lines
-itself: `Microsoft.AspNetCore.Builder`, `.Hosting`, `.Http`, `Microsoft.Extensions.Logging` for
+its framework, so a `Microsoft.NET.Sdk` project needs no package for it. Such a project writes its `using`
+lines itself: `Microsoft.AspNetCore.Builder`, `.Hosting` and `.Http`, `Microsoft.Extensions.Logging` for
 `ClearProviders`, and `Microsoft.Extensions.DependencyInjection` and `.Hosting` for the lifetime.
 
 `Exposition()` gives the text in Prometheus's text format 0.0.4 with its content type,
@@ -1490,10 +1498,10 @@ groups:
 
 - Bead's text has a path of its own, `/metrics` here. An application that has a `/metrics` already gives Bead's another
   path, `/metrics/bead`, and the job a second target for it. Both stay under one `job`, so one query counts Bead's
-  calls beside gRPC's, and the label `metrics_path` tells their two `up` apart. An application that knows nothing else
-  in the process writes `rpc_client_call_duration_seconds` or `rpc_server_call_duration_seconds` can append the text to
-  its own instead. When that turns out false, Prometheus still takes every series, and a strict reader such as
-  `promtool check metrics` refuses the text.
+  calls beside gRPC's, and the label `metrics_path` tells their two `up` apart.
+- If nothing else in the process writes `rpc_client_call_duration_seconds` or `rpc_server_call_duration_seconds`, an
+  application can append Bead's text to its own instead. If a library does write one of them, Prometheus still takes
+  every series, but a strict reader such as `promtool check metrics` refuses the text.
 - The handled counters are written from 0, so they hold a first failure, and a burst between two scrapes. A failure's
   histogram begins at its first count, and a `rate` over it misses what that scrape already held.
 - `BeadCallsFailing` wants a steady rate. A single burst leaves the five minutes it reads before its ten are over, and
@@ -1531,12 +1539,12 @@ groups:
   through a client is never in it.
 - A client's own ratio does not see a result its caller could not decode: the call failed for its caller, and counts
   `OK`. A client on an old contract is the usual cause, and the trace tells the failure.
-- A `sample_limit`, where one is set, is at least 419 for each procedure answered, 661 for each one made, 28
-  for each one that notifies, 27 for each notification registered, and 1,300. Past it, Prometheus drops the
-  whole scrape. It is the most a side writes, so it warns of nothing below that.
+- If you set a `sample_limit`, add up 419 for each procedure answered, 661 for each one made, 28 for each one
+  that notifies, 27 for each notification registered, and 1,300. That is the most a side writes. Past the limit,
+  Prometheus drops the whole scrape.
 - `maximumProcedures` bounds the procedures a side declares, and never what its callers do. On a side that takes
   `JWT` and is open to callers it does not know, one with no valid credential can bring each procedure from 4.5 KB of
-  text to about 19 KB. On Node the time to write it is the event loop's: 50 ms for 1,000 procedures.
+  text to about 19 KB. On Node, nothing else runs while that text is written.
 - What is under way:
   `bead_server_call_started_total - sum without (error_type, rpc_status_code) (bead_server_call_handled_total)`.
 - Where an application merges the two texts itself, it keeps one `# HELP` and one `# TYPE` line for each
@@ -1577,9 +1585,7 @@ application.MapGet("/metrics", async () =>
 });
 ```
 
-The snippet was built with warnings as errors on the C# prototype and run: 200, the right content type, and
-`promtool check metrics` exits 0 on the answer. The integration runs it again in the project the guides are written
-from.
+The text passes `promtool check metrics`.
 
 `await server.Health()` gives the verdict on the server's gauges, its `Status`
 `HealthStatus.Pass`, `Warn` or `Fail`, and `await server.Gauges()` the gauges themselves, which
@@ -1620,7 +1626,7 @@ The release attaches no extension. To run the panel of the same release as the p
 build it from Bead's sources at the release's tag:
 
 ```sh
-git clone --branch v0.21.0 https://github.com/francisdesjardins/bead bead-source
+git clone --branch v0.22.0 https://github.com/francisdesjardins/bead bead-source
 cd bead-source/implementations/typescript
 node .yarn/releases/yarn-4.18.1.cjs install --immutable
 node .yarn/releases/yarn-4.18.1.cjs devtools:build   # unpacked, into devtools/dist/
@@ -1628,7 +1634,7 @@ node .yarn/releases/yarn-4.18.1.cjs devtools:build   # unpacked, into devtools/d
 
 Yarn 4 is vendored under `.yarn/releases/`; where `yarn` is installed, `yarn install --immutable`
 and `yarn devtools:build` are the same. The extension's manifest names the package's version,
-0.21.0. Then, in Chrome, open `chrome://extensions`, turn on developer mode, choose
+0.22.0. Then, in Chrome, open `chrome://extensions`, turn on developer mode, choose
 **Load unpacked**, and pick `devtools/dist/`.
 
 The panel shows what came after it opened, and the getting-started page makes its calls as it
@@ -1650,6 +1656,8 @@ What to know:
 
 - A client built in a page announces itself to the panel unless its options say
   `devtools: false`; a client that announces builds nothing for the panel until one opens.
+- Update DevTools to 0.22 before you upgrade the page it inspects. An older panel misreads the page's
+  metrics.
 - A page opened before the extension was installed shows nothing until it reloads, which the
   panel offers. A page whose hook is older than the panel shows a notice to reload the extension.
 - The panel reads a TypeScript client in the page; the C# server shows through the calls that
