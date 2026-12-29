@@ -529,6 +529,7 @@ const CASES = [
     'docs/guides/contracts/office/proto/office/v1/office.proto',
     ['commits', 'typescript', 'dotnet', 'rust', 'examples'],
   ],
+  ['tools/__tests__/guide-contracts.test.mjs', ['commits']],
   ['examples/hello/beadc.yaml', ['examples', 'builder']],
   ['tools/hello-pairs.mjs', ['commits', 'examples']],
   ['tools/hello-transcript.txt', ['commits', 'examples']],

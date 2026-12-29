@@ -291,7 +291,8 @@ opens the session, and one that signs them out ends it.
 
 The recipes on sessions and roles use this service. `signIn` takes any call, `signOut` a call in a
 session, and `orderChanged` a call in a session that a hook named `admins` admits: `session` comes first,
-so a caller who has not signed in is told to. Here it is without its messages and its command:
+so a caller who has not signed in is told to. Here is the service.
+[The whole `.proto`](contracts/office/proto/office/v1/office.proto) has its messages too.
 
 ```proto
 service OfficeService {
