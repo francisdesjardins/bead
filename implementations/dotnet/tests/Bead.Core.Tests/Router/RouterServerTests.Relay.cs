@@ -757,6 +757,44 @@ public sealed partial class RouterServerTests
         Assert.Empty(time.Armed.Skip(armed));
     }
 
+    // docs/support.md, Differences: leg A ended by its CANCEL or its close, the dispose made ahead of
+    // that turn, sets leg B's token aside
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Leaves_leg_B_on_a_connection_of_its_own_uncancelled_as_leg_A_ends_right_ahead_of_its_router_s_dispose(bool isClosed)
+    {
+        using var gate = new ManualResetEventSlim();
+
+        Start(new RouterServerOptions { Relay = Admitting });
+        _transport.Open(First);
+        _transport.Open(Second);
+        Router.RegisterDestination(new ConnectionTarget(Second), new DestinationOptions { DestinationId = 7 });
+        Deliver(First, To(7, RequestOf(1, payload: "hi")));
+        await Settle();
+        Assert.Equal(["second request 2 hi"], SentSince());
+        _scheduler.Post(() =>
+        {
+            gate.Wait(Patience, Cancelled);
+        });
+
+        if (isClosed)
+        {
+            _transport.Closed(First);
+        }
+        else
+        {
+            Deliver(First, CancelOf(1));
+        }
+
+        Router.Dispose();
+        gate.Set();
+        await Settle();
+        _time.Advance(TimeSpan.FromSeconds(5));
+        await Settle();
+        Assert.Empty(SentSince());
+    }
+
     [Fact]
     public async Task Holds_a_transfer_to_the_target_s_limit_at_its_opening_and_relays_one_to_the_destination_it_opened_on()
     {

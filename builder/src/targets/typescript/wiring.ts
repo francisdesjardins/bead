@@ -155,11 +155,13 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
   ): Printable => {
     return f.import(symbol, options.serviceModuleOf(service), details.typeOnly === true);
   };
-  const names = wired
+  const named = wired
     .map(({ service }) => {
       return service.serviceName;
     })
     .join(', ');
+  // a server of no procedure offers no service
+  const names = named === '' ? 'no service' : named;
   // ! the session's data, a type parameter only where a service's function of the server reads it:
   // an unused one fails a consumer's `noUnusedParameters`
   const offering = wired.some(({ server }) => {

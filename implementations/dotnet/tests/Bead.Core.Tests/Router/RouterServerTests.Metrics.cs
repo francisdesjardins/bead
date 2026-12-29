@@ -297,10 +297,18 @@ public sealed partial class RouterServerTests
             // its request gone, once the router's loop is behind it
             await router.Gauges().WaitAsync(Patience, Cancelled);
 
+            // held, so both come before the dispose's own turn
+            using var gate = new ManualResetEventSlim();
+            router.Post(() =>
+            {
+                gate.Wait(Patience, Cancelled);
+            });
+
             if (isSignalFirst)
             {
                 await ending.CancelAsync();
                 router.Dispose();
+                gate.Set();
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 {
                     return waiting.WaitAsync(Patience, Cancelled);
@@ -310,6 +318,7 @@ public sealed partial class RouterServerTests
             {
                 router.Dispose();
                 await ending.CancelAsync();
+                gate.Set();
                 Assert.Equal("the router was disposed before the answer", (await Assert.ThrowsAsync<DisconnectException>(() =>
                 {
                     return waiting.WaitAsync(Patience, Cancelled);
@@ -324,6 +333,12 @@ public sealed partial class RouterServerTests
                     $"rpc_client_call_duration_seconds_count{{error_type=\"{status}\",rpc_status_code=\"{status}\"}} 1",
                 ],
                 CountedOf((registry, "echo")));
+
+            // its peer told, as of any call cancelled (spec 10.1)
+            Assert.Equal(isSignalFirst ? [EnvelopeKind.Request, EnvelopeKind.Cancel] : [EnvelopeKind.Request], transport.Sent.Select((sent) =>
+            {
+                return sent.Envelope.Kind;
+            }));
         }
     }
 

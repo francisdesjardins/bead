@@ -5325,6 +5325,19 @@
       "line": "no violation written, 4 left out"
     },
     {
+      "name": "a closing line alone with a zero count gives no violation and records zero",
+      "clauses": [
+        "18.7",
+        "7.8"
+      ],
+      "detail": "{\"more\":0}",
+      "read": {
+        "violations": [],
+        "more": 0
+      },
+      "line": "no violation written"
+    },
+    {
       "name": "a closing line of stopped alone gives no violation",
       "clauses": [
         "18.7",

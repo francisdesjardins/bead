@@ -8,7 +8,7 @@ use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 use core::time::Duration;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
@@ -1898,7 +1898,11 @@ pub(crate) fn on_connection(state: &mut ServerState, handle: &ConnectionHandle) 
     crate::router::relay::opened(&state.relay, handle);
 }
 
-pub(crate) fn on_close(state: &mut ServerState, handle: &ConnectionHandle) {
+pub(crate) fn on_close(
+    state: &mut ServerState,
+    (handle, ended): (&ConnectionHandle, BTreeSet<u64>),
+) {
+    state.core.ended_first = ended;
     // what it handed before its close was taken in the turns before this one: nothing of it is
     // left to resume
     state.intake.forget(handle);
@@ -1919,6 +1923,7 @@ pub(crate) fn on_close(state: &mut ServerState, handle: &ConnectionHandle) {
 /// Disposes of the router: what each connection held is dropped, and every call ends; its state
 /// marked disposed first, so nothing of it goes out (decision 0045).
 pub(crate) fn dispose(state: &mut ServerState) {
+    crate::router::requester::end_cancelled(state);
     state.core.mark_disposed();
 
     let followed: Vec<ConnectionHandle> = state.connections.keys().cloned().collect();
@@ -2176,11 +2181,14 @@ impl ServerListener for Bridge {
         }
 
         let is_routed = !self.disposal.is_set();
+
+        let ended = self.disposal.ended_on(connection_handle);
+
         self.owner.offer(Box::new(move |state: &mut ServerState| {
             crate::server::on_close(state, &handle);
 
             if is_routed {
-                on_close(state, &handle);
+                on_close(state, (&handle, ended));
             }
         }));
     }
@@ -2660,7 +2668,8 @@ impl RouterServer {
             .options
             .signal
             .as_ref()
-            .map(|signal| self.shared.disposal.watch(signal));
+            .zip(request.options.connection_handle.as_ref())
+            .map(|call| self.shared.disposal.watch(call));
 
         request_on(&self.shared.owner.downgrade(), ((payload, request), signal))
     }

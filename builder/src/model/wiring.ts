@@ -32,7 +32,7 @@ export interface ILinkedBroker {
 
 /** What a wiring makes, each list in the order a start takes it. */
 export interface IWiringModel {
-  /** Every service the output holds, with each side the wiring makes of it. */
+  /** Each service the wiring makes a side of, with that side; none its gateway holds alone. */
   readonly services: readonly IServiceModel[];
   /** Whether it makes a server, over `serverTransports`. */
   readonly serving: boolean;
@@ -100,9 +100,14 @@ export const wiringModelOf = (cut: ICut, wiring: IWiringCut): IWiringModel => {
 
   return {
     ...plan,
-    services: cut.blueprint.services.map((service) => {
-      return serviceModelOf(service, sides);
-    }),
+    // * the services of its sides alone: the application makes the client of any other
+    services: cut.blueprint.services
+      .map((service) => {
+        return serviceModelOf(service, sides);
+      })
+      .filter(({ server, client }) => {
+        return server !== undefined || client !== undefined;
+      }),
     serving,
     calling,
     listening: plan.sockets.length > 0 || plan.gateway,

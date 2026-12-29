@@ -3,7 +3,8 @@
 // dependencies
 
 import type { IClock, TimeoutId } from '../runtime/clock';
-import { CancelError, DisconnectError, ProgrammerError, TimeoutError } from '../transport/errors';
+import { noop } from '../runtime/noop';
+import { DisconnectError, ProgrammerError, TimeoutError, toError } from '../transport/errors';
 import { authenticationOf, isAccessToken, timeLeftOf } from '../envelope/authenticate';
 
 // interfaces
@@ -26,8 +27,8 @@ export interface IAuthenticating {
    * `undefined` while its connection has to authenticate first.
    */
   presents(): 'none' | 'session' | undefined;
-  /** Waits for the authentication under way, or starts one, as long as the call may wait. */
-  ready(options: { signal?: AbortSignal | undefined; timeout: number }): Promise<void>;
+  /** The authentication under way, or the one it starts. */
+  ready(): Promise<void>;
   /** Its server refused, or ended, the session its calls present. */
   ended(): void;
   /** Its connection is gone, or replaced: the next starts from nothing. */
@@ -50,6 +51,8 @@ const until = <T>(promise: Promise<T>, signal: AbortSignal): Promise<T> => {
     };
 
     if (signal.aborted) {
+      // ! heard all the same: a rejection nobody hears ends Node's process
+      promise.catch(noop);
       end();
 
       return;
@@ -72,6 +75,7 @@ export const createAuthenticating = ({
   isUnsupported,
   lose,
   refusal,
+  reject,
   report,
   request,
 }: {
@@ -87,6 +91,8 @@ export const createAuthenticating = ({
   lose: () => void;
   /** A failure this client gives before anything goes. */
   refusal: (detail: string, cause: unknown) => Error;
+  /** Fails the calls that wait. */
+  reject: (reason: Error) => void;
   report: (reason: unknown) => void;
   request: (payload: Uint8Array, signal: AbortSignal) => Promise<Uint8Array>;
 }): IAuthenticating => {
@@ -157,14 +163,16 @@ export const createAuthenticating = ({
 
   // lets the connection go, told here: past it, its end is told by its transport alone
   const left = <T>(reason: T): T => {
+    reject(toError(reason));
     report(reason);
     lose();
 
     return reason;
   };
 
-  const once = async (refresh: boolean, signal: AbortSignal): Promise<void> => {
+  const once = async (refresh: boolean, bound: AbortSignal): Promise<void> => {
     const { signal: gone } = connection;
+    const signal = AbortSignal.any([gone, bound]);
     let token: string;
 
     try {
@@ -207,8 +215,12 @@ export const createAuthenticating = ({
     const askedAt = clock.performance.now();
     let answer: Uint8Array;
 
+    // its connection may have gone since the token came
+    signal.throwIfAborted();
+
     try {
-      answer = await until(request(authenticationOf(token), signal), signal);
+      // ! its bound alone: its connection's end closes the call, as any other's, and cancels nothing
+      answer = await until(request(authenticationOf(token), bound), signal);
     } catch (reason) {
       if (isUnsupported(reason)) {
         unsupported = refusal('its server takes no access token', reason);
@@ -267,7 +279,7 @@ export const createAuthenticating = ({
       bound.abort(new TimeoutError(ASK_TIMEOUT, 'the authentication timed out'));
     }, ASK_TIMEOUT);
 
-    const run = once(refresh, AbortSignal.any([gone, bound.signal]))
+    const run = once(refresh, bound.signal)
       .catch((reason: unknown) => {
         if (!gone.aborted) {
           report(reason);
@@ -309,7 +321,11 @@ export const createAuthenticating = ({
       running = undefined;
       clock.clearTimeout(timer);
       timer = undefined;
-      gone.abort(new DisconnectError(reason));
+      const disconnection = new DisconnectError(reason);
+
+      // ! the calls that wait fail in this turn: a signal that ends behind it is heard at once
+      reject(disconnection);
+      gone.abort(disconnection);
     },
     ended: () => {
       endsAt = -Infinity;
@@ -321,36 +337,8 @@ export const createAuthenticating = ({
 
       return isHeld() ? 'session' : undefined;
     },
-    ready: async ({ signal, timeout }) => {
-      const bound = new AbortController();
-      const timing =
-        timeout > 0 && timeout !== Infinity
-          ? clock.setTimeout(() => {
-              bound.abort(
-                new TimeoutError(timeout, `no answer came in ${String(timeout)} milliseconds`)
-              );
-            }, timeout)
-          : undefined;
-      const cancelled = new AbortController();
-      const cancel = (): void => {
-        cancelled.abort(new CancelError('the call was cancelled', { cause: signal?.reason }));
-      };
-
-      if (signal?.aborted === true) {
-        cancel();
-      }
-
-      signal?.addEventListener('abort', cancel, { once: true });
-
-      try {
-        await until(
-          running ?? start(unsupported === undefined && refreshes()),
-          AbortSignal.any([bound.signal, cancelled.signal])
-        );
-      } finally {
-        clock.clearTimeout(timing);
-        signal?.removeEventListener('abort', cancel);
-      }
+    ready: () => {
+      return running ?? start(unsupported === undefined && refreshes());
     },
   };
 };

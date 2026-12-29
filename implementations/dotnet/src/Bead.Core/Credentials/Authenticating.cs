@@ -26,8 +26,8 @@ internal sealed class Authenticating(Func<AccessTokenAsk, ValueTask<string?>> ac
 
         public required Action<Exception> Report { get; init; }
 
-        // lets its connection go as one lost
-        public required Action Lose { get; init; }
+        // lets its connection go as one lost, the calls that wait failed with why
+        public required Action<Exception> Lose { get; init; }
 
         public required Func<string, Exception, Exception> Refusal { get; init; }
 
@@ -96,10 +96,10 @@ internal sealed class Authenticating(Func<AccessTokenAsk, ValueTask<string?>> ac
         _ = gone.Gone.CancelAsync();
     }
 
-    /// <summary>Waits for the authentication under way, or starts one, as long as the call may wait.</summary>
-    internal Task Ready(TimeSpan timeout, CancellationToken cancellationToken)
+    /// <summary>The authentication under way, or the one it starts.</summary>
+    internal Task Ready()
     {
-        return (_connection.Running ?? Start(_connection, _connection.Unsupported is null && Refreshes(_connection))).WaitAsync(timeout, host.Clock, cancellationToken);
+        return _connection.Running ?? Start(_connection, _connection.Unsupported is null && Refreshes(_connection));
     }
 
     // ! once a minute at most, or each call would have the issuer give a token its server refuses again
@@ -295,9 +295,7 @@ internal sealed class Authenticating(Func<AccessTokenAsk, ValueTask<string?>> ac
     private T Left<T>(T reason)
         where T : Exception
     {
-        // told here: past it, the connection's end is told by its transport alone
-        host.Report(reason);
-        host.Lose();
+        host.Lose(reason);
 
         return reason;
     }

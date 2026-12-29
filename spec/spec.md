@@ -467,10 +467,11 @@ event throws is dropped (section 15.1).
 9.1. A call is a request and its answer, under one call id on one connection. Either side opens
 calls: a client its requests, a server its commands to a client. A call its application makes before
 it disposes of the side goes. One made after fails before it goes, and its failure says it was never
-sent. A call cancelled before it goes is not sent; one cancelled once its side is disposed of fails
-as the dispose fails it. A requester draws its call ids in its own parity (section 3.5), from the
-first again once past the last, and skips those it waits on, those it reserved (section 10) and
-those it holds otherwise, a subscription's. A requester with no call id free in its parity fails its
+sent. A call cancelled before it goes is not sent. What comes first ends a call, gone or not: its
+caller's cancel, its connection's close (section 9.10) or its side's dispose. So one cancelled once
+its side is disposed of fails as the dispose fails it. A requester draws its call ids in its own
+parity (section 3.5), from the first again once past the last, and skips those it waits on, those it
+reserved (section 10) and those it holds otherwise, a subscription's. A requester with no call id free in its parity fails its
 call before it goes, with `CAPACITY_EXCEEDED`. So does a requester whose calls waiting on the
 connection number `maximumAnsweringCalls` (section 12.2), drawing no call id, as an HTTP/2 endpoint
 never passes the streams its peer lets it open
@@ -3985,7 +3986,8 @@ writes one as its encoding says. A relay reads none (section 14.2).
    refuses it for, and its resolver never sees it (section 9.5); a payload that reads is judged by
    its procedure's rules, as section 18 says;
 2. a result's payload fails its call at the requester with `PAYLOAD_UNDECODABLE`;
-3. a notification's payload is reported as `PAYLOAD_UNDECODABLE`, and no callback hears it;
+3. a notification's payload is reported as `PAYLOAD_UNDECODABLE`, and no callback it was read for
+   hears it;
 4. a request's value fails its call before anything goes out, and no call is made;
 5. an answer's value fails as a resolver that fails: the request is answered with
    `PROCEDURE_FAILED`, and the failure reported (section 9.5);

@@ -110,32 +110,32 @@ impl InteropProcedures {
 
     fn made() -> Result<Self, ::bead::ProgrammerError> {
         Ok(Self {
-            echo: Self::echo()?,
-            fail: Self::fail()?,
-            slow: Self::slow()?,
-            cancellations: Self::cancellations()?,
-            denied: Self::denied()?,
-            broken: Self::broken()?,
-            bytes: Self::bytes()?,
-            ask: Self::ask()?,
-            clock: Self::clock()?,
-            ticks: Self::ticks()?,
-            tick: Self::tick()?,
-            login: Self::login()?,
-            logout: Self::logout()?,
-            whoami: Self::whoami()?,
-            register: Self::register()?,
-            unregister: Self::unregister()?,
-            end_session: Self::end_session()?,
-            end_sessions_of: Self::end_sessions_of()?,
-            checked: Self::checked()?,
-            guarded: Self::guarded()?,
-            barred: Self::barred()?,
+            echo: Self::describe_echo()?,
+            fail: Self::describe_fail()?,
+            slow: Self::describe_slow()?,
+            cancellations: Self::describe_cancellations()?,
+            denied: Self::describe_denied()?,
+            broken: Self::describe_broken()?,
+            bytes: Self::describe_bytes()?,
+            ask: Self::describe_ask()?,
+            clock: Self::describe_clock()?,
+            ticks: Self::describe_ticks()?,
+            tick: Self::describe_tick()?,
+            login: Self::describe_login()?,
+            logout: Self::describe_logout()?,
+            whoami: Self::describe_whoami()?,
+            register: Self::describe_register()?,
+            unregister: Self::describe_unregister()?,
+            end_session: Self::describe_end_session()?,
+            end_sessions_of: Self::describe_end_sessions_of()?,
+            checked: Self::describe_checked()?,
+            guarded: Self::describe_guarded()?,
+            barred: Self::describe_barred()?,
         })
     }
 
     // the descriptor of `echo`
-    fn echo() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_echo() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -155,7 +155,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `fail`
-    fn fail() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_fail() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -175,7 +175,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `slow`
-    fn slow() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_slow() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -195,7 +195,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `cancellations`
-    fn cancellations() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_cancellations() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -215,7 +215,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `denied`
-    fn denied() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_denied() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -235,7 +235,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `broken`
-    fn broken() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_broken() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -255,7 +255,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `bytes`
-    fn bytes() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_bytes() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -275,7 +275,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `ask`
-    fn ask() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_ask() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -295,7 +295,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `clock`
-    fn clock() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_clock() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::command_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -315,7 +315,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `ticks`
-    fn ticks() -> Result<::bead::NotifyingDescriptor<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_ticks() -> Result<::bead::NotifyingDescriptor<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::notifying_of(
             ::bead::DescriptorInit {
                 procedure: ::bead::Procedure {
@@ -338,7 +338,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `tick`
-    fn tick() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_tick() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -358,7 +358,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `login`
-    fn login() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_login() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -378,7 +378,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `logout`
-    fn logout() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_logout() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -398,7 +398,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `whoami`
-    fn whoami() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_whoami() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -418,7 +418,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `register`
-    fn register() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_register() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -438,7 +438,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `unregister`
-    fn unregister() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_unregister() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -458,7 +458,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `endSession`
-    fn end_session() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_end_session() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -478,7 +478,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `endSessionsOf`
-    fn end_sessions_of() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_end_sessions_of() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -498,7 +498,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `checked`
-    fn checked() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_checked() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -518,7 +518,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `guarded`
-    fn guarded() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_guarded() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -538,7 +538,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `barred`
-    fn barred() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_barred() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
