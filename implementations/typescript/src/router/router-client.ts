@@ -199,10 +199,6 @@ const isSameCredential = (first: DefaultCredential, second: DefaultCredential): 
     : second.scheme === CredentialScheme.ELSEWHERE && first.carried === second.carried;
 };
 
-const isTimeoutOf = (timeout: number): boolean => {
-  return timeout > 0 && timeout !== Infinity;
-};
-
 const OPAQUE = Object.freeze({ scheme: CredentialScheme.OPAQUE });
 const INSECURE =
   'its transport leaves the machine in the clear, which a bearer credential never crosses';
@@ -786,21 +782,14 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
       refusal: judged ?? refusal,
       series: counted,
       waits: isWaiting
-        ? async (timeout: number) => {
-            const from = timing.performance.now();
-
-            await authenticating.ready(timeout);
+        ? async () => {
+            await authenticating.ready();
             opaque = sessionToken;
 
-            return {
-              credential: presentedCredentialOf(authenticatedOf(), {
-                failures: CLIENT_FAILURES,
-                token: sessionToken,
-              }).credential,
-              timeout: isTimeoutOf(timeout)
-                ? Math.max(1, Math.ceil(timeout - (timing.performance.now() - from)))
-                : timeout,
-            };
+            return presentedCredentialOf(authenticatedOf(), {
+              failures: CLIENT_FAILURES,
+              token: sessionToken,
+            }).credential;
           }
         : undefined,
     };

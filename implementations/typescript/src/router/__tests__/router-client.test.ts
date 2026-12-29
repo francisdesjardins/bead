@@ -4083,14 +4083,17 @@ test.describe('createRouterClient', () => {
 
     // spec 9.1, 13.14; debugging 9.6: a call that waits has started, its request not gone
     test('a call that waits for authentication fails as disposed when its signal or its timeout ends after the dispose, and as cancelled when its signal ended before', async () => {
-      for (const [steps, isDisposed] of [
-        ['dispose abort', true],
-        ['dispose timeout', true],
-        ['abort dispose', false],
+      for (const [steps, status] of [
+        ['dispose abort', 'closed'],
+        ['dispose timeout', 'closed'],
+        ['abort dispose', 'cancelled'],
+        // ! ended in the very turn its timer fires, as a clock its application steps has it
+        ['timeout dispose', 'timeout'],
+        ['timeout abort close', 'timeout'],
       ] as const) {
         const metricsRegistry = createMetricsRegistry();
         const clock = createTestClock();
-        const { sent, transport } = createScriptedTransport({ clock });
+        const { emitter, sent, transport } = createScriptedTransport({ clock });
         const router = createRouterClient(transport, {
           // one that never settles
           accessToken: () => {
@@ -4110,22 +4113,24 @@ test.describe('createRouterClient', () => {
         for (const step of steps.split(' ')) {
           if (step === 'abort') {
             controller.abort();
+          } else if (step === 'close') {
+            emitter.emit('close', false, false);
           } else if (step === 'dispose') {
             router[Symbol.dispose]();
           } else {
-            await clock.tickAsync(options.timeout);
+            clock.tick(options.timeout);
           }
         }
 
-        if (isDisposed) {
+        if (status === 'closed') {
           await expect(waiting, steps).rejects.toThrow(
             new DisconnectError('the router was disposed')
           );
         } else {
-          await expect(waiting, steps).rejects.toBeInstanceOf(CancelError);
+          await expect(waiting, steps).rejects.toBeInstanceOf(
+            status === 'timeout' ? TimeoutError : CancelError
+          );
         }
-
-        const status = isDisposed ? 'closed' : 'cancelled';
 
         expect(countedOf(metricsRegistry), steps).toContain(
           made(`handled_total{error_type="${status}",rpc_status_code="${status}"} 1`)
@@ -4135,12 +4140,66 @@ test.describe('createRouterClient', () => {
       }
     });
 
+    // debugging 9.6: one that waits for authentication and one that went
+    test('a call whose signal and timeout end with no turn between ends by the first of them', async () => {
+      // the ten seconds of the authentication it waits for
+      const bound = 10_000;
+
+      for (const [steps, status, waited] of [
+        ['abort timeout', 'cancelled', [false, true]],
+        ['timeout abort', 'timeout', [false, true]],
+        ['abort bound', 'cancelled', [true]],
+      ] as const) {
+        const timeout = steps === 'abort bound' ? 6 * bound : options.timeout;
+
+        for (const waits of waited) {
+          const metricsRegistry = createMetricsRegistry();
+          const clock = createTestClock();
+          using router = createRouterClient(createScriptedTransport({ clock }).transport, {
+            accessToken: waits
+              ? () => {
+                  // one that never settles
+                  return Promise.withResolvers<string>().promise;
+                }
+              : undefined,
+            clock,
+            metricsRegistry,
+          });
+          const controller = new AbortController();
+          const waiting = router.request(new Uint8Array(0), {
+            options: { signal: controller.signal, timeout },
+            procedure: service,
+            series: router.declareRequester(service),
+          });
+          waiting.catch(noop);
+
+          for (const step of steps.split(' ')) {
+            if (step === 'abort') {
+              controller.abort();
+            } else {
+              clock.tick(step === 'bound' ? bound : timeout);
+            }
+          }
+
+          await expect(waiting, steps).rejects.toBeInstanceOf(
+            status === 'timeout' ? TimeoutError : CancelError
+          );
+          expect(countedOf(metricsRegistry), steps).toContain(
+            made(`handled_total{error_type="${status}",rpc_status_code="${status}"} 1`)
+          );
+        }
+      }
+    });
+
     // spec 9.1; debugging 9.7: what comes first ends the call, though the close lets go of it in a
     // later turn; one that waits for authentication and one that went
     test('a call whose signal ends after its connection closed fails as closed, and one whose signal ended before as cancelled', async () => {
       for (const [steps, isClosed] of [
         ['close abort', true],
         ['close abort dispose', true],
+        // told twice, as an application that reconnects from its close has it
+        ['close abort replace', true],
+        ['close abort replace dispose', true],
         ['abort close', false],
         ['abort close dispose', false],
         // its signal's own listener, heard ahead of the call's
@@ -4186,6 +4245,8 @@ test.describe('createRouterClient', () => {
                   controller.abort();
                 } else if (step === 'close') {
                   emitter.emit('close', false, false);
+                } else if (step === 'replace') {
+                  emitter.emit('reconnect');
                 } else if (step === 'dispose') {
                   router[Symbol.dispose]();
                 }
@@ -4220,6 +4281,37 @@ test.describe('createRouterClient', () => {
             ).toHaveLength(waits ? 0 : 1);
           }
         }
+      }
+    });
+
+    // spec 9.1, 9.10: made behind a close, it goes on the next connection, which its signal's own
+    // listener closes
+    test('a call that an earlier close did not end fails as cancelled when its signal ends ahead of the next one', async () => {
+      for (const waits of [false, true]) {
+        const { emitter, transport } = createScriptedTransport();
+        using router = createRouterClient(transport, {
+          accessToken: waits
+            ? () => {
+                // one that never settles
+                return Promise.withResolvers<string>().promise;
+              }
+            : undefined,
+        });
+        const controller = new AbortController();
+
+        controller.signal.addEventListener('abort', () => {
+          emitter.emit('close', false, false);
+        });
+        emitter.emit('close', false, false);
+
+        const waiting = router.request(new Uint8Array(0), {
+          options: { ...options, signal: controller.signal },
+          procedure: service,
+        });
+        waiting.catch(noop);
+
+        controller.abort();
+        await expect(waiting, `waits ${waits}`).rejects.toBeInstanceOf(CancelError);
       }
     });
 
@@ -4271,6 +4363,106 @@ test.describe('createRouterClient', () => {
       expect(countedOf(metricsRegistry)).toContain(
         made('handled_total{error_type="cancelled",rpc_status_code="cancelled"} 1')
       );
+    });
+
+    // spec 9.1, 13.14: its function gives no token any more, or its server refuses the one it gives as
+    // another's, so its client lets its connection go
+    test('a call whose signal had ended as its client lets its connection go fails as cancelled, and one whose signal ends as that is told as closed', async () => {
+      for (const [call, message] of [
+        // its signal ended ahead of the turn that lets go
+        ['waits', undefined],
+        ['waits, refused', undefined],
+        // its signal ended by a listener of the error that says why: one that waits, and one that went
+        ['waits, told', 'accessToken gives no token any more: its connection was let go'],
+        ['went, told', 'the connection closed before the answer'],
+      ] as const) {
+        const isWaiting = call.startsWith('waits');
+        const isRefused = call.endsWith('refused');
+        const given = Promise.withResolvers<string>();
+        const askedAgain = Promise.withResolvers<void>();
+        const gone = Array.from({ length: 4 }, () => {
+          return Promise.withResolvers<void>();
+        });
+        let asks = 0;
+        const { deliver, transport } = createScriptedTransport({ clock: createTestClock() });
+        using router = createRouterClient(transport, {
+          accessToken: () => {
+            asks += 1;
+
+            if (asks === 1) {
+              return 'e30.e30.e30';
+            }
+
+            askedAgain.resolve();
+
+            return isRefused ? 'e31.e31.e31' : given.promise;
+          },
+        });
+        const controller = new AbortController();
+        const make = (credential: RequestCredential | undefined, isEnded: boolean) => {
+          const call = router.request(new Uint8Array(0), {
+            options: { ...options, credential, signal: isEnded ? controller.signal : undefined },
+            procedure: service,
+          });
+
+          call.catch(noop);
+
+          return call;
+        };
+
+        router.on('debug', ({ direction, header }) => {
+          if (direction === 'tx' && header.kind === EnvelopeKind.REQUEST) {
+            gone[(header.callId - 1) / 2]?.resolve();
+          }
+        });
+
+        // a session held, then ended by its server: the next call waits for another authentication
+        const first = make(undefined, false);
+
+        await gone[0]?.promise;
+        deliver({
+          header: { callId: 1, credential: OPAQUE, kind: EnvelopeKind.RESULT },
+          kind: EnvelopeKind.RESULT,
+          payload: Uint8Array.of(0, 9, 39, 192),
+        });
+        await gone[1]?.promise;
+        deliver(sessionRequiredOf(3));
+        await expect(first).rejects.toBeInstanceOf(FailureError);
+
+        const went = make({ scheme: CredentialScheme.NONE }, !isWaiting);
+        const waits = make(undefined, isWaiting);
+
+        await askedAgain.promise;
+
+        if (call.endsWith('told')) {
+          router.on('error', () => {
+            controller.abort();
+          });
+        }
+
+        // the authentication it answers is behind two calls and the one before it
+        if (isRefused) {
+          await gone[3]?.promise;
+          deliver({
+            failure: SERVER_FAILURES.accessDenied,
+            header: { callId: 7, kind: EnvelopeKind.FAILURE },
+            kind: EnvelopeKind.FAILURE,
+          });
+        } else {
+          given.resolve('');
+        }
+
+        if (!call.endsWith('told')) {
+          controller.abort();
+        }
+
+        const ended = expect(isWaiting ? waits : went, call).rejects;
+
+        await (message === undefined
+          ? ended.toBeInstanceOf(CancelError)
+          : ended.toThrow(new DisconnectError(message)));
+        await expect(isWaiting ? went : waits).rejects.toBeInstanceOf(DisconnectError);
+      }
     });
 
     // debugging 9.6: it was not its caller that cancelled it

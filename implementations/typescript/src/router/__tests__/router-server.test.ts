@@ -5842,6 +5842,48 @@ test.describe('createRouterServer, relaying', () => {
     ]);
   });
 
+  // spec 10.1, 14.4: leg A ended by its CANCEL or its close, the dispose made in the same turn
+  test("cancels leg B on a connection of its own as leg A ends right ahead of its router's dispose", async () => {
+    for (const isClosed of [false, true]) {
+      const { close, deliver, open, sent, transport } = createScriptedTransport();
+      const router = createRouterServer(transport, {
+        relay: {
+          beforeRoute: () => {
+            return true;
+          },
+        },
+      });
+
+      open(first);
+      open(second);
+      router.registerDestination({ connectionHandle: second }, { destinationId: 7 });
+      deliver(first, requestOf(1, { destinationId: 7 }));
+      await expect
+        .poll(() => {
+          return sent.length;
+        })
+        .toBe(1);
+
+      if (isClosed) {
+        close(first);
+      } else {
+        deliver(first, cancelOf(1));
+      }
+
+      router[Symbol.dispose]();
+      await expect
+        .poll(() => {
+          return sent.map(({ connectionHandle, envelope }) => {
+            return [connectionHandle, envelope?.kind, envelope?.header.callId];
+          });
+        })
+        .toEqual([
+          [second, EnvelopeKind.REQUEST, 2],
+          [second, EnvelopeKind.CANCEL, 2],
+        ]);
+    }
+  });
+
   test("hands beforeRoute a JWT unresolved, refusing a scheme to come CREDENTIAL_UNSUPPORTED and an ELSEWHERE that carried nothing SESSION_REQUIRED before it; OPAQUE resolves to leg A's connection's session, which beforeRoute reads", async () => {
     const admitted: unknown[] = [];
     using relayed = createRelayed({

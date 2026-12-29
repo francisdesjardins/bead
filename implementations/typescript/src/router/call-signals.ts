@@ -27,31 +27,29 @@ export interface ICallSignals {
   heed(signal: AbortSignal, options: { connectionHandle: string; ended: () => void }): () => void;
 }
 
+/** What hears the signal of each call under way on one connection, and what lets go of it. */
+type HeededCalls = Map<() => void, { release: () => void; signal: AbortSignal }>;
+
 // definition
 
 /** No call is made. */
 export const createCallSignals = (): ICallSignals => {
   // the calls whose turn has not come, and whether the dispose came before their signal's end
   const waiting = new Set<{ isOutlived: boolean; readonly signal: AbortSignal }>();
-  // what hears the signal of each call under way
-  const heeded = new Map<
-    () => void,
-    { connectionHandle: string; release: () => void; signal: AbortSignal }
-  >();
+  // what hears the signal of each call under way, by connection, so a close reads its own calls alone
+  const heeded = new Map<string, HeededCalls>();
   let isDisposed = false;
 
   const closed = (only?: string): void => {
-    for (const [onAbort, { connectionHandle, release, signal }] of heeded) {
-      if (only !== undefined && connectionHandle !== only) {
-        continue;
-      }
-
-      // ! aborted already, its listener still to run: another of its listeners made this close, or
-      // this dispose
-      if (signal.aborted) {
-        onAbort();
-      } else {
-        release();
+    for (const calls of only === undefined ? heeded.values() : [heeded.get(only)]) {
+      for (const [onAbort, { release, signal }] of calls ?? []) {
+        // ! aborted already, its listener still to run: another of its listeners made this close, or
+        // this dispose
+        if (signal.aborted) {
+          onAbort();
+        } else {
+          release();
+        }
       }
     }
   };
@@ -91,8 +89,12 @@ export const createCallSignals = (): ICallSignals => {
         return noop;
       }
 
+      const calls: HeededCalls = heeded.get(connectionHandle) ?? new Map();
       const release = (): void => {
-        heeded.delete(onAbort);
+        if (calls.delete(onAbort) && calls.size === 0) {
+          heeded.delete(connectionHandle);
+        }
+
         signal.removeEventListener('abort', onAbort);
       };
       const onAbort = (): void => {
@@ -100,7 +102,8 @@ export const createCallSignals = (): ICallSignals => {
         ended();
       };
 
-      heeded.set(onAbort, { connectionHandle, release, signal });
+      calls.set(onAbort, { release, signal });
+      heeded.set(connectionHandle, calls);
       signal.addEventListener('abort', onAbort, { once: true });
 
       return release;

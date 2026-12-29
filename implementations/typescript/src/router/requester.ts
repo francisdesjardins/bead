@@ -697,6 +697,8 @@ export const createRouterRequester = <Handle extends string>(
     let isEnded = false;
     // lets go of its signal, once it is heeded
     let release: (() => void) | undefined;
+    // what bounds its wait for its connection to authenticate
+    let waitingTimer: TimeoutId | undefined;
     // ! made only for a call counted: one counted nothing allocates nothing for it
     const end =
       series === undefined
@@ -890,16 +892,35 @@ export const createRouterRequester = <Handle extends string>(
         return undefined;
       }
 
+      const from = clock.performance.now();
+
+      // * it ends in the timer's own turn, as one that went does: what comes behind finds it ended
+      waitingTimer = isTimeout(timeout)
+        ? clock.setTimeout(() => {
+            if (waitingCalls.delete(reject)) {
+              reject(
+                new TimeoutError(timeout, `no answer came in ${String(timeout)} milliseconds`)
+              );
+            }
+          }, timeout)
+        : undefined;
       waitingCalls.add(reject);
-      waits(timeout).then(
-        (going) => {
-          // ended meanwhile, by its signal, its connection or a dispose: it goes nowhere
+      waits().then(
+        (presented) => {
+          // ended meanwhile, by its timer, its signal, its connection or a dispose: it goes nowhere
           if (!waitingCalls.delete(reject)) {
             return;
           }
 
+          clock.clearTimeout(waitingTimer);
+
           try {
-            go(going);
+            go({
+              credential: presented,
+              timeout: isTimeout(timeout)
+                ? Math.max(1, Math.ceil(timeout - (clock.performance.now() - from)))
+                : timeout,
+            });
           } catch (reason) {
             reject(toError(reason));
           }
@@ -924,6 +945,7 @@ export const createRouterRequester = <Handle extends string>(
       })
       .finally(() => {
         release?.();
+        clock.clearTimeout(waitingTimer);
 
         // its own entry only: a response or a close took it out already, and another may hold it
         if (waiting !== undefined) {

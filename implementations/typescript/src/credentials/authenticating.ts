@@ -27,8 +27,8 @@ export interface IAuthenticating {
    * `undefined` while its connection has to authenticate first.
    */
   presents(): 'none' | 'session' | undefined;
-  /** Waits for the authentication under way, or starts one, for `timeout` milliseconds at most. */
-  ready(timeout: number): Promise<void>;
+  /** The authentication under way, or the one it starts. */
+  ready(): Promise<void>;
   /** Its server refused, or ended, the session its calls present. */
   ended(): void;
   /** Its connection is gone, or replaced: the next starts from nothing. */
@@ -337,22 +337,8 @@ export const createAuthenticating = ({
 
       return isHeld() ? 'session' : undefined;
     },
-    ready: async (timeout) => {
-      const bound = new AbortController();
-      const timing =
-        timeout > 0 && timeout !== Infinity
-          ? clock.setTimeout(() => {
-              bound.abort(
-                new TimeoutError(timeout, `no answer came in ${String(timeout)} milliseconds`)
-              );
-            }, timeout)
-          : undefined;
-
-      try {
-        await until(running ?? start(unsupported === undefined && refreshes()), bound.signal);
-      } finally {
-        clock.clearTimeout(timing);
-      }
+    ready: () => {
+      return running ?? start(unsupported === undefined && refreshes());
     },
   };
 };

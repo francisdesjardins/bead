@@ -735,11 +735,9 @@ export interface IRouterCore<Handle extends string> {
       transportCredential?: string | undefined;
       /**
        * Holds the call, started and in its place, until its connection authenticated (spec 13.14):
-       * given its timeout, it gives what the call presents then, and the time it has left.
+       * it gives what the call presents then.
        */
-      waits?:
-        | ((timeout: number) => Promise<{ credential: Credential | undefined; timeout: number }>)
-        | undefined;
+      waits?: (() => Promise<Credential | undefined>) | undefined;
     }
   ): Promise<IRouterResult>;
   /**
