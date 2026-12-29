@@ -27,7 +27,10 @@
 # A descriptor set, protobuf's own binary, as a test or a golden of beadc holds one.
 *.binpb binary
 
-# What beadc writes for a Rust output, held by `generate --check`: shown as generated, its diff
-# folded.
+# What beadc writes for a Rust output and for the guides' contracts, held by `generate --check`:
+# shown as generated, its diff folded.
+/docs/guides/contracts/*/csharp/** linguist-generated
+/docs/guides/contracts/*/rust/** linguist-generated
+/docs/guides/contracts/*/typescript/** linguist-generated
 /examples/hello/rust/src/generated/** linguist-generated
 /implementations/rust/crates/bead-interop/src/generated/** linguist-generated

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { FailureScope, ProtocolCode } from '../../../src/router/router-client';
+import { AUTHENTICATE, authenticationOf } from '../../../src/envelope/authenticate';
 import { CredentialScheme, EnvelopeKind } from '../../../src/envelope/constants';
 import { writeEnvelope } from '../../../src/envelope/envelope';
 import { readBody } from '../../wire';
@@ -100,5 +101,22 @@ test.describe('conversationOf', () => {
     // the head: JWT, scheme 2, and the token's length, 52 bytes
     expect(sent).toContain('00 02 00 34');
     expect(sent.endsWith('| 7B 22 61 22 3A 31 7D')).toBe(true);
+  });
+
+  test('zeroes the access token an authentication carries in its payload, its length kept', () => {
+    const { procedureId, serviceId } = AUTHENTICATE;
+    const request = writeEnvelope({
+      header: { callId: 1, kind: EnvelopeKind.REQUEST, procedureId, serviceId },
+      kind: EnvelopeKind.REQUEST,
+      payload: authenticationOf('a.token'),
+    });
+    const conversation = JSON.parse(
+      conversationOf({ request: readBody(request, 'envelope').envelopes, response: [] })
+    ) as { steps: { send: string }[] };
+    const zeroes = Array.from({ length: authenticationOf('a.token').length }, () => {
+      return '00';
+    }).join(' ');
+
+    expect(conversation.steps[0]?.send).toBe(`A1 10 00 03  00 00 00 01  00 00 00 01 | ${zeroes}`);
   });
 });

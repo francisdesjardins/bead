@@ -6,9 +6,10 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use super::{
-    Calling, Heard, adapter_of, broker, locked, participant_of, peer_of, publish_to, until,
+    Calling, Heard, PATIENCE, adapter_of, broker, locked, participant_of, peer_of, publish_to,
+    until,
 };
-use crate::broker::adapter::{BrokerError, SubscriptionRefusal};
+use crate::broker::adapter::{BrokerAdapter, BrokerError, BrokerPublished};
 use crate::broker::memory::{MemoryBroker, MemoryBrokerAdapter};
 use crate::broker::parcel::{Parcel, kinds, write_parcel};
 use crate::broker::participant::{BrokerParticipant, BrokerParticipantOptions, ParticipantState};
@@ -17,6 +18,7 @@ use crate::broker::transport_client::{
 };
 use crate::broker::transport_server::{BrokerTransportServer, BrokerTransportServerOptions};
 use crate::debug::participant::ParticipantDebugEvent;
+use crate::failures::errors::TransportError;
 use crate::router::types::{ConnectionHandle, RouterError};
 use crate::runtime::clock::SharedClock;
 use crate::runtime::duration::NEVER;
@@ -39,13 +41,7 @@ const RECONNECTION_DELAY: Duration = Duration::from_millis(500);
 const SOONEST: Duration = Duration::from_secs(1);
 
 fn refusal() -> BrokerError {
-    BrokerError::caused(
-        REFUSED,
-        Arc::new(SubscriptionRefusal {
-            word: "0x87".to_owned(),
-            ending: None,
-        }),
-    )
+    BrokerError::denied(REFUSED)
 }
 
 struct Reporting(Mutex<Vec<String>>);
@@ -465,6 +461,290 @@ async fn settles_a_start_whose_link_was_lost_before_its_broker_refused_its_name_
     assert_eq!(scripted.names(), ["admin"], "served");
     assert!(locked(&reported.0).is_empty(), "nothing reported");
     scripted.participant.dispose().await;
+}
+
+fn refused_publication() -> BrokerError {
+    BrokerError::denied("its broker refused a publication: 0x87")
+}
+
+// a participant whose OPENs' word is its test's to give, and its connect to `server`, its OPEN gone
+async fn opening(
+    timeout: Duration,
+) -> (
+    Arc<Calling>,
+    BrokerParticipant,
+    tokio::task::JoinHandle<Result<(), TransportError>>,
+) {
+    let calling = Arc::new(Calling {
+        holds_kinds: vec![kinds::OPEN],
+        ..Calling::of(adapter_of(&broker(), "ada"))
+    });
+    let adapter: Arc<dyn BrokerAdapter> = Arc::<Calling>::clone(&calling);
+    let participant = BrokerParticipant::new(adapter, &BrokerParticipantOptions::default())
+        .expect("a participant");
+    let client = participant
+        .client(&BrokerTransportClientOptions::default())
+        .expect("a client");
+    let mut options = BrokerTransportClientConnectOptions::new("interop");
+
+    options.timeout = Some(timeout);
+
+    let connecting = crate::testing::spawn(async move { client.connect(&options).await });
+
+    until(|| !locked(&calling.parcels).is_empty(), "its OPEN").await;
+
+    (calling, participant, connecting)
+}
+
+// spec 15.21, 15.24
+#[tokio::test]
+async fn fails_a_connect_by_its_brokers_word_on_its_open_given_before_its_link_was_lost_or_right_behind_it_and_by_that_loss_where_none_came()
+ {
+    const LOST: &str = "the link of ada went down as it connected";
+
+    for (failure, word) in [
+        (
+            "its broker refused an OPEN: its broker refused a publication: 0x87",
+            Err(refused_publication()),
+        ),
+        (
+            "no participant serves the name: no-subscriber",
+            Ok(BrokerPublished::NoSubscriber),
+        ),
+        (LOST, Ok(BrokerPublished::Taken)),
+        (LOST, Err(BrokerError::failed("its link was lost"))),
+    ] {
+        // * what a loss fails is told behind it alone (spec 15.24)
+        let is_before = !matches!(&word, Err(error) if !error.is_denied());
+
+        for is_behind in [true, false].into_iter().take(1 + usize::from(is_before)) {
+            let (calling, participant, connecting) = opening(PATIENCE).await;
+            let said = locked(&calling.parcels).remove(0);
+            let losing = calling.inner.clone();
+            let word = word.clone();
+
+            // * its word before its link's loss, in one turn, or a turn behind it
+            if is_behind {
+                losing.lose();
+                participant
+                    .run(|_state: &mut ParticipantState| {})
+                    .await
+                    .ok();
+                assert!(said.send(word).is_ok(), "its word awaited");
+            } else {
+                participant
+                    .run(move |_state: &mut ParticipantState| {
+                        said.send(word).ok();
+                        losing.lose();
+                    })
+                    .await
+                    .ok();
+            }
+
+            assert_eq!(
+                connecting
+                    .await
+                    .expect("joined")
+                    .expect_err("it fails")
+                    .to_string(),
+                failure,
+                "behind: {is_behind}"
+            );
+            participant.dispose().await;
+        }
+    }
+}
+
+// spec 15.21
+#[tokio::test]
+async fn fails_by_its_participants_stop_or_its_timeout_a_connect_whose_link_was_lost_before_its_opens_word_and_whose_word_never_comes()
+ {
+    for is_stopped in [true, false] {
+        let (calling, participant, connecting) = opening(if is_stopped {
+            PATIENCE
+        } else {
+            Duration::from_millis(500)
+        })
+        .await;
+
+        calling.inner.lose();
+        participant
+            .run(|_state: &mut ParticipantState| {})
+            .await
+            .ok();
+
+        if is_stopped {
+            participant.stop().await;
+        }
+
+        assert_eq!(
+            connecting
+                .await
+                .expect("joined")
+                .expect_err("it fails")
+                .to_string(),
+            if is_stopped {
+                "the participant ada stopped as it connected"
+            } else {
+                "timed out after 500ms"
+            }
+        );
+        participant.dispose().await;
+    }
+}
+
+// spec 15.21
+#[tokio::test]
+async fn reports_once_the_names_its_broker_refused_by_one_cause_its_adapter_gives_them() {
+    let scripted = Scripted::of();
+    let server = scripted.server(&["interop", "admin", "audit"]);
+    let reported = reported_of(&server);
+    let starting = crate::testing::spawn(server.start());
+    let names = ["interop", "admin", "audit"];
+
+    scripted.answers(&names, None).await;
+    starting.await.expect("joined").expect("started");
+    scripted.calling.inner.lose();
+    scripted.asked(&names).await;
+
+    let ending: Arc<dyn core::error::Error + Send + Sync> =
+        Arc::new(std::io::Error::other("0x87 ended its link"));
+
+    assert!(scripted.calling.grant_name(), "granted");
+
+    for _ in 0..2 {
+        let refused = BrokerError::denied_by(REFUSED, Arc::clone(&ending));
+
+        assert!(scripted.calling.refuse_name(refused), "refused");
+    }
+
+    until(|| scripted.participant.is_linked(), "linked anew").await;
+    assert_eq!(scripted.names(), ["interop"], "the others served by none");
+    assert_eq!(*locked(&reported.0), [NOT_SERVED], "reported once");
+    scripted.participant.dispose().await;
+}
+
+// spec 15.21
+#[tokio::test]
+async fn reports_a_parcel_its_broker_refused_before_its_link_was_lost_told_in_one_turn() {
+    let broker = broker();
+    let calling = Arc::new(Calling {
+        holds_kinds: vec![kinds::RESET],
+        ..Calling::of(adapter_of(&broker, "ada"))
+    });
+    let adapter: Arc<dyn BrokerAdapter> = Arc::<Calling>::clone(&calling);
+    let participant = BrokerParticipant::new(adapter, &BrokerParticipantOptions::default())
+        .expect("a participant");
+    let reported = Arc::new(Mutex::new(Vec::new()));
+    let told = Arc::clone(&reported);
+
+    participant.on_error(Arc::new(move |error: &RouterError| {
+        locked(&told).push(error.to_string());
+    }));
+    participant.start().await.expect("linked");
+
+    let (peer, _heard) = peer_of(&broker, ("peer", &[])).await;
+    let mut accept = Parcel::of(kinds::ACCEPT);
+
+    accept.opener = 1;
+    accept.acceptor = 2;
+    accept.sequence = 1;
+    accept.id = Some("peer".to_owned());
+    accept.incarnation = Some(0);
+    accept.bound = Some(65_536);
+    publish_to(
+        &peer,
+        (
+            ["bead", "i", "ada"],
+            write_parcel(&accept).expect("an ACCEPT").to_vec(),
+        ),
+    )
+    .await;
+    until(|| !locked(&calling.parcels).is_empty(), "its RESET").await;
+
+    let said = locked(&calling.parcels).remove(0);
+    let losing = calling.inner.clone();
+
+    participant
+        .run(move |_state: &mut ParticipantState| {
+            said.send(Err(refused_publication())).ok();
+            losing.lose();
+        })
+        .await
+        .ok();
+    until(|| !locked(&reported).is_empty(), "its report").await;
+    assert_eq!(
+        *locked(&reported),
+        ["its broker refused a RESET: its broker refused a publication: 0x87"]
+    );
+    participant.dispose().await;
+}
+
+// spec 15.21
+#[tokio::test]
+async fn reports_no_parcel_its_broker_refuses_once_its_participants_stop_settled_started_again_or_not()
+ {
+    for is_started_again in [false, true] {
+        let broker = broker();
+        let calling = Arc::new(Calling {
+            holds_kinds: vec![kinds::RESET],
+            ..Calling::of(adapter_of(&broker, "ada"))
+        });
+        let adapter: Arc<dyn BrokerAdapter> = Arc::<Calling>::clone(&calling);
+        let participant = BrokerParticipant::new(adapter, &BrokerParticipantOptions::default())
+            .expect("a participant");
+        let reported = Arc::new(Mutex::new(Vec::new()));
+        let told = Arc::clone(&reported);
+
+        participant.on_error(Arc::new(move |error: &RouterError| {
+            locked(&told).push(error.to_string());
+        }));
+        participant.start().await.expect("linked");
+
+        let (peer, _heard) = peer_of(&broker, ("peer", &[])).await;
+        let mut accept = Parcel::of(kinds::ACCEPT);
+
+        accept.opener = 1;
+        accept.acceptor = 2;
+        accept.sequence = 1;
+        accept.id = Some("peer".to_owned());
+        accept.incarnation = Some(0);
+        accept.bound = Some(65_536);
+        // an ACCEPT of no connection it holds, which it answers by a RESET its adapter holds
+        let accept = write_parcel(&accept).expect("an ACCEPT").to_vec();
+
+        publish_to(&peer, (["bead", "i", "ada"], accept.clone())).await;
+        until(|| !locked(&calling.parcels).is_empty(), "its RESET").await;
+
+        let said = locked(&calling.parcels).remove(0);
+
+        participant.stop().await;
+
+        if is_started_again {
+            participant.start().await.expect("linked again");
+        }
+
+        said.send(Err(refused_publication())).ok();
+
+        if !is_started_again {
+            participant.start().await.expect("linked again");
+        }
+
+        // * one it refuses on the link that runs is reported behind it, and that one alone
+        publish_to(&peer, (["bead", "i", "ada"], accept)).await;
+        until(|| !locked(&calling.parcels).is_empty(), "its next RESET").await;
+        locked(&calling.parcels)
+            .remove(0)
+            .send(Err(BrokerError::denied("the next one: 0x97")))
+            .ok();
+        until(|| !locked(&reported).is_empty(), "its refusal").await;
+        assert_eq!(
+            *locked(&reported),
+            ["its broker refused a RESET: the next one: 0x97"],
+            "started again {is_started_again}"
+        );
+        participant.dispose().await;
+    }
 }
 
 // spec 15.21

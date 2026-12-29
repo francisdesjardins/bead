@@ -2,6 +2,7 @@
 //! `MQTTnet` own these mechanisms on the other sides; these exercise Bead's Rust-native client.
 
 use super::*;
+use crate::testing::{hexadecimal, vectors};
 
 #[tokio::test]
 async fn prints_its_url_without_its_user_information_query_or_fragment() {
@@ -103,6 +104,40 @@ async fn fails_its_start_on_a_disconnect_or_another_packet_before_its_connack() 
         adapter.stop().await;
         script.dispose();
     }
+}
+
+// spec 15.29
+#[tokio::test]
+async fn loses_its_link_no_disconnect_on_a_packet_too_short_for_its_packet_identifier_or_of_a_packet_identifier_of_0()
+ {
+    let packets: Vec<serde_json::Value> = vectors::of("mqttMalformed").unwrap();
+    let mut kept = Vec::new();
+
+    for packet in packets {
+        let bytes = hexadecimal::bytes_of(packet["bytes"].as_str().unwrap()).unwrap();
+        let script = script().await;
+        let adapter = adapter_of(&options_of(&script));
+        let heard = heard_of(&adapter);
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+        // * a PUBLISH to its inbox behind it in one write, never handed on
+        link.send([&*bytes, b"\x30\x0e\x00\x0abead/i/ada\x00\x78"].concat());
+        until(|| !heard.downs().is_empty() || !heard.messages().is_empty()).await;
+
+        if heard.downs().len() != 1 || !heard.messages().is_empty() || adapter.is_linked() {
+            kept.push(packet["name"].to_string());
+        }
+
+        assert!(link.of(Kind::Disconnect).is_empty(), "no DISCONNECT");
+        adapter.stop().await;
+        script.dispose();
+    }
+
+    assert_eq!(
+        kept,
+        Vec::<String>::new(),
+        "the packets that left it a link"
+    );
 }
 
 #[tokio::test]

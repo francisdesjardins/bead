@@ -15,6 +15,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { guideModule } from './guide-examples.mjs';
 import { formatAs } from './oxfmt.mjs';
 
 /*
@@ -38,6 +39,12 @@ const README_FILES = [
 ].map((file) => {
   return join(ROOT, '../..', file);
 });
+
+const GUIDE_FILES = ['cookbook-realtime.md', 'first-service.md', 'getting-started.md'].map(
+  (file) => {
+    return join(ROOT, '../../docs/guides', file);
+  }
+);
 
 const MARKDOWN_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*(\S*)/;
 
@@ -66,6 +73,7 @@ function readmeExamples(file) {
         end: i,
         symbol: 'README',
         readme: true,
+        guide: GUIDE_FILES.includes(file),
         code: lines.slice(start, i).join('\n'),
       });
     }
@@ -225,6 +233,10 @@ declare const client: WebSocketClient;
 }
 
 function readmeModule(example, examples) {
+  if (example.guide) {
+    return guideModule(example);
+  }
+
   const code =
     example.file === README_FILES[2]
       ? example.code.replace('../generated/', `${HELLO}/generated/`)
@@ -369,7 +381,10 @@ function collectFromFile(path) {
 }
 
 function collectExamples() {
-  return [...sourceFiles(SRC).flatMap(collectFromFile), ...README_FILES.flatMap(readmeExamples)];
+  return [
+    ...sourceFiles(SRC).flatMap(collectFromFile),
+    ...[...README_FILES, ...GUIDE_FILES].flatMap(readmeExamples),
+  ];
 }
 
 // ── Format ───────────────────────────────────────────────────────────────────
@@ -739,7 +754,8 @@ const byModule = new Map(
 );
 
 for (const example of examples) {
-  example.formatted = await formatExample(example);
+  // Guide fragments are formatted in context. The Markdown has its own formatting gate.
+  example.formatted = example.guide ? example.code : await formatExample(example);
 }
 
 const unformatted = examples.filter((example) => {
@@ -776,7 +792,7 @@ if (!KEEP) {
 // ── Report ───────────────────────────────────────────────────────────────────
 
 console.log(
-  `examples: ${String(examples.length)} from ${String(new Set(examples.map((e) => e.file)).size)} files (${String(examples.filter((example) => example.readme).length)} README blocks)`
+  `examples: ${String(examples.length)} from ${String(new Set(examples.map((e) => e.file)).size)} files (${String(examples.filter((example) => example.readme).length)} Markdown blocks)`
 );
 
 if (FIX && rewritten.size > 0) {

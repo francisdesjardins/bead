@@ -7,69 +7,81 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-29
+
 ### Added
 
 - `client: { transports: {} }`, beside a wired `server` in `beadc.yaml`, writes the client and its messages and
   leaves the wiring without it, for an application that makes that client itself. In C#, that took a second
   output of `messages: external`, whose types the first no longer writes. `beadc init --client` on such an
   output brings the client into the wiring.
-- The wiring beadc writes takes `report`, one function that hears each report of its server, its gateway, its
-  clients and its brokers' client participants, once each, as a record: the report on one line, the part it
-  comes from, and the error, the connection or the refusal. The mains `beadc init` writes give it in place of a
-  listener for each part, and a client's line now begins with `webSocket client:` where it began with
-  `webSocket:`. A main written before it keeps its own listeners. To move it, give the wiring a `report` and
-  take those listeners out, or each report is told twice; `BEADC-TODO.md` says so when an `init` adds a part.
-- `attachReporter` and `reporterOf` on the TypeScript side, `Reporter.Attach` and `Reporter.Of` on the C# side,
-  `attach_reporter` and `reporter_of` on the Rust side give one function what a server and any other part
-  report, as an `IPartReport` or a `PartReport`. A generated wiring calls them and names the contract 14, so it
-  needs a library of this version.
+- The wiring beadc writes takes a `report` callback for the server, gateway, clients and broker
+  client participants. It receives each report once with its source. To adopt it in a main that
+  installs listeners on those parts, pass `report` and remove the listeners. Client log lines use
+  labels such as `webSocket client:`.
+- `attachReporter` and `reporterOf` on the TypeScript side, `Reporter.Attach` and `Reporter.Of`
+  on the C# side, and `attach_reporter` and `reporter_of` on the Rust side collect reports from
+  several parts. A generated wiring with `report` requires generated-code contract 14. Update
+  the runtime with the generated wiring.
 - DevTools: the columns of the Calls and Envelopes lists take the width you drag them to, and keep it.
   A double click on a column's edge, or Enter on it, fits the column to its widest cell. The arrows
   move it too, and a column never goes under its heading's width.
-- A client authenticates its connection with an access token from an OAuth 2.0 or OpenID Connect
-  issuer over any Bead transport. The client supplies `accessToken`, and the server supplies
-  `verifyAccessToken` and the audiences it accepts. To use this mode, give the client an access-token
-  provider in place of its default credential. Calls run in the connection's session until it
-  ends. A relay authenticates its own leg. A call through it still presents its destination's
-  credential (spec 13.13, 13.14).
-- A notification registration can explicitly present `NONE` so it can go while an authentication
-  waits (spec 13.14).
-- The metrics count authentications as `0/authenticate`. The server's gauges count the sessions they
-  opened as `authenticatedSessions`.
-- A `.proto` can ask several admission rules in written order with `all_of`. The first refusal
-  supplies the code and detail. A blueprint with several rules requires `admission-all-of`, which
-  an earlier beadc refuses as `FEATURE_UNKNOWN`. Its generated service file names contract 13.
+- A client can authenticate a connection using an OAuth 2.0 or OpenID Connect access token on
+  the transports its side supports. Set `accessToken` and `verifyAccessToken` on the TypeScript
+  side, `AccessToken` and `VerifyAccessToken` on the C# side, or `access_token` and
+  `verify_access_token` on the Rust side. Configure the verifier's accepted audiences.
+- Calls use the connection's session until it ends. A relay authenticates its own leg, and calls
+  through it still present the destination's credential. A call that ends while waiting for
+  authentication is never sent. Authentication renewal stops at session expiry (spec 13.13, 13.14).
+- Service ID 0 carries the `authenticate` control procedure. A server that accepts access tokens
+  answers other procedures on service 0 with `PROCEDURE_UNKNOWN`. Use nonzero service IDs for
+  application procedures.
+- To register for notifications while authentication is pending, give the registration
+  `credential: { scheme: CredentialScheme.NONE }` on the TypeScript side, `Credential = Credential.None`
+  on the C# side, or `RegistrationOptions::default().credential(RequestCredential::None)` on the
+  Rust side (spec 13.14).
+- The metrics count authentications as `0/authenticate` and their sessions as
+  `authenticatedSessions`. Closing a connection or disposing of its router counts an
+  authentication still under way as `closed`.
+- A `.proto` can list admission rules in order with `all_of`. The first refusal supplies the code
+  and detail. The blueprint requires `admission-all-of`, and the generated service requires
+  generated-code contract 13. Update beadc and the runtime with the generated service.
 - An access refusal tells the hook name from the contract. beadc checks repeated admission rules
   with `ADMISSION_UNIQUE` and compares their order with `PROCEDURE_SAME_ADMISSION_ORDER`.
 - The TypeScript side exports `routeExpectations` from `./http-gateway`. Call it once on the
   server that mounts the gateway to have the gateway judge `Expect` as on its own listener.
-- An HTTP server, a gateway's own listener and an HTTP policy take `keepAliveTimeout`, the time a
-  socket stays past its last answer and an HTTP/2 session with nothing under way. Behind a load
-  balancer, set it longer than the balancer's own idle time. Not given, it is `headersTimeout`, as
-  before (spec 15.12).
-- On the TypeScript side, a server's options take `sessions`, the defaults of a session stored without
-  its timeouts, as on the two other sides, and the wiring beadc generates hands them on. A facade's
-  `sessions` takes those defaults or the function that builds the sessions. `createServer` refuses the
-  two together.
-- On the C# and Rust sides, two client sides generated from one `.proto`, at one revision, can share a
-  client where both have a notification. The second was refused as it was built, as `2/1 is already a
-  notification of other payloads`. A protobuf message is told by its full name, as on the TypeScript side.
-  The two share one subscription, and each callback hears a message of its own side's type. The first to
-  register asks for both, and what the other gives goes nowhere: two sides that ask for different things
-  take a client each. A side of another revision is still refused.
+- Set `keepAliveTimeout` on the TypeScript side, `KeepAliveTimeout` on the C# side or
+  `keep_alive_timeout` on the Rust side to control how long an HTTP connection stays idle.
+  Set it on the HTTP server, gateway listener or HTTP policy. It defaults to the headers
+  timeout (spec 15.12).
+- On the TypeScript side, give `createServer` session defaults under `options.sessions` or a
+  session manager under `layers.sessions`. The generated wiring passes the defaults through.
+- On the C# and Rust sides, two client bindings generated from the same revision of a `.proto`
+  can share one notification subscription on the same client. Each callback receives its own
+  binding's message type. The first registration supplies the subscription request.
+- An adapter an application writes for a broker says that its broker refused a subscription or a publication
+  with `BrokerDeniedError` on the TypeScript side, `BrokerDeniedException` on the C# side and
+  `BrokerError::denied` on the Rust side, or `BrokerError::denied_by` with its cause. A server's start and a
+  client's connect then fail by that refusal, though the broker ends the link behind it. Bead's adapters over
+  MQTT 5 and AMQP 1.0 give the same error, a `GenericError` and an `IOException` as before.
 
 ### Changed
 
+- The spec moves to 0.25.0 (`spec-v0.25.0`), the debugging companion, `spec/debugging.md`, to 0.16.0
+  (`debugging-v0.16.0`), and the transcoding companion, `spec/transcoding.md`, to 0.14.0
+  (`transcoding-v0.14.0`).
 - **Breaking:** a wiring beadc writes takes no member for a service that its gateway alone holds. It took an
   empty one, `stock: {}` in TypeScript, `Stock = new BeadWiringStockService<object> {}` in C# and
   `stock: WiringStockService {}` in Rust. A main that gives it, one of `beadc init --gateway --procedure`
   among them, no longer compiles until you take it out, with its `use` in Rust.
-- **Breaking:** a WebSocket client refuses its connect before anything moves if a subprotocol
-  is not a token or two are alike in any ASCII case (spec 15.2, 15.15). The programmer's error
-  names none of the subprotocols.
-- **Breaking:** a connect over HTTP or WebSocket and a gateway caller refuse port 0, as a
-  broker's URL does (spec 15.15, transcoding 12.2). Give a custom `fetch` or handler a port in
-  the same range. In memory, 0 is still a port.
+- **Breaking:** on all three sides, give each WebSocket client subprotocol a valid HTTP token
+  and remove duplicates ignoring ASCII case (spec 15.2, 15.15).
+- **Breaking:** use ports 1–65535 for HTTP and WebSocket client URLs and gateway caller URLs,
+  including URLs passed to custom fetches or handlers. Listeners can use 0 for an assigned port.
+  In-memory port 0 remains valid (spec 15.15, transcoding 12.2).
+- `beadc init` puts a new project's blueprint in `generated/`, beside the code beadc writes, where it was in
+  `gen/`. `examples/hello` and the demo keep theirs there too, with their OpenAPI documents. A project
+  already written keeps the folder its `beadc.yaml` names, and a later `init` leaves it there.
 - `examples/hello` shows an rpc that a program leaves out. Its contract gains `listGreeted`, which
   `beadc.yaml` excludes from each server, client and gateway, so its messages are not generated.
 - `beadc init` writes a TypeScript project that takes Bead by its release's address: `npm install`
@@ -87,102 +99,61 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `BEADC-TODO.md` gives the steps that add a procedure, by the files the project's choices give, and
   ends on the commands that run it. The files say that a resolver fails until it is written only
   where one is left to write.
-- **Breaking:** the metrics take OpenTelemetry's names for RPC. The durations are
-  `rpc_client_call_duration_seconds` and `rpc_server_call_duration_seconds`, labelled
-  `rpc_system_name="bead"`, `rpc_method="1/echo"`, `error_type` and `rpc_status_code`, in the
-  buckets the conventions recommend, 100 µs to 60 s. The `bead_*` counters take `rpc_method` for
-  `service` and `procedure`, and `rpc_status_code` for `outcome` and `code`, `OK` for a result;
-  `type` is gone. `bead_subscriptions_dropped_total` is now
-  `bead_client_subscriptions_dropped_total` at the side that hears and
-  `bead_server_subscriptions_dropped_total` at the side that notifies. `error_type` is on every call
-  made that gave no result. On a call answered it is on `PROCEDURE_FAILED` and `error`, and under
-  `rpc_method="_OTHER"` on nine more codes. The histogram of a call that gave no result is written
-  from its first count, so a peer can make the text grow, up to 419 series a procedure answered and
-  661 one made: size a `sample_limit` on those. Serve the text at a path of its own, unless nothing
-  else writes either `rpc_*` family into your exposition. DevTools 0.22 tells a page of an earlier
-  release that it does not read its metrics; DevTools 0.21 shows a page of 0.22 one row with no name
-  and false counts, so update the extension first.
-- **Breaking:** on the Rust side, call `router_metrics_of(&registry)` without a `RouterSide` when
-  attaching metrics directly in a conformance player.
-- **Breaking:** a `pathname` is written in RFC 3986's grammar: `[` as `%5B`, `]` as `%5D`, and a `%`
-  that opens no escape as `%25` (spec 15.40). An escape is kept as given. Over HTTP, a client of
-  0.21 and a server of 0.22 given such a `pathname` no longer meet, nor do a client of 0.22 and a
-  server of 0.21, so no order of upgrade avoids it. To cross, spell the escape yourself at both
-  ends, `bead%5Bpath%5D` or `bead%25`, which both releases take. On 0.21 that is another path than
-  `bead[path]`, so changing one end first breaks them too. With no stop, start a second server at
-  the new spelling, move the clients to it, stop the first, then upgrade in any order. An nginx
-  that rewrites the path, by `proxy_pass http://up/` or `rewrite … break`, hands the brackets on
-  raw, and a server of 0.22 answers that path 404, however it is spelled: name the path without
-  brackets, or use a `proxy_pass` with no URI. Over a WebSocket the two ends still meet, and a proxy
-  or a `connection` listener that compares the request's path sees the new spelling.
-- **Breaking:** an MQTT 5 broker reached over a WebSocket is sent one request target on every side,
-  written from its URL's text in RFC 3986's grammar (spec 15.26). On the C# and Rust sides `'` in a
-  query is now `%27`. On the C# side `[` and `]` are percent-encoded, `%41` is kept, where it was
-  sent as `A`, and a tab is removed, where it was sent as `%09`. On the Rust side the dot segments
-  are resolved, what the grammar leaves out is percent-encoded, and a URL holding a space or a
-  character past ASCII is taken, where its start failed. On the TypeScript side a `%` that opens no
-  escape is `%25`, and a `?` with nothing after it is kept. HiveMQ CE compares the whole target with
-  its listener's path, so `ws://broker/mqtt?`, which linked there from the TypeScript side, no
-  longer does: leave that `?` out. Compare the target with what your broker or its gateway signs or routes on.
+- **Breaking:** update metrics queries and dashboards to use the OpenTelemetry duration names
+  `rpc_client_call_duration_seconds` and `rpc_server_call_duration_seconds`. Use
+  `rpc_system_name="bead"`, `rpc_method`, `rpc_status_code` and `error_type`. For `bead_*` counters,
+  replace `service` and `procedure` with `rpc_method` and `outcome` and `code` with `rpc_status_code`.
+  Replace `bead_subscriptions_dropped_total` with `bead_client_subscriptions_dropped_total` for
+  receivers or `bead_server_subscriptions_dropped_total` for senders.
+- Update DevTools to 0.22 before upgrading the page it inspects. DevTools 0.21 misreads the new
+  metrics. Serve Bead's metrics on their own path if your application exports the same RPC
+  metric families.
+- In a Rust conformance player, replace `bead::internal::router_metrics_of(&registry, side)` with
+  `bead::internal::router_metrics_of(&registry)`.
+- **Breaking:** encode brackets in `pathname` as `%5B` and `%5D` and a literal percent as `%25`
+  (spec 15.40). For a rolling HTTP upgrade, serve the escaped path on a second server, move
+  clients to it, then retire the raw path and upgrade. With nginx, use a path without brackets
+  or a `proxy_pass` without a URI so nginx forwards the escapes. WebSocket peers can still
+  connect. Update proxies and connection listeners that match their request paths.
+- **Breaking:** all three sides derive MQTT 5 WebSocket request targets from the URL text in
+  RFC 3986 form (spec 15.26). Check the path and query your broker or gateway signs or routes.
+  Existing escapes and an empty query marker are sent as given. For HiveMQ CE, use
+  `ws://broker/mqtt` without a trailing `?` when its listener matches `/mqtt`.
 - **Breaking:** a gateway's caller writes the path of its base URL in RFC 3986's grammar on every
   side (transcoding 12.2): `|`, `[`, `]` and a `%` that opens no escape are percent-encoded, and
   every final slash is kept. On the C# side `%41` is kept, where it was sent as `A`, and a base that
   ends in `//`, which it read as one slash, now calls `//api/…`, which a Bead gateway answers 404:
   drop the second slash. On the Rust side `%2e` is resolved, and a
   character past ASCII is percent-encoded.
-- **Breaking:** a call that opens a subscription, answered once its connection's session
-  ended, gets its answer and then the failure `SESSION_REQUIRED` that ends the subscription
-  (spec 13.6).
-- **Breaking:** a server tells each connection's session events in order. Each event reaches
-  every listener registered when its telling starts before the next event is told.
-- **Breaking:** a call runs in the session its message came in. `requireSession` admits a call
-  whose session ends before its turn. An admission can read the server's `sessions` to refuse it.
-  A notification's filters read the sessions its turn found.
-- **Breaking:** on the C# side, a call made by a session listener as a message comes goes behind
-  what that message's turn sends. A call made as its connection closes fails unsent. Where
-  another thread tells the events, a signal or failed send can go ahead of that listener, and
-  a call it makes can go behind what the message's turn defers. Activity waiting for that
-  thread is told as one change, and queued events can be told after `DisposeAsync` settles.
-  Past `maximumAnsweringCalls` waiting events, the connection's next calls wait once judged
-  until half of those events are told.
-- What comes first ends a call: its signal, its connection's close or its router's dispose (spec
-  9.1). It holds for a call that waits to authenticate and for one that has gone, and a signal's
-  listener that closes the connection or disposes of the router comes behind that signal.
-  On the TypeScript and C# sides, a call with an ended signal is refused for a programmer's error
-  first. On the Rust side a client's call made after its dispose fails as disposed first.
-- A call that waits for its connection to authenticate fails as one that has gone does. On the
-  TypeScript side one disposed of fails with "the router was disposed", since it was never sent. On
-  the C# side its timeout reads as that of a call that has gone, and one cancelled throws an
-  `OperationCanceledException`, never its subclass `TaskCanceledException`.
-- On the Rust side, a call cancelled as its connection authenticates is not sent.
-- An authentication under way as its connection closes, or as its router is disposed of, counts
-  `closed` on every side. It counted `cancelled` on the TypeScript side, and on the Rust side as its
-  connection closed.
-- A call whose signal ends right before its router's dispose is cancelled at its peer, whose resolver
-  ran on until the connection closed (spec 10.1).
-- On the TypeScript side, a client disposed of or whose connection closes as its access token comes
-  leaves no rejection unheard. Node ended the process on it.
-- A service keeps a resolver once its server accepts it. A Rust server's router gives a
-  transport panic from its own dispose, and the server tells any session end it hears while
-  taking its listeners off the transport.
-- On the C# and Rust sides, a server's start that links its broker participant asks its names once
-  the link is up, as on the TypeScript side. A name its broker refuses fails that start alone. It
-  failed every start under way and ended the link. A link lost before its broker answered fails no
-  start.
-- A server's start whose name its broker refuses fails on every side when that broker ends the link
-  as well, as RabbitMQ does over MQTT 5 unless it is set to keep it. It could settle started,
-  serving nobody. Over MQTT 5, a DISCONNECT of 0x87 refuses each name whose SUBACK has not come,
-  unless a publication sent before its SUBSCRIBE, or the request the last answer refused, may be what
-  it refuses. It asks of the broker that it answer a SUBSCRIBE before it ends the link for a packet
-  sent behind it.
-- A broker participant whose reconnection brought a link that is lost before its `up`, or within a
-  second of it, waits before it links again: a second, or its fixed delay where that is longer. A
-  broker that ended each link was linked again without a wait. A participant's `tap` is told that
-  wait as attempt 0, so one that counts on a number from 1 has a 0 to take: what it throws ends the
-  reconnection. A `delay` that is a function is not asked for that wait, and is given no previous
-  delay at the next attempt that fails. Such a link is not counted by `maximumAttempts`, which
-  bounds the attempts in a row that brought no link. A loss before `up` was counted, and ended a
-  participant whose broker refused one of its names.
+- **Breaking:** a subscription can receive a successful reply followed by `SESSION_REQUIRED` if
+  its session ends before the reply. Handle that terminal status and register again after
+  establishing a session (spec 13.6).
+- **Breaking:** the server delivers each connection's session event to all its listeners before
+  delivering the next event. Finish a session listener without waiting for the next event or for
+  a call it just enqueued.
+- **Breaking:** a call uses the session from message arrival. The `requireSession` admission on
+  the TypeScript side, `RequireSession` on the C# side and `AdmissionRule::Session` on the Rust side can admit
+  a call whose session ends before its turn. Check the server's session store from the admission
+  if a resolver needs a live session. Notification filters use the sessions at their turn.
+- **Breaking:** on the C# side, a call a session listener makes while handling a message goes
+  after that message's sends. Calls made in a listener for a closing connection fail unsent.
+  Start those calls outside the listener. Queued events can arrive after `DisposeAsync` settles.
+- The first of cancellation, connection close or router disposal determines a call's outcome
+  (spec 9.1). A close uses the call signals as they stood when it arrived. A later cancellation
+  cannot replace the close as the cause.
+- A cancellation already signalled when the router is disposed ends the call at its peer
+  (spec 10.1).
+- On the Rust side, a server router propagates a panic from transport disposal. The server
+  delivers session-end reports received while removing its transport listeners.
+- On the C# and Rust sides, a broker server's start stays pending if the link drops before its
+  name requests are answered. It requests the names on the next link.
+- On all three sides, a name refusal fails the broker server's start even if the link closes with
+  the refusal. In MQTT 5, DISCONNECT `0x87` refuses unanswered subscriptions when it can be
+  attributed to their SUBSCRIBE packets. Configure the broker to answer SUBSCRIBE before closing
+  the link for a later packet (spec 15.27, 15.31).
+- A broker link lost before `up` or within one second of it triggers a wait of at least one second
+  before reconnecting. A longer fixed delay still applies. Handle attempt 0 in the participant's
+  `tap`. This wait does not call a delay function or count toward `maximumAttempts`.
 - A participant that starts again after a stop sends each RESET that stop left once the name the
   connection had opened to is held, where a server that starts is asking it, so a client that
   connects again at its RESET finds the name served.
@@ -195,91 +166,74 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `SessionIdentifier::JwtSub`, `JwtSid` and `Elsewhere` with `Sub`, `Sid` and `Id`. Ending by
   issuer and `sub` ends every session of that person. Ending by issuer and `sid` ends the one it
   identifies. The verifier decides which tokens can open another session (spec 13.10).
-- **Breaking:** replace the single `audience`/`Audience` with a list in `audiences`/`Audiences`
-  on all three sides. A token naming one of the configured audiences is taken.
-- **Breaking:** a resolver that gives `SESSION_REQUIRED` to a call that presented a credential has
-  its failure rewritten as `ACCESS_DENIED`, like an admission's refusal.
-- **Breaking:** service 0 defines `authenticate`. A side that takes access tokens answers another
-  procedure of that service with `PROCEDURE_UNKNOWN`.
-- **Breaking:** deleting a session on the Rust side gives a `Result`. A connection that authenticated
-  refuses an application session deletion.
+- **Breaking:** replace `audience: value` with `audiences: [value]` on the TypeScript side and
+  `Audience = value` with `Audiences = [value]` on the C# side. On the Rust side, replace
+  `credentials.audience = Some(value)` with `credentials.audiences = vec![value]`.
+  A token is accepted if it names a configured audience.
+- **Breaking:** return `ACCESS_DENIED` when a call presents an unacceptable credential. A
+  resolver's `SESSION_REQUIRED` for a call with a credential becomes `ACCESS_DENIED` on the wire.
+  Update clients to handle that status.
+- **Breaking:** on the Rust side, `sessions.delete(handle).await` returns `Result<bool, CallError>`.
+  Use `let deleted = sessions.delete(handle).await?;` in a function with a compatible error type
+  or match the result. Use `end_session` with the session identifier to end a token-authenticated
+  session.
 - `beadc check` warns with `ADMISSION_RULE_LEFT_OUT` when an admission adds a rule and leaves one
   out from the admission it replaces.
 - An OpenAPI operation with a hook lists its 403 response. The credential is required when its
   admission includes `session`.
-- On the Rust side, an answer late at an HTTP/2 window of exactly 0, a gateway's among them, no longer
-  closes its session, with every other client on it. Its bytes are let go at its deadline, a gateway's
-  place and Bead connection with them, and its stream is reset once its window opens.
-- On the Rust side, a server that stops gives 2 seconds to an answer its HTTP/2 socket holds and no pace does,
-  at a `minimumSendBytesPerSecond` of 0 or with no body, as over HTTP/1.1. One under way at the stop was
-  waited for with no bound.
-- **Breaking:** with `messages: generate`, an output of `beadc.yaml` whose `server`, `client` and
-  `gateway` each name their `procedures` writes only the protobuf types those procedures reach, and
-  the contract's extensions of them. An application that uses another type loses it from that output,
-  and so does a second output of `messages: external` that took its types from that one,
-  and an output of `procedures: []` alone writes no message. The whole message files stay where a side
-  names no `procedures`, and where the procedures reach a protobuf `Any`. Without `clean: true`, the
-  other message files that 0.21.0 wrote stay in the output's folder and beadc does not name them. None of
-  them is written again. One that imports a type no longer written fails a TypeScript build, and a C# one
-  where a message uses that type. Where only an rpc of its `.proto` does, the C# build passes and the
-  file's descriptor throws when it is read. Take these files out, or set `clean: true`.
+- On the Rust side, dropping an answer at a zero HTTP/2 window frees its bytes and resets the
+  stream once the window opens.
+- On the Rust side, server stop gives a stalled response two seconds when the minimum send rate
+  is zero or the response has no body.
+- **Breaking:** with `messages: generate` and explicit `procedures` on every side, beadc writes
+  only the message types those procedures reach and their contract extensions. An unconstrained
+  side or a reachable Protobuf `Any` keeps the full message files. An output whose only selection
+  is `procedures: []` writes no messages. Generate other needed types in a separate output and
+  point any `messages: external` users there. Set `clean: true` or remove stale message files
+  to avoid build or descriptor errors.
 - An octet past ASCII in a request's field is taken, as opaque data, in a field no Bead server reads: a
   page's cookie that holds `Montréal`, or a proxy's field that names a city. It was answered 400, or
   its HTTP/2 stream was reset. In a field a server reads it still is (spec 15.12).
-- An HTTP answer that waits past its deadline takes with it each other answer its connection still
-  writes (spec 15.7, 15.12): each `send` fails then, and each HTTP/2 stream is reset with
-  `INTERNAL_ERROR`. Each waited for a deadline of its own before, on a connection already closed. An
-  HTTP/2 session of one connection whose client reads nothing more is idle from its first drop, and
-  closes past `keepAliveTimeout` as an idle one does. A session that several connections share, and a
-  gateway's, still lose their answers one after another.
-- **Breaking:** on the TypeScript side, a server your `createServer` builds with a `keepAliveTimeout`
-  of its own fails the start, where Bead set another over it. Give Bead `keepAliveTimeout` instead.
-  Node's default, 5,000, is taken as none.
-- A head has the whole of `headersTimeout` from its first byte, however late in its socket's silence
-  it begins. On the Rust side, at an HTTP server and at a WebSocket's, it had what that silence left
-  of it.
-- An HTTP socket kept past an answer that sends empty lines alone closes without another response. On
-  the TypeScript side those lines held it open, behind an answer of your own `checkContinue` or
-  `checkExpectation` listener too, or of a route that stops reading its request's body, and on the
-  Rust side it got a 408.
-- **Breaking:** an offer is taken whole or refused whole, on every side. One its server refuses leaves
-  none of the service's resolvers on it, and none of its names in the metrics' registry. The procedures
-  before the one at fault used to stay registered, and to answer. An application that catches that
-  refusal and goes on loses them. The service is spent: `on` is refused too, where it registered on
-  that server. Mend what was refused, then build another service and offer that one. A service manager
-  over a router you wrote yourself still registers one procedure at a time. On the C# side, it
-  calls the router's registration outside the service's lock. A resolver another thread gives as
-  its service is being offered joins that offer.
-- **Breaking:** on the TypeScript side, a notification asked for again with another payload is refused,
-  as `1/8 is already a notification of other payloads`: its own payload, its request's or its result's,
-  read by the codecs Bead makes. The first one's codecs were used, and nothing said so. A codec you
-  wrote yourself is compared with nothing. A protobuf message is told by its full name, and JSON is
-  one payload whatever its type. The C# side compares the result's type as well, and says it by the
-  same words.
-- **Breaking:** on the TypeScript side, a facade's `sessions` is a function or an object of defaults.
-  A program that gives one compiles as it did. One that reads the member of
-  `IWebSocketServerOptions`, `IHTTPServerOptions` or `IWorkerServerOptions` tells the two apart
-  first, by `typeof sessions === 'function'`.
-- **Breaking:** an OpenAPI document beadc writes, at `openapi.out` or for a gateway, describes only the
-  messages and enums its routes reach (transcoding 11.7). It loses the messages that only a command uses,
-  those of a procedure its gateway leaves out, and `ValidationProblem` where no request holds rules. Code
-  generated from `components.schemas` loses those types. A `google.protobuf.Any`'s description says that
-  the document may not describe the message its `@type` names.
+- An HTTP answer that exceeds its deadline also fails the other writes on its connection and
+  resets its HTTP/2 streams with `INTERNAL_ERROR` (spec 15.7, 15.12). A session serving one
+  connection idles after its first drop. Shared sessions and gateway sessions handle each answer
+  deadline separately. This also applies to cleartext HTTP/2 on the TypeScript side.
+- **Breaking:** on the TypeScript side, set `keepAliveTimeout` in Bead's HTTP server or gateway
+  options. Leave Node's `createServer` timeout at its default. Bead refuses a different
+  underlying timeout at startup.
+- On the TypeScript and Rust sides, a new request head on a kept HTTP socket gets a full headers
+  timeout from its first byte. A peer that sends only blank lines gets no further response.
+- **Breaking:** on all three sides, an offer registers the service and its metrics atomically.
+  After a refusal, fix the cause, build another service and offer it. On the Rust side, refusal
+  spends the service even when it unwinds and drops the refused codec outside the service lock.
+  On the TypeScript side, a nested offer is independent of the offer that invoked it.
+  A service manager over a custom router still registers procedures one at a time.
+- **Breaking:** on the TypeScript side, use one compatible set of request, result and notification
+  payloads per procedure on a shared client. Use a separate client for incompatible definitions.
+  The TypeScript and C# sides identify Protobuf messages by full name. The Rust side's dynamic
+  codecs also distinguish the descriptor pools used to read and write the payloads.
+- **Breaking:** on the TypeScript side, a facade's `sessions` can hold defaults or the factory
+  that builds the sessions. Before calling it, narrow it with `typeof sessions === 'function'`.
+- **Breaking:** beadc's OpenAPI documents include only schemas reachable from their routes
+  (transcoding 11.7). Regenerate clients from the route-scoped document. Get contract-only types
+  from the Protobuf generator or describe them in your own OpenAPI document. A Protobuf
+  `Any` can name a message outside the document.
 - `openapi.out` leaves a service that holds commands alone out of its title, its version and its tags, as a
   gateway's document does. A contract with no route keeps every service there (transcoding 11.2).
-- **Breaking:** a service server or a service client whose list holds a second service id, or one name
-  at two addresses, is refused as it is built, on every side, before a hook or a window is judged:
-  `report is at 10/1, where the service holds hello at 9/1: a service has one id`, and
-  `getHttpStatus is at 9/2, where the service holds getHTTPStatus at 9/1: a name has one address`. Two
-  names are one when only the case of ASCII letters tells them apart (spec 16.6). A side that counts
-  its calls refused the second name already, a service server at its `offer`. Only a service written by
-  hand can meet this: beadc refuses such a definition. Give each service its own list, with a service
-  server and a client side of its own, and do the same for a name you keep at two addresses. Two
-  service servers are two offers: the first stands when the second is refused. Each takes only the
-  hooks its own procedures name.
-- The specification says that a notification whose payload does not read is kept from the callbacks it was
-  read for, and that a notification heard has one `debug` step (spec 17.2, debugging 4.2). The behaviour of
-  a side that reads each notification once does not change.
+- **Breaking:** on all three sides, a hand-written service server or client must use one service
+  ID and give each procedure name one address. Names compare without ASCII case (spec 16.6).
+  Split a mixed list into a service server and client binding per ID, and split a repeated name
+  across bindings if it must keep both addresses. Offer the resulting services separately and
+  give each the hooks its own procedures name.
+- The spec skips callbacks removed before the payload finishes reading and callbacks whose
+  payload cannot be read. It emits one debug step per notification (spec 17.2, debugging 4.2).
+- **Breaking:** on the Rust side, a subscription or a publication an MQTT 5 broker refuses fails with
+  `BrokerError::Denied`. It failed with `BrokerError::Failed`: match `Denied` where you handle a refusal.
+- The documents are brought to 0.22.0: the records, their index, the matrix and the root README state what
+  0.22.0 carries as what holds, and the index keeps what is ahead.
+- The guides use 0.22.0's image, tarball and packages. Your first service installs Bead by its release's
+  address and says what to commit. The recipes say what happens to an authenticated connection whose
+  provider has no token any more.
 
 ### Fixed
 
@@ -291,10 +245,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is sent. It subscribed, then failed with a `TypeError` at each notification.
 - beadc's Rust output compiles where an rpc is named `Get` or `Made`. `generate` writes each service's file again, with
   no change to what a program calls.
+- beadc's output compiles for more names that meet its own. A wiring takes a transport key such as `self`,
+  `class` or `mqttBroker`, and a client key that spells a service's name with another, as `main` over `Audit`
+  beside the service `MainAudit`. A C# output takes an rpc named `Served`, `Called` or `HttpRoutes`, a service
+  named `TData`, and a key or a service that names a member of `object`. For C#, beadc refuses the names it cannot
+  keep clear, `NAME_TARGET`: the server key `servedProcedures`, and a message named `HttpRoutes` or
+  `ServedProcedures` in an output that declares that class.
 - `beadc init`, in the C# layout `procedure`, gives the resolver of an rpc named `Of` a factory named `Of_`, so the
   project compiles.
-- `beadc check` refuses a service whose C# classes would take the name of one of the runtime's, `NAME_TARGET`,
-  for 20 more names: a service `JoinedTransport` gives a `JoinedTransportServer`.
+- `beadc check` reports `NAME_TARGET` when a service can generate a reserved C# runtime class
+  such as `JoinedTransportServer`, regardless of the configured outputs.
+- The realtime cookbook uses the TypeScript session identifier accepted by `endSession` and
+  reports a Rust session deletion error before answering a sign-out. The getting-started browser
+  client uses bracket access for its DOM data attribute.
 - Under `clean: true`, `beadc generate` takes out a leftover TypeScript message file whose `.proto`
   opens with a comment, such as a licence. It left the file and said nothing.
 - Under `clean: true`, on a system that folds case, `beadc generate` keeps a file it has just written when
@@ -322,11 +285,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the side went without it. A side whose one `include` list lacks the procedure takes it, whatever the other holds.
 - `beadc init` gives a side it adds the whole selection of the side already there, unless that is `[]`. It kept the `include` alone, so
   a client called procedures its server had excluded.
-- A second `beadc init` tells a project of another release of Bead to move its library line.
-  `BEADC-TODO.md` gives the line the project's manifest holds and the one that replaces it, which
-  keeps what you wrote on it. Where the manifest gives Bead in a form init does not read, it gives
-  the line to match. It gave lines that left the older version in place, and in Rust a dependency
-  named twice.
+- A second `beadc init` identifies a Bead runtime at a different release. `BEADC-TODO.md` gives
+  the manifest line to replace and its replacement with your settings kept. For an unrecognized
+  dependency form, it gives the line to match.
 - `beadc init --language`, in a contract's folder, keeps the outputs you wrote in `beadc.yaml`, and puts the
   service's after them. It replaced them all, comments with them, and said nothing. It refuses an output that
   has the service's folder.
@@ -335,8 +296,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   places in `main` could match.
 - A Rust project `beadc init` writes names `buffa-types`, which a message with one of protobuf's own
   types needs.
-- On the C# side, over MQTT 5 and AMQP 1.0, a server's start made as its broker closes the link no
-  longer fails. Its names are asked at the next link.
 - On the C# side, a stop called once an MQTT 5 broker's CONNACK is read sends its DISCONNECT, so that
   broker publishes no will.
 - On the C# side, over MQTT 5 and AMQP 1.0, a broker participant stopped and started again while its
@@ -345,37 +304,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript and C# sides, a listener of an adapter's down that throws no longer keeps it from
   the listeners behind it, a broker participant among them, which believed itself linked. What it
   throws is dropped, as on the Rust side.
-- On the TypeScript side, a name refused as its group returns under `maximumConnections` is told as a
-  `report` on the participant's trace.
-- On the TypeScript side, a broker's server transport no longer repeats on its `error` what a listener of its
-  participant's `debug` throws, and the participant's own `error` listeners hear each report before the
-  transport's do, as on the C# and Rust sides.
-- A broker's server transport repeats its participant's reports (spec 15.1). It does so once it
-  is disposed too, while no other server transport of that participant stands. A server disposed
-  before its participant told nothing of the reconnection
-  that participant's stop ended. A listener of that transport's `error` can therefore be called after the
-  transport's dispose, until its participant's settles. Close what it uses, a log for instance, after that, or
-  take the listener off first.
+- On the TypeScript side, a broker participant records name refusals as a `report` on its trace
+  when its group returns under `maximumConnections`.
+- On the TypeScript side, a participant reports errors thrown by its debug listeners to its own
+  error listeners. It reports ordinary participant errors before its server transports do.
+- On all three sides, the last disposed server transport keeps hearing its broker participant's
+  reports while it has no replacement (spec 15.1). Detach its listener or wait for participant
+  disposal before closing the resources the listener uses. On the TypeScript and C# sides, a
+  disposed broker transport is released while its participant lives, subject to that report duty.
 - `beadc check` refuses a command whose resolved admission asks a hook (`ADMISSION_HOOK_COMMAND`).
 - Every generated OpenAPI operation lists a 401 response with `WWW-Authenticate` for a credential that does not hold.
-- On the Rust side, a gateway's response dropped past `maximumUnsentBytes` at an HTTP/2 window of
-  exactly 0 gives back its place and its Bead connection. A gateway that stops ends the HTTP/2 session or
-  the HTTP/1.1 connection of a response it still writes and its client leaves unread. Each was held until
-  the client went. A response given whole goes on as an answer of the HTTP transport does.
-- On the Rust side, a server that stops with an answer under way over HTTP/2 closes its session 2 seconds
-  after its last answers went or were lost at their deadlines. A client that answered no PING could hold
-  that session for good.
-- On the TypeScript side, an HTTP/2 session in clear, a gateway's among them, whose client reads
-  nothing more ends as one under TLS does. Its socket stayed open until its client went.
-- On the TypeScript side, a kept HTTP socket gives up the request it answered. The next head gets
-  its own headers timeout. A route that answers before its request body is read leaves that body
-  under the read's own bounds, then the socket idles. An early answer also releases its request
-  when the socket upgrades to WebSocket.
+- On the Rust side, dropping an unread gateway response at a zero HTTP/2 window frees its Bead
+  connection and request slot. Stopping a gateway closes the HTTP/2 session or HTTP/1.1 connection
+  when it still has an unread response to write.
+- On the Rust side, a stopping server closes its HTTP/2 session two seconds after its last
+  responses finish or are dropped.
+- On the TypeScript side, an early answer releases its request even if the socket upgrades to
+  WebSocket. An unread request body keeps its own read deadline.
 - On the C# side, a WebSocket arms its message rate's timer before charging a nonfinal frame
   to the read budget. An application observing the charge can advance its clock and the timer
   already holds the message to its rate.
-- On the C# side, a trailer that holds an octet past ASCII no longer answers its exchange 500, and one
-  that holds a NUL is answered 400. A gateway told its application an error for each.
+- On the C# side, a malformed trailer rejected by Kestrel gives 400. A fault of a stream a
+  mounted middleware puts in the body's place gives 500, and an `IOException` of that
+  stream still gives 400. An accepted opaque non-ASCII trailer can pass through.
+- On the Rust side, a gateway mounted by `HttpGateway::answer` answers 500 and reports the error when a stream the
+  application put in the body's place fails. It cut the connection and reported nothing. A body the application
+  wraps in a type of its own is read as hyper's: a chunk HTTP cannot frame is answered 400.
 - On the C# side, a gateway mounted under ASP.NET Core's test server answers its routes. It answered 404
   to each, since that server gives no raw target.
 - On the C# side, a cookie that holds an octet that is no UTF-8 no longer ends the HTTP/2 session, with
@@ -398,26 +352,57 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (transcoding 11.9).
 - The warning `HTTP_ANY` says that a gateway writes an `Any` of any message its definitions hold. It named
   the blueprint's messages alone.
-- The DevTools panel writes the control characters of a peer's text as escapes: a failure's detail, a
-  violation's message, a procedure's name, a close reason or a connection's handle. They could break a
-  line, or change the order its words show in.
-- On the C# side, a notification asked for again at another window and with other payloads is refused for
-  its window, as on the two other sides.
+- DevTools escapes control characters in what a peer sent: a failure, a payload, a violation's bounds, a
+  parcel's recorded fields, a broker's reports, and the names, topics and connection handles of its views.
+  Text already escaped stays readable, and what is copied is copied as it came.
+- On the C# side, registering a notification with both an incompatible window and incompatible
+  payloads reports the window conflict first.
 - On the C# side, where one callback is registered twice, `Unregister` takes away the registration it was
   called on, as on the two other sides. It took the earliest, and the order of the callbacks changed.
 - On the C# side, `GetNotification` given a window below 1 names `dependencies` in its `ArgumentException`.
   It named `made`, which is no parameter of the method.
-- On the Rust side, a notification asked for again by a `DynamicCodec` of another message is refused. It
-  was given, and the first message's codec read what it heard.
 - On the Rust side, two threads that ask for a notification at once, for the first time, are given the
   same one. Each could be given its own, and the second to register was refused.
 - On the Rust side, a notification's callback that takes another registration away as it is dropped no
   longer blocks its thread for good, when it is unregistered or its connection closes.
-- On the Rust side, two `DynamicCodec` of one message over two descriptor pools are given a notification
-  each writes and reads by its own pool. The second was given the first's codec, which refused its request
-  or read its messages without the fields its version added.
 - On the Rust side, a client you drop frees the notifications it asked for, with their codecs. They stayed in
   memory until the process ended. A callback you registered goes once you dispose of the client.
+- The TypeScript AMQP adapter sends each frame as it is written. Nagle's algorithm was left on for its
+  connection, so a small frame could wait for the acknowledgement of the one before, as neither the C#
+  adapter nor the MQTT ones let it.
+- A client's connect whose OPEN its broker refuses fails by that refusal on every side when the broker ends
+  the link right behind it, as HiveMQ CE does over MQTT 5. It failed as one whose link was lost, and named no
+  refusal. A parcel refused just before its link is lost is reported as well.
+- Over AMQP 1.0, a server's start whose name its broker refuses fails by that refusal when the connection ends
+  right behind it, and so does a client's connect. The start settled as if its name were held. A participant's
+  start whose inbox its broker refuses names that refusal too, also where RabbitMQ refuses it by its permissions
+  and ends the management's session instead of answering.
+- On the C# side, an AMQP link lost before its inbox is attached, while a publication is written, or while its
+  stop waits for a publication's outcome, fails that call as lost. Its message said that the broker had refused
+  it.
+- On the C# side, a publication over AMQP 1.0 keeps the outcome its broker gave when the connection ends right
+  behind it. Under load it sometimes failed as lost, and a connect to a name nobody serves with it.
+- On the TypeScript side, an AMQP inbox let go and asked again while its link is up fails with
+  `BrokerDeniedError` when its broker ends its session. It failed as if the link had been lost.
+- On the C# side, an inbox its broker's management refuses fails its start at once. The start waited for that
+  management's session to end, and failed by its timeout, naming no refusal, where the broker never ended it.
+- On the C# side, an AMQP link its broker closes fails its calls and its start in the words of that CLOSE. They
+  often said that the library had closed it, with no error.
+- On the C# side, an AMQP link whose broker ends a session under several calls at once refuses only what that
+  session held. Its library could answer that end on the next session, which RabbitMQ then ended too: publications
+  the broker had not refused failed as refused, one could wait for ever, and a name attached again could cost its
+  link. A name subscribed beside one its broker refuses, or as another is let go, could fail or lose its link in the
+  same way.
+- On the C# side, a publication over AMQP 1.0 given up by its cancellation token leaves every other on its session
+  to settle. Its library could lose track of those behind it, which then waited for ever.
+- On the Rust side, the report of a name its server does not serve holds its adapter's error as its source, so
+  that `BrokerError::Denied` is found beneath it, as on the other sides.
+- An MQTT 5 link ends on every side on a packet too short for its Packet Identifier, or of a Packet Identifier
+  of 0. On the TypeScript side, a PUBREL too short for its own threw past every listener, which ends a Node
+  process that handles no uncaught exception. That side kept its link on an identifier of 0 and on a short
+  PUBACK or PUBLISH, and the C# side on an identifier of 0 but in a PUBREL.
+- On the C# side, an MQTT 5 link whose broker writes a DISCONNECT with its CONNACK is lost before the
+  participant asks its inbox over it, so it counts toward no `MaximumAttempts`, as on the other sides.
 
 ## [0.21.0] - 2026-12-27
 
@@ -5668,7 +5653,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.21.0...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.22.0...develop
+[0.22.0]: https://github.com/francisdesjardins/bead/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/francisdesjardins/bead/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/francisdesjardins/bead/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/francisdesjardins/bead/compare/v0.18.3...v0.19.0

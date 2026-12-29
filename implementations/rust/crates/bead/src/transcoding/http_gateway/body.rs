@@ -228,7 +228,7 @@ pub(crate) struct Reading {
 }
 
 /// Why a body read no whole.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) enum Unread {
     /// Past `maximumBodyBytes`: 413.
     TooLarge,
@@ -242,18 +242,45 @@ pub(crate) enum Unread {
     Gone,
     /// What HTTP cannot frame, a malformed chunk among it: 400, as HTTP answers it.
     Malformed,
+    /// Failed by a stream its application put in its place, with that stream's error: 500.
+    Failed(Arc<dyn Error + Send + Sync>),
 }
 
-// whether a body's error is HTTP's refusal of its framing, which is answered, and not its request
-// cut short or gone, which is not: as the HTTP transport tells them apart
-fn is_malformed(error: Box<dyn Error + Send + Sync>) -> bool {
-    error.downcast::<hyper::Error>().is_ok_and(|error| {
-        let is_cut = Error::source(&*error)
-            .and_then(|source| source.downcast_ref::<std::io::Error>())
-            .is_some_and(|error| error.kind() == std::io::ErrorKind::UnexpectedEof);
+// hyper's own error in `error`, itself or under what an application's body wraps it in
+fn hyper_error_of<'e>(error: &'e (dyn Error + 'static)) -> Option<&'e hyper::Error> {
+    let mut link = Some(error);
 
-        !error.is_incomplete_message() && !is_cut
-    })
+    while let Some(error) = link {
+        if let Some(found) = error.downcast_ref::<hyper::Error>() {
+            return Some(found);
+        }
+
+        // ! an `io::Error` made of another gives that one's source as its own, never that one
+        link = error
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::get_ref)
+            .map_or_else(|| error.source(), |inner| Some(inner));
+    }
+
+    None
+}
+
+// why a body's error left it unread: HTTP's refusal of its framing, its request cut short or gone,
+// as the HTTP transport tells them apart, or a fault of the application's own stream
+fn unread_of(error: Box<dyn Error + Send + Sync>) -> Unread {
+    let Some(found) = hyper_error_of(&*error) else {
+        return Unread::Failed(Arc::from(error));
+    };
+    let is_cut = found
+        .source()
+        .and_then(|source| source.downcast_ref::<std::io::Error>())
+        .is_some_and(|error| error.kind() == std::io::ErrorKind::UnexpectedEof);
+
+    if found.is_incomplete_message() || is_cut {
+        Unread::Gone
+    } else {
+        Unread::Malformed
+    }
 }
 
 // what a body holds of the budget, given back as it settles
@@ -381,13 +408,7 @@ where
                 buffer.extend_from_slice(&piece);
                 slow.rearm((reading, due_of(reading, (head_at, received))));
             }
-            Some(Err(error)) => {
-                return Err(if is_malformed(error.into()) {
-                    Unread::Malformed
-                } else {
-                    Unread::Gone
-                });
-            }
+            Some(Err(error)) => return Err(unread_of(error.into())),
             None => {
                 if reading
                     .judged

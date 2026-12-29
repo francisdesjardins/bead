@@ -19,6 +19,7 @@
   BROKER_DELIVERIES	src/transport/constants.ts
   BROKER_PUBLISHED	src/transport/constants.ts
   BrokerDelivery	src/transport/types.ts
+  BrokerDeniedError	src/broker/broker-denied-error.ts
   BrokerPublished	src/transport/types.ts
   BrokerTopic	src/transport/types.ts
   IBrokerAdapter	src/transport/types.ts
@@ -1369,6 +1370,9 @@ src/amqp/amqp-broker-adapter.ts createAmqpBrokerAdapter
   const createAmqpBrokerAdapter(options: IAmqpBrokerAdapterOptions): IAmqpBrokerAdapter
 src/amqp/messages.ts MAXIMUM_MESSAGE_SIZE
   const MAXIMUM_MESSAGE_SIZE: 16777216
+src/broker/broker-denied-error.ts BrokerDeniedError
+  class BrokerDeniedError extends GenericError
+    name: string
 src/broker/broker-participant.ts BODY_GRACE_PERIOD
   const BODY_GRACE_PERIOD: 5000
 src/broker/broker-participant.ts IBrokerParticipant

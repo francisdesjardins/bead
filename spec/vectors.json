@@ -24,10 +24,11 @@
     "A parcel refusal is what a side makes of a message that does not read as a parcel: no-parcel, under 28 bytes or of a first byte outside 0xB1 to 0xBF, which it drops in silence and reports; or does-not-read, a parcel that does not read, of layout 0xB1 or, for an OPEN's id, of any layout, which closes its connection with 1002, reported; an OPEN that does not read names no connection, and is dropped and reported (section 15.17).",
     "An MQTT 5 publish bound is section 15.30's count with no broker: a PUBLISH to topic, its UTF-8 bytes, at qos, 1 or 0, with a Message Expiry Interval where expiry is true; largestPayload, the largest payload whose packet is within maximumPacketSize and whose Remaining Length is at most 268,435,455, null where an empty one does not fit; and packetBytes, that packet's every byte, null alike.",
     "An MQTT 5 acknowledgement's codes are a PUBACK's, a SUBACK's or an UNSUBACK's, by packet and by type, its fixed header's packet type, 4, 9 or 11, and named, the Reason Codes its table names (sections 15.27 to 15.29): a side plays every code from 0x00 to 0xFF of each, read as its table names it where named holds it, a refusal of its request where it is 0x80 or more, and otherwise a packet its client cannot read.",
+    "An MQTT 5 malformed packet is a packet, whole, too short for its Packet Identifier or of one of 0 (section 15.29): a side whose link reads it loses that link, with no DISCONNECT, and hands on nothing that came behind it.",
     "An AMQP 1.0 message is section 15.35's profile: a message to the address to, its UTF-8 bytes, of payloadLength bytes each payloadByte, with a header whose ttl is ttl, in milliseconds, where ttl is given, and none where it is not; bytes is the whole message, which a side's writer writes to its every byte.",
     "An AMQP 1.0 publish bound is section 15.37's count with no broker: a message to address, its UTF-8 bytes, a life counted whatever the message; largestPayload, the largest payload whose message is within maximumMessageSize, at most 4,294,967,295, null where an empty one does not fit; and messageBytes, that message's every byte, null alike."
   ],
-  "specVersion": "0.24.0",
+  "specVersion": "0.25.0",
   "headers": [
     {
       "name": "a request",
@@ -9130,6 +9131,113 @@
         143,
         145
       ]
+    }
+  ],
+  "mqttMalformed": [
+    {
+      "name": "a PUBACK of no byte",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "40 00"
+    },
+    {
+      "name": "a PUBACK of one byte",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "40 01 00"
+    },
+    {
+      "name": "a PUBACK of a Packet Identifier of 0 and no Reason Code",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "40 02 00 00"
+    },
+    {
+      "name": "a PUBACK of a Packet Identifier of 0 that takes",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "40 03 00 00 00"
+    },
+    {
+      "name": "a PUBACK of a Packet Identifier of 0 that refuses",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "40 04 00 00 87 00"
+    },
+    {
+      "name": "a SUBACK of one byte",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "90 01 00"
+    },
+    {
+      "name": "a SUBACK of a Packet Identifier of 0",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "90 04 00 00 00 01"
+    },
+    {
+      "name": "an UNSUBACK of one byte",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "B0 01 00"
+    },
+    {
+      "name": "an UNSUBACK of a Packet Identifier of 0",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "B0 04 00 00 00 00"
+    },
+    {
+      "name": "a PUBREL of no byte",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "62 00"
+    },
+    {
+      "name": "a PUBREL of one byte",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "62 01 00"
+    },
+    {
+      "name": "a PUBREL of a Packet Identifier of 0",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "62 02 00 00"
+    },
+    {
+      "name": "a PUBLISH of QoS 1 that ends at its topic",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "32 0C 00 0A 62 65 61 64 2F 69 2F 61 64 61"
+    },
+    {
+      "name": "a PUBLISH of QoS 1 that ends a byte past its topic",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "32 0D 00 0A 62 65 61 64 2F 69 2F 61 64 61 00"
+    },
+    {
+      "name": "a PUBLISH of QoS 1 of a Packet Identifier of 0",
+      "clauses": [
+        "15.29"
+      ],
+      "bytes": "32 10 00 0A 62 65 61 64 2F 69 2F 61 64 61 00 00 00 07"
     }
   ],
   "mqttConnect": [

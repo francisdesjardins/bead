@@ -76,7 +76,7 @@ const helloService = (name: string, version = '1.0.0'): string => {
   cpSync(HELLO, join(folder, 'contract', 'proto'), { recursive: true });
   writeFileSync(
     join(folder, 'contract', 'beadc.yaml'),
-    `version: 1\ninit:\n  beadc: ${beadcVersion()}\n  name: hello\ncontract:\n  version: ${version}\nsource:\n  proto: [proto]\nblueprint: gen/hello.blueprint.json\n`
+    `version: 1\ninit:\n  beadc: ${beadcVersion()}\n  name: hello\ncontract:\n  version: ${version}\nsource:\n  proto: [proto]\nblueprint: generated/hello.blueprint.json\n`
   );
 
   return folder;
@@ -178,7 +178,7 @@ test('writes a contract alone without --language, which check and blueprint pass
   expect(config).not.toContain('outputs:');
   expect(beadc(['check'], folder)).toEqual({ status: 0, stdout: '', stderr: '' });
   expect(beadc(['blueprint'], folder)).toEqual({ status: 0, stdout: '', stderr: '' });
-  expect(existsSync(join(folder, 'gen', 'hello_world.blueprint.json'))).toBe(true);
+  expect(existsSync(join(folder, 'generated', 'hello_world.blueprint.json'))).toBe(true);
   expect(beadc(['generate', '--check'], folder).status).toBe(0);
 });
 
@@ -614,7 +614,6 @@ test("writes each resolver failing until it is written, but its own contract's E
     const text = [...filesOf(hello)]
       .filter(([path]) => {
         return (
-          !path.startsWith('gen/') &&
           !path.startsWith('generated/') &&
           !path.startsWith('src/generated/') &&
           !path.startsWith('contract/')
@@ -1474,7 +1473,7 @@ test('appends its .gitattributes and .gitignore lines once', async () => {
       '* text=auto',
       'beadc.sh text eol=lf',
       'beadc.ps1 text eol=lf',
-      'gen/** text eol=lf linguist-generated=true',
+      'generated/** text eol=lf linguist-generated=true',
       '',
     ].join('\n')
   );
@@ -1504,7 +1503,6 @@ test('appends its .gitattributes and .gitignore lines once', async () => {
     [
       'beadc.sh text eol=lf',
       'beadc.ps1 text eol=lf',
-      'gen/** text eol=lf linguist-generated=true',
       'generated/** text eol=lf linguist-generated=true',
       '',
     ].join('\n')
@@ -1633,7 +1631,7 @@ test("describes a procedure added to init's own .proto by its own comment alone"
   );
   await init({ client: ['websocket'], server: ['websocket'] });
 
-  for (const path of ['gen/demo.blueprint.json', 'generated/demo/v1/demo_bead.ts']) {
+  for (const path of ['generated/demo.blueprint.json', 'generated/demo/v1/demo_bead.ts']) {
     expect(readFileSync(join(folder, path), 'utf8'), path).not.toContain('add a procedure');
   }
 });
@@ -2306,7 +2304,7 @@ test('a procedure a second init adds stands in its own service, where another se
       writeFileSync(join(folder, 'contract', 'proto', 'shop', 'v1', 'shop.proto'), proto);
       writeFileSync(
         join(folder, 'contract', 'beadc.yaml'),
-        `version: 1\ninit:\n  beadc: ${version}\n  name: shop\ncontract:\n  version: 1.0.0\nsource:\n  proto: [proto]\nblueprint: gen/shop.blueprint.json\n`
+        `version: 1\ninit:\n  beadc: ${version}\n  name: shop\ncontract:\n  version: 1.0.0\nsource:\n  proto: [proto]\nblueprint: generated/shop.blueprint.json\n`
       );
       await initProject('shop', {
         folder,
@@ -2380,7 +2378,7 @@ test("gives the wiring the services it holds, none its gateway holds alone, from
 
     writeFileSync(
       join(folder, 'contract', 'beadc.yaml'),
-      `version: 1\ninit:\n  beadc: ${version}\n  name: shop\ncontract:\n  version: 1.0.0\nsource:\n  proto: [proto]\nblueprint: gen/shop.blueprint.json\n`
+      `version: 1\ninit:\n  beadc: ${version}\n  name: shop\ncontract:\n  version: 1.0.0\nsource:\n  proto: [proto]\nblueprint: generated/shop.blueprint.json\n`
     );
     await initProject('shop', {
       folder,
@@ -2905,14 +2903,13 @@ test('a second init leaves the generated code in the folder beadc.yaml names', a
     flags: { language: ['typescript'], server: ['websocket'] },
   });
 
-  // * a project whose output is in `gen/`, the blueprint's folder
-  for (const each of readdirSync(join(folder, 'generated'))) {
-    renameSync(join(folder, 'generated', each), join(folder, 'gen', each));
-  }
+  // * a project whose output and blueprint are in `gen/`
+  renameSync(join(folder, 'generated'), join(folder, 'gen'));
 
   for (const [file, from, to] of [
     ['beadc.yaml', '    out: generated\n', '    out: gen\n'],
-    ['.gitattributes', 'generated/** text eol=lf linguist-generated=true\n', ''],
+    ['beadc.yaml', 'blueprint: generated/', 'blueprint: gen/'],
+    ['.gitattributes', 'generated/** text', 'gen/** text'],
   ] as const) {
     const text = readFileSync(join(folder, file), 'utf8');
 

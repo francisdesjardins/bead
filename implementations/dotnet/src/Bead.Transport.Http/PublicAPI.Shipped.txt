@@ -56,6 +56,7 @@ Bead.Transport.Http.HttpTransportClient.DisposeAsync() -> System.Threading.Tasks
 Bead.Transport.Http.HttpTransportClient.Error -> System.Action<System.Exception!>?
 Bead.Transport.Http.HttpTransportClient.HttpTransportClient(Bead.Transport.Http.HttpTransportClientOptions? options = null) -> void
 Bead.Transport.Http.HttpTransportClient.IsListening.get -> bool
+Bead.Transport.Http.HttpTransportClient.IsOpen.get -> bool
 Bead.Transport.Http.HttpTransportClient.IsSecure.get -> bool
 Bead.Transport.Http.HttpTransportClient.Message -> System.Action<Bead.TransportMessage>?
 Bead.Transport.Http.HttpTransportClient.Pause() -> void
@@ -148,6 +149,8 @@ Bead.Transport.Http.HttpTransportServerOptions.Hosts.init -> void
 Bead.Transport.Http.HttpTransportServerOptions.HttpTransportServerOptions() -> void
 Bead.Transport.Http.HttpTransportServerOptions.InactivityTimeout.get -> System.TimeSpan
 Bead.Transport.Http.HttpTransportServerOptions.InactivityTimeout.init -> void
+Bead.Transport.Http.HttpTransportServerOptions.KeepAliveTimeout.get -> System.TimeSpan?
+Bead.Transport.Http.HttpTransportServerOptions.KeepAliveTimeout.init -> void
 Bead.Transport.Http.HttpTransportServerOptions.MaximumBodyBytes.get -> int
 Bead.Transport.Http.HttpTransportServerOptions.MaximumBodyBytes.init -> void
 Bead.Transport.Http.HttpTransportServerOptions.MaximumConnections.get -> int

@@ -262,6 +262,8 @@ export interface IVectors {
     willProperties?: string;
   }[];
   mqttFirstBytes: IMqttFirstBytesVector[];
+  /** A packet of no Packet Identifier it can be of, which loses its link (spec 15.29). */
+  mqttMalformed: INamed[];
   mqttPublishBounds: IMqttPublishBoundVector[];
   parcelRefusals: IParcelRefusalVector[];
   parcels: IParcelVector[];

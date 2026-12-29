@@ -1237,10 +1237,45 @@ impl Body for Left {
     }
 }
 
+// a stream of an application's own in the body's place, which fails once it is read
+struct Failing;
+
+impl Body for Failing {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        _context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, std::io::Error>>> {
+        Poll::Ready(Some(Err(std::io::Error::other("the disk is full"))))
+    }
+}
+
+// hyper's body under an application's own, its errors wrapped in the application's
+struct Wrapped {
+    body: hyper::body::Incoming,
+}
+
+impl Body for Wrapped {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, std::io::Error>>> {
+        Pin::new(&mut self.body)
+            .poll_frame(context)
+            .map_err(std::io::Error::other)
+    }
+}
+
 // the gateway mounted by hyper's `service_fn` on each socket a listener accepts over HTTP/1.1,
 // behind a reader its request's `x-reader` names: `taken`, its body read whole and the same request
 // handed on; `replaced`, an ended body in its place; `nothing`, a stream of nothing that shows no
-// hint; none, the request as it came
+// hint; `failing`, a stream that fails; `wrapped`, its body under one of the application's own;
+// none, the request as it came
 async fn mounted_behind_reader(gateway: bead::HttpGateway) -> u16 {
     let listener = tokio::net::TcpListener::bind((HOST, 0))
         .await
@@ -1295,6 +1330,19 @@ async fn mounted_behind_reader(gateway: bead::HttpGateway) -> u16 {
                                                 is_end_stream: false,
                                             },
                                         ),
+                                        Some(peer),
+                                    )
+                                    .await
+                            }
+                            Some("failing") => {
+                                gateway
+                                    .answer(http::Request::from_parts(parts, Failing), Some(peer))
+                                    .await
+                            }
+                            Some("wrapped") => {
+                                gateway
+                                    .answer(
+                                        http::Request::from_parts(parts, Wrapped { body }),
                                         Some(peer),
                                     )
                                     .await
@@ -1421,6 +1469,92 @@ async fn refuses_500_a_body_read_before_it_by_the_server_it_is_mounted_on_report
     }
 
     assert_eq!(parted, Vec::<String>::new());
+
+    fixture.dispose().await.expect("disposed");
+}
+
+// a mounted echo's octets, behind the reader `reader` names, its body framed by `framing`
+fn echoed_behind((port, reader): (u16, &str), (framing, body): (&str, &str)) -> Vec<u8> {
+    format!(
+        "POST /api/Transcoding/echo HTTP/1.1\r\nhost: {HOST}:{port}\r\ncontent-type: application/json\r\nx-reader: {reader}\r\n{framing}\r\n\r\n{body}"
+    )
+    .into_bytes()
+}
+
+// transcoding 7.6
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn answers_500_and_reports_a_fault_of_the_stream_a_middleware_puts_in_the_body_s_place_never_400()
+ {
+    let fixture = started_with((|_: &mut HttpGatewayOptions| {}, false)).await;
+    let reported = reported_by(&fixture);
+    let port = mounted_behind_reader(fixture.gateway.clone()).await;
+
+    for (framing, body) in [
+        ("content-length: 2", "{}"),
+        ("transfer-encoding: chunked", "2\r\n{}\r\n0\r\n\r\n"),
+    ] {
+        let answered = exchanged(port, &echoed_behind((port, "failing"), (framing, body))).await;
+
+        assert_eq!(answered.head.status, 500, "{framing}");
+        assert_eq!(
+            String::from_utf8_lossy(&answered.body),
+            "{\"status\":500,\"title\":\"Internal Server Error\",\"type\":\"about:blank\"}",
+            "{framing}: the stream's own words kept from the client"
+        );
+        assert_eq!(
+            std::mem::take(&mut *locked(&reported)),
+            ["the disk is full"],
+            "{framing}"
+        );
+    }
+
+    fixture.dispose().await.expect("disposed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reads_hyper_s_own_error_under_a_body_of_the_application_s_as_hyper_s() {
+    let fixture = started_with((|_: &mut HttpGatewayOptions| {}, false)).await;
+    let reported = reported_by(&fixture);
+    let port = mounted_behind_reader(fixture.gateway.clone()).await;
+    let malformed = exchanged(
+        port,
+        &echoed_behind((port, "wrapped"), ("transfer-encoding: chunked", "zz\r\n")),
+    )
+    .await;
+
+    assert_eq!(malformed.head.status, 400, "a chunk HTTP cannot frame");
+    assert_eq!(field(&malformed, "bead-refusal"), None, "unmarked");
+
+    // * a client gone halfway through its body: no fault to report
+    let mut gone = tokio::net::TcpStream::connect((HOST, port))
+        .await
+        .expect("connected");
+
+    tokio::io::AsyncWriteExt::write_all(
+        &mut gone,
+        &echoed_behind((port, "wrapped"), ("content-length: 13", "{")),
+    )
+    .await
+    .expect("written");
+    tokio::io::AsyncWriteExt::shutdown(&mut gone)
+        .await
+        .expect("its side ended");
+
+    let mut left = Vec::new();
+
+    patience(
+        PATIENCE,
+        tokio::io::AsyncReadExt::read_to_end(&mut gone, &mut left),
+    )
+    .await
+    .expect("its socket closed in time")
+    .ok();
+    assert!(
+        !String::from_utf8_lossy(&left).contains("500"),
+        "{}",
+        String::from_utf8_lossy(&left)
+    );
+    assert_eq!(*locked(&reported), Vec::<String>::new());
 
     fixture.dispose().await.expect("disposed");
 }

@@ -1145,7 +1145,7 @@ jobs:
             exit 1
           fi
           # * the hooks of the interop's procedures 20 and 21, which every interop server of ours gives
-          git archive --format=tar "$tag" | node builder/src/cli.ts breaking --against - --error-format github --fail-on-warning --except SERVICE_SAME_HOOKS@service:1/hook:known --except SERVICE_SAME_HOOKS@service:1/hook:writer
+          git archive --format=tar "$tag" | node builder/src/cli.ts breaking --against - --error-format github --fail-on-warning
           cd examples/hello
           git archive --format=tar "$tag" | node ../../builder/src/cli.ts breaking --against - --error-format github --fail-on-warning
 
@@ -1198,11 +1198,12 @@ jobs:
   # Each project of examples/, written as a consumer writes one, its runtimes from their source: a
   # Yarn portal, a ProjectReference and a Cargo path. First what the examples copy or take from
   # beadc, held to their source; then examples/hello: beadc on Node from builder/ holds its
-  # generated files and writes the copy of Bead's options buf reads; buf's lint and layout over its
-  # .proto; each half's gates and its build; then tools/hello-external.mjs builds the three halves
-  # again from hello's sources, their messages written by their platform's own generator; then each
-  # client against each server, both modes of each half, each server's gateway asked after its
-  # clients, every half printing tools/hello-transcript.txt and stopped by SIGTERM, exit 0.
+  # generated files and writes the copy of Bead's options buf reads, and holds what it generates in
+  # docs/guides/contracts; buf's lint and layout over hello's .proto; each half's gates and its
+  # build; then tools/hello-external.mjs builds the three halves again from hello's sources,
+  # their messages written by their platform's own generator; then each client against each server,
+  # both modes of each half, each server's gateway asked after its clients, every half printing
+  # tools/hello-transcript.txt and stopped by SIGTERM, exit 0.
   # On the current line and on the floor the TypeScript half's engines.node declares. The Rust half
   # on the current line's leg alone, on the toolchain its rust-toolchain.toml pins, the Rust side's,
   # its two binaries over one target folder: its pairs played there, Node's floor no part of it.
@@ -1275,6 +1276,13 @@ jobs:
           node ../../builder/src/cli.ts generate --check
           node ../../builder/src/cli.ts generate
           git diff --exit-code -- .
+      # what each side's check compiles the guides' code blocks with
+      - name: The guides' contracts, what beadc generates from their .proto
+        shell: bash
+        run: |
+          for contract in office station; do
+            (cd "docs/guides/contracts/$contract" && node ../../../../builder/src/cli.ts generate --check)
+          done
       - run: $YARN install --immutable
         working-directory: examples/hello/typescript
       - name: hello's .proto, buf's lint and layout

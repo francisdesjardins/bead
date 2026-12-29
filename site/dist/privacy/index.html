@@ -1859,7 +1859,8 @@ footer {
   <h2>In short</h2>
   <p>
     Bead DevTools is a Chrome extension that adds a Bead panel to DevTools. The panel shows the
-    calls, envelopes, metrics and broker parcels of the Bead clients built by the page you inspect.
+    calls, envelopes and metrics of the Bead clients the page you inspect builds, and the parcels of
+    the broker participants it builds.
   </p>
   <ul>
     <li>It reads only what a page's Bead clients tell its hook, and Bead's own HTTP exchanges.</li>
@@ -1876,8 +1877,8 @@ footer {
   <h2>What it reads</h2>
   <p>
     On every page, before the page's own scripts run, the extension defines a hook. A Bead client
-    built in that page announces itself to the hook. Until a Bead panel is open on the tab, the
-    hook passes on nothing but that a client announced itself, and its kind.
+    built in that page announces itself to the hook. Until a Bead panel is open on the tab, the hook
+    passes on nothing but that a client announced itself, and its kind.
   </p>
   <p>While a Bead panel is open on the tab, the hook and the panel read:</p>
   <ul>
@@ -1897,8 +1898,10 @@ footer {
     </li>
   </ul>
   <p>
-    A credential a call carries is recorded by its scheme alone, never its token. A page or an
-    application can keep its clients from the panel by giving them <code>devtools: false</code>.
+    The hook records a call's credential by its scheme alone, never its token. The body of an HTTP
+    exchange can hold a token. The panel keeps that body in its memory with the rest, and never
+    shows the token. A page or an application can keep its clients from the panel by giving them
+    <code>devtools: false</code>.
   </p>
 </section>
 
@@ -1910,15 +1913,21 @@ footer {
     DevTools stays open. The extension writes none of it to your disk.
   </p>
   <p>
-    The panel keeps two choices of yours in the extension's own storage, on your device: where it
-    places a call's detail, and the share of the split between the list and the detail. It keeps
-    nothing else there.
+    The panel keeps three choices of yours in the extension's own storage, on your device: where it
+    places a call's detail, the share of the split between the list and the detail, and the widths
+    you give the lists' columns. It keeps nothing else there.
   </p>
-  <p>Three actions write or read a file, and each only when you ask:</p>
+  <p>Four actions take data out of the panel or bring it in, and each only when you ask:</p>
   <ul>
-    <li>Export saves the records the panel holds as a JSON file, where your browser saves files.</li>
+    <li>
+      Export saves the records the panel holds as a JSON file, where your browser saves files.
+    </li>
     <li>Import reads a JSON file you choose, in the panel alone.</li>
     <li>A call's menu copies its request, its answer or a snippet to your clipboard.</li>
+    <li>
+      Copy as conversation copies an HTTP exchange's envelopes to your clipboard, with their
+      payloads, a token's bytes set to zero.
+    </li>
   </ul>
 </section>
 
@@ -1935,8 +1944,8 @@ footer {
     messaging.
   </p>
   <p>
-    The extension changes nothing on the page but the hook it defines. It reloads the page only
-    when you ask it to.
+    The extension changes nothing on the page but the hook it defines. It reloads the page only when
+    you ask it to.
   </p>
 </section>
 
@@ -1949,8 +1958,8 @@ footer {
     <li>
       two content scripts on every address, <code>&lt;all_urls&gt;</code>, at
       <code>document_start</code>: the hook, in the page's own world, which must be in place before
-      the page's Bead client loads; and the bridge, in the extension's
-      isolated world, which carries the hook's records to the panel;
+      the page's Bead client loads; and the bridge, in the extension's isolated world, which carries
+      the hook's records to the panel;
     </li>
     <li>a DevTools page, which adds the Bead panel to DevTools;</li>
     <li>a service worker, which pairs each tab with the panel open on it.</li>
@@ -1964,11 +1973,10 @@ footer {
 <section id="contact">
   <h2>Contact</h2>
   <p>
-    This page states what the extension does in its current version. A version that changes what
-    it reads, keeps or sends changes this page with it. The code is open, under the Apache-2.0
-    licence, in <a href="https://github.com/francisdesjardins/bead">Bead's repository</a>. Ask a
-    question or report a problem in its
-    <a href="https://github.com/francisdesjardins/bead/issues">issues</a>.
+    This page states what the extension does in its current version. A version that changes what it
+    reads, keeps or sends changes this page with it. The code is open, under the Apache-2.0 licence,
+    in <a href="https://github.com/francisdesjardins/bead">Bead's repository</a>. Ask a question or
+    report a problem in its <a href="https://github.com/francisdesjardins/bead/issues">issues</a>.
   </p>
 </section>
 
@@ -2064,9 +2072,10 @@ footer {
     </li>
   </ul>
   <p>
-    Un justificatif que porte un appel n'est noté que par son schéma, jamais par son jeton. Une page
-    ou une application peut tenir ses clients à l'écart du panneau en leur donnant
-    <code>devtools: false</code>.
+    Le crochet ne note le justificatif d'un appel que par son schéma, jamais par son jeton. Le corps
+    d'un échange HTTP peut contenir un jeton. Le panneau garde ce corps en mémoire avec le reste, et
+    ne montre jamais le jeton. Une page ou une application peut tenir ses clients à l'écart du
+    panneau en leur donnant <code>devtools: false</code>.
   </p>
 </section>
 
@@ -2079,11 +2088,14 @@ footer {
     disque.
   </p>
   <p>
-    Le panneau garde deux de vos choix dans le stockage propre à l'extension, sur votre appareil :
-    où il place le détail d'un appel, et la part de la séparation entre la liste et le détail. Il
-    n'y garde rien d'autre.
+    Le panneau garde trois de vos choix dans le stockage propre à l'extension, sur votre appareil :
+    où il place le détail d'un appel, la part de la séparation entre la liste et le détail, et la
+    largeur que vous donnez aux colonnes des listes. Il n'y garde rien d'autre.
   </p>
-  <p>Trois actions écrivent ou lisent un fichier, chacune seulement à votre demande :</p>
+  <p>
+    Quatre actions sortent des données du panneau ou y en font entrer, chacune seulement à votre
+    demande :
+  </p>
   <ul>
     <li>
       Export enregistre les enregistrements que tient le panneau dans un fichier JSON, là où votre
@@ -2093,6 +2105,10 @@ footer {
     <li>
       Le menu d'un appel copie sa requête, sa réponse ou un extrait de code dans votre
       presse-papiers.
+    </li>
+    <li>
+      Copy as conversation copie les enveloppes d'un échange HTTP dans votre presse-papiers, avec
+      leurs charges, les octets d'un jeton mis à zéro.
     </li>
   </ul>
 </section>
@@ -2143,8 +2159,8 @@ footer {
   <p>
     Cette page dit ce que fait l'extension dans sa version actuelle. Une version qui change ce
     qu'elle lit, garde ou envoie change cette page avec elle. Le code est ouvert, sous la licence
-    Apache-2.0, dans <a href="https://github.com/francisdesjardins/bead">le dépôt de Bead</a>.
-    Posez une question ou signalez un problème dans ses
+    Apache-2.0, dans <a href="https://github.com/francisdesjardins/bead">le dépôt de Bead</a>. Posez
+    une question ou signalez un problème dans ses
     <a href="https://github.com/francisdesjardins/bead/issues">issues</a>.
   </p>
 </section>

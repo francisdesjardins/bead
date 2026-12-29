@@ -96,8 +96,8 @@ The packages target .NET 10. Keep all the release's `.nupkg` files in one folder
 refer to each other at that version.
 
 NuGet restores from a feed or a folder, never from a file's address. Commit the `.nupkg` files your
-application restores, so a clone can build. The `.gitignore` that `dotnet new gitignore` writes leaves `*.nupkg` out: add
-`!bead-release-X.Y.Z/*.nupkg` at its end.
+application restores, so a clone can build. The `.gitignore` that `dotnet new gitignore` writes leaves
+`*.nupkg` out: add `!bead-release-X.Y.Z/*.nupkg` at its end.
 
 Set `<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>` in your project, and commit the
 `packages.lock.json` it writes. It holds the sha512 of each package the first restore took, and a later one

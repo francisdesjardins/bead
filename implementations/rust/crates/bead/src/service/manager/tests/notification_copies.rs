@@ -3,7 +3,7 @@
 
 use core::fmt;
 use core::marker::PhantomData;
-use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
@@ -48,7 +48,7 @@ struct MessageCopy<T> {
     // which schema of its message it reads and writes by, one type serving several
     schema: u8,
     read: Arc<AtomicUsize>,
-    refuses: Arc<AtomicBool>,
+    refusal: Arc<Mutex<Option<&'static str>>>,
     of: PhantomData<fn() -> T>,
 }
 
@@ -58,7 +58,7 @@ impl<T> MessageCopy<T> {
             message,
             schema: 1,
             read: Arc::default(),
-            refuses: Arc::default(),
+            refusal: Arc::default(),
             of: PhantomData,
         }
     }
@@ -74,7 +74,7 @@ impl<T> Clone for MessageCopy<T> {
             message: self.message,
             schema: self.schema,
             read: Arc::clone(&self.read),
-            refuses: Arc::clone(&self.refuses),
+            refusal: Arc::clone(&self.refusal),
             of: PhantomData,
         }
     }
@@ -95,8 +95,8 @@ impl<T: From<String> + AsRef<str> + Send + 'static> PayloadCodec for MessageCopy
     fn decode(&self, bytes: &Bytes) -> Result<T, CodecRefusal> {
         self.read.fetch_add(1, Ordering::SeqCst);
 
-        if self.refuses.load(Ordering::SeqCst) {
-            return Err(CodecRefusal::new("a required field unset"));
+        if let Some(reason) = *locked(&self.refusal) {
+            return Err(CodecRefusal::new(reason));
         }
 
         TextCodec.decode(bytes).map(T::from)
@@ -662,13 +662,15 @@ async fn a_copy_that_does_not_read_a_notification_leaves_the_other_hearing_it_an
     let _registered = subscribed(&fixture, (&second, hearing(&heard, "b "))).await;
     let _also = joined((&first, callback(&heard, "a "))).await;
 
-    two.refuses.store(true, Ordering::SeqCst);
+    let subscribed_refusal = "a required field unset";
+    let joined_refusal = "not its message";
+    *locked(&two.refusal) = Some(subscribed_refusal);
     deliver(&fixture, (1, "1"));
     fixture.clock.settle().await;
 
     let refused = (
         ProtocolCode::PAYLOAD_UNDECODABLE.get(),
-        "a required field unset".to_owned(),
+        subscribed_refusal.to_owned(),
     );
 
     assert_eq!(*locked(&heard), ["a 1"]);
@@ -676,14 +678,21 @@ async fn a_copy_that_does_not_read_a_notification_leaves_the_other_hearing_it_an
     assert_eq!(locked(&reported).first(), Some(&refused));
     assert_eq!(*locked(&traced), ["true Some(\"1\")"]);
 
-    // none reads it: each says why, and one step is traced, its failure
-    one.refuses.store(true, Ordering::SeqCst);
+    // the joined copy's failure is reported before the router reports the subscribing copy's
+    *locked(&one.refusal) = Some(joined_refusal);
     deliver(&fixture, (1, "2"));
     fixture.clock.settle().await;
     assert_eq!(*locked(&heard), ["a 1"]);
     assert_eq!(
         *locked(&reported),
-        [refused.clone(), refused.clone(), refused]
+        [
+            refused.clone(),
+            (
+                ProtocolCode::PAYLOAD_UNDECODABLE.get(),
+                joined_refusal.to_owned()
+            ),
+            refused,
+        ]
     );
     assert_eq!(*locked(&traced), ["true Some(\"1\")", "false None"]);
     fixture.router.dispose().await.expect("disposed");

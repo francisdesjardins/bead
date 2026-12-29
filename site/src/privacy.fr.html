@@ -59,9 +59,10 @@
     </li>
   </ul>
   <p>
-    Un justificatif que porte un appel n'est noté que par son schéma, jamais par son jeton. Une page
-    ou une application peut tenir ses clients à l'écart du panneau en leur donnant
-    <code>devtools: false</code>.
+    Le crochet ne note le justificatif d'un appel que par son schéma, jamais par son jeton. Le corps
+    d'un échange HTTP peut contenir un jeton. Le panneau garde ce corps en mémoire avec le reste, et
+    ne montre jamais le jeton. Une page ou une application peut tenir ses clients à l'écart du
+    panneau en leur donnant <code>devtools: false</code>.
   </p>
 </section>
 
@@ -74,11 +75,14 @@
     disque.
   </p>
   <p>
-    Le panneau garde deux de vos choix dans le stockage propre à l'extension, sur votre appareil :
-    où il place le détail d'un appel, et la part de la séparation entre la liste et le détail. Il
-    n'y garde rien d'autre.
+    Le panneau garde trois de vos choix dans le stockage propre à l'extension, sur votre appareil :
+    où il place le détail d'un appel, la part de la séparation entre la liste et le détail, et la
+    largeur que vous donnez aux colonnes des listes. Il n'y garde rien d'autre.
   </p>
-  <p>Trois actions écrivent ou lisent un fichier, chacune seulement à votre demande :</p>
+  <p>
+    Quatre actions sortent des données du panneau ou y en font entrer, chacune seulement à votre
+    demande :
+  </p>
   <ul>
     <li>
       Export enregistre les enregistrements que tient le panneau dans un fichier JSON, là où votre
@@ -88,6 +92,10 @@
     <li>
       Le menu d'un appel copie sa requête, sa réponse ou un extrait de code dans votre
       presse-papiers.
+    </li>
+    <li>
+      Copy as conversation copie les enveloppes d'un échange HTTP dans votre presse-papiers, avec
+      leurs charges, les octets d'un jeton mis à zéro.
     </li>
   </ul>
 </section>
@@ -138,8 +146,8 @@
   <p>
     Cette page dit ce que fait l'extension dans sa version actuelle. Une version qui change ce
     qu'elle lit, garde ou envoie change cette page avec elle. Le code est ouvert, sous la licence
-    Apache-2.0, dans <a href="https://github.com/francisdesjardins/bead">le dépôt de Bead</a>.
-    Posez une question ou signalez un problème dans ses
+    Apache-2.0, dans <a href="https://github.com/francisdesjardins/bead">le dépôt de Bead</a>. Posez
+    une question ou signalez un problème dans ses
     <a href="https://github.com/francisdesjardins/bead/issues">issues</a>.
   </p>
 </section>

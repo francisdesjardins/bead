@@ -1030,8 +1030,8 @@ describe('prepare', () => {
 
   test("a generated blueprint's specVersion moves with the spec, and counts as none of its files", () => {
     const root = releasing();
-    const BLUEPRINT = 'examples/hello/gen/hello.blueprint.json';
-    const OTHER = 'examples/hello/gen/other.blueprint.json';
+    const BLUEPRINT = 'examples/hello/generated/hello.blueprint.json';
+    const OTHER = 'examples/hello/generated/other.blueprint.json';
     const GOLDEN = 'builder/test/golden/x.blueprint.json';
     // its specVersion last, as beadc writes it, after the services
     const blueprint = (format, version) => {

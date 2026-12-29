@@ -2,6 +2,7 @@
 
 // dependencies
 
+import { BrokerDeniedError } from './broker-denied-error';
 import {
   CloseCode,
   HALF_BYTES,
@@ -53,6 +54,7 @@ import {
   HEARTBEAT,
   type ISilenceHeartbeat,
 } from '../transport/heartbeat';
+import { nextTask } from '../runtime/later-task';
 import { noop } from '../runtime/noop';
 import { announceParticipantToDevtools } from '../debug/participant-devtools';
 import {
@@ -89,13 +91,13 @@ import type {
 } from '../transport/client-types';
 import { createBrokerTransportServer } from './broker-transport-server';
 import { assertCount } from '../transport/server-bounds';
-import { SubscriptionRefusalError } from './subscription-refusal';
 import type {
   BrokerTransportServer,
   IBrokerTransportServerOptions,
 } from '../transport/server-types';
 
 export { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_BROKER } from '../transport/constants';
+export { BrokerDeniedError } from './broker-denied-error';
 export type {
   BrokerDelivery,
   BrokerPublished,
@@ -483,6 +485,9 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   const connections = new Map<string, IConnectionRecord>();
   // the connects awaiting their answer, by the opener's half
   const awaiting = new Map<string, IBrokerAnswers>();
+  // the connects whose OPEN's word has not come, by the same half: where their link was lost since,
+  // what that loss fails each with unless that word is a refusal
+  const unsaid = new Map<string, { lost?: string }>();
   // the servers' transports, by the names they serve
   const serving = new Map<string, IBrokerServing>();
   // the names its servers' transports hold, each one's alone, from the time each is built
@@ -551,6 +556,8 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   const unclosed: IUnclosed[] = [];
   // the names of the servers' transports whose start is under way, each until that start settled
   const startingNames = new Set<string>();
+  // settled once each such name whose link ended as it was asked was judged
+  let startWords: Promise<void> | undefined;
   // the end of a link that each server's transport last reported as its broker's refusal
   const endings = new WeakMap<IBrokerServing, unknown>();
   // * whether a reconnection brought its link, no start nor connect, and when that link told `up`
@@ -634,6 +641,8 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     }
   ): Promise<BrokerPublished | undefined> => {
     const asked = epoch;
+    // ! the stop current at its call: a refusal its stop took is not reported, whenever it comes
+    const stop = current;
 
     if (isDebugging()) {
       traceParcel(parcel, {
@@ -647,7 +656,12 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     return adapter
       .publish(publicationOf(topic, { expiresAfter, payload }))
       .catch((reason: unknown) => {
-        if (isLinked && asked === epoch) {
+        // * its broker's refusal, given before its adapter told that link's loss, is reported though
+        // that loss was told since (spec 15.21)
+        if (
+          (isLinked && asked === epoch) ||
+          (reason instanceof BrokerDeniedError && !isMarked(stop))
+        ) {
           const refused = new GenericError(
             `its broker refused ${kindNamed(parcel.kind)}: ${toError(reason).message}`,
             { cause: reason }
@@ -742,8 +756,9 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       return;
     }
 
-    // * a link's end that refused several of its names is one refusal, reported once
-    if (reason instanceof SubscriptionRefusalError && reason.cause !== undefined) {
+    // * a link's end that refused several of its names is one refusal, reported once: an error, by its
+    // identity, where two refusals may carry one code
+    if (reason instanceof BrokerDeniedError && reason.cause instanceof Error) {
       if (endings.get(server) === reason.cause) {
         return;
       }
@@ -784,7 +799,9 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
           topicOf('s', name),
           entry.group === undefined ? {} : { group: entry.group }
         ),
-        subscribing.released.promise,
+        subscribing.released.promise.then(() => {
+          return startingNames.has(name) ? startWords : undefined;
+        }),
       ]);
     } catch (reason) {
       refusal = toError(reason);
@@ -799,7 +816,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     // who asked it (spec 15.21)
     if (subscribing.isReleased || subscribing.link !== nameLink) {
       if (
-        refusal instanceof SubscriptionRefusalError &&
+        refusal instanceof BrokerDeniedError &&
         subscribing.met === undefined &&
         !isMarked(record)
       ) {
@@ -1032,7 +1049,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   // its caller settled in this turn, nothing of that link holds back the next, and a subscription
   // that waited settles (spec 15.21)
   const forgetOperations = (): void => {
-    for (const entry of names.values()) {
+    for (const [name, entry] of names) {
       const { leaving, subscribing, waiting } = entry;
 
       entry.leaving = undefined;
@@ -1041,6 +1058,13 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
       for (const operation of [leaving, subscribing]) {
         if (operation !== undefined) {
+          // ! what an adapter's own calls carry of a refusal its broker gave before that end comes some
+          // microtasks behind it: a start's name is judged, and the next link's names asked, a task
+          // later (spec 15.21, 15.24)
+          if (operation === subscribing && startingNames.has(name)) {
+            startWords = nextTask();
+          }
+
           operation.isReleased = true;
           operation.released.resolve();
         }
@@ -2028,6 +2052,8 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       }
 
       assertConnects();
+      await startWords;
+      assertConnects();
       epoch += 1;
       isDrawn = true;
 
@@ -2241,7 +2267,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
           } catch (reason) {
             // * a link its broker took, then lost before its `up`, is lost too soon as one lost behind
             // it: which came first is its broker's timing. Its inbox refused, it brought no link
-            if (downsAsItLinks !== downsBefore && !(reason instanceof SubscriptionRefusalError)) {
+            if (downsAsItLinks !== downsBefore && !(reason instanceof BrokerDeniedError)) {
               made = 0;
 
               return false;
@@ -2355,7 +2381,19 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       record.drop(new ConnectError(why));
     }
 
-    failAwaiting(why);
+    // ! an OPEN whose word has not come fails its connect by that word, which its adapter gives right
+    // behind this loss: its broker may have refused it first (spec 15.21, 15.24)
+    for (const [key, answers] of awaiting) {
+      const open = unsaid.get(key);
+
+      if (open === undefined) {
+        answers.fail(new ConnectError(why));
+      } else {
+        open.lost = why;
+      }
+    }
+
+    awaiting.clear();
 
     // * what its link held or was asked ends with it
     forgetOperations();
@@ -2620,28 +2658,45 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       const payload = writeParcel(parcel);
       const topic = topicOf('s', name);
       const asked = epoch;
+      const stop = current;
+      const key = keyOf(opener);
+      const open: { lost?: string } = {};
+
+      unsaid.set(key, open);
 
       if (isDebugging()) {
         traceParcel(parcel, { direction: 'tx', topic, bytes: payload.length });
       }
-      // * its word judged against the link it went on: a refusal there, named, its cause; else
-      // what ended that link, its stop or its loss (spec 15.21)
-      return adapter
-        .publish(publicationOf(topic, { expiresAfter, payload }))
-        .catch((reason: unknown) => {
-          if (isLinked && asked === epoch) {
-            throw new ConnectError(
-              `its broker refused ${kindNamed(ParcelKind.OPEN)}: ${toError(reason).message}`,
-              { cause: reason }
-            );
-          }
 
+      // * its word judged against the link it went on: a refusal there, or its broker's given before
+      // that link was told lost, named, its cause; else what ended that link, its stop or its loss
+      // (spec 15.21)
+      let published: BrokerPublished;
+
+      try {
+        published = await adapter.publish(publicationOf(topic, { expiresAfter, payload }));
+      } catch (reason) {
+        if (asked === epoch || (reason instanceof BrokerDeniedError && !isMarked(stop))) {
           throw new ConnectError(
-            current.isMarked
-              ? `the participant ${id} stopped as it connected`
-              : `the link of ${id} went down as it connected`
+            `its broker refused ${kindNamed(ParcelKind.OPEN)}: ${toError(reason).message}`,
+            { cause: reason }
           );
-        });
+        }
+
+        throw new ConnectError(
+          isMarked(stop)
+            ? `the participant ${id} stopped as it connected`
+            : (open.lost ?? `the link of ${id} went down as it connected`)
+        );
+      } finally {
+        unsaid.delete(key);
+      }
+
+      if (open.lost !== undefined && published !== BROKER_PUBLISHED.NO_SUBSCRIBER) {
+        throw new ConnectError(open.lost);
+      }
+
+      return published;
     },
     refuse,
     // * a residual its server does not want, which an OPEN reached: asked one at a time, its

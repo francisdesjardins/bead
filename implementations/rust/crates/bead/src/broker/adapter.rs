@@ -241,6 +241,17 @@ impl BrokerMessage {
 pub enum BrokerError {
     /// A misuse, refused as it was made.
     Refused(ProgrammerError),
+    /// A subscription or a publication its broker refused by its own word, saying it. An adapter gives
+    /// it as its call's failure and before it tells that link lost: its participant then tells the
+    /// refusal from what a loss failed, though its broker ends the link behind it (spec 15.21, 15.24).
+    #[non_exhaustive]
+    Denied {
+        /// What it says.
+        message: String,
+        /// What caused it, where its adapter knows: the end of the link where that end is the refusal, one
+        /// for every subscription it refused.
+        source: Option<Arc<dyn Error + Send + Sync>>,
+    },
     /// What its broker or its link failed with, saying why, and what caused it where it knows.
     #[non_exhaustive]
     Failed {
@@ -270,37 +281,38 @@ impl BrokerError {
         }
     }
 
-    /// What a subscription failed by where its broker's own word failed it (spec 15.21).
-    pub(crate) fn subscription_refusal(&self) -> Option<&SubscriptionRefusal> {
+    /// A broker's refusal of a subscription or of a publication, saying `message`.
+    #[must_use]
+    pub fn denied<M: Into<String>>(message: M) -> Self {
+        Self::Denied {
+            message: message.into(),
+            source: None,
+        }
+    }
+
+    /// A broker's refusal, saying `message`, caused by `source`: the end of the link where that end is
+    /// the refusal, shared by every subscription it refused, which a server then reports once.
+    #[must_use]
+    pub fn denied_by<M: Into<String>>(message: M, source: Arc<dyn Error + Send + Sync>) -> Self {
+        Self::Denied {
+            message: message.into(),
+            source: Some(source),
+        }
+    }
+
+    /// Whether its broker's own word failed it (spec 15.21).
+    pub(crate) const fn is_denied(&self) -> bool {
+        matches!(self, Self::Denied { .. })
+    }
+
+    /// What caused a broker's refusal, where its adapter gives it.
+    pub(crate) const fn denied_source(&self) -> Option<&Arc<dyn Error + Send + Sync>> {
         match self {
-            Self::Failed {
-                source: Some(source),
-                ..
-            } => source.downcast_ref(),
-            Self::Failed { source: None, .. } | Self::Refused(_) => None,
+            Self::Denied { source, .. } => source.as_ref(),
+            Self::Failed { .. } | Self::Refused(_) => None,
         }
     }
 }
-
-/// What an adapter gives as the source of a subscription's failure that its broker refused by its
-/// own word, whatever its link became since: its participant tells it from a bound passed or a link
-/// ended, which a later link asks again (spec 15.21).
-#[derive(Debug, Clone)]
-pub(crate) struct SubscriptionRefusal {
-    /// Its broker's word.
-    pub(crate) word: String,
-    /// The link whose end refused it, by its adapter's own number, which each refusal of that end
-    /// shares; none where its own answer did.
-    pub(crate) ending: Option<u64>,
-}
-
-impl fmt::Display for SubscriptionRefusal {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "its broker's {}", self.word)
-    }
-}
-
-impl Error for SubscriptionRefusal {}
 
 /// An adapter's refusal of a publication to a topic that is not of tokens, naming no topic, as
 /// spec 15.28 refuses one past its broker's bound (spec 15.24).
@@ -324,7 +336,9 @@ impl fmt::Display for BrokerError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Refused(error) => write!(formatter, "{error}"),
-            Self::Failed { message, .. } => formatter.write_str(message),
+            Self::Denied { message, .. } | Self::Failed { message, .. } => {
+                formatter.write_str(message)
+            }
         }
     }
 }
@@ -333,7 +347,7 @@ impl Error for BrokerError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Refused(error) => Some(error),
-            Self::Failed { source, .. } => source
+            Self::Denied { source, .. } | Self::Failed { source, .. } => source
                 .as_ref()
                 .map(|source| -> &(dyn Error + 'static) { source.as_ref() }),
         }
@@ -397,7 +411,8 @@ pub trait BrokerAdapter: Send + Sync + fmt::Debug {
     ///
     /// # Errors
     ///
-    /// A [`BrokerError`] for a refused subscription, an acknowledgement failure, its bound passed,
+    /// A [`BrokerError::Denied`] for a subscription its broker refused, given before its link is told
+    /// lost; another [`BrokerError`] for an acknowledgement failure, its bound passed,
     /// past which it asks its broker to let go of what it may have installed, or a lost link, told
     /// lost before this fails; as it is asked for a topic that is not of tokens, naming none of it
     /// (spec 15.16, 15.24).
@@ -423,7 +438,8 @@ pub trait BrokerAdapter: Send + Sync + fmt::Debug {
     ///
     /// # Errors
     ///
-    /// A [`BrokerError`] for a refused publication, a failed acknowledgement, or a lost link;
+    /// A [`BrokerError::Denied`] for a publication its broker refused, given before its link is told
+    /// lost; another [`BrokerError`] for a failed acknowledgement, or a lost link;
     /// as it is asked for a topic that is not of tokens, naming none of it, and sending nothing
     /// (spec 15.16, 15.24).
     fn publish(

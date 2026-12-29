@@ -196,7 +196,11 @@ public interface IBrokerAdapter
     /// </summary>
     Task Start(BrokerStart? start = null);
 
-    /// <summary>Holds a subscription to <paramref name="topic"/>, alone or in a group; settles once its broker holds it.</summary>
+    /// <summary>
+    /// Holds a subscription to <paramref name="topic"/>, alone or in a group; settles once its broker
+    /// holds it. One its broker refuses fails with a <see cref="BrokerDeniedException"/>, before
+    /// <see cref="Down"/> is raised.
+    /// </summary>
     Task Subscribe(IReadOnlyList<string> topic, BrokerSubscription? subscription = null);
 
     /// <summary>
@@ -209,7 +213,8 @@ public interface IBrokerAdapter
     /// <summary>
     /// Publishes a payload; settles once its broker took it, at least once, or as it goes, at most
     /// once, <see cref="BrokerPublished.Taken"/>; or <see cref="BrokerPublished.NoSubscriber"/> when
-    /// no subscriber takes it, where its broker says so.
+    /// no subscriber takes it, where its broker says so. One its broker refuses fails with a
+    /// <see cref="BrokerDeniedException"/>, before <see cref="Down"/> is raised.
     /// </summary>
     Task<BrokerPublished> Publish(BrokerPublication publication);
 
