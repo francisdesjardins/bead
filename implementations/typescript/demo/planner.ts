@@ -263,7 +263,7 @@ const foldersOf = (
     const sides = (['server', 'client', 'gateway'] as const).filter((side) => {
       return planned[side] !== undefined;
     });
-    const base = `gen/${planned.language}-${transportKeys[at]?.[0] ?? (sides.join('-') || 'whole')}`;
+    const base = `generated/${planned.language}-${transportKeys[at]?.[0] ?? (sides.join('-') || 'whole')}`;
     let folder = base;
 
     for (let count = 2; taken.has(folder); count += 1) {

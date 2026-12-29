@@ -39,7 +39,7 @@ const HELLO = new URL('../examples/hello/', import.meta.url);
 const WINDOWS = process.platform === 'win32';
 
 // the document of the procedures a gateway takes, which beadc embeds in each half and each gateway
-// serves byte for byte: read from the TypeScript half, for the three. gen/openapi.json is the whole
+// serves byte for byte: read from the TypeScript half, for the three. generated/openapi.json is the whole
 // contract's
 const DOCUMENT = Buffer.from(
   JSON.parse(

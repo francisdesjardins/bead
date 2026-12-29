@@ -69,6 +69,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** a connect over HTTP or WebSocket and a gateway caller refuse port 0, as a
   broker's URL does (spec 15.15, transcoding 12.2). Give a custom `fetch` or handler a port in
   the same range. In memory, 0 is still a port.
+- `beadc init` puts a new project's blueprint in `generated/`, beside the code beadc writes, where it was in
+  `gen/`. `examples/hello` and the demo keep theirs there too, with their OpenAPI documents. A project
+  already written keeps the folder its `beadc.yaml` names, and a later `init` leaves it there.
 - `examples/hello` shows an rpc that a program leaves out. Its contract gains `listGreeted`, which
   `beadc.yaml` excludes from each server, client and gateway, so its messages are not generated.
 - `beadc init` writes a TypeScript project that takes Bead by its release's address: `npm install`

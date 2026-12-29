@@ -27,7 +27,7 @@ const ALL: IPlannedSide = { mode: 'all', selections: [EMPTY_SELECTION] };
 
 const demoBlueprint = async (): Promise<IBlueprint> => {
   return readBlueprint(
-    JSON.parse(await readFile(new URL('../gen/demo.blueprint.json', import.meta.url), 'utf8'))
+    JSON.parse(await readFile(new URL('../generated/demo.blueprint.json', import.meta.url), 'utf8'))
   );
 };
 
@@ -106,9 +106,9 @@ test.describe('planOf', () => {
         return folder;
       })
     ).toEqual([
-      'gen/typescript-webSocket',
-      'gen/typescript-server-client-gateway',
-      'gen/csharp-client',
+      'generated/typescript-webSocket',
+      'generated/typescript-server-client-gateway',
+      'generated/csharp-client',
     ]);
     expect(readBackOf(plan)).toEqual(plannedOf(plan));
     expect(findingsOf(plan)).toEqual([]);
@@ -232,8 +232,8 @@ test.describe('planOf', () => {
       },
     ]);
 
-    expect(plan.outputs[0]?.folder).toBe('gen/rust-webSocket');
-    expect(plan.yaml).toContain('  - language: rust\n    out: gen/rust-webSocket\n');
+    expect(plan.outputs[0]?.folder).toBe('generated/rust-webSocket');
+    expect(plan.yaml).toContain('  - language: rust\n    out: generated/rust-webSocket\n');
     expect(readBackOf(plan)).toEqual(plannedOf(plan));
     expect(findingsOf(plan)).toEqual([]);
     expect(refusalsOf(plan)).toEqual([]);
@@ -347,10 +347,10 @@ test.describe('planOf', () => {
     };
 
     expect(folders(packages)).toEqual([
-      'gen/typescript-client',
-      'gen/typescript-client-2',
-      'gen/typescript-client-3',
-      'gen/csharp-whole',
+      'generated/typescript-client',
+      'generated/typescript-client-2',
+      'generated/typescript-client-3',
+      'generated/csharp-whole',
     ]);
     expect(
       folders(
@@ -358,7 +358,11 @@ test.describe('planOf', () => {
           return each !== undefined;
         })
       )
-    ).toEqual(['gen/typescript-client', 'gen/typescript-client-2', 'gen/csharp-whole']);
+    ).toEqual([
+      'generated/typescript-client',
+      'generated/typescript-client-2',
+      'generated/csharp-whole',
+    ]);
   });
 
   test('finds a selection that selects nothing SELECTION_EMPTY, as selectionFindingsOf words it', () => {
@@ -434,10 +438,10 @@ test.describe('planOf', () => {
       [
         'outputs:',
         '  - language: typescript',
-        '    out: gen/typescript-gateway',
+        '    out: generated/typescript-gateway',
         '    gateway: {}',
         '  - language: csharp',
-        '    out: gen/csharp-client',
+        '    out: generated/csharp-client',
         '    client: {}',
         '',
       ].join('\n')
