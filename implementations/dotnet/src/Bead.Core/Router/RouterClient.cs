@@ -294,12 +294,15 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             {
                 Clock = _core.Timing,
                 Post = _core.Post,
+                Reject = _core.RejectWaiting,
                 Report = (reason) =>
                 {
                     ListenerGuard.TellError(Error, reason);
                 },
                 Lose = () =>
                 {
+                    _core.HearClose(ServerConnectionHandle);
+
                     // ! nothing runs in the session it leaves from this turn on, whenever its close is told
                     _authenticating?.Closed("the connection closed before the answer");
                     _sessionToken = null;
@@ -689,12 +692,10 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             return Task.FromException<RouterResult>(new DisconnectException(RouterCore.Disposed));
         }
 
-        return _core.RunCall((token) =>
+        return _core.RunCall((signal) =>
         {
-            return RequestOnLoop(
-                payload,
-                token == request.Options.CancellationToken ? request : request with { Options = request.Options with { CancellationToken = token } });
-        }, request.Options.CancellationToken);
+            return RequestOnLoop(payload, (request, signal));
+        }, (request.Options.CancellationToken, ServerConnectionHandle));
     }
 
     private const string InClear = "its transport leaves the machine in the clear, which a bearer credential never crosses";
@@ -707,8 +708,10 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
 
     // a request, in its turn: the credential it presents, as it is then, and the notification it
     // binds, which it reads there
-    private Task<RouterResult> RequestOnLoop(ReadOnlyMemory<byte> payload, RouterRequest request)
+    private Task<RouterResult> RequestOnLoop(ReadOnlyMemory<byte> payload, (RouterRequest Request, CallSignals.CallSignal? Signal) call)
     {
+        var (request, signal) = call;
+
         // a call that gives no credential of its own presents the default, as it is now
         Credential? byDefault = null;
         var isWithdrawn = false;
@@ -740,6 +743,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             Options = options,
             Procedure = request.Procedure,
             Series = request.Series,
+            Signal = signal,
 
             // ! fails closed: a default withdrawn never falls to the connection's session, or to
             // none, in silence; the call fails before it goes, counted once it starts, withdrawing
@@ -749,9 +753,11 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
 
             // a call that gives no credential waits for its connection to authenticate (spec 13.14)
             Ready = waits && !isInClear && authenticating is not null
-                ? async (timeout) =>
+                ? authenticating.Ready
+                : null,
+            Presented = waits && !isInClear && authenticating is not null
+                ? () =>
                 {
-                    await authenticating.Ready(timeout, request.Options.CancellationToken);
                     presents.Token = _sessionToken;
 
                     return authenticating.Presents is false ? null : Bead.Credential.Opaque();
@@ -770,6 +776,8 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
         // none that is listening
         if (!_notifications.TryGetValue(request.Procedure.Address, out var held) || !ReferenceEquals(held, subscribes))
         {
+            signal?.Dispose();
+
             return Withdrawing(
                 Task.FromException<RouterResult>(new InvalidOperationException(
                     $"{subscribes.Procedure.ProcedureName} is not the notification this router holds for {request.Procedure.ProcedureName}")),
@@ -1205,6 +1213,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
     // what a connection gone takes with it, in its turn: the session, what waits, the notifications
     private void Forget(string reason)
     {
+        _core.HearClose(ServerConnectionHandle);
         _core.Post(() =>
         {
             _authenticating?.Closed(reason);

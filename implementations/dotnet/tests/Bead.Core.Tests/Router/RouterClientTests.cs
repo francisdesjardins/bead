@@ -4034,6 +4034,411 @@ public sealed partial class RouterClientTests
         });
     }
 
+    // spec 9.1; debugging 9.1 and 9.3: the scheduler held, so its token is cancelled before its turn
+    [Fact]
+    public async Task A_call_whose_signal_ends_before_its_turn_goes_nowhere_and_counts_nothing()
+    {
+        var registry = new MetricsRegistry();
+        var clock = new FakeTimeProvider();
+        using var scripted = new ScriptedRouter(new RouterClientOptions { MetricsRegistry = registry, Clock = clock });
+        var (router, transport) = (scripted.Router, scripted.Transport);
+        var request = RequestOf() with { Series = router.DeclareRequester(Service) };
+        using var ending = new CancellationTokenSource();
+        using var gate = new ManualResetEventSlim();
+
+        router.Core.Loop.Post(() =>
+        {
+            gate.Wait(Patience, Cancelled);
+        });
+
+        var waiting = router.Request(new byte[] { 1 }, request with { Options = request.Options with { CancellationToken = ending.Token } });
+
+        await ending.CancelAsync();
+        gate.Set();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return waiting.WaitAsync(Patience, Cancelled);
+        });
+
+        // * past every bound a side gives a send (spec 15.12)
+        clock.Advance(TimeSpan.FromSeconds(5));
+        await router.Core.Loop.WhenIdle();
+        Assert.Empty(transport.Envelopes);
+        Assert.DoesNotContain(CallCountsOf(registry), (line) =>
+        {
+            return line.Contains("started_total", StringComparison.Ordinal) && line.EndsWith(" 1", StringComparison.Ordinal);
+        });
+    }
+
+    // spec 9.1: its token ended first, though a callback registered after the call's is run ahead of it
+    [Fact]
+    public async Task A_call_under_way_whose_signal_s_own_listener_disposes_of_its_router_ends_as_cancelled()
+    {
+        var registry = new MetricsRegistry();
+        var clock = new FakeTimeProvider();
+        using var scripted = new ScriptedRouter(new RouterClientOptions { MetricsRegistry = registry, Clock = clock });
+        var (router, transport) = (scripted.Router, scripted.Transport);
+        var request = RequestOf() with { Series = router.DeclareRequester(Service) };
+        using var ending = new CancellationTokenSource();
+
+        var waiting = router.Request(new byte[] { 1 }, request with { Options = request.Options with { CancellationToken = ending.Token } });
+
+        await router.Core.Loop.WhenIdle();
+        Assert.Single(transport.Envelopes);
+
+        using var disposing = ending.Token.Register(router.Dispose);
+
+        await ending.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return waiting.WaitAsync(Patience, Cancelled);
+        });
+        Assert.Contains(CallCountsOf(registry), (line) =>
+        {
+            return line.Contains("rpc_status_code=\"cancelled\"} 1", StringComparison.Ordinal);
+        });
+        // its peer told, as of any call cancelled (spec 10.1)
+        Assert.Equal([EnvelopeKind.Request, EnvelopeKind.Cancel], transport.Envelopes.Select((envelope) =>
+        {
+            return envelope.Kind;
+        }));
+    }
+
+    // spec 9.1, 13.14; debugging 9.6: a call that waits has started, its request not gone; the scheduler
+    // held, so each step comes before the dispose's turn
+    [Theory]
+    [InlineData("dispose cancel", true)]
+    [InlineData("dispose timeout", true)]
+    [InlineData("cancel dispose", false)]
+    public async Task A_call_that_waits_for_authentication_fails_as_disposed_when_its_signal_or_its_timeout_ends_after_the_dispose_and_as_cancelled_when_its_signal_ended_before(string steps, bool isDisposed)
+    {
+        var registry = new MetricsRegistry();
+        var clock = new FakeTimeProvider();
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var scripted = new ScriptedRouter(new RouterClientOptions
+        {
+            AccessToken = (_) =>
+            {
+                asked.TrySetResult();
+
+                // one that never settles
+                return new ValueTask<string?>(new TaskCompletionSource<string?>().Task);
+            },
+            Clock = clock,
+            MetricsRegistry = registry,
+        });
+        var (router, transport) = (scripted.Router, scripted.Transport);
+        var request = RequestOf() with { Series = router.DeclareRequester(Service) };
+        using var ending = new CancellationTokenSource();
+        using var gate = new ManualResetEventSlim();
+        var waiting = router.Request(new byte[] { 1 }, request with { Options = request.Options with { CancellationToken = ending.Token } });
+
+        await asked.Task.WaitAsync(Patience, Cancelled);
+        router.Core.Loop.Post(() =>
+        {
+            gate.Wait(Patience, Cancelled);
+        });
+
+        void Take(string step)
+        {
+            switch (step)
+            {
+                case "cancel":
+                    ending.Cancel();
+                    break;
+                case "dispose":
+                    router.Dispose();
+                    break;
+                default:
+                    clock.Advance(request.Options.Timeout);
+                    break;
+            }
+        }
+
+        foreach (var step in steps.Split(' '))
+        {
+            Take(step);
+        }
+
+        gate.Set();
+
+        var ended = await Assert.ThrowsAnyAsync<Exception>(() =>
+        {
+            return waiting.WaitAsync(Patience, Cancelled);
+        });
+
+        if (isDisposed)
+        {
+            Assert.Equal("the router was disposed", Assert.IsType<DisconnectException>(ended).Message);
+        }
+        else
+        {
+            Assert.Equal(ending.Token, Assert.IsAssignableFrom<OperationCanceledException>(ended).CancellationToken);
+        }
+
+        await router.Core.Loop.WhenIdle();
+        Assert.Contains(CallCountsOf(registry), (line) =>
+        {
+            return line.Contains(isDisposed ? "rpc_status_code=\"closed\"} 1" : "rpc_status_code=\"cancelled\"} 1", StringComparison.Ordinal);
+        });
+        Assert.Empty(transport.Envelopes);
+    }
+
+    // spec 9.1; debugging 9.7: what comes first ends the call, though the close lets go of it in a later
+    // turn; the scheduler held, so each step comes before that turn
+    [Theory]
+    [InlineData("close, cancel", true)]
+    [InlineData("close, cancel, dispose", true)]
+    [InlineData("cancel, close", false)]
+    [InlineData("cancel, close, dispose", false)]
+    // its token's own callback, run ahead of the call's
+    [InlineData("cancel whose callback closes", false)]
+    public async Task A_call_whose_signal_ends_after_its_connection_closed_fails_as_closed_and_one_whose_signal_ended_before_as_cancelled(string steps, bool isClosed)
+    {
+        // one that waits for authentication, and one that went
+        foreach (var isWaiting in new[] { true, false })
+        {
+            var registry = new MetricsRegistry();
+            var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            ValueTask<string?> Ask(AccessTokenAsk ask)
+            {
+                asked.TrySetResult();
+
+                // one that never settles
+                return new ValueTask<string?>(new TaskCompletionSource<string?>().Task);
+            }
+
+            using var scripted = new ScriptedRouter(new RouterClientOptions
+            {
+                AccessToken = isWaiting ? Ask : null,
+                MetricsRegistry = registry,
+            });
+            var (router, transport) = (scripted.Router, scripted.Transport);
+            var request = RequestOf() with { Series = router.DeclareRequester(Service) };
+            using var ending = new CancellationTokenSource();
+            using var gate = new ManualResetEventSlim();
+            var waiting = router.Request(new byte[] { 1 }, request with { Options = request.Options with { CancellationToken = ending.Token } });
+
+            await (isWaiting ? asked.Task.WaitAsync(Patience, Cancelled) : scripted.Settle());
+
+            using var closing = steps == "cancel whose callback closes" ? ending.Token.Register(transport.CloseConnection) : default;
+
+            router.Core.Loop.Post(() =>
+            {
+                gate.Wait(Patience, Cancelled);
+            });
+
+            void Take(string step)
+            {
+                switch (step)
+                {
+                    case "close":
+                        transport.CloseConnection();
+                        break;
+                    case "dispose":
+                        router.Dispose();
+                        break;
+                    default:
+                        ending.Cancel();
+                        break;
+                }
+            }
+
+            foreach (var step in steps.Split(", "))
+            {
+                Take(step);
+            }
+
+            gate.Set();
+
+            var ended = await Assert.ThrowsAnyAsync<Exception>(() =>
+            {
+                return waiting.WaitAsync(Patience, Cancelled);
+            });
+
+            if (isClosed)
+            {
+                Assert.Equal("the connection closed before the answer", Assert.IsType<DisconnectException>(ended).Message);
+            }
+            else
+            {
+                Assert.Equal(ending.Token, Assert.IsAssignableFrom<OperationCanceledException>(ended).CancellationToken);
+            }
+
+            await router.Core.Loop.WhenIdle();
+            Assert.Contains(CallCountsOf(registry), (line) =>
+            {
+                return line.Contains(isClosed ? "rpc_status_code=\"closed\"} 1" : "rpc_status_code=\"cancelled\"} 1", StringComparison.Ordinal);
+            });
+            Assert.Equal(isWaiting ? 0 : 1, transport.Envelopes.Count((envelope) =>
+            {
+                return envelope.Kind == EnvelopeKind.Request;
+            }));
+        }
+    }
+
+    // spec 9.1, 13.14: its token cancelled in each turn behind the authentication's answer
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task A_call_whose_signal_ends_once_its_connection_authenticated_and_before_its_request_goes_goes_nowhere(int turns)
+    {
+        var registry = new MetricsRegistry();
+        var clock = new FakeTimeProvider();
+        using var scripted = new ScriptedRouter(new RouterClientOptions
+        {
+            AccessToken = (_) =>
+            {
+                return new ValueTask<string?>("e30.e30.e30");
+            },
+            Clock = clock,
+            MetricsRegistry = registry,
+        });
+        var (router, transport) = (scripted.Router, scripted.Transport);
+        var request = RequestOf() with { Series = router.DeclareRequester(Service) };
+        using var ending = new CancellationTokenSource();
+        using var gate = new ManualResetEventSlim();
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        router.Debug += (direction, envelope) =>
+        {
+            if (direction == DebugDirection.Tx && envelope.Header is RequestHeader { ServiceId: 0 })
+            {
+                asked.TrySetResult();
+            }
+        };
+
+        var waiting = router.Request(new byte[] { 1 }, request with { Options = request.Options with { CancellationToken = ending.Token } });
+
+        await asked.Task.WaitAsync(Patience, Cancelled);
+        await scripted.Settle();
+
+        var hasGone = false;
+
+        void Step(int left)
+        {
+            if (left == 0)
+            {
+                hasGone = transport.Sent.Count > 1;
+                ending.Cancel();
+
+                return;
+            }
+
+            router.Core.Loop.Post(() =>
+            {
+                Step(left - 1);
+            });
+        }
+
+        router.Core.Loop.Post(() =>
+        {
+            gate.Wait(Patience, Cancelled);
+        });
+        transport.Deliver(new Envelope { Header = new ResultHeader { CallId = 1, Credential = Credential.Opaque(Token) }, Payload = new byte[] { 0, 9, 39, 192 } });
+        router.Core.Loop.Post(() =>
+        {
+            Step(turns);
+        });
+        gate.Set();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return waiting.WaitAsync(Patience, Cancelled);
+        });
+        await scripted.Settle();
+        // * past every bound a side gives a send (spec 15.12)
+        clock.Advance(TimeSpan.FromSeconds(5));
+        await scripted.Settle();
+        Assert.Equal(
+            hasGone ? [EnvelopeKind.Request, EnvelopeKind.Request, EnvelopeKind.Cancel] : [EnvelopeKind.Request],
+            transport.Envelopes.Select((envelope) =>
+            {
+                return envelope.Kind;
+            }));
+        Assert.True(turns > 0 || !hasGone, "cancelled ahead of its request");
+        Assert.Contains(CallCountsOf(registry), (line) =>
+        {
+            return line.Contains("rpc_status_code=\"cancelled\"} 1", StringComparison.Ordinal);
+        });
+    }
+
+    // debugging 9.6: it was not its caller that cancelled it
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Counts_an_authentication_under_way_as_its_connection_closes_or_as_its_router_is_disposed_of_as_closed(bool isDisposed)
+    {
+        var registry = new MetricsRegistry();
+        using var scripted = new ScriptedRouter(new RouterClientOptions
+        {
+            AccessToken = (_) =>
+            {
+                return new ValueTask<string?>("e30.e30.e30");
+            },
+            MetricsRegistry = registry,
+        });
+        var router = scripted.Router;
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        router.Debug += (direction, envelope) =>
+        {
+            if (direction == DebugDirection.Tx && envelope.Header is RequestHeader { ServiceId: 0 })
+            {
+                asked.TrySetResult();
+            }
+        };
+
+        var waiting = router.Request(new byte[] { 1 }, RequestOf());
+
+        await asked.Task.WaitAsync(Patience, Cancelled);
+
+        if (isDisposed)
+        {
+            await router.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+        }
+        else
+        {
+            scripted.Transport.CloseConnection();
+        }
+
+        await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return waiting.WaitAsync(Patience, Cancelled);
+        });
+        await router.Core.Loop.WhenIdle();
+        Assert.Contains(CallCountsOf(registry), (line) =>
+        {
+            return line.Contains("0/authenticate", StringComparison.Ordinal) && line.Contains("rpc_status_code=\"closed\"} 1", StringComparison.Ordinal);
+        });
+    }
+
+    // ! .NET cancels a linked token from a callback of its parent's, which runs behind one registered
+    // later: the dispose finds the call's token not cancelled yet
+    [Fact]
+    public async Task A_call_given_a_token_linked_to_one_whose_own_callback_disposes_of_its_router_fails_as_disposed()
+    {
+        using var scripted = new ScriptedRouter();
+        using var parent = new CancellationTokenSource();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(parent.Token);
+        var request = RequestOf();
+        var waiting = scripted.Router.Request(new byte[] { 1 }, request with { Options = request.Options with { CancellationToken = linked.Token } });
+
+        await scripted.Settle();
+
+        using var disposing = parent.Token.Register(scripted.Router.Dispose);
+
+        await parent.CancelAsync();
+        await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return waiting.WaitAsync(Patience, Cancelled);
+        });
+    }
+
     // spec 9.1; debugging 9.3
     [Fact]
     public async Task A_call_whose_signal_had_ended_as_it_was_made_is_refused_behind_a_programmer_s_error_and_counts_nothing()
