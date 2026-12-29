@@ -138,11 +138,11 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
     /// <summary>Starts each server transport in key order, each broker kind's, the in-memory one and the gateway over it, then connects each client in key order; gives each address.</summary>
     public async global::System.Threading.Tasks.Task<BeadWiringAddresses> Start()
     {
-        var webSocket = await _webSocketTransport.Start(_options.Transports.Server.WebSocket.Start);
+        var addressOfWebSocket = await _webSocketTransport.Start(_options.Transports.Server.WebSocket.Start);
 
         return new BeadWiringAddresses
         {
-            Server = new BeadWiringServerAddresses { WebSocket = webSocket },
+            Server = new BeadWiringServerAddresses { WebSocket = addressOfWebSocket },
         };
     }
 

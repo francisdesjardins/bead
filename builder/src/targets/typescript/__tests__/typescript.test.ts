@@ -23,7 +23,13 @@ import {
 } from '../options.ts';
 import { typescriptTarget } from '../typescript.ts';
 import { SUBSETS_GOLDEN, subsetsOf } from '../../__tests__/subsets.ts';
-import { keywordWiredOf, WIRING_GOLDEN, wiredOf } from '../../__tests__/wired.ts';
+import {
+  keywordWiredOf,
+  MEETING_GOLDEN,
+  meetingWiredOf,
+  WIRING_GOLDEN,
+  wiredOf,
+} from '../../__tests__/wired.ts';
 
 const BUILDER = fileURLToPath(new URL('../../../../', import.meta.url));
 const INTEROP = new URL('../../../../../spec/interop-blueprint.json', import.meta.url);
@@ -258,6 +264,7 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
           !name.startsWith('selected-service/') &&
           !name.startsWith('selected-procedure/') &&
           !name.startsWith('keyword-wiring/') &&
+          !name.startsWith(MEETING_GOLDEN) &&
           !name.startsWith(WIRING_GOLDEN)
         );
       })
@@ -368,6 +375,42 @@ test('writes keyword and collision services with wiring as their compiled golden
       today(readFileSync(join(folder, file.name), 'utf8'), input.blueprint.specVersion)
     );
   }
+});
+
+test('writes services and keys that spell a name of its own with wiring as their compiled goldens', () => {
+  const input = meetingWiredOf(['Audit', 'AuditCommands', 'MainAudit', 'Offer'], {
+    server: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+    client: {
+      transports: [
+        { key: 'main', kind: 'websocket' },
+        { key: 'audit', kind: 'websocket' },
+        { key: 'createWebSocket', kind: 'websocket' },
+      ],
+    },
+  });
+  const written = typescriptTarget.generate(input, { ...DEFAULTS });
+  const folder = join(GOLDEN, MEETING_GOLDEN);
+
+  if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
+    for (const file of written) {
+      mkdirSync(dirname(join(folder, file.name)), { recursive: true });
+      writeFileSync(join(folder, file.name), file.content);
+    }
+  }
+
+  for (const file of written) {
+    expect(file.content, file.name).toBe(
+      today(readFileSync(join(folder, file.name), 'utf8'), input.blueprint.specVersion)
+    );
+  }
+
+  const wiring = contentOf(written, 'bead_wiring.ts');
+
+  expect(wiring).toContain('const auditOffer = services.audit.server(server);');
+  expect(wiring).toContain(
+    'const auditOffer_ = new OfferClient(auditClient, services.offer.client);'
+  );
+  expect(wiring).toContain('const createWebSocketClient_ = createWebSocketClient(');
 });
 
 test("writes the wired output of the wiring's blueprint as its goldens byte for byte: createWiring over every kind it wires and a gateway, the procedures each takes and the service's records", () => {

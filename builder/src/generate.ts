@@ -41,16 +41,26 @@ import {
 } from 'node:fs';
 import nodePath, { dirname, join, relative, sep } from 'node:path';
 
+import { fromBinary } from '@bufbuild/protobuf';
+import { FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
+
 import type { IChecked } from './check.ts';
 import { OPTIONS_ROOT } from './compile.ts';
 import { CONFIG_FILE, type IConfig, isInside, type Output } from './config.ts';
 import { checkDocumentOutputs, checkOutputPath } from './config-files.ts';
 import { diagnosticOf, type IDiagnostic, InputError, type IPlace } from './diagnostics.ts';
+import { messageFilesOf } from './file-descriptors.ts';
 import { selectedMessagesOf } from './message-selection.ts';
 import { generateMessages } from './messages.ts';
 import type { IBlueprint } from './model/blueprint.ts';
 import { formOf } from './model/form.ts';
-import { cutOf, type ICut, namesProcedures, selectionFindingsOf } from './model/selection.ts';
+import {
+  cutOf,
+  type ICut,
+  leadOf,
+  namesProcedures,
+  selectionFindingsOf,
+} from './model/selection.ts';
 import { bindsMessages } from './model/service.ts';
 import {
   DEFAULT_PREFIX,
@@ -68,7 +78,7 @@ import {
   PROTOC_CSHARP_SOURCE,
 } from './protoc.ts';
 import { BEADC_FILES, pathOnDisk } from './roots.ts';
-import { csharpTarget } from './targets/csharp/csharp.ts';
+import { csharpTarget, namespaceOfFile } from './targets/csharp/csharp.ts';
 import { BUFFA_HEADER, generateRustMessages, MESSAGES_FOLDER } from './targets/rust/messages.ts';
 import { rustTarget } from './targets/rust/rust.ts';
 import {
@@ -730,6 +740,65 @@ const routeFindingsOf = (
   return diagnostics;
 };
 
+// the messages and enums a C# output holds under the name of a type it declares in the namespace of
+// its own files, HttpRoutes for its gateway and ServedProcedures for its server's transports
+// (NAME_TARGET). ! One it holds alone: a contract whose outputs declare neither, or that writes the
+// message in no file of theirs, keeps the name
+const declaredTypeFindingsOf = (
+  output: Output,
+  details: { readonly key: string; readonly checked: IChecked }
+): IDiagnostic[] => {
+  const { blueprint, set } = details.checked;
+
+  if (output.language !== 'csharp' || blueprint === undefined || set === undefined) {
+    return [];
+  }
+
+  const cut = cutOf(blueprint, output);
+  const declared = new Map<string, string>([
+    ...(cut.gateway === undefined ? [] : [['HttpRoutes', "its gateway's route table"] as const]),
+    ...(cut.transports === undefined
+      ? []
+      : [['ServedProcedures', "its server transports' procedures"] as const]),
+  ]);
+  const first = leadOf(cut)?.proto?.file;
+  const place = fromBinary(FileDescriptorSetSchema, set).file.find(({ name }) => {
+    return name === first;
+  });
+
+  if (declared.size === 0 || place === undefined) {
+    return [];
+  }
+
+  const namespace = namespaceOfFile(place);
+  const whole = output.messages === Messages.GENERATE && !namesProcedures(output);
+  const selected = whole ? undefined : selectedMessagesOf(set, cut.blueprint);
+  const held = fromBinary(FileDescriptorSetSchema, selected?.set ?? set);
+  const files = messageFilesOf(held, {
+    blueprint,
+    ...(selected === undefined ? {} : { messageFiles: selected.files }),
+  });
+
+  return held.file
+    .filter((file) => {
+      return files.has(file.name) && namespaceOfFile(file) === namespace;
+    })
+    .flatMap((file) => {
+      return [...file.messageType, ...file.enumType].flatMap(({ name }) => {
+        const holder = declared.get(name);
+
+        return holder === undefined
+          ? []
+          : [
+              diagnosticOf('NAME_TARGET', {
+                message: `${details.key}: ${name} of ${file.name} is the C# class of ${holder} in ${namespace}: rename it, or give its file another csharp_namespace`,
+                place: { file: CONFIG_FILE },
+              }),
+            ];
+      });
+    });
+};
+
 /**
  * What `generate` holds `checked`'s blueprint to before a file is written: each feature it requires
  * that an output's target does not generate, a FEATURE_UNGENERATED, since a rule declared and played
@@ -738,8 +807,9 @@ const routeFindingsOf = (
  * target does not wire, a WIRING_UNGENERATED, placed at the key (decision 0058); the routes one
  * gateway serves, HTTP_ROUTE_OVERLAP's
  * and HTTP_ROUTE_RESERVED's, held over the whole blueprint, as `openapi.out`'s document serves
- * every route (decision 0037); and what each output's sides select, SELECTOR_UNMATCHED,
- * SELECTION_EMPTY and GATEWAY_EMPTY (decision 0048).
+ * every route (decision 0037); what each output's sides select, SELECTOR_UNMATCHED,
+ * SELECTION_EMPTY and GATEWAY_EMPTY (decision 0048); and, once they select something, each message a
+ * C# output holds under the name of a type it declares, a NAME_TARGET.
  */
 export const ungeneratedOf = (
   config: IConfig,
@@ -824,7 +894,18 @@ export const ungeneratedOf = (
     );
   });
 
-  return [...features, ...http, ...wired, ...routes, ...selections];
+  // * a selection refused gives no cut to read the messages of
+  const names =
+    selections.length > 0
+      ? []
+      : (config.outputs ?? []).flatMap((output, at) => {
+          return declaredTypeFindingsOf(output, {
+            key: `outputs[${String(at)}]`,
+            checked: options.checked,
+          });
+        });
+
+  return [...features, ...http, ...wired, ...routes, ...selections, ...names];
 };
 
 /**

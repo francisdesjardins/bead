@@ -40,6 +40,39 @@ test('writes a typed HTTP client on default routes, with a stream for each notif
   expect(table).not.toContain(' Clock(');
 });
 
+test('names the route table in full in the HTTP client whose rpc HttpRoutes hides it', () => {
+  const blueprint = interop();
+  const changed = {
+    ...blueprint,
+    services: blueprint.services.map((service) => {
+      return {
+        ...service,
+        procedures: service.procedures.map((procedure) => {
+          return procedure.procedureName === 'ticks'
+            ? { ...procedure, procedureName: 'httpRoutes' }
+            : procedure;
+        }),
+      };
+    }),
+  };
+  const table = csharpTarget
+    .generate(
+      { blueprint: changed, sources: { blueprint: 'spec/interop-blueprint.json' } },
+      {
+        namespace: 'Bead.Interop',
+        messages: Messages.GENERATE,
+        http: { prefix: '/api', document: documentOf(changed) },
+      }
+    )
+    .find((file) => {
+      return file.name === HTTP_FILE;
+    })?.content;
+
+  expect(table).toContain('HttpCaller(global::Bead.Interop.HttpRoutes.All, url, options)');
+  expect(table).toContain('(global::Bead.Interop.HttpRoutes.All[0], request, options)');
+  expect(table).not.toContain('(HttpRoutes.All');
+});
+
 test('marks HTTP client types and requesters deprecated with their definitions', () => {
   const blueprint = interop();
   const changed = {

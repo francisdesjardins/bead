@@ -11,7 +11,7 @@
 
 import type { ITransportCut } from '../../model/selection.ts';
 import { INDENT } from '../lines.ts';
-import { upperFirst } from '../names.ts';
+import { csharpHidingOf, upperFirst } from '../names.ts';
 
 // constants
 
@@ -45,13 +45,16 @@ export const printCSharpServed = (details: {
         })
         .join(', ');
 
+      const member = upperFirst(key);
+      const declared = `${INDENT}public ${csharpHidingOf(member)}static ${ADDRESSES} ${member} { get; } =`;
+
       return [
         ...(at === 0 ? [] : ['']),
         `${INDENT}/// <summary>The procedures the transport <c>${key}</c> takes: ${addresses.length === 0 ? 'none' : names}.</summary>`,
         ...(addresses.length === 0
-          ? [`${INDENT}public static ${ADDRESSES} ${upperFirst(key)} { get; } = [];`]
+          ? [`${declared} [];`]
           : [
-              `${INDENT}public static ${ADDRESSES} ${upperFirst(key)} { get; } =`,
+              declared,
               `${INDENT}[`,
               ...addresses.map((address) => {
                 return `${INDENT}${INDENT}new(${String(address.serviceId)}, ${String(address.procedureId)}),`;

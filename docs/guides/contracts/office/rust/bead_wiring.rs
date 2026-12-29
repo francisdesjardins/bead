@@ -236,13 +236,13 @@ impl Wiring {
     pub async fn start(&self) -> Result<WiringAddresses, WiringStartError> {
         let options = &self.options;
 
-        let web_socket = self
+        let address_of_web_socket = self
             .web_socket_transport
             .start(&options.server.web_socket.start)
             .await
             .map_err(WiringStartError::Start)?;
 
-        Ok(WiringAddresses { server: WiringServerAddresses { web_socket } })
+        Ok(WiringAddresses { server: WiringServerAddresses { web_socket: address_of_web_socket } })
     }
 
     /// Disposes each client, each client participant, the gateway, the server, which stops its

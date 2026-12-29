@@ -862,6 +862,14 @@ export const parseConfig = (
       refuse(`${key}.namespace is a C# namespace, identifiers of letters, digits and _ by dots`);
     }
 
+    for (const transport of sides.server?.transports ?? []) {
+      if (transport.key === 'servedProcedures') {
+        refuse(
+          `${key}.server.transports.${transport.key}: ServedProcedures is the C# type that holds these selections: rename the key (NAME_TARGET)`
+        );
+      }
+    }
+
     refuseMessages(messages, key);
 
     return {

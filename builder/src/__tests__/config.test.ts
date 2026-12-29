@@ -531,6 +531,19 @@ test('refuses http and httpRuntime naming their successor, and a server, client 
   }
 });
 
+test('the name of the C# selection type is NAME_TARGET as a server transport key', () => {
+  const details = { folder: '/work', path: path.posix };
+
+  expect(() => {
+    return parseConfig(
+      'version: 1\nsource: { proto: [proto] }\noutputs:\n  - language: csharp\n    out: gen\n    server: { transports: { servedProcedures: {} } }\n',
+      details
+    );
+  }).toThrow(
+    'server.transports.servedProcedures: ServedProcedures is the C# type that holds these selections'
+  );
+});
+
 test("reads init's choices, a contract's version, a source's contract, each transport's kind, a client's transports and wiring", () => {
   const folder = '/work';
   const posix = path.posix;

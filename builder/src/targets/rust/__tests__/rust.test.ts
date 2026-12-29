@@ -14,7 +14,14 @@ import { cutOf, type ISides } from '../../../model/selection.ts';
 import { documentOf } from '../../../openapi/document.ts';
 import { beadcVersion } from '../../../version.ts';
 import { SUBSETS_GOLDEN, subsetsOf } from '../../__tests__/subsets.ts';
-import { keywordWiredOf, WIRING_GOLDEN, wiredOf, wiringSidesOf } from '../../__tests__/wired.ts';
+import {
+  keywordWiredOf,
+  MEETING_GOLDEN,
+  meetingWiredOf,
+  WIRING_GOLDEN,
+  wiredOf,
+  wiringSidesOf,
+} from '../../__tests__/wired.ts';
 import { type IGeneratedFile, type ITargetInput, Messages } from '../../target.ts';
 import {
   buffaPin,
@@ -387,8 +394,40 @@ test("writes spec/transcoding.proto's output with a gateway as its goldens byte 
 
 test('writes keyword and collision services with wiring as their compiled goldens', () => {
   const input = keywordWiredOf();
-  const written = rustTarget.generate(input, DEFAULTS);
+  const cut = cutOf(input.blueprint, {
+    server: { transports: [{ key: 'self', kind: 'websocket' }] },
+    client: { transports: [{ key: 'self', kind: 'websocket' }] },
+    wiring: true,
+  });
+  const written = rustTarget.generate({ ...input, cut }, DEFAULTS);
+  const wiring = contentOf(written, 'bead_wiring.rs');
+
+  expect(wiring).toContain('let self_transport =');
+  expect(wiring).toContain('let self_client =');
+  expect(wiring).toContain('transports.client.self_.client');
+  expect(wiring).not.toContain('self__');
   holdGolden({ folder: 'keyword-wiring/', written, specVersion: input.blueprint.specVersion });
+});
+
+test('writes services and keys that spell a name of its own with wiring as their compiled goldens', () => {
+  const input = meetingWiredOf(['Audit', 'MainAudit'], {
+    server: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+    client: {
+      transports: [
+        { key: 'main', kind: 'websocket' },
+        { key: 'mqtt', kind: 'mqtt' },
+        { key: 'mqttTransport', kind: 'mqtt' },
+      ],
+    },
+  });
+  const written = rustTarget.generate(input, DEFAULTS);
+  const wiring = contentOf(written, 'bead_wiring.rs');
+
+  holdGolden({ folder: MEETING_GOLDEN, written, specVersion: input.blueprint.specVersion });
+
+  expect(wiring).toContain('main_audit: main_audit_service,');
+  expect(wiring).toContain('audit: main_audit_service_,');
+  expect(wiring).toContain('client: mqtt_transport_client_,');
 });
 
 test("writes the wired output of the wiring's blueprint as its goldens byte for byte: Wiring over every kind it wires and a gateway, the procedures each takes and the service's records", () => {
@@ -444,7 +483,7 @@ test('the wiring sets its own members over what a shaping function gives', () =>
     'mqtt_broker_shaped.names = mqtt_broker_options.names;',
     'mqtt_broker_shaped.procedures = None;',
     'mqtt_broker_shaped.procedures_by_name = mqtt_broker_options.procedures_by_name;',
-    'let mqtt_broker_transport = mqtt_server_participant.server(&mqtt_broker_shaped)?;',
+    'let mqtt_transport_for_broker = mqtt_server_participant.server(&mqtt_broker_shaped)?;',
   ]);
 
   // * the gateway: its transport, its routes, its document and its problem types assigned again
@@ -456,6 +495,31 @@ test('the wiring sets its own members over what a shaping function gives', () =>
     'gateway_shaped.problem_types = gateway_options.problem_types;',
     'let gateway = ::bead::HttpGateway::new(&gateway_shaped)?;',
   ]);
+});
+
+test('names socket addresses apart from the options and gateway address in the wiring start', () => {
+  const { input, http } = wiredOf(rustTarget.wiring);
+  const cut = cutOf(input.blueprint, {
+    server: {
+      transports: [
+        { key: 'options', kind: 'websocket' },
+        { key: 'gatewayAt', kind: 'http' },
+      ],
+    },
+    client: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+    gateway: {},
+    wiring: true,
+  });
+  const wiring = contentOf(
+    rustTarget.generate({ ...input, cut }, { ...DEFAULTS, http }),
+    'bead_wiring.rs'
+  );
+
+  expect(wiring).toContain('let address_of_options = self');
+  expect(wiring).toContain('let address_of_gateway_at = self');
+  expect(wiring).toContain(
+    'WiringServerAddresses { options: address_of_options, gateway_at: address_of_gateway_at }, gateway: gateway_at'
+  );
 });
 
 test("the wiring's stop gives the first error of each client's dispose, the gateway's stop and the server's, a part alone its value", () => {

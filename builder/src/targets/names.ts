@@ -84,6 +84,14 @@ export const C_SHARP_OBJECT_MEMBERS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * `new `, before a member of a C# class beadc writes that hides one of `object`'s, which CS0108
+ * asks; empty before any other. A finalizer is no member a name hides, and `new` over it is CS0109.
+ */
+export const csharpHidingOf = (member: string): string => {
+  return member !== 'Finalize' && C_SHARP_OBJECT_MEMBERS.has(member) ? 'new ' : '';
+};
+
+/**
  * The public types of the runtimes a generated class may not take: what `./service` exports on the
  * TypeScript side, and the public types of Bead.Core and its transports on the C# side.
  */
@@ -248,6 +256,39 @@ export const csharpIdentifierOf = (name: string): string => {
 /** A service's C# client member, clear of the client's own members. */
 export const csharpClientMemberOf = (name: string): string => {
   return name === 'Client' || name === 'Transport' ? `${name}_` : name;
+};
+
+/**
+ * Names what a function binds on a side for a key or a service: its parts run together, with `_`
+ * after them while `taken` or others hold the name. One side's same parts always give one name.
+ *
+ * Two pairs of a key and a service may spell one name, `main` and `Audit` beside the service
+ * `MainAudit`, and a key alone may spell one the function already binds.
+ */
+export const localsOf = (details: {
+  readonly separator: '' | '_';
+  readonly taken: readonly string[];
+}): ((side: 'server' | 'client', parts: readonly string[]) => string) => {
+  const held = new Set(details.taken);
+  const names = new Map<string, string>();
+
+  return (side, parts) => {
+    const owner = [side, ...parts].join(' ');
+    let name = names.get(owner);
+
+    if (name === undefined) {
+      name = parts.join(details.separator);
+
+      while (held.has(name)) {
+        name = `${name}_`;
+      }
+
+      held.add(name);
+      names.set(owner, name);
+    }
+
+    return name;
+  };
 };
 
 /** `name` with its first character raised: `getBook` gives `GetBook`. */
