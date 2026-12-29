@@ -24,7 +24,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   move it too, and a column never goes under its heading's width.
 - A client authenticates its connection with an access token from an OAuth 2.0 or OpenID Connect
   issuer over any Bead transport. The client supplies `accessToken`, and the server supplies
-  `verifyAccessToken` and the audiences it accepts. Calls run in the connection's session until it
+  `verifyAccessToken` and the audiences it accepts. To use this mode, give the client an access-token
+  provider in place of its default credential. Calls run in the connection's session until it
   ends. A relay authenticates its own leg. A call through it still presents its destination's
   credential (spec 13.13, 13.14).
 - A notification registration can explicitly present `NONE` so it can go while an authentication
