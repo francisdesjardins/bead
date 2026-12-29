@@ -8,7 +8,8 @@
   <h2>In short</h2>
   <p>
     Bead DevTools is a Chrome extension that adds a Bead panel to DevTools. The panel shows the
-    calls, envelopes, metrics and broker parcels of the Bead clients built by the page you inspect.
+    calls, envelopes and metrics of the Bead clients the page you inspect builds, and the parcels of
+    the broker participants it builds.
   </p>
   <ul>
     <li>It reads only what a page's Bead clients tell its hook, and Bead's own HTTP exchanges.</li>
@@ -46,8 +47,10 @@
     </li>
   </ul>
   <p>
-    A credential a call carries is recorded by its scheme alone, never its token. A page or an
-    application can keep its clients from the panel by giving them <code>devtools: false</code>.
+    The hook records a call's credential by its scheme alone, never its token. The body of an HTTP
+    exchange can hold a token. The panel keeps that body in its memory with the rest, and never shows
+    the token. A page or an application can keep its clients from the panel by giving them
+    <code>devtools: false</code>.
   </p>
 </section>
 
@@ -59,15 +62,16 @@
     DevTools stays open. The extension writes none of it to your disk.
   </p>
   <p>
-    The panel keeps two choices of yours in the extension's own storage, on your device: where it
-    places a call's detail, and the share of the split between the list and the detail. It keeps
-    nothing else there.
+    The panel keeps three choices of yours in the extension's own storage, on your device: where it
+    places a call's detail, the share of the split between the list and the detail, and the widths
+    you give the lists' columns. It keeps nothing else there.
   </p>
-  <p>Three actions write or read a file, and each only when you ask:</p>
+  <p>Four actions take data out of the panel or bring it in, and each only when you ask:</p>
   <ul>
     <li>Export saves the records the panel holds as a JSON file, where your browser saves files.</li>
     <li>Import reads a JSON file you choose, in the panel alone.</li>
     <li>A call's menu copies its request, its answer or a snippet to your clipboard.</li>
+    <li>Copy as conversation copies an HTTP exchange's envelopes to your clipboard, with their payloads.</li>
   </ul>
 </section>
 
