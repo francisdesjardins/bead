@@ -87,6 +87,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   else writes either `rpc_*` family into your exposition. DevTools 0.22 tells a page of an earlier
   release that it does not read its metrics; DevTools 0.21 shows a page of 0.22 one row with no name
   and false counts, so update the extension first.
+- **Breaking:** on the Rust side, call `router_metrics_of(&registry)` without a `RouterSide` when
+  attaching metrics directly in a conformance player.
 - **Breaking:** a `pathname` is written in RFC 3986's grammar: `[` as `%5B`, `]` as `%5D`, and a `%`
   that opens no escape as `%25` (spec 15.40). An escape is kept as given. Over HTTP, a client of
   0.21 and a server of 0.22 given such a `pathname` no longer meet, nor do a client of 0.22 and a
