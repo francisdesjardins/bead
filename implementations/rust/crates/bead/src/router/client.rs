@@ -243,6 +243,7 @@ impl ClientState {
     // lets go of what it holds: its transport's events, its session, every call; its state marked
     // disposed first (decision 0045)
     fn dispose(&mut self) {
+        crate::router::requester::end_cancelled(self);
         self.core.mark_disposed();
 
         let unlistened = self.unlisten();
@@ -755,6 +756,7 @@ impl ClientListener for Bridge {
     }
 
     fn on_close(&self, _was_clean: bool, _is_quick: bool) {
+        self.disposal.closed(&server_handle());
         self.offer(Box::new(|state: &mut ClientState| {
             state.on_close("the connection closed before the answer");
         }));
@@ -762,6 +764,7 @@ impl ClientListener for Bridge {
 
     // a connection replaced emits no close, but nothing sent on it will be answered either
     fn on_reconnect(&self) {
+        self.disposal.closed(&server_handle());
         self.offer(Box::new(|state: &mut ClientState| {
             state.on_close("the connection was replaced before the answer");
         }));
@@ -1340,7 +1343,7 @@ impl RouterClient {
         let signal = options
             .signal
             .as_ref()
-            .map(|signal| shared.disposal.watch(signal));
+            .map(|signal| shared.disposal.watch((signal, &server_handle())));
         let (reply, answer) = oneshot::channel();
         let default = Arc::clone(&shared.default);
         let listeners = Arc::clone(&shared.listeners);

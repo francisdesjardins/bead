@@ -288,7 +288,38 @@ fn forget<S: Side>(
 // settles a call this side made, once
 fn settle(request: &mut PendingRequest, outcome: Result<RouterResult, CallError>) {
     if let Some(reply) = request.reply.take() {
-        reply(outcome);
+        // ! cancellation settles the caller before its deferred cleanup; an answer read in that turn
+        // takes the pending call out, but cannot change that settlement
+        reply(if has_cancelled(request.signal.as_ref()) {
+            Err(CallError::Cancelled(Some(request.call_id)))
+        } else {
+            outcome
+        });
+    }
+}
+
+fn has_cancelled(signal: Option<&CallSignal>) -> bool {
+    signal.is_some_and(CallSignal::has_cancelled)
+}
+
+// whether a call its connection's close, or its router's dispose, ends now is its signal's, ended as
+// that was made (spec 9.1)
+fn came_first<S: Side>(state: &mut S, signal: Option<&CallSignal>) -> bool {
+    if state.core().is_disposed() {
+        has_cancelled(signal)
+    } else {
+        signal.is_some_and(CallSignal::had_cancelled)
+    }
+}
+
+/// Settles a call [`take_all`] gave, its connection closed or its router disposed of.
+pub(crate) fn disconnect<S: Side>(state: &mut S, (mut request, reason): (PendingRequest, &str)) {
+    if let Some(reply) = request.reply.take() {
+        reply(Err(if came_first(state, request.signal.as_ref()) {
+            CallError::Cancelled(Some(request.call_id))
+        } else {
+            CallError::Disconnected(reason.to_owned())
+        }));
     }
 }
 
@@ -562,11 +593,11 @@ pub(crate) fn request<S: Side>(
             .options
             .signal
             .as_ref()
-            .map(|signal| core.disposal.watch(signal))
+            .map(|signal| core.disposal.watch((signal, &request.connection_handle)))
     });
 
     // an aborted signal draws nothing
-    if signal.as_ref().is_some_and(CallSignal::has_cancelled) {
+    if has_cancelled(signal.as_ref()) {
         return reply(Err(CallError::Cancelled(None)));
     }
 
@@ -658,6 +689,10 @@ pub(crate) fn request<S: Side>(
                 core.waiting = core.waiting.saturating_sub(1);
 
                 match waited {
+                    // ! ended as its connection authenticated, ahead of this turn: it goes nowhere
+                    Ok(_) if has_cancelled(signal.as_ref()) => {
+                        reply.settle(Err(CallError::Cancelled(None)));
+                    }
                     Ok(Going {
                         credential,
                         timeout,
@@ -674,7 +709,18 @@ pub(crate) fn request<S: Side>(
                             },
                         );
                     }
-                    Err(reason) => reply.settle(Err(reason)),
+                    Err(reason) => {
+                        // ! its signal is heard in a later turn, maybe behind the close's or the
+                        // dispose's
+                        let is_cancelled = matches!(reason, CallError::Disconnected(_))
+                            && came_first(state, signal.as_ref());
+
+                        reply.settle(Err(if is_cancelled {
+                            CallError::Cancelled(None)
+                        } else {
+                            reason
+                        }));
+                    }
                 }
             }),
         },
@@ -749,6 +795,7 @@ fn go<S: Side>(
         &call,
         PendingRequest {
             id,
+            call_id,
             destination_id,
             is_sent: false,
             maximum_payload_bytes,
@@ -757,15 +804,10 @@ fn go<S: Side>(
             receiving: None,
             reply: Some(Box::new(move |outcome| {
                 drop(ended);
-                // ! cancellation settles the caller before its deferred cleanup; an answer read
-                // in that turn takes the pending call out, but cannot change that settlement
-                reply.settle(if signal.as_ref().is_some_and(CallSignal::has_cancelled) {
-                    Err(CallError::Cancelled(Some(call_id)))
-                } else {
-                    outcome
-                });
+                reply.settle(outcome);
             })),
             sending: false,
+            signal,
             timeout: Some(timeout),
             timer: None,
         },
@@ -1297,22 +1339,48 @@ pub(crate) fn gate_malformed_result_chunk<S: Side>(
     }
 }
 
-/// Takes every call waiting on one connection, or on all, out of the pending calls, and gives what
-/// settles each, for them to be rejected after.
+/// Takes every call waiting on one connection, or on all, out of the pending calls, for each to be
+/// given to [`disconnect`] after.
 pub(crate) fn take_all<S: Side>(
     state: &mut S,
     handle: Option<&ConnectionHandle>,
-) -> Vec<CallReply> {
-    let core = state.core();
-    let waiting = core.pending.take_all(handle);
+) -> Vec<PendingRequest> {
+    let mut waiting = state.core().pending.take_all(handle);
+
+    for request in &mut waiting {
+        cancel_timer(&mut request.timer);
+    }
 
     waiting
-        .into_iter()
-        .filter_map(|mut request| {
-            cancel_timer(&mut request.timer);
-            request.reply.take()
+}
+
+/// Ends each call its signal ended, its peer told: asked once the dispose was made, ahead of the
+/// state's mark, past which nothing goes (spec 10.1).
+pub(crate) fn end_cancelled<S: Side>(state: &mut S) {
+    let ended: Vec<(CallAddress, u64)> = state
+        .core()
+        .pending
+        .pending
+        .iter()
+        .flat_map(|(connection_handle, calls)| {
+            calls
+                .values()
+                .filter(|request| has_cancelled(request.signal.as_ref()))
+                .map(|request| {
+                    (
+                        CallAddress {
+                            connection_handle: Arc::clone(connection_handle),
+                            call_id: request.call_id,
+                        },
+                        request.id,
+                    )
+                })
         })
-        .collect()
+        .collect();
+
+    for (call, id) in ended {
+        cancelled(state, (&call, id));
+    }
 }
 
 /// Whether `call_id` of this side's is reserved on `handle`.

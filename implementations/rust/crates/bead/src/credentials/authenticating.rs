@@ -456,7 +456,7 @@ fn asked(state: &mut ClientState, (run, given): (u64, Given)) {
         .running
         .as_ref()
         .map(|running| running.signal.clone());
-    let signal = token_of_run.map(|signal| state.core.disposal.watch(&signal));
+    let signal = token_of_run.map(|signal| state.core.disposal.watch((&signal, &server_handle())));
     let deferral = state.core.deferral.clone();
     let series = of(state).series.clone();
 
@@ -611,6 +611,7 @@ fn reported(reason: &CallError) -> RouterError {
 
 // lets the connection go, told here: past it, its end is told by its transport alone
 fn lose(state: &mut ClientState, reason: &CallError) {
+    state.core.disposal.closed(&server_handle());
     state.report_error(&reported(reason));
     end(state, reason);
     state.on_close("the connection closed before the answer");

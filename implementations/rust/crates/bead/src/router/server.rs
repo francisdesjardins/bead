@@ -1919,6 +1919,7 @@ pub(crate) fn on_close(state: &mut ServerState, handle: &ConnectionHandle) {
 /// Disposes of the router: what each connection held is dropped, and every call ends; its state
 /// marked disposed first, so nothing of it goes out (decision 0045).
 pub(crate) fn dispose(state: &mut ServerState) {
+    crate::router::requester::end_cancelled(state);
     state.core.mark_disposed();
 
     let followed: Vec<ConnectionHandle> = state.connections.keys().cloned().collect();
@@ -2176,6 +2177,8 @@ impl ServerListener for Bridge {
         }
 
         let is_routed = !self.disposal.is_set();
+
+        self.disposal.closed(connection_handle);
         self.owner.offer(Box::new(move |state: &mut ServerState| {
             crate::server::on_close(state, &handle);
 
@@ -2660,7 +2663,8 @@ impl RouterServer {
             .options
             .signal
             .as_ref()
-            .map(|signal| self.shared.disposal.watch(signal));
+            .zip(request.options.connection_handle.as_ref())
+            .map(|call| self.shared.disposal.watch(call));
 
         request_on(&self.shared.owner.downgrade(), ((payload, request), signal))
     }

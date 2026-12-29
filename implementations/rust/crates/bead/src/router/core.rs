@@ -579,12 +579,30 @@ pub(crate) struct Disposal(Arc<Disposed>);
 struct Disposed {
     is_set: AtomicBool,
     // the signals of the calls under way; once it is set, those alone that had ended by then
-    signals: Mutex<BTreeMap<u64, CancellationToken>>,
+    signals: Mutex<BTreeMap<u64, Followed>>,
     // what its transport panicked with as a dispose let go of it
     unlistened: OnceLock<Panicked>,
 }
 
+// the signal of a call to a connection, and whether it had ended as that connection closed
+#[derive(Debug)]
+struct Followed {
+    connection_handle: ConnectionHandle,
+    is_ahead_of_close: bool,
+    token: CancellationToken,
+}
+
 impl Disposal {
+    /// Notes each signal ended by now, as its connection closes: that close ends its calls in a later
+    /// turn, which would find a signal ended in between too. ! It says nothing of the others: a call
+    /// made by now may go on a client's next connection, where its signal still ends it.
+    pub(crate) fn closed(&self, connection_handle: &ConnectionHandle) {
+        for followed in locked(&self.0.signals).values_mut() {
+            followed.is_ahead_of_close |=
+                followed.connection_handle == *connection_handle && followed.token.is_cancelled();
+        }
+    }
+
     /// Marks it disposed.
     pub(crate) fn set(&self) {
         let mut signals = locked(&self.0.signals);
@@ -592,7 +610,7 @@ impl Disposal {
         self.0.is_set.store(true, Ordering::Release);
         // ! a signal that ends from now on ends no call: its call is the dispose's, though the
         // dispose's job settles it in a later turn (spec 9.1)
-        signals.retain(|_, signal| signal.is_cancelled());
+        signals.retain(|_, followed| followed.token.is_cancelled());
     }
 
     /// Whether it was disposed.
@@ -616,15 +634,26 @@ impl Disposal {
             .map_or(Ok(()), |panicked| Err(panicked.clone().into()))
     }
 
-    /// Holds a call's signal, to tell one that ended before the dispose from one that ended after.
-    pub(crate) fn watch(&self, token: &CancellationToken) -> CallSignal {
+    /// Holds the signal of a call to a connection, to tell one that ended before that connection's
+    /// close, or the dispose, from one that ended after.
+    pub(crate) fn watch(
+        &self,
+        (token, connection_handle): (&CancellationToken, &ConnectionHandle),
+    ) -> CallSignal {
         let mut signals = locked(&self.0.signals);
         let id = signals
             .last_key_value()
             .map_or(0, |(id, _)| id.saturating_add(1));
 
         if !self.is_set() {
-            signals.insert(id, token.clone());
+            signals.insert(
+                id,
+                Followed {
+                    connection_handle: Arc::clone(connection_handle),
+                    is_ahead_of_close: false,
+                    token: token.clone(),
+                },
+            );
         }
         drop(signals);
 
@@ -648,6 +677,13 @@ impl CallSignal {
     /// Whether it ended, its router not disposed by then.
     pub(crate) fn has_cancelled(&self) -> bool {
         self.token.is_cancelled() && locked(&self.disposal.0.signals).contains_key(&self.id)
+    }
+
+    /// Whether it had ended as its connection closed.
+    pub(crate) fn had_cancelled(&self) -> bool {
+        locked(&self.disposal.0.signals)
+            .get(&self.id)
+            .is_some_and(|followed| followed.is_ahead_of_close)
     }
 
     /// The signal itself.
@@ -3374,8 +3410,8 @@ pub(crate) fn reject_pending<S: Side>(
     }
 
     // then each call waiting settled, and each signal aborted, application code last
-    for reply in rejected {
-        reply(Err(CallError::Disconnected(reason.to_owned())));
+    for request in rejected {
+        crate::router::requester::disconnect(state, (request, reason));
     }
 
     for (_, answering) in taken {
@@ -3414,7 +3450,7 @@ impl<S: Side> Owned for S {
 }
 
 /// Rejects what still waits, aborts the signal of each call it still answers, and sends nothing
-/// more: no cancel either.
+/// more: the cancels a dispose still owes go ahead of it.
 pub(crate) fn dispose<S: Side>(state: &mut S) {
     state.core().mark_disposed();
 
