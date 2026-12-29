@@ -218,7 +218,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   before the one at fault used to stay registered, and to answer. An application that catches that
   refusal and goes on loses them. The service is spent: `on` is refused too, where it registered on
   that server. Mend what was refused, then build another service and offer that one. A service manager
-  over a router you wrote yourself still registers one procedure at a time.
+  over a router you wrote yourself still registers one procedure at a time. On the C# side, it
+  calls the router's registration outside the service's lock. A resolver another thread gives as
+  its service is being offered joins that offer.
 - **Breaking:** on the TypeScript side, a notification asked for again with another payload is refused,
   as `1/8 is already a notification of other payloads`: its own payload, its request's or its result's,
   read by the codecs Bead makes. The first one's codecs were used, and nothing said so. A codec you
