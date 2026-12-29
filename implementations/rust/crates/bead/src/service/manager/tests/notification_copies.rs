@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 use super::notifications::{Heard, callback, deliver, pending, procedure, requests, result};
 use super::{ClientFixture, locked};
@@ -16,7 +17,7 @@ use crate::debug::DebugType;
 use crate::envelope::Envelope;
 use crate::envelope::constants::ProtocolCode;
 use crate::envelope::payloads::{CodecRefusal, PayloadCodec, TextCodec};
-use crate::failures::errors::ProgrammerError;
+use crate::failures::errors::{CallError, ProgrammerError};
 use crate::router::types::RouterError;
 use crate::service::manager::{
     Notification, NotificationCallback, NotificationDependencies, NotificationRegistration,
@@ -293,6 +294,38 @@ async fn one_codec_type_of_two_schemas_of_a_message_is_two_copies_and_of_one_sch
 }
 
 #[tokio::test]
+async fn a_copy_nothing_holds_any_more_is_let_go_of_as_another_is_asked_for() {
+    let fixture = ClientFixture::new();
+    let heard = Heard::default();
+    let one = MessageCopy::<String>::of(TICK);
+    let schema = |schema| MessageCopy::<String> {
+        schema,
+        ..MessageCopy::of(TICK)
+    };
+    let first = asked(&fixture, Asking::by(&one)).expect("declared");
+    let _registered = subscribed(&fixture, (&first, callback(&heard, "a "))).await;
+    let (listening, spent) = (schema(2), schema(3));
+    let _listens = {
+        let copy = asked(&fixture, Asking::by(&listening)).expect("a copy");
+
+        joined((&copy, callback(&heard, "b "))).await
+    };
+
+    drop(asked(&fixture, Asking::by(&spent)).expect("a copy no handle holds"));
+
+    let last = asked(&fixture, Asking::by(&schema(4))).expect("another copy");
+
+    // the test's alone, and the one a callback listens by, whose handle went, stays with its codecs
+    assert_eq!(Arc::strong_count(&spent.read), 1);
+    assert_eq!(Arc::strong_count(&listening.read), 4);
+    drop((first, last));
+    deliver(&fixture, (1, "1"));
+    fixture.clock.settle().await;
+    assert_eq!(*locked(&heard), ["a 1", "b 1"]);
+    fixture.router.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
 async fn two_copies_of_a_notification_share_a_subscription_each_reads_by_its_own_codec_once_and_the_last_of_both_leaves()
  {
     let fixture = ClientFixture::new();
@@ -463,6 +496,46 @@ async fn two_copies_registered_at_once_send_one_request_and_the_answer_is_read_b
     fixture.clock.settle().await;
     assert_eq!(*locked(&left), ["b 1 answer"]);
     assert_eq!(cancels(&fixture), 0);
+    fixture.router.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
+async fn a_second_copy_waiting_on_the_first_to_register_fails_as_the_first_is_cancelled_and_asks_anew_the_next_time()
+ {
+    let fixture = ClientFixture::new();
+    let (one, two) = (
+        MessageCopy::<String>::of(TICK),
+        MessageCopy::<Copied>::of(TICK),
+    );
+    let first = asked(&fixture, Asking::by(&one)).expect("declared");
+    let second = asked(&fixture, Asking::by(&two)).expect("its other copy");
+    let giving_up = CancellationToken::new();
+    let mut subscribing = first.register(
+        "first".to_owned(),
+        callback(&Heard::default(), ""),
+        &RegistrationOptions::default().signal(giving_up.clone()),
+    );
+    let mut waiting = second.register(
+        Copied("second".to_owned()),
+        hearing(&Heard::default(), ""),
+        &RegistrationOptions::default(),
+    );
+
+    pending(&mut subscribing).await;
+    pending(&mut waiting).await;
+    fixture.clock.settle().await;
+    giving_up.cancel();
+    fixture.clock.settle().await;
+
+    for failed in [subscribing.await, waiting.await] {
+        assert!(matches!(failed, Err(CallError::Cancelled(_))), "{failed:?}");
+    }
+
+    assert_eq!(requests(&fixture).len(), 1);
+    subscribed(&fixture, (&second, hearing(&Heard::default(), ""))).await;
+    // its own request, whose answer its codec read
+    assert_eq!(requests(&fixture).len(), 2);
+    assert_eq!((one.read(), two.read()), (0, 1));
     fixture.router.dispose().await.expect("disposed");
 }
 

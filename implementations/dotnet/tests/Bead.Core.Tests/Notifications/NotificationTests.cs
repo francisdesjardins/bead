@@ -542,6 +542,7 @@ public sealed class NotificationTests : IDisposable
             });
 
             Assert.StartsWith($"a window is a whole number above 0, not {window}", exception.Message, StringComparison.Ordinal);
+            Assert.Equal("dependencies", exception.ParamName);
         }
     }
 
@@ -551,16 +552,44 @@ public sealed class NotificationTests : IDisposable
         var ticks = TicksOf();
         var heard = new List<string>();
         var callback = HeardBy(heard, "heard");
-        var first = await ticks.Register(JsonOf("null"), callback).WaitAsync(Patience, Cancelled);
 
-        await using var second = await ticks.Register(JsonOf("null"), callback).WaitAsync(Patience, Cancelled);
+        await using var first = await ticks.Register(JsonOf("null"), callback).WaitAsync(Patience, Cancelled);
+        await using var between = await ticks.Register(JsonOf("null"), HeardBy(heard, "between")).WaitAsync(Patience, Cancelled);
+
+        var last = await ticks.Register(JsonOf("null"), callback).WaitAsync(Patience, Cancelled);
 
         await Tick(1);
-        await first.Unregister().WaitAsync(Patience, Cancelled);
-        await first.Unregister().WaitAsync(Patience, Cancelled);
+        await last.Unregister().WaitAsync(Patience, Cancelled);
+        await last.Unregister().WaitAsync(Patience, Cancelled);
         await Tick(2);
 
-        Assert.Equal(["heard 1", "heard 1", "heard 2"], heard);
+        // the one taken away is the registration's own: the earliest keeps its turn
+        Assert.Equal(["heard 1", "between 1", "heard 1", "heard 2", "between 2"], heard);
+    }
+
+    [Fact]
+    public async Task A_callback_taken_away_before_a_notification_is_handed_on_does_not_hear_it_and_one_registered_by_then_does()
+    {
+        var ticks = TicksOf();
+        var heard = new List<string>();
+        var changes = new List<Task>();
+
+        await using var stays = await ticks.Register(JsonOf("null"), HeardBy(heard, "stays")).WaitAsync(Patience, Cancelled);
+        await using var taken = await ticks.Register(JsonOf("null"), HeardBy(heard, "taken away")).WaitAsync(Patience, Cancelled);
+
+        // told between the reading and the callbacks
+        _services.Debug += (_, step) =>
+        {
+            if (step.Type == DebugType.Notification && changes.Count == 0)
+            {
+                changes.Add(taken.Unregister());
+                changes.Add(ticks.Register(JsonOf("null"), HeardBy(heard, "registered")));
+            }
+        };
+
+        await Tick(1);
+        await Task.WhenAll(changes).WaitAsync(Patience, Cancelled);
+        Assert.Equal(["stays 1", "registered 1"], heard);
     }
 
     // the TypeScript side traces the failure; here the router reports it
@@ -788,6 +817,44 @@ public sealed class NotificationTests : IDisposable
         {
             return header is CancelHeader;
         });
+    }
+
+    [Fact]
+    public async Task A_second_copy_waiting_on_the_first_to_register_fails_as_the_first_is_cancelled_and_asks_anew_the_next_time()
+    {
+        var one = FirstCopy();
+        var two = SecondCopy();
+        var first = CopyOf(one);
+        var second = CopyOf(two);
+        using var givingUp = new CancellationTokenSource();
+
+        // an end where nobody answers
+        _clientEnd.Peer = new ServerEnd();
+
+        var subscribing = first.Register(JsonOf("null"), Unheard, new RegistrationOptions { CancellationToken = givingUp.Token });
+        var waiting = second.Register(new Copied(JsonOf("null")), (_) => { return Task.CompletedTask; });
+
+        await SettleUntil(() =>
+        {
+            return Subscriptions() == 1;
+        });
+        await givingUp.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return subscribing.WaitAsync(Patience, Cancelled);
+        });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return waiting.WaitAsync(Patience, Cancelled);
+        });
+        Assert.Equal(1, Subscriptions());
+
+        _clientEnd.Peer = _serverEnd;
+        await using var again = await second.Register(new Copied(JsonOf("null")), (_) => { return Task.CompletedTask; }).WaitAsync(Patience, Cancelled);
+
+        // its own request, whose answer its codec read
+        Assert.Equal(2, Subscriptions());
+        Assert.Equal((0, 1), (one.Read, two.Read));
     }
 
     // spec 11.11

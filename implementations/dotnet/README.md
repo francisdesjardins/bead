@@ -409,7 +409,9 @@ notification once your callback's task has completed. Without one, callbacks sta
 
 A client subscribes to a procedure once. While that subscription stands, a second callback joins it and
 sends no request, so its payload goes nowhere. A callback of another client side built on the same client
-joins it too, so two client sides that ask for different things take a client each.
+joins it too, so two client sides that ask for different things take a client each. If the first
+registration fails or is cancelled before it is answered, the ones that joined it meanwhile fail with it.
+Register them again.
 
 A payload whose envelope would pass 1 MiB goes as a transfer, in chunks, except over HTTP. `RouterLimits` sets
 the bounds of a router, listed in [the specification, 12.2](../../spec/spec.md#12-transfers), and both ends
@@ -417,8 +419,7 @@ must be given the same ones.
 
 Without beadc, you write the descriptors yourself, `RequestProcedure` and `CommandProcedure`, and give them to
 `ServiceServer` and `ServiceClient`. A payload is read by a codec: `PayloadCodecs.Raw`, `.Text` or `.Json`,
-`ProtoCodecs.Of<T>()` for a protobuf message, or your own with `PayloadCodecs.Of`. To ask `client.Services`
-for a notification yourself, give `NotificationCodecs` its three codecs.
+`ProtoCodecs.Of<T>()` for a protobuf message, or your own with `PayloadCodecs.Of`.
 
 ### Relays
 

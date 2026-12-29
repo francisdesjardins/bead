@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace Bead;
 
 /// <summary>One copy of a notification as what it shares sees it, its types set aside.</summary>
@@ -84,9 +82,9 @@ internal sealed record NotificationSharing
 /// is its last callback leaving, what tells the other end, how many times it was dropped — guarded by
 /// one lock, since callbacks register from any thread.
 /// </summary>
-internal sealed class NotificationShared
+internal sealed class NotificationShared(Procedure procedure, NotificationSharing sharing)
 {
-    private readonly NotificationSharing _sharing;
+    private readonly NotificationSharing _sharing = sharing;
     private readonly Lock _gate = new();
     private readonly List<INotificationCallback> _callbacks = [];
     // the first there from its making, for its router to hold
@@ -98,18 +96,7 @@ internal sealed class NotificationShared
     private INotificationCopy? _subscriber;
     private int _generation;
 
-    public NotificationShared(Procedure procedure, NotificationSharing sharing)
-    {
-        if (sharing.Window is < 1)
-        {
-            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"a window is a whole number above 0, not {sharing.Window}"), nameof(sharing));
-        }
-
-        Procedure = procedure;
-        _sharing = sharing;
-    }
-
-    public Procedure Procedure { get; }
+    public Procedure Procedure { get; } = procedure;
 
     public int? Window
     {
@@ -213,58 +200,63 @@ internal sealed class NotificationShared
     // order they registered, their tasks given back
     private List<Task> Hear(ReadOnlyMemory<byte> payload)
     {
-        INotificationCallback[] callbacks;
-        INotificationCopy copy;
+        INotificationCopy earliest;
+        // * empty for a program of one copy, and an empty array allocates nothing
+        INotificationCopy[] rest = [];
 
         // ! as the last callback leaves, none listens and the copy that subscribed reads: another may
         // never have been listened on
         lock (_gate)
         {
-            callbacks = [.. _callbacks];
-            copy = callbacks is [var earliest, ..] ? earliest.Copy : _subscriber ?? Held;
+            earliest = _callbacks is [var listening, ..] ? listening.Copy : _subscriber ?? Held;
+
+            foreach (var callback in _callbacks)
+            {
+                if (!ReferenceEquals(callback.Copy, earliest) && !rest.Contains(callback.Copy))
+                {
+                    rest = [.. rest, callback.Copy];
+                }
+            }
         }
 
-        var first = ReadBy(copy, payload);
-        // * empty for a program of one copy, and an empty array allocates nothing
+        var first = ReadBy(earliest, payload);
         CopyReading[] others = [];
-
-        foreach (var callback in callbacks)
-        {
-            if (ReadingOf(callback.Copy) is null)
-            {
-                others = [.. others, ReadBy(callback.Copy, payload)];
-            }
-        }
-
-        foreach (var other in others)
-        {
-            if (other.Refused is { } reason)
-            {
-                Router.Report(reason, null);
-            }
-        }
-
         var read = first.Read;
 
-        foreach (var other in others)
+        foreach (var copy in rest)
         {
+            var other = ReadBy(copy, payload);
+
+            others = [.. others, other];
             read ??= other.Read;
         }
 
-        if (first.Refused is { } refused)
+        // a notification none reads fails here, the first's failure for the router to report
+        if (read is null && first.Refused is { } refused)
         {
-            // a notification none reads fails here, for the router to report
-            if (read is null)
-            {
-                _sharing.Trace(refused, null);
+            ReportOthers();
+            _sharing.Trace(refused, null);
 
-                throw refused;
-            }
-
-            Router.Report(refused, null);
+            throw refused;
         }
 
         _sharing.Trace(null, read);
+
+        if (first.Refused is { } reason)
+        {
+            Router.Report(reason, null);
+        }
+
+        ReportOthers();
+
+        INotificationCallback[] callbacks;
+
+        // ! once it is read and traced, never before: one taken away meanwhile, or dropped with its
+        // connection, hears nothing more. One registered meanwhile hears it when its copy read it
+        lock (_gate)
+        {
+            callbacks = [.. _callbacks];
+        }
 
         var returned = new List<Task>();
 
@@ -280,9 +272,9 @@ internal sealed class NotificationShared
             {
                 returned.Add(callback.Call(own));
             }
-            catch (Exception reason)
+            catch (Exception thrown)
             {
-                Router.Report(reason, null);
+                Router.Report(thrown, null);
             }
         }
 
@@ -304,6 +296,17 @@ internal sealed class NotificationShared
             }
 
             return null;
+        }
+
+        void ReportOthers()
+        {
+            foreach (var other in others)
+            {
+                if (other.Refused is { } unread)
+                {
+                    Router.Report(unread, null);
+                }
+            }
         }
     }
 

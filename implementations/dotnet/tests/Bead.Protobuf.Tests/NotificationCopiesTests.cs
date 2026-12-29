@@ -44,23 +44,6 @@ public sealed class NotificationCopiesTests
             });
     }
 
-    // the same procedure's notification, by the manager, its serializer made of its codecs
-    private static INotification<T, T> Asked<T>(Client<MemoryTransportClient> client)
-        where T : IMessage<T>, new()
-    {
-        return client.Services.GetNotification(
-            new Bead.Procedure { ServiceId = 2, ProcedureId = 2, ProcedureName = "listen", ServiceRevision = 1 },
-            new NotificationDependencies<T, T, T>
-            {
-                Serializer = new NotificationCodecs<T, T, T>
-                {
-                    Notification = ProtoCodecs.Of<T>(),
-                    Request = ProtoCodecs.Of<T>(),
-                    Result = ProtoCodecs.Of<T>(),
-                },
-            });
-    }
-
     // definition
 
     [Fact]
@@ -107,16 +90,31 @@ public sealed class NotificationCopiesTests
         asked.Writer.Complete();
         Assert.Equal(["one"], await asked.Reader.ReadAllAsync(Cancelled).ToListAsync(Cancelled));
 
-        // the manager asked for each copy gives it too
-        var known = Asked<Toned>(client);
-
-        Assert.NotSame((object)known, Asked<Copied>(client));
-        Assert.Same(known, Asked<Toned>(client));
-
         // another message, whatever its type, is another payload
         Assert.Equal("2/1 is already a notification of other payloads", Assert.Throws<InvalidOperationException>(() =>
         {
             return new ServiceClient<News>([Described<Alone>()], client);
+        }).Message);
+    }
+
+    // the matrix's open row: asked by a serializer, which hides its codecs, each copy is told by its type
+    [Fact]
+    public async Task The_service_manager_refuses_a_second_copy_asked_for_by_a_serializer()
+    {
+        await using var client = new Client<MemoryTransportClient>(new MemoryTransportClient());
+
+        INotification<T, T> Asked<T>()
+            where T : IMessage<T>, new()
+        {
+            return client.Services.GetNotification(
+                new Bead.Procedure { ServiceId = 2, ProcedureId = 1, ProcedureName = "hear", ServiceRevision = 1 },
+                new NotificationDependencies<T, T, T> { Serializer = new Written<T>() });
+        }
+
+        Assert.Same(Asked<Toned>(), Asked<Toned>());
+        Assert.Equal("2/1 is already a notification of other payloads", Assert.Throws<InvalidOperationException>(() =>
+        {
+            return Asked<Copied>();
         }).Message);
     }
 
@@ -170,6 +168,28 @@ public sealed class NotificationCopiesTests
         foreach (var expected in new[] { "judged by the second's rules", "asked news utc", "second news more", "first news" })
         {
             Assert.Equal(expected, await told.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled));
+        }
+    }
+
+    // a serializer as an application writes one, over the proto codec
+    private sealed class Written<T> : INotificationSerializerClient<T, T, T>
+        where T : IMessage<T>, new()
+    {
+        private readonly IPayloadCodec<T> _codec = ProtoCodecs.Of<T>();
+
+        public ReadOnlyMemory<byte> Encode(T request)
+        {
+            return _codec.Encode(request);
+        }
+
+        public T Decode(ReadOnlyMemory<byte> response)
+        {
+            return _codec.Decode(response);
+        }
+
+        public T DecodeNotification(ReadOnlyMemory<byte> notification)
+        {
+            return _codec.Decode(notification);
         }
     }
 }

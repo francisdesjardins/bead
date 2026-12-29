@@ -140,12 +140,15 @@ trait NotificationReader: Any + Send + Sync {
     fn traced(&self, read: &Read) -> Option<Traced>;
 }
 
+// a copy, held by what it reads for
+type Reader = Arc<dyn NotificationReader>;
+
 // what a copy read, its type set aside
 type Read = Box<dyn Any + Send>;
 
 // what a copy read of a notification, or why it did not
 struct Reading {
-    copy: Arc<dyn NotificationReader>,
+    copy: Reader,
     read: Result<Read, RouterError>,
 }
 
@@ -155,22 +158,20 @@ type Calling = Box<dyn Fn(&Read) -> BoxFuture<CallbackSettled> + Send + Sync>;
 // a callback registered: the copy that reads for it, and what calls it
 struct Listening {
     id: u64,
-    copy: Arc<dyn NotificationReader>,
+    copy: Reader,
     call: Calling,
 }
 
-// a copy's subscribing request, made when its callback is the first: what leaves the subscription
-type Subscribing = Box<
-    dyn FnOnce(Arc<dyn NotificationLike>) -> BoxFuture<Result<Option<Leaving>, CallError>> + Send,
->;
+// what a copy's subscribing request gives: what leaves the subscription, if anything does
+type Subscribed = BoxFuture<Result<Option<Leaving>, CallError>>;
 
 struct State {
     // one for each set of codecs it was asked for with, in their order, the first always there
-    copies: Vec<Arc<dyn NotificationReader>>,
+    copies: Vec<Reader>,
     // the callbacks of every copy, in the order they registered
     listening: Vec<Arc<Listening>>,
     // the copy whose request subscribed last
-    subscriber: Option<Arc<dyn NotificationReader>>,
+    subscriber: Option<Reader>,
     next: u64,
     registering: Option<Arc<Settling>>,
     unregistering: Option<Arc<Settling>>,
@@ -253,11 +254,12 @@ impl NotificationShared {
         );
     }
 
-    // * decided as it is made: the first registration made is the one whose payload subscribes
+    // * decided as it is made: the first registration made is the one whose payload subscribes, by
+    // `subscribing`, its copy's request
     fn register(
         self: &Arc<Self>,
-        (copy, call): (Arc<dyn NotificationReader>, Calling),
-        subscribing: Subscribing,
+        (copy, call): (Reader, Calling),
+        subscribing: impl FnOnce(Arc<dyn NotificationLike>) -> Subscribed + Send + 'static,
     ) -> BoxFuture<Result<NotificationRegistration, CallError>> {
         let made = Arc::clone(self);
         let (id, own, way) = {
@@ -351,7 +353,10 @@ impl NotificationShared {
 
     // held before it is asked for: a notification sent right behind the answer can come before
     // anything waiting on the answer runs; asked for once its router subscribed it
-    async fn subscribe(self: &Arc<Self>, subscribing: Subscribing) -> Result<(), CallError> {
+    async fn subscribe(
+        self: &Arc<Self>,
+        subscribing: impl FnOnce(Arc<dyn NotificationLike>) -> Subscribed + Send,
+    ) -> Result<(), CallError> {
         let liked = liked_of(self);
         let subscribed = async {
             self.router
@@ -414,10 +419,7 @@ impl NotificationShared {
     }
 
     // what `copy` reads of a payload, or why it does not
-    fn read_by(
-        &self,
-        (copy, payload): (&Arc<dyn NotificationReader>, &Bytes),
-    ) -> Result<Read, RouterError> {
+    fn read_by(&self, (copy, payload): (&Reader, &Bytes)) -> Result<Read, RouterError> {
         copy.read(payload).map_err(|refused| {
             RouterError::Failure(
                 Failure::protocol(
@@ -441,6 +443,41 @@ impl State {
         let at = self.listening.iter().position(|held| held.id == id)?;
 
         Some(self.listening.remove(at))
+    }
+
+    // the copies that read a notification: each a callback listens by, the earliest first. ! As the
+    // last callback leaves, none listens and the copy that subscribed reads: another may never have
+    // been listened on. The rest is empty for a program of one copy, and allocates nothing
+    fn readers(&self) -> Option<(Reader, Vec<Reader>)> {
+        let first = self
+            .listening
+            .first()
+            .map(|held| &held.copy)
+            .or(self.subscriber.as_ref())
+            .or_else(|| self.copies.first())?;
+        let mut rest: Vec<Reader> = Vec::new();
+
+        for Listening { copy, .. } in self.listening.iter().map(AsRef::as_ref) {
+            if !core::iter::once(first)
+                .chain(&rest)
+                .any(|held| Arc::ptr_eq(held, copy))
+            {
+                rest.push(Arc::clone(copy));
+            }
+        }
+
+        Some((Arc::clone(first), rest))
+    }
+
+    // ! the copies nothing holds any more, the first apart, which stays for the manager's life: a
+    // program that builds its descriptors anew at each ask would keep a copy an ask. Dropped with
+    // nothing locked, their codecs being the application's
+    fn spent(&mut self) -> Vec<Reader> {
+        let at = self.copies.len().min(1);
+
+        self.copies
+            .extract_if(at.., |copy| Arc::strong_count(copy) == 1)
+            .collect()
     }
 }
 
@@ -497,41 +534,16 @@ impl NotificationLike for NotificationShared {
             )))));
         }
 
-        // each copy a callback listens by reads it once. ! As the last callback leaves, none listens
-        // and the copy that subscribed reads: another may never have been listened on
-        let (listening, first) = {
-            let state = locked(&self.state);
-            let first = state
-                .listening
-                .first()
-                .map(|held| &held.copy)
-                .or(state.subscriber.as_ref())
-                .or_else(|| state.copies.first())
-                .map(Arc::clone);
-
-            (state.listening.clone(), first)
-        };
-        let Some(first) = first else {
+        // each copy a callback listens by reads it once
+        let Some((first, rest)) = locked(&self.state).readers() else {
             return Ok(nothing());
         };
-        let read = self.read_by((&first, &payload));
-        // * empty for a program of one copy, and an empty vector allocates nothing
-        let mut others: Vec<Reading> = Vec::new();
-
-        for Listening { copy, .. } in listening.iter().map(AsRef::as_ref) {
-            if !Arc::ptr_eq(copy, &first)
-                && !others
-                    .iter()
-                    .any(|reading| Arc::ptr_eq(&reading.copy, copy))
-            {
-                others.push(Reading {
-                    read: self.read_by((copy, &payload)),
-                    copy: Arc::clone(copy),
-                });
-            }
-        }
-
-        let first = Reading { copy: first, read };
+        let reading = |copy| Reading {
+            read: self.read_by((&copy, &payload)),
+            copy,
+        };
+        let first = reading(first);
+        let others: Vec<_> = rest.into_iter().map(reading).collect();
         let readings = || core::iter::once(&first).chain(&others);
         let Some((copy, read)) =
             readings().find_map(|reading| Some((&reading.copy, reading.read.as_ref().ok()?)))
@@ -555,6 +567,9 @@ impl NotificationLike for NotificationShared {
             self.router.report(error, None);
         }
 
+        // ! once it is read and traced, never before: one taken away meanwhile, or dropped with its
+        // connection, hears nothing more. One registered meanwhile hears it when its copy read it
+        let listening = locked(&self.state).listening.clone();
         // in the order they registered, whichever copy reads for each. One that panics before it
         // gives its future has settled: reported in this turn, the ones after it called
         let settling = listening
@@ -831,8 +846,7 @@ where
             });
         }
 
-        let copy: Arc<dyn NotificationReader> =
-            Arc::<NotificationCopy<Req, Res, Not>>::clone(&self.copy);
+        let copy: Reader = Arc::<NotificationCopy<Req, Res, Not>>::clone(&self.copy);
         let (asking, options) = (Arc::clone(&self.copy), options.clone());
 
         self.shared.register(
@@ -844,9 +858,7 @@ where
                     None => Box::pin(async { Ok(()) }),
                 }),
             ),
-            Box::new(move |liked| {
-                Box::pin(async move { asking.subscribe(liked, (payload, options)).await })
-            }),
+            move |liked| Box::pin(async move { asking.subscribe(liked, (payload, options)).await }),
         )
     }
 }
@@ -1064,14 +1076,23 @@ where
         codec: dependencies.notification,
         unsubscribe: dependencies.unsubscribe,
     });
-    let read: Arc<dyn NotificationReader> = Arc::<NotificationCopy<Req, Res, Not>>::clone(&copy);
+    let read: Reader = Arc::<NotificationCopy<Req, Res, Not>>::clone(&copy);
 
-    locked(&shared.state).copies.push(read);
+    let spent = {
+        let mut state = locked(&shared.state);
+        let spent = state.spent();
+
+        state.copies.push(read);
+
+        spent
+    };
+
     notifications.entry(key).or_insert_with(|| Known {
         asked,
         shared: Arc::clone(&shared),
     });
     drop(notifications);
+    drop(spent);
 
     Ok(Notification { shared, copy })
 }

@@ -52,8 +52,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The two share one subscription, and each callback hears a message of its own side's type. The first to
   register asks for both, and what the other gives goes nowhere: two sides that ask for different things
   take a client each. A side of another revision is still refused.
-- On the C# side, `NotificationCodecs` makes a notification's serializer of its three codecs. A notification
-  asked of the service manager by it takes a message generated twice as well.
 
 ### Changed
 
@@ -349,6 +347,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   line, or change the order its words show in.
 - On the C# side, a notification asked for again at another window and with other payloads is refused for
   its window, as on the two other sides.
+- On the C# side, where one callback is registered twice, `Unregister` takes away the registration it was
+  called on, as on the two other sides. It took the earliest, and the order of the callbacks changed.
+- On the C# side, `GetNotification` given a window below 1 names `dependencies` in its `ArgumentException`.
+  It named `made`, which is no parameter of the method.
 - On the Rust side, a notification asked for again by a `DynamicCodec` of another message is refused. It
   was given, and the first message's codec read what it heard.
 - On the Rust side, two threads that ask for a notification at once, for the first time, are given the

@@ -30,7 +30,7 @@ import { createMetricsRegistry } from '../../debug/metrics-registry';
 import { type IPayloadCodec, PAYLOAD_CODECS } from '../../envelope/payloads';
 import type { IDebugEvent, IProcedure } from '../../router/types';
 import { violationsOf } from '../../failures/violations';
-import { ProgrammerError } from '../../transport/errors';
+import { CancelError, ProgrammerError } from '../../transport/errors';
 import { commandOf, requestOf, type ServiceProcedures } from '../descriptors';
 import { createServiceClient, type IServiceClient, type ServiceCommandResolvers } from '../client';
 import { createServiceServer } from '../server';
@@ -548,6 +548,56 @@ test.describe('createServiceClient', () => {
         return heard;
       })
       .toEqual(['b', 'a', 'c', 'd']);
+  });
+
+  test('a second copy waiting on the first to register fails as the first is cancelled, and asks anew the next time', async () => {
+    await using connected = await connectWorker();
+    const procedures = notifyingOf(TimestampSchema);
+    const again = timestampAgain();
+    const news = createServiceServer(procedures);
+    const asked: bigint[] = [];
+    const cancelled = Promise.withResolvers<void>();
+
+    // the first is not answered before it is cancelled
+    news.on('news', async (request, response) => {
+      asked.push(request.payload.seconds);
+
+      if (asked.length === 1) {
+        await cancelled.promise;
+      }
+
+      response.registerNotification();
+
+      return response(request.payload);
+    });
+    news.offer(connected.server);
+
+    const first = createServiceClient(procedures, connected.client);
+    const second = createServiceClient(notifyingOf(again), connected.client);
+    const givingUp = new AbortController();
+    const ignores = () => {};
+    const both = Promise.allSettled([
+      first.notifications.news(messageOf(TimestampSchema, { seconds: 1n }), ignores, {
+        signal: givingUp.signal,
+      }),
+      second.notifications.news(messageOf(again, { seconds: 2n }), ignores),
+    ]);
+
+    await expect
+      .poll(() => {
+        return asked;
+      })
+      .toEqual([1n]);
+
+    givingUp.abort();
+    expect(
+      (await both).map((settled) => {
+        return settled.status === 'rejected' && settled.reason instanceof CancelError;
+      })
+    ).toEqual([true, true]);
+    cancelled.resolve();
+    await second.notifications.news(messageOf(again, { seconds: 3n }), ignores);
+    expect(asked).toEqual([1n, 3n]);
   });
 
   test("a second client side of a later version asks and hears by the first's codec", async () => {

@@ -51,7 +51,7 @@ public interface INotificationSerializerClient<TRequest, TResponse, TNotificatio
 /// <typeparam name="TRequest">What the subscribing request carries.</typeparam>
 /// <typeparam name="TResponse">What its result carries.</typeparam>
 /// <typeparam name="TNotification">What a notification carries.</typeparam>
-public sealed class NotificationCodecs<TRequest, TResponse, TNotification> : INotificationSerializerClient<TRequest, TResponse, TNotification>
+internal sealed class NotificationCodecs<TRequest, TResponse, TNotification> : INotificationSerializerClient<TRequest, TResponse, TNotification>
 {
     /// <summary>Its subscribing request's codec.</summary>
     public required IPayloadCodec<TRequest> Request { get; init; }
@@ -63,7 +63,7 @@ public sealed class NotificationCodecs<TRequest, TResponse, TNotification> : INo
     public required IPayloadCodec<TNotification> Notification { get; init; }
 
     /// <summary>What judges its request before it is written, or none.</summary>
-    internal RequestJudge<TRequest>? Judge { get; init; }
+    public RequestJudge<TRequest>? Judge { get; init; }
 
     /// <inheritdoc/>
     public ReadOnlyMemory<byte> Encode(TRequest request)

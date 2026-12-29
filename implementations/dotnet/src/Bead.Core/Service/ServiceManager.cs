@@ -838,10 +838,10 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     /// paced, with a window — and the last one taken away unsubscribes. The same procedure asked for
     /// again, at the same window or at none twice, gives the same notification, typed by the types it
     /// is asked for with. Two types generated from one protobuf message are one payload, told by the
-    /// message's full name when the serializer is a
-    /// <see cref="NotificationCodecs{TRequest, TResponse, TNotification}"/>: their callbacks share one
-    /// subscription, and each hears what its own copy reads. The first registration of any copy
-    /// subscribes for them all, and the payloads given to the others go nowhere. Asked for
+    /// message's full name when a service client asks by its descriptors, whose codecs name it: their
+    /// callbacks share one subscription, and each hears what its own copy reads. A serializer given
+    /// here hides its codecs, so its payloads are told by their types. The first registration of any
+    /// copy subscribes for them all, and the payloads given to the others go nowhere. Asked for
     /// differently, of other payloads or at another window, it is an
     /// <see cref="InvalidOperationException"/>, after the side and spec 16.10's reasons. Asked for on
     /// a server's router, which notifies, it is an
@@ -887,6 +887,11 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
                 }
 
                 return known.CopyOf<Notification<TRequest, TResponse, TNotification>>() ?? CopyOf(known, dependencies);
+            }
+
+            if (dependencies.Window is < 1)
+            {
+                throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"a window is a whole number above 0, not {dependencies.Window}"), nameof(dependencies));
             }
 
             var shared = new NotificationShared(procedure, new NotificationSharing
