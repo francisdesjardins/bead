@@ -4191,6 +4191,54 @@ test.describe('createRouterClient', () => {
       }
     });
 
+    // docs/support.md, Differences; spec 9.1, 13.14: the call hears its signal at once, and the refusal
+    // some microtasks later
+    test('a call whose authentication is refused and whose signal ends with no turn between ends as cancelled, whichever came first', async () => {
+      for (const steps of ['abort refuse', 'refuse abort'] as const) {
+        const metricsRegistry = createMetricsRegistry();
+        const clock = createTestClock();
+        const { deliver, sent, transport } = createScriptedTransport({ clock });
+        using router = createRouterClient(transport, {
+          accessToken: () => {
+            return 'e30.e30.e30';
+          },
+          clock,
+          metricsRegistry,
+        });
+        const controller = new AbortController();
+        const asked = Promise.withResolvers<void>();
+
+        router.on('debug', ({ direction, header }) => {
+          if (direction === 'tx' && header.kind === EnvelopeKind.REQUEST) {
+            asked.resolve();
+          }
+        });
+
+        const waiting = router.request(new Uint8Array(0), {
+          options: { ...options, signal: controller.signal },
+          procedure: service,
+          series: router.declareRequester(service),
+        });
+        waiting.catch(noop);
+
+        await asked.promise;
+
+        for (const step of steps.split(' ')) {
+          if (step === 'abort') {
+            controller.abort();
+          } else {
+            deliver(sessionRequiredOf(1));
+          }
+        }
+
+        await expect(waiting, steps).rejects.toBeInstanceOf(CancelError);
+        expect(countedOf(metricsRegistry), steps).toContain(
+          made('handled_total{error_type="cancelled",rpc_status_code="cancelled"} 1')
+        );
+        expect(sent, steps).toHaveLength(1);
+      }
+    });
+
     // spec 9.1; debugging 9.7: what comes first ends the call, though the close lets go of it in a
     // later turn; one that waits for authentication and one that went
     test('a call whose signal ends after its connection closed fails as closed, and one whose signal ended before as cancelled', async () => {
