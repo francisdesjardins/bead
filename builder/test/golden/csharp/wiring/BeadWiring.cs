@@ -566,8 +566,8 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
     /// <summary>Starts each server transport in key order, each broker kind's, the in-memory one and the gateway over it, then connects each client in key order; gives each address.</summary>
     public async global::System.Threading.Tasks.Task<BeadWiringAddresses> Start()
     {
-        var webSocket = await _webSocketTransport.Start(_options.Transports.Server.WebSocket.Start);
-        var http = await _httpTransport.Start(_options.Transports.Server.Http.Start);
+        var addressOfWebSocket = await _webSocketTransport.Start(_options.Transports.Server.WebSocket.Start);
+        var addressOfHttp = await _httpTransport.Start(_options.Transports.Server.Http.Start);
         await _mqttTransportForBroker.Start();
         await _amqpTransportForBroker.Start();
         await _memory.Start();
@@ -580,7 +580,7 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
 
         return new BeadWiringAddresses
         {
-            Server = new BeadWiringServerAddresses { WebSocket = webSocket, Http = http },
+            Server = new BeadWiringServerAddresses { WebSocket = addressOfWebSocket, Http = addressOfHttp },
             Gateway = gatewayAddress,
         };
     }

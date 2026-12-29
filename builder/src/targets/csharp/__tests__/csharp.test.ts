@@ -416,6 +416,36 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
   expect(contentOf(written, 'StationBead.cs')).toContain('GeneratedCode.SupportsVersion11;');
 });
 
+test('names socket addresses apart from C# keywords and the gateway address', () => {
+  const { input, http } = wiredOf(csharpTarget.wiring);
+  const cut = cutOf(input.blueprint, {
+    server: {
+      transports: [
+        { key: 'class', kind: 'websocket' },
+        { key: 'gatewayAddress', kind: 'http' },
+      ],
+    },
+    gateway: {},
+    wiring: true,
+  });
+  const wiring = contentOf(
+    csharpTarget.generate(
+      { ...input, cut },
+      {
+        namespace: WIRING_NAMESPACE,
+        messages: Messages.GENERATE,
+        http,
+      }
+    ),
+    'BeadWiring.cs'
+  );
+
+  expect(wiring).toContain('var addressOfClass = await _classTransport.Start');
+  expect(wiring).toContain('var addressOfGatewayAddress = await _gatewayAddressTransport.Start');
+  expect(wiring).toContain('Class = addressOfClass, GatewayAddress = addressOfGatewayAddress');
+  expect(wiring).toContain('Gateway = gatewayAddress');
+});
+
 test('the wiring sets its own members over what a shaping function gives', () => {
   const { input, http } = wiredOf(csharpTarget.wiring);
   const wiring = contentOf(

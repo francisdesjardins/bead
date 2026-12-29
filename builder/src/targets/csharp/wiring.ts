@@ -988,7 +988,9 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
   // transport, the in-memory one and the gateway over it, then each client in key order
   const start: string[] = [
     ...model.sockets.map((transport) => {
-      return `var ${transport.key} = await _${transport.key}Transport.Start(_options.Transports.Server.${upperFirst(transport.key)}.Start);`;
+      const key = upperFirst(transport.key);
+
+      return `var addressOf${key} = await _${transport.key}Transport.Start(_options.Transports.Server.${key}.Start);`;
     }),
     ...model.brokerServers.map(({ kind }) => {
       return `await _${kind}TransportForBroker.Start();`;
@@ -1015,7 +1017,9 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
             ? [
                 `${INDENT}Server = new ${typeOf('ServerAddresses')} { ${model.sockets
                   .map((transport) => {
-                    return `${upperFirst(transport.key)} = ${transport.key}`;
+                    const key = upperFirst(transport.key);
+
+                    return `${key} = addressOf${key}`;
                   })
                   .join(', ')} },`,
               ]
