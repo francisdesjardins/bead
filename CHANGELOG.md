@@ -342,10 +342,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (transcoding 11.9).
 - The warning `HTTP_ANY` says that a gateway writes an `Any` of any message its definitions hold. It named
   the blueprint's messages alone.
-- DevTools escapes control characters in a peer's failure, in a broker's reports, and in the names, topics
-  and connection handles of its views. Text already escaped stays readable. A payload's preview, a violation's
-  bounds and a parcel's recorded fields are written as JSON, which leaves bidirectional controls, DEL and
-  U+2028 as they came.
+- DevTools escapes control characters in what a peer sent: a failure, a payload, a violation's bounds, a
+  parcel's recorded fields, a broker's reports, and the names, topics and connection handles of its views.
+  Text already escaped stays readable, and what is copied is copied as it came.
 - On the C# side, registering a notification with both an incompatible window and incompatible
   payloads reports the window conflict first.
 - On the C# side, where one callback is registered twice, `Unregister` takes away the registration it was

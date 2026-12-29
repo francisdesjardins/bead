@@ -26,8 +26,8 @@
   <h2>What it reads</h2>
   <p>
     On every page, before the page's own scripts run, the extension defines a hook. A Bead client
-    built in that page announces itself to the hook. Until a Bead panel is open on the tab, the
-    hook passes on nothing but that a client announced itself, and its kind.
+    built in that page announces itself to the hook. Until a Bead panel is open on the tab, the hook
+    passes on nothing but that a client announced itself, and its kind.
   </p>
   <p>While a Bead panel is open on the tab, the hook and the panel read:</p>
   <ul>
@@ -48,8 +48,8 @@
   </ul>
   <p>
     The hook records a call's credential by its scheme alone, never its token. The body of an HTTP
-    exchange can hold a token. The panel keeps that body in its memory with the rest, and never shows
-    the token. A page or an application can keep its clients from the panel by giving them
+    exchange can hold a token. The panel keeps that body in its memory with the rest, and never
+    shows the token. A page or an application can keep its clients from the panel by giving them
     <code>devtools: false</code>.
   </p>
 </section>
@@ -68,10 +68,15 @@
   </p>
   <p>Four actions take data out of the panel or bring it in, and each only when you ask:</p>
   <ul>
-    <li>Export saves the records the panel holds as a JSON file, where your browser saves files.</li>
+    <li>
+      Export saves the records the panel holds as a JSON file, where your browser saves files.
+    </li>
     <li>Import reads a JSON file you choose, in the panel alone.</li>
     <li>A call's menu copies its request, its answer or a snippet to your clipboard.</li>
-    <li>Copy as conversation copies an HTTP exchange's envelopes to your clipboard, with their payloads.</li>
+    <li>
+      Copy as conversation copies an HTTP exchange's envelopes to your clipboard, with their
+      payloads, a token's bytes set to zero.
+    </li>
   </ul>
 </section>
 
@@ -88,8 +93,8 @@
     messaging.
   </p>
   <p>
-    The extension changes nothing on the page but the hook it defines. It reloads the page only
-    when you ask it to.
+    The extension changes nothing on the page but the hook it defines. It reloads the page only when
+    you ask it to.
   </p>
 </section>
 
@@ -102,8 +107,8 @@
     <li>
       two content scripts on every address, <code>&lt;all_urls&gt;</code>, at
       <code>document_start</code>: the hook, in the page's own world, which must be in place before
-      the page's Bead client loads; and the bridge, in the extension's
-      isolated world, which carries the hook's records to the panel;
+      the page's Bead client loads; and the bridge, in the extension's isolated world, which carries
+      the hook's records to the panel;
     </li>
     <li>a DevTools page, which adds the Bead panel to DevTools;</li>
     <li>a service worker, which pairs each tab with the panel open on it.</li>
@@ -117,11 +122,10 @@
 <section id="contact" data-toc="Contact">
   <h2>Contact</h2>
   <p>
-    This page states what the extension does in its current version. A version that changes what
-    it reads, keeps or sends changes this page with it. The code is open, under the Apache-2.0
-    licence, in <a href="https://github.com/francisdesjardins/bead">Bead's repository</a>. Ask a
-    question or report a problem in its
-    <a href="https://github.com/francisdesjardins/bead/issues">issues</a>.
+    This page states what the extension does in its current version. A version that changes what it
+    reads, keeps or sends changes this page with it. The code is open, under the Apache-2.0 licence,
+    in <a href="https://github.com/francisdesjardins/bead">Bead's repository</a>. Ask a question or
+    report a problem in its <a href="https://github.com/francisdesjardins/bead/issues">issues</a>.
   </p>
 </section>
 

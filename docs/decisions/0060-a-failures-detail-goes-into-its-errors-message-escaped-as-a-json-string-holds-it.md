@@ -242,8 +242,8 @@ error end the run.
 (`devtools/model/words.ts`) writes each character 7.7 names as `escapedOf` does, but `"` and `\`,
 which stay as they are, so a text escaped already reads the same. The detail view and an envelope's
 line write the detail through it, and a violation's field, rule and words. A violation's bounds, a
-payload's preview and a parcel's recorded fields are written by `JSON.stringify`, which leaves DEL,
-C1, U+2028, U+2029 and the bidi controls raw.
+payload and a parcel's recorded fields are written as JSON, then through it, since `JSON.stringify`
+leaves DEL, C1, U+2028, U+2029 and the bidi controls raw.
 
 **`vectors.json` writes the characters no reader of it sees as their escapes**, from a fixed table:
 U+007F to U+009F, U+061C, U+200B to U+200F, U+2028 to U+202E, U+2060 to U+206F and U+FEFF. Its
