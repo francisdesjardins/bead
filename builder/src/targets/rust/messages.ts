@@ -107,8 +107,6 @@ const ALLOW_LINTS = [
   'clippy::module_inception',
 ].join(', ');
 
-// the files Buffa generates nothing for: buffa-types holds the well-known types
-
 /** The module path of Google's well-known types, as Buffa maps their package by default. */
 export const WELL_KNOWN_PATH = '::buffa_types::google::protobuf';
 
