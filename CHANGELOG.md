@@ -251,9 +251,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- C# `beadc init` resolvers and command resolvers use `Of_` for an rpc named `Of` in the procedure layout, so the scaffold compiles.
-- beadc's `NAME_TARGET` check reserves the C# runtime's generated-class names, including `JoinedTransportServer`.
-
+- `beadc init`, in the C# layout `procedure`, gives the resolver of an rpc named `Of` a factory named `Of_`, so the
+  project compiles.
+- `beadc check` refuses a service whose C# classes would take the name of one of the runtime's, `NAME_TARGET`,
+  for 20 more names: a service `JoinedTransport` gives a `JoinedTransportServer`.
 - Under `clean: true`, `beadc generate` takes out a leftover TypeScript message file whose `.proto`
   opens with a comment, such as a licence. It left the file and said nothing.
 - Under `clean: true`, on a system that folds case, `beadc generate` keeps a file it has just written when
