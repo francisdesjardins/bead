@@ -485,7 +485,8 @@ Without a window, notifications go out as they are made. With one, a callback th
 subscription. To space notifications in time instead, do it around `notify`.
 
 A client subscribes to a procedure once. While that subscription stands, a second callback joins it and
-sends no request, so its payload goes nowhere.
+sends no request, so its payload goes nowhere. A callback of another client side built on the same client
+joins it too, so two client sides that ask for different things take a client each.
 
 ### Large payloads and limits
 
