@@ -392,6 +392,44 @@ async fn callbacks_of_two_copies_are_called_in_the_order_they_registered() {
 }
 
 #[tokio::test]
+async fn the_first_callback_of_a_copy_registered_while_another_reads_hears_the_next_notification() {
+    let fixture = ClientFixture::new();
+    let heard = Heard::default();
+    let (one, two) = (
+        MessageCopy::<String>::of(TICK),
+        MessageCopy::<Copied>::of(TICK),
+    );
+    let first = asked(&fixture, Asking::by(&one)).expect("declared");
+    let second = asked(&fixture, Asking::by(&two)).expect("its other copy");
+    let _registered = subscribed(&fixture, (&first, callback(&heard, "a "))).await;
+    let joining = Mutex::new(Some((second, hearing(&heard, "b "))));
+
+    // told once the first copy has read, before the callbacks are called
+    fixture.manager.on_debug(Arc::new(move |_, step| {
+        if step.call_type != DebugType::Notification {
+            return;
+        }
+
+        let registering = locked(&joining).take();
+
+        if let Some((second, hears)) = registering {
+            drop(second.register(
+                Copied("subscribe".to_owned()),
+                hears,
+                &RegistrationOptions::default(),
+            ));
+        }
+    }));
+
+    deliver(&fixture, (1, "1"));
+    fixture.clock.settle().await;
+    deliver(&fixture, (1, "2"));
+    fixture.clock.settle().await;
+    assert_eq!(*locked(&heard), ["a 1", "a 2", "b 2"]);
+    fixture.router.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
 async fn a_notification_that_comes_as_the_last_callback_leaves_is_read_by_the_copy_that_subscribed()
 {
     let fixture = ClientFixture::new();

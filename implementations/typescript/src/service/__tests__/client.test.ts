@@ -550,6 +550,49 @@ test.describe('createServiceClient', () => {
       .toEqual(['b', 'a', 'c', 'd']);
   });
 
+  test('the first callback of a second client side, registered while a notification is read, hears that one', async () => {
+    await using connected = await connectWorker();
+    const news = createServiceServer(notifyingOf(TimestampSchema));
+    const heard: string[] = [];
+    const joining: Promise<unknown>[] = [];
+
+    news.on('news', (request, response) => {
+      response.registerNotification();
+
+      return response(request.payload);
+    });
+    news.offer(connected.server);
+
+    const first = createServiceClient(notifyingOf(TimestampSchema), connected.client);
+    const second = createServiceClient(notifyingOf(timestampAgain()), connected.client);
+    const hearing = (name: string) => {
+      return (value: Timestamp) => {
+        heard.push(`${name} ${value.seconds}`);
+      };
+    };
+
+    await first.notifications.news(create(TimestampSchema), hearing('a'));
+    // told once the notification is read, before the callbacks are called
+    connected.client.services.on('debug', (_error, { type }) => {
+      if (type === 'notification' && joining.length === 0) {
+        joining.push(second.notifications.news(create(TimestampSchema), hearing('b')));
+      }
+    });
+    await news.notify.news(create(TimestampSchema, { seconds: 1n }));
+    await expect
+      .poll(() => {
+        return joining.length;
+      })
+      .toBe(1);
+    await Promise.all(joining);
+    await news.notify.news(create(TimestampSchema, { seconds: 2n }));
+    await expect
+      .poll(() => {
+        return heard;
+      })
+      .toEqual(['a 1', 'b 1', 'a 2', 'b 2']);
+  });
+
   test('a second copy waiting on the first to register fails as the first is cancelled, and asks anew the next time', async () => {
     await using connected = await connectWorker();
     const procedures = notifyingOf(TimestampSchema);

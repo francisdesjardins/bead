@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Bead.Interop;
 using Microsoft.Extensions.Time.Testing;
@@ -665,6 +666,39 @@ public sealed class NotificationTests : IDisposable
         }).Message, StringComparison.Ordinal);
     }
 
+    // the matrix's open row: the Rust side lets go of it
+    [Fact]
+    public async Task A_copy_nothing_holds_any_more_is_kept_by_its_manager()
+    {
+        _ = CopyOf(FirstCopy());
+
+        var (kept, alone) = Asked();
+
+        // asked for once that one is of no use, where the Rust side takes it out
+        _ = CopyOf(new MessageCopy<AlsoCopied>("test.Tick", ((value) => { return new AlsoCopied(value); }, (copied) => { return copied.Value; })));
+
+        // a codec no notification was asked for with goes, so the collector was there
+        await SettleUntil(() =>
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+
+            return !alone.IsAlive;
+        });
+        Assert.True(kept.IsAlive);
+
+        // in a frame of its own, so that nothing of the test holds them
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        (WeakReference Kept, WeakReference Alone) Asked()
+        {
+            var asking = SecondCopy();
+
+            _ = CopyOf(asking);
+
+            return (new WeakReference(asking), new WeakReference(SecondCopy()));
+        }
+    }
+
     [Fact]
     public async Task Two_copies_of_a_notification_share_a_subscription_each_reads_by_its_own_codec_once_and_the_last_of_both_leaves()
     {
@@ -740,6 +774,35 @@ public sealed class NotificationTests : IDisposable
         Assert.Equal(["b 1", "a 1", "c 1", "d 1"], heard);
         // once a copy, the second's the answer of its request too
         Assert.Equal((1, 2), (one.Read, two.Read));
+    }
+
+    [Fact]
+    public async Task The_first_callback_of_a_copy_registered_while_another_reads_hears_the_next_notification()
+    {
+        var second = CopyOf(SecondCopy());
+        var heard = new List<string>();
+        var joining = new List<Task>();
+
+        await using var first = await CopyOf(FirstCopy()).Register(JsonOf("null"), HeardBy(heard, "a")).WaitAsync(Patience, Cancelled);
+
+        // told once the first copy has read, before the callbacks are called
+        _services.Debug += (_, step) =>
+        {
+            if (step.Type == DebugType.Notification && joining.Count == 0)
+            {
+                joining.Add(second.Register(new Copied(JsonOf("null")), (copied) =>
+                {
+                    heard.Add($"b {copied.Value.GetInt32()}");
+
+                    return Task.CompletedTask;
+                }));
+            }
+        };
+
+        await Tick(1);
+        await Assert.Single(joining).WaitAsync(Patience, Cancelled);
+        await Tick(2);
+        Assert.Equal(["a 1", "a 2", "b 2"], heard);
     }
 
     [Fact]
@@ -990,6 +1053,9 @@ public sealed class NotificationTests : IDisposable
 
     // a message's value of a second copy, another type of the same payload
     private sealed record Copied(JsonElement Value);
+
+    // of a third
+    private sealed record AlsoCopied(JsonElement Value);
 
     // a codec that names its message as a generated one's does, and counts what it reads
     private sealed class MessageCopy<T>(string message, (Func<JsonElement, T> Read, Func<T, JsonElement> Write) reading) : IPayloadCodec<T>, IMessageCodec
