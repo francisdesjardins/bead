@@ -1359,6 +1359,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # every row landed, the Rust rows built in one target, and each run over a broker
     # bringing it up and down: about 10 minutes on a desktop
+    # the loopback peer also answers the C# and Rust clients in rows 2 and 3, three starts each
     timeout-minutes: 45
     strategy:
       fail-fast: false

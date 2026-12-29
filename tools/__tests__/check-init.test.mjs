@@ -26,6 +26,7 @@ import {
   lockedCommitOf,
   lockedIntegrityOf,
   lockedPackagesOf,
+  loopbackFixtureOf,
   moreLinesOf,
   moreOf,
   nugetLockOf,
@@ -92,6 +93,19 @@ const lockOf = (eol) => {
 // ── Rows ──────────────────────────────────────────────────────────────────────
 
 describe('the rows', () => {
+  test('the startup WebSocket projects all play the loopback fixtures when row 1 is built', () => {
+    const fixture = SELECTED[0];
+
+    assert.deepEqual(
+      SELECTED.filter((project) => {
+        return loopbackFixtureOf(project, fixture) === fixture;
+      }).map(({ row }) => {
+        return row.language;
+      }),
+      ['typescript', 'csharp', 'rust']
+    );
+    assert.equal(loopbackFixtureOf(SELECTED[1], undefined), undefined);
+  });
   test('the committed rows cover every pair, keep the seeds first and are the ones drawn', () => {
     assert.deepEqual(rowProblemsOf(INPUT), []);
   });

@@ -6,7 +6,8 @@
 // hold, a row of both sides against itself among them. Each run checks what the client answers and
 // what the server reports. On Linux each server is stopped by SIGTERM and exits 0 within 15 s.
 // Windows gives a child no SIGTERM, so there the harness ends a server's process.
-// Row 1 also prints the answer, failure and connect refusal of loopback fixtures (decision 0060).
+// Rows 1 to 3 also print the answer, failure and connect refusal of loopback fixtures (decision
+// 0060), using row 1's generated contract to serve all three clients when it is selected.
 //
 // Each row of both sides over a WebSocket alone, rows 1 to 3, one a language, is then started against
 // two peers that are no Bead server. One ends every connection: the project exits 1, its last line
@@ -1346,10 +1347,9 @@ const peerOf = async (answer) => {
     socket.on('error', () => {});
     answer(socket);
   });
-  const reached = once(server, 'connection');
-
   server.listen({ host: '127.0.0.1', port: 0 });
   await once(server, 'listening');
+  const reached = once(server, 'connection');
 
   return {
     port: server.address().port,
@@ -1361,7 +1361,9 @@ const peerOf = async (answer) => {
       for (const socket of sockets) {
         socket.destroy();
       }
-      server.close();
+      return new Promise((closed) => {
+        server.close(closed);
+      });
     },
   };
 };
@@ -1400,9 +1402,19 @@ const echoPeerOf = async (project, answer) => {
   return { port, end: wiring.stop };
 };
 
-// a project of both sides over a WebSocket alone, its client's start failed, then a SIGTERM amid
-// a start its peer never answers, which Windows gives no child. What went wrong
-const endsOf = async (project) => {
+/** The prepared row 1 peer for a project of both sides over a WebSocket, on Demo's contract. */
+export const loopbackFixtureOf = ({ row }, fixture) => {
+  return row.contract === 'A' &&
+    row.side === 'both' &&
+    row.gateway === 'no' &&
+    row.transports.join() === 'websocket'
+    ? fixture
+    : undefined;
+};
+
+// a project of both sides over a WebSocket alone, with a failed and interrupted start and, when
+// the Demo fixture is available, a peer's answer, application failure and refused connect
+const endsOf = async (project, fixture) => {
   const problems = [];
   const playing = async (open, play, attempt = 1) => {
     const listen = await freePortOf(TAKEN);
@@ -1431,6 +1443,9 @@ const endsOf = async (project) => {
         process_.child.kill('SIGKILL');
       }
       await peer.end();
+      if ((await process_.endedWithin(STOP_MS)) === undefined) {
+        problems.push('the client did not exit after SIGKILL');
+      }
     }
     if (again) {
       await playing(open, play, attempt + 1);
@@ -1468,7 +1483,8 @@ const endsOf = async (project) => {
       }
     );
   }
-  if (project.number === 1) {
+  const fixturesStarted = performance.now();
+  if (fixture !== undefined) {
     for (const { answer, printed } of [
       {
         answer: async (_request, response) => {
@@ -1485,7 +1501,7 @@ const endsOf = async (project) => {
     ]) {
       await playing(
         () => {
-          return echoPeerOf(project, answer);
+          return echoPeerOf(fixture, answer);
         },
         async (process_) => {
           const answered = await process_.until(({ stdout }) => {
@@ -1523,8 +1539,11 @@ const endsOf = async (project) => {
   if (problems.length > 0) {
     return `row ${String(project.number)}, loopback fixtures: ${problems.join('; ')}`;
   }
-  if (project.number === 1) {
-    console.log('init: row 1, the peer answer, failure and refused connect: ok');
+  if (fixture !== undefined) {
+    const seconds = ((performance.now() - fixturesStarted) / 1000).toFixed(2);
+    console.log(
+      `init: row ${String(project.number)}, the peer answer, failure and refused connect: ok (${seconds} s)`
+    );
   }
   console.log(
     `init: row ${String(project.number)}, a start that does not come: ok, exit 1 where it failed${WINDOWS ? '' : ', exit 0 by SIGTERM amid it'}`
@@ -1867,11 +1886,14 @@ const runAll = async (context, projects) => {
       failures.push(failure);
     }
   }
+  const fixture = projects.find(({ number }) => {
+    return number === AGAIN;
+  });
   for (const project of projects) {
     const { gateway, side, transports } = project.row;
 
     if (side === 'both' && gateway === 'no' && transports.join() === 'websocket') {
-      const failure = await endsOf(project);
+      const failure = await endsOf(project, loopbackFixtureOf(project, fixture));
 
       if (failure !== undefined) {
         failures.push(failure);
