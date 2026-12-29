@@ -16,6 +16,7 @@ import {
   clockOf,
   envelopeLineOf,
   failureLineOf,
+  shownLinesOf,
   shownOf,
   violationsReadOf,
 } from '../model/words';
@@ -86,7 +87,7 @@ const envelopeLineViewOf = (
   return make('div', {
     attributes: {
       // * a violation a line, as the detail gives them
-      title: isSummed ? failure.detail.split('\n').map(shownOf).join('\n') : undefined,
+      title: isSummed ? shownLinesOf(failure.detail) : undefined,
     },
     className: isSummed ? 'summed' : undefined,
     text: `${arrow} ${envelopeTextOf(envelope, nameOf)}`,
