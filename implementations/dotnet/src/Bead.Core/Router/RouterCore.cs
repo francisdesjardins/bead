@@ -95,7 +95,7 @@ internal sealed partial class RouterCore : IDisposable
     private volatile bool _isDisposed;
     private bool _isStateDisposed;
 
-    // the tokens of the calls whose turn has not come, which the handle's mark reads
+    // the tokens of the calls made and not ended, which a close and the handle's mark read
     private readonly CallSignals _signals = new();
 
     // what its server heard of the message the turn running now takes
@@ -1839,8 +1839,10 @@ internal sealed partial class RouterCore : IDisposable
         }
     }
 
-    private void RejectPendingOnLoop(string reason, string? connectionHandle)
+    private void RejectPendingOnLoop(string reason, (string? ConnectionHandle, HashSet<CallSignals.CallSignal>? Cancelled) closed)
     {
+        var connectionHandle = closed.ConnectionHandle;
+
         // what the connection receives and sends, what it opened, its call ids reserved and what it
         // was told of its session go with it, before anything hears of it; its transfers first, so
         // the budget the received give back grants no credit to one about to go
@@ -1864,7 +1866,7 @@ internal sealed partial class RouterCore : IDisposable
         // is cancelled in this turn, its callbacks after it, and a call given it settled already fails
         // as closed, not as a cancel; a resolver hears its call's rejection in a later turn, its
         // signal cancelled, a relay's leg B among them
-        rejected.Reject(reason);
+        rejected.Reject(reason, closed.Cancelled);
 
         foreach (var answering in aborted)
         {
@@ -2082,9 +2084,18 @@ internal sealed partial class RouterCore : IDisposable
     /// </summary>
     public void RejectPending(string reason, string? connectionHandle = null)
     {
+        RejectPending(reason, (connectionHandle, null));
+    }
+
+    /// <summary>
+    /// As <see cref="RejectPending(string, string?)"/>, a close's: each call whose token was cancelled as
+    /// that was told, as <see cref="CancelledOn"/> gave, fails as cancelled.
+    /// </summary>
+    internal void RejectPending(string reason, (string? ConnectionHandle, HashSet<CallSignals.CallSignal>? Cancelled) closed)
+    {
         Post(() =>
         {
-            RejectPendingOnLoop(reason, connectionHandle);
+            RejectPendingOnLoop(reason, closed);
         });
     }
 
@@ -2231,8 +2242,8 @@ internal sealed partial class RouterCore : IDisposable
     /// <summary>
     /// Disposed in two steps (decision 0045): its mark at once, so what is made after fails unsent;
     /// then, in a job of its own behind what came before it, the turn it was made in included, it
-    /// rejects what still waits, cancels the signal of each call it still answers, and sends nothing
-    /// more: no cancel either.
+    /// cancels at its peer each call its token had ended, rejects what still waits, cancels the signal
+    /// of each call it still answers, and sends nothing more.
     /// </summary>
     public void Dispose()
     {
@@ -2251,29 +2262,53 @@ internal sealed partial class RouterCore : IDisposable
     }
 
     /// <summary>
-    /// Runs a call in a turn of its own behind what came before it, with what is left of its token:
-    /// none once the router was disposed before that token was cancelled, the call then ending as the
-    /// dispose ends it (spec 9.1).
+    /// Runs a call in a turn of its own behind what came before it, its token followed from now until
+    /// it ends: what came first of its end and of the router's dispose ends the call (spec 9.1).
     /// </summary>
-    internal Task<RouterResult> RunCall(Func<CancellationToken, Task<RouterResult>> call, CancellationToken token)
+    internal Task<RouterResult> RunCall(Func<CallSignals.CallSignal?, Task<RouterResult>> call, (CancellationToken Token, string ConnectionHandle) made)
     {
-        var signal = _signals.Follow(token);
+        // ! followed at the call, and let go of by the requester's RequestOnLoop, or by what refuses or
+        // throws ahead of it
+        var signal = _signals.Follow(made.ConnectionHandle, made.Token);
 
         return Loop.RunBehind(() =>
         {
-            return call(signal is null ? token : _signals.LeftOf(signal));
+            try
+            {
+                return call(signal);
+            }
+            catch
+            {
+                signal?.Dispose();
+
+                throw;
+            }
         });
     }
 
+    /// <summary>The calls whose token came before their connection's close, asked as that close is told.</summary>
+    internal HashSet<CallSignals.CallSignal>? CancelledOn(string connectionHandle)
+    {
+        return _signals.CancelledOn(connectionHandle);
+    }
+
+    /// <summary>Fails each call that waits for its connection to authenticate: none goes.</summary>
+    internal void RejectWaiting(Exception reason, HashSet<CallSignals.CallSignal>? cancelled = null)
+    {
+        _requester.RejectWaiting(reason, cancelled);
+    }
+
     /// <summary>
-    /// The dispose's job, on the core's scheduler: the state's mark first, then what its router lets
-    /// go with it, then what waits rejected, application code last.
+    /// The dispose's job, on the core's scheduler: the calls whose token came first cancelled at their
+    /// peer, then the state's mark, past which nothing goes, then what its router lets go with it, then
+    /// what waits rejected, application code last.
     /// </summary>
     internal void DisposeOnLoop(Action? alongside)
     {
+        _requester.EndCancelled();
         _isStateDisposed = true;
         alongside?.Invoke();
-        RejectPendingOnLoop($"{Disposed} before the answer", null);
+        RejectPendingOnLoop($"{Disposed} before the answer", default);
     }
 
     // what the requester asks of the core it serves: the core's port, its scheduler, whether its
@@ -2292,6 +2327,11 @@ internal sealed partial class RouterCore : IDisposable
         public void Post(Action action)
         {
             core.Post(action);
+        }
+
+        public CallSignals.CallSignal? Follow(string connectionHandle, CancellationToken token)
+        {
+            return core._signals.Follow(connectionHandle, token);
         }
 
         public bool IsCallIdInUse(uint callId, string connectionHandle)

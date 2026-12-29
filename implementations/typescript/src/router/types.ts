@@ -27,6 +27,7 @@ import type {
   IResolverSeries,
   IRouterMetrics,
 } from '../debug/metrics-registry';
+import type { ICallSignals } from './call-signals';
 import type { ITelling } from './telling';
 import type { IJudged, IValidateOptions } from '../failures/violations';
 
@@ -692,6 +693,8 @@ export interface IRouterCore<Handle extends string> {
    * done in a later turn, behind what came before it (spec 9.0).
    */
   rejectPending(reason: string, connectionHandle?: Handle): void;
+  /** Rejects each call that waits for its connection to authenticate with `reason`: none goes. */
+  rejectWaiting(reason: Error): void;
   /**
    * Sends a request to `connectionHandle` under a call id of its side's, and resolves with its
    * result; `opensSubscription` flags it as a request that opens a subscription, and `paced` asks
@@ -732,11 +735,9 @@ export interface IRouterCore<Handle extends string> {
       transportCredential?: string | undefined;
       /**
        * Holds the call, started and in its place, until its connection authenticated (spec 13.14):
-       * given its timeout, it gives what the call presents then, and the time it has left.
+       * it gives what the call presents then.
        */
-      waits?:
-        | ((timeout: number) => Promise<{ credential: Credential | undefined; timeout: number }>)
-        | undefined;
+      waits?: (() => Promise<Credential | undefined>) | undefined;
     }
   ): Promise<IRouterResult>;
   /**
@@ -778,8 +779,8 @@ export interface IRouterCore<Handle extends string> {
     subscription: ICallAddress<Handle> & { series?: INotifyingSeries | undefined }
   ): Promise<void>;
   /**
-   * Rejects what still waits, aborts the signal of each call it still answers, and sends nothing
-   * more: no cancel either. Marked disposed at once, it lets go of what waits as `rejectPending`
+   * Cancels at its peer each call its signal had ended, rejects what still waits, aborts the signal
+   * of each call it still answers, and sends nothing more. Marked disposed at once, it lets go of what waits as `rejectPending`
    * does: then, or — within a telling — in a later turn, behind what that turn sends.
    */
   [Symbol.dispose](): void;
@@ -818,6 +819,8 @@ export interface IRouterCoreOptions {
    * handed back from within one waits for a later turn; one of its own when not given.
    */
   telling?: ITelling | undefined;
+  /** The signals of the calls it shares with its router, whose dispose marks them. */
+  callSignals?: ICallSignals | undefined;
 }
 
 /**

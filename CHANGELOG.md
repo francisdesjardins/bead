@@ -142,9 +142,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   thread is told as one change, and queued events can be told after `DisposeAsync` settles.
   Past `maximumAnsweringCalls` waiting events, the connection's next calls wait once judged
   until half of those events are told.
-- A call whose signal ends after its router's dispose fails as disposed. On the TypeScript
-  and C# sides, a call with an ended signal is refused for a programmer's error first.
-  On the Rust side a client's call made after its dispose fails as disposed first.
+- What comes first ends a call: its signal, its connection's close or its router's dispose (spec
+  9.1). It holds for a call that waits to authenticate and for one that has gone, and a signal's
+  listener that closes the connection or disposes of the router comes behind that signal.
+  On the TypeScript and C# sides, a call with an ended signal is refused for a programmer's error
+  first. On the Rust side a client's call made after its dispose fails as disposed first.
+- A call that waits for its connection to authenticate fails as one that has gone does. On the
+  TypeScript side one disposed of fails with "the router was disposed", since it was never sent. On
+  the C# side its timeout reads as that of a call that has gone, and one cancelled throws an
+  `OperationCanceledException`, never its subclass `TaskCanceledException`.
+- On the Rust side, a call cancelled as its connection authenticates is not sent.
+- An authentication under way as its connection closes, or as its router is disposed of, counts
+  `closed` on every side. It counted `cancelled` on the TypeScript side, and on the Rust side as its
+  connection closed.
+- A call whose signal ends right before its router's dispose is cancelled at its peer, whose resolver
+  ran on until the connection closed (spec 10.1).
+- On the TypeScript side, a client disposed of or whose connection closes as its access token comes
+  leaves no rejection unheard. Node ended the process on it.
 - A service keeps a resolver once its server accepts it. A Rust server's router gives a
   transport panic from its own dispose, and the server tells any session end it hears while
   taking its listeners off the transport.

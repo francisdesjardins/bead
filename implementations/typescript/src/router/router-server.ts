@@ -248,6 +248,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
   // server gives it or its own: what that application does with it from within one is taken in a
   // later turn (spec 9.0; decision 0045)
   const telling = options?.[TELLING] ?? createTelling();
+  const callSignals = createCallSignals();
   // what a server's sessions give their router, absent from a router alone
   const hasSessionEnded = options?.[HAS_SESSION_ENDED];
   const cameIn = options?.[SESSION_CAME_IN];
@@ -615,7 +616,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
         tell('debug', [{ connectionHandle, direction, header }], { connectionHandle });
       },
     },
-    { clock: timing, intake: options?.intake, limits, metrics, telling }
+    { callSignals, clock: timing, intake: options?.intake, limits, metrics, telling }
   );
 
   // * an authentication: its payload's token verified, its session its connection's from then on
@@ -741,7 +742,6 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
 
   // the handle's mark, set at once by its dispose: a call or an answer made after it fails unsent
   let isDisposeMarked = false;
-  const callSignals = createCallSignals();
   let isFirstEnded = false;
 
   // one notification to one subscription, counted into its subscription's series; a connection

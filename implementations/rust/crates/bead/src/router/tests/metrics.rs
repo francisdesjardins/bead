@@ -13,12 +13,13 @@ use super::{
     Scripted, client::Notified, codes_of, failure_of, locked, notification_of, request_header_of,
     request_of, result_of, token,
 };
+use crate::credentials::authenticating::AccessTokenProvider;
 use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions};
 use crate::debug::{
     DebugDirection, DebugFilterSource, GivenFilter, TracedEnvelope, filter_envelope_debug,
 };
 use crate::envelope::constants::{
-    CredentialScheme, ProcedureKind, ProtocolCode, SERVER_CONNECTION_HANDLE,
+    CredentialScheme, EnvelopeKind, ProcedureKind, ProtocolCode, SERVER_CONNECTION_HANDLE,
 };
 use crate::envelope::{Credential, Envelope, EnvelopeHeader, ResultHeader};
 use crate::failures::errors::CallError;
@@ -528,6 +529,43 @@ async fn counts_a_call_its_caller_cancels_as_cancelled_and_one_its_transport_ref
     );
 }
 
+// what went, by its kind
+fn kinds_of(scripted: &Scripted) -> Vec<EnvelopeKind> {
+    scripted
+        .transport
+        .envelopes()
+        .iter()
+        .map(Envelope::kind)
+        .collect()
+}
+
+// a client whose access token never comes, and what tells it was asked for: its calls wait
+fn never_authenticated(registry: &MetricsRegistry) -> (Scripted, Arc<tokio::sync::Notify>) {
+    let asked = Arc::new(tokio::sync::Notify::new());
+    let asking = Arc::clone(&asked);
+    let scripted = Scripted::with(&RouterClientOptions {
+        access_token: Some(AccessTokenProvider::new(move |_| {
+            asking.notify_one();
+            core::future::pending::<Result<String, _>>()
+        })),
+        metrics_registry: Some(registry.clone()),
+        ..RouterClientOptions::default()
+    });
+
+    (scripted, asked)
+}
+
+// a client that authenticates its connection, its server's answer the test's to give
+fn authenticated_by_token(registry: &MetricsRegistry) -> Scripted {
+    Scripted::with(&RouterClientOptions {
+        access_token: Some(AccessTokenProvider::new(|_| async {
+            Ok("e30.e30.e30".to_owned())
+        })),
+        metrics_registry: Some(registry.clone()),
+        ..RouterClientOptions::default()
+    })
+}
+
 // spec 9.1; debugging 9.6: what comes first ends the call, though the dispose lets go of it in a
 // later turn; its request gone already, or made in the same turn
 #[tokio::test]
@@ -588,6 +626,19 @@ async fn counts_a_call_whose_signal_ends_after_the_dispose_as_closed_failed_as_d
             counts,
             "signal first {is_signal_first}, settled {is_settled}"
         );
+
+        // its peer told, as of any call cancelled (spec 10.1)
+        let sent: &[EnvelopeKind] = match (is_signal_first, is_settled) {
+            (true, false) => &[],
+            (true, true) => &[EnvelopeKind::Request, EnvelopeKind::Cancel],
+            (false, _) => &[EnvelopeKind::Request],
+        };
+
+        assert_eq!(
+            kinds_of(&scripted),
+            sent,
+            "signal first {is_signal_first}, settled {is_settled}"
+        );
     }
 }
 
@@ -638,6 +689,494 @@ async fn a_call_whose_signal_ends_after_its_router_s_dispose_and_before_its_turn
             );
             assert_eq!(went, 1, "it went");
         }
+    }
+}
+
+// spec 9.1; debugging 9.1 and 9.3
+#[tokio::test]
+async fn a_call_whose_signal_ends_before_its_turn_goes_nowhere_and_counts_nothing() {
+    let registry = registry();
+    let scripted = counted(&registry);
+    let ending = CancellationToken::new();
+    let mut request = request_of((None, super::TIMEOUT));
+
+    request.options.signal = Some(ending.clone());
+
+    let waiting = call_of(&scripted, request).expect("a call");
+
+    ending.cancel();
+
+    let ended = super::answered(waiting).await.expect_err("ended");
+
+    assert!(matches!(ended, CallError::Cancelled(_)), "{ended:?}");
+    // * past every bound a side gives a send (spec 15.12)
+    scripted.clock.advance(Duration::from_secs(5)).await;
+    assert!(scripted.transport.envelopes().is_empty(), "unsent");
+    assert!(echo_counts_of(&registry).is_empty(), "no call");
+}
+
+// spec 9.1, 13.14; debugging 9.6: a call that waits has started, its request not gone
+#[tokio::test]
+async fn a_call_that_waits_for_authentication_fails_as_disposed_when_its_signal_or_its_timeout_ends_after_the_dispose_and_as_cancelled_when_its_signal_ended_before()
+ {
+    for (steps, status) in [
+        ("dispose cancel", "closed"),
+        ("dispose timeout", "closed"),
+        ("cancel dispose", "cancelled"),
+        // its timer first, its turn still to come
+        ("timeout dispose", "timeout"),
+        ("timeout cancel close", "timeout"),
+    ] {
+        let registry = registry();
+        let (scripted, asked) = never_authenticated(&registry);
+        let ending = CancellationToken::new();
+        let mut request = request_of((None, super::TIMEOUT));
+
+        request.options.signal = Some(ending.clone());
+
+        let waiting = call_of(&scripted, request).expect("a call");
+        let mut disposed = None;
+
+        asked.notified().await;
+
+        for step in steps.split(' ') {
+            match step {
+                "cancel" => ending.cancel(),
+                "close" => scripted.transport.close_connection(),
+                "dispose" => disposed = Some(scripted.router.dispose()),
+                _ => scripted.clock.tick(super::TIMEOUT),
+            }
+        }
+
+        if let Some(disposed) = disposed {
+            disposed.await.expect("disposed");
+        }
+
+        let ended = super::answered(waiting).await.expect_err("ended");
+
+        match status {
+            "closed" => assert_eq!(ended.to_string(), "the router was disposed", "{steps}"),
+            "timeout" => assert!(
+                matches!(ended, CallError::TimedOut(_)),
+                "{steps}: {ended:?}"
+            ),
+            _ => assert!(
+                matches!(ended, CallError::Cancelled(_)),
+                "{steps}: {ended:?}"
+            ),
+        }
+
+        assert!(
+            echo_counts_of(&registry)
+                .iter()
+                .any(|line| line.contains(&format!("rpc_status_code=\"{status}\"}} 1"))),
+            "{steps}"
+        );
+        assert!(scripted.transport.envelopes().is_empty(), "{steps}");
+    }
+}
+
+// docs/support.md, Differences: neither has had its turn, and which came first is not read
+#[tokio::test]
+async fn a_call_whose_signal_and_timeout_end_with_no_turn_between_ends_as_cancelled_once_it_went_and_as_timed_out_while_it_waits()
+ {
+    // the ten seconds of the authentication it waits for
+    let bound = Duration::from_secs(10);
+
+    for (steps, waits) in [
+        ("cancel timeout", false),
+        ("cancel timeout", true),
+        ("timeout cancel", false),
+        ("timeout cancel", true),
+        ("cancel bound", true),
+    ] {
+        let registry = registry();
+        let ending = CancellationToken::new();
+        let is_bound = steps.ends_with("bound");
+        let mut request = request_of((None, if is_bound { bound * 6 } else { super::TIMEOUT }));
+
+        request.options.signal = Some(ending.clone());
+
+        let (scripted, waiting) = if waits {
+            let (scripted, asked) = never_authenticated(&registry);
+            let waiting = call_of(&scripted, request).expect("a call");
+
+            asked.notified().await;
+            (scripted, waiting)
+        } else {
+            let scripted = counted(&registry);
+            let waiting = call_of(&scripted, request).expect("a call");
+
+            scripted.settle().await;
+            (scripted, waiting)
+        };
+
+        for step in steps.split(' ') {
+            if step == "cancel" {
+                ending.cancel();
+            } else {
+                scripted
+                    .clock
+                    .tick(if is_bound { bound } else { super::TIMEOUT });
+            }
+        }
+
+        let ended = super::answered(waiting).await.expect_err("ended");
+
+        assert_eq!(
+            (
+                matches!(ended, CallError::TimedOut(_)),
+                matches!(ended, CallError::Cancelled(_))
+            ),
+            (waits, !waits),
+            "{steps}, waiting {waits}: {ended:?}"
+        );
+    }
+}
+
+// spec 9.1; debugging 9.7: what comes first ends the call, though the close lets go of it in a later
+// turn; one that waits for authentication and one that went
+#[tokio::test]
+async fn a_call_whose_signal_ends_after_its_connection_closed_fails_as_closed_and_one_whose_signal_ended_before_as_cancelled()
+ {
+    for (steps, is_closed) in [
+        ("close cancel", true),
+        ("close cancel dispose", true),
+        // told twice, as an application that reconnects from its close has it
+        ("close cancel replace", true),
+        ("close cancel replace dispose", true),
+        ("cancel close", false),
+        ("cancel close dispose", false),
+    ] {
+        for waits in [false, true] {
+            let registry = registry();
+            let ending = CancellationToken::new();
+            let mut request = request_of((None, super::TIMEOUT));
+
+            request.options.signal = Some(ending.clone());
+
+            let (scripted, waiting) = if waits {
+                let (scripted, asked) = never_authenticated(&registry);
+                let waiting = call_of(&scripted, request).expect("a call");
+
+                asked.notified().await;
+
+                (scripted, waiting)
+            } else {
+                let scripted = counted(&registry);
+                let waiting = call_of(&scripted, request).expect("a call");
+
+                scripted.settle().await;
+
+                (scripted, waiting)
+            };
+            let mut disposed = None;
+
+            for step in steps.split(' ') {
+                match step {
+                    "cancel" => ending.cancel(),
+                    "close" => scripted.transport.close_connection(),
+                    "replace" => scripted.transport.replace(),
+                    _ => disposed = Some(scripted.router.dispose()),
+                }
+            }
+
+            if let Some(disposed) = disposed {
+                disposed.await.expect("disposed");
+            }
+
+            let ended = super::answered(waiting).await.expect_err("ended");
+            let status = if is_closed { "closed" } else { "cancelled" };
+
+            if is_closed {
+                assert_eq!(
+                    ended.to_string(),
+                    "the connection closed before the answer",
+                    "{steps}, waits {waits}"
+                );
+            } else {
+                assert!(
+                    matches!(ended, CallError::Cancelled(_)),
+                    "{steps}, waits {waits}: {ended:?}"
+                );
+            }
+
+            assert!(
+                echo_counts_of(&registry)
+                    .iter()
+                    .any(|line| line.contains(&format!("rpc_status_code=\"{status}\"}} 1"))),
+                "{steps}, waits {waits}"
+            );
+            assert_eq!(
+                kinds_of(&scripted)
+                    .iter()
+                    .filter(|kind| **kind == EnvelopeKind::Request)
+                    .count(),
+                usize::from(!waits),
+                "{steps}, waits {waits}"
+            );
+        }
+    }
+}
+
+// spec 9.1, 9.10: made behind a close, it goes on the next connection
+#[tokio::test]
+async fn a_call_that_an_earlier_close_did_not_end_fails_as_cancelled_when_its_signal_ends_ahead_of_the_next_one()
+ {
+    for waits in [false, true] {
+        let registry = registry();
+        let ending = CancellationToken::new();
+        let mut request = request_of((None, super::TIMEOUT));
+
+        request.options.signal = Some(ending.clone());
+
+        let (scripted, asked) = if waits {
+            let (scripted, asked) = never_authenticated(&registry);
+
+            (scripted, Some(asked))
+        } else {
+            (counted(&registry), None)
+        };
+
+        scripted.transport.close_connection();
+
+        let waiting = call_of(&scripted, request).expect("a call");
+
+        if let Some(asked) = asked {
+            asked.notified().await;
+        }
+
+        scripted.settle().await;
+        ending.cancel();
+        scripted.transport.close_connection();
+
+        let ended = super::answered(waiting).await.expect_err("ended");
+
+        assert!(
+            matches!(ended, CallError::Cancelled(_)),
+            "waits {waits}: {ended:?}"
+        );
+    }
+}
+
+// spec 9.1, 13.14: the authentication's answer, then its signal's end, both ahead of its turn
+#[tokio::test]
+async fn a_call_whose_signal_ends_once_its_connection_authenticated_and_before_its_request_goes_goes_nowhere()
+ {
+    let registry = registry();
+    let scripted = authenticated_by_token(&registry);
+    let ending = CancellationToken::new();
+    let mut request = request_of((None, super::TIMEOUT));
+
+    request.options.signal = Some(ending.clone());
+
+    let waiting = call_of(&scripted, request).expect("a call");
+
+    while scripted.transport.envelopes().is_empty() {
+        scripted.settle().await;
+    }
+
+    scripted.transport.deliver(&Envelope::Result {
+        header: ResultHeader {
+            call_id: 1,
+            credential: Some(Credential::Opaque(token())),
+            total: None,
+        },
+        payload: Bytes::from_static(&[0, 9, 39, 192]),
+    });
+    ending.cancel();
+
+    let ended = super::answered(waiting).await.expect_err("ended");
+
+    assert!(matches!(ended, CallError::Cancelled(_)), "{ended:?}");
+    // * past every bound a side gives a send (spec 15.12)
+    scripted.clock.advance(Duration::from_secs(5)).await;
+    assert_eq!(kinds_of(&scripted), [EnvelopeKind::Request]);
+    assert!(
+        echo_counts_of(&registry)
+            .iter()
+            .any(|line| line.contains("rpc_status_code=\"cancelled\"} 1")),
+        "cancelled"
+    );
+}
+
+// a client whose function gives a token at first; then another, or none once the test says so; how many
+// times it was asked, and what has it give none
+fn asked_again(is_refused: bool) -> (Scripted, Arc<Mutex<u32>>, Arc<tokio::sync::Notify>) {
+    let asks = Arc::new(Mutex::new(0_u32));
+    let given = Arc::new(tokio::sync::Notify::new());
+    let (asked, giving) = (Arc::clone(&asks), Arc::clone(&given));
+    let scripted = Scripted::with(&RouterClientOptions {
+        access_token: Some(AccessTokenProvider::new(move |_| {
+            let giving = Arc::clone(&giving);
+            let is_first = {
+                let mut asks = locked(&asked);
+
+                *asks = asks.saturating_add(1);
+                *asks == 1
+            };
+
+            async move {
+                if is_first {
+                    return Ok("e30.e30.e30".to_owned());
+                }
+
+                if is_refused {
+                    return Ok("e31.e31.e31".to_owned());
+                }
+
+                giving.notified().await;
+
+                Ok(String::new())
+            }
+        })),
+        ..RouterClientOptions::default()
+    });
+
+    (scripted, asks, given)
+}
+
+// spec 9.1, 13.14: its function gives no token any more, or its server refuses the one it gives as
+// another's, so its client lets its connection go
+#[tokio::test]
+async fn a_call_whose_signal_had_ended_as_its_client_lets_its_connection_go_fails_as_cancelled_and_one_whose_signal_ends_as_that_is_told_as_closed()
+ {
+    for (is_waiting, is_told, is_refused) in [
+        // its signal ended ahead of the turn that lets go
+        (true, false, false),
+        (true, false, true),
+        // its signal ended by a listener of the error that says why: one that waits, and one that went
+        (true, true, false),
+        (false, true, false),
+    ] {
+        let at = format!("waiting {is_waiting}, told {is_told}, refused {is_refused}");
+        let (scripted, asks, given) = asked_again(is_refused);
+        let ending = CancellationToken::new();
+        let make = |credential: Option<RequestCredential>, is_ended: bool| {
+            let mut request = request_of((None, super::TIMEOUT));
+
+            request.options.credential = credential;
+            request.options.signal = is_ended.then(|| ending.clone());
+
+            call_of(&scripted, request).expect("a call")
+        };
+
+        // a session held, then ended by its server: the next call waits for another authentication
+        let first = make(None, false);
+
+        while scripted.transport.envelopes().is_empty() {
+            scripted.settle().await;
+        }
+
+        scripted.transport.deliver(&Envelope::Result {
+            header: ResultHeader {
+                call_id: 1,
+                credential: Some(Credential::Opaque(token())),
+                total: None,
+            },
+            payload: Bytes::from_static(&[0, 9, 39, 192]),
+        });
+
+        while scripted.transport.envelopes().len() < 2 {
+            scripted.settle().await;
+        }
+
+        scripted.transport.deliver(&failure_of(
+            3,
+            (ProtocolCode::SESSION_REQUIRED, Some(Credential::None)),
+        ));
+        super::answered(first).await.expect_err("ended");
+
+        let went = make(Some(RequestCredential::None), !is_waiting);
+        let waits = make(None, is_waiting);
+
+        // its second authentication asked for, and sent when its function gives a token
+        while *locked(&asks) < 2
+            || scripted.transport.envelopes().len() < if is_refused { 4 } else { 3 }
+        {
+            scripted.settle().await;
+        }
+
+        if is_told {
+            let ending = ending.clone();
+
+            scripted.router.on_error(Arc::new(move |_| ending.cancel()));
+        }
+
+        if is_refused {
+            let authenticating = scripted
+                .transport
+                .envelopes()
+                .last()
+                .map(Envelope::call_id)
+                .expect("an authentication");
+
+            scripted.transport.deliver(&failure_of(
+                authenticating,
+                (ProtocolCode::ACCESS_DENIED, None),
+            ));
+        } else {
+            given.notify_one();
+        }
+
+        if !is_told {
+            ending.cancel();
+        }
+
+        let (ended, other) = if is_waiting {
+            (waits, went)
+        } else {
+            (went, waits)
+        };
+        let ended = super::answered(ended).await.expect_err("ended");
+
+        if !is_told {
+            assert!(matches!(ended, CallError::Cancelled(_)), "{at}: {ended:?}");
+        } else if is_waiting {
+            assert_eq!(
+                ended.to_string(),
+                "access_token gives no token any more: its connection was let go",
+                "{at}"
+            );
+        } else {
+            assert_eq!(
+                ended.to_string(),
+                "the connection closed before the answer",
+                "{at}"
+            );
+        }
+
+        super::answered(other).await.expect_err("ended");
+    }
+}
+
+// debugging 9.6: it was not its caller that cancelled it
+#[tokio::test]
+async fn counts_an_authentication_under_way_as_its_connection_closes_or_as_its_router_is_disposed_of_as_closed()
+ {
+    for is_disposed in [false, true] {
+        let registry = registry();
+        let scripted = authenticated_by_token(&registry);
+        let waiting = call_of(&scripted, request_of((None, super::TIMEOUT))).expect("a call");
+
+        while scripted.transport.envelopes().is_empty() {
+            scripted.settle().await;
+        }
+
+        if is_disposed {
+            scripted.router.dispose().await.expect("disposed");
+        } else {
+            scripted.transport.close_connection();
+        }
+
+        super::answered(waiting).await.expect_err("ended");
+        assert!(
+            counts_of(&registry)
+                .iter()
+                .any(|line| line.contains("0/authenticate")
+                    && line.contains("rpc_status_code=\"closed\"} 1")),
+            "disposed {is_disposed}"
+        );
     }
 }
 
