@@ -77,7 +77,7 @@ import {
   urlHostOf,
 } from '../net/security';
 import { withSlicedSends } from './sliced-sends';
-import { SubscriptionRefusalError } from '../broker/subscription-refusal';
+import { BrokerDeniedError } from '../broker/broker-denied-error';
 import { assertTls, builtinOf, isNode, nodeTlsOf, tlsOf } from '../net/tls';
 import { brokerTargetOf } from '../net/url-path';
 import type {
@@ -2361,13 +2361,15 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
                       incarnation.reasons.delete(messageId);
                     }
 
-                    if (code >= FIRST_FAILURE || (isFailure(error) && code === REASON.SUCCESS)) {
+                    if (code >= FIRST_FAILURE) {
                       refuse(
-                        new GenericError(
+                        new BrokerDeniedError(
                           `the broker of ${id} refused a publication, PUBACK ${reasonOf(code)}`,
                           { cause: error }
                         )
                       );
+                    } else if (isFailure(error) && code === REASON.SUCCESS) {
+                      refuse(toError(error));
                     } else {
                       take(
                         code === REASON.NO_MATCHING_SUBSCRIBERS
@@ -2497,7 +2499,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
                 : `one of the ${String(end.unanswered)} subscriptions it left unanswered, ${filter} among them`;
 
             reject(
-              new SubscriptionRefusalError(
+              new BrokerDeniedError(
                 `the broker of ${id} refused ${refused}: ${end === undefined ? reasonOf(code) : disconnectOf(code)}`,
                 { cause: end?.error }
               )

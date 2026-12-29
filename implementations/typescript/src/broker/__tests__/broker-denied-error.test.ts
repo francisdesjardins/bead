@@ -2,14 +2,16 @@
 
 import { expect, test } from '@playwright/test';
 
-import type { BrokerTopic, IBrokerAdapter } from '../../transport/types';
+import type { BrokerPublished, BrokerTopic, IBrokerAdapter } from '../../transport/types';
+import { BROKER_PUBLISHED } from '../../transport/constants';
+import { noop } from '../../runtime/noop';
 import { createMemoryBroker } from '../memory-broker';
 import { createBrokerParticipant } from '../broker-participant';
 import { createTestClock } from '../../transport/__tests__/fixtures';
 import { GenericError } from '../../transport/errors';
 import type { IClock } from '../../runtime/clock';
 import { ParcelKind, readParcel, writeParcel } from '../parcel';
-import { SubscriptionRefusalError } from '../subscription-refusal';
+import { BrokerDeniedError } from '../broker-denied-error';
 
 // constants
 
@@ -59,15 +61,28 @@ const scriptedOf = (given: { clock?: IClock } = {}) => {
         return inner.subscribe(topic, options);
       }
 
-      return new Promise<void>((resolve, reject) => {
-        asked.push({
-          grant: () => {
-            inner.subscribe(topic, options).then(resolve, reject);
-          },
-          name: String(topic[2]),
-          refuse: reject,
-        });
+      const { promise, reject, resolve } = Promise.withResolvers<void>();
+
+      asked.push({
+        grant: () => {
+          inner.subscribe(topic, options).then(resolve, reject);
+        },
+        name: String(topic[2]),
+        refuse: reject,
       });
+
+      // * its broker's word through asynchronous calls of its own, as an application's adapter
+      // carries it (spec 15.24)
+      const read = async (): Promise<void> => {
+        await promise;
+      };
+      const carried = async (): Promise<void> => {
+        await read();
+      };
+
+      return (async (): Promise<void> => {
+        await carried();
+      })();
     },
   });
   const participant = createBrokerParticipant({
@@ -203,7 +218,7 @@ const flappingOf = async (
       inner.lose();
 
       if (script.isInboxRefused) {
-        throw new SubscriptionRefusalError(REFUSED);
+        throw new BrokerDeniedError(REFUSED);
       }
 
       script.cuts -= 1;
@@ -250,6 +265,38 @@ const flappingOf = async (
   };
 };
 
+/**
+ * A participant linked over the in-memory broker, whose publication of a parcel of the kind `kind`
+ * settles as the test says, some turns behind its word, as an adapter's own promises carry it.
+ */
+const answeringOf = async (kind: number) => {
+  const broker = createMemoryBroker();
+  const inner = broker.adapter({ id: 'ada' });
+  const asked: PromiseWithResolvers<BrokerPublished>[] = [];
+  const adapter = Object.assign(Object.create(inner) as IBrokerAdapter, {
+    publish: async (publication: Parameters<IBrokerAdapter['publish']>[0]) => {
+      if (publication.payload[1] !== kind) {
+        return inner.publish(publication);
+      }
+
+      const word = Promise.withResolvers<BrokerPublished>();
+
+      asked.push(word);
+
+      return word.promise.finally(noop);
+    },
+  });
+  const participant = createBrokerParticipant({
+    adapter,
+    heartbeat: Infinity,
+    reconnect: { delay: RECONNECTION_DELAY },
+  });
+
+  await participant.start();
+
+  return { asked, broker, inner, participant };
+};
+
 /** Settles once `peer` heard what was published to it before this call: its own last, told in order. */
 const heardLast = async (peer: ReturnType<ReturnType<typeof createMemoryBroker>['adapter']>) => {
   const { promise, resolve } = Promise.withResolvers<void>();
@@ -263,6 +310,31 @@ const heardLast = async (peer: ReturnType<ReturnType<typeof createMemoryBroker>[
   peer.on('message', listener);
   await peer.publish({ payload: Uint8Array.of(0), topic });
   await promise;
+};
+
+/** Ends `adapter`'s link, and settles once its participant, which listens first, heard it. */
+const lostOf = async (
+  adapter: ReturnType<ReturnType<typeof createMemoryBroker>['adapter']>
+): Promise<void> => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+
+  adapter.on('down', () => {
+    resolve();
+  });
+  adapter.lose();
+  await promise;
+};
+
+/** What `pending` failed with, none where it settled. */
+const settledOf = (pending: Promise<unknown>): Promise<Error | undefined> => {
+  return pending.then(
+    () => {
+      return undefined;
+    },
+    (reason: unknown) => {
+      return reason as Error;
+    }
+  );
 };
 
 /** What `server` reports, in its words. */
@@ -301,7 +373,7 @@ test.describe('a name its broker refused', () => {
 
       for (const { grant, name, refuse } of asked.splice(0)) {
         if (name === 'admin') {
-          refuse(new SubscriptionRefusalError(REFUSED));
+          refuse(new BrokerDeniedError(REFUSED));
         } else {
           grant();
         }
@@ -334,7 +406,7 @@ test.describe('a name its broker refused', () => {
     asked.length = 0;
     inner.lose();
     await starting;
-    await scripted.answers(['interop', 'admin'], new SubscriptionRefusalError(REFUSED));
+    await scripted.answers(['interop', 'admin'], new BrokerDeniedError(REFUSED));
     await until(() => {
       return participant.isLinked;
     }, 'linked anew');
@@ -367,14 +439,16 @@ test.describe('a name its broker refused', () => {
           return name === 'admin';
         });
 
-        admin?.refuse(new SubscriptionRefusalError(REFUSED));
+        admin?.refuse(new BrokerDeniedError(REFUSED));
 
         if (isApart) {
           await expect(starts[1], what).rejects.toThrow(REFUSED);
         }
 
         inner.lose();
-        await expect(starts[1], what).rejects.toThrow(REFUSED);
+        await expect(starts[1], what).rejects.toThrow(
+          expect.objectContaining({ message: REFUSED, name: 'BrokerDeniedError' })
+        );
         await starts[0];
         await scripted.answers(['interop']);
         await until(() => {
@@ -401,13 +475,232 @@ test.describe('a name its broker refused', () => {
 
     inner.lose();
     await starting;
-    late?.refuse(new SubscriptionRefusalError(REFUSED));
+    late?.refuse(new BrokerDeniedError(REFUSED));
     await scripted.answers(['admin']);
     await until(() => {
       return participant.isLinked;
     }, 'linked anew');
     expect([[...participant.names], reported]).toEqual([['admin'], [[], []]]);
     await participant.stop();
+  });
+
+  test("fails a connect by its broker's word on its OPEN, given before its link was lost or right behind it, and by that loss where none came (spec 15.21, 15.24)", async () => {
+    const words = [
+      {
+        failure: 'its broker refused an OPEN: its broker refused a publication: 0x87',
+        say: ({ reject }: PromiseWithResolvers<BrokerPublished>) => {
+          reject(new BrokerDeniedError('its broker refused a publication: 0x87'));
+        },
+      },
+      {
+        failure: 'no participant serves the name: no-subscriber',
+        say: ({ resolve }: PromiseWithResolvers<BrokerPublished>) => {
+          resolve(BROKER_PUBLISHED.NO_SUBSCRIBER);
+        },
+      },
+      {
+        failure: 'the link of ada went down as it connected',
+        say: ({ resolve }: PromiseWithResolvers<BrokerPublished>) => {
+          resolve(BROKER_PUBLISHED.TAKEN);
+        },
+      },
+      {
+        // * what a loss fails is told behind it alone (spec 15.24)
+        behind: [true],
+        failure: 'the link of ada went down as it connected',
+        say: ({ reject }: PromiseWithResolvers<BrokerPublished>) => {
+          reject(new GenericError('its link was lost'));
+        },
+      },
+    ];
+
+    for (const { behind = [false, true], failure, say } of words) {
+      for (const isBehind of behind) {
+        const { asked, inner, participant } = await answeringOf(ParcelKind.OPEN);
+        const connecting = settledOf(participant.client().connect({ server: 'interop' }));
+
+        await until(() => {
+          return asked.length === 1;
+        }, 'its OPEN');
+
+        if (isBehind) {
+          await lostOf(inner);
+        }
+
+        const [word] = asked;
+
+        if (word !== undefined) {
+          say(word);
+        }
+
+        if (!isBehind) {
+          inner.lose();
+        }
+
+        expect((await connecting)?.message, isBehind ? 'behind' : 'before').toBe(failure);
+        await participant.stop();
+      }
+    }
+  });
+
+  test("fails by its participant's stop or its timeout a connect whose link was lost before its OPEN's word and whose word never comes (spec 15.21)", async () => {
+    for (const isStopped of [true, false]) {
+      const { asked, inner, participant } = await answeringOf(ParcelKind.OPEN);
+      const connecting = settledOf(
+        participant.client().connect({ server: 'interop', timeout: isStopped ? 10_000 : 500 })
+      );
+
+      await until(() => {
+        return asked.length === 1;
+      }, 'its OPEN');
+      await lostOf(inner);
+
+      if (isStopped) {
+        await participant.stop();
+      }
+
+      expect((await connecting)?.message).toBe(
+        isStopped ? 'the participant ada stopped as it connected' : 'timed out after 500ms'
+      );
+      await participant.stop();
+    }
+  });
+
+  test('reports once the names its broker refused by one cause its adapter gives them (spec 15.21)', async () => {
+    const scripted = scriptedOf();
+    const { asked, inner, participant } = scripted;
+    const server = participant.server({ names: ['interop', 'admin', 'audit'] });
+    const reported = reportedOf(server);
+    const starting = server.start();
+
+    await scripted.answers(['interop', 'admin', 'audit']);
+    await starting;
+    inner.lose();
+    await until(() => {
+      return asked.length === 3;
+    }, 'each name asked again');
+
+    const cause = new GenericError('0x87 ended its link');
+
+    for (const { grant, name, refuse } of asked.splice(0)) {
+      if (name === 'interop') {
+        grant();
+      } else {
+        refuse(new BrokerDeniedError(REFUSED, { cause }));
+      }
+    }
+
+    await until(() => {
+      return participant.isLinked;
+    }, 'linked anew');
+    expect([[...participant.names], reported]).toEqual([['interop'], [NOT_SERVED]]);
+    await participant.stop();
+
+    // * a code each refusal carries for its cause is none of theirs in common: each is reported
+    const coded = scriptedOf();
+    const served = coded.participant.server({ names: ['admin', 'audit'] });
+    const told = reportedOf(served);
+    const beginning = served.start();
+
+    await coded.answers(['admin', 'audit']);
+    await beginning;
+    coded.inner.lose();
+    await until(() => {
+      return coded.asked.length === 2;
+    }, 'each name asked again');
+
+    for (const { refuse } of coded.asked.splice(0)) {
+      refuse(new BrokerDeniedError(REFUSED, { cause: 0x87 }));
+    }
+
+    await until(() => {
+      return coded.participant.isLinked;
+    }, 'linked anew');
+    expect(told).toEqual([NOT_SERVED, `the name audit is not served: ${REFUSED}`]);
+    await coded.participant.stop();
+  });
+
+  test('reports a parcel its broker refused before its link was lost, told in one turn (spec 15.21)', async () => {
+    const { asked, broker, inner, participant } = await answeringOf(ParcelKind.RESET);
+    const reported = reportedOf(participant);
+    const peer = broker.adapter({ id: 'peer' });
+
+    await peer.start();
+    await peer.publish({
+      payload: writeParcel({
+        acceptor: Uint8Array.of(0xa0, 0, 0, 0, 0, 0, 0, 1),
+        bound: 65_536,
+        id: 'peer',
+        incarnation: new Uint8Array(16),
+        kind: ParcelKind.ACCEPT,
+        opener: Uint8Array.of(0xb0, 0, 0, 0, 0, 0, 0, 1),
+        sequence: 1,
+      }),
+      topic: ['bead', 'i', 'ada'],
+    });
+    await until(() => {
+      return asked.length === 1;
+    }, 'its RESET');
+    asked[0]?.reject(new BrokerDeniedError('its broker refused a publication: 0x87'));
+    inner.lose();
+    await until(() => {
+      return reported.length === 1;
+    }, 'its report');
+    expect(reported).toEqual([
+      'its broker refused a RESET: its broker refused a publication: 0x87',
+    ]);
+    await participant.stop();
+  });
+
+  test("reports no parcel its broker refuses once its participant's stop settled, started again or not (spec 15.21)", async () => {
+    for (const isStartedAgain of [false, true]) {
+      const { asked, broker, participant } = await answeringOf(ParcelKind.RESET);
+      const reported = reportedOf(participant);
+      const peer = broker.adapter({ id: 'peer' });
+      // an ACCEPT of no connection it holds, which it answers by a RESET its adapter holds
+      const accepted = async (held: number): Promise<void> => {
+        await peer.publish({
+          payload: writeParcel({
+            acceptor: Uint8Array.of(0xa0, 0, 0, 0, 0, 0, 0, 1),
+            bound: 65_536,
+            id: 'peer',
+            incarnation: new Uint8Array(16),
+            kind: ParcelKind.ACCEPT,
+            opener: Uint8Array.of(0xb0, 0, 0, 0, 0, 0, 0, 1),
+            sequence: 1,
+          }),
+          topic: ['bead', 'i', 'ada'],
+        });
+        await until(() => {
+          return asked.length === held;
+        }, 'its RESET');
+      };
+
+      await peer.start();
+      await accepted(1);
+      await participant.stop();
+
+      if (isStartedAgain) {
+        await participant.start();
+      }
+
+      asked[0]?.reject(new BrokerDeniedError('its broker refused a publication: 0x87'));
+
+      if (!isStartedAgain) {
+        await participant.start();
+      }
+
+      // * one it refuses on the link that runs is reported behind it, and that one alone
+      await accepted(2);
+      asked[1]?.reject(new BrokerDeniedError('its broker refused a publication: 0x97'));
+      await until(() => {
+        return reported.length > 0;
+      }, 'its refusal');
+      expect(reported).toEqual([
+        'its broker refused a RESET: its broker refused a publication: 0x97',
+      ]);
+      await participant.stop();
+    }
   });
 
   test('asks again at its next link a name its broker refused a started server, though that refusal ended its link, and serves it once granted (spec 15.21)', async () => {
@@ -421,7 +714,7 @@ test.describe('a name its broker refused', () => {
     await scripted.answers(['interop', 'admin']);
     await starting;
     inner.lose();
-    await scripted.answers(['interop', 'admin'], new SubscriptionRefusalError(REFUSED));
+    await scripted.answers(['interop', 'admin'], new BrokerDeniedError(REFUSED));
     await until(() => {
       return participant.isLinked;
     }, 'linked without it');
@@ -658,7 +951,7 @@ test.describe('a name its broker refused', () => {
 
     const [, admin] = asked.splice(0);
 
-    admin?.refuse(new SubscriptionRefusalError(REFUSED));
+    admin?.refuse(new BrokerDeniedError(REFUSED));
     await expect(failing, 'its own start alone fails').rejects.toThrow(REFUSED);
     inner.lose();
     await started;
@@ -695,7 +988,7 @@ test.describe('a name its broker refused', () => {
     const from = told.length;
 
     await client.disconnect();
-    await scripted.answers(['interop', 'admin'], new SubscriptionRefusalError(REFUSED));
+    await scripted.answers(['interop', 'admin'], new BrokerDeniedError(REFUSED));
     await until(() => {
       return participant.names.size === 1 && reported[1]?.length === 1;
     }, 'its refusal reported');

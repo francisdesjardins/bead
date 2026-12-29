@@ -28,7 +28,7 @@ internal sealed record AmqpManagementAnswer(string Status, object? Body)
 /// <c>subject</c> (HTTP over AMQP). A request under way fails once a link of the pair, its session
 /// or its connection ends; an answer that comes to no request of this pair is dropped, so none of an
 /// ended pair reaches a later one. Nothing is settled but by its sender: the pair's transfers go
-/// settled both ways. The TypeScript side's <c>amqp-management</c> asks alike.
+/// settled both ways. The TypeScript side asks alike, but each request on a session of its own.
 /// </summary>
 internal sealed class AmqpManagement
 {
@@ -180,6 +180,11 @@ internal sealed class AmqpManagement
                 null);
 
             return await answered.Task.WaitAsync(token);
+        }
+        // ! an answer read before its link's end, whichever of the two is read here first (spec 15.24)
+        catch (OperationCanceledException) when (answered.Task.IsCompletedSuccessfully)
+        {
+            return await answered.Task;
         }
         catch (AmqpException reason)
         {

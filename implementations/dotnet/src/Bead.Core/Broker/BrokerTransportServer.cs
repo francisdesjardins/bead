@@ -854,7 +854,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     /// </summary>
     internal void Unserved(string name, Exception reason)
     {
-        if (reason is SubscriptionRefusal { InnerException: { } ending })
+        if (reason is BrokerDeniedException { InnerException: { } ending })
         {
             if (ReferenceEquals(ending, _ending))
             {

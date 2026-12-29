@@ -57,6 +57,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# and Rust sides, two client bindings generated from the same revision of a `.proto`
   can share one notification subscription on the same client. Each callback receives its own
   binding's message type. The first registration supplies the subscription request.
+- An adapter an application writes for a broker says that its broker refused a subscription or a publication
+  with `BrokerDeniedError` on the TypeScript side, `BrokerDeniedException` on the C# side and
+  `BrokerError::denied` on the Rust side, or `BrokerError::denied_by` with its cause. A server's start and a
+  client's connect then fail by that refusal, though the broker ends the link behind it. Bead's adapters over
+  MQTT 5 and AMQP 1.0 give the same error, a `GenericError` and an `IOException` as before.
 
 ### Changed
 
@@ -217,6 +222,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   give each the hooks its own procedures name.
 - The spec skips callbacks removed before the payload finishes reading and callbacks whose
   payload cannot be read. It emits one debug step per notification (spec 17.2, debugging 4.2).
+- **Breaking:** on the Rust side, a subscription or a publication an MQTT 5 broker refuses fails with
+  `BrokerError::Denied`. It failed with `BrokerError::Failed`: match `Denied` where you handle a refusal.
 
 ### Fixed
 
@@ -345,6 +352,42 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   longer blocks its thread for good, when it is unregistered or its connection closes.
 - On the Rust side, a client you drop frees the notifications it asked for, with their codecs. They stayed in
   memory until the process ended. A callback you registered goes once you dispose of the client.
+- The TypeScript AMQP adapter sends each frame as it is written. Nagle's algorithm was left on for its
+  connection, so a small frame could wait for the acknowledgement of the one before, as neither the C#
+  adapter nor the MQTT ones let it.
+- A client's connect whose OPEN its broker refuses fails by that refusal on every side when the broker ends
+  the link right behind it, as HiveMQ CE does over MQTT 5. It failed as one whose link was lost, and named no
+  refusal. A parcel refused just before its link is lost is reported as well.
+- Over AMQP 1.0, a server's start whose name its broker refuses fails by that refusal when the connection ends
+  right behind it, and so does a client's connect. The start settled as if its name were held. A participant's
+  start whose inbox its broker refuses names that refusal too, also where RabbitMQ refuses it by its permissions
+  and ends the management's session instead of answering.
+- On the C# side, an AMQP link lost before its inbox is attached, while a publication is written, or while its
+  stop waits for a publication's outcome, fails that call as lost. Its message said that the broker had refused
+  it.
+- On the C# side, a publication over AMQP 1.0 keeps the outcome its broker gave when the connection ends right
+  behind it. Under load it sometimes failed as lost, and a connect to a name nobody serves with it.
+- On the TypeScript side, an AMQP inbox let go and asked again while its link is up fails with
+  `BrokerDeniedError` when its broker ends its session. It failed as if the link had been lost.
+- On the C# side, an inbox its broker's management refuses fails its start at once. The start waited for that
+  management's session to end, and failed by its timeout, naming no refusal, where the broker never ended it.
+- On the C# side, an AMQP link its broker closes fails its calls and its start in the words of that CLOSE. They
+  often said that the library had closed it, with no error.
+- On the C# side, an AMQP link whose broker ends a session under several calls at once refuses only what that
+  session held. Its library could answer that end on the next session, which RabbitMQ then ended too: publications
+  the broker had not refused failed as refused, one could wait for ever, and a name attached again could cost its
+  link. A name subscribed beside one its broker refuses, or as another is let go, could fail or lose its link in the
+  same way.
+- On the C# side, a publication over AMQP 1.0 given up by its cancellation token leaves every other on its session
+  to settle. Its library could lose track of those behind it, which then waited for ever.
+- On the Rust side, the report of a name its server does not serve holds its adapter's error as its source, so
+  that `BrokerError::Denied` is found beneath it, as on the other sides.
+- An MQTT 5 link ends on every side on a packet too short for its Packet Identifier, or of a Packet Identifier
+  of 0. On the TypeScript side, a PUBREL too short for its own threw past every listener, which ends a Node
+  process that handles no uncaught exception. That side kept its link on an identifier of 0 and on a short
+  PUBACK or PUBLISH, and the C# side on an identifier of 0 but in a PUBREL.
+- On the C# side, an MQTT 5 link whose broker writes a DISCONNECT with its CONNACK is lost before the
+  participant asks its inbox over it, so it counts toward no `MaximumAttempts`, as on the other sides.
 
 ## [0.21.0] - 2026-12-27
 

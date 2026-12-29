@@ -32,13 +32,13 @@ use crate::transport::{
 };
 
 mod adapter;
+mod broker_denied_error;
 mod heartbeat;
 mod memory;
 mod message;
 mod parcel;
 mod participant;
 mod sequence;
-mod subscription_refusal;
 mod transport_client;
 mod transport_server;
 

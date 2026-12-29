@@ -179,6 +179,10 @@ name = "gateway"
 [[test]]
 name = "caller"
 
+# an adapter an application writes for a broker, over the public surface alone
+[[test]]
+name = "broker_adapter"
+
 # what a call counted allocates against one uncounted (spec/debugging.md 3.3, 3.4): a binary of its
 # own, since its counting allocator is the process's
 [[test]]

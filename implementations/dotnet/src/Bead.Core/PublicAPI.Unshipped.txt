@@ -11,6 +11,9 @@ Bead.AccessTokenAsk.CancellationToken.init -> void
 Bead.AccessTokenAsk.Equals(Bead.AccessTokenAsk? other) -> bool
 Bead.AccessTokenAsk.Refresh.get -> bool
 Bead.AccessTokenAsk.Refresh.init -> void
+Bead.BrokerDeniedException
+Bead.BrokerDeniedException.BrokerDeniedException(string! message) -> void
+Bead.BrokerDeniedException.BrokerDeniedException(string! message, System.Exception! innerException) -> void
 Bead.BrokerTransportClient.IsOpen.get -> bool
 Bead.ClientOptions.AccessToken.get -> System.Func<Bead.AccessTokenAsk!, System.Threading.Tasks.ValueTask<string?>>?
 Bead.ClientOptions.AccessToken.init -> void
