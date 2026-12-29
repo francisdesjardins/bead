@@ -28,7 +28,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   move it too, and a column never goes under its heading's width.
 - A client authenticates its connection with an access token from an OAuth 2.0 or OpenID Connect
   issuer over any Bead transport. The client supplies `accessToken`, and the server supplies
-  `verifyAccessToken` and the audiences it accepts. Calls run in the connection's session until it
+  `verifyAccessToken` and the audiences it accepts. To use this mode, give the client an access-token
+  provider in place of its default credential. Calls run in the connection's session until it
   ends. A relay authenticates its own leg. A call through it still presents its destination's
   credential (spec 13.13, 13.14).
 - A notification registration can explicitly present `NONE` so it can go while an authentication
@@ -82,8 +83,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   downloading them again. `BEADC-TODO.md` downloads them by lines that are the same in bash and in
   PowerShell. A project written before takes the line `bead-release/` out of its `.gitignore` first.
 - A C# project `beadc init` writes sets `RestorePackagesWithLockFile`: `packages.lock.json` holds
-  the sha512 of each package, and a later restore refuses any other. `BEADC-TODO.md` compares it
-  with the files you checked.
+  the SHA-512 of each package, and `BEADC-TODO.md` shows how to compare those hashes with the
+  files you checked. Use `dotnet restore --locked-mode` to require the recorded dependency graph.
 - A project `beadc init` writes holds from the start the packages a first message needs, in the
   three languages.
 - `BEADC-TODO.md` gives the steps that add a procedure, by the files the project's choices give, and
@@ -104,6 +105,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   else writes either `rpc_*` family into your exposition. DevTools 0.22 tells a page of an earlier
   release that it does not read its metrics; DevTools 0.21 shows a page of 0.22 one row with no name
   and false counts, so update the extension first.
+- **Breaking:** on the Rust side, call `router_metrics_of(&registry)` without a `RouterSide` when
+  attaching metrics directly in a conformance player.
 - **Breaking:** a `pathname` is written in RFC 3986's grammar: `[` as `%5B`, `]` as `%5D`, and a `%`
   that opens no escape as `%25` (spec 15.40). An escape is kept as given. Over HTTP, a client of
   0.21 and a server of 0.22 given such a `pathname` no longer meet, nor do a client of 0.22 and a
@@ -188,30 +191,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   connects again at its RESET finds the name served.
 - On the TypeScript side, a name its broker refuses as a participant links again is reported by the
   server transport that has it, no longer by the participant and its other transports.
-- The spec says that a server's transport over a broker tells its participant's reports (spec 15.1).
 - The spec asks a deployment's MQTT 5 broker to keep the link as it refuses a subscription or a
   publication (spec 15.31). The matrix gives the setting of each broker measured.
-- **Breaking** A session identifier uses issuer and `sub`, issuer and `sid`, or `id`. Ending by
+- **Breaking:** a session identifier uses issuer and `sub`, issuer and `sid`, or `id`. On the
+  TypeScript and C# sides, leave out `scheme` or `Scheme`. On the Rust side, replace
+  `SessionIdentifier::JwtSub`, `JwtSid` and `Elsewhere` with `Sub`, `Sid` and `Id`. Ending by
   issuer and `sub` ends every session of that person. Ending by issuer and `sid` ends the one it
   identifies. The verifier decides which tokens can open another session (spec 13.10).
-- **Breaking** `credentials.audiences` takes the list of audiences a side accepts. A token naming one
-  of them is taken.
-- **Breaking** A resolver that gives `SESSION_REQUIRED` to a call that presented a credential has
+- **Breaking:** replace the single `audience`/`Audience` with a list in `audiences`/`Audiences`
+  on all three sides. A token naming one of the configured audiences is taken.
+- **Breaking:** a resolver that gives `SESSION_REQUIRED` to a call that presented a credential has
   its failure rewritten as `ACCESS_DENIED`, like an admission's refusal.
-- **Breaking** Service 0 defines `authenticate`. A side that takes access tokens answers another
+- **Breaking:** service 0 defines `authenticate`. A side that takes access tokens answers another
   procedure of that service with `PROCEDURE_UNKNOWN`.
-- **Breaking** Deleting a session on the Rust side gives a `Result`. A connection that authenticated
+- **Breaking:** deleting a session on the Rust side gives a `Result`. A connection that authenticated
   refuses an application session deletion.
 - `beadc check` warns with `ADMISSION_RULE_LEFT_OUT` when an admission adds a rule and leaves one
   out from the admission it replaces.
 - An OpenAPI operation with a hook lists its 403 response. The credential is required when its
   admission includes `session`.
-- An HTTP answer that waits past its deadline takes with it each other answer its connection still
-  writes (spec 15.7, 15.12): each `send` fails then, and each HTTP/2 stream is reset with
-  `INTERNAL_ERROR`. Each waited for a deadline of its own before, on a connection already closed. An
-  HTTP/2 session of one connection whose client reads nothing more is idle from its first drop, and
-  closes past `headersTimeout` as an idle one does. A session that several connections share, and a
-  gateway's, still lose their answers one after another.
 - On the Rust side, an answer late at an HTTP/2 window of exactly 0, a gateway's among them, no longer
   closes its session, with every other client on it. Its bytes are let go at its deadline, a gateway's
   place and Bead connection with them, and its stream is reset once its window opens.
@@ -252,7 +250,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   before the one at fault used to stay registered, and to answer. An application that catches that
   refusal and goes on loses them. The service is spent: `on` is refused too, where it registered on
   that server. Mend what was refused, then build another service and offer that one. A service manager
-  over a router you wrote yourself still registers one procedure at a time.
+  over a router you wrote yourself still registers one procedure at a time. On the C# side, it
+  calls the router's registration outside the service's lock. A resolver another thread gives as
+  its service is being offered joins that offer.
 - **Breaking:** on the TypeScript side, a notification asked for again with another payload is refused,
   as `1/8 is already a notification of other payloads`: its own payload, its request's or its result's,
   read by the codecs Bead makes. The first one's codecs were used, and nothing said so. A codec you
@@ -349,8 +349,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, a broker's server transport no longer repeats on its `error` what a listener of its
   participant's `debug` throws, and the participant's own `error` listeners hear each report before the
   transport's do, as on the C# and Rust sides.
-- A broker's server transport repeats its participant's reports once it is disposed too, while no other server
-  transport of that participant stands. A server disposed before its participant told nothing of the reconnection
+- A broker's server transport repeats its participant's reports (spec 15.1). It does so once it
+  is disposed too, while no other server transport of that participant stands. A server disposed
+  before its participant told nothing of the reconnection
   that participant's stop ended. A listener of that transport's `error` can therefore be called after the
   transport's dispose, until its participant's settles. Close what it uses, a log for instance, after that, or
   take the listener off first.
@@ -365,6 +366,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that session for good.
 - On the TypeScript side, an HTTP/2 session in clear, a gateway's among them, whose client reads
   nothing more ends as one under TLS does. Its socket stayed open until its client went.
+- On the TypeScript side, a kept HTTP socket gives up the request it answered. The next head gets
+  its own headers timeout. A route that answers before its request body is read leaves that body
+  under the read's own bounds, then the socket idles. An early answer also releases its request
+  when the socket upgrades to WebSocket.
+- On the C# side, a WebSocket arms its message rate's timer before charging a nonfinal frame
+  to the read budget. An application observing the charge can advance its clock and the timer
+  already holds the message to its rate.
 - On the C# side, a trailer that holds an octet past ASCII no longer answers its exchange 500, and one
   that holds a NUL is answered 400. A gateway told its application an error for each.
 - On the C# side, a gateway mounted under ASP.NET Core's test server answers its routes. It answered 404
@@ -378,9 +386,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   though its session was live.
 - On the C# side, a connection whose session one thread ends as another stores it closes past the
   server's own `ConnectionInactivityTimeout`. A silent one could stay open for good.
-- A server you wrote yourself that gives no admission of a session, `RequireSession` null on the C# side
-  or `requireSession` undefined on the TypeScript side, is refused a service that asks for one. It took the
-  service, and every call reached the procedures that ask for a session and nothing else.
+- A custom C# or TypeScript server refuses a service that asks for a session unless the server
+  supplies `RequireSession` or `requireSession`. Supply that admission before offering such a service.
+  In 0.21.0, a procedure whose only rule asks for a session admitted every call when that admission
+  was missing.
 - On the C# side, over a router you wrote yourself, what a resolver notifies to its subscribers in a call
   that comes before its registration returns is sent. It was lost, with nothing reported.
 - In an OpenAPI document, a commented field keeps what its form's description says: the range of a 64-bit
