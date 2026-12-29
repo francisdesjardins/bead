@@ -63,7 +63,8 @@ const LINT_OFF = '/* eslint-disable */';
 
 // the file a service is written in, under the output's folder: its `proto` member's, whichever the
 // source, which the blueprint's schema and PROTO_FILE hold to a path under its root
-const fileNameOf = (service: IServiceEntry): string => {
+/** The module that declares a service's TypeScript types. */
+export const fileNameOf = (service: IServiceEntry): string => {
   return service.proto === undefined
     ? `${lowerFirst(service.serviceName)}_bead.ts`
     : service.proto.file.replace(/\.proto$/u, '_bead.ts');

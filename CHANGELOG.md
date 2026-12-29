@@ -286,6 +286,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- beadc refuses two services that give a generated command resolver type one name in a TypeScript, C#
+  or Rust output, or a Bead client and an HTTP client one name in a C# gateway output. `NAME_TARGET`
+  names both services and the type. Rename one service or change what the output selects.
 - On the TypeScript side, a notification registered without a callback is refused by a `ProgrammerError` before anything
   is sent. It subscribed, then failed with a `TypeError` at each notification.
 - beadc's Rust output compiles where an rpc is named `Get` or `Made`. `generate` writes each service's file again, with

@@ -253,8 +253,11 @@ export const messagePathsOf = (files: readonly FileDescriptorProto[]): Map<strin
   return paths;
 };
 
-// the package a service's module is, its `.proto` file's; none for a blueprint's alone
-const packageOf = (service: IServiceEntry, packages: ReadonlyMap<string, string>): string => {
+/** The package a service's module is, its `.proto` file's; none for a blueprint's alone. */
+export const packageOf = (
+  service: IServiceEntry,
+  packages: ReadonlyMap<string, string>
+): string => {
   return service.proto === undefined ? '' : (packages.get(service.proto.file) ?? '');
 };
 
