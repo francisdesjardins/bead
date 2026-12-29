@@ -1113,7 +1113,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       const part = toSnakeCase(transport.key);
 
       return [
-        `let ${key} = self`,
+        `let address_of_${part} = self`,
         `${INDENT}.${part}_transport`,
         `${INDENT}.start(&options.server.${key}.start)`,
         `${INDENT}.await`,
@@ -1153,7 +1153,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       ? [
           `server: WiringServerAddresses { ${model.sockets
             .map((transport) => {
-              return fieldOf(transport.key);
+              return `${fieldOf(transport.key)}: address_of_${toSnakeCase(transport.key)}`;
             })
             .join(', ')} }`,
         ]

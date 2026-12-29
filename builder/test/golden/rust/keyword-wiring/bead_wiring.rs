@@ -651,7 +651,7 @@ impl Wiring {
     pub async fn start(&self) -> Result<WiringAddresses, WiringStartError> {
         let options = &self.options;
 
-        let self_ = self
+        let address_of_self = self
             .self_transport
             .start(&options.server.self_.start)
             .await
@@ -664,7 +664,7 @@ impl Wiring {
             .await
             .map_err(WiringStartError::Connect)?;
 
-        Ok(WiringAddresses { server: WiringServerAddresses { self_ } })
+        Ok(WiringAddresses { server: WiringServerAddresses { self_: address_of_self } })
     }
 
     /// Disposes each client, each client participant, the gateway, the server, which stops its

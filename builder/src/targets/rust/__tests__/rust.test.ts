@@ -469,6 +469,31 @@ test('the wiring sets its own members over what a shaping function gives', () =>
   ]);
 });
 
+test('names socket addresses apart from the options and gateway address in the wiring start', () => {
+  const { input, http } = wiredOf(rustTarget.wiring);
+  const cut = cutOf(input.blueprint, {
+    server: {
+      transports: [
+        { key: 'options', kind: 'websocket' },
+        { key: 'gatewayAt', kind: 'http' },
+      ],
+    },
+    client: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+    gateway: {},
+    wiring: true,
+  });
+  const wiring = contentOf(
+    rustTarget.generate({ ...input, cut }, { ...DEFAULTS, http }),
+    'bead_wiring.rs'
+  );
+
+  expect(wiring).toContain('let address_of_options = self');
+  expect(wiring).toContain('let address_of_gateway_at = self');
+  expect(wiring).toContain(
+    'WiringServerAddresses { options: address_of_options, gateway_at: address_of_gateway_at }, gateway: gateway_at'
+  );
+});
+
 test("the wiring's stop gives the first error of each client's dispose, the gateway's stop and the server's, a part alone its value", () => {
   const { input } = wiredOf(rustTarget.wiring);
   const { blueprint } = input;
