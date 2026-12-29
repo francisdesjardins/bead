@@ -2466,6 +2466,141 @@ test('a second init adds to a side written on one line inside its braces, and ke
   ]);
 });
 
+test('a second init adds to a side written over several lines, and takes no line of the file out', () => {
+  needsProtoc();
+
+  // ! the client on the line right under the server's list, which no edit of that list may reach
+  const client = '    client: { transports: {} } # one a peer';
+  const folder = helloService('under');
+  const path = join(folder, 'beadc.yaml');
+  const run = (args: readonly string[]): string => {
+    const { status, stdout, stderr } = beadc(
+      ['init', 'hello', '--language', 'typescript', '--contract', 'contract', ...args],
+      folder
+    );
+
+    expect({ status, stderr }).toEqual({ status: 0, stderr: '' });
+
+    return stdout;
+  };
+
+  run(['--server', 'websocket']);
+
+  // the lines a second init adds to what `edit` makes of the file, where it takes none out
+  const addedBy = (args: readonly string[], edit: (text: string) => string): string[] => {
+    const before = edit(readFileSync(path, 'utf8'));
+
+    writeFileSync(path, before);
+    run(args);
+
+    const held = before.trimEnd().split('\r\n');
+    const after = readFileSync(path, 'utf8').trimEnd().split('\r\n');
+    const added = after.filter((line) => {
+      return !held.includes(line);
+    });
+
+    expect(
+      after.filter((line) => {
+        return !added.includes(line);
+      })
+    ).toEqual(held);
+    expect(run(args)).toBe('nothing to add\n');
+
+    return added;
+  };
+
+  // * as Windows writes it, and as an editor that ends no last line does
+  expect(
+    addedBy(['--server', 'websocket', '--procedure', 'Hello/countDown'], (text) => {
+      return text
+        .replace(
+          '    wiring:',
+          [
+            '      procedures: # what it answers',
+            '        include:',
+            '          - Hello/sayHello # the first',
+            client,
+            '    wiring:',
+          ].join('\n')
+        )
+        .trimEnd()
+        .replaceAll('\n', '\r\n');
+    })
+  ).toEqual(['          - Hello/countDown']);
+  expect(readFileSync(join(folder, 'generated/hello/v1/hello_bead.ts'), 'utf8')).toContain(
+    'class HelloClient'
+  );
+  expect(
+    addedBy(['--server', 'http'], (text) => {
+      return text.replace(
+        'webSocket: { kind: websocket }',
+        'webSocket:\r\n          kind: websocket'
+      );
+    })
+  ).toEqual(['        http: { kind: http }']);
+});
+
+test('a client brought into the wiring with a list of its own has each new procedure named there', () => {
+  needsProtoc();
+
+  const folder = helloService('listed');
+  const path = join(folder, 'beadc.yaml');
+  const run = (args: readonly string[]): string => {
+    expect(
+      beadc(
+        ['init', 'hello', '--language', 'typescript', '--contract', 'contract', ...args],
+        folder
+      ).status
+    ).toBe(0);
+
+    return readFileSync(join(folder, 'BEADC-TODO.md'), 'utf8');
+  };
+  const step = 'Name it in each `include` of `beadc.yaml`.';
+
+  // * its server serves every procedure
+  expect(run(['--server', 'websocket'])).not.toContain(step);
+  writeFileSync(
+    path,
+    readFileSync(path, 'utf8').replace(
+      '    wiring:',
+      '    client: { procedures: { include: [Hello/sayHello] }, transports: {} }\n    wiring:'
+    )
+  );
+  expect(run(['--client', 'websocket'])).toContain(step);
+});
+
+test('a second init refuses a beadc.yaml it cannot add a choice to as it is written, and writes nothing', () => {
+  needsProtoc();
+
+  const folder = folderOf();
+  const path = join(folder, 'beadc.yaml');
+  const init = ['init', 'demo', '--language', 'typescript'];
+
+  expect(beadc([...init, '--server', 'websocket'], folder).status).toBe(0);
+  writeFileSync(
+    path,
+    readFileSync(path, 'utf8')
+      .replace('      transports:\n', '      transports: &both\n')
+      .replace('    wiring: {}', '    client: { transports: *both }\n    wiring: {}')
+  );
+
+  const before = filesOf(folder);
+
+  for (const [side, choice] of [
+    ['--server', 'server.transports.http'],
+    ['--client', 'client.transports.http'],
+  ] as const) {
+    const { status, stdout, stderr } = beadc([...init, side, 'http'], folder);
+
+    expect({ status, stdout, stderr }).toEqual({
+      status: 2,
+      stdout: '',
+      stderr: `beadc: init cannot add ${choice} to beadc.yaml in the form it is written: write its output that holds \`wiring\` a key a line, \`language\` first, with no anchor or alias, then run init again\n`,
+    });
+    expect(filesOf(folder)).toEqual(before);
+  }
+});
+
 test('a second init leaves the generated code in the folder beadc.yaml names', async () => {
   const version = beadcVersion();
   const folder = folderOf();

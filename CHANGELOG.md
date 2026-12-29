@@ -277,6 +277,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A second `beadc init` adds to a side that `beadc.yaml` writes on one line, `client: { … }`, inside its
   braces. With `--procedure`, it replaced that whole line, and the procedures went to the side above it.
   With a transport, it failed on the YAML it had written.
+- A second `beadc init` takes no line out of `beadc.yaml`. With `--procedure`, over selectors written a line
+  each, it took out the line under them, a `client` or a `gateway` on one line, and said nothing. It adds in
+  the form the file is written in, and the comments stay.
+- A second `beadc init` refuses a choice it cannot add to `beadc.yaml` as it is written, over an alias say, and
+  names it. It gave that choice to another side or another output, or to none, and said it was added.
 - A second `beadc init` tells a project of another release of Bead to move its library line.
   `BEADC-TODO.md` gives the line the project's manifest holds and the one that replaces it, which
   keeps what you wrote on it. Where the manifest gives Bead in a form init does not read, it gives

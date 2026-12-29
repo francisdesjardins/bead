@@ -1237,8 +1237,9 @@ export const initProject = async (
       procedure: placesOf(project, {
         language,
         ...(own ? { proto: `proto/${name}/v1/${name}.proto` } : {}),
+        // * read off the file as written: a client just brought into the wiring has a list of its own
         // ! a selector of a service whole takes each procedure the service gains
-        selected: merged.procedures.some((selector) => {
+        selected: selectorsOf(firstOutput).some((selector) => {
           return !selector.endsWith('/*');
         }),
       }),
