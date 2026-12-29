@@ -2203,6 +2203,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         var refusing = refused == "an inbox" ? 2 : 1;
         var read = 0;
         var begun = 0;
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var ended = AmqpEndpoints.EndOf(LibrarysOf(adapter));
 
         if (refused == "a sender")
@@ -2229,6 +2230,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         {
             if (format.StartsWith("SEND (ch={0}) {1}", StringComparison.Ordinal) && args[1] is Begin && ++begun == refusing)
             {
+                held.TrySetResult();
                 ended.Wait(Patience, Cancelled);
             }
         });
@@ -2238,7 +2240,10 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         }));
 
         Assert.EndsWith(": amqp:unauthorized-access", reason.Message, StringComparison.Ordinal);
-        Assert.True(ended.IsCompleted);
+        await held.Task.WaitAsync(Patience, Cancelled);
+
+        // ! awaited: its adapter hears that end first, and fails the call before this test hears it
+        await ended.WaitAsync(Patience, Cancelled);
     }
 
     [Fact]
