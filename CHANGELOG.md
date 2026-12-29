@@ -67,6 +67,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The spec moves to 0.25.0 (`spec-v0.25.0`), the debugging companion, `spec/debugging.md`, to 0.16.0
+  (`debugging-v0.16.0`), and the transcoding companion, `spec/transcoding.md`, to 0.14.0
+  (`transcoding-v0.14.0`).
 - **Breaking:** a wiring beadc writes takes no member for a service that its gateway alone holds. It took an
   empty one, `stock: {}` in TypeScript, `Stock = new BeadWiringStockService<object> {}` in C# and
   `stock: WiringStockService {}` in Rust. A main that gives it, one of `beadc init --gateway --procedure`
