@@ -175,12 +175,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   out from the admission it replaces.
 - An OpenAPI operation with a hook lists its 403 response. The credential is required when its
   admission includes `session`.
-- An HTTP answer that waits past its deadline takes with it each other answer its connection still
-  writes (spec 15.7, 15.12): each `send` fails then, and each HTTP/2 stream is reset with
-  `INTERNAL_ERROR`. Each waited for a deadline of its own before, on a connection already closed. An
-  HTTP/2 session of one connection whose client reads nothing more is idle from its first drop, and
-  closes past `headersTimeout` as an idle one does. A session that several connections share, and a
-  gateway's, still lose their answers one after another.
 - On the Rust side, an answer late at an HTTP/2 window of exactly 0, a gateway's among them, no longer
   closes its session, with every other client on it. Its bytes are let go at its deadline, a gateway's
   place and Bead connection with them, and its stream is reset once its window opens.
