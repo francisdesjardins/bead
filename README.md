@@ -72,6 +72,7 @@ await greeter.notifications.countDown({ from: 3 }, async ({ remaining }) => {
   client in one TypeScript program, then a call you add yourself. After it,
   [Getting started](docs/guides/getting-started.md) builds a complete project, a C# server and a
   TypeScript client.
+- To add Bead to a project you already have, follow [Installing Bead](docs/guides/installing.md).
 - To decide whether it fits, read [How Bead fits together](docs/guides/architecture-overview.md),
   which sets it beside gRPC-Web, Connect and SignalR.
 - For a `JWT`, sessions, roles, reconnection, Prometheus or the DevTools panel, there are

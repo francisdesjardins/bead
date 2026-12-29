@@ -231,6 +231,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `BrokerError::Denied`. It failed with `BrokerError::Failed`: match `Denied` where you handle a refusal.
 - The documents are brought to 0.22.0: the records, their index, the matrix and the root README state what
   0.22.0 carries as what holds, and the index keeps what is ahead.
+- The guides use 0.22.0's image, tarball and packages. Your first service installs Bead by its release's
+  address and says what to commit. The recipes say what happens to an authenticated connection whose
+  provider has no token any more.
 
 ### Fixed
 
