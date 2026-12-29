@@ -1,0 +1,618 @@
+//! A notification asked for again by another copy of its messages: one subscription, each callback
+//! hearing what its own copy reads.
+
+use core::fmt;
+use core::marker::PhantomData;
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use bytes::Bytes;
+use tokio::sync::oneshot;
+
+use super::notifications::{Heard, callback, deliver, pending, procedure, requests, result};
+use super::{ClientFixture, locked};
+use crate::RequestDependencies;
+use crate::debug::DebugType;
+use crate::envelope::Envelope;
+use crate::envelope::constants::ProtocolCode;
+use crate::envelope::payloads::{CodecRefusal, PayloadCodec, TextCodec};
+use crate::failures::errors::ProgrammerError;
+use crate::router::types::RouterError;
+use crate::service::manager::{
+    Notification, NotificationCallback, NotificationDependencies, NotificationRegistration,
+    RegistrationOptions, Unsubscribe,
+};
+
+const TICK: &str = "test.Tick";
+
+// a message's value of a second copy, another type of the same payload
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Copied(String);
+
+impl From<String> for Copied {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl AsRef<str> for Copied {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+// a codec that names its message as a generated one's does, and counts what it reads
+struct MessageCopy<T> {
+    message: &'static str,
+    // which schema of its message it reads and writes by, one type serving several
+    schema: u8,
+    read: Arc<AtomicUsize>,
+    refuses: Arc<AtomicBool>,
+    of: PhantomData<fn() -> T>,
+}
+
+impl<T> MessageCopy<T> {
+    fn of(message: &'static str) -> Self {
+        Self {
+            message,
+            schema: 1,
+            read: Arc::default(),
+            refuses: Arc::default(),
+            of: PhantomData,
+        }
+    }
+
+    fn read(&self) -> usize {
+        self.read.load(Ordering::SeqCst)
+    }
+}
+
+impl<T> Clone for MessageCopy<T> {
+    fn clone(&self) -> Self {
+        Self {
+            message: self.message,
+            schema: self.schema,
+            read: Arc::clone(&self.read),
+            refuses: Arc::clone(&self.refuses),
+            of: PhantomData,
+        }
+    }
+}
+
+impl<T> fmt::Debug for MessageCopy<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_tuple("MessageCopy")
+            .field(&self.message)
+            .finish()
+    }
+}
+
+impl<T: From<String> + AsRef<str> + Send + 'static> PayloadCodec for MessageCopy<T> {
+    type Value = T;
+
+    fn decode(&self, bytes: &Bytes) -> Result<T, CodecRefusal> {
+        self.read.fetch_add(1, Ordering::SeqCst);
+
+        if self.refuses.load(Ordering::SeqCst) {
+            return Err(CodecRefusal::new("a required field unset"));
+        }
+
+        TextCodec.decode(bytes).map(T::from)
+    }
+
+    fn encode(&self, value: &T) -> Result<Bytes, CodecRefusal> {
+        TextCodec.encode(&value.as_ref().to_owned())
+    }
+
+    fn encoding(&self) -> &'static str {
+        "proto"
+    }
+
+    fn message(&self) -> Option<&str> {
+        Some(self.message)
+    }
+
+    fn is_same_schema(&self, other: &Self) -> bool {
+        self.schema == other.schema
+    }
+}
+
+type Asked<T> = Notification<MessageCopy<T>, MessageCopy<T>, MessageCopy<T>>;
+
+struct Asking<'copy, T> {
+    copy: &'copy MessageCopy<T>,
+    unsubscribe: Option<Unsubscribe<T>>,
+    window: Option<u64>,
+}
+
+impl<'copy, T> Asking<'copy, T> {
+    fn by(copy: &'copy MessageCopy<T>) -> Self {
+        Self {
+            copy,
+            unsubscribe: None,
+            window: None,
+        }
+    }
+}
+
+fn asked<T>(fixture: &ClientFixture, asking: Asking<'_, T>) -> Result<Asked<T>, ProgrammerError>
+where
+    T: From<String> + AsRef<str> + Clone + fmt::Debug + Send + Sync + 'static,
+{
+    let mut dependencies = NotificationDependencies::new(
+        RequestDependencies::new(asking.copy.clone(), asking.copy.clone()),
+        asking.copy.clone(),
+    );
+
+    dependencies.unsubscribe = asking.unsubscribe;
+    dependencies.window = asking.window;
+
+    fixture.manager.get_notification(&procedure(), dependencies)
+}
+
+fn hearing(heard: &Heard, label: &str) -> NotificationCallback<Copied> {
+    let calling = callback(heard, label);
+
+    Arc::new(move |copied| calling(copied.0))
+}
+
+// the first registration of a copy, its request answered
+async fn subscribed<T>(
+    fixture: &ClientFixture,
+    (notification, callback): (&Asked<T>, NotificationCallback<T>),
+) -> NotificationRegistration
+where
+    T: From<String> + AsRef<str> + Clone + fmt::Debug + Send + Sync + 'static,
+{
+    let mut registering = notification.register(
+        T::from("subscribe".to_owned()),
+        callback,
+        &RegistrationOptions::default(),
+    );
+
+    pending(&mut registering).await;
+    fixture.clock.settle().await;
+
+    let call_id = requests(fixture).last().expect("a request").call_id();
+
+    fixture.transport.deliver(&result(call_id, b"subscribed"));
+    registering.await.expect("subscribed")
+}
+
+async fn joined<T>(
+    (notification, callback): (&Asked<T>, NotificationCallback<T>),
+) -> NotificationRegistration
+where
+    T: From<String> + AsRef<str> + Clone + fmt::Debug + Send + Sync + 'static,
+{
+    notification
+        .register(
+            T::from("subscribe".to_owned()),
+            callback,
+            &RegistrationOptions::default(),
+        )
+        .await
+        .expect("registered")
+}
+
+fn cancels(fixture: &ClientFixture) -> usize {
+    fixture
+        .transport
+        .envelopes()
+        .iter()
+        .filter(|envelope| matches!(envelope, Envelope::Cancel { .. }))
+        .count()
+}
+
+#[tokio::test]
+async fn a_notification_asked_for_by_another_copy_of_its_message_is_given_typed_by_it_and_by_another_message_refused()
+ {
+    let fixture = ClientFixture::new();
+    let (one, two) = (
+        MessageCopy::<String>::of(TICK),
+        MessageCopy::<Copied>::of(TICK),
+    );
+    let first = asked(&fixture, Asking::by(&one)).expect("declared");
+    let second = asked(&fixture, Asking::by(&two)).expect("its other copy");
+
+    assert!(
+        Arc::ptr_eq(&first.as_like(), &second.as_like()),
+        "one to its router"
+    );
+
+    // the same types of another message, two copies of it, then a codec that names none
+    let refused = [
+        asked(
+            &fixture,
+            Asking::by(&MessageCopy::<String>::of("test.Tock")),
+        )
+        .err(),
+        asked(
+            &fixture,
+            Asking::by(&MessageCopy::<Copied>::of("test.Tock")),
+        )
+        .err(),
+        fixture
+            .manager
+            .get_notification(
+                &procedure(),
+                NotificationDependencies::new(
+                    RequestDependencies::new(TextCodec, TextCodec),
+                    TextCodec,
+                ),
+            )
+            .err(),
+    ];
+
+    for error in refused {
+        assert_eq!(
+            error.expect("refused").message(),
+            "2/1 is already a notification of other payloads"
+        );
+    }
+
+    let windowed = asked(
+        &fixture,
+        Asking {
+            window: Some(1),
+            ..Asking::by(&two)
+        },
+    );
+
+    assert_eq!(
+        windowed.expect_err("another window").message(),
+        "2/1 is already a notification with no window, not window 1"
+    );
+    fixture.router.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
+async fn one_codec_type_of_two_schemas_of_a_message_is_two_copies_and_of_one_schema_is_one() {
+    let fixture = ClientFixture::new();
+    let heard = Heard::default();
+    let one = MessageCopy::<String>::of(TICK);
+    let again = MessageCopy::<String>::of(TICK);
+    let mut two = MessageCopy::<String>::of(TICK);
+
+    two.schema = 2;
+
+    let first = asked(&fixture, Asking::by(&one)).expect("declared");
+    let same = asked(&fixture, Asking::by(&again)).expect("the same copy");
+    let other = asked(&fixture, Asking::by(&two)).expect("its other copy");
+    let _registered = subscribed(&fixture, (&other, callback(&heard, "b "))).await;
+    let _then = joined((&first, callback(&heard, "a "))).await;
+    let _also = joined((&same, callback(&heard, "a again "))).await;
+
+    deliver(&fixture, (1, "1"));
+    fixture.clock.settle().await;
+    assert_eq!(*locked(&heard), ["b 1", "a 1", "a again 1"]);
+    // the answer of its request is read by the copy that asked
+    assert_eq!((one.read(), again.read(), two.read()), (1, 0, 2));
+    fixture.router.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
+async fn two_copies_of_a_notification_share_a_subscription_each_reads_by_its_own_codec_once_and_the_last_of_both_leaves()
+ {
+    let fixture = ClientFixture::new();
+    let heard = Heard::default();
+    let (one, two) = (
+        MessageCopy::<String>::of(TICK),
+        MessageCopy::<Copied>::of(TICK),
+    );
+    let first = asked(&fixture, Asking::by(&one)).expect("declared");
+    let second = asked(&fixture, Asking::by(&two)).expect("its other copy");
+    let registered = subscribed(&fixture, (&first, callback(&heard, "a "))).await;
+
+    // the answer of its request, then the notification: a copy nobody listens on reads neither
+    deliver(&fixture, (1, "1"));
+    fixture.clock.settle().await;
+    assert_eq!((one.read(), two.read()), (2, 0));
+
+    let also = joined((&second, hearing(&heard, "b "))).await;
+
+    assert!(fixture.router.has_notification(&first.as_like()));
+    assert!(fixture.router.has_notification(&second.as_like()));
+    deliver(&fixture, (1, "2"));
+    fixture.clock.settle().await;
+    assert_eq!((one.read(), two.read()), (3, 1));
+
+    registered.unregister().await.expect("the first out");
+    deliver(&fixture, (1, "3"));
+    fixture.clock.settle().await;
+    assert_eq!((one.read(), two.read()), (3, 2));
+    assert_eq!(*locked(&heard), ["a 1", "a 2", "b 2", "b 3"]);
+    assert_eq!(cancels(&fixture), 0);
+
+    // of a copy that is out, it takes nothing away
+    registered.unregister().await.expect("nothing left to take");
+    assert_eq!(cancels(&fixture), 0);
+    also.unregister().await.expect("the last out");
+    fixture.clock.settle().await;
+    assert_eq!(requests(&fixture).len(), 1);
+    assert_eq!(cancels(&fixture), 1);
+    assert!(!fixture.router.has_notification(&first.as_like()));
+    fixture.router.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
+async fn callbacks_of_two_copies_are_called_in_the_order_they_registered() {
+    let fixture = ClientFixture::new();
+    let heard = Heard::default();
+    let (one, two) = (
+        MessageCopy::<String>::of(TICK),
+        MessageCopy::<Copied>::of(TICK),
+    );
+    let first = asked(&fixture, Asking::by(&one)).expect("declared");
+    let second = asked(&fixture, Asking::by(&two)).expect("its other copy");
+    let _registered = subscribed(&fixture, (&second, hearing(&heard, "b "))).await;
+    let _then = joined((&first, callback(&heard, "a "))).await;
+    let _after = joined((&second, hearing(&heard, "c "))).await;
+    let _last = joined((&first, callback(&heard, "d "))).await;
+
+    deliver(&fixture, (1, "1"));
+    fixture.clock.settle().await;
+    assert_eq!(*locked(&heard), ["b 1", "a 1", "c 1", "d 1"]);
+    assert_eq!((one.read(), two.read()), (1, 2), "once a copy");
+    fixture.router.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
+async fn a_notification_that_comes_as_the_last_callback_leaves_is_read_by_the_copy_that_subscribed()
+{
+    let fixture = ClientFixture::new();
+    let heard = Heard::default();
+    let (one, two) = (
+        MessageCopy::<String>::of(TICK),
+        MessageCopy::<Copied>::of(TICK),
+    );
+    let (leave, left) = oneshot::channel::<()>();
+    let left = Arc::new(Mutex::new(Some(left)));
+    let _first = asked(&fixture, Asking::by(&one)).expect("declared");
+    let second = asked(
+        &fixture,
+        Asking {
+            unsubscribe: Some(Arc::new(move |_, _| {
+                let left = locked(&left).take();
+
+                Box::pin(async move {
+                    if let Some(left) = left {
+                        left.await.expect("left by the test");
+                    }
+
+                    Ok(())
+                })
+            })),
+            ..Asking::by(&two)
+        },
+    )
+    .expect("its other copy");
+    let registered = subscribed(&fixture, (&second, hearing(&heard, "b "))).await;
+    let mut leaving = registered.unregister();
+
+    pending(&mut leaving).await;
+    fixture.clock.settle().await;
+    deliver(&fixture, (1, "1"));
+    fixture.clock.settle().await;
+    // the answer of its request, then the notification, by the copy that asked alone
+    assert_eq!((one.read(), two.read()), (0, 2));
+    leave.send(()).expect("its leave waits");
+    leaving.await.expect("left");
+    assert_eq!(*locked(&heard), Vec::<String>::new());
+    fixture.router.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
+async fn two_copies_registered_at_once_send_one_request_and_the_answer_is_read_by_the_copy_that_asked()
+ {
+    let fixture = ClientFixture::new();
+    let left = Heard::default();
+    let (one, two) = (
+        MessageCopy::<String>::of(TICK),
+        MessageCopy::<Copied>::of(TICK),
+    );
+    let (by_one, by_two) = (Arc::clone(&left), Arc::clone(&left));
+    let first = asked(
+        &fixture,
+        Asking {
+            unsubscribe: Some(Arc::new(move |_, _| {
+                locked(&by_one).push("a".to_owned());
+                Box::pin(async { Ok(()) })
+            })),
+            ..Asking::by(&one)
+        },
+    )
+    .expect("declared");
+    let second = asked(
+        &fixture,
+        Asking {
+            unsubscribe: Some(Arc::new(move |call_id, Copied(answer)| {
+                locked(&by_two).push(format!("b {call_id} {answer}"));
+                Box::pin(async { Ok(()) })
+            })),
+            ..Asking::by(&two)
+        },
+    )
+    .expect("its other copy");
+    let mut subscribing = second.register(
+        Copied("second".to_owned()),
+        hearing(&Heard::default(), ""),
+        &RegistrationOptions::default(),
+    );
+    let mut joining = first.register(
+        "first".to_owned(),
+        callback(&Heard::default(), ""),
+        &RegistrationOptions::default(),
+    );
+
+    pending(&mut subscribing).await;
+    pending(&mut joining).await;
+    fixture.clock.settle().await;
+    fixture.transport.deliver(&result(1, b"answer"));
+
+    let asked = subscribing.await.expect("subscribed");
+    let joined = joining.await.expect("joined");
+
+    assert_eq!((one.read(), two.read()), (0, 1));
+    assert!(
+        matches!(&*requests(&fixture), [Envelope::Request { payload, .. }] if payload.as_ref() == b"second")
+    );
+    asked.unregister().await.expect("the first out");
+    joined.unregister().await.expect("the last out");
+    fixture.clock.settle().await;
+    assert_eq!(*locked(&left), ["b 1 answer"]);
+    assert_eq!(cancels(&fixture), 0);
+    fixture.router.dispose().await.expect("disposed");
+}
+
+// spec 11.11
+#[tokio::test]
+async fn a_paced_subscription_two_copies_hear_credits_a_notification_once_both_settled_it() {
+    let fixture = ClientFixture::new();
+    let heard = Heard::default();
+    let (one, two) = (
+        MessageCopy::<String>::of(TICK),
+        MessageCopy::<Copied>::of(TICK),
+    );
+    let first = asked(
+        &fixture,
+        Asking {
+            window: Some(1),
+            ..Asking::by(&one)
+        },
+    )
+    .expect("declared");
+    let second = asked(
+        &fixture,
+        Asking {
+            window: Some(1),
+            ..Asking::by(&two)
+        },
+    )
+    .expect("its other copy");
+    let (settle, settled) = oneshot::channel::<()>();
+    let settled = Arc::new(Mutex::new(Some(settled)));
+    let _registered = subscribed(&fixture, (&first, callback(&heard, "a "))).await;
+    let _also = joined((
+        &second,
+        Arc::new(move |_| {
+            let settled = locked(&settled).take();
+
+            Box::pin(async move {
+                if let Some(settled) = settled {
+                    settled.await.expect("settled by the test");
+                }
+
+                Ok(())
+            })
+        }),
+    ))
+    .await;
+
+    deliver(&fixture, (1, "1"));
+    fixture.clock.settle().await;
+    assert_eq!(*locked(&heard), ["a 1"]);
+    assert_eq!(fixture.transport.credits(), Vec::<u64>::new());
+
+    settle.send(()).expect("the second waits");
+    fixture.clock.settle().await;
+    assert_eq!(fixture.transport.credits(), [2], "credited once");
+    fixture.router.dispose().await.expect("disposed");
+}
+
+// spec 17.2.3
+#[tokio::test]
+async fn a_copy_that_does_not_read_a_notification_leaves_the_other_hearing_it_and_its_failure_is_reported_once()
+ {
+    let fixture = ClientFixture::new();
+    let (heard, traced) = (Heard::default(), Heard::default());
+    let reported = Arc::new(Mutex::new(Vec::new()));
+    let reporting = Arc::clone(&reported);
+    let tracing = Arc::clone(&traced);
+
+    fixture.router.on_error(Arc::new(move |error| {
+        if let RouterError::Failure(failure) = error {
+            locked(&reporting).push((failure.code(), failure.detail().to_owned()));
+        }
+    }));
+    fixture.manager.on_debug(Arc::new(move |error, event| {
+        if event.call_type == DebugType::Notification {
+            locked(&tracing).push(format!("{} {:?}", error.is_none(), event.rx));
+        }
+    }));
+
+    let (one, two) = (
+        MessageCopy::<String>::of(TICK),
+        MessageCopy::<Copied>::of(TICK),
+    );
+    let second = asked(&fixture, Asking::by(&two)).expect("declared");
+    let first = asked(&fixture, Asking::by(&one)).expect("its other copy");
+    let _registered = subscribed(&fixture, (&second, hearing(&heard, "b "))).await;
+    let _also = joined((&first, callback(&heard, "a "))).await;
+
+    two.refuses.store(true, Ordering::SeqCst);
+    deliver(&fixture, (1, "1"));
+    fixture.clock.settle().await;
+
+    let refused = (
+        ProtocolCode::PAYLOAD_UNDECODABLE.get(),
+        "a required field unset".to_owned(),
+    );
+
+    assert_eq!(*locked(&heard), ["a 1"]);
+    assert_eq!(locked(&reported).len(), 1);
+    assert_eq!(locked(&reported).first(), Some(&refused));
+    assert_eq!(*locked(&traced), ["true Some(\"1\")"]);
+
+    // none reads it: each says why, and one step is traced, its failure
+    one.refuses.store(true, Ordering::SeqCst);
+    deliver(&fixture, (1, "2"));
+    fixture.clock.settle().await;
+    assert_eq!(*locked(&heard), ["a 1"]);
+    assert_eq!(
+        *locked(&reported),
+        [refused.clone(), refused.clone(), refused]
+    );
+    assert_eq!(*locked(&traced), ["true Some(\"1\")", "false None"]);
+    fixture.router.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
+async fn two_copies_dropped_with_their_connection_are_told_once_and_subscribe_anew_once() {
+    let fixture = ClientFixture::new();
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let telling = Arc::clone(&dropped);
+
+    fixture.manager.on_dropped(Arc::new(move |_, _| {
+        telling.fetch_add(1, Ordering::SeqCst);
+    }));
+
+    let (one, two) = (
+        MessageCopy::<String>::of(TICK),
+        MessageCopy::<Copied>::of(TICK),
+    );
+    let first = asked(&fixture, Asking::by(&one)).expect("declared");
+    let second = asked(&fixture, Asking::by(&two)).expect("its other copy");
+    let heard = Heard::default();
+    let before = subscribed(&fixture, (&first, callback(&heard, "before "))).await;
+    let _also = joined((&second, hearing(&heard, "before "))).await;
+
+    fixture.transport.close_connection();
+    fixture.clock.settle().await;
+    assert_eq!(dropped.load(Ordering::SeqCst), 1);
+
+    let _again = subscribed(&fixture, (&second, hearing(&heard, "b "))).await;
+    let _joined = joined((&first, callback(&heard, "a "))).await;
+
+    // of the connection before, it takes nothing away
+    before.unregister().await.expect("nothing left to take");
+
+    let call_id = requests(&fixture).last().expect("a request").call_id();
+
+    deliver(&fixture, (call_id, "1"));
+    fixture.clock.settle().await;
+    assert_eq!(requests(&fixture).len(), 2);
+    assert_eq!(*locked(&heard), ["b 1", "a 1"]);
+    fixture.router.dispose().await.expect("disposed");
+}

@@ -520,6 +520,17 @@ async fn refuses_a_notification_asked_for_again_with_another_payload_its_request
         );
     }
 
+    // at another window too, the window is told first
+    let mut paced =
+        NotificationDependencies::new(RequestDependencies::new(TextCodec, JsonCodec), JsonCodec);
+    paced.window = Some(4);
+    assert_eq!(
+        manager
+            .get_notification(&echo(), paced)
+            .expect_err("another window")
+            .message(),
+        "2/1 is already a notification with no window, not window 4"
+    );
     assert!(Arc::ptr_eq(&known.as_like(), &ask().as_like()));
     fixture.router.dispose().await.expect("disposed");
 }
