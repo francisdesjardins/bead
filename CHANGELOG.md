@@ -303,8 +303,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# side, a WebSocket arms its message rate's timer before charging a nonfinal frame
   to the read budget. An application observing the charge can advance its clock and the timer
   already holds the message to its rate.
-- On the C# side, a malformed trailer rejected by Kestrel gives 400. A mounted middleware fault
-  while reading the body gives 500. An accepted opaque non-ASCII trailer can pass through.
+- On the C# side, a malformed trailer rejected by Kestrel gives 400. A fault of a stream a
+  mounted middleware puts in the body's place gives 500, and an `IOException` of that
+  stream still gives 400. An accepted opaque non-ASCII trailer can pass through.
 - On the Rust side, a gateway mounted by `HttpGateway::answer` answers 500 and reports the error when a stream the
   application put in the body's place fails. It cut the connection and reported nothing. A body the application
   wraps in a type of its own is read as hyper's: a chunk HTTP cannot frame is answered 400.
