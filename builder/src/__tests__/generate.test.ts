@@ -1041,6 +1041,75 @@ test("an output with a gateway whose target writes no route table is HTTP_UNGENE
   );
 });
 
+test('a message a C# output holds under the name of the class its gateway or its server transports take is NAME_TARGET, and any other output takes it', () => {
+  const contract = [
+    'syntax = "proto3";',
+    'package x.v1;',
+    'import "bead/options.proto";',
+    'option (bead.file) = { admission: { none: {} } };',
+    'service XService {',
+    '  option (bead.service) = { id: 1, revision: 1 };',
+    '  rpc One(HttpRoutes) returns (Held) { option (bead.procedure) = { id: 1 }; }',
+    '  rpc Two(Held) returns (Held) { option (bead.procedure) = { id: 2 }; }',
+    '}',
+    'message HttpRoutes { string text = 1; }',
+    'message Held { ServedProcedures kind = 1; }',
+    'enum ServedProcedures { SERVED_PROCEDURES_UNSPECIFIED = 0; }',
+    'message Beside { HttpRoutes routes = 1; }',
+    '',
+  ].join('\n');
+  const namesOf = (output: readonly string[], text = contract): string[] => {
+    const folder = projectOf(
+      [
+        'version: 1',
+        'source:',
+        '  proto: [proto]',
+        'outputs:',
+        '  - language: csharp',
+        '    out: gen',
+        ...output.map((line) => {
+          return `    ${line}`;
+        }),
+        '',
+      ].join('\n')
+    );
+
+    mkdirSync(join(folder, 'proto', 'x', 'v1'), { recursive: true });
+    writeFileSync(join(folder, 'proto', 'x', 'v1', 'x.proto'), text);
+
+    const config = configOf(folder);
+    const checked = checkedOf(config);
+
+    expect(checked.diagnostics).toEqual([]);
+
+    return ungeneratedOf(config, { checked }).map(({ rule, message }) => {
+      return `${rule} ${message}`;
+    });
+  };
+  const routes =
+    "NAME_TARGET outputs[0]: HttpRoutes of x/v1/x.proto is the C# class of its gateway's route table in X.V1: rename it, or give its file another csharp_namespace";
+  const served =
+    "NAME_TARGET outputs[0]: ServedProcedures of x/v1/x.proto is the C# class of its server transports' procedures in X.V1: rename it, or give its file another csharp_namespace";
+  const transports = ['server:', '  transports:', '    web: {}'];
+
+  expect(namesOf(['gateway: {}'])).toEqual([routes]);
+  expect(namesOf(transports)).toEqual([served]);
+  expect(namesOf(['messages: external', 'gateway: {}', ...transports])).toEqual([routes, served]);
+
+  // * an output that declares neither class, or writes neither message, takes the names
+  expect(namesOf([])).toEqual([]);
+  expect(namesOf(['client: {}'])).toEqual([]);
+  expect(
+    namesOf(['server:', '  procedures: []', 'gateway:', '  procedures:', '    - include: [X/two]'])
+  ).toEqual([]);
+  expect(
+    namesOf(
+      ['gateway: {}'],
+      contract.replace('package x.v1;', 'package x.v1;\noption csharp_namespace = "Elsewhere";')
+    )
+  ).toEqual([routes.replace('X.V1', 'Elsewhere')]);
+});
+
 test('a key of a wiring whose kind its target does not wire is WIRING_UNGENERATED, placed at the key: an amqp key of a Rust output, naming the support matrix', () => {
   const folder = routedProject(
     [
