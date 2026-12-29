@@ -28,7 +28,7 @@ import {
   VALIDATE_FEATURE,
 } from '../../model/blueprint.ts';
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
-import { cutOf, type TransportKind } from '../../model/selection.ts';
+import { cutOf, leadOf, type TransportKind } from '../../model/selection.ts';
 import { bindingsOf, bindsMessages, isMessage, serviceModelOf } from '../../model/service.ts';
 import { wiringModelOf } from '../../model/wiring.ts';
 import { beadcVersion, PROTOBUF_FLOOR, protocGenEsVersion } from '../../version.ts';
@@ -277,7 +277,7 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
       const own = file.name === SERVED_FILE || file.name === WIRING_FILE;
       const held =
         file.name === HTTP_FILE ? gateway.services : own ? [] : (files.get(file.name) ?? []);
-      const [service] = own ? blueprint.services : held;
+      const service = own ? leadOf(cut) : held[0];
       const header = headerOf(blueprint, {
         source: sourceNameOf(input.sources, service?.proto?.file),
         ...(options.messages === Messages.GENERATE && held.some(bindsMessages)

@@ -139,7 +139,8 @@ alone, so keep both with `client: {}` beside a `server` that has settings.
   resolver (spec 9.11). A transport takes no command, since a server sends commands and answers none.
 - `client.procedures` is what the client class calls and, for commands, answers. `client.transports` lists
   the clients the wiring makes. Beside a wired `server`, `transports: {}` leaves the client out of the wiring,
-  for your application to make: one a peer, say, whose names are known only as it runs.
+  for your application to make: one a peer, say, whose names are known only as it runs. `init --client`
+  adds its transports there, and the wiring then makes it.
 - `gateway.procedures` is what the HTTP routes, the OpenAPI document and the HTTP client hold. `gateway: {}`
   holds every request and every procedure that notifies.
 - `wiring: {}` generates the code that makes and joins the transports, the server and the clients

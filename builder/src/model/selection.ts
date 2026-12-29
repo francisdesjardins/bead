@@ -96,7 +96,7 @@ export interface ISocketTransport extends IWiredTransport {
 export interface IWiringCut {
   /** Its server's transports; none where it writes no server. */
   readonly server?: readonly IWiredTransport[];
-  /** Its client's transports; none where it writes no client. */
+  /** Its client's transports; none where it makes no client. */
   readonly client?: readonly IWiredTransport[];
   /** Whether it holds a gateway: an output with a gateway and a server (decision 0058). */
   readonly gateway?: boolean;
@@ -369,6 +369,30 @@ export const cutOf = (blueprint: IBlueprint, sides: ISides): ICut => {
           }),
         }),
   };
+};
+
+/**
+ * The service an output's own files stand beside, in its C# namespace, and name the source of: its
+ * first, and never one that a client outside its wiring holds alone, so that such a client moves none.
+ */
+export const leadOf = (cut: ICut): IServiceEntry | undefined => {
+  const { services } = cut.blueprint;
+
+  if (cut.wiring === undefined || cut.wiring.client !== undefined) {
+    return services[0];
+  }
+
+  const routed = new Set(
+    (cut.gateway?.services ?? []).map((service) => {
+      return service.serviceName;
+    })
+  );
+
+  return (
+    services.find(({ serviceName }) => {
+      return cut.served?.has(serviceName) === true || routed.has(serviceName);
+    }) ?? services[0]
+  );
 };
 
 /**

@@ -2256,6 +2256,216 @@ test('a procedure a second init adds stands in its own service, where another se
   }
 });
 
+test("gives the wiring the services it holds, none its gateway holds alone, from the wiring's own namespace", async () => {
+  needsProtoc();
+  test.setTimeout(120_000);
+
+  const version = beadcVersion();
+  const protoOf = (name: string, id: number): string => {
+    return [
+      'syntax = "proto3";',
+      `package ${name.toLowerCase()}.v1;`,
+      'import "bead/options.proto";',
+      'option (bead.file) = {admission: {none: {}}};',
+      `service ${name} {`,
+      `  option (bead.service) = {id: ${String(id)} revision: 1};`,
+      '  rpc Create(Item) returns (Item) { option (bead.procedure) = {id: 1}; }',
+      '}',
+      'message Item { string id = 1; }',
+      '',
+    ].join('\n');
+  };
+
+  for (const { language, main, wiring, named } of [
+    {
+      language: 'typescript',
+      main: 'src/main.ts',
+      wiring: 'generated/bead_wiring.ts',
+      named: '      orders: {',
+    },
+    {
+      language: 'csharp',
+      main: 'Program.cs',
+      wiring: 'generated/Stock/V1/BeadWiring.cs',
+      named: 'Orders = new global::Stock.V1.BeadWiringOrdersService<object>',
+    },
+    {
+      language: 'rust',
+      main: 'src/main.rs',
+      wiring: 'src/generated/bead_wiring.rs',
+      named: '        orders: WiringOrdersService {',
+    },
+  ] as const) {
+    const folder = folderOf(language);
+
+    // ! a blueprint holds its services by their ids: the one the gateway holds alone is the first
+    for (const [name, id] of [
+      ['Stock', 1],
+      ['Orders', 2],
+    ] as const) {
+      const at = join(folder, 'contract', 'proto', name.toLowerCase(), 'v1');
+
+      mkdirSync(at, { recursive: true });
+      writeFileSync(join(at, `${name.toLowerCase()}.proto`), protoOf(name, id));
+    }
+
+    writeFileSync(
+      join(folder, 'contract', 'beadc.yaml'),
+      `version: 1\ninit:\n  beadc: ${version}\n  name: shop\ncontract:\n  version: 1.0.0\nsource:\n  proto: [proto]\nblueprint: gen/shop.blueprint.json\n`
+    );
+    await initProject('shop', {
+      folder,
+      version,
+      flags: {
+        language: [language],
+        server: ['websocket'],
+        gateway: true,
+        contract: 'contract',
+        procedure: ['Orders/create'],
+      },
+    });
+
+    const written = filesOf(folder);
+    const text = written.get(main) ?? '';
+
+    expect(written.has(wiring), wiring).toBe(true);
+    expect(text, language).toContain(named);
+    expect(text, language).not.toMatch(/\bstock: |\bStock = |WiringStock/u);
+
+    if (language === 'typescript') {
+      expect(typeCheck(folder)).toEqual({ status: 0, stdout: '' });
+    }
+  }
+});
+
+test('a second init brings a client left out of the wiring into it, and leaves it out where another choice is added', () => {
+  needsProtoc();
+
+  const leftOut = '    client: { transports: {} } # one a peer';
+  const inited = (name: string, more: readonly string[]): Map<string, string> => {
+    const folder = folderOf(name);
+    const path = join(folder, 'beadc.yaml');
+    const run = (args: readonly string[]): string => {
+      const { status, stdout, stderr } = beadc(
+        ['init', 'demo', '--language', 'typescript', ...args],
+        folder
+      );
+
+      expect({ status, stderr }).toEqual({ status: 0, stderr: '' });
+
+      return stdout;
+    };
+
+    run(['--server', 'websocket']);
+    writeFileSync(
+      path,
+      readFileSync(path, 'utf8').replace('    wiring: {}', `${leftOut}\n    wiring: {}`)
+    );
+    run(more);
+    expect(run(more)).toBe('nothing to add\n');
+
+    return filesOf(folder);
+  };
+  const brought = inited('brought', ['--client', 'websocket']);
+
+  expect(brought.get('beadc.yaml')).toContain(
+    '    client: { transports: { webSocket: { kind: websocket } } } # one a peer'
+  );
+  expect(brought.has('src/calls.ts')).toBe(true);
+  expect(brought.get('BEADC-TODO.md')).toContain("\n+import { callDemo } from './calls.ts';\n");
+  expect(brought.get('generated/bead_wiring.ts')).toContain('readonly clients: {');
+
+  const other = inited('other', ['--server', 'http']);
+
+  expect(other.get('beadc.yaml')).toContain(leftOut);
+  expect(other.has('src/calls.ts')).toBe(false);
+  expect(other.get('BEADC-TODO.md')).not.toContain('calls.ts');
+});
+
+test('a second init adds to a side written on one line inside its braces, and keeps the comment they hold', () => {
+  needsProtoc();
+
+  const server = ['    server:', '      transports:', '        webSocket: { kind: websocket }'];
+  // a service of a wired server whose owner writes `client`, and each second init over it
+  const servedWith = (name: string, client: readonly string[]) => {
+    const folder = helloService(name);
+    const path = join(folder, 'beadc.yaml');
+    const run = (args: readonly string[]): string => {
+      const { status, stdout, stderr } = beadc(
+        ['init', 'hello', '--language', 'typescript', '--contract', 'contract', ...args],
+        folder
+      );
+
+      expect({ status, stderr }).toEqual({ status: 0, stderr: '' });
+
+      return stdout;
+    };
+
+    run(['--server', 'websocket']);
+    writeFileSync(
+      path,
+      readFileSync(path, 'utf8').replace('    wiring:', `${client.join('\n')}\n    wiring:`)
+    );
+
+    return {
+      run,
+      sides: (): string[] => {
+        const text = readFileSync(path, 'utf8');
+
+        return text
+          .slice(text.indexOf('    server:'), text.indexOf('    wiring:'))
+          .trimEnd()
+          .split('\n');
+      },
+    };
+  };
+  const inline = servedWith('inline', [
+    '    client: { procedures: { include: [Hello/sayHello] }, transports: {} } # one a peer',
+  ]);
+  const more = ['--client', 'websocket', '--procedure', 'Hello/countDown'];
+
+  // ! that line holds more than the client's procedures: written over whole, it gave them to the
+  // server above it
+  inline.run(more);
+  expect(inline.sides()).toEqual([
+    ...server,
+    '    client: { procedures: { include: [Hello/sayHello, Hello/countDown] }, transports: { webSocket: { kind: websocket } } } # one a peer',
+  ]);
+  expect(inline.run(more)).toBe('nothing to add\n');
+
+  inline.run(['--client', 'http']);
+  expect(inline.sides()).toEqual([
+    ...server,
+    '    client: { procedures: { include: [Hello/sayHello, Hello/countDown] }, transports: { webSocket: { kind: websocket }, http: { kind: http } } } # one a peer',
+  ]);
+
+  // * a client left out keeps its own selection: --procedure adds none to a server that serves each
+  const own =
+    '    client: { procedures: { include: [Hello/sayHello] }, transports: {} } # one a peer';
+  const kept = servedWith('kept', [own]);
+  const served = ['--server', 'http', '--procedure', 'Hello/countDown'];
+
+  kept.run(served);
+  expect(kept.sides()).toEqual([...server, '        http: { kind: http }', own]);
+  expect(kept.run(served)).toBe('nothing to add\n');
+
+  const commented = servedWith('commented', [
+    '    client:',
+    '      transports: {',
+    '        # one a peer',
+    '      }',
+  ]);
+
+  commented.run(['--client', 'http']);
+  expect(commented.sides()).toEqual([
+    ...server,
+    '    client:',
+    '      transports: { http: { kind: http }',
+    '        # one a peer',
+    '      }',
+  ]);
+});
+
 test('a second init leaves the generated code in the folder beadc.yaml names', async () => {
   const version = beadcVersion();
   const folder = folderOf();

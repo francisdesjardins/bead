@@ -33,7 +33,7 @@ import {
   VALIDATE_FEATURE,
 } from '../../model/blueprint.ts';
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
-import { cutOf, type TransportKind } from '../../model/selection.ts';
+import { cutOf, leadOf, type TransportKind } from '../../model/selection.ts';
 import { bindsMessages, serviceModelOf } from '../../model/service.ts';
 import { wiringModelOf } from '../../model/wiring.ts';
 import { csharpPathOf, protocPin } from '../../protoc.ts';
@@ -200,8 +200,9 @@ export const csharpTarget: ITarget<ICSharpOptions> = Object.freeze({
 
       return { name, content: `${header}${body.join('\n')}` };
     });
-    const [first] = blueprint.services;
-    const firstFile = [...files.values()][0];
+    const first = leadOf(cut);
+    const firstFile =
+      first === undefined ? undefined : files.get(first.proto?.file ?? `${first.serviceName}.`);
 
     if (first === undefined || firstFile === undefined) {
       return written;

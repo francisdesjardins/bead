@@ -513,11 +513,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       ? `${service.name}${side}Of`
       : `${root}.${side}.${service.name}${side}Of`;
   };
-  const first = project.services[0];
-  const wiring =
-    first === undefined
-      ? 'BeadWiring'
-      : `global::${first.namespace === '' ? '' : `${first.namespace}.`}BeadWiring`;
+  const wiring = `global::${project.wiringNamespace === '' ? '' : `${project.wiringNamespace}.`}BeadWiring`;
   const data = server.length > 0 ? '<object>' : '';
   const sockets = server.filter((transport) => {
     return !isBrokerKind(transport.kind);

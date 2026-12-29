@@ -32,7 +32,7 @@ export interface ILinkedBroker {
 
 /** What a wiring makes, each list in the order a start takes it. */
 export interface IWiringModel {
-  /** Every service the output holds, with each side the wiring makes of it. */
+  /** Each service the wiring makes a side of, with that side; none its gateway holds alone. */
   readonly services: readonly IServiceModel[];
   /** Whether it makes a server, over `serverTransports`. */
   readonly serving: boolean;

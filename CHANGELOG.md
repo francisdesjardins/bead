@@ -10,8 +10,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `client: { transports: {} }`, beside a wired `server` in `beadc.yaml`, writes the client and its messages and
-  leaves the wiring without it, for an application that makes that client itself. It took a second output of
-  its own, whose messages the first no longer writes.
+  leaves the wiring without it, for an application that makes that client itself. In C#, that took a second
+  output of `messages: external`, whose types the first no longer writes. `beadc init --client` on such an
+  output brings the client into the wiring.
 - The wiring beadc writes takes `report`, one function that hears each report of its server, its gateway, its
   clients and its brokers' client participants, once each, as a record: the report on one line, the part it
   comes from, and the error, the connection or the refusal. The mains `beadc init` writes give it in place of a
@@ -52,6 +53,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** a wiring beadc writes takes no member for a service that its gateway alone holds. It took an
+  empty one, `stock: {}` in TypeScript, `Stock = new BeadWiringStockService<object> {}` in C# and
+  `stock: WiringStockService {}` in Rust. A main that gives it, one of `beadc init --gateway --procedure`
+  among them, no longer compiles until you take it out, with its `use` in Rust.
 - **Breaking:** a WebSocket client refuses its connect before anything moves if a subprotocol
   is not a token or two are alike in any ASCII case (spec 15.2, 15.15). The programmer's error
   names none of the subprotocols.
@@ -269,6 +274,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The DevTools extension keeps a subscription's notifications in its one row of Calls after Clear, or
   when the panel opens after the page. Each notification took a row of its own, and the subscription
   read as a request still waiting.
+- A second `beadc init` adds to a side that `beadc.yaml` writes on one line, `client: { … }`, inside its
+  braces. With `--procedure`, it replaced that whole line, and the procedures went to the side above it.
+  With a transport, it failed on the YAML it had written.
 - A second `beadc init` tells a project of another release of Bead to move its library line.
   `BEADC-TODO.md` gives the line the project's manifest holds and the one that replaces it, which
   keeps what you wrote on it. Where the manifest gives Bead in a form init does not read, it gives

@@ -180,7 +180,8 @@ export const addService = (
 /**
  * `text`, a service's `beadc.yaml`, with the choices of `output` it does not hold yet added to the
  * output that holds `wiring`: each side it lacks, a transport of each kind a side lacks, the
- * gateway, and each selector of `selectors`, the flags', that a side's own `include` list lacks.
+ * gateway, and each selector of `selectors`, the flags', that a side's own `include` list lacks. A
+ * client left out of the wiring, `transports: {}`, enters it by its first transport.
  * Each is written in its place as recordText writes it, so every line the file held stays as it
  * was: a comment, a key renamed or added by hand, and a selection init does not write, an
  * `exclude` or `[]`, which a selector added leaves as it is.
@@ -203,8 +204,10 @@ export const addChoices = (
   }
 
   // each edit: where it starts, where what it replaces ends, and what it writes there
-  const edits: { readonly at: number; readonly end: number; readonly lines: readonly string[] }[] =
-    [];
+  const edits: { readonly at: number; readonly end: number; readonly text: string }[] = [];
+  const textOf = (lines: readonly string[]): string => {
+    return lines.length === 0 ? '' : `${lines.join('\n')}\n`;
+  };
   const written = outputOf(output);
   // the start of the line `offset` is on, and the start of the next one
   const lineOf = (offset: number): number => {
@@ -263,7 +266,7 @@ export const addChoices = (
         side === 'server' ? ['client', 'gateway', 'wiring'] : ['gateway', 'wiring']
       );
 
-      edits.push({ at, end: at, lines: writtenOf(side) });
+      edits.push({ at, end: at, text: textOf(writtenOf(side)) });
 
       continue;
     }
@@ -271,14 +274,13 @@ export const addChoices = (
     const keys = node.get('transports', true);
 
     // * a transport of each kind the side lacks, whatever its keys are named
-    if (isMap(keys) && keys.items.length > 0) {
+    if (isMap(keys)) {
       const kinds = new Set(
         keys.items.map((pair) => {
           return isMap(pair.value) ? pair.value.get('kind') : undefined;
         })
       );
       const last = keys.items[keys.items.length - 1];
-      const at = nextLineOf(endOf(last?.value ?? last?.key));
       const added = transports.filter((transport) => {
         return !kinds.has(transport.kind);
       });
@@ -292,13 +294,34 @@ export const addChoices = (
         }
       }
 
-      edits.push({
-        at,
-        end: at,
-        lines: added.map((transport) => {
-          return `        ${transport.key}: { kind: ${transport.kind} }`;
-        }),
+      const entries = added.map((transport) => {
+        return `${transport.key}: { kind: ${transport.kind} }`;
       });
+
+      if (keys.flow !== true) {
+        const at = nextLineOf(endOf(last?.value ?? last?.key));
+
+        edits.push({
+          at,
+          end: at,
+          text: textOf(
+            entries.map((entry) => {
+              return `        ${entry}`;
+            })
+          ),
+        });
+      } else if (entries.length > 0) {
+        // ! inside the braces, after their last key or first of all: a line of its own is no YAML
+        // there, and a comment they hold stays
+        const at = last === undefined ? startOf(keys) + 1 : endOf(last.value ?? last.key);
+        const listed = entries.join(', ');
+
+        edits.push({
+          at,
+          end: at,
+          text: last === undefined ? ` ${listed}${text[at] === '}' ? ' ' : ''}` : `, ${listed}`,
+        });
+      }
     }
 
     // * the selectors the flags add to the side's own include list, written as init writes it;
@@ -317,23 +340,25 @@ export const addChoices = (
     });
 
     if (procedures !== undefined && selected !== undefined && more.length > 0) {
-      const at = lineOf(startOf(procedures.key));
-      const end = nextLineOf(endOf(procedures.value));
+      const list = `[${[...selected, ...more].join(', ')}]`;
 
-      edits.push({
-        at,
-        end,
-        lines: [
-          `      procedures: { include: [${[...selected, ...more].join(', ')}] } # --procedure`,
-        ],
-      });
+      // ! a side written on one line holds more than its procedures there: its list alone is replaced
+      edits.push(
+        node.flow === true
+          ? { at: startOf(include), end: endOf(include), text: list }
+          : {
+              at: lineOf(startOf(procedures.key)),
+              end: nextLineOf(endOf(procedures.value)),
+              text: textOf([`      procedures: { include: ${list} } # --procedure`]),
+            }
+      );
     }
   }
 
   if (output.gateway && !held.has('gateway')) {
     const at = beforeOf(['wiring']);
 
-    edits.push({ at, end: at, lines: writtenOf('gateway') });
+    edits.push({ at, end: at, text: textOf(writtenOf('gateway')) });
   }
 
   // ! from the file's end, and two at one place in their order: the later one written first
@@ -345,8 +370,6 @@ export const addChoices = (
       return other.at - one.at || other.index - one.index;
     })
     .reduce((changed, edit) => {
-      const lines = edit.lines.length === 0 ? '' : `${edit.lines.join('\n')}\n`;
-
-      return `${changed.slice(0, edit.at)}${lines}${changed.slice(edit.end)}`;
+      return `${changed.slice(0, edit.at)}${edit.text}${changed.slice(edit.end)}`;
     }, text);
 };

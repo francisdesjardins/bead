@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
 import type { IBlueprint } from '../blueprint.ts';
-import { cutOf, type ISides } from '../selection.ts';
+import { cutOf, type ISides, leadOf } from '../selection.ts';
 import { type IWiringModel, wiringModelOf } from '../wiring.ts';
 
 const SUBSETS = new URL('../../../test/golden/subsets.blueprint.json', import.meta.url);
@@ -59,6 +59,27 @@ test('a wiring holds each service of a side it makes, that side alone', () => {
 
   expect(sidesOf(neither)).toEqual([]);
   expect([neither.serving, neither.calling]).toEqual([false, false]);
+});
+
+test("an output's own files stand beside its first service, never one a client outside its wiring holds alone", () => {
+  const blueprint = JSON.parse(readFileSync(SUBSETS, 'utf8')) as IBlueprint;
+  const leadsOf = (sides: Omit<ISides, 'wiring'>): (string | undefined)[] => {
+    return [{ wiring: true }, {}].map((wired) => {
+      return leadOf(cutOf(blueprint, { ...sides, ...wired }))?.serviceName;
+    });
+  };
+  // * Shop is the fixture's first service, and Auth its second
+  const server = { procedures: [{ include: ['Auth/*'] }], transports: [] };
+  const procedures = [{ include: ['Shop/*'] }];
+  const transports = [{ key: 'webSocket', kind: 'websocket' }] as const;
+
+  expect(leadsOf({ server })).toEqual(['Auth', 'Auth']);
+  expect(leadsOf({ server, client: { procedures, transports: [] } })).toEqual(['Auth', 'Shop']);
+  expect(leadsOf({ server, client: { procedures, transports } })).toEqual(['Shop', 'Shop']);
+  expect(leadsOf({ server, client: { procedures, transports: [] }, gateway: {} })).toEqual([
+    'Shop',
+    'Shop',
+  ]);
 });
 
 test("a wiring names each kind of its sockets once, in the kinds' order, a side apart", () => {
