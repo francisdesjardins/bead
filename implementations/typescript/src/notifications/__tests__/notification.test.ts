@@ -160,6 +160,16 @@ test.describe('createNotification', () => {
     expect(held.has(notification)).toBe(false);
   });
 
+  test('a registration without a callback is a programmer error, and asks for nothing', async () => {
+    const { asked, held, notification } = createNotified();
+    const untyped = notification as unknown as (payload: string) => Promise<unknown>;
+
+    await expect(untyped('s')).rejects.toBeInstanceOf(ProgrammerError);
+
+    expect(held.has(notification)).toBe(false);
+    expect(asked.requests).toEqual([]);
+  });
+
   test('without an unsubscribe, the router is told to cancel', async () => {
     const { asked, notification } = createNotified();
     const registration = await notification('s', () => {
