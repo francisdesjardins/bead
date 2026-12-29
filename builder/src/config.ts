@@ -998,9 +998,19 @@ export const parseConfig = (
 
         const transports = held.transports ?? [];
 
+        // a client beside a wired server, its transports written as none: the application makes it
+        if (side === 'client' && held.transports?.length === 0 && output.server !== undefined) {
+          continue;
+        }
+
         if (transports.length === 0) {
+          const outside =
+            side === 'client' && output.server !== undefined
+              ? ', or write transports: {} for a client your application makes'
+              : '';
+
           refuse(
-            `${key}.${side}.transports names no transport, and the wiring makes each of its ${side}'s by its kind: name one, with its kind (WIRING_KIND_MISSING)`
+            `${key}.${side}.transports names no transport, and the wiring makes each of its ${side}'s by its kind: name one, with its kind${outside} (WIRING_KIND_MISSING)`
           );
         }
 

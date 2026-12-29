@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `client: { transports: {} }`, beside a wired `server` in `beadc.yaml`, writes the client and its messages and
+  leaves the wiring without it, for an application that makes that client itself. In C#, that took a second
+  output of `messages: external`, whose types the first no longer writes. `beadc init --client` on such an
+  output brings the client into the wiring.
 - The wiring beadc writes takes `report`, one function that hears each report of its server, its gateway, its
   clients and its brokers' client participants, once each, as a record: the report on one line, the part it
   comes from, and the error, the connection or the refusal. The mains `beadc init` writes give it in place of a
@@ -55,6 +59,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** a wiring beadc writes takes no member for a service that its gateway alone holds. It took an
+  empty one, `stock: {}` in TypeScript, `Stock = new BeadWiringStockService<object> {}` in C# and
+  `stock: WiringStockService {}` in Rust. A main that gives it, one of `beadc init --gateway --procedure`
+  among them, no longer compiles until you take it out, with its `use` in Rust.
 - **Breaking:** a WebSocket client refuses its connect before anything moves if a subprotocol
   is not a token or two are alike in any ASCII case (spec 15.2, 15.15). The programmer's error
   names none of the subprotocols.
@@ -210,6 +218,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** with `messages: generate`, an output of `beadc.yaml` whose `server`, `client` and
   `gateway` each name their `procedures` writes only the protobuf types those procedures reach, and
   the contract's extensions of them. An application that uses another type loses it from that output,
+  and so does a second output of `messages: external` that took its types from that one,
   and an output of `procedures: []` alone writes no message. The whole message files stay where a side
   names no `procedures`, and where the procedures reach a protobuf `Any`. Without `clean: true`, the
   other message files that 0.21.0 wrote stay in the output's folder and beadc does not name them. None of
@@ -296,11 +305,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The DevTools extension keeps a subscription's notifications in its one row of Calls after Clear, or
   when the panel opens after the page. Each notification took a row of its own, and the subscription
   read as a request still waiting.
+- A second `beadc init` adds to a side that `beadc.yaml` writes on one line, `client: { … }`, inside its
+  braces. With `--procedure`, it replaced that whole line, and the procedures went to the side above it.
+  With a transport, it failed on the YAML it had written.
+- A second `beadc init` takes no line out of a service's `beadc.yaml`. With `--procedure`, over selectors written
+  a line each, it took out the line under them, a `client` or a `gateway` on one line, and said nothing. It adds
+  in the form the file is written in, and each comment stays with the line it was written for.
+- A second `beadc init` refuses a choice it cannot add to `beadc.yaml` as it is written, over an alias say, and
+  names it. It gave that choice to another side or another output, or to none, and said it was added.
+- `beadc init --procedure` refuses a procedure that a side of `beadc.yaml` leaves out by a selection init does not
+  add to: an `exclude`, a `kind`, a list of selections or `[]`. It said `wrote beadc.yaml` or `nothing to add`, and
+  the side went without it. A side whose one `include` list lacks the procedure takes it, whatever the other holds.
+- `beadc init` gives a side it adds the whole selection of the side already there, unless that is `[]`. It kept the `include` alone, so
+  a client called procedures its server had excluded.
 - A second `beadc init` tells a project of another release of Bead to move its library line.
   `BEADC-TODO.md` gives the line the project's manifest holds and the one that replaces it, which
   keeps what you wrote on it. Where the manifest gives Bead in a form init does not read, it gives
   the line to match. It gave lines that left the older version in place, and in Rust a dependency
   named twice.
+- `beadc init --language`, in a contract's folder, keeps the outputs you wrote in `beadc.yaml`, and puts the
+  service's after them. It replaced them all, comments with them, and said nothing. It refuses an output that
+  has the service's folder.
 - The lines a second `beadc init` gives for a file you own have three lines of context on each side,
   as `diff -u` does, and more above where another part of the file has the same. With one, several
   places in `main` could match.
