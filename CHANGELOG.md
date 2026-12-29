@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-29
+
 ### Added
 
 - `client: { transports: {} }`, beside a wired `server` in `beadc.yaml`, writes the client and its messages and
@@ -65,6 +67,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The spec moves to 0.25.0 (`spec-v0.25.0`), the debugging companion, `spec/debugging.md`, to 0.16.0
+  (`debugging-v0.16.0`), and the transcoding companion, `spec/transcoding.md`, to 0.14.0
+  (`transcoding-v0.14.0`).
 - **Breaking:** a wiring beadc writes takes no member for a service that its gateway alone holds. It took an
   empty one, `stock: {}` in TypeScript, `Stock = new BeadWiringStockService<object> {}` in C# and
   `stock: WiringStockService {}` in Rust. A main that gives it, one of `beadc init --gateway --procedure`
@@ -224,6 +229,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   payload cannot be read. It emits one debug step per notification (spec 17.2, debugging 4.2).
 - **Breaking:** on the Rust side, a subscription or a publication an MQTT 5 broker refuses fails with
   `BrokerError::Denied`. It failed with `BrokerError::Failed`: match `Denied` where you handle a refusal.
+- The documents are brought to 0.22.0: the records, their index, the matrix and the root README state what
+  0.22.0 carries as what holds, and the index keeps what is ahead.
+- The guides use 0.22.0's image, tarball and packages. Your first service installs Bead by its release's
+  address and says what to commit. The recipes say what happens to an authenticated connection whose
+  provider has no token any more.
 
 ### Fixed
 
@@ -338,8 +348,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (transcoding 11.9).
 - The warning `HTTP_ANY` says that a gateway writes an `Any` of any message its definitions hold. It named
   the blueprint's messages alone.
-- DevTools displays control characters from peers as escapes, including broker reports and the
-  Calls, Envelopes and Metrics views. Text already escaped stays readable.
+- DevTools escapes control characters in what a peer sent: a failure, a payload, a violation's bounds, a
+  parcel's recorded fields, a broker's reports, and the names, topics and connection handles of its views.
+  Text already escaped stays readable, and what is copied is copied as it came.
 - On the C# side, registering a notification with both an incompatible window and incompatible
   payloads reports the window conflict first.
 - On the C# side, where one callback is registered twice, `Unregister` takes away the registration it was
@@ -5638,7 +5649,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.21.0...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.22.0...develop
+[0.22.0]: https://github.com/francisdesjardins/bead/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/francisdesjardins/bead/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/francisdesjardins/bead/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/francisdesjardins/bead/compare/v0.18.3...v0.19.0

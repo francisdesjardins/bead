@@ -416,10 +416,10 @@ export const FAILURES = Object.freeze([
   [
     'SERVICE_UNKNOWN',
     18,
-    'answered',
+    ['answered', 'rejected'],
     [
-      "No procedure of this service is registered, or this connection's transport takes none of them.",
-      "Aucune procédure de ce service n'est enregistrée, ou le transport de cette connexion n'en prend aucune.",
+      "No procedure of this service is registered, or this connection's transport takes none of them. Or the client had to authenticate its connection before the call, and the server takes no access token.",
+      "Aucune procédure de ce service n'est enregistrée, ou le transport de cette connexion n'en prend aucune. Ou le client devait authentifier sa connexion avant l'appel, et le serveur ne prend aucun jeton d'accès.",
     ],
   ],
   [
@@ -469,8 +469,8 @@ export const FAILURES = Object.freeze([
     33,
     'answered',
     [
-      'The admission refuses the call, on its header and its session.',
-      "L'admission refuse l'appel, sur son en-tête et sa session.",
+      "The admission refuses the call, on its header and its session. Or an access token came on a connection authenticated as someone else, or on one the server's application gave a session.",
+      "L'admission refuse l'appel, sur son en-tête et sa session. Ou un jeton d'accès est arrivé sur une connexion authentifiée au nom de quelqu'un d'autre, ou sur une connexion à laquelle l'application du serveur a donné une session.",
     ],
   ],
   [
@@ -658,6 +658,13 @@ export const WIRE = Object.freeze([
     ['The callIds and the session tokens', 'Les callId et les jetons de session'],
   ],
   [
+    'implementations/typescript/src/envelope/authenticate.ts',
+    [
+      "A connection's authentication: its access token, and the time its session has left",
+      "L'authentification d'une connexion : son jeton d'accès, et le temps qui reste à sa session",
+    ],
+  ],
+  [
     'implementations/typescript/src/failures/errors.ts',
     ['FailureError: a failure received, readable', 'FailureError : un échec reçu, lisible'],
   ],
@@ -817,16 +824,16 @@ export const PARTS = Object.freeze([
         sides: ['C#'],
         ahead: ['The Web Worker transport'],
         says: [
-          'WebSocket, HTTP on Kestrel, in memory, a broker over MQTT 5 or AMQP 1.0, and joined; a Web Worker ahead, with its core in a page',
-          'WebSocket, HTTP sur Kestrel, en mémoire, un courtier sur MQTT 5 ou AMQP 1.0, et joints ; un Web Worker à venir, avec son cœur dans une page',
+          'WebSocket, HTTP on Kestrel, in memory, a broker over MQTT 5 or AMQP 1.0, and joined; a Web Worker ahead, after its core in a page',
+          'WebSocket, HTTP sur Kestrel, en mémoire, un courtier sur MQTT 5 ou AMQP 1.0, et joints ; un Web Worker à venir, après son cœur dans une page',
         ],
       },
       {
         sides: ['Rust'],
         ahead: ["Rust's AMQP 1.0 binding", 'The Web Worker transport'],
         says: [
-          'WebSocket on tungstenite, HTTP on hyper, in memory, a broker over MQTT 5, and joined; AMQP 1.0 ahead, and a Web Worker ahead, with its core in a page',
-          'WebSocket sur tungstenite, HTTP sur hyper, en mémoire, un courtier sur MQTT 5, et joints ; AMQP 1.0 à venir, et un Web Worker à venir, avec son cœur dans une page',
+          'WebSocket on tungstenite, HTTP on hyper, in memory, a broker over MQTT 5, and joined; AMQP 1.0 ahead, and a Web Worker ahead, after its core in a page',
+          'WebSocket sur tungstenite, HTTP sur hyper, en mémoire, un courtier sur MQTT 5, et joints ; AMQP 1.0 à venir, et un Web Worker à venir, après son cœur dans une page',
         ],
       },
     ],

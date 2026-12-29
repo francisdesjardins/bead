@@ -1,6 +1,27 @@
-# 0064. A client authenticates its connection by the protocol's own procedure
+# 0064 — A client authenticates its connection by the protocol's own procedure
 
-Status: accepted
+- **Status**: accepted
+- **Scope**: the protocol, and the routers of every side: in [`spec/spec.md`](../../spec/spec.md),
+  section 16.3's `authenticate`, 13.13 and 13.14, the verifier of access tokens of 13.11, what 9.1
+  says of a call that waits for its connection to authenticate, and the session a connection
+  authenticated in 13.1, 13.3, 13.4, 13.6, 13.7 and 13.10, a relay's leg B among them in 14.7; in
+  [`spec/debugging.md`](../../spec/debugging.md),
+  7.2's declaration of the procedure; the groups `authentications`, `authenticationAnswers` and
+  `accessTokenClaims` of [`spec/vectors.json`](../../spec/vectors.json). On each side, a client's
+  option `accessToken`, `AccessToken` or `access_token`, and the credentials' option
+  `verifyAccessToken`, `VerifyAccessToken` or `verify_access_token`. A credential's schemes and its
+  session are [0010](0010-a-request-presents-a-credential-of-a-scheme.md)'s; service 0's ids,
+  [0017](0017-ids-are-for-life-and-a-procedures-name-takes-one-ascii-form.md)'s; a relay's legs,
+  [0019](0019-a-relay-terminates-each-leg-and-routes-nothing-past-it.md)'s; the credential a
+  WebSocket's upgrade carries,
+  [0032](0032-a-websocket-upgrade-from-no-page-carries-its-credential-beside-every-envelope.md)'s;
+  what a server tells of a refused authentication,
+  [0034](0034-a-server-tells-each-access-it-refuses-never-the-credential.md)'s; how long a broker
+  keeps an access token's DATA,
+  [0040](0040-a-brokers-adapter-offers-bytes-at-topics-and-bead-keeps-its-own-credit-credential-and-heartbeat.md)'s;
+  the names of the public surface, [0047](0047-every-side-shows-one-public-surface.md)'s; the
+  procedures a server's transport takes,
+  [0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md)'s.
 
 ## Context
 
@@ -55,8 +76,8 @@ subscription whose call answers after its session ended.
 
 ## The Tenth Man
 
-The final round checks the design against the session-event and metrics changes. Its decisions
-cover refusal order, timers, identity and the lifetime of a session on every side.
+The decision met the Tenth Man ([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)).
+Eight objections: seven accepted, one in part, none refused. Their answers hold on every side.
 
 | Objection                                                                     | Decision                                                                                                                                       |
 | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
