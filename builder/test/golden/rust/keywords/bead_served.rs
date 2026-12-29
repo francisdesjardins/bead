@@ -8,7 +8,7 @@
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct ServedProcedures {
-    /// The procedures the transport `webSocket` takes: Interop/type, Interop/self, Interop/getHTTPStatus2, Interop/cancellations, Interop/denied, Interop/broken, Interop/bytes, Interop/ask, Interop/ticks, Interop/tick, Interop/login, Interop/logout, Interop/whoami, Interop/register, Interop/unregister, Interop/endSession, Interop/endSessionsOf, Interop/checked, Interop/guarded, Interop/barred.
+    /// The procedures the transport `webSocket` takes: Interop/type, Interop/self, Interop/getHTTPStatus2, Interop/get, Interop/denied, Interop/made, Interop/bytes, Interop/ask, Interop/ticks, Interop/tick, Interop/login, Interop/logout, Interop/whoami, Interop/register, Interop/unregister, Interop/endSession, Interop/endSessionsOf, Interop/checked, Interop/guarded, Interop/barred.
     pub web_socket: &'static [::bead::ProcedureAddress],
     /// The procedures the transport `type` takes: Interop/type, Interop/self.
     pub r#type: &'static [::bead::ProcedureAddress],
