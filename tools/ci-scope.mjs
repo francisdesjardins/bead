@@ -250,6 +250,7 @@ export const RULES = Object.freeze([
         'check-twins',
         'check-format',
         'guide-contracts',
+        'decision-ahead',
         'surface-lists',
         'reserved-names',
         'release',
