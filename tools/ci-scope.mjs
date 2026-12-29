@@ -1107,11 +1107,11 @@ export const LOCAL = Object.freeze({
     step('examples/hello/rust', 'cargo fmt --check'),
     step('examples/hello/rust', 'cargo clippy --all-targets --locked'),
     step('examples/hello/rust', 'cargo build --locked'),
+    step('docs/guides/contracts/office', 'node ../../../../builder/src/cli.ts generate --check'),
+    step('docs/guides/contracts/station', 'node ../../../../builder/src/cli.ts generate --check'),
     step(TYPESCRIPT, 'yarn install --immutable'),
     step('.', 'node tools/hello-external.mjs build'),
     step('.', 'node tools/hello-external.mjs pairs', { suite: true }),
-    step('docs/guides/contracts/office', 'node ../../../../builder/src/cli.ts generate --check'),
-    step('docs/guides/contracts/station', 'node ../../../../builder/src/cli.ts generate --check'),
   ],
   init: [
     step('.', 'node tools/check-init.mjs --rows'),
