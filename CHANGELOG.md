@@ -251,6 +251,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The TypeScript AMQP adapter sends each frame as it is written. Nagle's algorithm was left on for its
+  connection, so a small frame could wait for the acknowledgement of the one before, as neither the C#
+  adapter nor the MQTT ones let it.
 - Under `clean: true`, `beadc generate` takes out a leftover TypeScript message file whose `.proto`
   opens with a comment, such as a licence. It left the file and said nothing.
 - Under `clean: true`, on a system that folds case, `beadc generate` keeps a file it has just written when

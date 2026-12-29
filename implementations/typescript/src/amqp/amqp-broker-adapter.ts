@@ -1733,7 +1733,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
     const left = leftOf();
 
-    const connectionOptions: ConnectionOptions = {
+    // `tcp_no_delay` is rhea's, though its types leave it out
+    const connectionOptions: ConnectionOptions & { tcp_no_delay: boolean } = {
       container_id: id,
       host,
       id: `${id}-${String(starts.count)}`,
@@ -1744,6 +1745,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       // * its SASL init's hostname, in the clear as under TLS: its server name, or an address as
       // read without brackets (spec 15.33); rhea would put its host there as given
       sasl_init_hostname: serverName ?? host,
+      // * rhea leaves Nagle's algorithm on for a connection whose links are its sessions'
+      tcp_no_delay: true,
       ...(raced === undefined ? {} : { connect: loopbackConnectOf(raced) }),
       ...(isTls
         ? {

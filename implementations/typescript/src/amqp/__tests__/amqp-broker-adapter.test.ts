@@ -8,7 +8,7 @@
 
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { type AddressInfo, createConnection, createServer } from 'node:net';
+import { type AddressInfo, createConnection, createServer, Socket } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
@@ -671,6 +671,46 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect(() => {
       return createAmqpBrokerAdapter({ id: ID, tls: CERTIFIED, url: script.url });
     }).toThrow("an adapter's tls is carried over amqps");
+  });
+
+  test('sends each frame as it is written, in the clear and over TLS, with no wait for the acknowledgement of the one before', async () => {
+    const secured = await createAmqpScript({ tls: TLS_FIXTURE });
+    const setNoDelay = Socket.prototype.setNoDelay;
+    const told: { isOn: boolean | undefined; socket: Socket }[] = [];
+
+    Socket.prototype.setNoDelay = function setNoDelayTold(this: Socket, isOn?: boolean): Socket {
+      told.push({ isOn, socket: this });
+
+      return setNoDelay.call(this, isOn);
+    };
+
+    try {
+      const plain = adapterOf(script);
+      const certified = createAmqpBrokerAdapter({
+        id: ID,
+        tls: { ...CERTIFIED, authorities: TLS_FIXTURE.cert },
+        url: secured.url,
+      });
+
+      await linkUp({ adapter: plain, script });
+      await linkUp({ adapter: certified, script: secured });
+
+      // * the adapter's own sockets, known by the port they reach once connected: the script's are
+      // their peers
+      const reached = told.map(({ isOn, socket }) => {
+        return { isOn, port: socket.remotePort };
+      });
+
+      for (const { url } of [script, secured]) {
+        expect(reached).toContainEqual({ isOn: true, port: Number(new URL(url).port) });
+      }
+
+      await plain.stop();
+      await certified.stop();
+    } finally {
+      Socket.prototype.setNoDelay = setNoDelay;
+      await secured[Symbol.asyncDispose]();
+    }
   });
 
   test("fails its start over TLS where its broker's certificate chains to no authority it trusts", async () => {
