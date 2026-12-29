@@ -54,7 +54,7 @@ test('draws pulled participant levels, parcel columns, link separators and repor
         parcelKind: 'DATA',
         sequence: 10,
         connection: 2,
-        topic: ['bead', 'i', 'ada'],
+        topic: ['bead', 'i', 'ada\u007f'],
         bytes: 38,
         carriedBytes: 10,
         more: true,
@@ -200,6 +200,7 @@ test('draws pulled participant levels, parcel columns, link separators and repor
   await expect(data.nth(2)).toContainText('incomplete capture');
   await data.last().click();
   await expect(page.locator('.participant-detail pre')).toContainText('"sequence": 10');
+  await expect(page.locator('.participant-detail pre')).toContainText(String.raw`"ada\u007f"`);
   // * the parts' column, cut where it runs long, whole in the row's detail
   await expect(page.locator('.participant-detail .facts dd')).toHaveText(
     (await data.last().locator('td.parts').textContent()) ?? ''

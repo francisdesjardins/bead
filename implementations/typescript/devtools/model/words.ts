@@ -70,6 +70,11 @@ export const shownOf = (text: string): string => {
   });
 };
 
+/** A peer's text of several lines, each as `shownOf` writes it, the line feeds between them kept. */
+export const shownLinesOf = (text: string): string => {
+  return text.split('\n').map(shownOf).join('\n');
+};
+
 /** A number, grouped, to three decimals at most. */
 export const numberOf = (value: number): string => {
   return numbers.format(value);
@@ -244,7 +249,7 @@ export const violationFieldOf = (violation: IViolation): string => {
 
 /** A violation's bounds, as compact JSON; nothing for a rule that takes none. */
 export const boundsWordsOf = (violation: IViolation): string => {
-  return violation.bounds === undefined ? '' : JSON.stringify(violation.bounds);
+  return violation.bounds === undefined ? '' : shownOf(JSON.stringify(violation.bounds));
 };
 
 /**

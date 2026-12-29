@@ -3,8 +3,9 @@ import { build } from 'esbuild';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { PEER_FAILURE, REFUSED_INVALID, TRAFFIC } from '../../__tests__/traffic';
-import { createCallBook } from '../../model/calls';
-import type { detailOf } from '../detail';
+import { createCallBook, type ICall } from '../../model/calls';
+import type { IPayload } from '../../model/facts';
+import type { DetailTab, detailOf } from '../detail';
 
 // interfaces
 
@@ -24,11 +25,8 @@ for (const record of [...TRAFFIC, ...REFUSED_INVALID, ...PEER_FAILURE]) {
   book.take(record);
 }
 
-/** Draws a call's Overview directly, by its procedure's name, in a detail `width` pixels wide. */
-const drawOverview = async (
-  page: Page,
-  { name, width = 960 }: { name: string; width?: number }
-): Promise<void> => {
+/** The traffic's first call of a procedure. */
+const callOf = (name: string): ICall => {
   const call = book.calls.find((held) => {
     return held.procedureName === name;
   });
@@ -37,8 +35,15 @@ const drawOverview = async (
     throw new Error(`the traffic has no call of ${name}`);
   }
 
-  await page.setViewportSize({ height: 720, width });
-  await page.evaluate((held) => {
+  return call;
+};
+
+/** Draws a tab of a call's detail. */
+const drawTab = async (
+  page: Page,
+  drawn: { call: ICall; earlier?: ICall; tab: DetailTab }
+): Promise<void> => {
+  await page.evaluate(({ call: held, earlier, tab }) => {
     const { detailView } = globalThis as unknown as { detailView: IDetailView };
     const root = document.getElementById('detail') as HTMLElement;
 
@@ -47,16 +52,36 @@ const drawOverview = async (
         context: {
           client: 'Client 1',
           copy: () => {},
-          earlier: undefined,
+          earlier,
           nameOf: (shown) => {
             return shown.procedureName ?? '';
           },
           now: held.opening?.startedAt ?? 0,
         },
-        tab: 'overview',
+        tab,
       })
     );
-  }, call);
+  }, drawn);
+};
+
+/** Draws a call's Overview directly, by its procedure's name, in a detail `width` pixels wide. */
+const drawOverview = async (
+  page: Page,
+  { name, width = 960 }: { name: string; width?: number }
+): Promise<void> => {
+  await page.setViewportSize({ height: 720, width });
+  await drawTab(page, { call: callOf(name), tab: 'overview' });
+};
+
+/** A call of `whoami` answered with `payload`. */
+const answeredWith = ({ text, tree }: IPayload): ICall => {
+  const call = callOf('whoami');
+
+  if (call.answer === undefined) {
+    throw new Error('the traffic does not answer whoami');
+  }
+
+  return { ...call, answer: { ...call.answer, rx: text, rxTree: tree } };
 };
 
 /** The violations table's rows, each its cells' text. */
@@ -189,6 +214,41 @@ test.describe('detailOf', () => {
       String.raw`first\u202e\u2066\nsecond`
     );
     await expect(page.locator('#detail')).toContainText(String.raw`link\u202e\u2066\nend`);
+  });
+
+  test("escapes a payload's keys and values, as a tree, as text and in a diff", async ({
+    page,
+  }) => {
+    const call = answeredWith({
+      text: '{"a\u202e": "b\u2066"}',
+      tree: {
+        entries: [
+          ['a\u202e', 'b\u2066'],
+          ['cut', { more: 1, text: 'c\u007f', type: 'text' }],
+          ['other', { text: 'Error: d\u2028', type: 'other' }],
+          ['map', { entries: [['e\u0085', 1]], type: 'map' }],
+        ],
+        type: 'object',
+      },
+    });
+    const detail = page.locator('#detail');
+
+    await drawTab(page, { call, tab: 'payload' });
+    await expect(detail.locator('.tree .leaf')).toHaveText([
+      String.raw`"a\u202e": "b\u2066"`,
+      String.raw`"cut": "c\u007f"… 1 more characters`,
+      String.raw`"other": Error: d\u2028`,
+      String.raw`"e\u0085": 1`,
+    ]);
+    await detail.getByRole('button', { name: 'Raw' }).click();
+    await expect(detail.locator('pre').last()).toHaveText(String.raw`{"a\u202e": "b\u2066"}`);
+
+    await drawTab(page, {
+      call: answeredWith({ text: 'first\nsecond\u202e' }),
+      earlier: answeredWith({ text: 'first\nsecond' }),
+      tab: 'diff',
+    });
+    await expect(detail.locator('.diff .added')).toHaveText(String.raw`+ second\u202e`);
   });
 
   test('shows the text of a detail of another form', async ({ page }) => {
