@@ -3651,7 +3651,9 @@ and so is one whose management's session, or a link of it, its broker ends as it
 ends that session on a request its permissions refuse.
 From then on, the end of its connection that it did not ask, or of that session or receiver, is its
 link lost: it closes its connection, and its inbox is never attached again in place, since a
-receiver detached hands its unsettled messages back on the same connection. A name's receiver its
+receiver detached hands its unsettled messages back on the same connection. An inbox asked again
+while its link is up, once it was let go, is refused as the first one is. Not held, refused or given
+up, it ends that link, whose loss is told behind its refusal (section 15.24). A name's receiver its
 broker ends is attached again once, on a session of its own, within `connectTimeout`, and never
 during its participant's stop; that refused, not answered within it, or the name lost again on the
 same link, is its link lost. While its receiver is attached again, the name is held: a subscription

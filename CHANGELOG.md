@@ -427,6 +427,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it.
 - On the C# side, a publication over AMQP 1.0 keeps the outcome its broker gave when the connection ends right
   behind it. Under load it sometimes failed as lost, and a connect to a name nobody serves with it.
+- On the TypeScript side, an AMQP inbox let go and asked again while its link is up fails with
+  `BrokerDeniedError` when its broker ends its session. It failed as if the link had been lost.
 - On the C# side, an inbox its broker's management refuses fails its start at once. The start waited for that
   management's session to end, and failed by its timeout, naming no refusal, where the broker never ended it.
 - On the C# side, an AMQP link its broker closes fails its calls and its start in the words of that CLOSE. They

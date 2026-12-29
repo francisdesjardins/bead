@@ -254,6 +254,8 @@ interface IIncarnation {
   inbox: IReceiving | undefined;
   /** The session its inbox's receiver is held on. */
   inboxSession: Session | undefined;
+  /** Its inbox asked and not held yet: that session's end then its broker's refusal of it (spec 15.33). */
+  isInboxAsked: boolean;
   /** Open, its OPEN read and its sessions begun, and not ended: what is asked of it goes. */
   isLinked: boolean;
   isRetired: boolean;
@@ -1417,6 +1419,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         }
 
         incarnation.inbox = receiving;
+        incarnation.isInboxAsked = true;
         // * refused by that session's end while its management is asked (spec 15.33), its receiver's own
         // end telling it from then on
         session.once('session_close', (context: EventContext) => {
@@ -1458,6 +1461,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
           })
           .then(() => {
             // * up once its inbox's receiver attached, not before
+            incarnation.isInboxAsked = false;
             incarnation.isUp = !incarnation.isRetired;
             resolve();
           }, failed);
@@ -1815,6 +1819,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       failures: new Set(),
       inbox: undefined,
       inboxSession: undefined,
+      isInboxAsked: false,
       isLinked: false,
       isRetired: false,
       isUp: false,
@@ -1898,7 +1903,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
           inboxSession.on('session_close', (context: EventContext) => {
             // ! before its receiver is held, its broker's refusal of its inbox, told by what asks it,
             // which retires the link behind it (spec 15.21, 15.34)
-            if (!held.isUp && held.inbox !== undefined) {
+            if (held.isInboxAsked) {
               return;
             }
 

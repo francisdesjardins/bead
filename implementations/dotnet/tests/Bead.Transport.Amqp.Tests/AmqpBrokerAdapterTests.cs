@@ -1424,6 +1424,61 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Refuses_its_inbox_as_its_managements_session_ends_behind_the_declarations_answer_and_fails_it_by_its_stop_once_that_was_asked_spec_15_33(bool isStopped)
+    {
+        await using var script = AmqpScript.Start();
+
+        script.Holding = (frame) =>
+        {
+            return frame.Performative is AmqpTransfer;
+        };
+
+        var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri });
+        await using var adapterEnd = AdapterEnd.Of(adapter);
+        var link = await Started((adapter, script));
+
+        // * no outcome to it, so that a stop drains it as that session ends
+        var publishing = adapter.Publish(new BrokerPublication { Payload = new byte[] { 1 }, Topic = Name });
+        var subscribing = adapter.Subscribe(Inbox);
+        var (_, asked) = await link.NextRequest(0);
+        var stopping = Task.CompletedTask;
+
+        if (isStopped)
+        {
+            stopping = adapter.Stop();
+        }
+        else
+        {
+            await link.Answer(asked, ("201", new Map()));
+        }
+
+        await link.End(asked.Channel, new Error(new Symbol("amqp:unauthorized-access")));
+
+        var failure = await FailureOf(() =>
+        {
+            return subscribing;
+        });
+
+        if (isStopped)
+        {
+            Assert.IsNotType<BrokerDeniedException>(failure);
+            Assert.Contains("stopped", failure.Message, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.IsType<BrokerDeniedException>(failure);
+        }
+
+        await FailureOf(() =>
+        {
+            return publishing;
+        });
+        await stopping.WaitAsync(Patience, Cancelled);
+    }
+
     [Fact]
     public async Task Settles_a_start_whose_name_its_broker_granted_then_ended_its_connection_right_behind_that_end_refusing_nothing_spec_15_21_15_24()
     {

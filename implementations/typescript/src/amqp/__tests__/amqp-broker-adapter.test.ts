@@ -1149,6 +1149,102 @@ test.describe('createAmqpBrokerAdapter', () => {
     }
   });
 
+  test("tells its link lost behind its broker's refusal of an inbox asked again while it is up (spec 15.24, 15.33)", async () => {
+    const error = { condition: 'amqp:unauthorized-access' };
+    const { answer } = script.policy;
+
+    for (const way of ['400', '400, CLOSE', 'END', 'END, CLOSE', 'DETACH', 'ATTACH'] as const) {
+      const adapter = adapterOf(script);
+      const { downs } = heardOf(adapter);
+
+      script.policy.answer = answer;
+      script.policy.attach = () => {
+        return 'take';
+      };
+
+      const link = await inboxUp({ adapter, script });
+
+      await adapter.unsubscribe(INBOX);
+      script.policy.answer = (request) => {
+        return request.method !== 'PUT' || way === 'ATTACH' ? answer(request) : 'hold';
+      };
+      script.policy.attach = ({ address }) => {
+        return way === 'ATTACH' && address === INBOX_QUEUE ? { endSession: error } : 'take';
+      };
+
+      const refused = settledOf(adapter.subscribe(INBOX));
+
+      if (way !== 'ATTACH') {
+        await link.until(() => {
+          return link.requests.at(-1)?.method === 'PUT';
+        });
+
+        const { link: receiver, session } = link.attaches.at(-1) as IScriptedAttach;
+
+        if (way.startsWith('400')) {
+          link.requests.at(-1)?.answer(400);
+        } else if (way === 'DETACH') {
+          receiver.close(error);
+        } else {
+          session.close(error);
+        }
+
+        if (way.endsWith('CLOSE')) {
+          link.connection.close();
+        }
+      }
+
+      expect(await refused, way).toBeInstanceOf(BrokerDeniedError);
+      expect([adapter.isLinked, downs], way).toEqual([false, [{ isTakenOver: false }]]);
+      await adapter.stop();
+    }
+  });
+
+  test("holds its inbox though its management's session ends behind the declaration's answer, and refuses it by that end though its stop was asked (spec 15.33)", async () => {
+    const error = { condition: 'amqp:unauthorized-access' };
+    const { answer } = script.policy;
+
+    script.policy.answer = (request) => {
+      return request.method === 'PUT' ? 'hold' : answer(request);
+    };
+    script.policy.settle = () => {
+      return 'hold';
+    };
+
+    for (const isStopped of [false, true]) {
+      const adapter = adapterOf(script);
+      const link = await linkUp({ adapter, script });
+      // * no outcome to it, so that a stop drains it as that session ends
+      const publishing = settledOf(adapter.publish({ payload: Uint8Array.of(1), topic: NAME }));
+      const subscribing = settledOf(adapter.subscribe(INBOX));
+
+      await link.until(() => {
+        return link.requests.length === 1;
+      });
+
+      const { session } = link.attaches.at(-1) as IScriptedAttach;
+
+      if (isStopped) {
+        void adapter.stop();
+      } else {
+        link.requests[0]?.answer(201);
+      }
+
+      session.close(error);
+
+      if (isStopped) {
+        expect(await subscribing).toBeInstanceOf(BrokerDeniedError);
+      } else {
+        expect(await subscribing).toBeUndefined();
+        expect(adapter.isLinked).toBe(true);
+        link.connection.close();
+      }
+
+      await publishing;
+      await adapter.stop();
+    }
+  });
+
   test('settles a start whose name its broker granted, then ended, its connection right behind, that end refusing nothing (spec 15.21, 15.24)', async () => {
     const participant = createBrokerParticipant({
       adapter: adapterOf(script),
