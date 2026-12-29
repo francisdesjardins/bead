@@ -560,7 +560,8 @@ _Conformance:_ none. _Matrix:_ the row "A resolver's types".
   registered whole. gRPC on Node does it by
   [`server.addService`](https://grpc.io/docs/languages/node/basics/), and Connect by
   [`router.service`](https://connectrpc.com/docs/node/implementing-services), which takes a class's
-  instance as well as an object.
+  instance as well as an object. A server takes the service's offer whole or refuses it whole, as
+  the Decision says.
 
 _Conformance:_ none. _Matrix:_ none.
 
