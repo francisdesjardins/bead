@@ -3965,7 +3965,8 @@ writes one as its encoding says. A relay reads none (section 14.2).
    refuses it for, and its resolver never sees it (section 9.5); a payload that reads is judged by
    its procedure's rules, as section 18 says;
 2. a result's payload fails its call at the requester with `PAYLOAD_UNDECODABLE`;
-3. a notification's payload is reported as `PAYLOAD_UNDECODABLE`, and no callback hears it;
+3. a notification's payload is reported as `PAYLOAD_UNDECODABLE`, and no callback it was read for
+   hears it;
 4. a request's value fails its call before anything goes out, and no call is made;
 5. an answer's value fails as a resolver that fails: the request is answered with
    `PROCEDURE_FAILED`, and the failure reported (section 9.5);

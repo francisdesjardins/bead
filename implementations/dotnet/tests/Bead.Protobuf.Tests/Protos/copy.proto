@@ -1,0 +1,20 @@
+// Toned of codec.proto once more, of the same full name: what a second client holds of it, generated
+// from a later version of its .proto, with the field `note` more, for NotificationCopiesTests.
+syntax = "proto2";
+
+package bead.test;
+
+option csharp_namespace = "Bead.Protobuf.Tests.Copy";
+
+enum Tone {
+  TONE_LOW = 0;
+  TONE_HIGH = 1;
+}
+
+message Toned {
+  oneof pick {
+    Tone tone = 1;
+    string word = 2;
+  }
+  optional string note = 3;
+}

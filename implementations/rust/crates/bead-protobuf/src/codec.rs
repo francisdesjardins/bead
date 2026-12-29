@@ -213,6 +213,10 @@ where
     fn encoding(&self) -> &'static str {
         ENCODING
     }
+
+    fn message(&self) -> Option<&str> {
+        Some(&self.schema.root().full_name)
+    }
 }
 
 // ── Dynamic ───────────────────────────────────────────────────────────────────
@@ -288,5 +292,14 @@ impl PayloadCodec for DynamicCodec {
 
     fn encoding(&self) -> &'static str {
         ENCODING
+    }
+
+    fn message(&self) -> Option<&str> {
+        Some(&self.schema.root().full_name)
+    }
+
+    fn is_same_schema(&self, other: &Self) -> bool {
+        Arc::ptr_eq(self.schema.pool(), other.schema.pool())
+            && self.schema.message() == other.schema.message()
     }
 }

@@ -46,6 +46,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its timeouts, as on the two other sides, and the wiring beadc generates hands them on. A facade's
   `sessions` takes those defaults or the function that builds the sessions. `createServer` refuses the
   two together.
+- On the C# and Rust sides, two client sides generated from one `.proto`, at one revision, can share a
+  client where both have a notification. The second was refused as it was built, as `2/1 is already a
+  notification of other payloads`. A protobuf message is told by its full name, as on the TypeScript side.
+  The two share one subscription, and each callback hears a message of its own side's type. The first to
+  register asks for both, and what the other gives goes nowhere: two sides that ask for different things
+  take a client each. A side of another revision is still refused.
 
 ### Changed
 
@@ -248,6 +254,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   server and a client side of its own, and do the same for a name you keep at two addresses. Two
   service servers are two offers: the first stands when the second is refused. Each takes only the
   hooks its own procedures name.
+- The specification says that a notification whose payload does not read is kept from the callbacks it was
+  read for, and that a notification heard has one `debug` step (spec 17.2, debugging 4.2). The behaviour of
+  a side that reads each notification once does not change.
 
 ### Fixed
 
@@ -338,6 +347,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The DevTools panel writes the control characters of a peer's text as escapes: a failure's detail, a
   violation's message, a procedure's name, a close reason or a connection's handle. They could break a
   line, or change the order its words show in.
+- On the C# side, a notification asked for again at another window and with other payloads is refused for
+  its window, as on the two other sides.
+- On the C# side, where one callback is registered twice, `Unregister` takes away the registration it was
+  called on, as on the two other sides. It took the earliest, and the order of the callbacks changed.
+- On the C# side, `GetNotification` given a window below 1 names `dependencies` in its `ArgumentException`.
+  It named `made`, which is no parameter of the method.
+- On the Rust side, a notification asked for again by a `DynamicCodec` of another message is refused. It
+  was given, and the first message's codec read what it heard.
+- On the Rust side, two threads that ask for a notification at once, for the first time, are given the
+  same one. Each could be given its own, and the second to register was refused.
+- On the Rust side, a notification's callback that takes another registration away as it is dropped no
+  longer blocks its thread for good, when it is unregistered or its connection closes.
+- On the Rust side, two `DynamicCodec` of one message over two descriptor pools are given a notification
+  each writes and reads by its own pool. The second was given the first's codec, which refused its request
+  or read its messages without the fields its version added.
+- On the Rust side, a client you drop frees the notifications it asked for, with their codecs. They stayed in
+  memory until the process ended. A callback you registered goes once you dispose of the client.
 
 ## [0.21.0] - 2026-12-27
 
