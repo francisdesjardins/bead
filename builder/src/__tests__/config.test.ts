@@ -531,6 +531,31 @@ test('refuses http and httpRuntime naming their successor, and a server, client 
   }
 });
 
+test('a C# transport key that names a member of object is NAME_TARGET', () => {
+  const details = { folder: '/work', path: path.posix };
+  const output =
+    'version: 1\nsource: { proto: [proto] }\noutputs:\n  - language: csharp\n    out: gen\n';
+
+  for (const [side, wiring] of [
+    ['server', ''],
+    ['client', '    wiring: {}\n'],
+  ]) {
+    expect(() => {
+      return parseConfig(
+        `${output}    ${side}: { transports: { getType: { kind: mqtt } } }\n${wiring}`,
+        details
+      );
+    }).toThrow(`${side}.transports.getType: GetType is a member of object in C#`);
+  }
+
+  expect(() => {
+    return parseConfig(
+      `${output}    client: { transports: { getType: { kind: mqtt } } }\n`,
+      details
+    );
+  }).not.toThrow();
+});
+
 test("reads init's choices, a contract's version, a source's contract, each transport's kind, a client's transports and wiring", () => {
   const folder = '/work';
   const posix = path.posix;
