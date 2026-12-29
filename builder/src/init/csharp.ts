@@ -97,6 +97,11 @@ const lowerFirst = (name: string): string => {
   return csharpIdentifierOf(`${name.slice(0, 1).toLowerCase()}${name.slice(1)}`);
 };
 
+// A member of a C# class cannot take the class's name.
+const factoryOf = (name: string): string => {
+  return name === 'Of' ? 'Of_' : 'Of';
+};
+
 // what a service sends, or its client, as a function names it beside its `dependencies`
 const givenOf = (service: IPlannedService): string => {
   const name = lowerFirst(service.name);
@@ -363,18 +368,20 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
         const procedures = proceduresOf(service);
 
         for (const procedure of procedures) {
+          const member = upperFirst(procedure.procedureName);
+
           files.set(
-            `${name}/${service.name}/${upperFirst(procedure.procedureName)}.cs`,
+            `${name}/${service.name}/${member}.cs`,
             [
               `// The resolver of ${service.name}'s ${commands ? 'command ' : ''}${procedure.procedureName}.`,
               ...usings,
               `namespace ${root}.${name}.${service.name};`,
               '',
               `/// <summary>The resolver of ${commands ? 'the command ' : ''}<c>${procedure.procedureName}</c>.</summary>`,
-              `internal static class ${upperFirst(procedure.procedureName)}`,
+              `internal static class ${member}`,
               '{',
               `    /// <summary>The resolver, over the application's dependencies and ${commands ? `${service.name}'s client class` : `what ${service.name} sends`}.</summary>`,
-              `    public static ${callbackOf(service, procedure)} Of(${dependencies} dependencies, ${typeOf(service, given)} ${givenOf(service)})`,
+              `    public static ${callbackOf(service, procedure)} ${factoryOf(member)}(${dependencies} dependencies, ${typeOf(service, given)} ${givenOf(service)})`,
               '    {',
               '        _ = dependencies;',
               `        _ = ${givenOf(service)};`,
@@ -409,7 +416,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             ...procedures.map((procedure) => {
               const member = upperFirst(procedure.procedureName);
 
-              return `            ${member} = ${service.name}.${member}.Of(dependencies, ${givenOf(service)}),`;
+              return `            ${member} = ${service.name}.${member}.${factoryOf(member)}(dependencies, ${givenOf(service)}),`;
             }),
             '        };',
             '    }',

@@ -803,6 +803,7 @@ const TAKEN = [
   'HelloDefiners',
   'HelloResolversOf',
   'HelloCommandsOf',
+  'Of',
 ];
 
 // a service `Hello` whose procedures are named by TAKEN beside Echo, each of them a command or none
@@ -891,6 +892,10 @@ test('keeps a C# index out of the namespace its procedures are written in', asyn
   ] as const) {
     expect(files.get(index)).toContain(`\nnamespace ${namespace};\n`);
     expect(files.get(procedure)).toContain(`\nnamespace ${namespace}.Hello;\n`);
+    expect(files.get(`${procedure.slice(0, procedure.lastIndexOf('/'))}/Of.cs`)).toContain(
+      '> Of_('
+    );
+    expect(files.get(index)).toContain('Of = Hello.Of.Of_(dependencies, @hello),');
   }
 });
 

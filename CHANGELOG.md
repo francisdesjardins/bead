@@ -251,6 +251,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- C# `beadc init` resolvers and command resolvers use `Of_` for an rpc named `Of` in the procedure layout, so the scaffold compiles.
+
 - Under `clean: true`, `beadc generate` takes out a leftover TypeScript message file whose `.proto`
   opens with a comment, such as a licence. It left the file and said nothing.
 - Under `clean: true`, on a system that folds case, `beadc generate` keeps a file it has just written when
