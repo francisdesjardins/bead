@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-29
+
 ### Added
 
 - `client: { transports: {} }`, beside a wired `server` in `beadc.yaml`, writes the client and its messages and
@@ -5638,7 +5640,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.21.0...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.22.0...develop
+[0.22.0]: https://github.com/francisdesjardins/bead/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/francisdesjardins/bead/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/francisdesjardins/bead/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/francisdesjardins/bead/compare/v0.18.3...v0.19.0
