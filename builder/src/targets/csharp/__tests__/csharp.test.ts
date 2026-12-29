@@ -382,7 +382,7 @@ test('writes keyword and collision services with wiring as their compiled golden
 });
 
 test('writes services and keys that spell a name of its own with wiring as their compiled goldens', () => {
-  const input = meetingWiredOf(['Audit', 'GetType', 'MainAudit'], {
+  const input = meetingWiredOf(['Audit', 'GetType', 'MainAudit', 'TData'], {
     server: {
       transports: [
         { key: 'getType', kind: 'websocket' },
@@ -418,6 +418,9 @@ test('writes services and keys that spell a name of its own with wiring as their
       today(readFileSync(join(folder, file.name), 'utf8'), input.blueprint.specVersion)
     );
   }
+
+  // * the service TData, a member of a class whose type parameter would take its name
+  expect(contentOf(written, 'BeadWiring.cs')).toContain('class BeadWiringServices<TData_>');
 
   // * the service MainAudit's local, and Audit's over the client `main`
   expect(contentOf(written, 'BeadWiring.cs')).toContain('MainAudit = @mainAuditService,');

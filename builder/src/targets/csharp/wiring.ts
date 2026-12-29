@@ -84,7 +84,11 @@ const DISPATCH = 'global::System.Runtime.ExceptionServices.ExceptionDispatchInfo
 const SHAPE = (options: string): string => {
   return `global::System.Func<${options}, ${options}>`;
 };
-const DATA = '/// <typeparam name="TData">What a session of its server keeps.</typeparam>';
+// what a session keeps, as a type parameter: its name, and its doc comment
+const DATA = 'TData';
+const DATA_DOC = (name: string): string => {
+  return `/// <typeparam name="${name}">What a session of its server keeps.</typeparam>`;
+};
 
 // ! the server member's doc comment, every side's same text (decision 0058): what its limits reach,
 // and what they leave to each part's own options
@@ -148,14 +152,14 @@ const wiredOf = (options: ICSharpWiringOptions): readonly IWired[] => {
 
 // a sealed class of `members`, each a property, after its summary
 const classOf = (
-  head: { readonly type: string; readonly summary: string; readonly data?: boolean },
+  head: { readonly type: string; readonly summary: string; readonly data?: string | undefined },
   members: readonly IMember[]
 ): string[] => {
   return [
     '',
     `/// <summary>${head.summary}</summary>`,
-    ...(head.data === true ? [DATA] : []),
-    `public sealed class ${head.type}${head.data === true ? '<TData>' : ''}`,
+    ...(head.data === undefined ? [] : [DATA_DOC(head.data)]),
+    `public sealed class ${head.type}${head.data === undefined ? '' : `<${head.data}>`}`,
     '{',
     ...members.flatMap((member, at) => {
       return [
@@ -186,7 +190,13 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     clientTransports: clients,
   } = model;
   const wired = wiredOf(options);
-  const data = serving ? '<TData>' : '';
+  const data = serving ? `<${DATA}>` : '';
+  // the parameter of the class whose members are the services: no member takes its name (CS0102)
+  const dataOfServices = wired.some(({ name }) => {
+    return name === DATA;
+  })
+    ? `${DATA}_`
+    : DATA;
   const names = wired
     .map(({ name }) => {
       return `<c>${name}</c>`;
@@ -205,7 +215,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       {
         type: typeOf('Options'),
         summary: `What the wiring of ${names} is given: what each service offers, and each transport's options (decision 0058).`,
-        data: serving,
+        data: serving ? DATA : undefined,
       },
       [
         ...(serving
@@ -239,11 +249,18 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       ]
     ),
     ...classOf(
-      { type: typeOf('Services'), summary: 'Each service the wiring holds.', data: serving },
+      {
+        type: typeOf('Services'),
+        summary: 'Each service the wiring holds.',
+        data: serving ? dataOfServices : undefined,
+      },
       wired.map(({ name }) => {
         return {
           summary: `The service <c>${name}</c>.`,
-          declaration: requiredOf(`${typeOf(`${name}Service`)}${data}`, name),
+          declaration: requiredOf(
+            `${typeOf(`${name}Service`)}${serving ? `<${dataOfServices}>` : ''}`,
+            name
+          ),
         };
       })
     )
@@ -255,7 +272,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         {
           type: typeOf(`${name}Service`),
           summary: `What the wiring takes of <c>${name}</c>, by its sides.`,
-          data: serving,
+          data: serving ? DATA : undefined,
         },
         [
           ...(server !== undefined
@@ -1077,7 +1094,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
   lines.push(
     '',
     `/// <summary>The wiring of ${names}: its server and each service offered on it, its gateway, and each client with its services; <see cref="Start"/> starts each server transport, the gateway, then connects each client, <see cref="Stop"/> the reverse.</summary>`,
-    ...(serving ? [DATA] : []),
+    ...(serving ? [DATA_DOC(DATA)] : []),
     `public sealed class ${wiringType} : global::System.IAsyncDisposable`,
     '{',
     `${INDENT}private readonly ${typeOf('Options')}${data} _options;`,

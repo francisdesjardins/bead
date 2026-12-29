@@ -7,7 +7,7 @@
 
 namespace Bead.MeetingNames.V1;
 
-/// <summary>What the wiring of <c>Audit</c>, <c>GetType</c>, <c>MainAudit</c> is given: what each service offers, and each transport's options (decision 0058).</summary>
+/// <summary>What the wiring of <c>Audit</c>, <c>GetType</c>, <c>MainAudit</c>, <c>TData</c> is given: what each service offers, and each transport's options (decision 0058).</summary>
 /// <typeparam name="TData">What a session of its server keeps.</typeparam>
 public sealed class BeadWiringOptions<TData>
 {
@@ -25,17 +25,20 @@ public sealed class BeadWiringOptions<TData>
 }
 
 /// <summary>Each service the wiring holds.</summary>
-/// <typeparam name="TData">What a session of its server keeps.</typeparam>
-public sealed class BeadWiringServices<TData>
+/// <typeparam name="TData_">What a session of its server keeps.</typeparam>
+public sealed class BeadWiringServices<TData_>
 {
     /// <summary>The service <c>Audit</c>.</summary>
-    public required BeadWiringAuditService<TData> Audit { get; init; }
+    public required BeadWiringAuditService<TData_> Audit { get; init; }
 
     /// <summary>The service <c>GetType</c>.</summary>
-    public new required BeadWiringGetTypeService<TData> GetType { get; init; }
+    public new required BeadWiringGetTypeService<TData_> GetType { get; init; }
 
     /// <summary>The service <c>MainAudit</c>.</summary>
-    public required BeadWiringMainAuditService<TData> MainAudit { get; init; }
+    public required BeadWiringMainAuditService<TData_> MainAudit { get; init; }
+
+    /// <summary>The service <c>TData</c>.</summary>
+    public required BeadWiringTDataService<TData_> TData { get; init; }
 }
 
 /// <summary>What the wiring takes of <c>Audit</c>, by its sides.</summary>
@@ -102,6 +105,27 @@ public sealed class BeadWiringMainAuditOffer
 
     /// <summary>Its resolvers, made over what it sends.</summary>
     public required global::System.Func<global::Bead.MeetingNames.V1.MainAuditOutbound, global::Bead.MeetingNames.V1.MainAuditResolvers> Resolvers { get; init; }
+}
+
+/// <summary>What the wiring takes of <c>TData</c>, by its sides.</summary>
+/// <typeparam name="TData">What a session of its server keeps.</typeparam>
+public sealed class BeadWiringTDataService<TData>
+{
+    /// <summary>What it offers, asked once the server is made: its dependencies are made there, of its sessions where a resolver signs a caller in.</summary>
+    public required global::System.Func<global::Bead.IBeadServer<TData>, BeadWiringTDataOffer> Server { get; init; }
+
+    /// <summary>Its client class's options: the windows of its notifications.</summary>
+    public global::Bead.ServiceClientOptions<global::Bead.MeetingNames.V1.TDataProcedures>? Client { get; init; }
+}
+
+/// <summary>What <c>TData</c> offers on the server: its options and its resolvers.</summary>
+public sealed class BeadWiringTDataOffer
+{
+    /// <summary>Its server class's options, its hooks among them.</summary>
+    public required global::Bead.ServiceServerOptions<global::Bead.MeetingNames.V1.TDataProcedures> Options { get; init; }
+
+    /// <summary>Its resolvers, made over what it sends.</summary>
+    public required global::System.Func<global::Bead.MeetingNames.V1.TDataOutbound, global::Bead.MeetingNames.V1.TDataResolvers> Resolvers { get; init; }
 }
 
 /// <summary>Each transport the wiring makes, each broker kind's links, and the gateway.</summary>
@@ -277,6 +301,9 @@ public sealed class BeadWiringServers
 
     /// <summary>The server side of <c>MainAudit</c>.</summary>
     public required global::Bead.MeetingNames.V1.MainAuditServer MainAudit { get; init; }
+
+    /// <summary>The server side of <c>TData</c>.</summary>
+    public required global::Bead.MeetingNames.V1.TDataServer TData { get; init; }
 }
 
 /// <summary>Each broker kind's participants, a side each: their reports, their gauges.</summary>
@@ -326,6 +353,9 @@ public sealed class BeadWiringMainServices
 
     /// <summary>The client side of <c>MainAudit</c>, over it.</summary>
     public required global::Bead.MeetingNames.V1.MainAuditClient MainAudit { get; init; }
+
+    /// <summary>The client side of <c>TData</c>, over it.</summary>
+    public required global::Bead.MeetingNames.V1.TDataClient TData { get; init; }
 }
 
 /// <summary>The client <c>getHashCode</c>, and each service over it.</summary>
@@ -342,6 +372,9 @@ public sealed class BeadWiringGetHashCodeServices
 
     /// <summary>The client side of <c>MainAudit</c>, over it.</summary>
     public required global::Bead.MeetingNames.V1.MainAuditClient MainAudit { get; init; }
+
+    /// <summary>The client side of <c>TData</c>, over it.</summary>
+    public required global::Bead.MeetingNames.V1.TDataClient TData { get; init; }
 }
 
 /// <summary>The client <c>memberwiseClone</c>, and each service over it.</summary>
@@ -358,6 +391,9 @@ public sealed class BeadWiringMemberwiseCloneServices
 
     /// <summary>The client side of <c>MainAudit</c>, over it.</summary>
     public required global::Bead.MeetingNames.V1.MainAuditClient MainAudit { get; init; }
+
+    /// <summary>The client side of <c>TData</c>, over it.</summary>
+    public required global::Bead.MeetingNames.V1.TDataClient TData { get; init; }
 }
 
 /// <summary>The client <c>referenceEquals</c>, and each service over it.</summary>
@@ -374,9 +410,12 @@ public sealed class BeadWiringReferenceEqualsServices
 
     /// <summary>The client side of <c>MainAudit</c>, over it.</summary>
     public required global::Bead.MeetingNames.V1.MainAuditClient MainAudit { get; init; }
+
+    /// <summary>The client side of <c>TData</c>, over it.</summary>
+    public required global::Bead.MeetingNames.V1.TDataClient TData { get; init; }
 }
 
-/// <summary>The wiring of <c>Audit</c>, <c>GetType</c>, <c>MainAudit</c>: its server and each service offered on it, its gateway, and each client with its services; <see cref="Start"/> starts each server transport, the gateway, then connects each client, <see cref="Stop"/> the reverse.</summary>
+/// <summary>The wiring of <c>Audit</c>, <c>GetType</c>, <c>MainAudit</c>, <c>TData</c>: its server and each service offered on it, its gateway, and each client with its services; <see cref="Start"/> starts each server transport, the gateway, then connects each client, <see cref="Stop"/> the reverse.</summary>
 /// <typeparam name="TData">What a session of its server keeps.</typeparam>
 public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
 {
@@ -433,11 +472,19 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
         @mainAuditService.On(@mainAuditServiceResolvers);
         @mainAuditService.Offer(Server);
 
+        var @tDataServiceOffer = options.Services.TData.Server(Server);
+        var @tDataService = new global::Bead.MeetingNames.V1.TDataServer(@tDataServiceOffer.Options);
+        var @tDataServiceResolvers = @tDataServiceOffer.Resolvers(@tDataService.Outbound);
+
+        @tDataService.On(@tDataServiceResolvers);
+        @tDataService.Offer(Server);
+
         Services = new BeadWiringServers
         {
             Audit = @auditService,
             GetType = @getTypeService,
             MainAudit = @mainAuditService,
+            TData = @tDataService,
         };
 
         var mqttClientParticipant = new global::Bead.BrokerParticipant(new global::Bead.Transport.Mqtt.MqttBrokerAdapter(options.Transports.Brokers.Mqtt.Client.Adapter), options.Transports.Brokers.Mqtt.Client.Participant);
@@ -454,6 +501,7 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
         mainAuditService_.On(mainAuditServiceCommands);
         var mainGetTypeService = new global::Bead.MeetingNames.V1.GetTypeClient(mainClient, options.Services.GetType.Client);
         var mainMainAuditService = new global::Bead.MeetingNames.V1.MainAuditClient(mainClient, options.Services.MainAudit.Client);
+        var mainTDataService = new global::Bead.MeetingNames.V1.TDataClient(mainClient, options.Services.TData.Client);
 
         var getHashCodeClient = new global::Bead.Transport.Http.BeadHttpClient(options.Transports.Client.GetHashCode.Client);
         var getHashCodeAuditService = new global::Bead.MeetingNames.V1.AuditClient(getHashCodeClient, options.Services.Audit.Client);
@@ -462,6 +510,7 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
         getHashCodeAuditService.On(getHashCodeAuditServiceCommands);
         var getHashCodeGetTypeService = new global::Bead.MeetingNames.V1.GetTypeClient(getHashCodeClient, options.Services.GetType.Client);
         var getHashCodeMainAuditService = new global::Bead.MeetingNames.V1.MainAuditClient(getHashCodeClient, options.Services.MainAudit.Client);
+        var getHashCodeTDataService = new global::Bead.MeetingNames.V1.TDataClient(getHashCodeClient, options.Services.TData.Client);
 
         var memberwiseCloneClient = new global::Bead.Client<global::Bead.BrokerTransportClient>(mqttClientParticipant.Client(options.Transports.Client.MemberwiseClone.Transport), options.Transports.Client.MemberwiseClone.Client);
         var memberwiseCloneAuditService = new global::Bead.MeetingNames.V1.AuditClient(memberwiseCloneClient, options.Services.Audit.Client);
@@ -470,6 +519,7 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
         memberwiseCloneAuditService.On(memberwiseCloneAuditServiceCommands);
         var memberwiseCloneGetTypeService = new global::Bead.MeetingNames.V1.GetTypeClient(memberwiseCloneClient, options.Services.GetType.Client);
         var memberwiseCloneMainAuditService = new global::Bead.MeetingNames.V1.MainAuditClient(memberwiseCloneClient, options.Services.MainAudit.Client);
+        var memberwiseCloneTDataService = new global::Bead.MeetingNames.V1.TDataClient(memberwiseCloneClient, options.Services.TData.Client);
 
         var referenceEqualsClient = new global::Bead.Client<global::Bead.BrokerTransportClient>(mqttClientParticipant.Client(options.Transports.Client.ReferenceEquals.Transport), options.Transports.Client.ReferenceEquals.Client);
         var referenceEqualsAuditService = new global::Bead.MeetingNames.V1.AuditClient(referenceEqualsClient, options.Services.Audit.Client);
@@ -478,6 +528,7 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
         referenceEqualsAuditService.On(referenceEqualsAuditServiceCommands);
         var referenceEqualsGetTypeService = new global::Bead.MeetingNames.V1.GetTypeClient(referenceEqualsClient, options.Services.GetType.Client);
         var referenceEqualsMainAuditService = new global::Bead.MeetingNames.V1.MainAuditClient(referenceEqualsClient, options.Services.MainAudit.Client);
+        var referenceEqualsTDataService = new global::Bead.MeetingNames.V1.TDataClient(referenceEqualsClient, options.Services.TData.Client);
 
         Clients = new BeadWiringClients
         {
@@ -487,6 +538,7 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
                 Audit = mainAuditService_,
                 GetType = mainGetTypeService,
                 MainAudit = mainMainAuditService,
+                TData = mainTDataService,
             },
             GetHashCode = new BeadWiringGetHashCodeServices
             {
@@ -494,6 +546,7 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
                 Audit = getHashCodeAuditService,
                 GetType = getHashCodeGetTypeService,
                 MainAudit = getHashCodeMainAuditService,
+                TData = getHashCodeTDataService,
             },
             MemberwiseClone = new BeadWiringMemberwiseCloneServices
             {
@@ -501,6 +554,7 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
                 Audit = memberwiseCloneAuditService,
                 GetType = memberwiseCloneGetTypeService,
                 MainAudit = memberwiseCloneMainAuditService,
+                TData = memberwiseCloneTDataService,
             },
             ReferenceEquals = new BeadWiringReferenceEqualsServices
             {
@@ -508,6 +562,7 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
                 Audit = referenceEqualsAuditService,
                 GetType = referenceEqualsGetTypeService,
                 MainAudit = referenceEqualsMainAuditService,
+                TData = referenceEqualsTDataService,
             },
         };
 
