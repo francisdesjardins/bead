@@ -52,7 +52,7 @@ import { diagnosticOf, type IDiagnostic, InputError, type IPlace } from './diagn
 import { messageFilesOf } from './file-descriptors.ts';
 import { selectedMessagesOf } from './message-selection.ts';
 import { generateMessages } from './messages.ts';
-import type { IBlueprint } from './model/blueprint.ts';
+import type { IBlueprint, IServiceEntry } from './model/blueprint.ts';
 import { formOf } from './model/form.ts';
 import {
   cutOf,
@@ -61,7 +61,7 @@ import {
   namesProcedures,
   selectionFindingsOf,
 } from './model/selection.ts';
-import { bindsMessages } from './model/service.ts';
+import { bindsMessages, serviceModelOf } from './model/service.ts';
 import {
   DEFAULT_PREFIX,
   DOCUMENT_PATH,
@@ -80,7 +80,7 @@ import {
 import { BEADC_FILES, pathOnDisk } from './roots.ts';
 import { csharpTarget, namespaceOfFile } from './targets/csharp/csharp.ts';
 import { BUFFA_HEADER, generateRustMessages, MESSAGES_FOLDER } from './targets/rust/messages.ts';
-import { rustTarget } from './targets/rust/rust.ts';
+import { packageOf as rustPackageOf, rustTarget } from './targets/rust/rust.ts';
 import {
   type IGeneratedFile,
   type IHttpInput,
@@ -90,7 +90,10 @@ import {
   type SourceNames,
 } from './targets/target.ts';
 import { DEFAULT_HTTP_RUNTIME } from './targets/typescript/options.ts';
-import { typescriptTarget } from './targets/typescript/typescript.ts';
+import {
+  fileNameOf as typescriptServiceFileOf,
+  typescriptTarget,
+} from './targets/typescript/typescript.ts';
 
 // constants
 
@@ -740,13 +743,101 @@ const routeFindingsOf = (
   return diagnostics;
 };
 
+// the service declarations that take one name only when this output writes both
+const serviceTypeFindingsOf = (
+  output: Output,
+  details: { readonly key: string; readonly cut: ICut; readonly set: IChecked['set'] }
+): IDiagnostic[] => {
+  const { cut, set } = details;
+  const language = { typescript: 'TypeScript', csharp: 'C#', rust: 'Rust' }[output.language];
+  const files =
+    output.language === 'csharp' && set !== undefined
+      ? fromBinary(FileDescriptorSetSchema, set).file
+      : [];
+  const namespaces = new Map(
+    files.map((file) => {
+      return [file.name, namespaceOfFile(file)] as const;
+    })
+  );
+  const packages = new Map(
+    (cut.blueprint.proto?.files ?? []).map(({ path, package: name }) => {
+      return [path, name] as const;
+    })
+  );
+  const scopeOf = (service: IServiceEntry): string => {
+    switch (output.language) {
+      case 'typescript':
+        return typescriptServiceFileOf(service);
+      case 'rust':
+        return rustPackageOf(service, packages);
+      case 'csharp':
+        return namespaces.get(service.proto?.file ?? '') ?? output.namespace ?? '';
+    }
+  };
+  const services = new Map(
+    cut.blueprint.services.map((service) => {
+      return [service.serviceName, serviceModelOf(service, cut)] as const;
+    })
+  );
+  const nameOf = (service: IServiceEntry): string => {
+    return service.proto?.fullName.split('.').at(-1) ?? service.serviceName;
+  };
+  const collisionOf = (
+    type: string,
+    sides: { readonly first: IServiceEntry; readonly second: IServiceEntry }
+  ): IDiagnostic => {
+    return diagnosticOf('NAME_TARGET', {
+      message: `${details.key}: ${language} declares ${type} for ${nameOf(sides.first)} and ${nameOf(sides.second)} in the same scope: rename one of the services`,
+      place: { file: CONFIG_FILE },
+    });
+  };
+  const findings: IDiagnostic[] = [];
+
+  for (const { service, client } of services.values()) {
+    const other = services.get(`${service.serviceName}Command`);
+
+    if (
+      client !== undefined &&
+      client.commands.length > 0 &&
+      other?.server !== undefined &&
+      (output.language === 'typescript' || other.server.answered.length > 0) &&
+      scopeOf(service) === scopeOf(other.service)
+    ) {
+      findings.push(
+        collisionOf(`${service.serviceName}CommandResolvers`, {
+          first: service,
+          second: other.service,
+        })
+      );
+    }
+  }
+
+  const gateway = cut.gateway;
+  const lead = output.language === 'csharp' && gateway !== undefined ? leadOf(cut) : undefined;
+  if (lead !== undefined && gateway !== undefined) {
+    const namespace = scopeOf(lead);
+
+    for (const service of gateway.services) {
+      const other = services.get(`${service.serviceName}Http`);
+
+      if (other?.client !== undefined && scopeOf(other.service) === namespace) {
+        findings.push(
+          collisionOf(`${service.serviceName}HttpClient`, { first: service, second: other.service })
+        );
+      }
+    }
+  }
+
+  return findings;
+};
+
 // the messages and enums a C# output holds under the name of a type it declares in the namespace of
 // its own files, HttpRoutes for its gateway and ServedProcedures for its server's transports
 // (NAME_TARGET). ! One it holds alone: a contract whose outputs declare neither, or that writes the
 // message in no file of theirs, keeps the name
 const declaredTypeFindingsOf = (
   output: Output,
-  details: { readonly key: string; readonly checked: IChecked }
+  details: { readonly key: string; readonly checked: IChecked; readonly cut: ICut }
 ): IDiagnostic[] => {
   const { blueprint, set } = details.checked;
 
@@ -754,7 +845,7 @@ const declaredTypeFindingsOf = (
     return [];
   }
 
-  const cut = cutOf(blueprint, output);
+  const { cut } = details;
   const declared = new Map<string, string>([
     ...(cut.gateway === undefined ? [] : [['HttpRoutes', "its gateway's route table"] as const]),
     ...(cut.transports === undefined
@@ -808,8 +899,8 @@ const declaredTypeFindingsOf = (
  * gateway serves, HTTP_ROUTE_OVERLAP's
  * and HTTP_ROUTE_RESERVED's, held over the whole blueprint, as `openapi.out`'s document serves
  * every route (decision 0037); what each output's sides select, SELECTOR_UNMATCHED,
- * SELECTION_EMPTY and GATEWAY_EMPTY (decision 0048); and, once they select something, each message a
- * C# output holds under the name of a type it declares, a NAME_TARGET.
+ * SELECTION_EMPTY and GATEWAY_EMPTY (decision 0048); and, once they select something, resolver and client type collisions, and each message a C# output holds under a generated name,
+ * a NAME_TARGET.
  */
 export const ungeneratedOf = (
   config: IConfig,
@@ -899,10 +990,13 @@ export const ungeneratedOf = (
     selections.length > 0
       ? []
       : (config.outputs ?? []).flatMap((output, at) => {
-          return declaredTypeFindingsOf(output, {
-            key: `outputs[${String(at)}]`,
-            checked: options.checked,
-          });
+          const key = `outputs[${String(at)}]`;
+          const cut = cutOf(blueprint, output);
+
+          return [
+            ...serviceTypeFindingsOf(output, { key, cut, set: options.checked.set }),
+            ...declaredTypeFindingsOf(output, { key, checked: options.checked, cut }),
+          ];
         });
 
   return [...features, ...http, ...wired, ...routes, ...selections, ...names];
