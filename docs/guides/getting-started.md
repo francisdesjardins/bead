@@ -39,7 +39,7 @@ station/                  your project
 ├── beadc.sh, beadc.ps1, beadc.yaml, buf.yaml
 ├── bead-release-0.21.0/  the release's tarball, packages and SHA256SUMS, checked
 ├── proto/station/v1/station.proto
-├── gen/station.blueprint.json
+├── generated/station.blueprint.json
 ├── dotnet/               the C# server; dotnet/generated/ is beadc's
 └── typescript/           the TypeScript client; typescript/generated/ is beadc's
 ```
@@ -321,7 +321,7 @@ contract:
   version: 0.1.0 # the contract's release, SemVer 2.0.0; its owner moves it at each release
 source:
   proto: [proto]
-blueprint: gen/station.blueprint.json
+blueprint: generated/station.blueprint.json
 outputs:
   # the C# side serves: the server class alone, no StationClient
   - language: csharp
@@ -344,7 +344,7 @@ Then check and generate. Both print nothing when all is well.
 ./beadc.sh generate --check   # in CI: fails when a generated file is not what the .proto gives
 ```
 
-`generate` writes the blueprint, `gen/station.blueprint.json`, and each output:
+`generate` writes the blueprint, `generated/station.blueprint.json`, and each output:
 
 | Output                              | Files                                                                                                                          |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
@@ -1148,7 +1148,7 @@ await using registration = await station.notifications.watchTelemetry(
 
 await done.promise;
 log(`watchTelemetry: last ${latest?.textContent ?? ''}`);
-document.body.dataset.done = 'true';
+document.body.dataset['done'] = 'true';
 ```
 
 `typescript/index.html`:

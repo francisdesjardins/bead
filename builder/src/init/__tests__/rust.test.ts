@@ -43,7 +43,7 @@ test('names in Cargo.toml every crate the generated code names, a well-known typ
   writeFileSync(join(folder, 'contract', 'proto', 'clock', 'v1', 'clock.proto'), CONTRACT);
   writeFileSync(
     join(folder, 'contract', 'beadc.yaml'),
-    `version: 1\ninit:\n  beadc: ${beadcVersion()}\n  name: clock\ncontract:\n  version: 1.0.0\nsource:\n  proto: [proto]\nblueprint: gen/clock.blueprint.json\n`
+    `version: 1\ninit:\n  beadc: ${beadcVersion()}\n  name: clock\ncontract:\n  version: 1.0.0\nsource:\n  proto: [proto]\nblueprint: generated/clock.blueprint.json\n`
   );
   await initProject('clock', {
     folder,

@@ -1,0 +1,26 @@
+# The office's service of docs/guides/cookbook-realtime.md, generated for the checks that compile the
+# guide's blocks. From this folder, `node ../../../../builder/src/cli.ts generate` writes it, and
+# `generate --check` holds it there.
+version: 1
+source:
+  proto: [proto]
+outputs:
+  # the TypeScript blocks use the server class alone
+  - language: typescript
+    out: typescript
+    importExtension: ts
+    server: {}
+  - language: csharp
+    out: csharp
+    server:
+      transports:
+        webSocket: { kind: websocket }
+    wiring: {}
+  - language: rust
+    out: rust
+    server:
+      transports:
+        webSocket: { kind: websocket }
+    wiring: {}
+# the output folders are beadc's own: generate takes out what it no longer writes there
+clean: true

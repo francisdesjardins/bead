@@ -82,6 +82,7 @@ import {
   addChoices,
   addService,
   FIRST_CONTRACT_VERSION,
+  GENERATED,
   type IOutputRecord,
   type Layout,
   recordText,
@@ -215,9 +216,9 @@ const KEYS: Readonly<Record<TransportKind, string>> = Object.freeze({
 // * each language's generated code under its service's folder, one name in the three: Rust's is a
 // module of its crate, and edition 2024 reserves `gen` (RFC 3513)
 const OUT: Readonly<Record<Language, string>> = Object.freeze({
-  [Language.TYPESCRIPT]: 'generated',
-  [Language.CSHARP]: 'generated',
-  [Language.RUST]: 'src/generated',
+  [Language.TYPESCRIPT]: GENERATED,
+  [Language.CSHARP]: GENERATED,
+  [Language.RUST]: `src/${GENERATED}`,
 });
 
 const BUF = [
@@ -245,11 +246,13 @@ const BUF = [
 // the lines each kind of project adds to files it may already hold, each appended when absent
 const CONTRACT_GIT: ReadonlyMap<string, readonly string[]> = new Map([
   ['.gitignore', ['.beadc/']],
-  [
-    '.gitattributes',
-    ['beadc.sh text eol=lf', 'beadc.ps1 text eol=lf', 'gen/** text eol=lf linguist-generated=true'],
-  ],
+  ['.gitattributes', ['beadc.sh text eol=lf', 'beadc.ps1 text eol=lf']],
 ]);
+
+// the line `.gitattributes` holds for a folder of files beadc writes
+const writtenAttributes = (folder: string): string => {
+  return `${folder}/** text eol=lf linguist-generated=true`;
+};
 
 // the folder a C# service keeps its release's packages in
 const PACKAGES = 'bead-release/';
@@ -970,6 +973,17 @@ export const initProject = async (
   }
 
   const ownedLines = new Map(CONTRACT_GIT);
+  // * where a project already written has its blueprint, which a later init leaves there
+  const blueprintFolder =
+    held?.blueprint === undefined ? GENERATED : shownOf(folder, nodePath.dirname(held.blueprint));
+
+  // a blueprint beside beadc.yaml has no folder of its own
+  if (blueprintFolder !== '') {
+    ownedLines.set('.gitattributes', [
+      ...(ownedLines.get('.gitattributes') ?? []),
+      writtenAttributes(blueprintFolder),
+    ]);
+  }
 
   if (choices.language === undefined) {
     // * a contract alone: its beadc.yaml, no output
@@ -1336,10 +1350,7 @@ export const initProject = async (
     ]);
 
     ownedLines.set('.gitattributes', [
-      ...new Set([
-        ...(ownedLines.get('.gitattributes') ?? []),
-        `${out}/** text eol=lf linguist-generated=true`,
-      ]),
+      ...new Set([...(ownedLines.get('.gitattributes') ?? []), writtenAttributes(out)]),
     ]);
 
     if (brokerKindsOf(project).length > 0) {
