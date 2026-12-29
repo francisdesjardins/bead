@@ -1,10 +1,11 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 import { expect, test } from '@playwright/test';
 
 import type { IBlueprint } from '../../model/blueprint.ts';
 import { checkBlueprint } from '../../model/check-blueprint.ts';
 import {
+  CLASS_SUFFIXES,
   C_SHARP_OBJECT_MEMBERS,
   classNamesOf,
   csharpNameOfFailure,
@@ -98,6 +99,65 @@ test('the names each target reserves', () => {
   expect(TYPESCRIPT_PROCEDURE_NAMES.has('then')).toBe(true);
   expect(C_SHARP_OBJECT_MEMBERS.has('GetHashCode')).toBe(true);
   expect(RUNTIME_TYPES.has('HttpServer')).toBe(true);
+});
+
+test('reserves the C# public types that a service can give to a generated class', () => {
+  const root = new URL('../../../../implementations/dotnet/src/', import.meta.url);
+  const missing = new Set<string>();
+
+  for (const project of readdirSync(root)) {
+    if (project !== 'Bead.Core' && !project.startsWith('Bead.Transport.')) {
+      continue;
+    }
+
+    const folder = new URL(`${project}/`, root);
+    const api = ['Shipped', 'Unshipped'].flatMap((part) => {
+      return readFileSync(new URL(`PublicAPI.${part}.txt`, folder), 'utf8').split(/\r?\n/u);
+    });
+    const removed = new Set(
+      api
+        .filter((line) => {
+          return line.startsWith('*REMOVED*');
+        })
+        .map((line) => {
+          return line.slice('*REMOVED*'.length);
+        })
+    );
+
+    for (const declaration of api) {
+      // A type's own entry has no member, signature or return type after its name.
+      const name = /^Bead\.(?:Transport\.\w+\.)?([A-Z]\w*)(?:<[^>]+>)?$/u.exec(declaration)?.[1];
+      if (name === undefined || removed.has(declaration) || RUNTIME_TYPES.has(name)) {
+        continue;
+      }
+
+      if (
+        CLASS_SUFFIXES.some((suffix) => {
+          return name.length > suffix.length && name.endsWith(suffix);
+        })
+      ) {
+        missing.add(name);
+      }
+    }
+  }
+
+  expect([...missing].sort()).toEqual([]);
+});
+
+test('refuses a service whose generated server takes the name of the joined transport', () => {
+  const blueprint = interop();
+  const changed = structuredClone(blueprint) as unknown as {
+    services: { serviceName: string }[];
+  };
+  const service = changed.services[0];
+  if (service === undefined) {
+    throw new Error('the interop holds a service');
+  }
+
+  service.serviceName = 'JoinedTransport';
+  expect(findingsOf(changed as unknown as IBlueprint)).toContain(
+    'NAME_TARGET /services/0/serviceName'
+  );
 });
 
 test('refuses a procedure named as its HTTP client or a generated subscription method', () => {
