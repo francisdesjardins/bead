@@ -18,7 +18,14 @@ import { type IGeneratedFile, type ITargetInput, Messages } from '../../target.t
 import { csharpTarget, GENERATED_MARKER } from '../csharp.ts';
 import type { ICSharpOptions } from '../options.ts';
 import { SUBSETS_GOLDEN, SUBSETS_NAMESPACE, subsetsOf } from '../../__tests__/subsets.ts';
-import { keywordWiredOf, WIRING_GOLDEN, WIRING_NAMESPACE, wiredOf } from '../../__tests__/wired.ts';
+import {
+  keywordWiredOf,
+  MEETING_GOLDEN,
+  meetingWiredOf,
+  WIRING_GOLDEN,
+  WIRING_NAMESPACE,
+  wiredOf,
+} from '../../__tests__/wired.ts';
 
 const BUILDER = fileURLToPath(new URL('../../../../', import.meta.url));
 const INTEROP = new URL('../../../../../spec/interop-blueprint.json', import.meta.url);
@@ -194,6 +201,7 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
           !name.startsWith('selected-procedure/') &&
           !name.startsWith('keyword-wiring/') &&
           !name.startsWith('selection-names/') &&
+          !name.startsWith(MEETING_GOLDEN) &&
           !name.startsWith(WIRING_GOLDEN) &&
           (protoc || name.endsWith('Bead.cs'))
         );
@@ -371,6 +379,39 @@ test('writes keyword and collision services with wiring as their compiled golden
       today(readFileSync(join(folder, file.name), 'utf8'), input.blueprint.specVersion)
     );
   }
+});
+
+test('writes services and keys that spell a name of its own with wiring as their compiled goldens', () => {
+  const input = meetingWiredOf();
+  const written = csharpTarget.generate(input, {
+    namespace: 'Bead.MeetingNames.V1',
+    messages: Messages.GENERATE,
+  });
+  const folder = join(GOLDEN, MEETING_GOLDEN);
+
+  if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
+    for (const file of written) {
+      mkdirSync(dirname(join(folder, file.name)), { recursive: true });
+      writeFileSync(join(folder, file.name), file.content);
+    }
+  }
+
+  for (const file of written) {
+    expect(file.content, file.name).toBe(
+      today(readFileSync(join(folder, file.name), 'utf8'), input.blueprint.specVersion)
+    );
+  }
+
+  // * a member that hides one of `object`'s says so, or CS0108 warns; `Finalize` hides none
+  const served = contentOf(written, 'BeadServed.cs');
+  const wiring = contentOf(written, 'BeadWiring.cs');
+
+  expect(
+    served.match(/public new static .+ (?:Equals|GetType|ToString) \{ get; \}/gu)
+  ).toHaveLength(3);
+  expect(wiring).toContain('public new required BeadWiringWebSocketServer GetType { get; init; }');
+  expect(wiring).not.toMatch(/public required .+ GetType \{/u);
+  expect(`${served}${wiring}`).not.toMatch(/ new .+ Finalize/u);
 });
 
 test("writes the wired output of the wiring's blueprint as its goldens byte for byte: BeadWiring over every kind it wires and a gateway, the procedures each takes and the service's records", () => {

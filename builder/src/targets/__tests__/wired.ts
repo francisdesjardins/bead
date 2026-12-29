@@ -113,6 +113,58 @@ export const wiredOf = (
   };
 };
 
+/** The goldens' folder of the names that meet, under each target's. */
+export const MEETING_GOLDEN = 'meeting-names/';
+
+/**
+ * A wired contract of services and keys that spell a member of C#'s `object`. Compiled by each
+ * target whose goldens hold it.
+ */
+export const meetingWiredOf = (): ITargetInput => {
+  const fixture = JSON.parse(readFileSync(WIRING_BLUEPRINT, 'utf8')) as IBlueprint;
+  const service = fixture.services[0];
+
+  if (service === undefined) {
+    throw new Error('the wiring fixture has no service');
+  }
+
+  const blueprint: IBlueprint = {
+    ...fixture,
+    services: ['Audit', 'GetType'].map((serviceName, index) => {
+      return {
+        ...service,
+        serviceName,
+        serviceId: index + 1,
+        procedures: serviceName === 'Audit' ? service.procedures : service.procedures.slice(0, 1),
+      };
+    }),
+  };
+
+  return {
+    blueprint,
+    sources: { blueprint: 'test/golden/wiring.blueprint.json' },
+    cut: cutOf(blueprint, {
+      server: {
+        transports: [
+          { key: 'getType', kind: 'websocket' },
+          { key: 'toString', kind: 'http' },
+          { key: 'equals', kind: 'mqtt', procedures: [] },
+          { key: 'finalize', kind: 'mqtt' },
+        ],
+      },
+      client: {
+        transports: [
+          { key: 'main', kind: 'websocket' },
+          { key: 'getHashCode', kind: 'http' },
+          { key: 'memberwiseClone', kind: 'mqtt' },
+          { key: 'referenceEquals', kind: 'mqtt' },
+        ],
+      },
+      wiring: true,
+    }),
+  };
+};
+
 /**
  * A wired contract whose service names exercise each target's identifier rules, and whose services
  * `To` and `Mqtt` take the names of the helpers.

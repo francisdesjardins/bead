@@ -27,6 +27,7 @@ import type { IWiringModel } from '../../model/wiring.ts';
 import { INDENT } from '../lines.ts';
 import {
   csharpClientMemberOf,
+  csharpHidingOf,
   csharpIdentifierOf,
   C_SHARP_WIRING_PREFIX,
   upperFirst,
@@ -165,6 +166,11 @@ const classOf = (
   ];
 };
 
+// a required property whose name a key or a service gives, which may be one of `object`'s
+const requiredOf = (type: string, name: string): string => {
+  return `public ${csharpHidingOf(name)}required ${type} ${name} { get; init; }`;
+};
+
 // a local of the constructor's, by a key: its first letter lowered
 const localOf = (key: string): string => {
   return csharpIdentifierOf(`${key.slice(0, 1).toLowerCase()}${key.slice(1)}Service`);
@@ -240,7 +246,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       wired.map(({ name }) => {
         return {
           summary: `The service <c>${name}</c>.`,
-          declaration: `public required ${typeOf(`${name}Service`)}${data} ${name} { get; init; }`,
+          declaration: requiredOf(`${typeOf(`${name}Service`)}${data}`, name),
         };
       })
     )
@@ -363,11 +369,14 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           return isBrokerKind(transport.kind)
             ? {
                 summary: `The ${transport.kind} name <c>${transport.key}</c>.`,
-                declaration: `public required ${typeOf('BrokerName')} ${upperFirst(transport.key)} { get; init; }`,
+                declaration: requiredOf(typeOf('BrokerName'), upperFirst(transport.key)),
               }
             : {
                 summary: `The ${transport.kind} transport <c>${transport.key}</c>.`,
-                declaration: `public required ${typeOf(`${SOCKETS[transport.kind].name}Server`)} ${upperFirst(transport.key)} { get; init; }`,
+                declaration: requiredOf(
+                  typeOf(`${SOCKETS[transport.kind].name}Server`),
+                  upperFirst(transport.key)
+                ),
               };
         })
       )
@@ -422,7 +431,14 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         clients.map((transport) => {
           return {
             summary: `The ${transport.kind} client <c>${transport.key}</c>.`,
-            declaration: `public required ${typeOf(isBrokerKind(transport.kind) ? 'BrokerClient' : `${SOCKETS[transport.kind].name}Client`)} ${upperFirst(transport.key)} { get; init; }`,
+            declaration: requiredOf(
+              typeOf(
+                isBrokerKind(transport.kind)
+                  ? 'BrokerClient'
+                  : `${SOCKETS[transport.kind].name}Client`
+              ),
+              upperFirst(transport.key)
+            ),
           };
         })
       )
@@ -619,7 +635,10 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           model.sockets.map((transport) => {
             return {
               summary: `Where <c>${transport.key}</c> listens.`,
-              declaration: `public required global::Bead.TransportServerAddress ${upperFirst(transport.key)} { get; init; }`,
+              declaration: requiredOf(
+                'global::Bead.TransportServerAddress',
+                upperFirst(transport.key)
+              ),
             };
           })
         )
@@ -641,7 +660,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           .map(({ name, qualified }) => {
             return {
               summary: `The server side of <c>${name}</c>.`,
-              declaration: `public required ${qualified('Server')} ${name} { get; init; }`,
+              declaration: requiredOf(qualified('Server'), name),
             };
           })
       )
@@ -700,7 +719,10 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         clients.map((transport) => {
           return {
             summary: `The client <c>${transport.key}</c>, and each service over it.`,
-            declaration: `public required ${typeOf(`${upperFirst(transport.key)}Services`)} ${upperFirst(transport.key)} { get; init; }`,
+            declaration: requiredOf(
+              typeOf(`${upperFirst(transport.key)}Services`),
+              upperFirst(transport.key)
+            ),
           };
         })
       ),
@@ -732,7 +754,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
               .map(({ name, qualified }) => {
                 return {
                   summary: `The client side of <c>${name}</c>, over it.`,
-                  declaration: `public required ${qualified('Client')} ${csharpClientMemberOf(name)} { get; init; }`,
+                  declaration: requiredOf(qualified('Client'), csharpClientMemberOf(name)),
                 };
               }),
           ]

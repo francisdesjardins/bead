@@ -33,7 +33,6 @@ import {
 } from './model/selection.ts';
 import { NAMESPACE } from './targets/csharp/options.ts';
 import { Messages } from './targets/messages.ts';
-import { C_SHARP_OBJECT_MEMBERS, upperFirst } from './targets/names.ts';
 import { toSnakeCase } from './targets/rust/names.ts';
 import {
   DEFAULT_HTTP_RUNTIME,
@@ -863,25 +862,11 @@ export const parseConfig = (
       refuse(`${key}.namespace is a C# namespace, identifiers of letters, digits and _ by dots`);
     }
 
-    for (const side of ['server', 'client'] as const) {
-      if (side === 'client' && sides.wiring !== true) {
-        continue;
-      }
-
-      for (const transport of sides[side]?.transports ?? []) {
-        const member = upperFirst(transport.key);
-
-        if (C_SHARP_OBJECT_MEMBERS.has(member)) {
-          refuse(
-            `${key}.${side}.transports.${transport.key}: ${member} is a member of object in C#: rename the key (NAME_TARGET)`
-          );
-        }
-
-        if (side === 'server' && member === 'ServedProcedures') {
-          refuse(
-            `${key}.server.transports.${transport.key}: ServedProcedures is the C# type that holds these selections: rename the key (NAME_TARGET)`
-          );
-        }
+    for (const transport of sides.server?.transports ?? []) {
+      if (transport.key === 'servedProcedures') {
+        refuse(
+          `${key}.server.transports.${transport.key}: ServedProcedures is the C# type that holds these selections: rename the key (NAME_TARGET)`
+        );
       }
     }
 

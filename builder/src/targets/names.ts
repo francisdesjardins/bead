@@ -90,6 +90,14 @@ export const C_SHARP_OBJECT_MEMBERS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * `new `, before a member of a C# class beadc writes that hides one of `object`'s, which CS0108
+ * asks; empty before any other. A finalizer is no member a name hides, and `new` over it is CS0109.
+ */
+export const csharpHidingOf = (member: string): string => {
+  return member !== 'Finalize' && C_SHARP_OBJECT_MEMBERS.has(member) ? 'new ' : '';
+};
+
+/**
  * The public types of the runtimes a generated class may not take: what `./service` exports on the
  * TypeScript side, and the public types of Bead.Core and its transports on the C# side.
  */
