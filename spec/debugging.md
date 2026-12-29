@@ -135,6 +135,10 @@ them, since its call may still read what it changed.
 | a notification sent, and its failure to go at that start                                      | `tx`      | none: it goes to each subscription under that one's id      |
 | a notification heard, or its failure to decode                                                | `rx`      | none: its subscription's call names it                      |
 
+A notification heard has one step, though a side may read it more than once, for callbacks that read
+it by codecs of their own. The step holds the first reading that succeeds, or the failure where none
+does. Each failure is reported (`spec.md` 17.2, item 3).
+
 A `tx` step with an error says that its `tx` did not go out, and why: a notification that could not
 go, told at its start; an answer, told once its router settled it, with what its router refused it
 with, past its limit say, or with the failure its router answered in its resolver's place, as its

@@ -331,7 +331,13 @@ public sealed class RequestProcedure<TService, TRequest, TResult, TNotification,
             Procedure,
             new NotificationDependencies<TRequest, TResult, TNotification>
             {
-                Serializer = new ClientNotificationCodecs<TRequest, TResult, TNotification>(Bindings, RequestJudge<TRequest>.Of(Bindings.Validate, (made.Judging, services))),
+                Serializer = new NotificationCodecs<TRequest, TResult, TNotification>
+                {
+                    Judge = RequestJudge<TRequest>.Of(Bindings.Validate, (made.Judging, services)),
+                    Notification = Bindings.Notification,
+                    Request = Bindings.Request,
+                    Result = Bindings.Result,
+                },
                 Window = made.Window,
             });
     }
@@ -492,31 +498,6 @@ internal sealed class ClientCodecs<TRequest, TResult>((IPayloadCodec<TRequest> R
     public TResult Decode(ReadOnlyMemory<byte> response)
     {
         return codecs.Result.Decode(response);
-    }
-}
-
-/// <summary>
-/// How the side that subscribes writes its request and reads its result and its notifications, by
-/// its codecs, its request judged first when given its judge, as a plain request's is.
-/// </summary>
-internal sealed class ClientNotificationCodecs<TRequest, TResult, TNotification>(ProcedureBindings<TRequest, TResult, TNotification> bindings, RequestJudge<TRequest>? judge)
-    : INotificationSerializerClient<TRequest, TResult, TNotification>
-{
-    public ReadOnlyMemory<byte> Encode(TRequest request)
-    {
-        judge?.Judge(request);
-
-        return bindings.Request.Encode(request);
-    }
-
-    public TResult Decode(ReadOnlyMemory<byte> response)
-    {
-        return bindings.Result.Decode(response);
-    }
-
-    public TNotification DecodeNotification(ReadOnlyMemory<byte> notification)
-    {
-        return bindings.Notification.Decode(notification);
     }
 }
 

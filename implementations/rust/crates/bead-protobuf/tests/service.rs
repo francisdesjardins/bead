@@ -17,14 +17,26 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use bead::testing::instants::new_year;
 use bead::testing::pair::{Pair, PairOptions, echo};
 use bead::{
-    CallError, DebugEvent, FailureOrigin, FailureScope, PayloadCodec, ProtocolCode, RawCodec,
-    RequestDependencies, RequestOptions, RequestResolverDependencies, Response, RouterSide,
-    TracedError,
+    AdmissionRule, CallError, DebugEvent, DescriptorInit, FailureOrigin, FailureScope,
+    Notification, NotificationDependencies, NotificationRegistration, NotifyOptions,
+    NotifyingDescriptor, PayloadCodec, Procedure, ProcedureKind, ProtocolCode, RawCodec,
+    RegistrationOptions, RequestDependencies, RequestOptions, RequestResolverDependencies,
+    Response, RouterSide, ServiceClient, ServiceClientOptions, ServiceServer, ServiceServerOptions,
+    TextCodec, TracedError, notifying_of,
 };
+use bead_protobuf::testing::closed::bead::test as closed;
 use bead_protobuf::testing::codecs::{Needs, Probe, Shade, descriptor_pool};
+use bead_protobuf::testing::test as opened;
 use bead_protobuf::{DynamicCodec, ProtoCodec};
-use buffa::MessageField;
-use buffa_descriptor::reflect::{DynamicMessage, ReflectMessageMut, Value};
+use buffa::{HasMessageView, MessageField};
+use buffa_descriptor::DescriptorPool;
+use buffa_descriptor::generated::descriptor::field_descriptor_proto::{Label, Type};
+use buffa_descriptor::generated::descriptor::{
+    DescriptorProto, FieldDescriptorProto, FileDescriptorProto, FileDescriptorSet,
+};
+use buffa_descriptor::reflect::{
+    DynamicMessage, ReflectMessage, ReflectMessageMut, Value, ValueRef,
+};
 use bytes::Bytes;
 
 // how long a call is waited on
@@ -353,4 +365,414 @@ async fn answers_procedure_failed_to_a_result_that_leaves_a_required_field_unset
         .collect();
 
     assert_eq!(reports, [WORDS], "reported once");
+}
+
+// the one procedure of a service that notifies `M`, as code generated of it describes it
+#[expect(
+    clippy::expect_used,
+    reason = "its messages hold no closed enum its generator left closed"
+)]
+fn news<M>() -> NotifyingDescriptor<ProtoCodec<M>, ProtoCodec<M>, ProtoCodec<M>>
+where
+    M: HasMessageView + ReflectMessage + Default + Clone + Send + Sync + 'static,
+    for<'a> M::View<'a>: ReflectMessage,
+{
+    news_by(|| ProtoCodec::<M>::new().expect("its codec"))
+}
+
+// the same procedure, by the codecs `codec` gives
+#[expect(clippy::expect_used, reason = "its procedure holds no fault")]
+fn news_by<C: PayloadCodec>(codec: impl Fn() -> C) -> NotifyingDescriptor<C, C, C> {
+    notifying_of(
+        DescriptorInit {
+            procedure: Procedure {
+                procedure_kind: Some(ProcedureKind::Notifies),
+                ..echo()
+            },
+            admission: AdmissionRule::None,
+            failures: Vec::new(),
+            request: codec(),
+            result: codec(),
+            validate: None,
+        },
+        codec(),
+    )
+    .expect("its descriptor")
+}
+
+#[tokio::test]
+async fn two_client_sides_generated_from_one_proto_share_a_subscription_and_each_hears_it() {
+    use closed::__buffa::oneof::toned::Pick as ClosedPick;
+    use opened::__buffa::oneof::toned::Pick as OpenedPick;
+
+    let pair = pair().await.expect("a pair connected");
+    let (one, two) = (news::<opened::Toned>(), news::<closed::Toned>());
+    let served = ServiceServer::new(vec![(&one).into()], &ServiceServerOptions::default())
+        .expect("a server side");
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let asking = Arc::clone(&asked);
+    let word = |word: &str| Some(OpenedPick::Word(word.to_owned()));
+
+    served
+        .on_notifying(
+            &one,
+            Arc::new(move |request, response| {
+                locked(&asking).push(request.payload.pick.clone());
+                response.answer(request.payload)
+            }),
+        )
+        .expect("resolved");
+    served.offer(&pair.server).expect("offered");
+
+    let options = ServiceClientOptions::default();
+    let first = ServiceClient::new(vec![(&one).into()], &pair.client, &options)
+        .expect("a client side")
+        .notification_of(&one)
+        .expect("its notification");
+    let second = ServiceClient::new(vec![(&two).into()], &pair.client, &options)
+        .expect("another, of its own copy")
+        .notification_of(&two)
+        .expect("its notification");
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let (by_one, by_two) = (Arc::clone(&heard), Arc::clone(&heard));
+    let registering = first.register(
+        opened::Toned {
+            pick: word("one"),
+            ..opened::Toned::default()
+        },
+        Arc::new(move |toned| {
+            if let Some(OpenedPick::Word(word)) = toned.pick {
+                locked(&by_one).push(format!("first {word}"));
+            }
+
+            Box::pin(async { Ok(()) })
+        }),
+        &RegistrationOptions::default(),
+    );
+    let _hearing = tokio::time::timeout(PATIENCE, registering)
+        .await
+        .expect("answered within patience")
+        .expect("subscribed");
+    let _also = second
+        .register(
+            closed::Toned {
+                pick: Some(ClosedPick::Word("two".to_owned())),
+                ..closed::Toned::default()
+            },
+            Arc::new(move |toned| {
+                if let Some(ClosedPick::Word(word)) = toned.pick {
+                    locked(&by_two).push(format!("second {word}"));
+                }
+
+                Box::pin(async { Ok(()) })
+            }),
+            &RegistrationOptions::default(),
+        )
+        .await
+        .expect("registered");
+
+    served
+        .notifier_of(&one)
+        .expect("its notifier")
+        .notify(
+            opened::Toned {
+                pick: word("news"),
+                ..opened::Toned::default()
+            },
+            &NotifyOptions::default(),
+        )
+        .await;
+    pair.settle().await;
+    assert_eq!(*locked(&heard), ["first news", "second news"]);
+    // the first to register asks for both: what the second gives goes nowhere
+    assert_eq!(*locked(&asked), [word("one")]);
+
+    // another message, whatever its type, is another payload
+    let other = ServiceClient::new(
+        vec![(&news::<opened::Alone>()).into()],
+        &pair.client,
+        &options,
+    );
+
+    assert_eq!(
+        other.expect_err("another message").message(),
+        "2/1 is already a notification of other payloads"
+    );
+}
+
+// `bead.test.Toned` of a pool of its own, its fields of text those named: a later version of its file
+// when it has `note`, which the generated one does not
+#[expect(clippy::expect_used, reason = "a file of one message, whole")]
+fn toned_of(fields: &[(&str, i32)]) -> DynamicCodec {
+    let text = |&(name, number): &(&str, i32)| FieldDescriptorProto {
+        name: Some(name.to_owned()),
+        number: Some(number),
+        label: Some(Label::LABEL_OPTIONAL),
+        r#type: Some(Type::TYPE_STRING),
+        ..FieldDescriptorProto::default()
+    };
+    let pool = DescriptorPool::new(FileDescriptorSet {
+        file: vec![FileDescriptorProto {
+            name: Some("toned.proto".to_owned()),
+            package: Some("bead.test".to_owned()),
+            message_type: vec![DescriptorProto {
+                name: Some("Toned".to_owned()),
+                field: fields.iter().map(text).collect(),
+                ..DescriptorProto::default()
+            }],
+            ..FileDescriptorProto::default()
+        }],
+        ..FileDescriptorSet::default()
+    })
+    .expect("its pool");
+    let toned = pool.message_index("bead.test.Toned").expect("its message");
+
+    DynamicCodec::new(Arc::new(pool), toned)
+}
+
+// a message of `codec`, its fields of text set
+#[expect(clippy::expect_used, reason = "the fields its codec's message has")]
+fn message_of(codec: &DynamicCodec, texts: &[(&str, &str)]) -> DynamicMessage {
+    let schema = codec.schema();
+    let mut message = DynamicMessage::new(Arc::clone(schema.pool()), schema.message());
+
+    for (name, text) in texts {
+        let field = schema
+            .pool()
+            .message(schema.message())
+            .field_by_name(name)
+            .expect("its field");
+
+        message.set(field, Value::String((*text).to_owned()));
+    }
+
+    message
+}
+
+type News = Notification<DynamicCodec, DynamicCodec, DynamicCodec>;
+type Lines = Arc<Mutex<Vec<String>>>;
+
+// what the client sides hear, each message by its label, its word and its note
+#[derive(Default)]
+struct Heard(Lines);
+
+impl Heard {
+    // asks for `news` with `sent`, whose word is the label of what it hears
+    async fn by(
+        &self,
+        news: &News,
+        sent: DynamicMessage,
+    ) -> Result<NotificationRegistration, CallError> {
+        let by = Arc::clone(&self.0);
+        let label = text_of(&sent, "word");
+        let registering = news.register(
+            sent,
+            Arc::new(move |toned| {
+                locked(&by).push(format!(
+                    "{label} {} {}",
+                    text_of(&toned, "word"),
+                    text_of(&toned, "note")
+                ));
+
+                Box::pin(async { Ok(()) })
+            }),
+            &RegistrationOptions::default(),
+        );
+
+        tokio::time::timeout(PATIENCE, registering)
+            .await
+            .unwrap_or_else(|_late| Err(CallError::TimedOut(PATIENCE)))
+    }
+}
+
+// a field of text of a dynamic message
+fn text_of(message: &DynamicMessage, name: &str) -> String {
+    match message
+        .message_descriptor()
+        .field_by_name(name)
+        .map(|field| message.get(field))
+    {
+        Some(ValueRef::String(text)) => text.to_owned(),
+        _ => "no text".to_owned(),
+    }
+}
+
+// a server side of `later`, what it is asked kept as its word and its note
+#[expect(clippy::expect_used, reason = "its descriptor holds no fault")]
+fn serving(
+    pair: &Pair,
+    later: &NotifyingDescriptor<DynamicCodec, DynamicCodec, DynamicCodec>,
+) -> (ServiceServer, Lines) {
+    let served = ServiceServer::new(vec![later.into()], &ServiceServerOptions::default())
+        .expect("a server side");
+    let asked = Lines::default();
+    let asking = Arc::clone(&asked);
+
+    served
+        .on_notifying(
+            later,
+            Arc::new(move |request, response| {
+                locked(&asking).push(format!(
+                    "{} {}",
+                    text_of(&request.payload, "word"),
+                    text_of(&request.payload, "note")
+                ));
+                response.answer(request.payload)
+            }),
+        )
+        .expect("resolved");
+    served.offer(&pair.server).expect("offered");
+
+    (served, asked)
+}
+
+#[tokio::test]
+async fn a_second_client_side_of_a_later_version_asks_and_hears_by_its_own_codec() {
+    use opened::__buffa::oneof::toned::Pick;
+
+    let pair = pair().await.expect("a pair connected");
+    let codec = toned_of(&[("word", 2), ("note", 3)]);
+    let (older, later) = (news::<opened::Toned>(), news_by(|| codec.clone()));
+    let (served, asked) = serving(&pair, &later);
+    let options = ServiceClientOptions::default();
+    let first = ServiceClient::new(vec![(&older).into()], &pair.client, &options)
+        .expect("a client side")
+        .notification_of(&older)
+        .expect("its notification");
+    let second = ServiceClient::new(vec![(&later).into()], &pair.client, &options)
+        .expect("another, of a later version")
+        .notification_of(&later)
+        .expect("its notification");
+    let heard = Heard::default();
+    let by_first = Arc::clone(&heard.0);
+    // the later registers first, a field of its version set
+    let sent = message_of(&codec, &[("word", "second"), ("note", "utc")]);
+    let _hearing = heard.by(&second, sent).await.expect("subscribed");
+    let _also = first
+        .register(
+            opened::Toned::default(),
+            Arc::new(move |toned| {
+                if let Some(Pick::Word(word)) = toned.pick {
+                    locked(&by_first).push(format!("first {word}"));
+                }
+
+                Box::pin(async { Ok(()) })
+            }),
+            &RegistrationOptions::default(),
+        )
+        .await
+        .expect("registered");
+
+    served
+        .notifier_of(&later)
+        .expect("its notifier")
+        .notify(
+            message_of(&codec, &[("word", "news"), ("note", "more")]),
+            &NotifyOptions::default(),
+        )
+        .await;
+    pair.settle().await;
+    assert_eq!(*locked(&asked), ["second utc"]);
+    assert_eq!(*locked(&heard.0), ["second news more", "first news"]);
+}
+
+#[tokio::test]
+async fn two_client_sides_of_a_message_by_two_pools_each_ask_and_hear_by_their_own() {
+    // each registers first in its turn: its request is written by its own pool
+    for is_later_first in [true, false] {
+        let pair = pair().await.expect("a pair connected");
+        let (old, new) = (
+            toned_of(&[("word", 2)]),
+            toned_of(&[("word", 2), ("note", 3)]),
+        );
+        let (older, later) = (news_by(|| old.clone()), news_by(|| new.clone()));
+        let (served, asked) = serving(&pair, &later);
+        let options = ServiceClientOptions::default();
+        let first = ServiceClient::new(vec![(&older).into()], &pair.client, &options)
+            .expect("a client side")
+            .notification_of(&older)
+            .expect("its notification");
+        let second = ServiceClient::new(vec![(&later).into()], &pair.client, &options)
+            .expect("another, of its own pool")
+            .notification_of(&later)
+            .expect("its notification");
+        let heard = Heard::default();
+        let mut hearing = [
+            (
+                &second,
+                message_of(&new, &[("word", "second"), ("note", "utc")]),
+            ),
+            (&first, message_of(&old, &[("word", "first")])),
+        ];
+
+        if !is_later_first {
+            hearing.reverse();
+        }
+
+        for (news, sent) in hearing {
+            heard.by(news, sent).await.expect("registered");
+        }
+
+        served
+            .notifier_of(&later)
+            .expect("its notifier")
+            .notify(
+                message_of(&new, &[("word", "news"), ("note", "more")]),
+                &NotifyOptions::default(),
+            )
+            .await;
+        pair.settle().await;
+
+        let mut expected = ["second news more", "first news no text"];
+
+        if !is_later_first {
+            expected.reverse();
+        }
+
+        assert_eq!(
+            *locked(&asked),
+            [if is_later_first {
+                "second utc"
+            } else {
+                "first "
+            }]
+        );
+        assert_eq!(*locked(&heard.0), expected);
+    }
+}
+
+#[tokio::test]
+async fn a_dynamic_codec_is_told_apart_by_its_message_and_is_a_copy_of_a_typed_one() {
+    let pair = pair().await.expect("a pair connected");
+    let news = Procedure {
+        procedure_kind: Some(ProcedureKind::Notifies),
+        ..echo()
+    };
+    let services = pair.client.services();
+    let requesting = || RequestDependencies::new(TextCodec, TextCodec);
+    let known = services
+        .get_notification(
+            &news,
+            NotificationDependencies::new(requesting(), dynamic()),
+        )
+        .expect("its notification");
+    let typed = services
+        .get_notification(&news, NotificationDependencies::new(requesting(), typed()))
+        .expect("a copy of the same message");
+
+    assert!(Arc::ptr_eq(&known.as_like(), &typed.as_like()));
+
+    let pool = Arc::clone(descriptor_pool());
+    let needs = pool
+        .message_index("bead.codecs.v1.Needs")
+        .expect("another message");
+    let refused = services.get_notification(
+        &news,
+        NotificationDependencies::new(requesting(), DynamicCodec::new(pool, needs)),
+    );
+
+    assert_eq!(
+        refused.expect_err("another message").message(),
+        "2/1 is already a notification of other payloads"
+    );
 }

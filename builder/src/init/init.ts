@@ -59,9 +59,11 @@ import {
   cutOf,
   type ISides,
   type IWiredTransport,
+  leadOf,
+  leftOutOf,
   type TransportKind,
 } from '../model/selection.ts';
-import { serviceModelOf } from '../model/service.ts';
+import { wiringModelOf } from '../model/wiring.ts';
 import { BEADC_FILES, HTTP_FOLDER, VALIDATE_FILE } from '../roots.ts';
 import { pascalOfSnake } from '../targets/names.ts';
 import { WRAPPERS, wrapperText } from '../wrappers.ts';
@@ -138,13 +140,13 @@ export interface IPlannedService {
   readonly resolved: readonly IProcedureEntry[];
   /** The hooks those name. */
   readonly hooks: readonly string[];
-  /** Whether its server class is written. */
+  /** Whether the wiring makes its server. */
   readonly serving: boolean;
   /** The requests and the procedures that notify its client calls. */
   readonly calls: readonly IProcedureEntry[];
   /** The commands its client answers. */
   readonly commands: readonly IProcedureEntry[];
-  /** Whether its client class is written. */
+  /** Whether the wiring makes its client. */
   readonly calling: boolean;
 }
 
@@ -154,7 +156,10 @@ export interface IProject {
   readonly version: string;
   readonly layout: Layout;
   readonly out: string;
+  /** The services its wiring holds, which main gives it. */
   readonly services: readonly IPlannedService[];
+  /** The C# namespace its wiring is written in. */
+  readonly wiringNamespace: string;
   readonly server?: readonly IWiredTransport[];
   readonly client?: readonly IWiredTransport[];
   /** Whether a gateway stands beside its server, on the in-memory transport. */
@@ -494,6 +499,23 @@ const wiredOf = (config: IConfig): Output | undefined => {
   return wired[0];
 };
 
+// the sides of `output` init adds to; never a client left out of the wiring, which is the application's
+const wiredSidesOf = ({ server, client }: Output): Pick<Output, 'server' | 'client'> => {
+  return {
+    ...(server === undefined ? {} : { server }),
+    ...(client === undefined || client.transports?.length === 0 ? {} : { client }),
+  };
+};
+
+// the selectors `output` holds: the server's, or the client's where the server serves every procedure
+const selectorsOf = (output: Output): string[] => {
+  const { server, client } = wiredSidesOf(output);
+
+  return (server?.procedures ?? client?.procedures ?? []).flatMap((selection) => {
+    return selection.include ?? [];
+  });
+};
+
 // the differences between the choices given and those `config` holds, each said as init says it;
 // whether the given are more than the held besides
 const differencesOf = (
@@ -553,11 +575,6 @@ const differencesOf = (
       })
     );
   };
-  const selectorsHeld = new Set(
-    (output.server?.procedures ?? output.client?.procedures ?? []).flatMap((selection) => {
-      return selection.include ?? [];
-    })
-  );
   const more =
     (choices.server ?? []).some((kind) => {
       return !kindsHeld('server').has(kind);
@@ -566,8 +583,16 @@ const differencesOf = (
       return !kindsHeld('client').has(kind);
     }) ||
     (choices.gateway && output.gateway === undefined) ||
+    // * a side none of whose `include` lists, each alone in its selection, names it: whether another selection
+    // holds it is the blueprint's to say
     choices.procedures.some((selector) => {
-      return selectorsHeld.size > 0 && !selectorsHeld.has(selector);
+      return Object.values(wiredSidesOf(output)).some(({ procedures }) => {
+        return (
+          procedures?.some(({ include = [], ...rest }) => {
+            return Object.keys(rest).length === 0 && include.includes(selector);
+          }) === false
+        );
+      });
     });
 
   return { contrary, more };
@@ -583,11 +608,12 @@ const heldChoicesOf = (
   const kindsOf = (side: 'server' | 'client'): TransportKind[] | undefined => {
     const held = output[side];
 
-    return held === undefined
+    // * a client with no transport is the application's to make: no choice of init's
+    return held?.transports === undefined || held.transports.length === 0
       ? undefined
       : [
           ...new Set(
-            (held.transports ?? []).flatMap((transport) => {
+            held.transports.flatMap((transport) => {
               return transport.kind === undefined ? [] : [transport.kind];
             })
           ),
@@ -604,11 +630,7 @@ const heldChoicesOf = (
     ...(client === undefined ? {} : { client }),
     gateway: output.gateway !== undefined,
     layout: details.layout,
-    procedures: (output.server?.procedures ?? output.client?.procedures ?? []).flatMap(
-      (selection) => {
-        return selection.include ?? [];
-      }
-    ),
+    procedures: selectorsOf(output),
   };
 };
 
@@ -749,7 +771,7 @@ const linesOf = (diagnostics: Parameters<typeof hasError>[0]): string => {
     .join('\n');
 };
 
-// the services of `blueprint` an output holds, each as a printer writes it
+// the services the wiring of an output holds, each as a printer writes it
 const plannedOf = (details: {
   readonly cut: ReturnType<typeof cutOf>;
   readonly namespaceOf: (file: string | undefined) => string;
@@ -757,8 +779,12 @@ const plannedOf = (details: {
 }): IPlannedService[] => {
   const { cut } = details;
 
-  return cut.blueprint.services.map((service) => {
-    const { server, client } = serviceModelOf(service, cut);
+  if (cut.wiring === undefined) {
+    throw new Error("a service's output holds its wiring");
+  }
+
+  // ! main gives the wiring one member a service it holds, and the compiler refuses any other
+  return wiringModelOf(cut, cut.wiring).services.map(({ service, server, client }) => {
     const packageName = details.packageOf(service.proto?.file);
 
     return {
@@ -1013,6 +1039,24 @@ export const initProject = async (
     };
   };
   const output = outputOf(merged);
+
+  if (heldOutput === undefined) {
+    // ! generate takes out of an output's folder what it does not write there: the service's is its own
+    const target = nodePath.resolve(folder, out);
+    const taken = (held?.outputs ?? []).findIndex((each) => {
+      return (
+        isInside(each.out, { target, path: nodePath }) ||
+        isInside(target, { target: each.out, path: nodePath })
+      );
+    });
+
+    if (taken >= 0) {
+      throw new InputError(
+        `init writes the service's code in ${out}, and outputs[${String(taken)}].out of beadc.yaml is that folder, one inside it or one that holds it: give that output another`
+      );
+    }
+  }
+
   const configText =
     existing === undefined
       ? recordText({
@@ -1096,24 +1140,52 @@ export const initProject = async (
     }
 
     const { blueprint } = checked;
+
+    if (heldOutput !== undefined) {
+      // ! init adds to one `include` list alone: a selector any other selection leaves out is refused,
+      // never said to be added
+      for (const side of ['server', 'client'] as const) {
+        const procedures =
+          merged[side] === undefined || heldOutput[side] === undefined
+            ? undefined
+            : firstOutput[side]?.procedures;
+        const lost = leftOutOf(blueprint, { procedures, selectors: choices.procedures });
+
+        if (lost.length > 0) {
+          throw new InputError(
+            `init adds a procedure to one \`include\` list alone, and ${side}.procedures, another selection, leaves out ${lost.join(', ')}: select it there in beadc.yaml, run generate, then run init again`
+          );
+        }
+      }
+
+      // * each selector asked was held already, by a selection that does not name it
+      if (configText === existing) {
+        return { written: [], kept: [], appended: [], nothing: true, notes };
+      }
+    }
+
+    const namespaceOf = (file: string | undefined): string => {
+      const descriptor = file === undefined ? undefined : files.get(file);
+
+      return descriptor === undefined ? '' : namespaceOfFile(descriptor);
+    };
     // the project a printer writes from an output's sides and the choices that wrote them
     const projectOf = (sides: ISides, chosen: IOutputRecord): IProject => {
+      const cut = cutOf(blueprint, sides);
+
       return {
         name,
         version,
         layout: merged.layout,
         out,
         services: plannedOf({
-          cut: cutOf(blueprint, sides),
-          namespaceOf: (file) => {
-            const descriptor = file === undefined ? undefined : files.get(file);
-
-            return descriptor === undefined ? '' : namespaceOfFile(descriptor);
-          },
+          cut,
+          namespaceOf,
           packageOf: (file) => {
             return (file === undefined ? undefined : files.get(file))?.package ?? '';
           },
         }),
+        wiringNamespace: namespaceOf(leadOf(cut)?.proto?.file),
         ...(chosen.server === undefined ? {} : { server: chosen.server }),
         ...(chosen.client === undefined ? {} : { client: chosen.client }),
         gateway: chosen.gateway && chosen.server !== undefined,
@@ -1222,8 +1294,9 @@ export const initProject = async (
       procedure: placesOf(project, {
         language,
         ...(own ? { proto: `proto/${name}/v1/${name}.proto` } : {}),
+        // * read off the file as written: a client just brought into the wiring has a list of its own
         // ! a selector of a service whole takes each procedure the service gains
-        selected: merged.procedures.some((selector) => {
+        selected: selectorsOf(firstOutput).some((selector) => {
           return !selector.endsWith('/*');
         }),
       }),

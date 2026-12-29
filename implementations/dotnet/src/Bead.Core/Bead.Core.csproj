@@ -34,6 +34,8 @@
     <InternalsVisibleTo Include="Bead.Transcoding" />
     <InternalsVisibleTo Include="Bead.Transcoding.Http" />
     <InternalsVisibleTo Include="Bead.Transcoding.Tests" />
+    <!-- a proto codec names its message, by which two copies generated of it are one payload -->
+    <InternalsVisibleTo Include="Bead.Protobuf" />
   </ItemGroup>
 
   <ItemGroup>

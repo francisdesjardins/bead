@@ -98,7 +98,7 @@ const BROKERS: Readonly<Record<BrokerKind, { readonly type: string; readonly ada
 
 // helpers
 
-// the services the output holds, each with what its sides hold
+// the services the wiring holds, each with what its sides hold
 const wiredOf = (options: IRustWiringOptions): readonly IWired[] => {
   return options.model.services.map((each) => {
     const { service } = each;
@@ -179,11 +179,13 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
   } = model;
   const wired = wiredOf(options);
   const shaping = model.brokerServers.length > 0 || model.gateway;
-  const names = wired
+  const named = wired
     .map(({ name }) => {
       return `\`${name}\``;
     })
     .join(', ');
+  // a server of no procedure offers no service
+  const names = named === '' ? 'no service' : named;
   const lines: string[] = [];
 
   // * the options: required services and transports, and the server's optional native options

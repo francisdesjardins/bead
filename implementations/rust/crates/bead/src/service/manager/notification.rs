@@ -1,8 +1,9 @@
 //! A notification a client hears: its subscribing call made once its first callback registers, each
 //! payload handed to every callback registered, and the subscription left once the last is taken
-//! away.
+//! away. Asked for with the codecs of another copy of its messages, it is one notification of two
+//! copies, each callback hearing what its own copy reads.
 
-use core::any::Any;
+use core::any::{Any, TypeId};
 use core::fmt;
 use core::pin::Pin;
 use core::task::Poll;
@@ -13,12 +14,12 @@ use bytes::Bytes;
 use tokio::sync::{Notify, oneshot};
 
 use super::{
-    Inner, Maker, RegistrationOptions, Request, RequestDependencies, RouterLike, ServiceManager,
-    Step, Validate, traced,
+    Inner, Maker, RegistrationOptions, Request, RequestDependencies, RequestShared, RouterLike,
+    ServiceManager, Step, Traced, Validate, traced,
 };
 use crate::debug::{DebugDirection, DebugType};
 use crate::envelope::constants::ProtocolCode;
-use crate::envelope::payloads::PayloadCodec;
+use crate::envelope::payloads::{CodecRefusal, PayloadCodec};
 use crate::failures::errors::{CallError, ProgrammerError};
 use crate::failures::failure::Failure;
 use crate::router::client::{NotificationLike, UnregisterNotificationOptions};
@@ -125,32 +126,73 @@ impl Settling {
     }
 }
 
-struct State<Res, Not> {
-    callbacks: Vec<(u64, NotificationCallback<Not>)>,
+type CallbackSettled = Result<(), Arc<dyn Error + Send + Sync>>;
+
+// what tells the server a subscription is left, its call id and its answer in it, typed by the copy
+// that subscribed
+type Leaving = Box<dyn FnOnce() -> BoxFuture<Result<(), CallError>> + Send>;
+
+// one copy of a notification as what its copies share sees it: what reads a payload once for its
+// callbacks, its types set aside
+trait NotificationReader: Any + Send + Sync {
+    fn read(&self, payload: &Bytes) -> Result<Read, CodecRefusal>;
+
+    fn traced(&self, read: &Read) -> Option<Traced>;
+}
+
+// a copy, held by what it reads for
+type Reader = Arc<dyn NotificationReader>;
+
+// what a copy read, its type set aside
+type Read = Box<dyn Any + Send>;
+
+// what a copy read of a notification, or why it did not
+struct Reading {
+    copy: Reader,
+    read: Result<Read, RouterError>,
+}
+
+// what calls a callback with what its copy read
+type Calling = Box<dyn Fn(&Read) -> BoxFuture<CallbackSettled> + Send + Sync>;
+
+// a callback registered: the copy that reads for it, and what calls it
+struct Listening {
+    id: u64,
+    copy: Reader,
+    call: Calling,
+}
+
+// what a copy's subscribing request gives: what leaves the subscription, if anything does
+type Subscribed = BoxFuture<Result<Option<Leaving>, CallError>>;
+
+struct State {
+    // one for each set of codecs it was asked for with, in their order, the first always there
+    copies: Vec<Reader>,
+    // the callbacks of every copy, in the order they registered
+    listening: Vec<Arc<Listening>>,
+    // the copy whose request subscribed last
+    subscriber: Option<Reader>,
     next: u64,
     registering: Option<Arc<Settling>>,
     unregistering: Option<Arc<Settling>>,
-    subscription: Option<(u32, Res)>,
+    leaving: Option<Leaving>,
     generation: u64,
 }
 
-struct NotificationShared<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec> {
+// what the copies of a notification share, and what its router holds of them: its subscription and
+// its state
+struct NotificationShared {
     manager: Arc<Inner>,
     // its manager's router, a client's, through the port
     router: Arc<dyn RouterLike>,
     procedure: Procedure,
-    requester: Request<Req, Res>,
-    codec: Not,
-    unsubscribe: Option<Unsubscribe<Res::Value>>,
     window: Option<u64>,
-    state: Mutex<State<Res::Value, Not::Value>>,
+    state: Mutex<State>,
     // itself, as its router holds it
-    own: Mutex<Weak<Self>>,
+    own: Weak<Self>,
 }
 
-impl<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec> fmt::Debug
-    for NotificationShared<Req, Res, Not>
-{
+impl fmt::Debug for NotificationShared {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Notification")
@@ -159,87 +201,34 @@ impl<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec> fmt::Debug
     }
 }
 
-impl<Req, Res, Not> NotificationShared<Req, Res, Not>
-where
-    Req: PayloadCodec,
-    Res: PayloadCodec,
-    Not: PayloadCodec,
-    Req::Value: Clone + fmt::Debug + Sync,
-    Res::Value: Clone + fmt::Debug + Sync,
-    Not::Value: Clone + fmt::Debug + Sync,
-{
-    fn liked(&self) -> Option<Arc<dyn NotificationLike>> {
-        let own = locked(&self.own).upgrade()?;
-        let liked: Arc<dyn NotificationLike> = own;
-
-        Some(liked)
-    }
-
-    // held before it is asked for: a notification sent right behind the answer can come before
-    // anything waiting on the answer runs; asked for once its router subscribed it
-    async fn register(
-        &self,
-        (payload, options): (Req::Value, RegistrationOptions),
-    ) -> Result<(), CallError> {
-        let liked = self
-            .liked()
-            .ok_or_else(|| CallError::Disconnected(DISPOSED.to_owned()))?;
-        let registered = async {
-            self.router
-                .register_notification(Arc::clone(&liked))
-                .map_err(CallError::Refused)?
-                .await?;
-
-            let (call_id, response) = self
-                .requester
-                .subscribe_with(payload, (&options, Arc::clone(&liked)))
-                .map_err(CallError::Refused)?
-                .with_call_id()
-                .await?;
-
-            locked(&self.state).subscription = Some((call_id, response));
-
-            Ok(())
-        }
-        .await;
-
-        // a router may hold it when what follows fails, as a subscription can
-        if registered.is_err() && self.router.has_notification(&liked) {
-            self.router
-                .unregister_notification(&liked, &UnregisterNotificationOptions::default())
-                .await;
-        }
-
-        registered
-    }
-
+impl NotificationShared {
     // the last callback out stops the notification: at the other end first, when it can be told,
     // so none comes for it after, then in the router
-    async fn leave(&self) -> Result<(), CallError> {
-        let left = locked(&self.state).subscription.take();
+    async fn leave(self: &Arc<Self>) -> Result<(), CallError> {
+        let leaving = locked(&self.state).leaving.take();
         let mut outcome = Ok(());
         // taken away at the other end, acknowledged: nothing is left there to cancel
         let mut is_acknowledged = false;
 
-        if let (Some(unsubscribe), Some((call_id, response))) = (&self.unsubscribe, left) {
-            match unsubscribe(call_id, response).await {
+        if let Some(leaving) = leaving {
+            match leaving().await {
                 Ok(()) => is_acknowledged = true,
                 Err(error) => outcome = Err(error),
             }
         }
 
-        if let Some(liked) = self.liked() {
-            let options = UnregisterNotificationOptions {
-                cancel: Some(!is_acknowledged),
-            };
+        let options = UnregisterNotificationOptions {
+            cancel: Some(!is_acknowledged),
+        };
 
-            self.router.unregister_notification(&liked, &options).await;
-        }
+        self.router
+            .unregister_notification(&liked_of(self), &options)
+            .await;
 
         outcome
     }
 
-    fn trace(&self, (error, rx): (Option<RouterError>, Option<Not::Value>)) {
+    fn trace(&self, (error, rx): (Option<RouterError>, Option<Traced>)) {
         if !self.manager.is_debugging() {
             return;
         }
@@ -257,24 +246,249 @@ where
                 }),
                 is_answered: false,
                 options: None,
-                rx: rx.map(traced),
+                rx,
                 started: self.manager.notified_now(),
                 tx: None,
                 call_type: DebugType::Notification,
             },
         );
     }
+
+    // * decided as it is made: the first registration made is the one whose payload subscribes, by
+    // `subscribing`, its copy's request
+    fn register(
+        self: &Arc<Self>,
+        (copy, call): (Reader, Calling),
+        subscribing: impl FnOnce(Arc<dyn NotificationLike>) -> Subscribed + Send + 'static,
+    ) -> BoxFuture<Result<NotificationRegistration, CallError>> {
+        let made = Arc::clone(self);
+        let (id, own, way) = {
+            let mut state = locked(&self.state);
+            let id = state.next;
+
+            state.next = state.next.saturating_add(1);
+
+            // ! a leave under way still has its router hold the notification: what comes after it
+            // subscribes anew once it settled
+            let is_held =
+                state.unregistering.is_none() && self.router.has_notification(&liked_of(self));
+            let way = match (state.registering.clone(), is_held) {
+                (Some(registering), _) => Way::Joins(registering),
+                (None, true) => Way::Held,
+                (None, false) => {
+                    let settling = Arc::new(Settling::default());
+
+                    state.registering = Some(Arc::clone(&settling));
+                    state.subscriber = Some(Arc::clone(&copy));
+
+                    Way::Subscribes {
+                        settling,
+                        after: state.unregistering.clone(),
+                    }
+                }
+            };
+
+            // listening first, so a notification the registration lets through is not lost
+            state.listening.push(Arc::new(Listening { id, copy, call }));
+
+            (id, state.generation, way)
+        };
+
+        if matches!(way, Way::Held) {
+            return Box::pin(async move {
+                Ok(NotificationRegistration {
+                    shared: made,
+                    id,
+                    own,
+                })
+            });
+        }
+
+        let (reply, outcome) = oneshot::channel();
+
+        // * the registration goes as it is made, in a task of its own: its future only waits, and
+        // one dropped subscribes all the same
+        self.router.cover(Box::pin(async move {
+            let subscribed = match way {
+                Way::Joins(registering) => registering.wait().await,
+                Way::Held => Ok(()),
+                Way::Subscribes { settling, after } => {
+                    if let Some(unregistering) = after {
+                        drop(unregistering.wait().await);
+                    }
+
+                    let subscribed = made.subscribe(subscribing).await;
+
+                    {
+                        let mut state = locked(&made.state);
+
+                        if state
+                            .registering
+                            .as_ref()
+                            .is_some_and(|held| Arc::ptr_eq(held, &settling))
+                        {
+                            state.registering = None;
+                        }
+                    }
+
+                    // ! its own outcome told before the registrations that joined it hear theirs
+                    let told = subscribed.clone();
+
+                    drop(reply.send(made.outcome_of(((id, own), told))));
+                    settling.settle(subscribed);
+
+                    return;
+                }
+            };
+
+            drop(reply.send(made.outcome_of(((id, own), subscribed))));
+        }));
+
+        Box::pin(async move {
+            outcome
+                .await
+                .unwrap_or_else(|_gone| Err(CallError::Disconnected(DISPOSED.to_owned())))
+        })
+    }
+
+    // held before it is asked for: a notification sent right behind the answer can come before
+    // anything waiting on the answer runs; asked for once its router subscribed it
+    async fn subscribe(
+        self: &Arc<Self>,
+        subscribing: impl FnOnce(Arc<dyn NotificationLike>) -> Subscribed + Send,
+    ) -> Result<(), CallError> {
+        let liked = liked_of(self);
+        let subscribed = async {
+            self.router
+                .register_notification(Arc::clone(&liked))
+                .map_err(CallError::Refused)?
+                .await?;
+
+            // none set aside too, over what a subscription dropped before may have left
+            let leaving = subscribing(Arc::clone(&liked)).await?;
+            let before = core::mem::replace(&mut locked(&self.state).leaving, leaving);
+
+            drop(before);
+
+            Ok(())
+        }
+        .await;
+
+        // a router may hold it when what follows fails, as a subscription can
+        if subscribed.is_err() && self.router.has_notification(&liked) {
+            self.router
+                .unregister_notification(&liked, &UnregisterNotificationOptions::default())
+                .await;
+        }
+
+        subscribed
+    }
+
+    // a registration's outcome once its subscription settled: a callback whose subscription failed,
+    // or went with its connection meanwhile, listens no more
+    fn outcome_of(
+        self: &Arc<Self>,
+        ((id, own), subscribed): ((u64, u64), Result<(), CallError>),
+    ) -> Result<NotificationRegistration, CallError> {
+        let generation = locked(&self.state).generation;
+        let outcome = subscribed.and_then(|()| {
+            // dropped with its connection meanwhile: nothing is left to listen to
+            if own == generation {
+                Ok(())
+            } else {
+                Err(CallError::Disconnected(format!(
+                    "{} was dropped with its connection",
+                    self.procedure.procedure_name
+                )))
+            }
+        });
+
+        if let Err(error) = outcome {
+            let taken = locked(&self.state).take(id);
+
+            drop(taken);
+
+            return Err(error);
+        }
+
+        Ok(NotificationRegistration {
+            shared: Arc::clone(self),
+            id,
+            own,
+        })
+    }
+
+    // what `copy` reads of a payload, or why it does not
+    fn read_by(&self, (copy, payload): (&Reader, &Bytes)) -> Result<Read, RouterError> {
+        copy.read(payload).map_err(|refused| {
+            RouterError::Failure(
+                Failure::protocol(
+                    ProtocolCode::PAYLOAD_UNDECODABLE,
+                    crate::envelope::constants::RouterSide::Client,
+                )
+                // ! a detail of the side's own words: its codec's reason, in spec 17.2's words; the
+                // rest in its cause
+                .saying(refused.reason().to_owned())
+                .of_call(Some(self.procedure.address()), None)
+                .caused_by(Arc::new(refused)),
+            )
+        })
+    }
 }
 
-impl<Req, Res, Not> NotificationLike for NotificationShared<Req, Res, Not>
-where
-    Req: PayloadCodec,
-    Res: PayloadCodec,
-    Not: PayloadCodec,
-    Req::Value: Clone + fmt::Debug + Sync,
-    Res::Value: Clone + fmt::Debug + Sync,
-    Not::Value: Clone + fmt::Debug + Sync,
-{
+impl State {
+    // ! what it gives back is dropped with nothing locked: what a callback owns is the
+    // application's, and its drop may take another registration away
+    fn take(&mut self, id: u64) -> Option<Arc<Listening>> {
+        let at = self.listening.iter().position(|held| held.id == id)?;
+
+        Some(self.listening.remove(at))
+    }
+
+    // the copies that read a notification: each a callback listens by, the earliest first. ! As the
+    // last callback leaves, none listens and the copy that subscribed reads: another may never have
+    // been listened on. The rest is empty for a program of one copy, and allocates nothing
+    fn readers(&self) -> Option<(Reader, Vec<Reader>)> {
+        let first = self
+            .listening
+            .first()
+            .map(|held| &held.copy)
+            .or(self.subscriber.as_ref())
+            .or_else(|| self.copies.first())?;
+        let mut rest: Vec<Reader> = Vec::new();
+
+        for Listening { copy, .. } in self.listening.iter().map(AsRef::as_ref) {
+            if !core::iter::once(first)
+                .chain(&rest)
+                .any(|held| Arc::ptr_eq(held, copy))
+            {
+                rest.push(Arc::clone(copy));
+            }
+        }
+
+        Some((Arc::clone(first), rest))
+    }
+
+    // ! the copies nothing holds any more, the first apart, which stays for the manager's life: a
+    // program that builds its descriptors anew at each ask would keep a copy an ask. Dropped with
+    // nothing locked, their codecs being the application's
+    fn spent(&mut self) -> Vec<Reader> {
+        let at = self.copies.len().min(1);
+
+        self.copies
+            .extract_if(at.., |copy| Arc::strong_count(copy) == 1)
+            .collect()
+    }
+}
+
+// a notification as its router holds it, whichever of its copies asks
+fn liked_of(shared: &Arc<NotificationShared>) -> Arc<dyn NotificationLike> {
+    let liked: Arc<dyn NotificationLike> = Arc::<NotificationShared>::clone(shared);
+
+    liked
+}
+
+impl NotificationLike for NotificationShared {
     fn procedure(&self) -> &Procedure {
         &self.procedure
     }
@@ -286,13 +500,16 @@ where
     // the other end forgot the subscription: the callbacks hear nothing more, their registrations
     // have nothing left to take away, and the next asks anew
     fn drop_with(&self, failure: Option<&Failure>) {
-        {
+        let (leaving, taken) = {
             let mut state = locked(&self.state);
 
             state.generation = state.generation.saturating_add(1);
-            state.subscription = None;
-            state.callbacks.clear();
-        }
+
+            (state.leaving.take(), core::mem::take(&mut state.listening))
+        };
+
+        drop(leaving);
+        drop(taken);
 
         self.manager.dropped.each((
             |listener: &(dyn Fn(&Procedure, Option<&Failure>) + Send + Sync + 'static)| {
@@ -307,8 +524,9 @@ where
         payload: Bytes,
     ) -> Result<BoxFuture<Vec<Result<(), Arc<dyn Error + Send + Sync>>>>, RouterError> {
         if !self
-            .liked()
-            .is_some_and(|liked| self.router.has_notification(&liked))
+            .own
+            .upgrade()
+            .is_some_and(|own| self.router.has_notification(&liked_of(&own)))
         {
             return Err(RouterError::Other(Arc::new(ProgrammerError::new(format!(
                 "{} should not have been triggered",
@@ -316,43 +534,54 @@ where
             )))));
         }
 
-        // a notification that does not decode fails here, for the router to report; its codec's
-        // panic fails it as its refusal does (spec 17.2, item 3)
-        let value = match crate::envelope::payloads::decoded(&self.codec, &payload)
-            .unwrap_or_else(|panicked| Err(crate::envelope::payloads::refusal_saying(&panicked)))
-        {
-            Ok(value) => value,
-            Err(refused) => {
-                let failure = Failure::protocol(
-                    ProtocolCode::PAYLOAD_UNDECODABLE,
-                    crate::envelope::constants::RouterSide::Client,
-                )
-                // ! a detail of the side's own words: its codec's reason, in spec 17.2's words;
-                // the rest in its cause
-                .saying(refused.reason().to_owned())
-                .of_call(Some(self.procedure.address()), None)
-                .caused_by(Arc::new(refused));
-                let error = RouterError::Failure(failure);
-
-                self.trace((Some(error.clone()), None));
-
-                return Err(error);
+        // each copy a callback listens by reads it once
+        let Some((first, rest)) = locked(&self.state).readers() else {
+            return Ok(nothing());
+        };
+        let reading = |copy| Reading {
+            read: self.read_by((&copy, &payload)),
+            copy,
+        };
+        let first = reading(first);
+        let others: Vec<_> = rest.into_iter().map(reading).collect();
+        let readings = || core::iter::once(&first).chain(&others);
+        let Some((copy, read)) =
+            readings().find_map(|reading| Some((&reading.copy, reading.read.as_ref().ok()?)))
+        else {
+            // a notification none reads fails here, the first's failure for the router to report
+            for error in others.iter().filter_map(|other| other.read.as_ref().err()) {
+                self.router.report(error, None);
             }
+
+            return first.read.map(|_| nothing()).inspect_err(|error| {
+                self.trace((Some(error.clone()), None));
+            });
         };
 
-        self.trace((None, Some(value.clone())));
+        // * nothing cloned while nobody listens to the trace
+        if self.manager.is_debugging() {
+            self.trace((None, copy.traced(read)));
+        }
 
-        let callbacks: Vec<NotificationCallback<Not::Value>> = locked(&self.state)
-            .callbacks
+        for error in readings().filter_map(|reading| reading.read.as_ref().err()) {
+            self.router.report(error, None);
+        }
+
+        // ! once it is read and traced, never before: one taken away meanwhile, or dropped with its
+        // connection, hears nothing more. One registered meanwhile hears it when its copy read it
+        let listening = locked(&self.state).listening.clone();
+        // in the order they registered, whichever copy reads for each. One that panics before it
+        // gives its future has settled: reported in this turn, the ones after it called
+        let settling = listening
             .iter()
-            .map(|(_, callback)| Arc::clone(callback))
-            .collect();
-        // one that panics before it gives its future has settled: reported in this turn, the ones
-        // after it called
-        let settling = callbacks
-            .iter()
-            .filter_map(|callback| {
-                caught(("a callback", || callback(value.clone())))
+            .filter_map(|held| {
+                let read = readings()
+                    .find(|reading| Arc::ptr_eq(&reading.copy, &held.copy))?
+                    .read
+                    .as_ref()
+                    .ok()?;
+
+                caught(("a callback", || (held.call)(read)))
                     .map_err(|panicked| self.router.report(&panicked.into(), None))
                     .ok()
             })
@@ -362,7 +591,71 @@ where
     }
 }
 
-type CallbackSettled = Result<(), Arc<dyn Error + Send + Sync>>;
+// one copy of a notification, typed by the codecs it was asked for with: how it reads a payload, and
+// the subscribing request it makes when its callback is the first
+struct NotificationCopy<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec> {
+    requester: Request<Req, Res>,
+    codec: Not,
+    unsubscribe: Option<Unsubscribe<Res::Value>>,
+}
+
+impl<Req, Res, Not> NotificationCopy<Req, Res, Not>
+where
+    Req: PayloadCodec,
+    Res: PayloadCodec,
+    Not: PayloadCodec,
+    Req::Value: Clone + fmt::Debug + Sync,
+    Res::Value: Clone + fmt::Debug + Sync,
+{
+    // * its answer is read by what unsubscribes it alone, this copy's, whichever leaves last
+    async fn subscribe(
+        &self,
+        liked: Arc<dyn NotificationLike>,
+        (payload, options): (Req::Value, RegistrationOptions),
+    ) -> Result<Option<Leaving>, CallError> {
+        let (call_id, response) = self
+            .requester
+            .subscribe_with(payload, (&options, liked))
+            .map_err(CallError::Refused)?
+            .with_call_id()
+            .await?;
+
+        Ok(self.unsubscribe.clone().map(|unsubscribe| {
+            let leaving: Leaving = Box::new(move || unsubscribe(call_id, response));
+
+            leaving
+        }))
+    }
+}
+
+impl<Req, Res, Not> NotificationReader for NotificationCopy<Req, Res, Not>
+where
+    Req: PayloadCodec,
+    Res: PayloadCodec,
+    Not: PayloadCodec,
+    Not::Value: Clone + fmt::Debug + Sync,
+{
+    fn read(&self, payload: &Bytes) -> Result<Read, CodecRefusal> {
+        // its codec's panic fails it as its refusal does (spec 17.2, item 3)
+        crate::envelope::payloads::decoded(&self.codec, payload)
+            .unwrap_or_else(|panicked| Err(crate::envelope::payloads::refusal_saying(&panicked)))
+            .map(|value| {
+                let read: Read = Box::new(value);
+
+                read
+            })
+    }
+
+    fn traced(&self, read: &Read) -> Option<Traced> {
+        read.downcast_ref::<Not::Value>()
+            .map(|value| traced(value.clone()))
+    }
+}
+
+// what a notification nobody listens to settles to
+fn nothing() -> BoxFuture<Vec<CallbackSettled>> {
+    Box::pin(async { Vec::new() })
+}
 
 // what each callback settled to, in their order, once all have: polled together, so one that waits
 // holds back none; a panic as one is polled is its error
@@ -395,51 +688,62 @@ async fn settled(settling: Vec<BoxFuture<CallbackSettled>>) -> Vec<CallbackSettl
     .await
 }
 
-// what takes a registration away, its types set aside
-trait Unregistering: Send + Sync {
-    fn unregister(&self, registration: (u64, u64)) -> BoxFuture<Result<(), CallError>>;
+/// A registration of a notification's callback: what takes it away.
+pub struct NotificationRegistration {
+    shared: Arc<NotificationShared>,
+    id: u64,
+    own: u64,
 }
 
-impl<Req, Res, Not> Unregistering for NotificationShared<Req, Res, Not>
-where
-    Req: PayloadCodec,
-    Res: PayloadCodec,
-    Not: PayloadCodec,
-    Req::Value: Clone + fmt::Debug + Sync,
-    Res::Value: Clone + fmt::Debug + Sync,
-    Not::Value: Clone + fmt::Debug + Sync,
-{
-    fn unregister(&self, (id, own): (u64, u64)) -> BoxFuture<Result<(), CallError>> {
-        let leaving = {
-            let mut state = locked(&self.state);
+impl fmt::Debug for NotificationRegistration {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("NotificationRegistration")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
 
-            // taken away already, or dropped with its connection
-            if own != state.generation || !state.callbacks.iter().any(|(held, _)| *held == id) {
-                return Box::pin(async { Ok(()) });
-            }
+impl NotificationRegistration {
+    /// Takes its callback away; the last out leaves the subscription.
+    ///
+    /// # Errors
+    ///
+    /// A [`CallError`] when its router cannot end the subscription.
+    pub fn unregister(&self) -> BoxFuture<Result<(), CallError>> {
+        let mut state = locked(&self.shared.state);
 
-            state.callbacks.retain(|(held, _)| *held != id);
+        // dropped with its connection
+        if self.own != state.generation {
+            return Box::pin(async { Ok(()) });
+        }
 
-            state.callbacks.is_empty().then(|| {
-                let settling = Arc::new(Settling::default());
-
-                state.unregistering = Some(Arc::clone(&settling));
-
-                settling
-            })
-        };
-        let Some(settling) = leaving else {
+        // taken away already
+        let Some(taken) = state.take(self.id) else {
             return Box::pin(async { Ok(()) });
         };
-        let Some(own) = locked(&self.own).upgrade() else {
+
+        // the last out of every copy marks the notification leaving
+        let settling = state.listening.is_empty().then(|| {
+            let settling = Arc::new(Settling::default());
+
+            state.unregistering = Some(Arc::clone(&settling));
+
+            settling
+        });
+
+        drop(state);
+        drop(taken);
+
+        let Some(settling) = settling else {
             return Box::pin(async { Ok(()) });
         };
+        let own = Arc::clone(&self.shared);
         let (reply, outcome) = oneshot::channel();
-        let router = Arc::clone(&own.router);
 
         // * the leave goes as it is made, in a task of its own: its future only waits, and one
         // dropped leaves no registration after it waiting on a leave that never settles
-        router.cover(Box::pin(async move {
+        self.shared.router.cover(Box::pin(async move {
             let left = own.leave().await;
 
             {
@@ -466,36 +770,13 @@ where
     }
 }
 
-/// A registration of a notification's callback: what takes it away.
-pub struct NotificationRegistration {
-    shared: Arc<dyn Unregistering>,
-    id: u64,
-    own: u64,
-}
-
-impl fmt::Debug for NotificationRegistration {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("NotificationRegistration")
-            .field("id", &self.id)
-            .finish_non_exhaustive()
-    }
-}
-
-impl NotificationRegistration {
-    /// Takes its callback away; the last out leaves the subscription.
-    ///
-    /// # Errors
-    ///
-    /// A [`CallError`] when its router cannot end the subscription.
-    pub fn unregister(&self) -> BoxFuture<Result<(), CallError>> {
-        self.shared.unregister((self.id, self.own))
-    }
-}
-
 /// A notification a client hears, one per procedure: what registers a callback to it.
+///
+/// Typed by the codecs it was asked for with: two of one procedure, by two copies generated of the
+/// same messages, share one subscription, each callback hearing what its own copy reads.
 pub struct Notification<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec> {
-    shared: Arc<NotificationShared<Req, Res, Not>>,
+    shared: Arc<NotificationShared>,
+    copy: Arc<NotificationCopy<Req, Res, Not>>,
 }
 
 impl<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec> Clone
@@ -504,6 +785,7 @@ impl<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec> Clone
     fn clone(&self) -> Self {
         Self {
             shared: Arc::clone(&self.shared),
+            copy: Arc::clone(&self.copy),
         }
     }
 }
@@ -534,17 +816,14 @@ where
         &self.shared.procedure
     }
 
-    /// What its router holds of it.
+    /// What its router holds of it, one for every copy of it.
     #[must_use]
     pub fn as_like(&self) -> Arc<dyn NotificationLike> {
-        let liked: Arc<dyn NotificationLike> =
-            Arc::<NotificationShared<Req, Res, Not>>::clone(&self.shared);
-
-        liked
+        liked_of(&self.shared)
     }
 
     /// Registers `callback`, listening first: its subscribing call goes with `payload` when no
-    /// subscription is held, and the registration waits for it.
+    /// subscription is held, and the registration waits for it. While one is, `payload` goes nowhere.
     ///
     /// # Errors
     ///
@@ -567,101 +846,20 @@ where
             });
         }
 
-        let shared = Arc::clone(&self.shared);
-        let liked = shared.liked();
-        // * decided as it is made: the first registration made is the one whose payload subscribes
-        let (id, own, way) = {
-            let mut state = locked(&shared.state);
-            let id = state.next;
+        let copy: Reader = Arc::<NotificationCopy<Req, Res, Not>>::clone(&self.copy);
+        let (asking, options) = (Arc::clone(&self.copy), options.clone());
 
-            state.next = state.next.saturating_add(1);
-            // listening first, so a notification the registration lets through is not lost
-            state.callbacks.push((id, callback));
-
-            // ! a leave under way still has its router hold the notification: what comes after it
-            // subscribes anew once it settled
-            let is_held = state.unregistering.is_none()
-                && liked.is_some_and(|liked| shared.router.has_notification(&liked));
-            let way = match (state.registering.clone(), is_held) {
-                (Some(registering), _) => Way::Joins(registering),
-                (None, true) => Way::Held,
-                (None, false) => {
-                    let settling = Arc::new(Settling::default());
-
-                    state.registering = Some(Arc::clone(&settling));
-
-                    Way::Subscribes {
-                        settling,
-                        after: state.unregistering.clone(),
-                    }
-                }
-            };
-
-            (id, state.generation, way)
-        };
-
-        if matches!(way, Way::Held) {
-            let unregistering: Arc<dyn Unregistering> = shared;
-
-            return Box::pin(async move {
-                Ok(NotificationRegistration {
-                    shared: unregistering,
-                    id,
-                    own,
-                })
-            });
-        }
-
-        let (reply, outcome) = oneshot::channel();
-        let options = options.clone();
-        let registering = Arc::clone(&shared);
-
-        // * the registration goes as it is made, in a task of its own: its future only waits, and
-        // one dropped subscribes all the same
-        shared.router.cover(Box::pin(async move {
-            let shared = registering;
-            let subscribed = match way {
-                Way::Joins(registering) => registering.wait().await,
-                Way::Held => Ok(()),
-                Way::Subscribes { settling, after } => {
-                    if let Some(unregistering) = after {
-                        drop(unregistering.wait().await);
-                    }
-
-                    let registered = shared.register((payload, options)).await;
-
-                    {
-                        let mut state = locked(&shared.state);
-
-                        if state
-                            .registering
-                            .as_ref()
-                            .is_some_and(|held| Arc::ptr_eq(held, &settling))
-                        {
-                            state.registering = None;
-                        }
-                    }
-
-                    // ! its own outcome told before the registrations that joined it hear theirs
-                    let told = registered.clone();
-                    let outcome = outcome_of(&shared, ((id, own), told));
-
-                    drop(reply.send(outcome));
-                    settling.settle(registered);
-
-                    return;
-                }
-            };
-            let outcome = outcome_of(&shared, ((id, own), subscribed));
-
-            drop(reply.send(outcome));
-        }));
-
-        Box::pin(async move {
-            outcome
-                .await
-                .unwrap_or_else(|_gone| Err(CallError::Disconnected(DISPOSED.to_owned())))
-        })
+        self.shared.register(
+            (
+                copy,
+                Box::new(move |read| match read.downcast_ref::<Not::Value>() {
+                    Some(value) => callback(value.clone()),
+                    // its own copy read it, so it is of its type
+                    None => Box::pin(async { Ok(()) }),
+                }),
+            ),
+            move |liked| Box::pin(async move { asking.subscribe(liked, (payload, options)).await }),
+        )
     }
 }
 
@@ -676,56 +874,77 @@ enum Way {
     },
 }
 
-// a registration's outcome once its subscription settled: a callback whose subscription failed, or
-// went with its connection meanwhile, listens no more
-fn outcome_of<Req, Res, Not>(
-    shared: &Arc<NotificationShared<Req, Res, Not>>,
-    ((id, own), subscribed): ((u64, u64), Result<(), CallError>),
-) -> Result<NotificationRegistration, CallError>
-where
-    Req: PayloadCodec,
-    Res: PayloadCodec,
-    Not: PayloadCodec,
-    Req::Value: Clone + fmt::Debug + Sync,
-    Res::Value: Clone + fmt::Debug + Sync,
-    Not::Value: Clone + fmt::Debug + Sync,
-{
-    let generation = locked(&shared.state).generation;
-    let outcome = subscribed.and_then(|()| {
-        // dropped with its connection meanwhile: nothing is left to listen to
-        if own == generation {
-            Ok(())
-        } else {
-            Err(CallError::Disconnected(format!(
-                "{} was dropped with its connection",
-                shared.procedure.procedure_name
-            )))
-        }
-    });
-
-    if let Err(error) = outcome {
-        locked(&shared.state)
-            .callbacks
-            .retain(|(held, _)| *held != id);
-
-        return Err(error);
-    }
-
-    let unregistering: Arc<dyn Unregistering> =
-        Arc::<NotificationShared<Req, Res, Not>>::clone(shared);
-
-    Ok(NotificationRegistration {
-        shared: unregistering,
-        id,
-        own,
-    })
+// what a payload is told apart by: its message's full name where its codec names one, two copies
+// generated of it being two types, else its codec's type
+struct PayloadIdentity {
+    codec: TypeId,
+    message: Option<String>,
 }
 
-/// A notification a manager made, kept for its life: asked for again, the same is given.
-pub(super) struct Known {
-    procedure: Procedure,
+impl PayloadIdentity {
+    fn of<C: PayloadCodec>(codec: &C) -> Self {
+        Self {
+            codec: TypeId::of::<C>(),
+            message: codec.message().map(str::to_owned),
+        }
+    }
+
+    fn is_same_as(&self, other: &Self) -> bool {
+        match (&self.message, &other.message) {
+            (Some(message), Some(asked)) => message == asked,
+            _ => self.codec == other.codec,
+        }
+    }
+}
+
+// what a notification is asked for with beside its procedure: its window, and its three payloads,
+// its request's, its result's and its own
+struct Asked {
     window: Option<u64>,
-    notification: Arc<dyn Any + Send + Sync>,
+    payloads: [PayloadIdentity; 3],
+}
+
+/// A notification a manager made, kept for its life: asked for again, the same is given, or its
+/// copy of the codecs asked for.
+pub(super) struct Known {
+    asked: Asked,
+    shared: Arc<NotificationShared>,
+}
+
+impl Known {
+    // why another asked for is not this one
+    fn refusal_of(&self, procedure: &Procedure, asked: &Asked) -> Option<ProgrammerError> {
+        let held = &self.asked;
+        let difference = difference_of(&self.shared.procedure, procedure).or_else(|| {
+            (held.window != asked.window).then(|| {
+                format!(
+                    "{}, not {}",
+                    window_of(held.window),
+                    window_of(asked.window)
+                )
+            })
+        });
+
+        if let Some(difference) = difference {
+            return Some(ProgrammerError::new(format!(
+                "{}/{} is already a notification with {difference}",
+                procedure.service_id, procedure.procedure_id
+            )));
+        }
+
+        let are_same = held
+            .payloads
+            .iter()
+            .zip(&asked.payloads)
+            .all(|(held, asked)| held.is_same_as(asked));
+
+        (!are_same).then(|| {
+            ProgrammerError::new(format!(
+                "{}/{} is already a notification of other payloads",
+                procedure.service_id, procedure.procedure_id
+            ))
+        })
+    }
 }
 
 // what tells two declarations of one procedure apart
@@ -768,7 +987,8 @@ fn window_of(window: Option<u64>) -> String {
     )
 }
 
-// the notification of `procedure`, one per procedure: asked for again, the same is given
+// the notification of `procedure`, one per procedure: asked for again, the same is given, or its copy
+// of the codecs asked for
 pub(super) fn notification_of<Req, Res, Not>(
     manager: &ServiceManager,
     (procedure, dependencies): (&Procedure, NotificationDependencies<Req, Res, Not>),
@@ -785,95 +1005,126 @@ where
     manager.checked((procedure, Maker::Notification))?;
 
     let key = (procedure.service_id, procedure.procedure_id);
-    let known = locked(&manager.inner.notifications).get(&key).map(|known| {
-        (
-            known.procedure.clone(),
-            known.window,
-            Arc::clone(&known.notification),
-        )
-    });
+    let window = dependencies.window;
+    let asked = Asked {
+        window,
+        payloads: [
+            PayloadIdentity::of(&dependencies.request),
+            PayloadIdentity::of(&dependencies.result),
+            PayloadIdentity::of(&dependencies.notification),
+        ],
+    };
+    // ! one lock from the look to the insertion, so two first asks at once are given one
+    // notification. No codec is cloned nor dropped under it: what is not taken goes with the
+    // arguments, after it, since a codec is the application's code
+    let mut notifications = locked(&manager.notifications);
+    let known = notifications.get(&key);
 
-    if let Some((held, window, notification)) = known {
-        let difference = difference_of(&held, procedure).or_else(|| {
-            (window != dependencies.window).then(|| {
-                format!(
-                    "{}, not {}",
-                    window_of(window),
-                    window_of(dependencies.window)
-                )
-            })
-        });
-
-        if let Some(difference) = difference {
-            return Err(ProgrammerError::new(format!(
-                "{}/{} is already a notification with {difference}",
-                procedure.service_id, procedure.procedure_id
-            )));
-        }
-
-        return notification
-            .downcast_ref::<Notification<Req, Res, Not>>()
-            .cloned()
-            .ok_or_else(|| {
-                ProgrammerError::new(format!(
-                    "{}/{} is already a notification of other payloads",
-                    procedure.service_id, procedure.procedure_id
-                ))
-            });
+    if let Some(refusal) = known.and_then(|known| known.refusal_of(procedure, &asked)) {
+        return Err(refusal);
     }
 
-    if dependencies.window == Some(0) {
+    if let Some(copy) = known.and_then(|known| copy_of(&known.shared, &dependencies)) {
+        return Ok(copy);
+    }
+
+    if window == Some(0) {
         return Err(ProgrammerError::new(
             "a window is a whole number above 0, not 0",
         ));
     }
 
-    let requester = Request {
-        shared: manager.requester_of(
-            procedure,
-            (
-                RequestDependencies {
+    // its subscribing request is a requester of the procedure, declared as it is made
+    let series = manager.inner.port.declare_requester(procedure)?;
+    let shared = known.map_or_else(
+        || {
+            Arc::new_cyclic(|own| NotificationShared {
+                manager: Arc::clone(&manager.inner),
+                router: Arc::clone(&manager.inner.port),
+                procedure: procedure.clone(),
+                window,
+                state: Mutex::new(State {
+                    copies: Vec::new(),
+                    listening: Vec::new(),
+                    subscriber: None,
+                    next: 1,
+                    registering: None,
+                    unregistering: None,
+                    leaving: None,
+                    generation: 0,
+                }),
+                own: Weak::clone(own),
+            })
+        },
+        |known| Arc::clone(&known.shared),
+    );
+    let copy = Arc::new(NotificationCopy {
+        requester: Request {
+            shared: Arc::new(RequestShared {
+                manager: Arc::clone(&manager.inner),
+                procedure: procedure.clone(),
+                dependencies: RequestDependencies {
                     request: dependencies.request,
                     result: dependencies.result,
                     validate: dependencies.validate,
                     fail_fast: dependencies.fail_fast,
                 },
-                DebugType::Request,
-            ),
-        )?,
-    };
-    let shared = Arc::new(NotificationShared {
-        manager: Arc::clone(&manager.inner),
-        router: Arc::clone(&manager.inner.port),
-        procedure: procedure.clone(),
-        requester,
+                series,
+                call_type: DebugType::Request,
+            }),
+        },
         codec: dependencies.notification,
         unsubscribe: dependencies.unsubscribe,
-        window: dependencies.window,
-        state: Mutex::new(State {
-            callbacks: Vec::new(),
-            next: 1,
-            registering: None,
-            unregistering: None,
-            subscription: None,
-            generation: 0,
-        }),
-        own: Mutex::new(Weak::new()),
     });
+    let read: Reader = Arc::<NotificationCopy<Req, Res, Not>>::clone(&copy);
 
-    *locked(&shared.own) = Arc::downgrade(&shared);
+    let spent = {
+        let mut state = locked(&shared.state);
+        let spent = state.spent();
 
-    let notification = Notification { shared };
-    let kept: Arc<dyn Any + Send + Sync> = Arc::new(notification.clone());
+        state.copies.push(read);
 
-    locked(&manager.inner.notifications).insert(
-        key,
-        Known {
-            procedure: procedure.clone(),
-            window: dependencies.window,
-            notification: kept,
-        },
-    );
+        spent
+    };
 
-    Ok(notification)
+    notifications.entry(key).or_insert_with(|| Known {
+        asked,
+        shared: Arc::clone(&shared),
+    });
+    drop(notifications);
+    drop(spent);
+
+    Ok(Notification { shared, copy })
+}
+
+// the copy of a notification made for the codecs asked for, when one was. ! Of their types is not
+// enough: one codec of a message by its descriptor serves every schema, and writes a message of its
+// own alone
+fn copy_of<Req, Res, Not>(
+    shared: &Arc<NotificationShared>,
+    asked: &NotificationDependencies<Req, Res, Not>,
+) -> Option<Notification<Req, Res, Not>>
+where
+    Req: PayloadCodec,
+    Res: PayloadCodec,
+    Not: PayloadCodec,
+{
+    let copy = locked(&shared.state).copies.iter().find_map(|copy| {
+        let copy: Arc<dyn Any + Send + Sync> = Arc::<dyn NotificationReader>::clone(copy);
+
+        Arc::downcast::<NotificationCopy<Req, Res, Not>>(copy)
+            .ok()
+            .filter(|copy| {
+                let held = &copy.requester.shared.dependencies;
+
+                held.request.is_same_schema(&asked.request)
+                    && held.result.is_same_schema(&asked.result)
+                    && copy.codec.is_same_schema(&asked.notification)
+            })
+    })?;
+
+    Some(Notification {
+        shared: Arc::clone(shared),
+        copy,
+    })
 }

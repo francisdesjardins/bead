@@ -96,7 +96,7 @@ export interface ISocketTransport extends IWiredTransport {
 export interface IWiringCut {
   /** Its server's transports; none where it writes no server. */
   readonly server?: readonly IWiredTransport[];
-  /** Its client's transports; none where it writes no client. */
+  /** Its client's transports; none where it makes no client. */
   readonly client?: readonly IWiredTransport[];
   /** Whether it holds a gateway: an output with a gateway and a server (decision 0058). */
   readonly gateway?: boolean;
@@ -268,6 +268,37 @@ export const selectionOf = <Held extends IHeld>(
   });
 };
 
+/**
+ * The selectors of `selectors` that `procedures` does not hold whole: each that names a procedure it
+ * leaves out of `blueprint`, or none there. None where `procedures` is absent, which holds every one.
+ */
+export const leftOutOf = (
+  blueprint: IBlueprint,
+  details: { readonly procedures: Selections | undefined; readonly selectors: readonly string[] }
+): string[] => {
+  const { procedures, selectors } = details;
+
+  if (procedures === undefined) {
+    return [];
+  }
+
+  const every = everyOf(blueprint);
+  const held = new Set(selectionOf(procedures, every));
+
+  return selectors.filter((selector) => {
+    const named = every.filter((each) => {
+      return names(selector, each);
+    });
+
+    return (
+      named.length === 0 ||
+      named.some((each) => {
+        return !held.has(each);
+      })
+    );
+  });
+};
+
 // the blueprint with only the procedures `held` holds, a service it holds none of left out
 const viewOf = (blueprint: IBlueprint, held: readonly IHeld[]): IBlueprint => {
   const kept = new Set(held.map(nameOf));
@@ -340,7 +371,10 @@ export const cutOf = (blueprint: IBlueprint, sides: ISides): ICut => {
       ? {
           wiring: {
             ...(sides.server === undefined ? {} : { server: wiredOf(sides.server.transports) }),
-            ...(sides.client === undefined ? {} : { client: wiredOf(sides.client.transports) }),
+            // a client of no transport is the application's to make
+            ...(sides.client?.transports?.length === 0 || sides.client === undefined
+              ? {}
+              : { client: wiredOf(sides.client.transports) }),
             ...(sides.gateway !== undefined && sides.server !== undefined ? { gateway: true } : {}),
           },
         }
@@ -366,6 +400,30 @@ export const cutOf = (blueprint: IBlueprint, sides: ISides): ICut => {
           }),
         }),
   };
+};
+
+/**
+ * The service an output's own files stand beside, in its C# namespace, and name the source of: its
+ * first, and never one that a client outside its wiring holds alone, so that such a client moves none.
+ */
+export const leadOf = (cut: ICut): IServiceEntry | undefined => {
+  const { services } = cut.blueprint;
+
+  if (cut.wiring === undefined || cut.wiring.client !== undefined) {
+    return services[0];
+  }
+
+  const routed = new Set(
+    (cut.gateway?.services ?? []).map((service) => {
+      return service.serviceName;
+    })
+  );
+
+  return (
+    services.find(({ serviceName }) => {
+      return cut.served?.has(serviceName) === true || routed.has(serviceName);
+    }) ?? services[0]
+  );
 };
 
 /**

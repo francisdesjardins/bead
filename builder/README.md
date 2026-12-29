@@ -138,7 +138,9 @@ alone, so keep both with `client: {}` beside a `server` that has settings.
   transport takes, by a key you choose. A transport answers a call to any other procedure as if it had no
   resolver (spec 9.11). A transport takes no command, since a server sends commands and answers none.
 - `client.procedures` is what the client class calls and, for commands, answers. `client.transports` lists
-  the clients the wiring makes.
+  the clients the wiring makes. Beside a wired `server`, `transports: {}` leaves the client out of the wiring,
+  for your application to make: one a peer, say, whose names are known only as it runs. `init --client`
+  adds its transports there, and the wiring then makes it.
 - `gateway.procedures` is what the HTTP routes, the OpenAPI document and the HTTP client hold. `gateway: {}`
   holds every request and every procedure that notifies.
 - `wiring: {}` generates the code that makes and joins the transports, the server and the clients
@@ -234,7 +236,12 @@ brokers with `docker compose up -d --wait`. After an edit of `.env`, add `--forc
 Run `init` again to add a side, a transport, a gateway or a procedure. It adds only the new files, and
 `BEADC-TODO.md` gives the lines to add to the files you own and those they replace, as a diff. The same
 choices again write nothing. A contrary name, language, layout or contract is refused, with each difference
-named.
+named. Every line of the service's `beadc.yaml` stays. Where `init` cannot add a choice to it as it is
+written, over an alias say, it refuses, and says how to write that output.
+
+`--procedure` adds to a side whose `procedures` is one `include` list. Over any other selection, one with an
+`exclude` say, `init` refuses a procedure that selection leaves out, and you select it there yourself. A side
+added beside such a selection takes the same one, but beside `[]`, where it takes every procedure.
 
 `init` plans every file before it writes any. It refuses to run if one of them is there already and is not
 beadc's own, and puts back what it replaced if a write fails.

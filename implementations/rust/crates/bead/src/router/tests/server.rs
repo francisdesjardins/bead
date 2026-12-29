@@ -11,7 +11,7 @@ use super::{answered, locked, options_of, request_header_of};
 use crate::credentials::admissions::BeforeRequest;
 use crate::debug::DebugDirection;
 use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions};
-use crate::envelope::constants::{ProcedureKind, ProtocolCode};
+use crate::envelope::constants::{EnvelopeKind, ProcedureKind, ProtocolCode};
 use crate::envelope::payloads::{CodecRefusal, PayloadCodec, TextCodec};
 use crate::envelope::{Envelope, RequestHeader};
 use crate::failures::errors::CallError;
@@ -739,6 +739,7 @@ async fn counts_a_command_whose_signal_ends_after_the_dispose_as_closed_failed_a
         options.signal = Some(ending.clone());
         served.transport.open(&first(), true);
         served.settle().await;
+        drop(served.sent_since());
 
         let mut request = RouterRequest::new(command.clone(), &options);
 
@@ -790,6 +791,20 @@ async fn counts_a_command_whose_signal_ends_after_the_dispose_as_closed_failed_a
             ],
             "signal first {is_signal_first}"
         );
+
+        let kinds: Vec<EnvelopeKind> = served
+            .transport
+            .take()
+            .iter()
+            .map(|(_, envelope)| envelope.kind())
+            .collect();
+
+        // its peer told, as of any call cancelled (spec 10.1)
+        if is_signal_first {
+            assert_eq!(kinds, [EnvelopeKind::Request, EnvelopeKind::Cancel]);
+        } else {
+            assert_eq!(kinds, [EnvelopeKind::Request]);
+        }
     }
 }
 
@@ -869,6 +884,86 @@ async fn a_call_whose_signal_ends_after_its_router_s_dispose_and_before_its_turn
             assert_eq!(went, 1, "it went");
         }
     }
+}
+
+// spec 9.1; debugging 9.7: what comes first ends the command, though the close lets go of it in a
+// later turn
+#[tokio::test]
+async fn a_command_whose_signal_ends_after_its_connection_closed_fails_as_closed_and_one_whose_signal_ended_before_as_cancelled()
+ {
+    for (steps, is_closed) in [
+        ("close cancel", true),
+        ("close cancel dispose", true),
+        ("cancel close", false),
+        ("cancel close dispose", false),
+    ] {
+        let registry = registry();
+        let served = Served::new(&counted_options(&registry));
+        let ending = CancellationToken::new();
+
+        served.transport.open(&first(), true);
+        served.settle().await;
+
+        let waiting = commanded(&served, &options_ending(&ending)).expect("a command");
+
+        served.settle().await;
+
+        let mut disposed = None;
+
+        for step in steps.split(' ') {
+            match step {
+                "cancel" => ending.cancel(),
+                "close" => served.transport.close_connection(&first()),
+                _ => disposed = Some(served.router.dispose()),
+            }
+        }
+
+        if let Some(disposed) = disposed {
+            disposed.await.expect("disposed");
+        }
+
+        let ended = answered(waiting).await.expect_err("ended");
+        let status = if is_closed { "closed" } else { "cancelled" };
+
+        assert!(
+            if is_closed {
+                matches!(ended, CallError::Disconnected(_))
+            } else {
+                matches!(ended, CallError::Cancelled(_))
+            },
+            "{steps}: {ended:?}"
+        );
+        assert!(
+            counted_of((&registry, "echo"))
+                .iter()
+                .any(|line| line.contains(&format!("rpc_status_code=\"{status}\"}} 1"))),
+            "{steps}"
+        );
+    }
+}
+
+// spec 9.1; debugging 9.1 and 9.3
+#[tokio::test]
+async fn a_command_whose_signal_ends_before_its_turn_goes_nowhere_and_counts_nothing() {
+    let registry = registry();
+    let served = Served::new(&counted_options(&registry));
+    let ending = CancellationToken::new();
+
+    served.transport.open(&first(), true);
+    served.settle().await;
+    drop(served.sent_since());
+
+    let waiting = commanded(&served, &options_ending(&ending)).expect("a command");
+
+    ending.cancel();
+
+    let ended = answered(waiting).await.expect_err("ended");
+
+    assert!(matches!(ended, CallError::Cancelled(_)), "{ended:?}");
+    // * past every bound a side gives a send (spec 15.12)
+    served.clock.advance(Duration::from_secs(5)).await;
+    assert!(served.sent_since().is_empty(), "unsent");
+    assert!(counted_of((&registry, "echo")).is_empty(), "no call");
 }
 
 // spec 9.1; debugging 9.3

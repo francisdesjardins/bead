@@ -19,18 +19,18 @@ pub struct InteropProcedures {
     ///
     /// <p>Answers once a delay passed, and counts the calls cancelled first.</p>
     pub get_http_status2: ::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>,
-    /// The procedure `cancellations`, which admits every call.
+    /// The procedure `get`, which admits every call.
     ///
     /// <p>Answers how many calls to slow its connection cancelled.</p>
-    pub cancellations: ::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>,
+    pub get: ::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>,
     /// The procedure `denied`, which admits a call its hook `match` admits.
     ///
     /// <p>Admits nobody.</p>
     pub denied: ::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>,
-    /// The procedure `broken`, which admits every call.
+    /// The procedure `made`, which admits every call.
     ///
     /// <p>Throws before it answers.</p>
-    pub broken: ::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>,
+    pub made: ::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>,
     /// The procedure `bytes`, which admits every call.
     ///
     /// <p>Answers a string of the length asked for.</p>
@@ -108,32 +108,32 @@ impl InteropProcedures {
 
     fn made() -> Result<Self, ::bead::ProgrammerError> {
         Ok(Self {
-            r#type: Self::r#type()?,
-            self_: Self::self_()?,
-            get_http_status2: Self::get_http_status2()?,
-            cancellations: Self::cancellations()?,
-            denied: Self::denied()?,
-            broken: Self::broken()?,
-            bytes: Self::bytes()?,
-            ask: Self::ask()?,
-            clock: Self::clock()?,
-            ticks: Self::ticks()?,
-            tick: Self::tick()?,
-            login: Self::login()?,
-            logout: Self::logout()?,
-            whoami: Self::whoami()?,
-            register: Self::register()?,
-            unregister: Self::unregister()?,
-            end_session: Self::end_session()?,
-            end_sessions_of: Self::end_sessions_of()?,
-            checked: Self::checked()?,
-            guarded: Self::guarded()?,
-            barred: Self::barred()?,
+            r#type: Self::describe_type()?,
+            self_: Self::describe_self()?,
+            get_http_status2: Self::describe_get_http_status2()?,
+            get: Self::describe_get()?,
+            denied: Self::describe_denied()?,
+            made: Self::describe_made()?,
+            bytes: Self::describe_bytes()?,
+            ask: Self::describe_ask()?,
+            clock: Self::describe_clock()?,
+            ticks: Self::describe_ticks()?,
+            tick: Self::describe_tick()?,
+            login: Self::describe_login()?,
+            logout: Self::describe_logout()?,
+            whoami: Self::describe_whoami()?,
+            register: Self::describe_register()?,
+            unregister: Self::describe_unregister()?,
+            end_session: Self::describe_end_session()?,
+            end_sessions_of: Self::describe_end_sessions_of()?,
+            checked: Self::describe_checked()?,
+            guarded: Self::describe_guarded()?,
+            barred: Self::describe_barred()?,
         })
     }
 
     // the descriptor of `type`
-    fn r#type() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_type() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -153,7 +153,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `self`
-    fn self_() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_self() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -173,7 +173,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `getHTTPStatus2`
-    fn get_http_status2() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_get_http_status2() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -192,14 +192,14 @@ impl InteropProcedures {
         })
     }
 
-    // the descriptor of `cancellations`
-    fn cancellations() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    // the descriptor of `get`
+    fn describe_get() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
                 procedure_id: 4,
                 service_revision: 3,
-                procedure_name: "cancellations".to_owned(),
+                procedure_name: "get".to_owned(),
                 procedure_kind: None,
                 maximum_payload_bytes: None,
                 deprecation: None,
@@ -213,7 +213,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `denied`
-    fn denied() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_denied() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -232,14 +232,14 @@ impl InteropProcedures {
         })
     }
 
-    // the descriptor of `broken`
-    fn broken() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    // the descriptor of `made`
+    fn describe_made() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
                 procedure_id: 6,
                 service_revision: 3,
-                procedure_name: "broken".to_owned(),
+                procedure_name: "made".to_owned(),
                 procedure_kind: None,
                 maximum_payload_bytes: None,
                 deprecation: None,
@@ -253,7 +253,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `bytes`
-    fn bytes() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_bytes() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -273,7 +273,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `ask`
-    fn ask() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_ask() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -293,7 +293,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `clock`
-    fn clock() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_clock() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::command_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -313,7 +313,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `ticks`
-    fn ticks() -> Result<::bead::NotifyingDescriptor<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_ticks() -> Result<::bead::NotifyingDescriptor<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::notifying_of(
             ::bead::DescriptorInit {
                 procedure: ::bead::Procedure {
@@ -336,7 +336,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `tick`
-    fn tick() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_tick() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -356,7 +356,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `login`
-    fn login() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_login() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -376,7 +376,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `logout`
-    fn logout() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_logout() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -396,7 +396,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `whoami`
-    fn whoami() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_whoami() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -416,7 +416,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `register`
-    fn register() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_register() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -436,7 +436,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `unregister`
-    fn unregister() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_unregister() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -456,7 +456,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `endSession`
-    fn end_session() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_end_session() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -476,7 +476,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `endSessionsOf`
-    fn end_sessions_of() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_end_sessions_of() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -496,7 +496,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `checked`
-    fn checked() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_checked() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -516,7 +516,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `guarded`
-    fn guarded() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_guarded() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -536,7 +536,7 @@ impl InteropProcedures {
     }
 
     // the descriptor of `barred`
-    fn barred() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+    fn describe_barred() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 1,
@@ -562,9 +562,9 @@ impl InteropProcedures {
             ::bead::ServiceProcedure::from(&self.r#type),
             ::bead::ServiceProcedure::from(&self.self_),
             ::bead::ServiceProcedure::from(&self.get_http_status2),
-            ::bead::ServiceProcedure::from(&self.cancellations),
+            ::bead::ServiceProcedure::from(&self.get),
             ::bead::ServiceProcedure::from(&self.denied),
-            ::bead::ServiceProcedure::from(&self.broken),
+            ::bead::ServiceProcedure::from(&self.made),
             ::bead::ServiceProcedure::from(&self.bytes),
             ::bead::ServiceProcedure::from(&self.ask),
             ::bead::ServiceProcedure::from(&self.clock),
@@ -690,12 +690,12 @@ pub struct InteropResolvers {
     pub self_: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
     /// The resolver of `getHTTPStatus2`.
     pub get_http_status2: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
-    /// The resolver of `cancellations`.
-    pub cancellations: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `get`.
+    pub get: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
     /// The resolver of `denied`.
     pub denied: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
-    /// The resolver of `broken`.
-    pub broken: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `made`.
+    pub made: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
     /// The resolver of `bytes`.
     pub bytes: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
     /// The resolver of `ask`.
@@ -768,18 +768,18 @@ pub struct InteropRequesters {
     ///
     /// <p>Answers once a delay passed, and counts the calls cancelled first.</p>
     pub get_http_status2: ::bead::Request<::bead::JsonCodec, ::bead::JsonCodec>,
-    /// The requester of `cancellations`.
+    /// The requester of `get`.
     ///
     /// <p>Answers how many calls to slow its connection cancelled.</p>
-    pub cancellations: ::bead::Request<::bead::JsonCodec, ::bead::JsonCodec>,
+    pub get: ::bead::Request<::bead::JsonCodec, ::bead::JsonCodec>,
     /// The requester of `denied`.
     ///
     /// <p>Admits nobody.</p>
     pub denied: ::bead::Request<::bead::JsonCodec, ::bead::JsonCodec>,
-    /// The requester of `broken`.
+    /// The requester of `made`.
     ///
     /// <p>Throws before it answers.</p>
-    pub broken: ::bead::Request<::bead::JsonCodec, ::bead::JsonCodec>,
+    pub made: ::bead::Request<::bead::JsonCodec, ::bead::JsonCodec>,
     /// The requester of `bytes`.
     ///
     /// <p>Answers a string of the length asked for.</p>
@@ -991,9 +991,9 @@ impl InteropServer {
         self.service.on(&self.procedures.r#type, resolvers.r#type)?;
         self.service.on(&self.procedures.self_, resolvers.self_)?;
         self.service.on(&self.procedures.get_http_status2, resolvers.get_http_status2)?;
-        self.service.on(&self.procedures.cancellations, resolvers.cancellations)?;
+        self.service.on(&self.procedures.get, resolvers.get)?;
         self.service.on(&self.procedures.denied, resolvers.denied)?;
-        self.service.on(&self.procedures.broken, resolvers.broken)?;
+        self.service.on(&self.procedures.made, resolvers.made)?;
         self.service.on(&self.procedures.bytes, resolvers.bytes)?;
         self.service.on(&self.procedures.ask, resolvers.ask)?;
         self.service.on_notifying(&self.procedures.ticks, resolvers.ticks)?;
@@ -1078,12 +1078,12 @@ impl InteropServer {
         )
     }
 
-    /// Registers the resolver of `cancellations`, before or after the offer.
+    /// Registers the resolver of `get`, before or after the offer.
     ///
     /// # Errors
     ///
     /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one its server refuses.
-    pub fn on_cancellations<F, Fut>(&self, resolver: F) -> Result<(), ::bead::ProgrammerError>
+    pub fn on_get<F, Fut>(&self, resolver: F) -> Result<(), ::bead::ProgrammerError>
     where
         F: Fn(
                 ::bead::RequestProps<<::bead::JsonCodec as ::bead::PayloadCodec>::Value>,
@@ -1095,7 +1095,7 @@ impl InteropServer {
         Fut: ::core::future::Future<Output = Result<(), ::bead::ResolverError>> + Send + 'static,
     {
         self.service.on(
-            &self.procedures.cancellations,
+            &self.procedures.get,
             ::std::sync::Arc::new(move |request, response| ::std::boxed::Box::pin(resolver(request, response))),
         )
     }
@@ -1122,12 +1122,12 @@ impl InteropServer {
         )
     }
 
-    /// Registers the resolver of `broken`, before or after the offer.
+    /// Registers the resolver of `made`, before or after the offer.
     ///
     /// # Errors
     ///
     /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one its server refuses.
-    pub fn on_broken<F, Fut>(&self, resolver: F) -> Result<(), ::bead::ProgrammerError>
+    pub fn on_made<F, Fut>(&self, resolver: F) -> Result<(), ::bead::ProgrammerError>
     where
         F: Fn(
                 ::bead::RequestProps<<::bead::JsonCodec as ::bead::PayloadCodec>::Value>,
@@ -1139,7 +1139,7 @@ impl InteropServer {
         Fut: ::core::future::Future<Output = Result<(), ::bead::ResolverError>> + Send + 'static,
     {
         self.service.on(
-            &self.procedures.broken,
+            &self.procedures.made,
             ::std::sync::Arc::new(move |request, response| ::std::boxed::Box::pin(resolver(request, response))),
         )
     }
@@ -1503,9 +1503,9 @@ impl InteropClient {
             r#type: service.requester_of(&procedures.r#type)?,
             self_: service.requester_of(&procedures.self_)?,
             get_http_status2: service.requester_of(&procedures.get_http_status2)?,
-            cancellations: service.requester_of(&procedures.cancellations)?,
+            get: service.requester_of(&procedures.get)?,
             denied: service.requester_of(&procedures.denied)?,
-            broken: service.requester_of(&procedures.broken)?,
+            made: service.requester_of(&procedures.made)?,
             bytes: service.requester_of(&procedures.bytes)?,
             ask: service.requester_of(&procedures.ask)?,
             ticks: service.requester_of(procedures.ticks.descriptor())?,

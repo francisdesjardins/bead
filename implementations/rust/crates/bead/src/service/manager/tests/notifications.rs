@@ -7,6 +7,7 @@ use bytes::Bytes;
 
 use super::{ClientFixture, locked};
 use crate::RequestDependencies;
+use crate::debug::DebugType;
 use crate::envelope::constants::{ProcedureKind, ProtocolCode, RouterSide};
 use crate::envelope::payloads::{JsonCodec, TextCodec};
 use crate::envelope::{Envelope, FailureHeader, NotificationHeader, ResultHeader};
@@ -401,6 +402,48 @@ async fn taking_the_same_registration_away_twice_leaves_another_of_the_same_call
     second.unregister().await.expect("twice");
     assert!(!fixture.router.has_notification(&notification.as_like()));
     assert_eq!(fixture.transport.sent().len(), 2);
+}
+
+#[tokio::test]
+async fn a_callback_taken_away_before_a_notification_is_handed_on_does_not_hear_it_and_one_registered_by_then_does()
+ {
+    let fixture = ClientFixture::new();
+    let notification = notification(&fixture);
+    let heard = Heard::default();
+    let _stays = subscribed(&fixture, (&notification, callback(&heard, "stays "))).await;
+    let taken = notification
+        .register(
+            "s".to_owned(),
+            callback(&heard, "taken away "),
+            &RegistrationOptions::default(),
+        )
+        .await
+        .expect("joined");
+    let changes = Arc::new(Mutex::new(Some((taken, notification.clone()))));
+    let registering = callback(&heard, "registered ");
+
+    // told between the reading and the callbacks
+    fixture.manager.on_debug(Arc::new(move |_, step| {
+        if step.call_type != DebugType::Notification {
+            return;
+        }
+
+        let changing = locked(&changes).take();
+
+        if let Some((taken, notification)) = changing {
+            drop(taken.unregister());
+            drop(notification.register(
+                "s".to_owned(),
+                Arc::clone(&registering),
+                &RegistrationOptions::default(),
+            ));
+        }
+    }));
+
+    deliver(&fixture, (1, "1"));
+    fixture.clock.settle().await;
+    assert_eq!(*locked(&heard), ["stays 1", "registered 1"]);
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]

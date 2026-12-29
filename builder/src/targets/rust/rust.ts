@@ -38,7 +38,7 @@ import {
 } from '../../model/blueprint.ts';
 import { rustGatewayRefusalsOf } from '../../model/check-rust.ts';
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
-import { cutOf, type TransportKind } from '../../model/selection.ts';
+import { cutOf, leadOf, type TransportKind } from '../../model/selection.ts';
 import { bindsMessages, serviceModelOf } from '../../model/service.ts';
 import { wiringModelOf } from '../../model/wiring.ts';
 import { INDENT } from '../lines.ts';
@@ -407,8 +407,7 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
         content: `${header}${body.join('\n')}`,
       };
     });
-    const [first] = blueprint.services;
-    const source = sourceNameOf(input.sources, first?.proto?.file);
+    const source = sourceNameOf(input.sources, leadOf(cut)?.proto?.file);
     // * an output with a gateway: its route table, its document and its clients, of what it selects
     const gateway = cut.gateway ?? blueprint;
 

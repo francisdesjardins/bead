@@ -100,6 +100,22 @@ test('the names each target reserves', () => {
   expect(RUNTIME_TYPES.has('HttpServer')).toBe(true);
 });
 
+test('refuses a service whose generated server takes the name of the joined transport', () => {
+  const blueprint = interop();
+  const changed = structuredClone(blueprint) as unknown as {
+    services: { serviceName: string }[];
+  };
+  const service = changed.services[0];
+  if (service === undefined) {
+    throw new Error('the interop holds a service');
+  }
+
+  service.serviceName = 'JoinedTransport';
+  expect(findingsOf(changed as unknown as IBlueprint)).toContain(
+    'NAME_TARGET /services/0/serviceName'
+  );
+});
+
 test('refuses a procedure named as its HTTP client or a generated subscription method', () => {
   const blueprint = interop();
   const changed = structuredClone(blueprint) as unknown as {

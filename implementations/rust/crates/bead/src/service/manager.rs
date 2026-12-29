@@ -389,8 +389,6 @@ struct Inner {
     debug: Listened<DebugListener>,
     deprecated: Listened<DeprecatedListener>,
     dropped: Listened<DroppedListener>,
-    // the notifications this manager made, one per procedure, kept for its life
-    notifications: Mutex<std::collections::BTreeMap<(u16, u16), notification::Known>>,
 }
 
 /// What hears each subscription of a notification dropped, and the failure that ended it.
@@ -400,6 +398,9 @@ pub type DroppedListener = Arc<dyn Fn(&Procedure, Option<&Failure>) + Send + Syn
 #[derive(Clone)]
 pub struct ServiceManager {
     inner: Arc<Inner>,
+    // the notifications this manager made, one per procedure, kept for its life. ! Held beside what
+    // they hold and never within it: each holds `inner`, and a cycle would let go of neither
+    notifications: Arc<Mutex<std::collections::BTreeMap<(u16, u16), notification::Known>>>,
 }
 
 impl fmt::Debug for ServiceManager {
@@ -580,8 +581,8 @@ impl ServiceManager {
                 debug: Listened::default(),
                 deprecated: Listened::default(),
                 dropped: Listened::default(),
-                notifications: Mutex::new(std::collections::BTreeMap::new()),
             }),
+            notifications: Arc::default(),
         })
     }
 
@@ -619,13 +620,16 @@ impl ServiceManager {
     }
 
     /// The notification of `procedure`, a client's router's alone, one per procedure: asked for
-    /// again, the same is given.
+    /// again, the same is given, typed by the codecs it is asked for with. Two types generated from
+    /// one protobuf message are one payload, told by the message's full name: their callbacks share
+    /// one subscription, and each hears what its own copy reads. The first registration of any copy
+    /// subscribes for them all, and the payloads given to the others go nowhere.
     ///
     /// # Errors
     ///
     /// A [`ProgrammerError`] for a manager over a server's router, which notifies; then for a
     /// procedure off spec section 16, or against its kind (spec 16.11); then for one known with
-    /// another declaration or window, or a window of 0.
+    /// another declaration, window or payload, or a window of 0.
     pub fn get_notification<Req, Res, Not>(
         &self,
         procedure: &Procedure,

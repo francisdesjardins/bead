@@ -135,9 +135,9 @@ public sealed partial class ServiceManagerTests
     // carries (decision 0035); a request answered, the refusal its payload's codec may give, whose
     // reason its answer carries (spec 17.2).
 #if DEBUG
-    private static readonly long[] AllocatedWhileNobodyListens = [1264, 992, 544, 672];
+    private static readonly long[] AllocatedWhileNobodyListens = [1264, 992, 544, 584];
 #else
-    private static readonly long[] AllocatedWhileNobodyListens = [952, 696, 272, 480];
+    private static readonly long[] AllocatedWhileNobodyListens = [952, 696, 272, 472];
 #endif
 
     // helpers
@@ -859,13 +859,12 @@ public sealed partial class ServiceManagerTests
         {
             return manager.GetNotification(Echo, new NotificationDependencies<TRequest, TResponse, TNotification>
             {
-                Serializer = new ClientNotificationCodecs<TRequest, TResponse, TNotification>(new ProcedureBindings<TRequest, TResponse, TNotification>
+                Serializer = new NotificationCodecs<TRequest, TResponse, TNotification>
                 {
-                    Admission = AdmissionRule.None,
                     Notification = heard.Notification,
                     Request = request,
                     Result = heard.Result,
-                }, null),
+                },
             });
         }
 
@@ -890,6 +889,11 @@ public sealed partial class ServiceManagerTests
             Assert.Equal("2/1 is already a notification of other payloads", Assert.Throws<InvalidOperationException>(other).Message);
         }
 
+        // at another window too, the window is told first
+        Assert.Equal("2/1 is already a notification with no window, not window 4", Assert.Throws<InvalidOperationException>(() =>
+        {
+            return manager.GetNotification(Echo, Notified(window: 4));
+        }).Message);
         Assert.Same(known, Ask(json, (json, json)));
     }
 
