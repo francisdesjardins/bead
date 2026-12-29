@@ -73,3 +73,14 @@ static Bead.PartReport.operator ==(Bead.PartReport? left, Bead.PartReport? right
 static Bead.Reporter.Attach(Bead.IBeadServer! server, System.Action<Bead.PartReport!>! report) -> void
 static Bead.Reporter.Of(string! part, System.Action<Bead.PartReport!>! report) -> System.Action<System.Exception!>!
 const Bead.GeneratedCode.SupportsVersion14 = true -> bool
+Bead.NotificationCodecs<TRequest, TResponse, TNotification>
+Bead.NotificationCodecs<TRequest, TResponse, TNotification>.Decode(System.ReadOnlyMemory<byte> response) -> TResponse
+Bead.NotificationCodecs<TRequest, TResponse, TNotification>.DecodeNotification(System.ReadOnlyMemory<byte> notification) -> TNotification
+Bead.NotificationCodecs<TRequest, TResponse, TNotification>.Encode(TRequest request) -> System.ReadOnlyMemory<byte>
+Bead.NotificationCodecs<TRequest, TResponse, TNotification>.Notification.get -> Bead.IPayloadCodec<TNotification>!
+Bead.NotificationCodecs<TRequest, TResponse, TNotification>.Notification.init -> void
+Bead.NotificationCodecs<TRequest, TResponse, TNotification>.NotificationCodecs() -> void
+Bead.NotificationCodecs<TRequest, TResponse, TNotification>.Request.get -> Bead.IPayloadCodec<TRequest>!
+Bead.NotificationCodecs<TRequest, TResponse, TNotification>.Request.init -> void
+Bead.NotificationCodecs<TRequest, TResponse, TNotification>.Result.get -> Bead.IPayloadCodec<TResponse>!
+Bead.NotificationCodecs<TRequest, TResponse, TNotification>.Result.init -> void

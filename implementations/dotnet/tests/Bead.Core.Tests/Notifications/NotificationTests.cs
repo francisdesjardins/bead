@@ -93,6 +93,38 @@ public sealed class NotificationTests : IDisposable
             new NotificationDependencies<JsonElement, JsonElement, JsonElement> { Serializer = new JsonNotifications(), Window = window });
     }
 
+    // the notification asked for by a copy of its message, typed by what `reading` gives, its
+    // subscription at a window or none
+    private INotification<T, T> CopyOf<T>(MessageCopy<T> reading, int? window = null)
+    {
+        return _services.GetNotification(
+            InteropProcedures.Ticks.Procedure,
+            new NotificationDependencies<T, T, T>
+            {
+                Serializer = new NotificationCodecs<T, T, T> { Notification = reading, Request = reading, Result = reading },
+                Unsubscribe = reading.Unsubscribe,
+                Window = window,
+            });
+    }
+
+    private static MessageCopy<JsonElement> FirstCopy(string message = "test.Tick")
+    {
+        return new MessageCopy<JsonElement>(message, ((value) => { return value; }, (value) => { return value; }));
+    }
+
+    private static MessageCopy<Copied> SecondCopy(string message = "test.Tick")
+    {
+        return new MessageCopy<Copied>(message, ((value) => { return new Copied(value); }, (copied) => { return copied.Value; }));
+    }
+
+    private int Subscriptions()
+    {
+        return _sent.Count((header) =>
+        {
+            return header is RequestHeader { OpensSubscription: true };
+        });
+    }
+
     // the call id of the one request that subscribed
     private uint SubscribedCallId
     {
@@ -562,6 +594,366 @@ public sealed class NotificationTests : IDisposable
         Assert.Null(failure.Header);
         Assert.NotNull(failure.InnerException);
         Assert.Empty(heard);
+    }
+
+    [Fact]
+    public void A_notification_asked_for_by_another_copy_of_its_message_is_given_typed_by_it_and_by_another_message_refused()
+    {
+        var first = CopyOf(FirstCopy());
+        var second = CopyOf(SecondCopy());
+
+        Assert.NotSame((object)first, second);
+        Assert.Same(first, CopyOf(FirstCopy()));
+        Assert.Same(second, CopyOf(SecondCopy()));
+
+        foreach (var refused in new Action[]
+        {
+            // the same types, of another message
+            () =>
+            {
+                CopyOf(FirstCopy("test.Tock"));
+            },
+            () =>
+            {
+                CopyOf(SecondCopy("test.Tock"));
+            },
+            // an application's own codec, which names no message, of another type
+            () =>
+            {
+                _services.GetNotification(InteropProcedures.Ticks.Procedure, new NotificationDependencies<string, string, string>
+                {
+                    Serializer = new NotificationCodecs<string, string, string> { Notification = PayloadCodecs.Text, Request = PayloadCodecs.Text, Result = PayloadCodecs.Text },
+                });
+            },
+        })
+        {
+            Assert.EndsWith("is already a notification of other payloads", Assert.Throws<InvalidOperationException>(refused).Message, StringComparison.Ordinal);
+        }
+
+        Assert.EndsWith("is already a notification with no window, not window 1", Assert.Throws<InvalidOperationException>(() =>
+        {
+            CopyOf(SecondCopy(), window: 1);
+        }).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Two_copies_of_a_notification_share_a_subscription_each_reads_by_its_own_codec_once_and_the_last_of_both_leaves()
+    {
+        var one = FirstCopy();
+        var two = SecondCopy();
+        var first = CopyOf(one);
+        var second = CopyOf(two);
+        var heard = new List<string>();
+        var registered = await first.Register(JsonOf("null"), HeardBy(heard, "a")).WaitAsync(Patience, Cancelled);
+
+        // the answer of its request, then the notification: a copy nobody listens on reads neither
+        await Tick(1);
+        Assert.Equal((2, 0), (one.Read, two.Read));
+
+        var also = await second.Register(new Copied(JsonOf("null")), (copied) =>
+        {
+            heard.Add($"b {copied.Value.GetInt32()}");
+
+            return Task.CompletedTask;
+        }).WaitAsync(Patience, Cancelled);
+
+        Assert.True(_client.HasNotification(first));
+        Assert.True(_client.HasNotification(second));
+        await Tick(2);
+        Assert.Equal((3, 1), (one.Read, two.Read));
+
+        await registered.Unregister().WaitAsync(Patience, Cancelled);
+        await Tick(3);
+        Assert.Equal((3, 2), (one.Read, two.Read));
+        Assert.Equal(["a 1", "a 2", "b 2", "b 3"], heard);
+        Assert.DoesNotContain(_sent, (header) =>
+        {
+            return header is CancelHeader;
+        });
+
+        await also.Unregister().WaitAsync(Patience, Cancelled);
+        await Settle();
+        Assert.Equal(1, Subscriptions());
+        Assert.Single(_sent, (header) =>
+        {
+            return header is CancelHeader cancel && cancel.CallId == SubscribedCallId;
+        });
+        Assert.False(_client.HasNotification(first));
+        Assert.False(_client.HasNotification(second));
+        Assert.Empty(_errors);
+    }
+
+    [Fact]
+    public async Task Callbacks_of_two_copies_are_called_in_the_order_they_registered()
+    {
+        var one = FirstCopy();
+        var two = SecondCopy();
+        var first = CopyOf(one);
+        var second = CopyOf(two);
+        var heard = new List<string>();
+
+        Func<Copied, Task> Copy(string name)
+        {
+            return (copied) =>
+            {
+                heard.Add($"{name} {copied.Value.GetInt32()}");
+
+                return Task.CompletedTask;
+            };
+        }
+
+        await using var registered = await second.Register(new Copied(JsonOf("null")), Copy("b")).WaitAsync(Patience, Cancelled);
+        await using var then = await first.Register(JsonOf("null"), HeardBy(heard, "a")).WaitAsync(Patience, Cancelled);
+        await using var after = await second.Register(new Copied(JsonOf("null")), Copy("c")).WaitAsync(Patience, Cancelled);
+        await using var last = await first.Register(JsonOf("null"), HeardBy(heard, "d")).WaitAsync(Patience, Cancelled);
+
+        await Tick(1);
+        Assert.Equal(["b 1", "a 1", "c 1", "d 1"], heard);
+        // once a copy, the second's the answer of its request too
+        Assert.Equal((1, 2), (one.Read, two.Read));
+    }
+
+    [Fact]
+    public async Task A_notification_that_comes_as_the_last_callback_leaves_is_read_by_the_copy_that_subscribed()
+    {
+        var one = FirstCopy();
+        var two = SecondCopy();
+        var left = new TaskCompletionSource();
+        var heard = 0;
+
+        two.Unsubscribe = (_, _) =>
+        {
+            return left.Task;
+        };
+
+        _ = CopyOf(one);
+
+        var registered = await CopyOf(two).Register(new Copied(JsonOf("null")), (_) =>
+        {
+            heard += 1;
+
+            return Task.CompletedTask;
+        }).WaitAsync(Patience, Cancelled);
+        var leaving = registered.Unregister();
+
+        await Tick(1);
+        // the answer of its request, then the notification, by the copy that asked alone
+        await SettleUntil(() =>
+        {
+            return two.Read == 2;
+        });
+        Assert.Equal((0, 2), (one.Read, two.Read));
+        Assert.False(leaving.IsCompleted);
+
+        left.SetResult();
+        await leaving.WaitAsync(Patience, Cancelled);
+        Assert.Equal(0, heard);
+    }
+
+    [Fact]
+    public async Task Two_copies_registered_at_once_send_one_request_and_the_answer_is_read_by_the_copy_that_asked()
+    {
+        var left = new List<string>();
+        var one = FirstCopy();
+        var two = SecondCopy();
+
+        one.Unsubscribe = (_, _) =>
+        {
+            left.Add("a");
+
+            return Task.CompletedTask;
+        };
+        two.Unsubscribe = (callId, answer) =>
+        {
+            left.Add($"b {callId == SubscribedCallId} {answer.Value.GetRawText()}");
+
+            return Task.CompletedTask;
+        };
+
+        var first = CopyOf(one);
+        var second = CopyOf(two);
+        var subscribing = second.Register(new Copied(JsonOf("null")), (_) => { return Task.CompletedTask; });
+        var joining = first.Register(JsonOf("null"), Unheard);
+        var asked = await subscribing.WaitAsync(Patience, Cancelled);
+        var joined = await joining.WaitAsync(Patience, Cancelled);
+
+        Assert.Equal((0, 1), (one.Read, two.Read));
+
+        await asked.Unregister().WaitAsync(Patience, Cancelled);
+        await joined.Unregister().WaitAsync(Patience, Cancelled);
+        await Settle();
+        Assert.Equal(1, Subscriptions());
+        Assert.Equal(["b True null"], left);
+        Assert.DoesNotContain(_sent, (header) =>
+        {
+            return header is CancelHeader;
+        });
+    }
+
+    // spec 11.11
+    [Fact]
+    public async Task A_paced_subscription_two_copies_hear_credits_a_notification_once_both_settled_it()
+    {
+        var holding = new TaskCompletionSource();
+        var heard = new List<string>();
+
+        await using var first = await CopyOf(FirstCopy(), window: 1).Register(JsonOf("null"), HeardBy(heard, "a")).WaitAsync(Patience, Cancelled);
+        await using var second = await CopyOf(SecondCopy(), window: 1).Register(new Copied(JsonOf("null")), (_) =>
+        {
+            return holding.Task;
+        }).WaitAsync(Patience, Cancelled);
+
+        await Tick(1);
+        await Tick(2);
+        Assert.Equal(["a 1"], heard);
+        Assert.DoesNotContain(_sent, (header) =>
+        {
+            return header is CreditHeader;
+        });
+
+        holding.SetResult();
+        await SettleUntil(() =>
+        {
+            return heard.Count == 2;
+        });
+        Assert.Equal(["a 1", "a 2"], heard);
+        Assert.Contains(_sent, (header) =>
+        {
+            return header is CreditHeader { CreditEnd: 2 };
+        });
+        Assert.DoesNotContain(_sent, (header) =>
+        {
+            return header is CreditHeader { CreditEnd: > 3 };
+        });
+    }
+
+    // spec 17.2.3
+    [Fact]
+    public async Task A_copy_that_does_not_read_a_notification_leaves_the_other_hearing_it_and_its_failure_is_reported_once()
+    {
+        var one = FirstCopy();
+        var two = SecondCopy();
+        var heard = new List<string>();
+        var traced = new ConcurrentQueue<(Exception? Error, DebugEvent Step)>();
+
+        _services.Debug += (error, step) =>
+        {
+            traced.Enqueue((error, step));
+        };
+
+        await using var second = await CopyOf(two).Register(new Copied(JsonOf("null")), (_) =>
+        {
+            heard.Add("b");
+
+            return Task.CompletedTask;
+        }).WaitAsync(Patience, Cancelled);
+        await using var first = await CopyOf(one).Register(JsonOf("null"), HeardBy(heard, "a")).WaitAsync(Patience, Cancelled);
+
+        two.Refuses = true;
+        await Tick(1);
+        await SettleUntil(() =>
+        {
+            return !_errors.IsEmpty;
+        });
+
+        Assert.Equal(["a 1"], heard);
+        Assert.Equal((ushort)ProtocolCode.PayloadUndecodable, Assert.IsType<FailureException>(Assert.Single(_errors)).Code);
+
+        var step = Assert.Single(traced, (told) =>
+        {
+            return told.Step.Type == DebugType.Notification;
+        });
+
+        Assert.Null(step.Error);
+        Assert.Equal(1, Assert.IsType<JsonElement>(step.Step.Rx).GetInt32());
+
+        // none reads it: each says why, and one step is traced, its failure
+        one.Refuses = true;
+        await Tick(2);
+        await SettleUntil(() =>
+        {
+            return _errors.Count == 3;
+        });
+
+        Assert.Equal(["a 1"], heard);
+
+        var failed = Assert.Single(traced, (told) =>
+        {
+            return told.Step.Type == DebugType.Notification && told.Error is not null;
+        });
+
+        Assert.Equal((ushort)ProtocolCode.PayloadUndecodable, Assert.IsType<FailureException>(failed.Error).Code);
+        Assert.Equal(2, traced.Count((told) =>
+        {
+            return told.Step.Type == DebugType.Notification;
+        }));
+    }
+
+    [Fact]
+    public async Task Two_copies_dropped_with_their_connection_are_told_once_and_subscribe_anew_once()
+    {
+        var first = CopyOf(FirstCopy());
+        var second = CopyOf(SecondCopy());
+        var dropped = new ConcurrentQueue<Procedure>();
+
+        _services.Dropped += (procedure, _) =>
+        {
+            dropped.Enqueue(procedure);
+        };
+
+        var before = await first.Register(JsonOf("null"), Unheard).WaitAsync(Patience, Cancelled);
+
+        await using var also = await second.Register(new Copied(JsonOf("null")), (_) => { return Task.CompletedTask; }).WaitAsync(Patience, Cancelled);
+
+        _clientEnd.CloseConnection();
+        await SettleUntil(() =>
+        {
+            return !dropped.IsEmpty;
+        });
+        Assert.Single(dropped);
+
+        // of the connection before, it takes nothing away
+        await using var again = await second.Register(new Copied(JsonOf("null")), (_) => { return Task.CompletedTask; }).WaitAsync(Patience, Cancelled);
+        await using var joined = await first.Register(JsonOf("null"), Unheard).WaitAsync(Patience, Cancelled);
+
+        await before.Unregister().WaitAsync(Patience, Cancelled);
+        Assert.Equal(2, Subscriptions());
+        Assert.True(_client.HasNotification(second));
+    }
+
+    // a message's value of a second copy, another type of the same payload
+    private sealed record Copied(JsonElement Value);
+
+    // a codec that names its message as a generated one's does, and counts what it reads
+    private sealed class MessageCopy<T>(string message, (Func<JsonElement, T> Read, Func<T, JsonElement> Write) reading) : IPayloadCodec<T>, IMessageCodec
+    {
+        private int _read;
+
+        public string Message { get; } = message;
+
+        public int Read
+        {
+            get
+            {
+                return Volatile.Read(ref _read);
+            }
+        }
+
+        public bool Refuses { get; set; }
+
+        public Func<uint, T, Task>? Unsubscribe { get; set; }
+
+        public T Decode(ReadOnlyMemory<byte> payload)
+        {
+            Interlocked.Increment(ref _read);
+
+            return Refuses ? throw new FormatException("a required field unset") : reading.Read(new JsonPayloads().Decode(payload));
+        }
+
+        public ReadOnlyMemory<byte> Encode(T value)
+        {
+            return new JsonPayloads().Encode(reading.Write(value));
+        }
     }
 
     // JSON, in UTF-8, for a subscribing request, its answer and its notifications

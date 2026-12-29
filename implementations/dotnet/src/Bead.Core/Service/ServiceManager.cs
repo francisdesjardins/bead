@@ -711,8 +711,8 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     private readonly ServiceResolver _resolver;
 
     // the notifications this manager made, one per procedure, kept for its life: asked for again,
-    // the same one is given
-    private readonly Dictionary<ProcedureAddress, (Procedure Procedure, object Notification)> _notifications = [];
+    // the same one is given, or its copy of the types asked for
+    private readonly Dictionary<ProcedureAddress, NotificationShared> _notifications = [];
 
     /// <summary>
     /// A manager of the services on <paramref name="router"/>, with its options, on its router's
@@ -836,9 +836,15 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     /// The notification of <paramref name="procedure"/>, which callbacks register on, a client's
     /// router's alone: the first registration subscribes, by a request that opens a subscription —
     /// paced, with a window — and the last one taken away unsubscribes. The same procedure asked for
-    /// again, at the same window or at none twice, gives the same notification; asked for
-    /// differently, or at another window, it is an <see cref="InvalidOperationException"/>, after
-    /// the side and spec 16.10's reasons. Asked for on a server's router, which notifies, it is an
+    /// again, at the same window or at none twice, gives the same notification, typed by the types it
+    /// is asked for with. Two types generated from one protobuf message are one payload, told by the
+    /// message's full name when the serializer is a
+    /// <see cref="NotificationCodecs{TRequest, TResponse, TNotification}"/>: their callbacks share one
+    /// subscription, and each hears what its own copy reads. The first registration of any copy
+    /// subscribes for them all, and the payloads given to the others go nowhere. Asked for
+    /// differently, of other payloads or at another window, it is an
+    /// <see cref="InvalidOperationException"/>, after the side and spec 16.10's reasons. Asked for on
+    /// a server's router, which notifies, it is an
     /// <see cref="InvalidOperationException"/>; on a client's, one out of its range, off its form or
     /// against its kind, as a requester on a client's router, is an <see cref="ArgumentException"/>,
     /// as it is made.
@@ -865,55 +871,68 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
                         string.Create(CultureInfo.InvariantCulture, $"{procedure.ServiceId}/{procedure.ProcedureId} is already a notification, asked for otherwise"));
                 }
 
+                // ! a window is the subscription's, unpaced and paced two of them: a second caller's
+                // kept in silence would pace it at the first's
+                if (known.Window != dependencies.Window)
+                {
+                    throw new InvalidOperationException(
+                        string.Create(CultureInfo.InvariantCulture, $"{procedure.ServiceId}/{procedure.ProcedureId} is already a notification with {WindowOf(known.Window)}, not {WindowOf(dependencies.Window)}"));
+                }
+
                 // its three payloads, its answer's among them, which its interface does not name
-                if (known.Notification is not Notification<TRequest, TResponse, TNotification> same)
+                if (!known.IsOf(NotificationPayloads.Of(dependencies.Serializer)))
                 {
                     throw new InvalidOperationException(
                         string.Create(CultureInfo.InvariantCulture, $"{procedure.ServiceId}/{procedure.ProcedureId} is already a notification of other payloads"));
                 }
 
-                // ! a window is the subscription's, unpaced and paced two of them: a second caller's
-                // kept in silence would pace it at the first's
-                if (same.Window != dependencies.Window)
-                {
-                    throw new InvalidOperationException(
-                        string.Create(CultureInfo.InvariantCulture, $"{procedure.ServiceId}/{procedure.ProcedureId} is already a notification with {WindowOf(same.Window)}, not {WindowOf(dependencies.Window)}"));
-                }
-
-                return same;
+                return known.CopyOf<Notification<TRequest, TResponse, TNotification>>() ?? CopyOf(known, dependencies);
             }
 
-            // its subscribing request is a requester of the procedure, declared as it is made
-            var series = _router.DeclareRequester(procedure);
-            var notification = new Notification<TRequest, TResponse, TNotification>(
-                procedure,
-                (_router, dependencies),
-                (async (payload, call) =>
-                {
-                    // resolved as a request's, from the registration's own: no connection
-                    var options = _requester.OptionsOf(call.Options is { } asked
-                        ? new RequestOptions { CancellationToken = asked.CancellationToken, Credential = asked.Credential, DestinationId = asked.DestinationId, Timeout = asked.Timeout }
-                        : null);
-
-                    return await _requester.CallOf(payload, (procedure, dependencies.Serializer, options, (DebugType.Request, call.Subscribes, series)));
-                },
-                (failure) =>
+            var shared = new NotificationShared(procedure, new NotificationSharing
+            {
+                Router = _router,
+                Window = dependencies.Window,
+                OnDropped = (failure) =>
                 {
                     _listeners.TellAbout(Dropped, new() { First = procedure, Last = failure });
                 },
-                (error, notification) =>
+                Trace = (error, read) =>
                 {
                     // * one check a notification heard while nobody listens
                     if (IsDebugging)
                     {
-                        _trace.Trace(procedure, new DebugStep(DebugDirection.Rx, DebugType.Notification) { Error = error, Rx = notification, Started = _trace.NotifiedNow() });
+                        _trace.Trace(procedure, new DebugStep(DebugDirection.Rx, DebugType.Notification) { Error = error, Rx = read?.Notification, Started = _trace.NotifiedNow() });
                     }
-                }
-            ));
+                },
+            });
+            var made = CopyOf(shared, dependencies);
 
-            _notifications[procedure.Address] = (procedure, notification);
+            _notifications[procedure.Address] = shared;
 
-            return notification;
+            return made;
+        }
+    }
+
+    // a copy of a notification, typed by the types it is asked for with; its subscribing request is a
+    // requester of the procedure, declared as it is made
+    private Notification<TRequest, TResponse, TNotification> CopyOf<TRequest, TResponse, TNotification>(
+        NotificationShared shared,
+        NotificationDependencies<TRequest, TResponse, TNotification> dependencies)
+    {
+        var procedure = shared.Procedure;
+        var series = _router.DeclareRequester(procedure);
+
+        return shared.Add(new Notification<TRequest, TResponse, TNotification>(shared, (dependencies, Subscribe)));
+
+        async Task<(uint CallId, TResponse Response)> Subscribe(TRequest payload, RegistrationOptions? registration)
+        {
+            // resolved as a request's, from the registration's own: no connection
+            var options = _requester.OptionsOf(registration is { } asked
+                ? new RequestOptions { CancellationToken = asked.CancellationToken, Credential = asked.Credential, DestinationId = asked.DestinationId, Timeout = asked.Timeout }
+                : null);
+
+            return await _requester.CallOf(payload, (procedure, dependencies.Serializer, options, (DebugType.Request, shared.Held, series)));
         }
     }
 

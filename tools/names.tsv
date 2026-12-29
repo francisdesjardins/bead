@@ -206,6 +206,7 @@ MqttBrokerAdapter	IMqttBrokerAdapter [record], createMqttBrokerAdapter [function
 MqttBrokerAdapterOptions	IMqttBrokerAdapterOptions [record]	MqttBrokerAdapterOptions [record]	MqttBrokerAdapterOptions [record]	same
 NEVER	-	-	NEVER [constant]	own: never, which each other platform has of its own, Infinity and Timeout.InfiniteTimeSpan (0044)
 Notification	INotification [record]	INotification [record]	Notification [record]	same
+NotificationCodecs	-	NotificationCodecs [record]	-	own: a notification's serializer made of its three codecs, by which the C# side knows its messages, where the other sides' serializers show theirs (0018)
 NotificationDependencies	INotificationDependencies [record]	NotificationDependencies [record]	NotificationDependencies [record]	same
 NotificationHeader	INotificationHeader [record]	NotificationHeader [record]	NotificationHeader [record]	same
 NotificationKey	NotificationKey [choice]	-	NotificationKey [choice]	same

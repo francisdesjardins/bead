@@ -407,13 +407,18 @@ listener of `Error` that gives it what a client's router or its transport report
 notification once your callback's task has completed. Without one, callbacks start in order and can overlap.
 [The specification, section 11](../../spec/spec.md#11-subscriptions-and-pacing) says what a paced queue keeps.
 
+A client subscribes to a procedure once. While that subscription stands, a second callback joins it and
+sends no request, so its payload goes nowhere. A callback of another client side built on the same client
+joins it too, so two client sides that ask for different things take a client each.
+
 A payload whose envelope would pass 1 MiB goes as a transfer, in chunks, except over HTTP. `RouterLimits` sets
 the bounds of a router, listed in [the specification, 12.2](../../spec/spec.md#12-transfers), and both ends
 must be given the same ones.
 
 Without beadc, you write the descriptors yourself, `RequestProcedure` and `CommandProcedure`, and give them to
 `ServiceServer` and `ServiceClient`. A payload is read by a codec: `PayloadCodecs.Raw`, `.Text` or `.Json`,
-`ProtoCodecs.Of<T>()` for a protobuf message, or your own with `PayloadCodecs.Of`.
+`ProtoCodecs.Of<T>()` for a protobuf message, or your own with `PayloadCodecs.Of`. To ask `client.Services`
+for a notification yourself, give `NotificationCodecs` its three codecs.
 
 ### Relays
 
