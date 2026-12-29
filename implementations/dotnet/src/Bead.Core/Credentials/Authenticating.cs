@@ -24,13 +24,10 @@ internal sealed class Authenticating(Func<AccessTokenAsk, ValueTask<string?>> ac
 
         public required Action<Action> Post { get; init; }
 
-        // fails the calls that wait
-        public required Action<Exception> Reject { get; init; }
-
         public required Action<Exception> Report { get; init; }
 
-        // lets its connection go as one lost
-        public required Action Lose { get; init; }
+        // lets its connection go as one lost, the calls that wait failed with why
+        public required Action<Exception> Lose { get; init; }
 
         public required Func<string, Exception, Exception> Refusal { get; init; }
 
@@ -94,9 +91,6 @@ internal sealed class Authenticating(Func<AccessTokenAsk, ValueTask<string?>> ac
         _connection = new Connection();
         gone.Reason = reason;
         gone.Timer?.Dispose();
-
-        // ! the calls that wait fail in this turn: a token cancelled behind it is heard in a later one
-        host.Reject(new DisconnectException(reason));
 
         // * the function's callbacks run off the scheduler, never within it
         _ = gone.Gone.CancelAsync();
@@ -301,11 +295,7 @@ internal sealed class Authenticating(Func<AccessTokenAsk, ValueTask<string?>> ac
     private T Left<T>(T reason)
         where T : Exception
     {
-        host.Reject(reason);
-
-        // told here: past it, the connection's end is told by its transport alone
-        host.Report(reason);
-        host.Lose();
+        host.Lose(reason);
 
         return reason;
     }

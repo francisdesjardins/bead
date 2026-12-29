@@ -162,11 +162,11 @@ internal sealed partial class RouterCore
         // the calls taken, which rejects them
         internal sealed class Detached(RouterRequester requester, IReadOnlyList<PendingRequest> entries)
         {
-            internal void Reject(string reason)
+            internal void Reject(string reason, HashSet<CallSignals.CallSignal>? cancelled)
             {
                 foreach (var pendingRequest in entries)
                 {
-                    pendingRequest.Reject(requester.IsFirst(pendingRequest.Signal)
+                    pendingRequest.Reject(requester.IsFirst(pendingRequest.Signal, cancelled)
                         ? Cancelled(pendingRequest)
                         : new DisconnectException(reason));
                 }
@@ -174,10 +174,10 @@ internal sealed partial class RouterCore
         }
 
         // whether a call its connection's close, or its router's dispose, ends now is its token's,
-        // cancelled as that was made (spec 9.1)
-        private bool IsFirst(CallSignals.CallSignal? signal)
+        // cancelled as that was made, among those `cancelled` as a close was told (spec 9.1)
+        private bool IsFirst(CallSignals.CallSignal? signal, HashSet<CallSignals.CallSignal>? cancelled)
         {
-            return signal is not null && (_port.IsDisposed ? signal.HasCancelled : signal.HadCancelled);
+            return signal is not null && (_port.IsDisposed ? signal.HasCancelled : cancelled?.Contains(signal) is true);
         }
 
         // what its token ends a call with: one that went, and one that waits, under no call id yet
@@ -408,11 +408,11 @@ internal sealed partial class RouterCore
         }
 
         // fails each call that waits for its connection to authenticate: none goes
-        internal void RejectWaiting(Exception reason)
+        internal void RejectWaiting(Exception reason, HashSet<CallSignals.CallSignal>? cancelled)
         {
             foreach (var (waiting, signal) in _waiting)
             {
-                waiting.TrySetException(signal is not null && IsFirst(signal) ? Cancelled(signal) : reason);
+                waiting.TrySetException(signal is not null && IsFirst(signal, cancelled) ? Cancelled(signal) : reason);
             }
         }
 

@@ -1839,8 +1839,10 @@ internal sealed partial class RouterCore : IDisposable
         }
     }
 
-    private void RejectPendingOnLoop(string reason, string? connectionHandle)
+    private void RejectPendingOnLoop(string reason, (string? ConnectionHandle, HashSet<CallSignals.CallSignal>? Cancelled) closed)
     {
+        var connectionHandle = closed.ConnectionHandle;
+
         // what the connection receives and sends, what it opened, its call ids reserved and what it
         // was told of its session go with it, before anything hears of it; its transfers first, so
         // the budget the received give back grants no credit to one about to go
@@ -1864,7 +1866,7 @@ internal sealed partial class RouterCore : IDisposable
         // is cancelled in this turn, its callbacks after it, and a call given it settled already fails
         // as closed, not as a cancel; a resolver hears its call's rejection in a later turn, its
         // signal cancelled, a relay's leg B among them
-        rejected.Reject(reason);
+        rejected.Reject(reason, closed.Cancelled);
 
         foreach (var answering in aborted)
         {
@@ -2082,9 +2084,18 @@ internal sealed partial class RouterCore : IDisposable
     /// </summary>
     public void RejectPending(string reason, string? connectionHandle = null)
     {
+        RejectPending(reason, (connectionHandle, null));
+    }
+
+    /// <summary>
+    /// As <see cref="RejectPending(string, string?)"/>, a close's: each call whose token was cancelled as
+    /// that was told, as <see cref="CancelledOn"/> gave, fails as cancelled.
+    /// </summary>
+    internal void RejectPending(string reason, (string? ConnectionHandle, HashSet<CallSignals.CallSignal>? Cancelled) closed)
+    {
         Post(() =>
         {
-            RejectPendingOnLoop(reason, connectionHandle);
+            RejectPendingOnLoop(reason, closed);
         });
     }
 
@@ -2275,19 +2286,16 @@ internal sealed partial class RouterCore : IDisposable
         });
     }
 
-    /// <summary>
-    /// Notes the calls whose token came before their connection's close: asked as that close is told,
-    /// ahead of anything it posts.
-    /// </summary>
-    internal void HearClose(string connectionHandle)
+    /// <summary>The calls whose token came before their connection's close, asked as that close is told.</summary>
+    internal HashSet<CallSignals.CallSignal>? CancelledOn(string connectionHandle)
     {
-        _signals.Closed(connectionHandle);
+        return _signals.CancelledOn(connectionHandle);
     }
 
     /// <summary>Fails each call that waits for its connection to authenticate: none goes.</summary>
-    internal void RejectWaiting(Exception reason)
+    internal void RejectWaiting(Exception reason, HashSet<CallSignals.CallSignal>? cancelled = null)
     {
-        _requester.RejectWaiting(reason);
+        _requester.RejectWaiting(reason, cancelled);
     }
 
     /// <summary>
@@ -2300,7 +2308,7 @@ internal sealed partial class RouterCore : IDisposable
         _requester.EndCancelled();
         _isStateDisposed = true;
         alongside?.Invoke();
-        RejectPendingOnLoop($"{Disposed} before the answer", null);
+        RejectPendingOnLoop($"{Disposed} before the answer", default);
     }
 
     // what the requester asks of the core it serves: the core's port, its scheduler, whether its

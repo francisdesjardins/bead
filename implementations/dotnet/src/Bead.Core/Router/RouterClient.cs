@@ -294,19 +294,24 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             {
                 Clock = _core.Timing,
                 Post = _core.Post,
-                Reject = _core.RejectWaiting,
                 Report = (reason) =>
                 {
                     ListenerGuard.TellError(Error, reason);
                 },
-                Lose = () =>
+                Lose = (reason) =>
                 {
-                    _core.HearClose(ServerConnectionHandle);
+                    // ! its calls end ahead of whoever hears why, who may cancel one
+                    var cancelled = _core.CancelledOn(ServerConnectionHandle);
+
+                    _core.RejectWaiting(reason, cancelled);
+                    _core.RejectPending("the connection closed before the answer", (null, cancelled));
+
+                    // told here: past it, the connection's end is told by its transport alone
+                    ListenerGuard.TellError(Error, reason);
 
                     // ! nothing runs in the session it leaves from this turn on, whenever its close is told
                     _authenticating?.Closed("the connection closed before the answer");
                     _sessionToken = null;
-                    _core.RejectPending("the connection closed before the answer");
                     DropNotifications();
                     _ = Reporting(Transport.CloseConnection(new TransportClientDisconnectOptions { IsClean = false }));
                 },
@@ -900,6 +905,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             {
                 _core.DisposeOnLoop(() =>
                 {
+                    _core.RejectWaiting(new DisconnectException(RouterCore.Disposed));
                     _authenticating?.Closed(RouterCore.Disposed);
                     _sessionToken = null;
                     DropNotifications();
@@ -1213,13 +1219,16 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
     // what a connection gone takes with it, in its turn: the session, what waits, the notifications
     private void Forget(string reason)
     {
-        _core.HearClose(ServerConnectionHandle);
+        // ! as it is told: a token cancelled from now on ends none of its calls
+        var cancelled = _core.CancelledOn(ServerConnectionHandle);
+
         _core.Post(() =>
         {
+            _core.RejectWaiting(new DisconnectException(reason), cancelled);
             _authenticating?.Closed(reason);
             _sessionToken = null;
         });
-        _core.RejectPending(reason);
+        _core.RejectPending(reason, (null, cancelled));
         _core.Post(DropNotifications);
     }
 

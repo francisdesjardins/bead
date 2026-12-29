@@ -1581,7 +1581,9 @@ public sealed class RouterServer : IRouterLike, IDisposable
     /// <summary>A close as its transport, or the server that hears it, hands it.</summary>
     internal void HearClose(string connectionHandle)
     {
-        _core.HearClose(connectionHandle);
+        // ! as it is told: a token cancelled from now on ends none of its calls
+        var cancelled = _core.CancelledOn(connectionHandle);
+
         _core.Post(() =>
         {
             // what it handed before its close was taken in the turns before this one: nothing of it
@@ -1600,7 +1602,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
             _notifications.Clean(connectionHandle);
             Forget(connectionHandle);
         });
-        _core.RejectPending("the connection closed before the answer", connectionHandle);
+        _core.RejectPending("the connection closed before the answer", (connectionHandle, cancelled));
     }
 
     // what sets the server's side apart, for its core
