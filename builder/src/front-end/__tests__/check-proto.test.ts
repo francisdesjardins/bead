@@ -138,6 +138,23 @@ test("a message of a service's C# namespace that takes the wiring's prefix is NA
   expect(checked.diagnostics[0]?.message).toContain('BeadWiringOptions');
 });
 
+test("a message or enum named as a C# output type in the service's namespace is NAME_TARGET", () => {
+  const root = deriveRoot(INTEROP_PROTO, {
+    root: 'output-types',
+    change: (text) => {
+      return `${text}\nmessage HttpRoutes {}\nenum ServedProcedures { SERVED_PROCEDURES_UNSPECIFIED = 0; }\n`;
+    },
+  });
+  const checked = checkRoots([root]);
+
+  expect(
+    checked.diagnostics.map(({ rule }) => {
+      return rule;
+    })
+  ).toEqual(['NAME_TARGET']);
+  expect(checked.diagnostics[0]?.message).toContain('HttpRoutes, ServedProcedures');
+});
+
 test('an admission of several rules that states no rule, or a rule of none, is ADMISSION_EMPTY, its rank named', () => {
   expect(findingsOf({ rpcs: { Orders: { admission: '{all_of: {}}' } } })).toEqual([
     'ADMISSION_EMPTY an all_of that states no rule: session or a hook, two at least',

@@ -17,7 +17,12 @@ import type { Admission } from '../generated/bead/options_pb.ts';
 import { type ListedAdmissionRule, rulesOf, ruleTextOf } from '../model/admission.ts';
 import type { RuleName } from '../rules.ts';
 import { NAMESPACE } from '../targets/csharp/options.ts';
-import { C_SHARP_WIRING_PREFIX, classNamesOf, csharpNamespaceOf } from '../targets/names.ts';
+import {
+  C_SHARP_OUTPUT_TYPES,
+  C_SHARP_WIRING_PREFIX,
+  classNamesOf,
+  csharpNamespaceOf,
+} from '../targets/names.ts';
 import { enumNamed, messageNamed, PAYLOAD_TYPES } from './blueprint-of.ts';
 import { pathOf, positionOf } from './comments.ts';
 import type { IProtoFile, IProtoInput } from './input.ts';
@@ -299,6 +304,20 @@ export const checkProto = (
           file,
           path: [...declaration, 1],
           message: `${service.typeName} gives the classes ${taken.join(', ')}, which a message or an enum of its C# namespace, ${namespace}, holds already`,
+        });
+      }
+
+      const reserved = [...(typesByNamespace.get(namespace) ?? [])]
+        .filter((typeName) => {
+          return C_SHARP_OUTPUT_TYPES.has(typeName);
+        })
+        .sort();
+
+      if (reserved.length > 0) {
+        report('NAME_TARGET', {
+          file,
+          path: [...declaration, 1],
+          message: `${service.typeName}'s C# namespace, ${namespace}, holds ${reserved.join(', ')}, a name the gateway or the server's transport selections take in C#: rename it`,
         });
       }
 

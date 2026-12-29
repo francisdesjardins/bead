@@ -42,6 +42,12 @@ export const CLASS_SUFFIXES: readonly string[] = Object.freeze([
  */
 export const C_SHARP_WIRING_PREFIX = 'BeadWiring';
 
+/** The C# route table and transport selections, declared beside the first service. */
+export const C_SHARP_OUTPUT_TYPES: ReadonlySet<string> = new Set([
+  'HttpRoutes',
+  'ServedProcedures',
+]);
+
 /**
  * The procedure names TypeScript's generated client refuses: its own members, `on` and
  * `notifications`; `then`, which would make it a thenable; and the seven of `Object.prototype` a
