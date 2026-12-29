@@ -103,7 +103,7 @@ public sealed record ServiceServerOptions<TService>
 public sealed class ServiceServer<TService>
 {
     private readonly Lock _gate = new();
-    private readonly Dictionary<ProcedureAddress, IServiceProcedure<TService>> _procedures = [];
+    private readonly Dictionary<ProcedureAddress, IServiceProcedure<TService>> _procedures;
     private readonly IReadOnlyDictionary<string, AdmissionHook> _hooks;
     private readonly RequesterJudging _judging;
 
@@ -151,10 +151,7 @@ public sealed class ServiceServer<TService>
         _hooks = made.Hooks;
         _judging = made.Judging;
 
-        foreach (var procedure in procedures)
-        {
-            ServiceLayer.Hold(_procedures, procedure);
-        }
+        _procedures = ServiceLayer.HeldOf(procedures);
 
         ServiceLayer.CheckHooks(_procedures.Values, _hooks);
     }
@@ -609,11 +606,63 @@ public sealed class ServiceConnections<TNotifiers>
 internal static class ServiceLayer
 {
     /// <summary>
-    /// Holds a descriptor by its address: one the service layer did not describe, a second at one
+    /// A service's descriptors by their addresses: one the service layer did not describe, a second at one
     /// address, whatever its name and its kind, one of another service id than those held, and one of
     /// a name another holds (spec 16.6, 16.7), are an <see cref="ArgumentException"/>.
     /// </summary>
-    public static void Hold<TService>(Dictionary<ProcedureAddress, IServiceProcedure<TService>> procedures, IServiceProcedure<TService> procedure)
+    public static Dictionary<ProcedureAddress, IServiceProcedure<TService>> HeldOf<TService>(IEnumerable<IServiceProcedure<TService>> procedures)
+    {
+        var held = new Dictionary<ProcedureAddress, IServiceProcedure<TService>>();
+        var names = new Dictionary<string, Procedure>(Identity.OneName);
+        Procedure? first = null;
+
+        foreach (var procedure in procedures)
+        {
+            CheckDescribed(procedure);
+
+            var given = procedure.Procedure;
+            var address = given.Address;
+
+            if (!held.TryAdd(address, procedure))
+            {
+                throw new ArgumentException(
+                    string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{given.ProcedureName} is at {address.ServiceId}/{address.ProcedureId}, where the service holds {held[address].Procedure.ProcedureName} already"),
+                    nameof(procedures));
+            }
+
+            first ??= given;
+
+            // * those held are all of the first's service id
+            var other = first.ServiceId == given.ServiceId ? names.GetValueOrDefault(given.ProcedureName) : first;
+
+            if (other is null)
+            {
+                names.Add(given.ProcedureName, given);
+
+                continue;
+            }
+
+            // ! an identity at fault is told by its own reason (spec 16.10): service 0 is no second service
+            foreach (var declared in held.Values)
+            {
+                Identity.Check(declared.Procedure, nameof(procedures));
+            }
+
+            var rule = other.ServiceId == given.ServiceId ? "a name has one address" : "a service has one id";
+
+            throw new ArgumentException(
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{given.ProcedureName} is at {address.ServiceId}/{address.ProcedureId}, where the service holds {other.ProcedureName} at {other.ServiceId}/{other.ProcedureId}: {rule}"),
+                nameof(procedures));
+        }
+
+        return held;
+    }
+
+    private static void CheckDescribed<TService>(IServiceProcedure<TService> procedure)
     {
         ArgumentNullException.ThrowIfNull(procedure);
 
@@ -623,49 +672,6 @@ internal static class ServiceLayer
                 $"{procedure.Procedure.ProcedureName} is no descriptor of the service layer's: a RequestProcedure or a CommandProcedure",
                 nameof(procedure));
         }
-
-        var given = procedure.Procedure;
-        var address = given.Address;
-
-        // ! each refusal below names the constructors' parameter, the list at fault, whose name this
-        // one bears
-        if (!procedures.TryAdd(address, procedure))
-        {
-            throw new ArgumentException(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"{given.ProcedureName} is at {address.ServiceId}/{address.ProcedureId}, where the service holds {procedures[address].Procedure.ProcedureName} already"),
-                nameof(procedures));
-        }
-
-        var declared = procedures.Values.Select((held) =>
-        {
-            return held.Procedure;
-        });
-        var other = declared.FirstOrDefault((held) =>
-        {
-            return held.ServiceId != given.ServiceId
-                || (held.ProcedureId != given.ProcedureId && Identity.AreOneName(held.ProcedureName, given.ProcedureName));
-        });
-
-        if (other is null)
-        {
-            return;
-        }
-
-        // ! an identity at fault is told by its own reason (spec 16.10): service 0 is no second service
-        foreach (var held in declared)
-        {
-            Identity.Check(held, nameof(procedures));
-        }
-
-        var rule = other.ServiceId == given.ServiceId ? "a name has one address" : "a service has one id";
-
-        throw new ArgumentException(
-            string.Create(
-                CultureInfo.InvariantCulture,
-                $"{given.ProcedureName} is at {address.ServiceId}/{address.ProcedureId}, where the service holds {other.ProcedureName} at {other.ServiceId}/{other.ProcedureId}: {rule}"),
-            nameof(procedures));
     }
 
     /// <summary>
