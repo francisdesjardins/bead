@@ -1,6 +1,6 @@
 [package]
 name = "francisdesjardins-bead-readme"
-description = "The Rust and Hello README examples, compiled against the generated Hello service."
+description = "The Rust README and guide examples, compiled against generated services."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,8 +21,12 @@ buffa = { workspace = true }
 buffa-descriptor = { workspace = true }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 hyper = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
+
+[build-dependencies]
+bead-protobuf-build = { workspace = true }
 
 [lints]
 workspace = true

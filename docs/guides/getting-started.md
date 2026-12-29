@@ -1148,7 +1148,7 @@ await using registration = await station.notifications.watchTelemetry(
 
 await done.promise;
 log(`watchTelemetry: last ${latest?.textContent ?? ''}`);
-document.body.dataset.done = 'true';
+document.body.dataset['done'] = 'true';
 ```
 
 `typescript/index.html`:

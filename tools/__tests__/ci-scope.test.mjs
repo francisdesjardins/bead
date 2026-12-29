@@ -427,6 +427,9 @@ const CASES = [
   ['tools/amqp-broker.mjs', ['commits', 'amqp', 'builder']],
   ['tools/free-port.mjs', ['commits', 'mqtt', 'builder', 'examples', 'init']],
   ['tools/__tests__/free-port.test.mjs', ['commits', 'mqtt', 'builder', 'examples', 'init']],
+  ['docs/guides/cookbook-realtime.md', ['commits', 'typescript', 'dotnet', 'rust']],
+  ['docs/guides/getting-started.md', ['commits', 'typescript', 'dotnet']],
+  ['docs/guides/first-service.md', ['commits', 'typescript']],
   ['tools/check-transcoding.mjs', ['commits', 'builder']],
   ['tools/cargo-lock-align.mjs', ['commits', 'rust']],
   ['tools/check-examples.mjs', ['commits', 'examples']],
@@ -693,7 +696,7 @@ describe('the rules', () => {
         'CLAUDE.md',
         'docs/building.md',
         'docs/decisions/README.md',
-        'docs/guides/getting-started.md',
+        'docs/guides/installing.md',
         'docs/maintaining.md',
       ]),
       ['commits']

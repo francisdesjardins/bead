@@ -48,13 +48,19 @@
 
   <ItemGroup>
     <!-- the wire literal rule's cases, which WireLiteralTests reads from the source tree: never compiled -->
-    <Compile Remove="Cases/**" />
+    <Compile Remove="Cases/**;GuideFixtures/**" />
+    <!-- Roslyn reads the guide's Office and Station outputs and Hello's application files as sources. -->
+    <Content Include="GuideFixtures/**/*.cs" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../examples/hello/dotnet/Dependencies.cs" Link="GuideFixtures/Hello/Dependencies.cs" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../examples/hello/dotnet/Resolvers/**/*.cs" Link="GuideFixtures/Hello/Resolvers/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
     <Content Include="../../README.md" Link="Readmes/implementations/dotnet/README.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../../builder/README.md" Link="Readmes/builder/README.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../../examples/hello/README.md" Link="Readmes/examples/hello/README.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../docs/guides/cookbook-realtime.md" Link="Readmes/docs/guides/cookbook-realtime.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../docs/guides/getting-started.md" Link="Readmes/docs/guides/getting-started.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../../examples/hello/dotnet/generated/**/*.cs" Link="ReadmeHello/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

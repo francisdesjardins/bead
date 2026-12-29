@@ -183,6 +183,21 @@ export const RULES = Object.freeze([
     areas: AREAS,
   },
   {
+    why: 'the cookbook recipes are compiled by the three language checks',
+    patterns: ['docs/guides/cookbook-realtime.md'],
+    areas: ['commits', 'dotnet', 'rust', 'typescript'],
+  },
+  {
+    why: 'the getting-started client and host compile in the language checks',
+    patterns: ['docs/guides/getting-started.md'],
+    areas: ['commits', 'dotnet', 'typescript'],
+  },
+  {
+    why: 'the first-service TypeScript fragments',
+    patterns: ['docs/guides/first-service.md'],
+    areas: ['commits', 'typescript'],
+  },
+  {
     why: 'documents whose links, format and names the commits job checks',
     patterns: [
       'CHANGELOG.md',
