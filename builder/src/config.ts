@@ -876,6 +876,12 @@ export const parseConfig = (
             `${key}.${side}.transports.${transport.key}: ${member} is a member of object in C#: rename the key (NAME_TARGET)`
           );
         }
+
+        if (side === 'server' && member === 'ServedProcedures') {
+          refuse(
+            `${key}.server.transports.${transport.key}: ServedProcedures is the C# type that holds these selections: rename the key (NAME_TARGET)`
+          );
+        }
       }
     }
 
