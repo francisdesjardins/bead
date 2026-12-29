@@ -400,7 +400,7 @@ const differencesWith = (rows) => {
     '',
     '## Differences',
     '',
-    '| Difference | Kind | TypeScript | C# | Rust | What closing it takes |',
+    '| Difference | Kind | TypeScript | C# | Rust | What closing it takes, or why it stays |',
     '| --- | --- | --- | --- | --- | --- |',
     ...rows,
     '',
@@ -502,8 +502,28 @@ describe('cellsOf', () => {
 
     assert.deepEqual(ceiling(UNTESTED_OPEN), []);
     assert.deepEqual(ceiling(UNTESTED_OPEN + 1), [
-      `${SUPPORT}: ${UNTESTED_OPEN + 1} cells of open rows hold by no test, over UNTESTED_OPEN, ${UNTESTED_OPEN}`,
+      `${SUPPORT}: ${UNTESTED_OPEN + 1} entries in open rows hold by no test, over UNTESTED_OPEN, ${UNTESTED_OPEN}`,
     ]);
+  });
+
+  test('counts an untested claim in the closing column once per open row', () => {
+    const cited = '`a.test.ts` | `a.test.ts` | `a.test.ts`';
+    const rows = Array.from({ length: UNTESTED_OPEN }, (_, index) => {
+      return `| Row ${index} | open | ${cited} | A case which no test plays. |`;
+    });
+    rows.push(`| Platform | platform | ${cited} | A case which no test plays. |`);
+    rows.push(`| Other column | open | ${cited} | A test plays the case. |`);
+    const ceiling = () => {
+      return problemsOf(differencesWith(rows), CELL_POOLS).filter((problem) => {
+        return problem.includes('UNTESTED_OPEN');
+      });
+    };
+
+    assert.deepEqual(ceiling(), []);
+    rows.push(
+      `| Extra | open | ${cited} | No test plays it. Nor the other case, which no test plays. |`
+    );
+    assert.equal(ceiling().length, 1);
   });
 });
 
