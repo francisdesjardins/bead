@@ -260,6 +260,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- beadc's Rust output compiles where an rpc is named `Get` or `Made`. `generate` writes each service's file again, with
+  no change to what a program calls.
 - `beadc init`, in the C# layout `procedure`, gives the resolver of an rpc named `Of` a factory named `Of_`, so the
   project compiles.
 - `beadc check` refuses a service whose C# classes would take the name of one of the runtime's, `NAME_TARGET`,

@@ -28,12 +28,12 @@ impl RegistryProcedures {
 
     fn made() -> Result<Self, ::bead::ProgrammerError> {
         Ok(Self {
-            register: Self::register()?,
+            register: Self::describe_register()?,
         })
     }
 
     // the descriptor of `register`
-    fn register() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::messages::v1::Member>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::messages::v1::member::Receipt>>, ::bead::ProgrammerError> {
+    fn describe_register() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::messages::v1::Member>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::messages::v1::member::Receipt>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 4,
