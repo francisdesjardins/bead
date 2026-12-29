@@ -10,7 +10,7 @@
 // dependencies
 
 import type { IBlueprint, IProcedureEntry } from '../../../builder/src/model/blueprint.ts';
-import demoBlueprint from './gen/demo.blueprint.json' with { type: 'json' };
+import demoBlueprint from './generated/demo.blueprint.json' with { type: 'json' };
 import {
   DEMO_PACKAGES,
   EMPTY_SELECTION,
@@ -92,7 +92,7 @@ const SIDE_HOLDS = Object.freeze({
 
 const SIDES = Object.freeze(['server', 'client', 'gateway'] as const);
 
-const DEMO_LABEL = 'demo/gen/demo.blueprint.json';
+const DEMO_LABEL = 'demo/generated/demo.blueprint.json';
 const SHOP_LABEL = 'Shop (an example, not a real contract)';
 
 // helpers

@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package office.v1;
+
+import "bead/options.proto";
+
+service OfficeService {
+  option (bead.service) = {
+    id: 2
+    revision: 1
+    admission: {
+      none: {}
+    }
+    failures: "OfficeFailure"
+  };
+
+  // Opens its connection's session, for a name and its password.
+  rpc SignIn(SignInRequest) returns (SignInResponse) {
+    option (bead.procedure) = {
+      id: 1
+      failures: ["OFFICE_FAILURE_WRONG_PASSWORD"]
+    };
+  }
+
+  // Ends its connection's session.
+  rpc SignOut(SignOutRequest) returns (SignOutResponse) {
+    option (bead.procedure) = {
+      id: 2
+      admission: {session: {}}
+    };
+  }
+
+  // Subscribes to the messages people post.
+  rpc MessagePosted(MessagePostedRequest) returns (MessagePostedResponse) {
+    option (bead.procedure) = {
+      id: 3
+      notifies: {message: "office.v1.Message"}
+    };
+  }
+
+  // Subscribes to the orders' changes, for the admins its hook admits.
+  rpc OrderChanged(OrderChangedRequest) returns (OrderChangedResponse) {
+    option (bead.procedure) = {
+      id: 4
+      notifies: {message: "office.v1.Order"}
+      admission: {
+        all_of: {
+          rules: [
+            {session: {}},
+            {hook: "admins"}
+          ]
+        }
+      }
+    };
+  }
+}
+
+message SignInRequest {
+  string name = 1;
+  string password = 2;
+}
+message SignInResponse {}
+message SignOutRequest {}
+message SignOutResponse {}
+message MessagePostedRequest {}
+message MessagePostedResponse {}
+message OrderChangedRequest {}
+message OrderChangedResponse {}
+message Message { string text = 1; }
+message Order { string id = 1; }
+enum OfficeFailure {
+  OFFICE_FAILURE_UNSPECIFIED = 0;
+  OFFICE_FAILURE_WRONG_PASSWORD = 1;
+}

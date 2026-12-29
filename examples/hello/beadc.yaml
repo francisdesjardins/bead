@@ -3,7 +3,7 @@
 version: 1
 source:
   proto: [proto]
-blueprint: gen/hello.blueprint.json
+blueprint: generated/hello.blueprint.json
 outputs:
   - language: typescript
     out: typescript/generated
@@ -48,6 +48,6 @@ outputs:
 # the OpenAPI document of the whole contract; an output with a gateway embeds the one of the
 # procedures it takes, which its gateway serves
 openapi:
-  out: gen/openapi.json
+  out: generated/openapi.json
 # the output folders are beadc's own: generate takes out what it no longer writes there
 clean: true

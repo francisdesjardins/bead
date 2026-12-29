@@ -23,7 +23,7 @@
   // its generator instead. `_bead.ts` is beadc's, laid out by its generator and never by a
   // formatter: `beadc generate --check` holds it (decision 0022), and so are its route table,
   // `bead_http.ts`, in an output with a `gateway` (decision 0037), and `bead_served.ts`, in one whose
-  // server names its transports (decision 0048). A `.blueprint.json`, the demo's in `demo/gen/`, is
+  // server names its transports (decision 0048). A `.blueprint.json`, the demo's in `demo/generated/`, is
   // beadc's too, in its one form, which `generate --check` holds alike, and so is the demo's OpenAPI
   // document beside it.
   // `demo/samples.ts` is `demo/make-samples.ts`'s, which the demo's tests hold it to.
@@ -38,7 +38,7 @@
     "**/bead_http.ts",
     "**/bead_served.ts",
     "**/*.blueprint.json",
-    "demo/gen/openapi.json",
+    "demo/generated/openapi.json",
     "demo/samples.ts",
     "scripts/examples/generated/**"
   ]

@@ -997,7 +997,7 @@ const contractOf = (root, folder, version) => {
       `  version: ${B_VERSION}`,
       'source:',
       '  proto: [proto]',
-      `blueprint: gen/${NAMES.B}.blueprint.json`,
+      `blueprint: generated/${NAMES.B}.blueprint.json`,
       'clean: true',
       '',
     ].join('\n')

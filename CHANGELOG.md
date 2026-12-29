@@ -70,6 +70,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** a connect over HTTP or WebSocket and a gateway caller refuse port 0, as a
   broker's URL does (spec 15.15, transcoding 12.2). Give a custom `fetch` or handler a port in
   the same range. In memory, 0 is still a port.
+- `beadc init` puts a new project's blueprint in `generated/`, beside the code beadc writes, where it was in
+  `gen/`. `examples/hello` and the demo keep theirs there too, with their OpenAPI documents. A project
+  already written keeps the folder its `beadc.yaml` names, and a later `init` leaves it there.
 - `examples/hello` shows an rpc that a program leaves out. Its contract gains `listGreeted`, which
   `beadc.yaml` excludes from each server, client and gateway, so its messages are not generated.
 - `beadc init` writes a TypeScript project that takes Bead by its release's address: `npm install`
@@ -291,6 +294,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   project compiles.
 - `beadc check` refuses a service whose C# classes would take the name of one of the runtime's, `NAME_TARGET`,
   for 20 more names: a service `JoinedTransport` gives a `JoinedTransportServer`.
+- The realtime cookbook uses the TypeScript session identifier accepted by `endSession` and
+  reports a Rust session deletion error before answering a sign-out. The getting-started browser
+  client uses bracket access for its DOM data attribute.
 - Under `clean: true`, `beadc generate` takes out a leftover TypeScript message file whose `.proto`
   opens with a comment, such as a licence. It left the file and said nothing.
 - Under `clean: true`, on a system that folds case, `beadc generate` keeps a file it has just written when

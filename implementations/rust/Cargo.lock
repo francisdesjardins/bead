@@ -677,6 +677,7 @@ dependencies = [
  "francisdesjardins-bead",
  "francisdesjardins-bead-protobuf",
  "hyper",
+ "serde_json",
  "tokio",
 ]
 

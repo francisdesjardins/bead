@@ -30,8 +30,8 @@ settled.
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `beadc.yaml`, `proto/`, `buf.yaml` | The contract and its outputs, one a language, each with its server, its client, its gateway and a wiring |
 | `beadc.sh`, `beadc.ps1`            | The wrappers that run beadc's image, as `beadc wrapper` prints them                                      |
-| `gen/hello.blueprint.json`         | The blueprint beadc resolves the `.proto` into                                                           |
-| `gen/openapi.json`                 | The OpenAPI document of the whole contract; each half's gateway serves that of the procedures it takes   |
+| `generated/hello.blueprint.json`   | The blueprint beadc resolves the `.proto` into                                                           |
+| `generated/openapi.json`           | The OpenAPI document of the whole contract; each half's gateway serves that of the procedures it takes   |
 | `typescript/`                      | The TypeScript half, a Yarn project: `src/`, and beadc's output in `generated/`                          |
 | `dotnet/`                          | The C# half, one project, `Hello.csproj`, with beadc's output in `generated/`                            |
 | `rust/`                            | The Rust half, a Cargo project of its own: `src/`, with beadc's output in `src/generated/`               |

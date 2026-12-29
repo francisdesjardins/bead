@@ -69,15 +69,15 @@ contract:
 source:
   proto: [proto] # its .proto roots; or `blueprint: <file>`, a blueprint
   # contract: { path: contract, version: 1.2.0 } # a service's contract, a folder under this one, at the version it takes
-blueprint: gen/bead.blueprint.json # where `beadc blueprint` and `beadc generate` write
+blueprint: generated/bead.blueprint.json # where `beadc blueprint` and `beadc generate` write
 outputs:
   - language: typescript # or csharp, or rust
-    out: gen/ts # the output's folder
+    out: typescript/generated # the output's folder
     importExtension: ts # what a relative import ends with: none, js or ts (the default)
     runtime: '@francisdesjardins/bead/service' # the default; or a path relative to out, no extension
     protoRuntime: '@francisdesjardins/bead/proto' # the proto check's module, the default; or alike
     messages: generate # the default; or external, another generator's, with messagesOut
-    # messagesOut: gen/messages # where messages: external finds them
+    # messagesOut: typescript/messages # where messages: external finds them
     # keepValidateOptions: true # protovalidate's options kept in the messages generate writes
     # keepHttpOptions: true # google.api.http kept in the messages generate writes
     # server: # its server class, of what it selects; neither server nor client: both, whole
@@ -92,7 +92,7 @@ outputs:
     #   procedures: { kind: [request], idempotencyLevel: [NO_SIDE_EFFECTS] }
     #   runtime: '@francisdesjardins/bead/transcoding' # the route table's runtime, the default
   - language: csharp
-    out: gen/cs
+    out: dotnet/generated
     # namespace: Acme.Greeter # for a blueprint source alone: a .proto's services take their file's
     messages: generate # the default, protoc's; or external, a project's own build's
     # client: { procedures: { include: [Greeter/sayHello] } } # its client class alone
@@ -104,7 +104,7 @@ clean: true # generate takes out what it no longer writes; off unless set, as bu
 # http:
 #   prefix: /api # the default routes' prefix, the default
 # openapi:
-#   out: gen/openapi.json # where generate writes the OpenAPI document
+#   out: generated/openapi.json # where generate writes the OpenAPI document
 #   title: Greeter # its info.title; the services' names otherwise
 #   security: { type: http, scheme: bearer } # its one security scheme, the default
 #   problemTypes: https://example.com/problems/ # an application failure's problem type, its name after it
