@@ -226,6 +226,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   payload cannot be read. It emits one debug step per notification (spec 17.2, debugging 4.2).
 - **Breaking:** on the Rust side, a subscription or a publication an MQTT 5 broker refuses fails with
   `BrokerError::Denied`. It failed with `BrokerError::Failed`: match `Denied` where you handle a refusal.
+- The documents are brought to 0.22.0: the records, their index, the matrix and the root README state what
+  0.22.0 carries as what holds, and the index keeps what is ahead.
 
 ### Fixed
 
@@ -340,8 +342,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (transcoding 11.9).
 - The warning `HTTP_ANY` says that a gateway writes an `Any` of any message its definitions hold. It named
   the blueprint's messages alone.
-- DevTools displays control characters from peers as escapes, including broker reports and the
-  Calls, Envelopes and Metrics views. Text already escaped stays readable.
+- DevTools escapes control characters in a peer's failure, in a broker's reports, and in the names, topics
+  and connection handles of its views. Text already escaped stays readable. A payload's preview, a violation's
+  bounds and a parcel's recorded fields are written as JSON, which leaves bidirectional controls, DEL and
+  U+2028 as they came.
 - On the C# side, registering a notification with both an incompatible window and incompatible
   payloads reports the window conflict first.
 - On the C# side, where one callback is registered twice, `Unregister` takes away the registration it was

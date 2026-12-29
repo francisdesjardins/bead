@@ -75,7 +75,8 @@ await greeter.notifications.countDown({ from: 3 }, async ({ remaining }) => {
 - To decide whether it fits, read [How Bead fits together](docs/guides/architecture-overview.md),
   which sets it beside gRPC-Web, Connect and SignalR.
 - For a `JWT`, sessions, roles, reconnection, Prometheus or the DevTools panel, there are
-  [recipes](docs/guides/cookbook-realtime.md).
+  [recipes](docs/guides/cookbook-realtime.md), among them how to authenticate a connection with
+  [your identity provider's token](docs/guides/cookbook-realtime.md#authenticate-with-your-identity-providers-token).
 - To know the protocol, read [the page](https://beadproto.dev/) first, then
   [the specification](spec/spec.md).
 
@@ -155,8 +156,6 @@ Those rules hold every side to the same conformance files, to the interop and to
 every change that reaches across the languages goes through an adversarial review before it lands. The
 tests and those reviews have checked the C# and Rust idioms and the readings of the standards. Nobody
 with the knowledge to judge them has. If you have it, corrections are welcome.
-
-[Authenticate a connection with your identity provider's token](docs/guides/cookbook-realtime.md#authenticate-with-your-identity-providers-token).
 
 ## Contributing
 

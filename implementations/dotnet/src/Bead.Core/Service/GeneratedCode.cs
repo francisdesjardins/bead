@@ -26,7 +26,7 @@ public static class GeneratedCode
 
     /// <summary>
     /// The runtime carries what a generated service file needs, and a generated
-    /// <c>BeadWiring.cs</c>, which names <see cref="SupportsVersion12"/>, the later contract: the
+    /// <c>BeadWiring.cs</c>, which names <see cref="SupportsVersion14"/>, a later contract: the
     /// service layer, its descriptors, its catalogue and its codecs, its options typed by the
     /// service; <c>Bead.Protobuf</c>'s <c>ProtoCodecs</c>, which holds spec 17.9 whole (decisions
     /// 0028 and 0042), and what a generated validator is made of, <c>Validators</c>,

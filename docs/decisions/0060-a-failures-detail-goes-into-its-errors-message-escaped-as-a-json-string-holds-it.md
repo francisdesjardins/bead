@@ -9,8 +9,8 @@
   `Failure` with the `Failure` variants of `CallError` and `RouterError` that display it; the
   function each side escapes a text with, `escapedOf`,
   `Escaped.Of` and `escaped_of`, and the one that writes an error's line, `errorLineOf`,
-  `ErrorLine.Of` and `error_line_of`; what the message of a connect that fails says; and
-  the lines `beadc init`'s mains and `examples/hello` print. A
+  `ErrorLine.Of` and `error_line_of`; what the message of a connect that fails says;
+  the lines `beadc init`'s mains and `examples/hello` print; and a failure's detail as DevTools shows it. A
   failure's record and the reading of its detail stay
   [0001](0001-the-envelope-sits-at-fixed-offsets.md)'s and spec 7.3's; what a server tells of a
   refusal [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md)'s,
@@ -31,7 +31,7 @@ U+202E made each write two lines for one report, the second a forged
 `FORGED;ip=10.9.8.7: local server protocol failure 33 ACCESS_DENIED: …`.
 
 No library writes a log. The libraries' doc comments show `console.error(error)` as the way to log
-a router's error (`router-client.ts:220`, `router-server.ts:203`, `server.ts:148`), so an
+a router's error (`router-client.ts`, `router-server.ts`, `server.ts`), so an
 application that does logs the peer's text as it came. The programs a side ships, `beadc init`'s
 mains, `examples/hello` and the interop servers, write lines of their own: a failure's message, a
 text answer, a non-text answer, a notification, a violation's words, the run's last error.
@@ -238,6 +238,13 @@ side's calls in such a project catch `Exception`, as the TypeScript and Rust sid
 Those of `examples/hello` catch the failures they expect by their code or their name, and let any other
 error end the run.
 
+**DevTools shows a failure's detail in the form of an error's line.** `shownOf`
+(`devtools/model/words.ts`) writes each character 7.7 names as `escapedOf` does, but `"` and `\`,
+which stay as they are, so a text escaped already reads the same. The detail view and an envelope's
+line write the detail through it, and a violation's field, rule and words. A violation's bounds, a
+payload's preview and a parcel's recorded fields are written by `JSON.stringify`, which leaves DEL,
+C1, U+2028, U+2029 and the bidi controls raw.
+
 **`vectors.json` writes the characters no reader of it sees as their escapes**, from a fixed table:
 U+007F to U+009F, U+061C, U+200B to U+200F, U+2028 to U+202E, U+2060 to U+206F and U+FEFF. Its
 bytes follow the file alone, never a Unicode version, and the `escapedDetails` entries read as
@@ -269,29 +276,28 @@ what they hold.
   which every side compares to the message of a failure of that detail; the twins under one title,
   `escapes a failure's detail in its message, and keeps the detail as it came`, which
   `tools/check-twins.mjs` holds; `tools/check-names.mjs`, which holds the functions of the three sides
-  to `tools/names.tsv`; and `spec/check.py`, which holds the text of units 7.7 and 7.8 to
-  `spec/units.txt` and each side to reading both groups ([0006](0006-a-rule-has-its-gate.md)).
+  to `tools/names.tsv`; row 1 of `tools/check-init.mjs`, whose TypeScript client prints an answer and
+  a failure's detail, each holding LF, U+202E and U+2066, on one escaped line, and names a refused
+  connect's mark, `busy`, on its last; DevTools' tests of `shownOf` and of the lines it writes,
+  `devtools/model/__tests__/words.test.ts`; and `spec/check.py`, which holds the text of units 7.7
+  and 7.8 to `spec/units.txt` and each side to reading both groups ([0006](0006-a-rule-has-its-gate.md)).
 
 What stays ahead, each a change of its own:
 
 - **A peer's other text in an error's message**, escaped through the same function on every side,
   and 7.7 widened to it, by a round of its own: the gateway's report of a refused scheme, "the
-  server takes none of the scheme this gateway presents: …" (`http-gateway.ts:1209-1215`,
-  `HttpGateway.cs:1289`, `transcoding/http_gateway.rs:2671-2675`), with a twin on a fake server leg; a
-  WebSocket's close reason; the `bead-refusal` mark (`http-transport-client.ts:971-975`,
-  `websocket-transport-client.ts:203-208`, `HttpTransportClient.cs:1191` and `:1394`,
-  `WebSocketTransportClient.cs:1119`); a broker's REFUSE reason (`broker-transport-client.ts:106-107`,
-  `BrokerTransportClient.cs:56-57`, `broker/participant.rs:398`); the Rust side's
+  server takes none of the scheme this gateway presents: …" (`http-gateway.ts`,
+  `HttpGateway.cs`, `transcoding/http_gateway.rs`), with a twin on a fake server leg; a
+  WebSocket's close reason; the `bead-refusal` mark (`http-transport-client.ts`,
+  `websocket-transport-client.ts`, `HttpTransportClient.cs`, `WebSocketTransportClient.cs`); a
+  broker's REFUSE reason (`broker-transport-client.ts`, `BrokerTransportClient.cs`,
+  `broker/participant.rs`); the Rust side's
   `CallError::Disconnected`; and the interop servers' lines. An error's line gives those messages back
   as they are, so no main changes with it.
 - **A failure printed whole, brought to 7.7's rule**: the TypeScript side's `FailureError` writes its
   fields for inspection through `escapedOf`, and the `json` codec stops keeping V8's error, which
-  quotes the payload, as its cause (`payloads.ts:492-496`); the C# side's `Failure` gets a
+  quotes the payload, as its cause (`payloads.ts`); the C# side's `Failure` gets a
   `PrintMembers` that writes `Detail` through `Escaped.Of`.
-- **DevTools shows a failure's detail escaped**, in its detail view (`devtools/views/detail.ts`)
-  and in its one-line words (`devtools/model/words.ts`), bidi controls included.
-- **A gate in `tools/check-init.mjs`** runs a client of `beadc init` against a hostile stub: a
-  failure's detail, a JSON string answer, a refused connect's mark.
 
 ## The Tenth Man
 
@@ -314,13 +320,13 @@ Eleven objections were accepted and one in part.
 | **O3.** The CHANGELOG claims more than the change does.                                                                                                                                         | **Accepted.** It says that the message of the error that is a failure writes its detail escaped. Close reasons, refusal marks, REFUSE reasons and the gateway's report are ahead, named here.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | **O4.** CWE-117 and ASVS V16.4.1 do not require the library change: no library writes a log.                                                                                                    | **Accepted.** No library's `src/` writes a log. This record cites CWE-117 and ASVS V16.4.1 for the programs that write one, `beadc init`'s mains and `examples/hello`, and calls the message's escaping defense in depth for an application that logs the error as the doc comments show (`router-client.ts:208`).                                                                                                                                                                                                                                                                                                                                             |
 | **O5.** "printable" promises what the rule does not give.                                                                                                                                       | **Accepted.** Python's `str.isprintable` is false for 14 of 17 characters the rule keeps. The names are `escapedOf`, `Escaped.Of` and `escaped_of`, after Rust's `escape_debug` and .NET's `JsonEncodedText.Encode`, rendered as `violationsOf` is; the group is `escapedDetails`.                                                                                                                                                                                                                                                                                                                                                                             |
-| **O6.** The acceptance never runs a project `beadc init` writes.                                                                                                                                | **Accepted.** The acceptance runs one project a language: its contract B client against a stub that answers each call a forged detail, its contract A client against a stub whose `echo` answer holds LF, ESC and U+202E, one line each. A gate in `tools/check-init.mjs` is ahead.                                                                                                                                                                                                                                                                                                                                                                            |
+| **O6.** The acceptance never runs a project `beadc init` writes.                                                                                                                                | **Accepted.** The acceptance runs one project a language: its contract B client against a stub that answers each call a forged detail, its contract A client against a stub whose `echo` answer holds LF, ESC and U+202E, one line each. Row 1 of `tools/check-init.mjs` holds the TypeScript client to it.                                                                                                                                                                                                                                                                                                                                                    |
 | **O7.** The gateway's report and its twins, the 7.3 `failures` entry and the whole-file writer rule do not belong in this change.                                                               | **In part.** The gateway's report is ahead: its twin needs a fake server leg that no side's suite has (`http-gateway.test.ts:653-661` matches only the report's prefix). The mains and `examples/hello` escape its line as they escape every message that is not a failure's. The `failures` entry is dropped: the twins' fourth check, that the error's field is the detail unescaped, holds 7.3 for the whole set. Refused: that the report lies outside the message's escaping by its nature, since `http-gateway.ts:1157` writes a peer's detail into an error's message; it waits for its test's cost alone. The writer rule stays, with O8's diff named. |
 | **O8.** The writer's rule moves an entry the draft does not name.                                                                                                                               | **Accepted.** The detail of 7.3's entry `00 13 00 00 EF BB BF 61`, a leading U+FEFF, is written `\ufeff`, its value unchanged.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | **O9.** `examples/hello`'s README prose goes false when its transcript's two lines merge.                                                                                                       | **Accepted.** `examples/hello` prints a `PAYLOAD_INVALID`'s violations through the side's reader, one line, and the README's block and prose move with it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | **O10.** 7.7's reason, "break its line or reorder its text", does not cover NUL, BEL, ESC or CSI, and 9.0 is its place.                                                                         | **Accepted.** 7.7 names a terminal's control sequences and cites CWE-150 beside CWE-117. It stays in section 7, beside 7.3's reading and 7.6's reader of a detail. 9.0's rule keeps a side's own error out of the detail it answers, the other direction.                                                                                                                                                                                                                                                                                                                                                                                                      |
 | **O11.** No alternative leaves the detail out of the message, as 0034 does for a server's tell.                                                                                                 | **Accepted.** Option 2 weighs it: an error's message is where a person reads why a call failed, which 7.6 gives the detail to, so it keeps the detail, escaped.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| **O12.** The DevTools item rests on a misreading: the panel shows a failure's detail, never its message.                                                                                        | **Accepted.** What is ahead for DevTools is its detail view and its one-line words, which show the detail raw.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| **O12.** The DevTools item rests on a misreading: the panel shows a failure's detail, never its message.                                                                                        | **Accepted.** DevTools' detail view and its one-line words write the detail escaped, by `shownOf`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 ### The second round
 
