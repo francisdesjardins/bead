@@ -230,6 +230,7 @@ export const RULES = Object.freeze([
         'check-twins',
         'check-format',
         'surface-lists',
+        'reserved-names',
         'release',
         'flow',
         'git-floor',
