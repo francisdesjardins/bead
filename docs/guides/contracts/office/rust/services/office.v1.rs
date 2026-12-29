@@ -39,15 +39,15 @@ impl OfficeProcedures {
 
     fn made() -> Result<Self, ::bead::ProgrammerError> {
         Ok(Self {
-            sign_in: Self::sign_in()?,
-            sign_out: Self::sign_out()?,
-            message_posted: Self::message_posted()?,
-            order_changed: Self::order_changed()?,
+            sign_in: Self::describe_sign_in()?,
+            sign_out: Self::describe_sign_out()?,
+            message_posted: Self::describe_message_posted()?,
+            order_changed: Self::describe_order_changed()?,
         })
     }
 
     // the descriptor of `signIn`
-    fn sign_in() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::SignInRequest>, ::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::SignInResponse>>, ::bead::ProgrammerError> {
+    fn describe_sign_in() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::SignInRequest>, ::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::SignInResponse>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 2,
@@ -67,7 +67,7 @@ impl OfficeProcedures {
     }
 
     // the descriptor of `signOut`
-    fn sign_out() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::SignOutRequest>, ::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::SignOutResponse>>, ::bead::ProgrammerError> {
+    fn describe_sign_out() -> Result<::bead::Descriptor<::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::SignOutRequest>, ::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::SignOutResponse>>, ::bead::ProgrammerError> {
         ::bead::request_of(::bead::DescriptorInit {
             procedure: ::bead::Procedure {
                 service_id: 2,
@@ -87,7 +87,7 @@ impl OfficeProcedures {
     }
 
     // the descriptor of `messagePosted`
-    fn message_posted() -> Result<::bead::NotifyingDescriptor<::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::MessagePostedRequest>, ::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::MessagePostedResponse>, ::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::Message>>, ::bead::ProgrammerError> {
+    fn describe_message_posted() -> Result<::bead::NotifyingDescriptor<::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::MessagePostedRequest>, ::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::MessagePostedResponse>, ::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::Message>>, ::bead::ProgrammerError> {
         ::bead::notifying_of(
             ::bead::DescriptorInit {
                 procedure: ::bead::Procedure {
@@ -110,7 +110,7 @@ impl OfficeProcedures {
     }
 
     // the descriptor of `orderChanged`
-    fn order_changed() -> Result<::bead::NotifyingDescriptor<::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::OrderChangedRequest>, ::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::OrderChangedResponse>, ::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::Order>>, ::bead::ProgrammerError> {
+    fn describe_order_changed() -> Result<::bead::NotifyingDescriptor<::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::OrderChangedRequest>, ::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::OrderChangedResponse>, ::bead_protobuf::ProtoCodec<super::super::super::messages::office::v1::Order>>, ::bead::ProgrammerError> {
         ::bead::notifying_of(
             ::bead::DescriptorInit {
                 procedure: ::bead::Procedure {

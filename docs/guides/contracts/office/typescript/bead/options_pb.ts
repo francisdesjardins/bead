@@ -443,3 +443,4 @@ export const service: GenExtension<ServiceOptions, Service> = /*@__PURE__*/
  */
 export const procedure: GenExtension<MethodOptions, Procedure> = /*@__PURE__*/
   extDesc(file_bead_options, 2);
+

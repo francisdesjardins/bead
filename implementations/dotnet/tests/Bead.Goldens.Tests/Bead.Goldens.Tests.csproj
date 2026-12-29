@@ -48,11 +48,13 @@
 
   <ItemGroup>
     <!-- the wire literal rule's cases, which WireLiteralTests reads from the source tree: never compiled -->
-    <Compile Remove="Cases/**;GuideFixtures/**" />
-    <!-- Roslyn reads the guide's Office and Station outputs and Hello's application files as sources. -->
-    <Content Include="GuideFixtures/**/*.cs" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../../../examples/hello/dotnet/Dependencies.cs" Link="GuideFixtures/Hello/Dependencies.cs" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../../../examples/hello/dotnet/Resolvers/**/*.cs" Link="GuideFixtures/Hello/Resolvers/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Remove="Cases/**" />
+    <!-- the guides' generated contracts and hello's application, which ReadmeTests compiles by Roslyn:
+         never compiled here -->
+    <Content Include="../../../../docs/guides/contracts/office/csharp/**/*.cs" Link="GuideSources/Office/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../docs/guides/contracts/station/csharp/**/*.cs" Link="GuideSources/Station/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../examples/hello/dotnet/Dependencies.cs" Link="GuideSources/Hello/Dependencies.cs" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../examples/hello/dotnet/Resolvers/**/*.cs" Link="GuideSources/Hello/Resolvers/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

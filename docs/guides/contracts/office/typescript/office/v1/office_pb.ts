@@ -4,7 +4,7 @@
 
 import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
-import { file_bead_options } from "../options_pb.ts";
+import { file_bead_options } from "../../bead/options_pb.ts";
 import type { Message as Message$1, UnknownEnum } from "@bufbuild/protobuf";
 
 /**
@@ -232,3 +232,4 @@ export const OfficeService: GenService<{
   },
 }> = /*@__PURE__*/
   serviceDesc(file_office_v1_office, 0);
+

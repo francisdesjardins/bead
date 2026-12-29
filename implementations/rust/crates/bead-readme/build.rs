@@ -9,20 +9,15 @@ use std::path::{Path, PathBuf};
 
 const COOKBOOK: &str = "../../../../docs/guides/cookbook-realtime.md";
 const HELLO: &str = "../../../../examples/hello/rust/src";
-const OFFICE: &str = "src/office/office.binpb";
 const DEPENDENCIES: &str = "// src/dependencies.rs";
 const ROLES: &str = "// src/roles.rs";
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rerun-if-changed={COOKBOOK}");
-    println!("cargo::rerun-if-changed={OFFICE}");
     println!("cargo::rerun-if-changed={HELLO}/dependencies.rs");
     println!("cargo::rerun-if-changed={HELLO}/resolvers.rs");
     println!("cargo::rerun-if-changed={HELLO}/resolvers");
     let output = PathBuf::from(env::var("OUT_DIR")?);
-    bead_protobuf_build::config_of(Path::new(OFFICE), &["office/v1/office.proto"])?
-        .include_file("office_messages.rs")
-        .compile()?;
 
     let guide = fs::read_to_string(COOKBOOK)?;
     let blocks = rust_blocks(&guide);

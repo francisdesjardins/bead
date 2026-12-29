@@ -2,9 +2,10 @@
 
 const HELLO = '../../../../../examples/hello/typescript';
 const BEAD = '@francisdesjardins/bead';
-// The fixture outputs give the checked-in recipes real generated service types without running beadc.
-const OFFICE = '../fixtures/office/office_bead.ts';
-const OFFICE_MESSAGES = '../fixtures/office/office_pb.ts';
+// What beadc writes for the guides' own contracts, which `generate --check` holds.
+const GUIDES = '../../../../../docs/guides/contracts';
+const OFFICE = `${GUIDES}/office/typescript/office/v1/office_bead.ts`;
+const OFFICE_MESSAGES = `${GUIDES}/office/typescript/office/v1/office_pb.ts`;
 
 const AUTHENTICATION = `
 import { createClient } from '${BEAD}/client';
@@ -176,7 +177,7 @@ export function guideModule(example) {
   const code = example.code
     .replaceAll(
       /(?:\.\.\/)+generated\/station\/v1\/station_bead\.ts/g,
-      '../fixtures/station/station_bead.ts'
+      `${GUIDES}/station/typescript/station/v1/station_bead.ts`
     )
     .replaceAll(/(?:\.\.\/)+generated\/office\/v1\/office_bead\.ts/g, OFFICE)
     .replaceAll(

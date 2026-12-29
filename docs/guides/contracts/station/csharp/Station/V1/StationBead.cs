@@ -142,35 +142,6 @@ public sealed class StationResolvers
     public required global::Bead.ServiceNotificationResolverCallback<global::Station.V1.WatchTelemetryRequest, global::Station.V1.WatchTelemetryResponse, global::Bead.NoFailure> WatchTelemetry { get; init; }
 }
 
-/// <summary>The window each procedure of <c>station.v1.StationService</c> that notifies is asked for; none, unpaced.</summary>
-public sealed class StationWindows : global::Bead.IServiceWindows<StationProcedures>
-{
-    /// <summary>The window of <c>watchTelemetry</c>, a whole number above 0.</summary>
-    public int? WatchTelemetry { get; init; }
-
-    global::System.Collections.Generic.IReadOnlyDictionary<string, int?> global::Bead.IServiceWindows<StationProcedures>.ToDictionary()
-    {
-        return new global::System.Collections.Generic.Dictionary<string, int?>
-        {
-            ["watchTelemetry"] = WatchTelemetry,
-        };
-    }
-}
-
-/// <summary>The notification of each procedure of <c>station.v1.StationService</c> that notifies.</summary>
-public sealed class StationNotifications
-{
-    /// <summary>The notification of <c>watchTelemetry</c>.</summary>
-    public required global::Bead.INotification<global::Station.V1.WatchTelemetryRequest, global::Station.V1.TelemetrySample> WatchTelemetry { get; init; }
-}
-
-/// <summary>Each command's resolver a client side of <c>station.v1.StationService</c> answers, by its rpc's name: every one is required.</summary>
-public sealed class StationCommandResolvers
-{
-    /// <summary>The resolver of <c>promptOperator</c>.</summary>
-    public required global::Bead.ServiceResolverCallback<global::Station.V1.PromptOperatorRequest, global::Station.V1.PromptOperatorResponse, global::Bead.NoFailure> PromptOperator { get; init; }
-}
-
 /// <summary>The server side of <c>station.v1.StationService</c>, offered on one Bead server: only its resolvers are written.</summary>
 public sealed class StationServer
 {
@@ -296,49 +267,6 @@ public sealed class StationServer
         {
             WatchTelemetry = _service.NotifierOf(StationProcedures.WatchTelemetry, recipients),
         };
-    }
-}
-
-/// <summary>The client side of <c>station.v1.StationService</c>, over one Bead client: a requester of each procedure its server answers, by its name.</summary>
-public sealed class StationClient
-{
-    private readonly global::Bead.ServiceClient<StationProcedures> _service;
-
-    /// <summary>The client side of <c>station.v1.StationService</c>, over its Bead client, given the layer's options: the windows of its notifications, and whether it validates.</summary>
-    public StationClient(global::Bead.IClient client, global::Bead.ServiceClientOptions<StationProcedures>? options = null)
-    {
-        _service = new(StationProcedures.All, client, options);
-        GetStationStatus = _service.RequesterOf(StationProcedures.GetStationStatus);
-        WatchTelemetry = _service.RequesterOf(StationProcedures.WatchTelemetry);
-        Notifications = new StationNotifications
-        {
-            WatchTelemetry = _service.NotificationOf(StationProcedures.WatchTelemetry),
-        };
-    }
-
-    /// <summary>Answers a station's status; asks the caller's operator to acknowledge first, by PromptOperator.</summary>
-    public global::Bead.Request<global::Station.V1.GetStationStatusRequest, global::Station.V1.GetStationStatusResponse> GetStationStatus { get; }
-
-    /// <summary>Subscribes to a station's telemetry: answers the sampling period, then notifies each sample.</summary>
-    public global::Bead.Request<global::Station.V1.WatchTelemetryRequest, global::Station.V1.WatchTelemetryResponse> WatchTelemetry { get; }
-
-    /// <summary>The notification of each procedure that notifies, at the window its options gave, or unpaced.</summary>
-    public StationNotifications Notifications { get; }
-
-    /// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>
-    public void On(StationCommandResolvers resolvers)
-    {
-        global::System.ArgumentNullException.ThrowIfNull(resolvers);
-        _service.On(StationProcedures.PromptOperator, resolvers.PromptOperator);
-    }
-
-    /// <summary>Registers the resolver of a command it answers.</summary>
-    public void On<TRequest, TResult, TFailure>(
-        global::Bead.CommandProcedure<StationProcedures, TRequest, TResult, TFailure> procedure,
-        global::Bead.ServiceResolverCallback<TRequest, TResult, TFailure> callback)
-        where TFailure : global::Bead.IApplicationFailure
-    {
-        _service.On(procedure, callback);
     }
 }
 

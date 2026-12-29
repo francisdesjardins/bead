@@ -157,7 +157,7 @@ public sealed partial class ReadmeTests
 
     private static IEnumerable<SyntaxTree> GuideSources(string service)
     {
-        var folder = Path.Combine(AppContext.BaseDirectory, "GuideFixtures", service);
+        var folder = Path.Combine(AppContext.BaseDirectory, "GuideSources", service);
         return Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories).Select(path =>
         {
             return Parse(File.ReadAllText(path));

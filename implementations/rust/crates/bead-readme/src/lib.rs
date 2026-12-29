@@ -11,8 +11,7 @@ mod rust_readme {}
 #[doc = include_str!("../../../../../examples/hello/README.md")]
 mod hello_readme {}
 
-#[doc(hidden)]
-#[path = "office/mod.rs"]
+#[path = "../../../../../docs/guides/contracts/office/rust/mod.rs"]
 pub mod office;
 
 #[cfg(doctest)]

@@ -6,8 +6,8 @@ import type { IPatternTable, IViolationRule, IViolationSink } from "@francisdesj
 import { matchesPattern, protoCodecOf, validatorOf } from "@francisdesjardins/bead/proto";
 import type { GetStationStatusRequest, WatchTelemetryRequest } from "./station_pb.ts";
 import { GetStationStatusRequestSchema, GetStationStatusResponseSchema, PromptOperatorRequestSchema, PromptOperatorResponseSchema, TelemetrySampleSchema, WatchTelemetryRequestSchema, WatchTelemetryResponseSchema } from "./station_pb.ts";
-import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
-import { commandOf, createServiceClient, createServiceServer, definersOf, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, requestOf } from "@francisdesjardins/bead/service";
+import type { IServiceClient, IServiceClientOptions, ServiceCommandResolvers, ServiceDefiners } from "@francisdesjardins/bead/service";
+import { commandOf, createServiceClient, definersOf, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, requestOf } from "@francisdesjardins/bead/service";
 
 
 // * each request's rules, judged before its resolver, every rule a site of its own (spec 18, decision 0035)
@@ -102,21 +102,6 @@ export const StationProcedures = Object.freeze({
 export const StationFailures = failuresOf(1, { UNKNOWN_STATION: 1 });
 
 /**
- * Each procedure's resolver, by its name: for resolvers written in a module of their own.
- */
-export type StationResolvers = ServiceResolvers<typeof StationProcedures>;
-
-/**
- * What the server side of `station.v1.StationService` is given: its hooks, by the names its procedures give them.
- */
-export type StationServerOptions = Exclude<ServiceServerOptions<typeof StationProcedures>[0], undefined>;
-
-/**
- * The hooks of `station.v1.StationService`, by the names its procedures give them.
- */
-export type StationAdmissions = NonNullable<StationServerOptions['admissions']>;
-
-/**
  * What a client side of `station.v1.StationService` is given besides its Bead client: the windows of its notifications, and whether it validates.
  */
 export type StationClientOptions = IServiceClientOptions<typeof StationProcedures>;
@@ -130,60 +115,6 @@ export type StationWindows = NonNullable<StationClientOptions['windows']>;
  * Each command's resolver a client side of `station.v1.StationService` answers, by its name: for resolvers written in a module of their own.
  */
 export type StationCommandResolvers = ServiceCommandResolvers<typeof StationProcedures>;
-
-/**
- * What the server side of `station.v1.StationService` sends: to every subscriber, or to the connections a helper names.
- */
-export type StationOutbound = IServiceOutbound<typeof StationProcedures>;
-
-/**
- * The server side of `station.v1.StationService`, offered on one Bead server: only its resolvers are written.
- */
-export class StationServer {
-  /**
-   * Notifies each procedure's subscribers.
-   */
-  public readonly notify: IServiceServer<typeof StationProcedures>['notify'];
-  /**
-   * Its commands and its notifications to the one connection a handle names.
-   */
-  public readonly to: IServiceServer<typeof StationProcedures>['to'];
-  /**
-   * Its notifications to each connection of a list of handles, once each.
-   */
-  public readonly toEach: IServiceServer<typeof StationProcedures>['toEach'];
-  /**
-   * Its notifications to every connection but the one a handle names.
-   */
-  public readonly toOthers: IServiceServer<typeof StationProcedures>['toOthers'];
-  /**
-   * Offers every resolver, now and later, on one Bead server, once.
-   */
-  public readonly offer: IServiceServer<typeof StationProcedures>['offer'];
-  /**
-   * Registers one resolver by its procedure's name, or a service's whole set, before or after the offer.
-   */
-  public readonly on: IServiceServer<typeof StationProcedures>['on'];
-  /**
-   * The procedures a client calls that no resolver answers yet.
-   */
-  public readonly proceduresWithoutResolver: IServiceServer<typeof StationProcedures>['proceduresWithoutResolver'];
-
-  /**
-   * Its options, which name no hook.
-   */
-  public constructor(options?: StationServerOptions) {
-    const service = createServiceServer<typeof StationProcedures>(StationProcedures, options);
-
-    this.notify = service.notify;
-    this.to = service.to;
-    this.toEach = service.toEach;
-    this.toOthers = service.toOthers;
-    this.offer = service.offer;
-    this.on = service.on;
-    this.proceduresWithoutResolver = service.proceduresWithoutResolver;
-  }
-}
 
 /**
  * The client side of `station.v1.StationService`, over one Bead client: a requester of each procedure its server answers, by its name.
