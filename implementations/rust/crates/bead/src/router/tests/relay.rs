@@ -1353,6 +1353,38 @@ async fn asks_a_connection_of_its_own_by_its_own_routers_request_naming_that_con
     served.router.dispose().await.expect("disposed");
 }
 
+// docs/support.md, Differences: leg A ended by its CANCEL or its close, the dispose made ahead of that
+// turn, sets leg B's signal aside
+#[tokio::test]
+async fn leaves_leg_b_on_a_connection_of_its_own_uncancelled_as_leg_a_ends_right_ahead_of_its_router_s_dispose()
+ {
+    for is_closed in [false, true] {
+        let (served, relay) = fixture(&admitting()).await;
+
+        register(&relay, (RelayTarget::Connection(second()), 7));
+        served.transport.deliver(
+            &Envelope::Request {
+                header: header(1, 7),
+                payload: Bytes::from_static(b"hi"),
+            },
+            &first(),
+        );
+        served.settle().await;
+        assert_eq!(served.sent_since(), ["second request 2 hi"]);
+
+        if is_closed {
+            served.transport.close_connection(&first());
+        } else {
+            served.transport.deliver(&super::cancel_of(1), &first());
+        }
+
+        served.router.dispose().await.expect("disposed");
+        served.clock.advance(Duration::from_secs(5)).await;
+        served.settle().await;
+        assert_eq!(served.sent_since(), Vec::<String>::new());
+    }
+}
+
 #[derive(Debug, Default)]
 struct Fallback {
     attempts: Mutex<Vec<RouterAnswer>>,

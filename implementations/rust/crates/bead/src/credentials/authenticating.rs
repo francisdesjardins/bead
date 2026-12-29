@@ -611,10 +611,13 @@ fn reported(reason: &CallError) -> RouterError {
 
 // lets the connection go, told here: past it, its end is told by its transport alone
 fn lose(state: &mut ClientState, reason: &CallError) {
-    state.core.disposal.closed(&server_handle());
+    // ! as it is told: a signal that ends from now on, by a listener say, ends none of its calls
+    let ended = state.core.disposal.ended_on(&server_handle());
+
+    state.core.ended_first.clone_from(&ended);
     state.report_error(&reported(reason));
     end(state, reason);
-    state.on_close("the connection closed before the answer");
+    state.on_close(("the connection closed before the answer", ended));
 
     if let Some(transport) = state.transport.upgrade() {
         let options = crate::transport::TransportClientDisconnectOptions {

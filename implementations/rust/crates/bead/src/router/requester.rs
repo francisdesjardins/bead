@@ -308,7 +308,7 @@ fn came_first<S: Side>(state: &mut S, signal: Option<&CallSignal>) -> bool {
     if state.core().is_disposed() {
         has_cancelled(signal)
     } else {
-        signal.is_some_and(CallSignal::had_cancelled)
+        signal.is_some_and(|signal| signal.is_among(&state.core().ended_first))
     }
 }
 
@@ -711,8 +711,8 @@ pub(crate) fn request<S: Side>(
                     }
                     Err(reason) => {
                         // ! its signal is heard in a later turn, maybe behind the close's or the
-                        // dispose's
-                        let is_cancelled = matches!(reason, CallError::Disconnected(_))
+                        // dispose's; its timer ends it in its own
+                        let is_cancelled = !matches!(reason, CallError::TimedOut(_))
                             && came_first(state, signal.as_ref());
 
                         reply.settle(Err(if is_cancelled {

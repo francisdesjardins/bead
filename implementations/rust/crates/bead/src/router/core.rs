@@ -9,10 +9,11 @@
 //! a verifier, a transport's send, a timer — runs off it and posts its outcome as a job of its own.
 
 use core::fmt;
+use core::ops::RangeInclusive;
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use bytes::Bytes;
@@ -578,29 +579,29 @@ pub(crate) struct Disposal(Arc<Disposed>);
 #[derive(Debug, Default)]
 struct Disposed {
     is_set: AtomicBool,
-    // the signals of the calls under way; once it is set, those alone that had ended by then
-    signals: Mutex<BTreeMap<u64, Followed>>,
+    // how many signals it held, which tells one from another, never given again
+    held: AtomicU64,
+    // the signals of the calls under way, by connection, so a close reads its own calls alone; once
+    // it is set, those alone that had ended by then
+    signals: Mutex<BTreeMap<(ConnectionHandle, u64), CancellationToken>>,
     // what its transport panicked with as a dispose let go of it
     unlistened: OnceLock<Panicked>,
 }
 
-// the signal of a call to a connection, and whether it had ended as that connection closed
-#[derive(Debug)]
-struct Followed {
-    connection_handle: ConnectionHandle,
-    is_ahead_of_close: bool,
-    token: CancellationToken,
+// every call of a connection, by its key
+fn calls_on(connection_handle: &ConnectionHandle) -> RangeInclusive<(ConnectionHandle, u64)> {
+    (Arc::clone(connection_handle), 0)..=(Arc::clone(connection_handle), u64::MAX)
 }
 
 impl Disposal {
-    /// Notes each signal ended by now, as its connection closes: that close ends its calls in a later
-    /// turn, which would find a signal ended in between too. ! It says nothing of the others: a call
-    /// made by now may go on a client's next connection, where its signal still ends it.
-    pub(crate) fn closed(&self, connection_handle: &ConnectionHandle) {
-        for followed in locked(&self.0.signals).values_mut() {
-            followed.is_ahead_of_close |=
-                followed.connection_handle == *connection_handle && followed.token.is_cancelled();
-        }
+    /// The signals of the calls to a connection that have ended by now: asked as its close is told, for
+    /// the later turn that ends its calls, which would find a signal ended in between too.
+    pub(crate) fn ended_on(&self, connection_handle: &ConnectionHandle) -> BTreeSet<u64> {
+        locked(&self.0.signals)
+            .range(calls_on(connection_handle))
+            .filter(|(_, token)| token.is_cancelled())
+            .map(|((_, id), _)| *id)
+            .collect()
     }
 
     /// Marks it disposed.
@@ -610,7 +611,7 @@ impl Disposal {
         self.0.is_set.store(true, Ordering::Release);
         // ! a signal that ends from now on ends no call: its call is the dispose's, though the
         // dispose's job settles it in a later turn (spec 9.1)
-        signals.retain(|_, followed| followed.token.is_cancelled());
+        signals.retain(|_, token| token.is_cancelled());
     }
 
     /// Whether it was disposed.
@@ -641,25 +642,17 @@ impl Disposal {
         (token, connection_handle): (&CancellationToken, &ConnectionHandle),
     ) -> CallSignal {
         let mut signals = locked(&self.0.signals);
-        let id = signals
-            .last_key_value()
-            .map_or(0, |(id, _)| id.saturating_add(1));
+        let id = self.0.held.fetch_add(1, Ordering::Relaxed);
+        let key = (Arc::clone(connection_handle), id);
 
         if !self.is_set() {
-            signals.insert(
-                id,
-                Followed {
-                    connection_handle: Arc::clone(connection_handle),
-                    is_ahead_of_close: false,
-                    token: token.clone(),
-                },
-            );
+            signals.insert(key.clone(), token.clone());
         }
         drop(signals);
 
         CallSignal {
             disposal: self.clone(),
-            id,
+            key,
             token: token.clone(),
         }
     }
@@ -669,21 +662,19 @@ impl Disposal {
 #[derive(Debug)]
 pub(crate) struct CallSignal {
     disposal: Disposal,
-    id: u64,
+    key: (ConnectionHandle, u64),
     token: CancellationToken,
 }
 
 impl CallSignal {
     /// Whether it ended, its router not disposed by then.
     pub(crate) fn has_cancelled(&self) -> bool {
-        self.token.is_cancelled() && locked(&self.disposal.0.signals).contains_key(&self.id)
+        self.token.is_cancelled() && locked(&self.disposal.0.signals).contains_key(&self.key)
     }
 
-    /// Whether it had ended as its connection closed.
-    pub(crate) fn had_cancelled(&self) -> bool {
-        locked(&self.disposal.0.signals)
-            .get(&self.id)
-            .is_some_and(|followed| followed.is_ahead_of_close)
+    /// Whether it is among those [`Disposal::ended_on`] gave.
+    pub(crate) fn is_among(&self, ended: &BTreeSet<u64>) -> bool {
+        ended.contains(&self.key.1)
     }
 
     /// The signal itself.
@@ -694,7 +685,7 @@ impl CallSignal {
 
 impl Drop for CallSignal {
     fn drop(&mut self) {
-        locked(&self.disposal.0.signals).remove(&self.id);
+        locked(&self.disposal.0.signals).remove(&self.key);
     }
 }
 
@@ -720,6 +711,9 @@ pub(crate) struct Core<S> {
     pub(crate) resolvers: Resolvers,
     // the handle's mark, which a debug view reads
     pub(crate) disposal: Disposal,
+    // the signals that had ended as the last close taken was told: its turn sets them first, and ends
+    // its calls by them (spec 9.1)
+    pub(crate) ended_first: BTreeSet<u64>,
     // ! the state's mark, set first by the dispose's job, or as its owner ends: what skips an
     // answer, gates a send and sends a cancel read it, never the handle's, so the skip and the gate
     // always agree (decision 0045)
@@ -781,6 +775,7 @@ impl<S: Side> Core<S> {
             announcements: Announcements::default(),
             resolvers: Resolvers::default(),
             disposal: Disposal::default(),
+            ended_first: BTreeSet::new(),
             disposed: false,
             receiving_requests: BTreeMap::new(),
             results: BTreeMap::new(),

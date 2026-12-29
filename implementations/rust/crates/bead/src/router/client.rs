@@ -4,7 +4,7 @@
 
 use core::fmt;
 use core::time::Duration;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::sync::{Arc, Mutex, Weak};
 
@@ -366,7 +366,8 @@ impl ClientState {
         }
     }
 
-    pub(crate) fn on_close(&mut self, reason: &str) {
+    pub(crate) fn on_close(&mut self, (reason, ended): (&str, BTreeSet<u64>)) {
+        self.core.ended_first = ended;
         authenticating::end(self, &CallError::Disconnected(reason.to_owned()));
         *locked(&self.session_token) = None;
         crate::router::core::reject_pending(self, (reason, None));
@@ -756,17 +757,19 @@ impl ClientListener for Bridge {
     }
 
     fn on_close(&self, _was_clean: bool, _is_quick: bool) {
-        self.disposal.closed(&server_handle());
+        let ended = self.disposal.ended_on(&server_handle());
+
         self.offer(Box::new(|state: &mut ClientState| {
-            state.on_close("the connection closed before the answer");
+            state.on_close(("the connection closed before the answer", ended));
         }));
     }
 
     // a connection replaced emits no close, but nothing sent on it will be answered either
     fn on_reconnect(&self) {
-        self.disposal.closed(&server_handle());
+        let ended = self.disposal.ended_on(&server_handle());
+
         self.offer(Box::new(|state: &mut ClientState| {
-            state.on_close("the connection was replaced before the answer");
+            state.on_close(("the connection was replaced before the answer", ended));
         }));
     }
 

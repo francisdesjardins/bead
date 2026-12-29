@@ -8,7 +8,7 @@ use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 use core::time::Duration;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
@@ -1898,7 +1898,11 @@ pub(crate) fn on_connection(state: &mut ServerState, handle: &ConnectionHandle) 
     crate::router::relay::opened(&state.relay, handle);
 }
 
-pub(crate) fn on_close(state: &mut ServerState, handle: &ConnectionHandle) {
+pub(crate) fn on_close(
+    state: &mut ServerState,
+    (handle, ended): (&ConnectionHandle, BTreeSet<u64>),
+) {
+    state.core.ended_first = ended;
     // what it handed before its close was taken in the turns before this one: nothing of it is
     // left to resume
     state.intake.forget(handle);
@@ -2178,12 +2182,13 @@ impl ServerListener for Bridge {
 
         let is_routed = !self.disposal.is_set();
 
-        self.disposal.closed(connection_handle);
+        let ended = self.disposal.ended_on(connection_handle);
+
         self.owner.offer(Box::new(move |state: &mut ServerState| {
             crate::server::on_close(state, &handle);
 
             if is_routed {
-                on_close(state, &handle);
+                on_close(state, (&handle, ended));
             }
         }));
     }
