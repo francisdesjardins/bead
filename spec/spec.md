@@ -2927,29 +2927,34 @@ RESET, at once, unclean, whatever its order. A parcel of a pair its receiver doe
 dropped in silence, but an ACCEPT, answered as section 15.18 says. A parcel its broker refuses, or
 says no subscriber takes, ends its connection, unclean, as a dropped socket does: its peer's inbox
 is gone. One its broker or its adapter refuses is reported, naming the refusal; one no subscriber
-takes, or one failed by its participant's stop or its link's loss, is not (section 15.1). What ends
-a client's connection while its connect is under way is an end of that connect like those of section
-15.15: the first to come fails it, and it is not reported. A REFUSE, or its link's loss, that comes
-while the connect awaits its answer is one too. Its broker's own answer to its OPEN, a refusal or
-that no subscriber takes it, is none: an end that comes before the connect fails by it is the one
-that connect fails by. A refusal or a loss of its own fails it in its own words, its cause; its
-link's loss or its takeover fails it as it fails a connect still awaiting its answer; and its
-server's CLOSE or RESET, its peer's GONE, or a parcel no subscriber takes fails it as its server's
-close. Of a client's connections, a refusal is reported only of the one its connect returned open
-last, whether its client holds it or let it go. A refusal of any other is dropped whenever it comes:
-one of a connection whose connect is under way or ended without opening, or of one that a later
-connection's opening replaced. An ACCEPT that comes as its connect gives up is let go by a RESET of
-its pair. It says nothing to a connect its client made since. Its client sends that RESET when the
-ACCEPT came first, and drops its refusal; otherwise its participant sends it, holding no connection
-of that pair, and reports its refusal as it reports any parcel of no connection (section 15.1). Each
-end PINGs a connection once nothing of it has come for `heartbeat` — 30 seconds by default, or never
-— and closes it with 4001 when nothing of it has come by `heartbeat` after that PING; any parcel
-answers, and a PING waits behind what was sent before it. The heartbeat runs on the platform's
-clock, as a WebSocket's does (section 15.3). A participant's link keeps no broker session, and each
-time it connects the participant draws an incarnation, 16 bytes from a cryptographic source; each
-connection is bound to its peer's. A participant whose link goes down closes each of its
-connections, unclean, and connects anew as another incarnation, its inbox held and its names asked
-again before anything goes, and sends a RESET to each peer it held a connection with once it tells
+takes, or one failed by its participant's stop or its link's loss, is not (section 15.1). A refusal
+its broker gave before that loss is still reported, unless that stop came after the parcel went.
+What ends a client's connection while its connect is under way is an end of that connect like
+those of section 15.15: the first to come fails it, and it is not reported. A REFUSE, or its link's
+loss, that comes while the connect awaits its answer is one too. Its broker's own answer to its
+OPEN, a refusal or that no subscriber takes it, fails the connect as well, but an end that comes
+before the connect fails by it is the one that connect fails by. Its link's loss, or its takeover,
+waits for that answer where it has not come: its adapter gives it right behind the loss (section
+15.24), and the connect fails by it where it is a refusal or that no subscriber takes the OPEN, and
+by the loss otherwise. Its timeout, its cancel and its participant's stop end that wait. A refusal
+or a loss of its own fails it in its own words, its cause; its link's loss or its takeover fails it
+as it fails a connect still awaiting its answer; and its server's CLOSE or RESET, its peer's GONE,
+or a parcel no subscriber takes fails it as its server's close. Of a client's connections, a refusal
+is reported only of the one its connect returned open last, whether its client holds it or let it
+go. A refusal of any other is dropped whenever it comes: one of a connection whose connect is under
+way or ended without opening, or of one that a later connection's opening replaced. An ACCEPT that
+comes as its connect gives up is let go by a RESET of its pair. It says nothing to a connect its
+client made since. Its client sends that RESET when the ACCEPT came first, and drops its refusal;
+otherwise its participant sends it, holding no connection of that pair, and reports its refusal as
+it reports any parcel of no connection (section 15.1). Each end PINGs a connection once nothing of
+it has come for `heartbeat` — 30 seconds by default, or never — and closes it with 4001 when nothing
+of it has come by `heartbeat` after that PING; any parcel answers, and a PING waits behind what was
+sent before it. The heartbeat runs on the platform's clock, as a WebSocket's does (section 15.3). A
+participant's link keeps no broker session, and each time it connects the participant draws an
+incarnation, 16 bytes from a cryptographic source; each connection is bound to its peer's. A
+participant whose link goes down closes each of its connections, unclean, and connects anew as
+another incarnation, its inbox held and its names asked again before anything goes, and sends a
+RESET to each peer it held a connection with once it tells
 `up` and its servers' transports have answered the OPENs they held; a reconnection that ends sends
 none of them. Its link connects from its adapter's start until it tells `up`, the subscriptions of
 its inbox and of the names it asks before `up` among it, and holds no connection until then; its
@@ -3174,12 +3179,15 @@ message it receives, with the topic it came to, and its acknowledgement; its lin
 another link of its identity took it over, told after each refusal its broker gave before that loss,
 no refusal of that link given after it, and before its participant hears of the failure of any call
 that loss fails; the largest payload a message to a topic carries, its inbox among them; the
-delivery it gives, at least once or at most once; whether its leg is secure. An adapter has no
-dispose: the end of its link, by its stop or by any other cause, releases every resource that link
-held, but a connection that still closes within its bound (sections 15.26, 15.33). A publication or
-a subscription to a topic that is not of tokens (section 15.16) is its caller's misuse: every
-adapter, the in-memory one among them, refuses it as it is asked, naming no topic, and sends nothing
-of it.
+delivery it gives, at least once or at most once; whether its leg is secure. A refusal its broker
+gave, of a subscription or of a publication, fails its call with the one error each side's core has
+for it. A participant may hear a call's failure after the loss told behind it, and that error tells
+it from what the loss failed. Each call a link held settles once that link's loss is told. An
+adapter has no dispose: the end of its link, by its stop or by any other cause, releases every
+resource that link held, but a connection that still closes within its bound (sections 15.26,
+15.33). A publication or a subscription to a topic that is not of tokens (section 15.16) is its
+caller's misuse: every adapter, the in-memory one among them, refuses it as it is asked, naming no
+topic, and sends nothing of it.
 It may offer besides a subscription in a group, its broker handing each message to one member; a
 will; a publication refused when no subscriber takes it; a message's life in its broker. A name
 served by several participants needs groups. Each side's core holds an in-memory broker that offers
@@ -3637,8 +3645,11 @@ the end of its management's links, of their session or of its connection meanwhi
 start and closes its connection, its inbox ending with it; while another connection of its id holds
 the inbox, its broker answers 400, so that the earlier link keeps the id, and its participant's
 reconnection tries again. A link is established once its OPEN came and its inbox's receiver
-attached. The end of its connection that it did not ask, or of its inbox's session or receiver, is
-its link lost: it closes its connection, and its inbox is never attached again in place, since a
+attached. An inbox whose session or receiver its broker ends before that is refused (section 15.34),
+and so is one whose management's session, or a link of it, its broker ends as it is asked: RabbitMQ
+ends that session on a request its permissions refuse.
+From then on, the end of its connection that it did not ask, or of that session or receiver, is its
+link lost: it closes its connection, and its inbox is never attached again in place, since a
 receiver detached hands its unsettled messages back on the same connection. A name's receiver its
 broker ends is attached again once, on a session of its own, within `connectTimeout`, and never
 during its participant's stop; that refused, not answered within it, or the name lost again on the

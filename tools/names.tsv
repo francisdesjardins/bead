@@ -23,6 +23,7 @@ BoxFuture	-	-	BoxFuture [record]	own: the runtime seam, a future boxed (0044)
 BrokerAdapter	IBrokerAdapter [record]	IBrokerAdapter [record]	BrokerAdapter [record]	same
 BrokerCapabilities	IBrokerCapabilities [record]	BrokerCapabilities [choice]	BrokerCapabilities [choice]	rendered: flags (0007, 0044)
 BrokerDelivery	BrokerDelivery [choice]	BrokerDelivery [choice]	BrokerDelivery [choice]	same
+BrokerDeniedError	BrokerDeniedError [record]	BrokerDeniedException [record]	BrokerError::Denied [variant]	rendered: error (0007, 0044)
 BrokerDown	IBrokerDown [record]	BrokerDown [record]	BrokerDown [record]	same
 BrokerError	-	-	BrokerError [choice]	own: a Result's error, where the other sides throw (0044)
 BrokerListener	-	-	BrokerListener [record]	own: a listener the Rust side registers for an event the other sides emit (0044)

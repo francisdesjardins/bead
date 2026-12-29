@@ -33,6 +33,7 @@ import {
   PLATFORM_CLOCK,
   type TimeoutId,
 } from '../runtime/clock';
+import { BrokerDeniedError } from '../broker/broker-denied-error';
 import { isOfTokens, isToken } from '../broker/parcel';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_AMQP } from '../transport/constants';
 import {
@@ -654,6 +655,34 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     return topic[1] === 'i' ? 'inboxes' : 'names';
   };
 
+  // a publication's outcome, once its broker gave one: accepted taken, released no subscriber, any
+  // other a refusal naming what it says
+  const outcomeOf = ({
+    remote_state: given,
+  }: Delivery): { error?: Error; published?: BrokerPublished } | undefined => {
+    const state = (given?.constructor as { composite_type?: string } | undefined)?.composite_type;
+
+    if (state === 'accepted') {
+      return { published: BROKER_PUBLISHED.TAKEN };
+    }
+
+    if (state === 'released') {
+      return { published: BROKER_PUBLISHED.NO_SUBSCRIBER };
+    }
+
+    if (state !== 'modified' && state !== 'rejected') {
+      return undefined;
+    }
+
+    const { error } = given as { error?: unknown };
+
+    return {
+      error: new BrokerDeniedError(
+        `the broker of ${id} refused a publication, ${state}${error === undefined || error === null ? '' : `: ${conditionOf(error)}`}`
+      ),
+    };
+  };
+
   // what each sending session holds failed, it let go
   const endSending = (sending: ISending, error: Error): void => {
     if (sending.isEnded) {
@@ -667,8 +696,10 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       fail(error);
     }
 
-    for (const settle of sending.pending.values()) {
-      settle({ error });
+    // ! by its own outcome where its broker gave one: rhea tells an outcome once it read all that came
+    // with it, an END or a CLOSE behind it told first (spec 15.24)
+    for (const [delivery, settle] of sending.pending) {
+      settle(outcomeOf(delivery) ?? { error });
     }
 
     sending.pending.clear();
@@ -995,7 +1026,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
       endSending(
         sending,
-        new GenericError(
+        new BrokerDeniedError(
           sending.isRefused
             ? `its broker refused the sender of ${id} to ${kind}: ${conditionOf(error)}`
             : `the broker of ${id} ended the session that sends to ${kind}: ${conditionOf(error)}`
@@ -1008,36 +1039,15 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         // its connection ended
       }
     };
-    // * each outcome read on the delivery it names: accepted taken, released no subscriber, any
-    // other a refusal naming what it says
-    const outcome = (state: 'accepted' | 'modified' | 'rejected' | 'released') => {
-      return (context: EventContext): void => {
-        const { delivery: settled } = context;
-        const settle = settled === undefined ? undefined : sending.pending.get(settled);
+    // * each outcome read on the delivery it names
+    const settled = ({ delivery }: EventContext): void => {
+      const settle = delivery === undefined ? undefined : sending.pending.get(delivery);
+      const outcome = delivery === undefined ? undefined : outcomeOf(delivery);
 
-        if (settled === undefined || settle === undefined) {
-          return;
-        }
-
-        sending.pending.delete(settled);
-
-        if (state === 'accepted' || state === 'released') {
-          settle({
-            published:
-              state === 'accepted' ? BROKER_PUBLISHED.TAKEN : BROKER_PUBLISHED.NO_SUBSCRIBER,
-          });
-
-          return;
-        }
-
-        const { error } = (settled.remote_state ?? {}) as { error?: unknown };
-
-        settle({
-          error: new GenericError(
-            `the broker of ${id} refused a publication, ${state}${error === undefined || error === null ? '' : `: ${conditionOf(error)}`}`
-          ),
-        });
-      };
+      if (delivery !== undefined && settle !== undefined && outcome !== undefined) {
+        sending.pending.delete(delivery);
+        settle(outcome);
+      }
     };
 
     incarnation.sending[kind] = sending;
@@ -1075,7 +1085,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         session.on('session_close', ended);
         sender.on('sender_close', ended);
         for (const state of ['accepted', 'modified', 'rejected', 'released'] as const) {
-          sender.on(state, outcome(state));
+          sender.on(state, settled);
         }
 
         sender.once('sender_open', () => {
@@ -1171,9 +1181,15 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     incarnation: IIncarnation,
     {
       onLost,
+      onRefused,
       receiving,
       session,
-    }: { onLost: (condition: string) => void; receiving: IReceiving; session: Session }
+    }: {
+      onLost: (condition: string) => void;
+      onRefused?: (error: Error) => void;
+      receiving: IReceiving;
+      session: Session;
+    }
   ): Promise<void> => {
     return new Promise<void>((resolve, reject) => {
       let isHeld = false;
@@ -1207,11 +1223,17 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         if (isHeld) {
           onLost(condition);
         } else {
-          reject(
-            new GenericError(
-              `the broker of ${id} refused the subscription to ${topicOf(receiving.topic)}: ${condition}`
-            )
+          const denied = new BrokerDeniedError(
+            `the broker of ${id} refused the subscription to ${topicOf(receiving.topic)}: ${condition}`
           );
+
+          // ! at once, before the loss that may be read behind it: this promise's own turn comes after
+          // that loss failed what waits on it (spec 15.24)
+          if (!incarnation.isRetired) {
+            onRefused?.(denied);
+          }
+
+          reject(denied);
         }
       };
 
@@ -1378,6 +1400,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
           reject(error);
           retiring(error);
         });
+        // * its link let go of in the turn its refusal is told in, so that a start right behind it begins
+        // another
         const failed = (reason: unknown): void => {
           const error = toError(reason);
 
@@ -1393,9 +1417,25 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         }
 
         incarnation.inbox = receiving;
-        declareInbox(incarnation.connection, { queue, signal })
+        // * refused by that session's end while its management is asked (spec 15.33), its receiver's own
+        // end telling it from then on
+        session.once('session_close', (context: EventContext) => {
+          if (receiving.receiver === undefined) {
+            failed(
+              new BrokerDeniedError(
+                `the broker of ${id} refused the subscription to ${queue}: ${conditionOf(context.session?.error)}`
+              )
+            );
+          }
+        });
+        declareInbox(incarnation.connection, { onRefused: failed, queue, signal })
           .then(() => {
-            return bindInbox(incarnation.connection, { exchange, queue, signal });
+            return bindInbox(incarnation.connection, {
+              exchange,
+              onRefused: failed,
+              queue,
+              signal,
+            });
           })
           .then(() => {
             if (incarnation.isRetired) {
@@ -1411,6 +1451,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
                   );
                 }
               },
+              onRefused: failed,
               receiving,
               session,
             });
@@ -1550,6 +1591,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
             session.begin();
             attach(incarnation, {
               onLost: lostName(incarnation, receiving),
+              onRefused: reject,
               receiving,
               session,
             }).then(
@@ -1854,6 +1896,12 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
           held.inboxSession = inboxSession;
           // * its inbox's session ended is its link lost
           inboxSession.on('session_close', (context: EventContext) => {
+            // ! before its receiver is held, its broker's refusal of its inbox, told by what asks it,
+            // which retires the link behind it (spec 15.21, 15.34)
+            if (!held.isUp && held.inbox !== undefined) {
+              return;
+            }
+
             retire(
               held,
               new GenericError(

@@ -46,6 +46,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its timeouts, as on the two other sides, and the wiring beadc generates hands them on. A facade's
   `sessions` takes those defaults or the function that builds the sessions. `createServer` refuses the
   two together.
+- An adapter an application writes for a broker says that its broker refused a subscription or a publication
+  with `BrokerDeniedError` on the TypeScript side, `BrokerDeniedException` on the C# side and
+  `BrokerError::denied` on the Rust side, or `BrokerError::denied_by` with its cause. A server's start and a
+  client's connect then fail by that refusal, though the broker ends the link behind it. Bead's adapters over
+  MQTT 5 and AMQP 1.0 give the same error, a `GenericError` and an `IOException` as before.
 
 ### Changed
 
@@ -72,6 +77,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `BEADC-TODO.md` gives the steps that add a procedure, by the files the project's choices give, and
   ends on the commands that run it. The files say that a resolver fails until it is written only
   where one is left to write.
+- **Breaking:** on the Rust side, a subscription or a publication an MQTT 5 broker refuses fails with
+  `BrokerError::Denied`. It failed with `BrokerError::Failed`.
 - **Breaking:** the metrics take OpenTelemetry's names for RPC. The durations are
   `rpc_client_call_duration_seconds` and `rpc_server_call_duration_seconds`, labelled
   `rpc_system_name="bead"`, `rpc_method="1/echo"`, `error_type` and `rpc_status_code`, in the
@@ -263,6 +270,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   sometimes named a session's end instead.
 - On the C# side, a broker participant's reconnection that a stop ends always names that stop as its
   cause. It sometimes named a cancelled task instead (spec 15.21).
+- A client's connect whose OPEN its broker refuses fails by that refusal on every side when the broker ends
+  the link right behind it, as HiveMQ CE does over MQTT 5. It failed as one whose link was lost, and named no
+  refusal. A parcel refused just before its link is lost is reported as well.
+- Over AMQP 1.0, a server's start whose name its broker refuses fails by that refusal when the connection ends
+  right behind it, and so does a client's connect. The start settled as if its name were held. A participant's
+  start whose inbox its broker refuses names that refusal too, also where RabbitMQ refuses it by its permissions
+  and ends the management's session instead of answering.
+- On the C# side, an AMQP link lost before its inbox is attached, while a publication is written, or while its
+  stop waits for a publication's outcome, fails that call as lost. Its message said that the broker had refused
+  it.
+- On the C# side, a publication over AMQP 1.0 keeps the outcome its broker gave when the connection ends right
+  behind it. Under load it sometimes failed as lost, and a connect to a name nobody serves with it.
+- On the C# side, an inbox its broker's management refuses fails its start at once. The start waited for that
+  management's session to end, and failed by its timeout, naming no refusal, where the broker never ended it.
+- On the C# side, an AMQP link its broker closes fails its calls and its start in the words of that CLOSE. They
+  often said that the library had closed it, with no error.
+- On the C# side, an AMQP link whose broker ends a session under several calls at once refuses only what that
+  session held. Its library could answer that end on the next session, which RabbitMQ then ended too: publications
+  the broker had not refused failed as refused, one could wait for ever, and a name attached again could cost its
+  link. A name subscribed beside one its broker refuses, or as another is let go, could fail or lose its link in the
+  same way.
+- On the C# side, a publication over AMQP 1.0 given up by its cancellation token leaves every other on its session
+  to settle. Its library could lose track of those behind it, which then waited for ever.
+- On the Rust side, the report of a name its server does not serve holds its adapter's error as its source, so
+  that `BrokerError::Denied` is found beneath it, as on the other sides.
 - On the C# side, the HTTP transport and gateway send no 100 to an HTTP/2 request whose
   `Content-Length` is 0, even while its stream stays open (spec 15.12).
 - An MQTT 5 link ends on every side on a packet too short for its Packet Identifier, or of a Packet Identifier

@@ -181,6 +181,11 @@ internal sealed class AmqpManagement
 
             return await answered.Task.WaitAsync(token);
         }
+        // ! an answer read before its link's end, whichever of the two is read here first (spec 15.24)
+        catch (OperationCanceledException) when (answered.Task.IsCompletedSuccessfully)
+        {
+            return await answered.Task;
+        }
         catch (AmqpException reason)
         {
             throw new IOException($"its management could not ask {request.Method} {request.Path}: {AmqpEndpoints.ReasonOf(reason.Error)}", reason);

@@ -996,7 +996,13 @@ public sealed class BrokerParticipantTests
 
             if (outcome != "a later connect under way behind its ACCEPT")
             {
-                Assert.True(holding.SettleClose(outcome == "no subscriber" ? null : new IOException("a PUBACK of 0x87, Not authorized")));
+                // ! its broker's own refusal as its stop is under way, which that stop silences too
+                Assert.True(holding.SettleClose(outcome switch
+                {
+                    "no subscriber" => null,
+                    "stopped" => new BrokerDeniedException("a PUBACK of 0x87, Not authorized"),
+                    _ => new IOException("a PUBACK of 0x87, Not authorized"),
+                }));
             }
 
             await closing.WaitAsync(BrokerPair.Patience, Cancelled);
@@ -1546,6 +1552,7 @@ public sealed class BrokerParticipantTests
             var told = new ConcurrentQueue<string>();
             var closes = new ConcurrentQueue<bool>();
             var traced = new ConcurrentQueue<string?>();
+            var downs = new ConcurrentQueue<string?>();
 
             stopping = participant;
             participant.Error += (reason) =>
@@ -1557,6 +1564,10 @@ public sealed class BrokerParticipantTests
                 if (traceEvent.Event == "report")
                 {
                     traced.Enqueue(traceEvent.Report);
+                }
+                else if (traceEvent is { Event: "link", State: "down" })
+                {
+                    downs.Enqueue(traceEvent.State);
                 }
             };
             client.Error += (reason) =>
@@ -1572,7 +1583,7 @@ public sealed class BrokerParticipantTests
 
             if (path == "OPEN failed by its link loss")
             {
-                // * its link lost as its OPEN's word is held: the connect fails at once
+                // * its link lost as its OPEN's word is held, then that word failed by that loss
                 await BrokerPair.Until(
                     () =>
                     {
@@ -1580,6 +1591,13 @@ public sealed class BrokerParticipantTests
                     },
                     $"its OPEN held: {path}");
                 memory.Lose();
+                await BrokerPair.Until(
+                    () =>
+                    {
+                        return !downs.IsEmpty;
+                    },
+                    $"its link lost: {path}");
+                Assert.True(holding.SettleParcel(new IOException("its link was lost")));
             }
             else if (path != "OPEN refused")
             {
@@ -1633,12 +1651,6 @@ public sealed class BrokerParticipantTests
             {
                 return connecting.WaitAsync(BrokerPair.Patience, Cancelled);
             });
-
-            // * its OPEN's held word fails once its connect did: a late failure, dropped
-            if (path == "OPEN failed by its link loss")
-            {
-                Assert.True(holding.SettleParcel(new IOException("a PUBACK of 0x87, Not authorized")));
-            }
 
             // * what ended it, named, its cause where it is a refusal or a loss of its own; its link's
             // loss as a connect awaiting its answer fails; its server's close or its participant's stop

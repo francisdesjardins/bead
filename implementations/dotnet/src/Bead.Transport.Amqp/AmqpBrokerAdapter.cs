@@ -354,8 +354,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
                     throw new IOException(string.Create(CultureInfo.InvariantCulture, $"its broker's channel-max, {link.ChannelMax}, leaves the link of {Id} {link.ChannelMax + 1} sessions, and it takes {SessionsBesideNames}"));
                 }
 
-                link.Parcels = SenderOf((link, true), link.Life.Token);
-                link.Opens = SenderOf((link, false), link.Life.Token);
+                link.Parcels = SenderOf(new Asking(link, true), link.Life.Token);
+                link.Opens = SenderOf(new Asking(link, false), link.Life.Token);
 
                 // * either sender refused fails it at once, whether the other was answered or not
                 List<Task<Sending>> attaching = [link.Parcels, link.Opens];
@@ -428,8 +428,33 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     /// that is not of tokens, an <see cref="ArgumentException"/> naming no topic, nothing attached
     /// (spec 15.24).
     /// </summary>
-    public async Task Subscribe(IReadOnlyList<string> topic, BrokerSubscription? subscription = null)
+    public Task Subscribe(IReadOnlyList<string> topic, BrokerSubscription? subscription = null)
     {
+        var refusing = new Refusing();
+
+        // ! failed by its broker's refusal before a loss read behind it is told, though what carries that
+        // refusal here has not run yet (spec 15.21, 15.24)
+        _ = Subscribing(topic, (refusing, subscription)).ContinueWith(
+            (done) =>
+            {
+                refusing.Told.TrySetFromTask(done);
+
+                lock (_gate)
+                {
+                    refusing.Link?.Refusals.Remove(refusing);
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+        return refusing.Told.Task;
+    }
+
+    private async Task Subscribing(IReadOnlyList<string> topic, (Refusing Refusing, BrokerSubscription? Subscription) asked)
+    {
+        var (refusing, subscription) = asked;
+
         ArgumentNullException.ThrowIfNull(topic);
 
         // * its caller's misuse, refused as it is asked, naming no topic and attaching nothing (spec
@@ -449,21 +474,19 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
         token.ThrowIfCancellationRequested();
 
-        if (IsInbox(topic))
-        {
-            await SubscribeInbox((link, topic), token);
+        refusing.Link = link;
 
-            return;
-        }
+        var naming = new Naming(link, refusing);
 
-        await SubscribeName((link, topic), token);
+        await (IsInbox(topic) ? SubscribeInbox((naming, topic), token) : SubscribeName((naming, topic), token));
     }
 
     // * a name: a receiver of its queue on a session of its own; one held, subscribed again, held at
     // once, and one met under way waited for, held once its ATTACH named its source
-    private async Task SubscribeName((Incarnation Link, IReadOnlyList<string> Topic) subscribing, CancellationToken token)
+    private async Task SubscribeName((Naming Naming, IReadOnlyList<string> Topic) subscribing, CancellationToken token)
     {
-        var (link, topic) = subscribing;
+        var (naming, topic) = subscribing;
+        var link = naming.Link;
         var key = AmqpMessages.TopicOf(topic);
         TaskCompletionSource<Receiving> attached;
 
@@ -542,7 +565,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         // cancel, until its receiver's call ends
         var bound = new CancellationTokenSource(_options.ConnectTimeout, _platform);
         var asking = CancellationTokenSource.CreateLinkedTokenSource(token, bound.Token);
-        var receiverOf = ReceiverOf((link, topic, key, Again: null), asking.Token);
+        var receiverOf = ReceiverOf((naming, topic, key, Again: null), asking.Token);
 
         _ = receiverOf.ContinueWith(
             (_) =>
@@ -599,6 +622,12 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
                 attached.TrySetException(timeout);
 
                 throw timeout;
+            }
+
+            // ! its link found ended here, which may still tell its loss: heard down first (spec 15.21, 15.24)
+            if (link.IsEnded)
+            {
+                await link.Told.Task;
             }
 
             attached.TrySetException(reason);
@@ -717,7 +746,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         // it (AMQP 1.0 §2.5.5)
         if (isReattaching)
         {
-            AmqpEndpoints.CloseAtOnce(reattached?.Session);
+            reattached?.End.Close(reattached.Session);
 
             if (receiving is null)
             {
@@ -765,7 +794,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
             var detached = AmqpEndpoints.EndOf(receiving.Receiver);
 
-            AmqpEndpoints.CloseAtOnce(receiving.Receiver);
+            receiving.End.Close(receiving.Receiver);
             await detached.WaitAsync(linked.Token);
         }
         catch (OperationCanceledException reason) when (!link.IsEnded)
@@ -781,7 +810,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             throw new IOException(link.Ended?.Message ?? $"the link of {Id} went down", reason);
         }
 
-        AmqpEndpoints.CloseAtOnce(receiving.Session);
+        receiving.End.Close(receiving.Session);
         Forget((link, receiving));
     }
 
@@ -831,8 +860,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         if (receiving is not null)
         {
             // * its messages end with it: its receiver and its session ended at once, where its broker did not
-            AmqpEndpoints.CloseAtOnce(receiving.Receiver);
-            AmqpEndpoints.CloseAtOnce(receiving.Session);
+            receiving.End.Close(receiving.Receiver);
+            receiving.End.Close(receiving.Session);
             Forget((link, receiving));
         }
     }
@@ -873,14 +902,15 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     /// Publishes a parcel as one message of format 0 (spec 15.35): to an inbox on its sender to
     /// inboxes, to a name on its sender to names; unsettled at least once, held to its sender's
     /// credit, later ones waiting in their order, <see cref="BrokerPublished.Taken"/> once
-    /// <c>accepted</c>, <see cref="BrokerPublished.NoSubscriber"/> on <c>released</c>, an
-    /// <see cref="IOException"/> on <c>rejected</c>, any other outcome, its session's end or its
-    /// stop, one asked as its session ends going on the next; settled at most once, taken as it
-    /// goes; its life, in whole milliseconds rounded up, its header's ttl where one is asked. One to
-    /// a topic that is not of tokens is an <see cref="ArgumentException"/> naming no topic, and one
-    /// past its sender ATTACH's max-message-size is one too, nothing sent either way; a link down,
-    /// an <see cref="InvalidOperationException"/>. Its session, begun anew where the last ended,
-    /// has its sender attached within one connect timeout, past which its link is lost and it fails
+    /// <c>accepted</c>, <see cref="BrokerPublished.NoSubscriber"/> on <c>released</c>, a
+    /// <see cref="BrokerDeniedException"/> on any other outcome and on its session's end or its
+    /// sender's, an <see cref="IOException"/> on its stop, one asked as its session ends going on
+    /// the next; settled at most once, taken as it goes; its life, in whole milliseconds rounded up,
+    /// its header's ttl where one is asked. One to a topic that is not of tokens is an
+    /// <see cref="ArgumentException"/> naming no topic, and one past its sender ATTACH's
+    /// max-message-size is one too, nothing sent either way; a link down, an
+    /// <see cref="InvalidOperationException"/>. Its session, begun anew where the last ended, has
+    /// its sender attached within one connect timeout, past which its link is lost and it fails
     /// with that loss (spec 15.34). Given up while it waits for credit or for its session, it
     /// leaves unsent; given up once sent, its outcome is not read; either way its link is
     /// kept.
@@ -925,7 +955,6 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         var sending = await Asked((link, token), SendingOf((link, isInbox)));
         var isBegunAgain = false;
         Message message;
-        SenderLink sender;
 
         while (true)
         {
@@ -937,28 +966,32 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             }
 
             message = AmqpMessages.MessageOf((address, publication.Payload), ttl);
-            sender = sending.Sender;
 
             try
             {
-                sender.Send(message, null, (ended, _, outcome, _) =>
+                var asked = sending;
+
+                using (sending.End.Writing())
                 {
-                    Read((link, (global::Amqp.Link)ended, isInbox), (outcome, published));
-                }, null);
+                    asked.Sender.Send(message, null, (_, _, outcome, _) =>
+                    {
+                        Read((link, asked, isInbox), (outcome, published));
+                    }, null);
+                }
 
                 break;
             }
-            // ! its broker's END or DETACH read once the sender was chosen: its Send refuses it with
-            // nothing sent, the sending marked ended as the END was read. It came after the end, so
-            // the next session carries it (spec 15.33), once; never on a link stopping or lost, whose
-            // end is its own
-            catch (AmqpException) when (!isBegunAgain && sending.IsEnded && !link.IsStopping && !link.IsEnded)
+            // ! its broker's END or DETACH read once the sender was chosen: refused with nothing sent.
+            // It came after the end, so the next session carries it (spec 15.33), once; never on a link
+            // stopping or lost, whose end is its own
+            catch (AmqpException) when (!isBegunAgain && sending.End.Said is not null && !link.IsStopping && !link.IsEnded)
             {
                 isBegunAgain = true;
             }
-            catch (AmqpException reason)
+            // ! nor one its connection's end met as it was written, on a transport that end closed
+            catch (Exception reason) when (reason is AmqpException or ObjectDisposedException)
             {
-                throw new IOException($"{SessionEndOf(isInbox)}: {AmqpEndpoints.ReasonOf(reason.Error)}", reason);
+                throw await LossOf((link, sending.End.Said is null ? CutOf(reason) : reason)) ?? new BrokerDeniedException($"{SessionEndOf(isInbox)}: {sending.End.Said}", reason);
             }
 
             sending = await Asked((link, token), SendingOf((link, isInbox)));
@@ -970,7 +1003,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            Unsent((sender, message));
+            Unsent(sending, message);
 
             throw;
         }
@@ -1063,7 +1096,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         {
             foreach (var receiving in reattached)
             {
-                AmqpEndpoints.CloseAtOnce(receiving.Session);
+                receiving.End.Close(receiving.Session);
             }
 
             // * one connect timeout from its call, its whole stop: what is not answered within it
@@ -1195,7 +1228,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     internal async Task SubscribeThrough((IReadOnlyList<string> Topic, string Queue) through)
     {
         var link = await LinkOpen(CancellationToken.None);
-        var receiving = await Asked((link, CancellationToken.None), Declared((link, through.Topic, through.Queue), CancellationToken.None));
+        var receiving = await Asked((link, CancellationToken.None), Declared((new Naming(link, null), through.Topic, through.Queue), CancellationToken.None));
 
         lock (_gate)
         {
@@ -1203,21 +1236,31 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         }
     }
 
+    // the lock its library takes to send on a link and to take back what waits there: it has no public name
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_ThisLock")]
+    private static extern object LockOf(Link link);
+
     // a publication given up: one still waiting for credit leaves the library's queue unsent; one
     // that went is left as it is, its outcome naming its own delivery, so nothing of it reaches another
-    private static void Unsent((SenderLink Sender, global::Amqp.Message Message) given)
+    private static void Unsent(Sending sending, global::Amqp.Message message)
     {
-        var (sender, message) = given;
-
-        // ! a delivery tag is drawn as a transfer goes: none, and it waits still
-        if (message.DeliveryTag is not null)
-        {
-            return;
-        }
-
         try
         {
-            sender.Cancel(message);
+            // ! none taken out once its broker's end of that session was read: its library releases one after the
+            // other what the session held, and those behind one taken out meanwhile never settle
+            using (sending.End.Writing())
+            {
+                // ! a delivery tag is drawn as a transfer goes: none, and it waits still. Read under its library's
+                // own lock, which its reader takes to send what waits as credit comes: taking out one that went
+                // breaks the queue of what its session awaits the outcome of
+                lock (LockOf(sending.Sender))
+                {
+                    if (message.DeliveryTag is null)
+                    {
+                        sending.Sender.Cancel(message);
+                    }
+                }
+            }
         }
         catch (Exception reason) when (reason is AmqpException or InvalidOperationException or ObjectDisposedException)
         {
@@ -1259,35 +1302,26 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
     // a publication's outcome (spec 15.35): accepted taken, released no subscriber, every other
     // refused, naming no topic; one its library gave as its link ended, the end's refusal
-    private void Read((Incarnation Link, global::Amqp.Link Sender, bool IsInbox) sent, (Outcome? Outcome, TaskCompletionSource<BrokerPublished> Published) read)
+    private void Read((Incarnation Link, Sending Sending, bool IsInbox) sent, (Outcome? Outcome, TaskCompletionSource<BrokerPublished> Published) read)
     {
-        var (link, sender, isInbox) = sent;
+        var (link, sending, isInbox) = sent;
         var (outcome, published) = read;
 
-        // ! none read once its stop's drain ended: its library releases what its sessions held as they
-        // end, a release no broker gave, so that every publication without an outcome fails with the
-        // stop
-        if (link.IsEnding)
+        // ! none read once its stop's drain ended, or once its connection was lost under it: its library
+        // releases what its sessions held as they end, and what a caller's own thread was writing before it
+        // tells that end or marks the sender closed. No broker gave that release: what waits for an outcome
+        // fails by its link's end, its loss told first (spec 15.21)
+        if (link.IsEnding || (link.Connection is { } connection && IsLost(connection)) || (sending.IsEnded && sending.End.Said is null))
         {
-            published.TrySetException(new IOException(link.Ended?.Message));
+            published.TrySetException(CutOf());
 
             return;
         }
 
-        if (sender.IsClosed)
+        // ! its broker's END or DETACH read: what its library releases behind it is no outcome of its broker's
+        if (sending.End.Said is { } said)
         {
-            // ! its connection lost under it: its library fails what its sessions held before it
-            // tells the connection's end, so the loss is told here first, its participant hearing its
-            // link down before what failed of it, which fails with the loss (spec 15.21)
-            if (link.Connection is { } connection && IsLost(connection) && !link.IsStopping)
-            {
-                End((link, new BrokerDown()), new IOException($"the link of {Id} was lost: {AmqpEndpoints.ReasonOf(connection.Error ?? sender.Error)}"));
-                published.TrySetException(new IOException(link.Ended?.Message));
-
-                return;
-            }
-
-            published.TrySetException(new IOException($"{SessionEndOf(isInbox)}: {AmqpEndpoints.ReasonOf((outcome as Rejected)?.Error ?? sender.Error)}"));
+            published.TrySetException(new BrokerDeniedException($"{SessionEndOf(isInbox)}: {said}"));
 
             return;
         }
@@ -1303,18 +1337,24 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
                 break;
             case Rejected rejected:
-                published.TrySetException(new IOException($"the broker of {Id} refused a publication, rejected: {AmqpEndpoints.ReasonOf(rejected.Error)}"));
+                published.TrySetException(new BrokerDeniedException($"the broker of {Id} refused a publication, rejected: {AmqpEndpoints.ReasonOf(rejected.Error)}"));
 
                 break;
             case Modified:
-                published.TrySetException(new IOException($"the broker of {Id} refused a publication, modified"));
+                published.TrySetException(new BrokerDeniedException($"the broker of {Id} refused a publication, modified"));
 
                 break;
             default:
-                published.TrySetException(new IOException($"the broker of {Id} refused a publication, {outcome?.Descriptor.Name ?? "no outcome"}"));
+                published.TrySetException(new BrokerDeniedException($"the broker of {Id} refused a publication, {outcome?.Descriptor.Name ?? "no outcome"}"));
 
                 break;
         }
+    }
+
+    // what fails a publication on a sending session its library ended with no END nor DETACH read
+    private ObjectDisposedException CutOf(Exception? reason = null)
+    {
+        return new ObjectDisposedException($"the connection of {Id} ended", reason);
     }
 
     // a sender begun and not ended since
@@ -1375,14 +1415,25 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         {
             throw new OperationCanceledException($"what the link of {Id} was asked was given up", reason, asked.Token);
         }
-        catch (Exception reason) when (asked.Link.IsEnded || asked.Link.IsStopping)
+        // ! its broker's word, an outcome or its refusal, read before its link ended, whichever of the two
+        // is read here first (spec 15.21, 15.24)
+        catch (Exception) when (call.IsCompletedSuccessfully || call.Exception?.InnerException is BrokerDeniedException)
         {
-            // * its stop's failure, whichever of its ends came first
-            throw new IOException(asked.Link.Ended?.Message ?? $"the link of {Id} went down", reason);
+            return await call;
         }
-        catch (AmqpException reason)
+        catch (Exception reason)
         {
-            throw new IOException(AmqpEndpoints.ReasonOf(reason.Error), reason);
+            if (await LossOf((asked.Link, reason)) is { } lost)
+            {
+                throw lost;
+            }
+
+            if (reason is AmqpException amqp)
+            {
+                throw new IOException(AmqpEndpoints.ReasonOf(amqp.Error), reason);
+            }
+
+            throw;
         }
     }
 
@@ -1437,9 +1488,10 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         var address = new Address(host, port, null, null, "/", isTls ? "AMQPS" : "AMQP");
         var opening = factory.CreateAsync(address, token, new Opening((link, _options.VirtualHost), (closing) =>
         {
-            // ! its library closing it of its own, its idle-time-out passed or a frame it refused:
-            // its link lost at once, though the library tells its end only once its peer answers
-            if (!link.IsStopping && !link.IsEnded)
+            // ! its library closing it of its own, its idle-time-out passed or a frame it refused, which it
+            // names: its link lost at once, though the library tells its end only once its peer answers. Its
+            // answer to its broker's CLOSE names none, the loss told in that CLOSE's words
+            if (closing.Error is not null && !link.IsStopping && !link.IsEnded)
             {
                 _ = Task.Run(() =>
                 {
@@ -1501,9 +1553,9 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
     // ! its connection lost under it: its library ends each of its endpoints, lowest channel first,
     // before it tells the connection's end, and marks the connection closed only after them on its
-    // broker's CLOSE, so the loss is told at the first endpoint's end, before what that end fails:
-    // its participant hears its link down before any failure of it (spec 15.21, 15.24). Nothing
-    // before its link is up, its start keeping its own words, nor at its stop
+    // broker's CLOSE, so the loss is found at the first endpoint's end, and what that end fails waits
+    // until it was told: its participant hears its link down before any failure of it (spec 15.21,
+    // 15.24). Nothing before its link is up, its start keeping its own words, nor at its stop
     private void EndIfLost(Incarnation link)
     {
         lock (_gate)
@@ -1520,7 +1572,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         }
     }
 
-    // what an endpoint of a link's ends with: its link's loss told first, and what gives its wait up
+    // what an endpoint of a link's ends with: its link's loss found first, and what gives its wait up
     private AmqpEndpointOptions LostFirst((Incarnation Link, CancellationToken Token) losing)
     {
         var (link, token) = losing;
@@ -1533,6 +1585,51 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             },
             CancellationToken = token,
         };
+    }
+
+    // a subscription its broker refused by the end of its session or of its receiver, kept until its call
+    // fails by it or its link ends; none where its link ended or is stopping, or its name was let go, whose
+    // ends refuse nothing
+    private void Refuse((Naming Naming, string Name) refused, string words)
+    {
+        var (naming, name) = refused;
+        var (link, refusing) = naming;
+
+        lock (_gate)
+        {
+            if (refusing is not null && !link.IsEnded && !link.IsStopping && !link.LetGo.Contains(name))
+            {
+                link.Refusals[refusing] = new BrokerDeniedException(words);
+            }
+        }
+    }
+
+    // ! what a call fails with where its link was lost or is stopping, in that end's words, held until that
+    // loss is told, so that its participant hears its link down first (spec 15.21, 15.24); none where its
+    // link holds. A loss before its link is up is told by its connection's end alone
+    private async Task<IOException?> LossOf((Incarnation Link, Exception Reason) failed)
+    {
+        var (link, reason) = failed;
+
+        // ! its transport closed under a write, which its library marks on its connection only after: closed
+        // here, so that its link is judged lost. Never under its stop, which closes it once its names were let go
+        if (reason is ObjectDisposedException && !link.IsStopping && link.Connection is { } cut && !IsLost(cut))
+        {
+            AmqpEndpoints.CloseAtOnce(cut);
+        }
+
+        EndIfLost(link);
+
+        if (link.IsEnded)
+        {
+            await link.Told.Task;
+        }
+        else if (!link.IsStopping && !(link.Connection is { } connection && IsLost(connection)))
+        {
+            return null;
+        }
+
+        return new IOException(link.Ended?.Message ?? $"the link of {Id} was lost: {(reason is AmqpException amqp ? AmqpEndpoints.ReasonOf(amqp.Error) : reason.Message)}", reason);
     }
 
     // whether a connection ended: closed, or ending, as its broker's CLOSE leaves it while its
@@ -1556,57 +1653,81 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
     // a sender to the anonymous terminus on a session of its own, to inboxes or to names, once its
     // ATTACH named its target and what it may publish; `token` gives up each of its waits
-    private async Task<Sending> SenderOf((Incarnation Link, bool IsInbox) asked, CancellationToken token)
+    private async Task<Sending> SenderOf(Asking asked, CancellationToken token)
     {
         var (link, isInbox) = asked;
-        var (session, begun) = await Begun(new Beginning(link, AmqpChannelUse.Own), token);
-        var ending = new SendingEnd();
-
-        link.SendingEnds.Add(session, ending);
+        var refused = SessionEndOf(isInbox);
+        var ending = new SessionEnd((reason) =>
+        {
+            if (!link.IsEnded && !IsStopping(link))
+            {
+                asked.Told?.TrySetException(new BrokerDeniedException($"{refused}: {reason}"));
+            }
+        });
+        var (session, begun) = await Begun(new Beginning(link, AmqpChannelUse.Own) { End = ending }, token);
 
         try
         {
             await begun.WaitAsync(token);
 
             var attached = AmqpEndpoints.AttachedOf();
-            var sender = new SenderLink(
-                session,
-                string.Create(CultureInfo.InvariantCulture, $"{(isInbox ? "parcels" : "opens")}-{Interlocked.Increment(ref _drawn)}"),
-                new Attach
-                {
-                    SndSettleMode = _options.Delivery == BrokerDelivery.AtLeastOnce ? SenderSettleMode.Unsettled : SenderSettleMode.Settled,
-                    RcvSettleMode = ReceiverSettleMode.First,
-                    Source = new Source(),
+            SenderLink sender;
 
-                    // * the anonymous terminus: each message's to its destination
-                    Target = new Target(),
-                },
-                (_, attach) =>
-                {
-                    attached.TrySetResult(attach);
-                });
+            // ! its ATTACH too: a broker refuses one by its session's END, read while it is still being written
+            using (ending.Writing())
+            {
+                sender = new SenderLink(
+                    session,
+                    string.Create(CultureInfo.InvariantCulture, $"{(isInbox ? "parcels" : "opens")}-{Interlocked.Increment(ref _drawn)}"),
+                    new Attach
+                    {
+                        SndSettleMode = _options.Delivery == BrokerDelivery.AtLeastOnce ? SenderSettleMode.Unsettled : SenderSettleMode.Settled,
+                        RcvSettleMode = ReceiverSettleMode.First,
+                        Source = new Source(),
+
+                        // * the anonymous terminus: each message's to its destination
+                        Target = new Target(),
+                    },
+                    (_, attach) =>
+                    {
+                        // ! one of no target is no answer yet: its end, right behind it, fails what waits here
+                        if (attach.Target is null)
+                        {
+                            refused = $"its broker refused the sender of {Id}";
+
+                            return;
+                        }
+
+                        ending.IsOver = true;
+                        attached.TrySetResult(attach);
+                    });
+            }
 
             AmqpEndpoints.FailOnEnd((sender, attached), LostFirst((link, CancellationToken.None)));
 
             var attach = await attached.Task.WaitAsync(token);
 
-            if (attach.Target is null)
-            {
-                throw new IOException($"its broker refused the sender of {Id}: {AmqpEndpoints.ReasonOf(await AmqpEndpoints.EndOf(sender).WaitAsync(token))}");
-            }
-
             // ! its sender detached by its broker, its session kept: that session ended here, or it
             // holds its channel for as long as its link lasts (spec 15.33)
             sender.AddClosedCallback((_, _) =>
             {
-                AmqpEndpoints.CloseAtOnce(session);
+                ending.Close(session);
             });
 
             return new Sending(sender, ending) { Bound = BoundOf(attach.MaxMessageSize) };
         }
-        catch
+        catch (Exception reason)
         {
-            AmqpEndpoints.CloseAtOnce(session);
+            // * what refuses it as its link starts, in its start's words: a publication failed by it already
+            var said = ending.IsOver ? null : ending.Said;
+
+            ending.IsOver = true;
+            ending.Close(session);
+
+            if (said is not null)
+            {
+                throw new IOException($"{refused}: {said}", reason);
+            }
 
             throw;
         }
@@ -1615,7 +1736,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     // * a sending session begun once its link is up: its sender attached within one connect timeout of
     // its asking, its channel, its BEGIN and its ATTACH's answer awaited, past which its link is lost
     // (spec 15.34); from its stop's call, that stop's own bound holds it
-    private async Task<Sending> SenderAnew((Incarnation Link, bool IsInbox) asked)
+    private async Task<Sending> SenderAnew(Asking asked)
     {
         var (link, isInbox) = asked;
         using var given = CancellationTokenSource.CreateLinkedTokenSource(link.Life.Token);
@@ -1650,8 +1771,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     private Task<Sending> SendingOf((Incarnation Link, bool IsInbox) asked)
     {
         var (link, isInbox) = asked;
-        Task<Task<Sending>> beginning;
-        Task<Sending> begun;
+        var begun = new TaskCompletionSource<Sending>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         lock (_gate)
         {
@@ -1663,38 +1783,40 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             }
 
             // * a sending session that ended refused what it held, its link kept: the next begins another
-            beginning = new Task<Task<Sending>>(() =>
-            {
-                return SenderAnew(asked);
-            });
-            begun = beginning.Unwrap();
-
             if (isInbox)
             {
-                link.Parcels = begun;
+                link.Parcels = begun.Task;
             }
             else
             {
-                link.Opens = begun;
+                link.Opens = begun.Task;
             }
         }
 
         // ! begun once out of the gate: its library begins a session under its connection's own lock,
         // which its reader holds as it ends that connection's sessions, each end taking the gate
-        beginning.RunSynchronously(TaskScheduler.Default);
+        _ = SenderAnew(new Asking(link, isInbox) { Told = begun }).ContinueWith(
+            (done) =>
+            {
+                begun.TrySetFromTask(done);
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
 
-        return begun;
+        return begun.Task;
     }
 
     // its inbox declared, bound and read, within its connect timeout; any failure closes its
     // connection, its inbox, exclusive to it, ending with it
-    private async Task SubscribeInbox((Incarnation Link, IReadOnlyList<string> Topic) inbox, CancellationToken token)
+    private async Task SubscribeInbox((Naming Naming, IReadOnlyList<string> Topic) inbox, CancellationToken token)
     {
-        var (link, topic) = inbox;
+        var (naming, topic) = inbox;
+        var link = naming.Link;
 
         try
         {
-            var receiving = await Declared((link, topic, AmqpMessages.TopicOf(topic)), token);
+            var receiving = await Declared((naming, topic, AmqpMessages.TopicOf(topic)), token);
 
             lock (_gate)
             {
@@ -1718,20 +1840,29 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     // a queue of its connection's own declared, exclusive, classic and not durable, through its
     // broker's management on that connection, bound to its root's exchange by its topic, then read,
     // within its connect timeout
-    private async Task<Receiving> Declared((Incarnation Link, IReadOnlyList<string> Topic, string Queue) declared, CancellationToken token)
+    private async Task<Receiving> Declared((Naming Naming, IReadOnlyList<string> Topic, string Queue) declared, CancellationToken token)
     {
-        var (link, topic, queue) = declared;
+        var (naming, topic, queue) = declared;
+        var link = naming.Link;
         using var timeout = new CancellationTokenSource(_options.ConnectTimeout, _platform);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token, link.Life.Token);
+        var ending = new SessionEnd((_) => { });
+        AmqpManagement? management = null;
 
         try
         {
-            // * its management's session takes no channel of the count, one kept for it: a link makes one
-            // at a time, this one ended before its link is up, its stop's after that (spec 15.34)
-            var management = await AmqpManagement.Open(link.Dialed, LostFirst((link, linked.Token)));
-
             try
             {
+                // * its management's session takes no channel of the count, one kept for it: a link makes one
+                // at a time, this one ended before its link is up, its stop's after that (spec 15.34)
+                management = await AmqpManagement.Open(link.Dialed, LostFirst((link, linked.Token)) with
+                {
+                    Beginning = (begin) =>
+                    {
+                        link.Ends.Add(begin, ending);
+                    },
+                });
+
                 var answer = await management.Request(
                     ("PUT", $"/queues/{Uri.EscapeDataString(queue)}"),
                     new Map { ["durable"] = false, ["exclusive"] = true, ["auto_delete"] = false, ["arguments"] = new Map { ["x-queue-type"] = "classic" } },
@@ -1740,8 +1871,10 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
                 // * 400 where another connection of its id holds the inbox: the earlier keeps it
                 if (answer.Status is not ("200" or "201"))
                 {
-                    throw new IOException($"its broker refused to declare the queue {queue} of {Id}: {answer.Said}");
+                    throw new BrokerDeniedException($"its broker refused to declare the queue {queue} of {Id}: {answer.Said}");
                 }
+
+                linked.Token.ThrowIfCancellationRequested();
 
                 if (InboxDeclared is { } isDeclared)
                 {
@@ -1755,20 +1888,34 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
                 if (bound.Status != "204")
                 {
-                    throw new IOException($"its broker refused to bind the queue {queue} of {Id}: {bound.Said}");
+                    throw new BrokerDeniedException($"its broker refused to bind the queue {queue} of {Id}: {bound.Said}");
                 }
             }
-            finally
+            catch (Exception reason)
             {
-                // ! its END past its bound is this queue's bound passed too: of two timers of one length
-                // either fires first, and a session begun in between would stand beside its management's
-                if (!await management.Close((_options.ConnectTimeout, _platform)))
+                var said = ending.Said;
+
+                // * its END not awaited, so that its caller reads what failed at once: an inbox's ends its link
+                _ = management?.Close((_options.ConnectTimeout, _platform));
+
+                // ! refused by its broker's end of that session or of a link of it: a request its permissions
+                // refuse is answered by no status (spec 15.33)
+                if (said is not null && reason is not BrokerDeniedException)
                 {
-                    await timeout.CancelAsync();
+                    throw new BrokerDeniedException($"its broker refused the queue {queue} of {Id}: {said}");
                 }
+
+                throw;
             }
 
-            return await ReceiverOf((link, topic, queue, Again: null), linked.Token);
+            // ! its END past its bound is this queue's bound passed too: of two timers of one length
+            // either fires first, and a session begun in between would stand beside its management's
+            if (!await management.Close((_options.ConnectTimeout, _platform)))
+            {
+                await timeout.CancelAsync();
+            }
+
+            return await ReceiverOf((naming, topic, queue, Again: null), linked.Token);
         }
         catch (Exception reason) when (link.IsStopping)
         {
@@ -1792,16 +1939,20 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     // a receiver of a topic's queue on a session of its own, held once its ATTACH named its source
     // and its credit went; its session ended where it is refused or given up. A name attached again
     // is its link's before its credit goes, or, let go as it attached, given none
-    private async Task<Receiving> ReceiverOf((Incarnation Link, IReadOnlyList<string> Topic, string Queue, Reattachment? Again) asked, CancellationToken token)
+    private async Task<Receiving> ReceiverOf((Naming Naming, IReadOnlyList<string> Topic, string Queue, Reattachment? Again) asked, CancellationToken token)
     {
-        var (link, topic, name, again) = asked;
-        var lostFirst = LostFirst((link, CancellationToken.None));
+        var (naming, topic, name, again) = asked;
+        var (link, refusing) = naming;
+        var refused = $"the broker of {Id} refused the subscription to {AmqpMessages.TopicOf(topic)}: ";
+        var ending = new SessionEnd((reason) =>
+        {
+            Refuse((naming, name), refused + reason);
+        });
         var isOwn = name == AmqpMessages.TopicOf(topic);
         var use = IsInbox(topic) ? AmqpChannelUse.Own : again is null ? AmqpChannelUse.Name : AmqpChannelUse.Reattached;
-        var (session, begun) = await Begun(new Beginning(link, use) { Name = use == AmqpChannelUse.Own ? null : name, Again = again }, token);
-        var receiving = new Receiving((topic, name), session) { IsInbox = IsInbox(topic) && isOwn, IsServed = !IsInbox(topic) && isOwn, Bound = ReceiveBound(topic) };
+        var (session, begun) = await Begun(new Beginning(link, use) { Name = use == AmqpChannelUse.Own ? null : name, Again = again, End = ending }, token);
+        var receiving = new Receiving((topic, name), session) { IsInbox = IsInbox(topic) && isOwn, IsServed = !IsInbox(topic) && isOwn, Bound = ReceiveBound(topic), End = ending };
         var queue = AmqpMessages.QueueAddressOf(name);
-        var refused = $"the broker of {Id} refused the subscription to {AmqpMessages.TopicOf(topic)}: ";
 
         // * one attached again, let go before its session began: that session ended at once
         if (again is not null && !Stands(new Standing(link, again, receiving), false))
@@ -1820,33 +1971,40 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             }
 
             var attached = AmqpEndpoints.AttachedOf();
-            var receiver = new ReceiverLink(
-                session,
-                string.Create(CultureInfo.InvariantCulture, $"{(receiving.IsInbox ? "inbox" : "name")}-{Interlocked.Increment(ref _drawn)}"),
-                new Attach
-                {
-                    Source = new Source { Address = queue },
-                    Target = new Target(),
-                    SndSettleMode = _options.Delivery == BrokerDelivery.AtLeastOnce ? SenderSettleMode.Unsettled : SenderSettleMode.Settled,
+            ReceiverLink receiver;
 
-                    // ! no max-message-size: its broker ends a receiver's session past it, and every
-                    // participant may write every inbox (spec 15.34)
-                    RcvSettleMode = ReceiverSettleMode.First,
-                },
-                (_, attach) =>
-                {
-                    attached.TrySetResult(attach);
-                });
+            // ! its ATTACH too, as a sender's
+            using (ending.Writing())
+            {
+                receiver = new ReceiverLink(
+                    session,
+                    string.Create(CultureInfo.InvariantCulture, $"{(receiving.IsInbox ? "inbox" : "name")}-{Interlocked.Increment(ref _drawn)}"),
+                    new Attach
+                    {
+                        Source = new Source { Address = queue },
+                        Target = new Target(),
+                        SndSettleMode = _options.Delivery == BrokerDelivery.AtLeastOnce ? SenderSettleMode.Unsettled : SenderSettleMode.Settled,
+
+                        // ! no max-message-size: its broker ends a receiver's session past it, and every
+                        // participant may write every inbox (spec 15.34)
+                        RcvSettleMode = ReceiverSettleMode.First,
+                    },
+                    (_, attach) =>
+                    {
+                        // ! one of no source is no answer yet: its end, right behind it, fails what waits here
+                        // by its broker's refusal, or by its connection's end, which refuses nothing
+                        if (attach.Source is not null)
+                        {
+                            ending.IsOver = true;
+                            attached.TrySetResult(attach);
+                        }
+                    });
+            }
 
             receiving.Receiver = receiver;
-            AmqpEndpoints.FailOnEnd((receiver, attached), lostFirst);
+            AmqpEndpoints.FailOnEnd((receiver, attached), LostFirst((link, CancellationToken.None)));
 
-            var attach = await attached.Task.WaitAsync(token);
-
-            if (attach.Source is null)
-            {
-                throw new IOException($"{refused}{AmqpEndpoints.ReasonOf(await AmqpEndpoints.EndOf(receiver).WaitAsync(token))}");
-            }
+            await attached.Task.WaitAsync(token);
 
             // ! a name attached again is held by the names before its credit goes: from then on, an
             // unsubscription lets it go by its DETACH, which its connection's reader reads only after
@@ -1877,7 +2035,10 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
             if (!isMet)
             {
-                receiver.SetCredit(receiving.IsServed ? 1 : _options.LinkCredit, CreditMode.Manual);
+                using (ending.Held())
+                {
+                    receiver.SetCredit(receiving.IsServed ? 1 : _options.LinkCredit, CreditMode.Manual);
+                }
             }
 
             session.AddClosedCallback((_, error) =>
@@ -1898,7 +2059,30 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         }
         catch (Exception reason)
         {
-            EndOnceBegun((session, begun));
+            BrokerDeniedException? denied = null;
+
+            // ! before its session is ended here, whose end is no refusal
+            ending.IsOver = true;
+
+            lock (_gate)
+            {
+                if (refusing is not null)
+                {
+                    denied = link.Refusals.GetValueOrDefault(refusing);
+                }
+            }
+
+            EndOnceBegun((session, begun), ending);
+
+            if (denied is not null)
+            {
+                throw denied;
+            }
+
+            if (reason is not OperationCanceledException && await LossOf((link, reason)) is { } lost)
+            {
+                throw lost;
+            }
 
             if (reason is AmqpException amqp)
             {
@@ -1947,6 +2131,10 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
                 Ended = () =>
                 {
                     link.Channels.Free(beginning.Use);
+                },
+                Beginning = (begin) =>
+                {
+                    link.Ends.Add(begin, beginning.End);
                 },
             });
         }
@@ -1999,13 +2187,13 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     }
 
     // a session given up: ended once its broker's BEGIN came, at once where it did (spec 15.34)
-    private static void EndOnceBegun((Session Session, Task Begun) ending)
+    private static void EndOnceBegun((Session Session, Task Begun) begins, SessionEnd ending)
     {
-        var (session, begun) = ending;
+        var (session, begun) = begins;
 
         if (begun.IsCompleted)
         {
-            AmqpEndpoints.CloseAtOnce(session);
+            ending.Close(session);
 
             return;
         }
@@ -2013,7 +2201,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         _ = begun.ContinueWith(
             (_) =>
             {
-                AmqpEndpoints.CloseAtOnce(session);
+                ending.Close(session);
             },
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
@@ -2045,7 +2233,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             receiving.IsLetGo = true;
         }
 
-        AmqpEndpoints.CloseAtOnce(receiving.Session);
+        receiving.End.Close(receiving.Session);
 
         return false;
     }
@@ -2091,7 +2279,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             }
         }
 
-        AmqpEndpoints.CloseAtOnce(receiving.Session);
+        receiving.End.Close(receiving.Session);
 
         // its inbox, or a name lost before: its link lost
         if (again is null)
@@ -2117,7 +2305,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             // ! held by its reattachment from its loss on, and by the names at its credit, as
             // ReceiverOf says: an unsubscription meanwhile always finds it, never settling while a
             // message already through the gate is on its way to its participant
-            await ReceiverOf((link, topic, key, again), linked.Token);
+            await ReceiverOf((new Naming(link, null), topic, key, again), linked.Token);
         }
         catch (Exception reason) when (reason is not OutOfMemoryException)
         {
@@ -2229,14 +2417,17 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
         try
         {
-            if (message.IsAcknowledged)
+            using (receiving.End.Writing())
             {
-                receiving.Receiver.Accept(message.Message);
-            }
+                if (message.IsAcknowledged)
+                {
+                    receiving.Receiver.Accept(message.Message);
+                }
 
-            if (!receiving.IsLetGo)
-            {
-                receiving.Receiver.SetCredit(1, CreditMode.Manual);
+                if (!receiving.IsLetGo)
+                {
+                    receiving.Receiver.SetCredit(1, CreditMode.Manual);
+                }
             }
         }
         catch (Exception reason) when (reason is AmqpException or InvalidOperationException or ObjectDisposedException)
@@ -2271,6 +2462,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     {
         var (link, down) = ending;
         bool wasUp;
+        List<(Refusing Refusing, BrokerDeniedException Denied)> refusals;
 
         lock (_gate)
         {
@@ -2284,15 +2476,47 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
             link.IsEnded = true;
             link.Ended ??= reason;
             wasUp = link.IsUp;
+            refusals = [.. link.Refusals.Select((refusal) => { return (refusal.Key, refusal.Value); })];
+            link.Refusals.Clear();
 
             Interlocked.Exchange(ref _unsettled, 0);
         }
 
+        var ended = (link, wasUp && !link.IsStopping ? down : null);
+
+        if (down is null)
+        {
+            Ended(ended, refusals);
+
+            return;
+        }
+
+        // ! a loss told off the thread that found it: a caller's own, where its library fails a write, holds the
+        // lock of the session it writes on, which a thread its listener waits for may be waiting for. On a thread
+        // of its own: behind a busy pool, a stop would settle ahead of it
+        new Thread(() =>
+        {
+            Ended(ended, refusals);
+        })
+        { IsBackground = true, Name = "Bead AMQP loss" }.Start();
+    }
+
+    // what an incarnation's end tells and lets go of, its down none where it tells none
+    private void Ended((Incarnation Link, BrokerDown? Down) ended, List<(Refusing Refusing, BrokerDeniedException Denied)> refusals)
+    {
+        var (link, down) = ended;
+
+        // ! each subscription its broker refused before that end fails by its refusal, ahead of the loss
+        foreach (var (refusing, denied) in refusals)
+        {
+            refusing.Told.TrySetException(denied);
+        }
+
         // * told before what its end fails, so that its participant hears its link down before any
-        // failure of it; what its library fails as its connection ends, EndIfLost told it before
+        // failure of it; what its library failed as its connection ended waits for it on `Told`
         try
         {
-            if (wasUp && down is not null && !link.IsStopping)
+            if (down is not null)
             {
                 ListenerGuard.Dropping.Tell(Down, down);
             }
@@ -2333,19 +2557,35 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
     {
         public bool CanHandle(EventId id)
         {
-            return id is EventId.ConnectionLocalOpen or EventId.ConnectionRemoteOpen or EventId.ConnectionLocalClose or EventId.SessionRemoteClose or EventId.LinkRemoteClose;
+            return id is EventId.ConnectionLocalOpen or EventId.ConnectionRemoteOpen or EventId.ConnectionLocalClose or EventId.SessionLocalOpen or EventId.SessionRemoteClose or EventId.LinkRemoteClose;
         }
 
         public void Handle(Event protocolEvent)
         {
-            // ! told before its library answers its broker's END or DETACH, and before it marks the
-            // session or the sender closed: a publication that reads the answer finds its sending
-            // ended, and begins another (spec 15.33). A sending session holds its one sender
-            if (protocolEvent.Id is EventId.SessionRemoteClose or EventId.LinkRemoteClose)
+            // ! a session known by its BEGIN before that goes, so that its end is heard as it is read: before
+            // its library marks it ended or answers it, so that a publication that reads the answer finds its
+            // sending ended and begins another (spec 15.33), and before a CLOSE behind it is read. A session
+            // holds its one link
+            if (protocolEvent.Session is { } session)
             {
-                if (protocolEvent.Session is { } session && opening.Link.SendingEnds.TryGetValue(session, out var ending))
+                if (protocolEvent.Id == EventId.SessionLocalOpen)
                 {
-                    ending.Read();
+                    if (opening.Link.Ends.TryGetValue(protocolEvent.Context, out var begun))
+                    {
+                        opening.Link.Ends.Add(session, begun);
+                    }
+                }
+                else if (opening.Link.Ends.TryGetValue(session, out var ending))
+                {
+                    ending.Read((protocolEvent.Context as global::Amqp.Framing.End)?.Error ?? (protocolEvent.Context as Detach)?.Error);
+
+                    // ! its END answered here, under its session's lock, and nothing goes on that session after.
+                    // Its library's own answer would wait behind a frame another thread began meanwhile, and go
+                    // once that channel is another session's
+                    if (protocolEvent.Id == EventId.SessionRemoteClose)
+                    {
+                        ending.Close(session);
+                    }
                 }
 
                 return;
@@ -2375,34 +2615,110 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         }
     }
 
+    // a subscription as its caller asked it: what that caller awaits, and its link
+    private sealed class Refusing
+    {
+        public TaskCompletionSource Told { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Incarnation? Link { get; set; }
+    }
+
+    // a receiver's link, and the call that asked it; none for one attached again
+    private sealed record Naming(Incarnation Link, Refusing? Refusing);
+
     // a link a let-go past its bound lost, ended once that let-go failed
     private sealed class Losing
     {
         public (Incarnation Link, IOException Reason)? Lost { get; set; }
     }
 
-    // whether a broker's END or DETACH of a sending session was read: its library marks it closed only
-    // once it answered it
-    private sealed class SendingEnd
+    // what a session's broker ends it or its one link with, told `refused` where it came before its ATTACH's
+    // answer: its library marks either closed only once it answered that end
+    private sealed class SessionEnd(Action<string> refused)
     {
-        private volatile bool _isRead;
+        private readonly Lock _writing = new();
+        private volatile string? _said;
+        private volatile bool _isOver;
 
-        public bool IsRead
+        // what its broker ended it with, once read
+        public string? Said
         {
             get
             {
-                return _isRead;
+                return _said;
             }
         }
 
-        public void Read()
+        // its ATTACH answered, or given up here: its end from then on refuses nothing
+        public bool IsOver
         {
-            _isRead = true;
+            get
+            {
+                return _isOver;
+            }
+
+            set
+            {
+                _isOver = value;
+            }
+        }
+
+        // ! what a thread but its reader's writes on a session once it began, none of it under way as its broker's
+        // end is read. Behind a write, the END that answers it would be queued and its library give the channel
+        // back at once: that END would then end the next session begun there, and a publication its sender took
+        // from another caller's would be lost, never told
+        public Lock.Scope Held()
+        {
+            return _writing.EnterScope();
+        }
+
+        // * as Held, and none begun once that end was read
+        public Lock.Scope Writing()
+        {
+            var scope = Held();
+
+            if (_said is null)
+            {
+                return scope;
+            }
+
+            scope.Dispose();
+
+            throw new AmqpException(ErrorCode.IllegalState, _said);
+        }
+
+        // its session, or its one link, ended by its adapter, not awaited
+        public void Close(AmqpObject ended)
+        {
+            using (Held())
+            {
+                AmqpEndpoints.CloseAtOnce(ended);
+            }
+        }
+
+        public void Read(Error? error)
+        {
+            lock (_writing)
+            {
+                // * a DETACH's END behind it says nothing more
+                if (_said is not null)
+                {
+                    return;
+                }
+
+                _said = AmqpEndpoints.ReasonOf(error);
+
+                // * told here, so that an ATTACH this end refuses finds its refusal told
+                if (!_isOver)
+                {
+                    refused(_said);
+                }
+            }
         }
     }
 
     // a sender attached on a session of its own, and what its ATTACH lets it publish
-    private sealed record Sending(SenderLink Sender, SendingEnd End)
+    private sealed record Sending(SenderLink Sender, SessionEnd End)
     {
         public required long Bound { get; init; }
 
@@ -2410,17 +2726,28 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         {
             get
             {
-                return End.IsRead || Sender.Session.IsClosed || Sender.IsClosed;
+                return End.Said is not null || Sender.Session.IsClosed || Sender.IsClosed;
             }
         }
     }
 
-    // a session its link begins: what it takes its channel for, and, a name's, that name and its reattachment
+    // a sender its link asks for, to inboxes or to names
+    private sealed record Asking(Incarnation Link, bool IsInbox)
+    {
+        // the publications that wait for it, which its broker's refusal fails as it is read. None as its link
+        // starts: what refuses it there fails that start, no publication (spec 15.24, 15.33)
+        public TaskCompletionSource<Sending>? Told { get; init; }
+    }
+
+    // a session its link begins: what it takes its channel for, what hears its broker's end, and, a name's, that
+    // name and its reattachment
     private sealed record Beginning(Incarnation Link, AmqpChannelUse Use)
     {
         public string? Name { get; init; }
 
         public Reattachment? Again { get; init; }
+
+        public required SessionEnd End { get; init; }
     }
 
     // a receiver attached again, judged whether it still stands: its link, its reattachment and the
@@ -2446,6 +2773,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         public string Queue { get; } = read.Queue;
 
         public Session Session { get; } = session;
+
+        public required SessionEnd End { get; init; }
 
         // set as its session began: a receiving let go before then has none, and none asks it
         public ReceiverLink Receiver
@@ -2539,8 +2868,9 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
 
         public Task<Sending>? Opens { get; set; }
 
-        // the end of each sending session begun on it, by its session, which its library's events name
-        public ConditionalWeakTable<Session, SendingEnd> SendingEnds { get; } = new();
+        // what hears the end of each session begun on it but its stop's, by its BEGIN, then by its session,
+        // which its library's events name
+        public ConditionalWeakTable<object, SessionEnd> Ends { get; } = new();
 
         public Receiving? Inbox { get; set; }
 
@@ -2553,6 +2883,9 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter
         public Dictionary<string, Reattachment> Reattachments { get; } = new(StringComparer.Ordinal);
 
         public HashSet<string> LetGo { get; } = new(StringComparer.Ordinal);
+
+        // each subscription its broker refused whose call has not failed yet
+        public Dictionary<Refusing, BrokerDeniedException> Refusals { get; } = [];
 
         public Dictionary<string, int> Losses { get; } = new(StringComparer.Ordinal);
 

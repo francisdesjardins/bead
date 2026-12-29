@@ -32,6 +32,7 @@ import { type WebSocket as WsSocket, WebSocketServer as WsServer } from 'ws';
 import { fromHexadecimal, VECTORS } from '../../envelope/__tests__/vectors';
 import { hasIPv6Loopback } from '../../net/__tests__/addresses';
 import { ParcelKind, readParcel, writeParcel } from '../../broker/parcel';
+import { BrokerDeniedError } from '../../broker/broker-denied-error';
 import { createBrokerParticipant } from '../../broker/broker-participant';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED } from '../../transport/constants';
 import { CancelError, GenericError, ProgrammerError } from '../../transport/errors';
@@ -1360,6 +1361,41 @@ test.describe('createMqttBrokerAdapter', () => {
     } finally {
       link.resume();
       await adapter.stop();
+    }
+  });
+
+  test("names the broker's OPEN refusal when a PUBACK of 0x87 comes before its DISCONNECT (spec 15.21, 15.28)", async () => {
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      await using participant = createBrokerParticipant({ adapter: adapterOf(script) });
+      const starting = participant.start();
+      const link = await script.link();
+      link.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+      await subackOf(link, 1);
+      await starting;
+
+      const opening = participant
+        .client()
+        .connect({ server: 'peer' })
+        .catch((reason: unknown) => {
+          return reason;
+        });
+      const open = (await link.next('publish')) as IPublishPacket;
+      expect(open.topic).toBe('bead/s/peer');
+      const identifier = open.messageId ?? 0;
+
+      link.write(
+        Uint8Array.of(0x40, 4, identifier >> 8, identifier & 0xff, 0x87, 0, 0xe0, 2, 0x87, 0)
+      );
+      link.end();
+
+      expect(String(await opening)).toContain('its broker refused an OPEN');
+      expect(String(await opening)).toContain('PUBACK 0x87');
+
+      // * its library's error beneath the refusal, its Reason Code read there
+      const refused = ((await opening) as Error).cause as Error;
+
+      expect(refused).toBeInstanceOf(BrokerDeniedError);
+      expect(refused.cause).toMatchObject({ code: 0x87 });
     }
   });
 

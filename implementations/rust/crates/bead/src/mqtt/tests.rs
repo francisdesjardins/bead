@@ -96,6 +96,52 @@ async fn finishes_a_publication_at_most_once_asked_in_the_turn_of_its_stop() {
     assert_eq!(heard.downs(), vec![]);
 }
 
+// spec 15.21, 15.28
+#[tokio::test]
+async fn names_the_brokers_open_refusal_when_a_puback_of_0x87_comes_before_its_disconnect() {
+    let script = script().await;
+
+    for _ in 0..12 {
+        let participant = BrokerParticipant::new(
+            Arc::new(adapter_of(&options_of(&script))),
+            &BrokerParticipantOptions {
+                reconnects: Some(false),
+                ..BrokerParticipantOptions::default()
+            },
+        )
+        .unwrap();
+        let starting = spawn(participant.start());
+        let link = script.link(PATIENCE).await.unwrap();
+        link.send(connack(&Connack::default()));
+        suback_of(&link, 1).await;
+        starting.await.unwrap().unwrap();
+
+        let client = participant
+            .client(&BrokerTransportClientOptions::default())
+            .unwrap();
+        let opening = spawn(client.connect(&BrokerTransportClientConnectOptions::new("peer")));
+        let open = link.next(Some(Kind::Publish), PATIENCE).await.unwrap();
+        assert_eq!(open.publish().unwrap().topic, "bead/s/peer");
+
+        let mut bytes = puback_bytes(0x40, (open.identifier(), 0x87));
+        bytes.extend(disconnect(0x87));
+        link.send(bytes);
+        link.end();
+
+        let error = crate::testing::patience(PATIENCE, opening)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("its broker refused an OPEN"), "{error}");
+        assert!(error.contains("PUBACK 0x87"), "{error}");
+        participant.dispose().await;
+    }
+
+    script.dispose();
+}
+
 fn topic(tokens: &[&str]) -> Vec<String> {
     tokens.iter().map(|token| (*token).to_owned()).collect()
 }

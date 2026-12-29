@@ -711,7 +711,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     // a subscription its broker refused by its SUBACK's code, as its caller is told. Of 0x80 or more,
     // its broker installed none; QoS 0 granted, refused all the same, is one its broker holds, which
     // its stop lets go
-    private SubscriptionRefusal Refused((Link Link, string Key) refused, (Held Held, int Code) answer)
+    private BrokerDeniedException Refused((Link Link, string Key) refused, (Held Held, int Code) answer)
     {
         if (answer.Code >= MqttPackets.FirstFailure)
         {
@@ -723,7 +723,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
             refused.Link.IsSharedAvailable = false;
         }
 
-        return new SubscriptionRefusal(string.Create(CultureInfo.InvariantCulture, $"the broker of {Id} refused the subscription to {answer.Held.Filter}: 0x{answer.Code:X2}"));
+        return new BrokerDeniedException(string.Create(CultureInfo.InvariantCulture, $"the broker of {Id} refused the subscription to {answer.Held.Filter}: 0x{answer.Code:X2}"));
     }
 
     // a SUBSCRIBE or a PUBLISH as it goes: what its SUBACK answers, or what is unanswered, by its Packet
@@ -825,7 +825,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
                 ? $"the subscription to {held.Filter}"
                 : string.Create(CultureInfo.InvariantCulture, $"one of the {unanswered.Count} subscriptions it left unanswered, {held.Filter} among them");
 
-            held.Answer.TrySetException(new SubscriptionRefusal($"the broker of {Id} refused {refused}: {MqttPackets.DisconnectOf(MqttPackets.NotAuthorized)}", ending));
+            held.Answer.TrySetException(new BrokerDeniedException($"the broker of {Id} refused {refused}: {MqttPackets.DisconnectOf(MqttPackets.NotAuthorized)}", ending));
         }
     }
 
@@ -919,8 +919,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
     /// <summary>
     /// Publishes a parcel in one PUBLISH (spec 15.28): of QoS 1 at least once, held to its CONNACK's
     /// Receive Maximum, later ones waiting in their order, <see cref="BrokerPublished.Taken"/> once
-    /// its PUBACK came of 0x00 or of none, <see cref="BrokerPublished.NoSubscriber"/> on 0x10, an
-    /// <see cref="IOException"/> naming it on a code of 0x80 or more, whether or not PUBACK's table
+    /// its PUBACK came of 0x00 or of none, <see cref="BrokerPublished.NoSubscriber"/> on 0x10, a
+    /// <see cref="BrokerDeniedException"/> naming it on a code of 0x80 or more, whether or not PUBACK's table
     /// names it, and its link's loss on one under 0x80 it does not name (spec 15.29); of QoS 0 at
     /// most once, taken as it goes; RETAIN 0, its life in whole seconds rounded up where one is
     /// asked, no other property. One to a topic that is not of tokens is an
@@ -1026,7 +1026,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter
 
         if (code >= MqttPackets.FirstFailure)
         {
-            throw new IOException(string.Create(CultureInfo.InvariantCulture, $"the broker of {Id} refused a publication, PUBACK 0x{code:X2}"));
+            throw new BrokerDeniedException(string.Create(CultureInfo.InvariantCulture, $"the broker of {Id} refused a publication, PUBACK 0x{code:X2}"));
         }
 
         return BrokerPublished.Taken;

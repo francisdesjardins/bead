@@ -31,6 +31,41 @@ namespace Bead.Transport.Mqtt.Tests;
 public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 {
     [Fact]
+    public async Task Names_the_brokers_OPEN_refusal_when_a_PUBACK_of_0x87_comes_before_its_DISCONNECT_spec_15_21_15_28()
+    {
+        for (var attempt = 0; attempt < 12; attempt++)
+        {
+            await using var participant = new BrokerParticipant(AdapterOf(), new BrokerParticipantOptions { Reconnects = false });
+            var started = participant.Start();
+            var link = await _script.Link();
+            await link.Send(ScriptedLink.ConnAck());
+            await SubAckOf((link, 1));
+            await started.WaitAsync(Patience, Cancelled);
+
+            var opening = participant.Client().Connect(new BrokerTransportClientConnectOptions
+            {
+                Server = "peer",
+                Timeout = Patience,
+            });
+            var open = await link.Next<MqttPublishPacket>();
+            Assert.Equal("bead/s/peer", open.Topic);
+
+            await link.Write([
+                0x40, 0x04, .. IdentifierOf(open.PacketIdentifier), 0x87, 0x00,
+                0xE0, 0x02, 0x87, 0x00,
+            ]);
+            link.EndWriting();
+
+            var error = await Assert.ThrowsAsync<ConnectException>(() =>
+            {
+                return opening.WaitAsync(Patience, Cancelled);
+            });
+            Assert.Contains("its broker refused an OPEN", error.Message, StringComparison.Ordinal);
+            Assert.Contains("PUBACK 0x87", error.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task Stops_an_MQTT_link_after_its_CONNACK_is_read_while_its_library_still_connects_its_DISCONNECT_sent()
     {
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

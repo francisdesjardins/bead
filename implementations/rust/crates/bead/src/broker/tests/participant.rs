@@ -1817,10 +1817,11 @@ async fn reports_a_close_its_broker_refuses_once_its_client_let_its_connection_g
         }
 
         if outcome != "a later connect under way behind its ACCEPT" {
-            let settled = if outcome == "no subscriber" {
-                Ok(BrokerPublished::NoSubscriber)
-            } else {
-                Err(BrokerError::failed("a PUBACK of 0x87, Not authorized"))
+            // ! its broker's own refusal as its stop is under way, which that stop silences too
+            let settled = match outcome {
+                "no subscriber" => Ok(BrokerPublished::NoSubscriber),
+                "stopped" => Err(BrokerError::denied("a PUBACK of 0x87, Not authorized")),
+                _ => Err(BrokerError::failed("a PUBACK of 0x87, Not authorized")),
             };
 
             assert!(holding.settle_close(settled), "settled: {outcome}");
@@ -2213,13 +2214,22 @@ async fn fails_a_connect_naming_what_ended_it_its_cause_where_its_broker_refuses
         );
 
         if path == "OPEN failed by its link loss" {
-            // * its link lost as its OPEN's word is held: the connect fails at once
+            // * its link lost as its OPEN's word is held, then that word failed by that loss
             until(
                 || locked(&holding.held_kinds).len() == 1,
                 &format!("its OPEN held: {path}"),
             )
             .await;
             holding.inner.lose();
+            // * a turn behind that loss's
+            participant
+                .run(|_state: &mut ParticipantState| {})
+                .await
+                .ok();
+            assert!(
+                holding.settle_parcel(Err(BrokerError::failed("its link was lost"))),
+                "its word awaited: {path}"
+            );
         } else if path != "OPEN refused" {
             until(|| heard.parcels().len() == 1, &format!("its OPEN: {path}")).await;
 
@@ -2267,16 +2277,6 @@ async fn fails_a_connect_naming_what_ended_it_its_cause_where_its_broker_refuses
             .await
             .expect("joined")
             .expect_err("its connect failed");
-
-        // * its OPEN's held word fails once its connect did: a late failure, dropped
-        // ! awaited by nothing once its connect settled: settled all the same
-        if path == "OPEN failed by its link loss" {
-            assert!(
-                !holding
-                    .settle_parcel(Err(BrokerError::failed("a PUBACK of 0x87, Not authorized"))),
-                "its OPEN's word awaited by nothing"
-            );
-        }
 
         // * what ended it, named, its cause where it is a refusal or a loss of its own; its link's
         // loss as a connect awaiting its answer fails; its server's close or its participant's stop

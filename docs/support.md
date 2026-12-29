@@ -545,9 +545,14 @@ that a test of each side does:
   a server's start that links its participant, its names asked once `up` is told and one refused
   failing it alone, though its broker ends the link; a started server's refused name asked again by
   each link, and the wait behind a link lost too soon; the RESETs a stop left,
-  `broker/__tests__/subscription-refusal.test.ts` and `SubscriptionRefusalTests`
+  `broker/__tests__/broker-denied-error.test.ts` and `BrokerDeniedExceptionTests`
   (`asks after its link tells up the names of each start that links its participant, whichever server was built first, a refusal failing its own start alone (spec 15.21)`,
   `settles a start that links its participant through a loss heard as its names are asked, asks them before its next up, and reports one refused there (spec 15.21)`,
+  `fails a connect by its broker's word on its OPEN, given before its link was lost or right behind it, and by that loss where none came (spec 15.21, 15.24)`,
+  `fails by its participant's stop or its timeout a connect whose link was lost before its OPEN's word and whose word never comes (spec 15.21)`,
+  `reports a parcel its broker refused before its link was lost, told in one turn (spec 15.21)`,
+  `reports no parcel its broker refuses once its participant's stop settled, started again or not (spec 15.21)`,
+  `reports once the names its broker refused by one cause its adapter gives them (spec 15.21)`,
   `fails a start whose name its broker refused before its link was lost, told in one turn or apart, and asks that name at no later link (spec 15.21)`,
   `settles a start whose link was lost before its broker refused its name, that late refusal telling nothing (spec 15.21)`,
   `asks again at its next link a name its broker refused a started server, though that refusal ended its link, and serves it once granted (spec 15.21)`,
@@ -563,6 +568,7 @@ that a test of each side does:
   `resets each peer its last stop could not close before its link ends, stopped or disposed as their server starts (spec 15.21)`),
   and over MQTT 5 `mqtt-broker-adapter.test.ts` and `MqttBrokerAdapterTests`
   (`fails a start whose name its MQTT broker refuses as it ends the link, by a SUBACK of 0x87, a DISCONNECT of 0x87 or both at once, and links again without it (spec 15.21, 15.27)`,
+  `names the broker's OPEN refusal when a PUBACK of 0x87 comes before its DISCONNECT (spec 15.21, 15.28)`,
   `asks again at each link a name its MQTT broker refuses a started server as it ends the link, by a SUBACK of 0x87, a DISCONNECT of 0x87 or both at once, and serves it once granted (spec 15.21, 15.27)`,
   `reports once, on each server, a DISCONNECT of 0x87 that leaves several of its names unanswered, naming how many (spec 15.21, 15.27)`,
   `links again after a DISCONNECT of 0x87 its broker writes with its CONNACK, counted by no maximumAttempts, its inbox not asked there (spec 15.21, 15.26)`,
@@ -690,6 +696,15 @@ that a test of each side does:
   `publishes each parcel as one message of format 0 to the anonymous terminus, unsettled, its to the topic's exchange address, a life its header's ttl in milliseconds rounded up where one is asked, and nothing else (spec 15.35)`,
   `holds its publications to its sender's credit, the next going as credit comes, in their order, and delays no receiver for them (spec 15.35)`,
   `reads accepted as taken, released as no subscriber, and rejected or any other outcome as refused (spec 15.35)`,
+  `names its broker's refusal of a name or of an OPEN, though its connection ends right behind it (spec 15.21, 15.24)`,
+  `names its broker's refusal of its inbox, by its management's answer, its ATTACH or its session's end, though its connection ends right behind it (spec 15.21, 15.24)`,
+  `names its broker's refusal of its inbox by the end of its management's session or link, though its connection ends right behind it, and never by that connection's end alone (spec 15.21, 15.24, 15.33)`,
+  `settles a start whose name its broker granted, then ended, its connection right behind, that end refusing nothing (spec 15.21, 15.24)`,
+  `reads each outcome its broker gave before it ended its connection, and fails as lost, never as refused, each publication it gave none (spec 15.21, 15.24)`,
+  `tells each publication its outcome or the end of the session that held it, others written as that session ends, and keeps its link (spec 15.33)`,
+  `attaches again each name whose session its broker ends as a message of it is settled, and keeps its link (spec 15.33)`,
+  `begins another link from its inbox's refusal, its own let go of as it is told (spec 15.24)`,
+  `fails by its link's end, never as refused by its broker, an inbox whose connection ends as it is attached and a publication whose connection ends as its stop drains (spec 15.21, 15.24)`,
   `refuses a publication past its sender's max-message-size before it goes (spec 15.35)`,
   `hands each message on before its accepted, which goes once it is settled, on the receiver it came on, and once, never released or modified (spec 15.36)`,
   `hands on a message whose body is other than one Data section, or whose payload passes its receive bound, as no parcel, its link kept (spec 15.36)`,

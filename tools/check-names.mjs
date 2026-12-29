@@ -459,7 +459,7 @@ const sectionsOf = (text) => {
       continue;
     }
 
-    const variant = line.match(/^ {4}([A-Z]\w*)(?:[({].*)?$/);
+    const variant = line.match(/^ {4}([A-Z]\w*)(?:\s*[({].*)?$/);
 
     if (item !== null && item.keyword === 'enum' && variant !== null) {
       item.variants.add(variant[1]);
@@ -660,7 +660,10 @@ export const RULES = Object.freeze({
   error: (cells) => {
     return agree(cells, (side, { name, kind }) => {
       if (kind === 'variant') {
-        return endOf(name.split('::')[1], kind);
+        const [owner, variant] = name.split('::');
+
+        // * its enum's own word may stand before it: `BrokerError::Denied` is `BrokerDeniedError`
+        return [...endOf(variant, kind), keyOf(`${owner.replace(/Error$/, '')}${variant}`, kind)];
       }
 
       return stemOf(keyOf(name, kind), side === 'csharp' ? 'exception' : 'error');
