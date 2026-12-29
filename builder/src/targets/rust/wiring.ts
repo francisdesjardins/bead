@@ -894,7 +894,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       `${kind}_broker_shaped.procedures = None;`,
       `${kind}_broker_shaped.procedures_by_name = ${kind}_broker_options.procedures_by_name;`,
       '',
-      `let ${kind}_broker_transport = ${kind}_server_participant.server(&${kind}_broker_shaped)?;`
+      `let ${kind}_transport_for_broker = ${kind}_server_participant.server(&${kind}_broker_shaped)?;`
     );
   }
 
@@ -910,7 +910,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
         return `${toSnakeCase(transport.key)}_transport`;
       }),
       ...model.brokerServers.map(({ kind }) => {
-        return `${kind}_broker_transport`;
+        return `${kind}_transport_for_broker`;
       }),
       ...(model.gateway ? ['memory'] : []),
     ];
@@ -1099,7 +1099,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       return `${toSnakeCase(transport.key)}_transport,`;
     }),
     ...model.brokerServers.map(({ kind }) => {
-      return `${kind}_broker_transport,`;
+      return `${kind}_transport_for_broker,`;
     }),
     ...(model.gateway ? ['memory,'] : []),
     'options: transports.clone(),',
@@ -1121,7 +1121,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       ];
     }),
     ...model.brokerServers.map(({ kind }) => {
-      return [`self.${kind}_broker_transport.start().await.map_err(WiringStartError::Start)?;`];
+      return [`self.${kind}_transport_for_broker.start().await.map_err(WiringStartError::Start)?;`];
     }),
     ...(model.gateway
       ? [
@@ -1242,7 +1242,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       return `${INDENT}${toSnakeCase(transport.key)}_transport: ${SOCKETS[transport.kind].server},`;
     }),
     ...model.brokerServers.map(({ kind }) => {
-      return `${INDENT}${kind}_broker_transport: ::bead::BrokerTransportServer,`;
+      return `${INDENT}${kind}_transport_for_broker: ::bead::BrokerTransportServer,`;
     }),
     ...(model.gateway ? [`${INDENT}memory: ::bead::MemoryTransportServer,`] : []),
     `${INDENT}options: WiringTransports,`,

@@ -455,7 +455,7 @@ test('the wiring sets its own members over what a shaping function gives', () =>
     'mqtt_broker_shaped.names = mqtt_broker_options.names;',
     'mqtt_broker_shaped.procedures = None;',
     'mqtt_broker_shaped.procedures_by_name = mqtt_broker_options.procedures_by_name;',
-    'let mqtt_broker_transport = mqtt_server_participant.server(&mqtt_broker_shaped)?;',
+    'let mqtt_transport_for_broker = mqtt_server_participant.server(&mqtt_broker_shaped)?;',
   ]);
 
   // * the gateway: its transport, its routes, its document and its problem types assigned again

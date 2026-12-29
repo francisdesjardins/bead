@@ -386,7 +386,7 @@ pub struct Wiring {
     clients: WiringClients,
     web_socket_transport: ::bead::WebSocketTransportServer,
     http_transport: ::bead::HttpTransportServer,
-    mqtt_broker_transport: ::bead::BrokerTransportServer,
+    mqtt_transport_for_broker: ::bead::BrokerTransportServer,
     memory: ::bead::MemoryTransportServer,
     options: WiringTransports,
 }
@@ -429,9 +429,9 @@ impl Wiring {
         mqtt_broker_shaped.procedures = None;
         mqtt_broker_shaped.procedures_by_name = mqtt_broker_options.procedures_by_name;
 
-        let mqtt_broker_transport = mqtt_server_participant.server(&mqtt_broker_shaped)?;
+        let mqtt_transport_for_broker = mqtt_server_participant.server(&mqtt_broker_shaped)?;
         let memory = ::bead::MemoryTransportServer::new(&::bead::MemoryTransportServerOptions::default())?;
-        let joined: ::std::vec::Vec<::std::sync::Arc<dyn ::bead::ServerTransport>> = ::std::vec![::std::sync::Arc::new(web_socket_transport.clone()), ::std::sync::Arc::new(http_transport.clone()), ::std::sync::Arc::new(mqtt_broker_transport.clone()), ::std::sync::Arc::new(memory.clone())];
+        let joined: ::std::vec::Vec<::std::sync::Arc<dyn ::bead::ServerTransport>> = ::std::vec![::std::sync::Arc::new(web_socket_transport.clone()), ::std::sync::Arc::new(http_transport.clone()), ::std::sync::Arc::new(mqtt_transport_for_broker.clone()), ::std::sync::Arc::new(memory.clone())];
         let server_defaults = ::bead::ServerOptions::default();
         let server = ::bead::Server::new(::std::sync::Arc::new(::bead::JoinedTransportServer::new(joined)?), options.server.as_ref().unwrap_or(&server_defaults))?;
         let station_service_offer = (options.services.station.server)(&server);
@@ -510,7 +510,7 @@ impl Wiring {
             },
             web_socket_transport,
             http_transport,
-            mqtt_broker_transport,
+            mqtt_transport_for_broker,
             memory,
             options: transports.clone(),
         };
@@ -590,7 +590,7 @@ impl Wiring {
             .await
             .map_err(WiringStartError::Start)?;
 
-        self.mqtt_broker_transport.start().await.map_err(WiringStartError::Start)?;
+        self.mqtt_transport_for_broker.start().await.map_err(WiringStartError::Start)?;
 
         self.memory.start().await.map_err(WiringStartError::Start)?;
 

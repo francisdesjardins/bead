@@ -796,7 +796,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       "// ! what a shaping function gives, the wiring's own members set again over it",
       `var ${kind}Shaped = options.Transports.Brokers.${type}.Server.Transport is { } ${kind}Shape ? ${kind}Shape(${kind}Options) : ${kind}Options;`,
       '',
-      `_${kind}BrokerTransport = ${kind}ServerParticipant.Server(${kind}Shaped with { Names = ${kind}Options.Names, Procedures = null, ProceduresByName = ${kind}Options.ProceduresByName });`
+      `_${kind}TransportForBroker = ${kind}ServerParticipant.Server(${kind}Shaped with { Names = ${kind}Options.Names, Procedures = null, ProceduresByName = ${kind}Options.ProceduresByName });`
     );
   }
 
@@ -810,7 +810,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         return `_${transport.key}Transport`;
       }),
       ...model.brokerServers.map(({ kind }) => {
-        return `_${kind}BrokerTransport`;
+        return `_${kind}TransportForBroker`;
       }),
       ...(model.gateway ? ['_memory'] : []),
     ];
@@ -991,7 +991,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       return `var ${transport.key} = await _${transport.key}Transport.Start(_options.Transports.Server.${upperFirst(transport.key)}.Start);`;
     }),
     ...model.brokerServers.map(({ kind }) => {
-      return `await _${kind}BrokerTransport.Start();`;
+      return `await _${kind}TransportForBroker.Start();`;
     }),
     ...(model.gateway
       ? [
@@ -1053,7 +1053,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       return `${INDENT}private readonly ${SOCKETS[transport.kind].server} _${transport.key}Transport;`;
     }),
     ...model.brokerServers.map(({ kind }) => {
-      return `${INDENT}private readonly global::Bead.BrokerTransportServer _${kind}BrokerTransport;`;
+      return `${INDENT}private readonly global::Bead.BrokerTransportServer _${kind}TransportForBroker;`;
     }),
     ...(model.gateway
       ? [`${INDENT}private readonly global::Bead.MemoryTransportServer _memory;`]

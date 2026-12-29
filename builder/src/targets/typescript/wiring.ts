@@ -732,7 +732,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
 
   for (const { kind, keys } of model.brokerServers) {
     participantOf(kind, 'server');
-    f.print(`  const ${kind}BrokerTransport = ${kind}ServerParticipant.server({`);
+    f.print(`  const ${kind}TransportForBroker = ${kind}ServerParticipant.server({`);
     f.print(`    ...transports.brokers.${kind}.server.transport,`);
     f.print(
       `    names: [${keys
@@ -769,7 +769,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
         return `${transport.key}Transport`;
       }),
       ...model.brokerServers.map(({ kind }) => {
-        return `${kind}BrokerTransport`;
+        return `${kind}TransportForBroker`;
       }),
       ...(model.gateway ? ['memory'] : []),
     ];
@@ -912,7 +912,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
   }
 
   for (const { kind } of model.brokerServers) {
-    f.print(`    await ${kind}BrokerTransport.start();`);
+    f.print(`    await ${kind}TransportForBroker.start();`);
   }
 
   if (model.gateway) {
