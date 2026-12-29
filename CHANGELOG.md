@@ -287,8 +287,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, a broker's server transport no longer repeats on its `error` what a listener of its
   participant's `debug` throws, and the participant's own `error` listeners hear each report before the
   transport's do, as on the C# and Rust sides.
-- A broker's server transport repeats its participant's reports once it is disposed too, while no other server
-  transport of that participant stands. A server disposed before its participant told nothing of the reconnection
+- A broker's server transport repeats its participant's reports (spec 15.1). It does so once it
+  is disposed too, while no other server transport of that participant stands. A server disposed
+  before its participant told nothing of the reconnection
   that participant's stop ended. A listener of that transport's `error` can therefore be called after the
   transport's dispose, until its participant's settles. Close what it uses, a log for instance, after that, or
   take the listener off first.
