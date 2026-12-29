@@ -525,6 +525,10 @@ const CASES = [
   ['builder/Dockerfile', ['builder']],
   ['beadc.yaml', ['commits', 'builder']],
   ['examples/hello/rust/src/main.rs', ['examples', 'builder', 'rust']],
+  [
+    'docs/guides/contracts/office/proto/office/v1/office.proto',
+    ['commits', 'typescript', 'dotnet', 'rust', 'examples'],
+  ],
   ['examples/hello/beadc.yaml', ['examples', 'builder']],
   ['tools/hello-pairs.mjs', ['commits', 'examples']],
   ['tools/hello-transcript.txt', ['commits', 'examples']],

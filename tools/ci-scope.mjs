@@ -183,6 +183,11 @@ export const RULES = Object.freeze([
     areas: AREAS,
   },
   {
+    why: "the guides' contracts, whose generated code each side's check compiles the guides with",
+    patterns: ['docs/guides/contracts/**'],
+    areas: ['commits', 'typescript', 'dotnet', 'rust', 'examples'],
+  },
+  {
     why: 'the cookbook recipes are compiled by the three language checks',
     patterns: ['docs/guides/cookbook-realtime.md'],
     areas: ['commits', 'dotnet', 'rust', 'typescript'],
@@ -1104,6 +1109,8 @@ export const LOCAL = Object.freeze({
     step(TYPESCRIPT, 'yarn install --immutable'),
     step('.', 'node tools/hello-external.mjs build'),
     step('.', 'node tools/hello-external.mjs pairs', { suite: true }),
+    step('docs/guides/contracts/office', 'node ../../../../builder/src/cli.ts generate --check'),
+    step('docs/guides/contracts/station', 'node ../../../../builder/src/cli.ts generate --check'),
   ],
   init: [
     step('.', 'node tools/check-init.mjs --rows'),
